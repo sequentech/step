@@ -115,6 +115,7 @@ pub mod vault;
 pub mod vote_privacy;
 pub mod voter_credentials;
 pub mod voter_secret_attributes;
+pub mod voter_template_variables;
 pub mod voting_status;
 pub mod weight_batches;
 
