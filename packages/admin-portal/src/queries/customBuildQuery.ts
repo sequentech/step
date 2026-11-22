@@ -33,6 +33,7 @@ import {COLUMNS_MAP} from "@/types/query"
 import {FORENSIC_NETWORK_SUMMARY} from "./ForensicNetwork"
 import {GET_ELECTIONS_BY_EXTERNAL_ID} from "./GetElectionsByExternalID"
 import {LOG_FILTER_CHANNEL, LOG_FILTER_OUTCOME} from "@/components/logs/messagingLogFilters"
+import {electionAuthorizationKey, isElectionIdKey} from "@/resources/User/voterElections"
 
 export interface ParamsSort {
     field: string
@@ -475,7 +476,11 @@ export const customBuildQuery =
             resourceName === "sequent_backend_election_by_external_id" &&
             raFetchType === "GET_MANY"
         ) {
-            const externalIds: string[] = (params?.ids ?? []).map(String)
+            // The ids are authorization keys: an Election's external ID, or
+            // its ID when it has none.
+            const keys: string[] = (params?.ids ?? [])
+                .filter((id: unknown) => id !== null && id !== undefined && id !== "")
+                .map(String)
             const electionEventId =
                 params?.meta?.filter?.election_event_id ??
                 params?.meta?.filter?.electionEventId ??
@@ -484,7 +489,8 @@ export const customBuildQuery =
             return {
                 query: GET_ELECTIONS_BY_EXTERNAL_ID,
                 variables: {
-                    external_ids: externalIds,
+                    external_ids: keys,
+                    ids: keys.filter(isElectionIdKey),
                     election_event_id: electionEventId,
                 },
                 parseResponse: (res: any) => {
@@ -492,7 +498,8 @@ export const customBuildQuery =
                     return {
                         data: rows.map((r: any) => ({
                             ...r,
-                            id: r.external_id,
+                            election_id: r.id,
+                            id: electionAuthorizationKey(r),
                         })),
                     }
                 },
