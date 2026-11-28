@@ -28,8 +28,7 @@ use crate::postgres::tasks_execution::get_task_by_id;
 use crate::postgres::tenant::get_tenant_by_id;
 use crate::postgres::tenant::{lock_tenant, update_tenant_configuration};
 use crate::postgres::trustee::{get_all_trustees, insert_trustee};
-use crate::services::audit_log::AdminAction;
-use crate::services::audit_log::AuditActor;
+use crate::services::audit_log::{self, AdminAction, AuditActor, AuditOrigin};
 use crate::services::database::get_hasura_pool;
 use crate::services::database::get_keycloak_pool;
 use crate::services::documents::upload_and_return_document;
@@ -1226,6 +1225,14 @@ impl PackageTarget for PlatformTarget {
                 let plan = self.require_portable_messaging().await?;
                 let mut db: DbClient = get_hasura_pool().await.get().await?;
                 let tx = db.transaction().await?;
+                let actor = self.context.audit_actor.clone().unwrap_or_default();
+                audit_log::act_for_tenant(
+                    &tx,
+                    &actor,
+                    AuditOrigin::Windmill,
+                    &self.context.tenant_id,
+                )
+                .await?;
                 let (changes, installed) = plan
                     .install(&tx)
                     .await
