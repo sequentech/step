@@ -77,7 +77,9 @@ export const Ready: Story = {
     parameters: {widgets: ["TenantResetCardFor"]},
     play: async ({canvasElement}) => {
         const dialog = await openDialog(canvasElement, "Reset tenant…")
-        await expect(await dialog.findByText(/This deletes 1 election event/)).toBeVisible()
+        const summary = await dialog.findByText(/This deletes 1 election event/)
+        // The dialog fades in, so its text becomes visible a moment after it mounts.
+        await waitFor(() => expect(summary).toBeVisible())
         const confirm = dialog.getByRole("button", {name: "Reset tenant"})
         await expect(confirm).toBeDisabled()
         await userEvent.type(dialog.getByRole("textbox", {name: "Type acme to confirm"}), "acme")
