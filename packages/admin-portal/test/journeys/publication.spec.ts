@@ -6,6 +6,12 @@ import type {PortalServices} from "@sequentech/ui-test-kit/adapters/playwright"
 import {FIXED_TIME, IDS} from "@sequentech/ui-test-kit/fixtures"
 import {test, expect, TENANT_ID} from "./fixtures"
 
+declare global {
+    interface Window {
+        waitForEventRefreshBeforeGold(): Promise<void>
+    }
+}
+
 const PUBLICATION_ID = "88888888-8888-4888-8888-888888888888"
 const TASK_ID = "99999999-9999-4999-8999-999999999999"
 const roles = [
@@ -166,9 +172,7 @@ test("generates and publishes after gold login, then starts, pauses and closes o
         const digest = crypto.subtle.digest.bind(crypto.subtle)
         crypto.subtle.digest = async (...args) => {
             crypto.subtle.digest = digest
-            await (
-                window as Window & {waitForEventRefreshBeforeGold: () => Promise<void>}
-            ).waitForEventRefreshBeforeGold()
+            await window.waitForEventRefreshBeforeGold()
             return digest(...args)
         }
     })

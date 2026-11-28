@@ -5,6 +5,7 @@ import React from "react"
 import {fireEvent, render, screen, within} from "@testing-library/react"
 import {PublishActions, PublishActionsProps} from "./PublishActions"
 import {PublishStatus} from "./EPublishStatus"
+import {EPublishActions} from "@/types/publishActions"
 import {EPublishActionsType, EPublishType} from "./EPublishType"
 
 jest.mock("react-admin", () => ({
@@ -29,11 +30,21 @@ jest.mock("react-i18next", () => ({
     }),
 }))
 jest.mock("@/providers/TenantContextProvider", () => ({useTenantStore: () => ["tenant"]}))
+let mockGold = true
+const mockReauthWithGold = jest.fn()
 jest.mock("@/providers/AuthContextProvider", () => ({
-    AuthContext: require("react").createContext({isAuthorized: () => true, isGoldUser: () => true}),
+    AuthContext: require("react").createContext({
+        isAuthorized: () => true,
+        isGoldUser: () => mockGold,
+        reauthWithGold: (url: string) => mockReauthWithGold(url),
+    }),
 }))
 jest.mock("./usePublishPermissions", () => ({
-    usePublishPermissions: () => ({canPublishChanges: true, canPublishStopVoting: true}),
+    usePublishPermissions: () => ({
+        canPublishChanges: true,
+        canPublishRegenerate: true,
+        canPublishStopVoting: true,
+    }),
 }))
 let mockEventPresentation: Record<string, unknown> | undefined
 jest.mock("@/hooks/useZonedFormat", () => ({
@@ -111,7 +122,7 @@ it.each([PublishStatus.Stopped, PublishStatus.Paused, PublishStatus.Started])(
     }
 )
 
-describe("the Post's Stop menu (R10 B1)", () => {
+describe("Post publication and voting actions", () => {
     const info = (is_channel_enabled: boolean, status: string) =>
         ({is_channel_enabled, status}) as PublishActionsProps["onlineModeEnabled"]
     const renderPost = (
@@ -142,6 +153,29 @@ describe("the Post's Stop menu (R10 B1)", () => {
     }
     afterEach(() => {
         mockEventPresentation = undefined
+        mockGold = true
+        mockReauthWithGold.mockClear()
+        sessionStorage.clear()
+        window.history.replaceState(null, "", "/")
+    })
+
+    it.each([
+        [EPublishActionsType.List, "publish.action.publish"],
+        [EPublishActionsType.Generate, "publish.action.generate"],
+    ] as const)("binds publication from %s to this Post before Gold sign-in", (type, button) => {
+        mockGold = false
+        const path = "/sequent_backend_election/post-a"
+        window.history.replaceState(null, "", path + "?lang=en")
+        const onGenerate = jest.fn()
+        renderPost(info(false, "OPEN"), {type, onGenerate})
+        fireEvent.click(screen.getByRole("button", {name: button}))
+        fireEvent.click(screen.getByRole("button", {name: "Confirm publication"}))
+
+        expect(mockReauthWithGold).toHaveBeenCalledWith(
+            window.location.origin + path + "?lang=en&tabId=publish"
+        )
+        expect(sessionStorage.getItem(EPublishActions.PENDING_PUBLISH_ACTION)).toBe(path)
+        expect(onGenerate).not.toHaveBeenCalled()
     })
 
     it.each(["OPEN", "PAUSED", "NOT_STARTED"])(
