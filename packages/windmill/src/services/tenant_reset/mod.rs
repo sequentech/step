@@ -381,10 +381,17 @@ pub async fn preview(tenant_id: &str) -> Result<Preview> {
     let cast = cast_ballots(tenant_id).await?;
     let mut client = hasura_client().await?;
     let tx = client.build_transaction().read_only(true).start().await?;
+    let preview = preview_in(&tx, tenant_id, cast).await?;
+    tx.commit().await?;
+    Ok(preview)
+}
+
+/// `preview` inside `tx`, with `cast` ballots counted in the event databases.
+pub async fn preview_in(tx: &Transaction<'_>, tenant_id: &str, cast: u64) -> Result<Preview> {
     let tenant = Uuid::parse_str(tenant_id)?;
-    let resetting = lifecycle_state(&tx, tenant_id).await? == LifecycleState::Resetting;
+    let resetting = lifecycle_state(tx, tenant_id).await? == LifecycleState::Resetting;
     let (refused, sealed) = refusals(
-        &tx,
+        tx,
         tenant_id,
         cast,
         &ResetOptions::default(),
@@ -404,8 +411,8 @@ pub async fn preview(tenant_id: &str) -> Result<Preview> {
         has_baseline: captured_at.is_some(),
         baseline_captured_at: captured_at,
         resetting,
-        election_events: tenant_events(&tx, &tenant).await?,
-        rows: count_tenant_rows(&tx, tenant_id).await?,
+        election_events: tenant_events(tx, &tenant).await?,
+        rows: count_tenant_rows(tx, tenant_id).await?,
         cast_ballots: cast,
         sealed_ballots: sealed,
         // The ballot refusal is shown, but an admin can still confirm past
@@ -413,7 +420,6 @@ pub async fn preview(tenant_id: &str) -> Result<Preview> {
         refusals: refused,
         erase_ballots_phrase: ERASE_BALLOTS_PHRASE,
     };
-    tx.commit().await?;
     Ok(preview)
 }
 

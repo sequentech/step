@@ -815,7 +815,8 @@ pub async fn restore_realm(
     }
 
     let Some(baseline) = baseline else {
-        summary.sessions_ended = end_sessions(&admin, &current_users, keep_user).await?;
+        // Not the users read above: those just deleted have no sessions.
+        summary.sessions_ended = end_sessions(&admin, &admin.users().await?, keep_user).await?;
         return Ok(summary);
     };
 

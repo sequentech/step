@@ -21,7 +21,10 @@ use windmill::postgres::tenant_reset::{
     ApplicationClaim, Baseline, LifecycleState, TableRole, NOT_RESTORED_TABLES, PRESERVED_TABLES,
     TENANT_LOG_TABLES,
 };
-use windmill::services::tenant_reset::record_baseline;
+use windmill::postgres::trusted_write::trusted_write;
+use windmill::services::tenant_reset::{
+    preview_in, record_baseline, Refusal, ERASE_BALLOTS_PHRASE,
+};
 
 const TRUST: &str =
     r#"{"policy": "required", "package_roots": "", "staff_roots": "", "required_approvals": 2}"#;
@@ -736,4 +739,117 @@ async fn an_event_committed_during_the_baseline_capture_stops_it() {
     let mut client = pool.get().await.unwrap();
     let tx = client.transaction().await.unwrap();
     assert!(get_baseline(&tx, &id).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_preview_says_why_a_reset_is_refused() {
+    let pool = schema::pool().await;
+    let mut client = pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+
+    // Nothing imported yet: no baseline is needed.
+    let fresh = tenant(&tx, "preview-fresh").await;
+    let preview = preview_in(&tx, &fresh.to_string(), 0).await.unwrap();
+    assert!(!preview.has_baseline && preview.baseline_captured_at.is_none());
+    assert_eq!(preview.refusals, vec![Refusal::NothingToReset]);
+
+    // Imported before resets existed: what it was before is unknown.
+    let old = tenant(&tx, "preview-old").await;
+    import(&tx, old).await;
+    let preview = preview_in(&tx, &old.to_string(), 0).await.unwrap();
+    assert_eq!(preview.refusals, vec![Refusal::NoBaseline]);
+
+    let tenant = tenant(&tx, "preview").await;
+    let id = tenant.to_string();
+    seed(&tx, tenant).await;
+    take_baseline(&tx, tenant).await;
+    let preview = preview_in(&tx, &id, 0).await.unwrap();
+    assert!(preview.has_baseline && preview.baseline_captured_at.is_some());
+    assert_eq!(preview.refusals, vec![Refusal::NothingToReset]);
+
+    let event = import(&tx, tenant).await;
+    let preview = preview_in(&tx, &id, 0).await.unwrap();
+    assert_eq!(preview.refusals, vec![], "an imported tenant resets");
+    assert!(!preview.resetting);
+    assert_eq!(preview.erase_ballots_phrase, ERASE_BALLOTS_PHRASE);
+    let events: Vec<String> = preview
+        .election_events
+        .iter()
+        .map(|e| e.id.clone())
+        .collect();
+    assert_eq!(events, vec![event.to_string()]);
+    assert_eq!(preview.rows.get("election_event"), Some(&1));
+    assert_eq!(preview.rows.get("trustee"), Some(&2));
+
+    // Ballots in the event databases.
+    let preview = preview_in(&tx, &id, 3).await.unwrap();
+    assert_eq!(preview.cast_ballots, 3);
+    assert!(matches!(
+        preview.refusals.as_slice(),
+        [Refusal::Ballots {
+            cast: 3,
+            sealed: 0,
+            ..
+        }]
+    ));
+
+    // Another task of the tenant running.
+    let task: Uuid = tx
+        .query_one(
+            "INSERT INTO sequent_backend.tasks_execution (tenant_id, name, type, execution_status, executed_by_user) \
+             VALUES ($1, 'export', 'EXPORT_ELECTION_EVENT', 'IN_PROGRESS', 'admin') RETURNING id",
+            &[&tenant],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    let preview = preview_in(&tx, &id, 0).await.unwrap();
+    assert_eq!(
+        preview.refusals,
+        vec![Refusal::TaskRunning {
+            task_id: task.to_string(),
+            name: "export".into()
+        }]
+    );
+    tx.execute(
+        "UPDATE sequent_backend.tasks_execution SET execution_status = 'SUCCESS' WHERE id = $1",
+        &[&task],
+    )
+    .await
+    .unwrap();
+
+    // Voting open, then the event locked down.
+    trusted_write(&tx).await.unwrap();
+    tx.execute(
+        "UPDATE sequent_backend.election_event SET status = '{\"voting_status\": \"OPEN\"}' WHERE id = $1",
+        &[&event],
+    )
+    .await
+    .unwrap();
+    let preview = preview_in(&tx, &id, 0).await.unwrap();
+    assert_eq!(
+        preview.refusals,
+        vec![Refusal::VotingOpen {
+            election_event_id: event.to_string()
+        }]
+    );
+    tx.execute(
+        "UPDATE sequent_backend.election_event SET presentation = '{\"locked_down\": \"locked-down\"}' WHERE id = $1",
+        &[&event],
+    )
+    .await
+    .unwrap();
+    let preview = preview_in(&tx, &id, 0).await.unwrap();
+    assert_eq!(
+        preview.refusals,
+        vec![Refusal::LockedDown {
+            election_event_id: event.to_string()
+        }]
+    );
+
+    // An unfinished reset can always be run again.
+    set_lifecycle_state(&tx, &id, LifecycleState::Resetting)
+        .await
+        .unwrap();
+    assert!(preview_in(&tx, &id, 0).await.unwrap().resetting);
 }
