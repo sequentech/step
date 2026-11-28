@@ -493,15 +493,27 @@ fn a_duplicate_voter_id_is_rejected() {
 }
 #[test]
 fn an_incomplete_or_impossible_date_of_birth_is_surfaced() {
-    // Month/day 99 parse as numbers but are not a real date: a visible problem, not
-    // a silently blank canonical identity.
-    let (sql, xlsx) = overseas_voter_fixture(
-        "",
-        "('v-9000','Bad','Date','Mid','','1990','99','99','90','06','0001A','O')",
-    );
-    let refused = adapt(&sql, &xlsx, &preserving()).unwrap_err();
-    assert_eq!(refused.report.problems[0].code, Code::InvalidValue);
-    assert!(refused.report.problems[0].path.contains("voters"));
+    for (date, column, reason) in [
+        ("'invalid','02','29'", "DOBYEAR", "must be numeric"),
+        ("'1984',NULL,'09'", "DOBMONTH", "is missing"),
+        ("'1990','99','99'", "DOBMONTH", "between 1 and 12"),
+        ("'1981','02','29'", "DOBDAY", "not a real calendar date"),
+    ] {
+        let (sql, xlsx) = overseas_voter_fixture(
+            "",
+            &format!(
+                "('v-9000','Bad','Date','Mid','',{date},'90','06','0001A','O')"
+            ),
+        );
+        let refused = adapt(&sql, &xlsx, &preserving()).unwrap_err();
+        let issue = &refused.report.problems[0];
+        assert_eq!(issue.code, Code::InvalidValue);
+        assert_eq!(
+            issue.path,
+            format!("SQL table voters row 81 column {column}")
+        );
+        assert!(issue.message.contains(reason));
+    }
 }
 #[test]
 fn every_failing_voter_row_is_reported_not_only_the_first() {
@@ -529,7 +541,10 @@ fn every_failing_voter_row_is_reported_not_only_the_first() {
                 "SQL table voters row 81 column PRECINCT"
             ),
             (Code::DuplicateId, "SQL table voters row 82 column ID"),
-            (Code::InvalidValue, "SQL table voters row 83 column DOBYEAR"),
+            (
+                Code::InvalidValue,
+                "SQL table voters row 83 column DOBMONTH"
+            ),
         ]
     );
 }
@@ -2689,14 +2704,14 @@ fn embassy_labels_are_formatted_as_the_registration_options_are() {
 
 #[test]
 fn a_date_of_birth_is_composed_only_from_a_valid_complete_date() {
-    assert_eq!(compose_date_of_birth("1981", "2", "29"), Err(()));
+    assert!(compose_date_of_birth("1981", "2", "29").is_err());
     assert_eq!(
         compose_date_of_birth(" 1984 ", "02", "29"),
         Ok(Some("1984-02-29".to_string()))
     );
     assert_eq!(compose_date_of_birth("", " ", ""), Ok(None));
-    assert_eq!(compose_date_of_birth("1984", "", "1"), Err(()));
-    assert_eq!(compose_date_of_birth("19x4", "1", "1"), Err(()));
+    assert!(compose_date_of_birth("1984", "", "1").is_err());
+    assert!(compose_date_of_birth("19x4", "1", "1").is_err());
 }
 
 /// The overseas fixture's SQL with its `voters` statement replaced by `voters`.
@@ -2733,6 +2748,7 @@ fn a_source_without_the_optional_identity_columns_imports_them_blank() {
         .iter()
         .find(|r| r.text("username") == Some("w-0"))
         .unwrap();
+    assert!(voter.get("sex").is_none());
     for attribute in ["middleName", "suffix", "dateOfBirth"] {
         assert_eq!(
             voter.get(attribute).and_then(Value::as_str),
@@ -3344,7 +3360,11 @@ fn a_defaults_workbook_derives_elections_and_areas_and_the_mail_location_joins_v
             "{prefix} must map to {expected_area} / {expected_embassy}"
         );
     }
-    // Contact and sex stay in the source: nothing beyond the reviewed census.
+    let (date_of_birth, sex) = (col("dateOfBirth"), col("sex"));
+    assert!(v
+        .rows
+        .iter()
+        .all(|row| row[date_of_birth] == "1990-01-02" && row[sex] == "F"));
     assert!(v.rows.iter().all(|r| r[col("email")].is_empty()));
     assert!(v.column("mobile").is_none());
     // The schema has no precinct or abroad status, so neither column is emitted
@@ -5535,11 +5555,10 @@ fn encrypted_sql_source() -> (Vec<u8>, Vec<u8>) {
           'C01','S01',NULL);",
     ).replace("`NAMEONBALLOT` text", "`NAMEONBALLOT` text CHARACTER SET utf8mb4");
     let xlsx = changed_workbook(&xlsx, |sheets| {
-        sheets.push(encrypted_sql_hint(&[
-            "CAND_CODE",
-            "NAMEONBALLOT",
-            "NOMINATEDBY",
-        ]));
+        sheets.push(encrypted_sql_hint(
+            "candidate",
+            &["CAND_CODE", "NAMEONBALLOT", "NOMINATEDBY"],
+        ));
         sheets.push(rows_sheet(
             "Candidates",
             vec![row(
@@ -5555,7 +5574,7 @@ fn encrypted_sql_source() -> (Vec<u8>, Vec<u8>) {
     (format!("SET NAMES latin1;\n{sql}").into_bytes(), xlsx)
 }
 
-fn encrypted_sql_hint(columns: &[&str]) -> Sheet {
+fn encrypted_sql_hint(table: &str, columns: &[&str]) -> Sheet {
     let mut sheet = rows_sheet(
         "EncryptedSqlColumns",
         columns
@@ -5566,7 +5585,7 @@ fn encrypted_sql_hint(columns: &[&str]) -> Sheet {
                     "EncryptedSqlColumns",
                     index + 2,
                     vec![
-                        ("SqlTable", json!("candidate")),
+                        ("SqlTable", json!(table)),
                         ("SqlColumn", json!(column)),
                     ],
                 )
@@ -5637,8 +5656,9 @@ fn encrypted_sql_columns_are_applied_before_mapping_and_workbook_defaults() {
 fn encrypted_sql_empty_hint_preserves_the_ordinary_import() {
     let (sql, xlsx) = fixture();
     let ordinary = adapt(&sql, &xlsx, &reviewed()).unwrap();
-    let xlsx =
-        changed_workbook(&xlsx, |sheets| sheets.push(encrypted_sql_hint(&[])));
+    let xlsx = changed_workbook(&xlsx, |sheets| {
+        sheets.push(encrypted_sql_hint("candidate", &[]))
+    });
     let with_empty = adapt(&sql, &xlsx, &reviewed()).unwrap();
     assert_ne!(
         with_empty.summary.workbook_sha256,
@@ -5672,7 +5692,7 @@ fn encrypted_sql_hint_errors_precede_the_credential_prompt() {
         (vec!["NAMEONBALLOT", "NAMEONBALLOT"], "more than once"),
     ] {
         let xlsx = changed_workbook(&ordinary, |sheets| {
-            sheets.push(encrypted_sql_hint(&column_names))
+            sheets.push(encrypted_sql_hint("candidate", &column_names))
         });
         let refused = adapt(&sql, &xlsx, &reviewed()).unwrap_err();
         let issue = &refused.report.problems[0];
@@ -5681,7 +5701,7 @@ fn encrypted_sql_hint_errors_precede_the_credential_prompt() {
         assert!(issue.path.contains("EncryptedSqlColumns"));
     }
     let xlsx = changed_workbook(&ordinary, |sheets| {
-        let mut hint = encrypted_sql_hint(&[]);
+        let mut hint = encrypted_sql_hint("candidate", &[]);
         hint.headers[1] = "WrongHeader".into();
         sheets.push(hint);
     });
@@ -5757,4 +5777,100 @@ fn encrypted_sql_columns_validate_declared_keys_after_decryption() {
     assert!(refused.report.problems[0]
         .message
         .contains("declared source key"));
+}
+
+fn encrypted_voter_birth_dates(
+    first_sex_literal: &str,
+    second_sex_literal: &str,
+    additional_encrypted_columns: &[&str],
+) -> (Vec<u8>, Vec<u8>) {
+    let (sql, xlsx) = overseas_voter_fixture("", "");
+    // py3rijndael 0.3.3 ciphertext for 1984/03/09 and 2000/02/29.
+    let voters = format!(
+        "CREATE TABLE `voters` (
+            `ID` text, `FIRSTNAME` text, `LASTNAME` text,
+            `COUNTRY` text, `EMBASSY` text, `PRECINCT` text, `ABROADSTATUS` text,
+            `DOBYEAR` varchar(44) DEFAULT NULL, `DOBMONTH` varchar(44) DEFAULT NULL,
+            `DOBDAY` varchar(44) DEFAULT NULL, `SEX` varchar(44) DEFAULT NULL
+        ); INSERT INTO `voters` VALUES
+            ('v-1','First','Example','90','06','0001A','O',
+             'ttmETKTg2a6QeofXOgu5RO0Su5lihm6kDxmptojwQz8=',
+             'NgsuWxN3ghDYyyX9Um7GXii5K/kOCmrLn8o9l3rn42o=',
+             'VLJeiv/j0Emplhpezjo4iyXPGMba31+mV6OdwfVlFYk=',{first_sex_literal}),
+            ('v-2','Second','Example','90','06','0001A','O',
+             'dCliNlp28pXgSkoN1Ls+G6/qzUyZEjuJWWIXIogcAPc=',
+             'Jb+g3l4a941FtIYZL/7bsSlSPfQHzSRIlM5AN+i3Yt4=',
+             'HHV7KxbNqXg8tMKwUMV3Ayn/mudROIZ7YW0Ofr7DPBk=',{second_sex_literal}),
+            ('v-3','Third','Example','90','06','0001A','O',NULL,NULL,NULL,NULL);"
+    );
+    let mut columns = vec!["DOBYEAR", "DOBMONTH", "DOBDAY"];
+    columns.extend_from_slice(additional_encrypted_columns);
+    let xlsx = changed_workbook(&xlsx, |sheets| {
+        sheets.push(encrypted_sql_hint("voters", &columns));
+    });
+    (with_voters(sql, &voters), xlsx)
+}
+
+#[test]
+fn encrypted_sql_birth_date_parts_and_sex_reach_the_census() {
+    for (first_sex, second_sex, additional_columns) in [
+        ("'M'", "'F'", [].as_slice()),
+        (
+            "'Lcir02R+lTQRQvWxTYtjoLxl8E7iULC+ePy3ek98ubY='",
+            "'H33wBo+roA/vGs28BMf8hwyPDS1/2LuOpylS1+hRIr4='",
+            ["SEX"].as_slice(),
+        ),
+    ] {
+        let (sql, xlsx) = encrypted_voter_birth_dates(
+            first_sex,
+            second_sex,
+            additional_columns,
+        );
+        let adapted = adapt_with_sql_column_credentials(
+            &sql,
+            &xlsx,
+            &preserving(),
+            Some(&test_sql_column_credentials()),
+        )
+        .unwrap();
+        let built = build(
+            &adapted.workbook,
+            &TemplateSet::builtin().unwrap(),
+            &BuildOptions::default(),
+            &Sources::default(),
+        )
+        .unwrap();
+        let census = built.voters;
+        let date = census.column("dateOfBirth").unwrap();
+        let sex = census.column("sex").expect("sex in the exported census");
+        let source_month = census.column("source_dob_month").unwrap();
+        assert_eq!(census.rows.len(), 3);
+        assert_eq!(
+            (&*census.rows[0][date], &*census.rows[0][sex]),
+            ("1984-03-09", "M")
+        );
+        assert_eq!(
+            (&*census.rows[1][date], &*census.rows[1][sex]),
+            ("2000-02-29", "F")
+        );
+        assert_eq!(census.rows[0][source_month], "03");
+        assert_eq!((&*census.rows[2][date], &*census.rows[2][sex]), ("", ""));
+    }
+}
+
+#[test]
+fn encrypted_sql_voter_rejects_an_invalid_sex_code_at_its_source() {
+    let (sql, xlsx) =
+        encrypted_voter_birth_dates("'invalid-synthetic-sex'", "'F'", &[]);
+    let error = adapt_with_sql_column_credentials(
+        &sql,
+        &xlsx,
+        &preserving(),
+        Some(&test_sql_column_credentials()),
+    )
+    .unwrap_err();
+    let issue = &error.report.problems[0];
+    assert_eq!(issue.code, Code::InvalidValue);
+    assert_eq!(issue.path, "SQL table voters row 1 column SEX");
+    assert!(!format!("{issue:?}").contains("invalid-synthetic-sex"));
 }
