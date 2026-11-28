@@ -561,6 +561,17 @@ mod tests {
             "missing-hsm-ca",
             "unsealable-name",
             "zero-hold",
+            "sealed-ca",
+            "missing-board",
+            "missing-name",
+            "missing-platform",
+            "missing-keycloak",
+            "keycloak-not-a-url",
+            "missing-realm",
+            "missing-client",
+            "missing-hsm-url",
+            "missing-hsm-certificate",
+            "missing-hsm-key",
         ] {
             let mut child = Command::new(std::env::current_exe().unwrap());
             child
@@ -626,6 +637,42 @@ mod tests {
                 "zero-hold" => {
                     child.env(TRUSTEE_KEYS_MAX_HOLD_SECONDS, "0");
                 }
+                "sealed-ca" => {
+                    child.env(
+                        TRUSTEE_KEYCLOAK_CA_FILE,
+                        tmp.path().join("ca.pem"),
+                    );
+                }
+                "missing-board" => {
+                    child.env_remove(B4_URL);
+                }
+                "missing-name" => {
+                    child.env_remove(TRUSTEE_NAME);
+                }
+                "missing-platform" => {
+                    child.env_remove(TRUSTEE_PLATFORM_URL);
+                }
+                "missing-keycloak" => {
+                    child.env_remove(TRUSTEE_KEYCLOAK_URL);
+                }
+                "keycloak-not-a-url" => {
+                    child.env(TRUSTEE_KEYCLOAK_URL, "id.fixture.invalid");
+                }
+                "missing-realm" => {
+                    child.env_remove(TRUSTEE_KEYCLOAK_REALM);
+                }
+                "missing-client" => {
+                    child.env_remove(TRUSTEE_KEYCLOAK_CLIENT_ID);
+                }
+                "missing-hsm-url" => {
+                    child.env_remove(TRUSTEE_HSM_URL);
+                }
+                "missing-hsm-certificate" => {
+                    child.env_remove(TRUSTEE_HSM_CLIENT_CERT_FILE);
+                }
+                "missing-hsm-key" => {
+                    child.env_remove(TRUSTEE_HSM_CLIENT_KEY_FILE);
+                }
                 _ => {}
             }
             let result = child.output().unwrap();
@@ -652,7 +699,7 @@ mod tests {
         };
         let result = StartConfig::read(Some(String::new()), Some(keys_flag));
         match case.as_str() {
-            "sealed" | "sealed-hold" => {
+            "sealed" | "sealed-hold" | "sealed-ca" => {
                 let actual = match result {
                     Ok(StartConfig::HsmSealed(actual)) => actual,
                     Ok(StartConfig::SelfHeld(_)) => panic!("read as self-held"),
@@ -669,7 +716,13 @@ mod tests {
                 assert_eq!(account.realm, "fixture-realm");
                 assert_eq!(account.client_id, "fixture-sealed-client");
                 assert_eq!(account.client_secret, "fixture-client");
-                assert!(account.keycloak_ca_file.is_none());
+                match &account.keycloak_ca_file {
+                    Some(file) => {
+                        assert_eq!(case, "sealed-ca");
+                        assert!(file.ends_with("ca.pem"));
+                    }
+                    None => assert_ne!(case, "sealed-ca"),
+                }
                 assert_eq!(actual.hsm.url, "https://hsm.fixture.invalid:8443");
                 assert!(actual.hsm.ca_file.ends_with("hsm-ca.pem"));
                 assert!(actual
@@ -677,7 +730,7 @@ mod tests {
                     .client_certificate_file
                     .ends_with("cert.pem"));
                 assert!(actual.hsm.client_key_file.ends_with("key.pem"));
-                let hold = if case == "sealed" { 86_400 } else { 3600 };
+                let hold = if case == "sealed-hold" { 3600 } else { 86_400 };
                 assert_eq!(actual.max_hold, Duration::from_secs(hold));
             }
             "default-self-held" => match result {
@@ -704,6 +757,17 @@ mod tests {
                     "missing-hsm-ca" => TRUSTEE_HSM_CA_FILE,
                     "unsealable-name" => TRUSTEE_NAME,
                     "zero-hold" => TRUSTEE_KEYS_MAX_HOLD_SECONDS,
+                    "missing-board" => B4_URL,
+                    "missing-name" => TRUSTEE_NAME,
+                    "missing-platform" => TRUSTEE_PLATFORM_URL,
+                    "missing-keycloak" | "keycloak-not-a-url" => {
+                        TRUSTEE_KEYCLOAK_URL
+                    }
+                    "missing-realm" => TRUSTEE_KEYCLOAK_REALM,
+                    "missing-client" => TRUSTEE_KEYCLOAK_CLIENT_ID,
+                    "missing-hsm-url" => TRUSTEE_HSM_URL,
+                    "missing-hsm-certificate" => TRUSTEE_HSM_CLIENT_CERT_FILE,
+                    "missing-hsm-key" => TRUSTEE_HSM_CLIENT_KEY_FILE,
                     _ => unreachable!(),
                 };
                 let error = match result {

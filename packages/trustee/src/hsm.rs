@@ -216,7 +216,13 @@ fn read(path: &Path, name: &str) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::tests::{pem_block, serve, Request, DAMAGED_PEM};
+    use protocol_board::sealed_keys::{
+        MemberAuthorization, TrusteeKeysPurpose,
+    };
     use serde_json::json;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
 
     /// Not real keys: a recognisable text to look for in the failures.
     const KEYS: &str = "T3BlbmVkS2V5czVjMmE=";
@@ -322,6 +328,8 @@ mod tests {
         let not_pem = tmp.path().join("not-pem");
         let secret = "FixtureKeyMaterial7f3a";
         std::fs::write(&not_pem, secret).unwrap();
+        let damaged = tmp.path().join("damaged.pem");
+        std::fs::write(&damaged, DAMAGED_PEM).unwrap();
         let settings = |url: &str, ca_file: PathBuf| HsmSettings {
             url: url.to_string(),
             ca_file,
@@ -342,7 +350,214 @@ mod tests {
                 settings("https://hsm.site.test", not_pem.clone()),
                 "the HSM service's CA file",
             ),
+            (
+                settings("https://hsm.site.test", damaged),
+                "the HSM service's CA file is not PEM",
+            ),
         ] {
+            let error = match HsmClient::new(&settings) {
+                Ok(_) => panic!("the client was built"),
+                Err(err) => format!("{err:#}"),
+            };
+            assert!(error.contains(expected), "{error}");
+            assert!(!error.contains(secret), "{error}");
+        }
+    }
+
+    /// Not a real token: a recognisable text to look for in the failures.
+    const TOKEN: &str = "FixtureStepUpToken9d1e";
+
+    /// A client whose calls go to `origin` over plain HTTP. What a call
+    /// sends and how its answer is read are the same either way; the TLS
+    /// is `HsmClient::new`'s.
+    fn plain_client(origin: &str) -> HsmClient {
+        let origin = reqwest::Url::parse(origin).unwrap();
+        HsmClient {
+            http: reqwest::Client::builder().no_proxy().build().unwrap(),
+            seal_url: origin.join(TRUSTEE_KEYS_SEAL_PATH).unwrap(),
+            open_url: origin.join(TRUSTEE_KEYS_OPEN_PATH).unwrap(),
+        }
+    }
+
+    fn seal_request() -> TrusteeKeysSeal {
+        TrusteeKeysSeal::new(
+            "event-1".into(),
+            "ceremony-1".into(),
+            b"fixture keys",
+        )
+    }
+
+    fn open_request() -> TrusteeKeysOpen {
+        TrusteeKeysOpen {
+            file: serde_json::from_value(sealed_file()).unwrap(),
+            authorization: MemberAuthorization {
+                token: TOKEN.into(),
+                member: "member-1".into(),
+                election_event_id: "event-1".into(),
+                keys_ceremony_id: "ceremony-1".into(),
+                purpose: TrusteeKeysPurpose::Check {},
+            },
+        }
+    }
+
+    fn json_body(request: &Request) -> serde_json::Value {
+        assert_eq!(request.headers["content-type"], "application/json");
+        serde_json::from_slice(&request.body).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_seal_and_an_open_post_their_request_to_their_path_and_read_the_answer(
+    ) {
+        let file = sealed_file().to_string();
+        let opened = json!({"keys": KEYS}).to_string();
+        let (url, server) =
+            serve(vec![(200, file.as_str()), (200, opened.as_str())]);
+        let client = plain_client(&url);
+
+        let seal = seal_request();
+        let sealed = client.seal(&seal).await.unwrap();
+        assert_eq!(serde_json::to_value(&sealed).unwrap(), sealed_file());
+        let open = open_request();
+        assert_eq!(client.open(&open).await.unwrap().keys, KEYS);
+
+        let requests = server.join().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].line, "POST /v1/trustee-keys/seal HTTP/1.1");
+        assert_eq!(
+            json_body(&requests[0]),
+            serde_json::to_value(&seal).unwrap()
+        );
+        assert_eq!(requests[1].line, "POST /v1/trustee-keys/open HTTP/1.1");
+        assert_eq!(
+            json_body(&requests[1]),
+            serde_json::to_value(&open).unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refused_or_unreadable_answer_to_a_call_is_its_failure() {
+        let used =
+            json!({"error": "this sign-in was already used", "code": "conflict"})
+                .to_string();
+        for (status, body, code) in [
+            (409, used.as_str(), TrusteeActionFailure::SignInAgain),
+            (503, "", TrusteeActionFailure::HsmUnavailable),
+            (200, "not the keys", TrusteeActionFailure::HsmUnavailable),
+        ] {
+            let (url, server) = serve(vec![(status, body)]);
+            let failure =
+                failure(plain_client(&url).open(&open_request()).await);
+            assert_eq!(failure.code, code, "{status}");
+            assert!(
+                failure.detail.contains(&status.to_string()),
+                "{failure:?}"
+            );
+            assert!(!failure.detail.contains(TOKEN), "{failure:?}");
+            assert_eq!(server.join().unwrap().len(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_call_that_gets_no_answer_is_the_service_out_of_reach() {
+        // A local port nothing listens on any more.
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let client = plain_client(&format!("http://127.0.0.1:{port}"));
+        assert_eq!(
+            failure(client.seal(&seal_request()).await),
+            HsmFailure {
+                code: TrusteeActionFailure::HsmUnavailable,
+                detail: "The HSM service could not be reached".into(),
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn an_answer_cut_short_is_reported_by_its_status_alone() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut reader = BufReader::new(&stream);
+            let mut length = 0;
+            loop {
+                let mut header = String::new();
+                reader.read_line(&mut header).unwrap();
+                if header == "\r\n" {
+                    break;
+                }
+                let announced = header
+                    .split_once(':')
+                    .filter(|(name, _)| {
+                        name.eq_ignore_ascii_case("content-length")
+                    })
+                    .map(|(_, value)| value.trim().parse::<usize>().unwrap());
+                if let Some(announced) = announced {
+                    length = announced;
+                }
+            }
+            let mut request = vec![0; length];
+            reader.read_exact(&mut request).unwrap();
+            // More is announced than is sent before the connection closes.
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 64\r\nConnection: close\r\n\r\n{{\"keys\": \"").unwrap();
+        });
+        let failure = failure(plain_client(&url).open(&open_request()).await);
+        server.join().unwrap();
+        assert_eq!(
+            failure,
+            HsmFailure {
+                code: TrusteeActionFailure::HsmUnavailable,
+                detail: "The HSM service answered 200".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn a_client_whose_certificate_and_key_cannot_be_used_is_refused_without_quoting_them(
+    ) {
+        let tmp = tempfile::tempdir().unwrap();
+        let write = |name: &str, contents: &str| {
+            let path = tmp.path().join(name);
+            std::fs::write(&path, contents).unwrap();
+            path
+        };
+        let secret = "FixtureKeyMaterial7f3a";
+        let ca = write("ca.pem", &pem_block("CERTIFICATE"));
+        let not_pem = write("not-pem", secret);
+        let certificate = write("certificate.pem", &pem_block("CERTIFICATE"));
+        let key = write("key.pem", &pem_block("PRIVATE KEY"));
+        let absent = tmp.path().join("absent");
+
+        for (client_certificate_file, client_key_file, expected) in [
+            (
+                absent.clone(),
+                key.clone(),
+                "cannot read the HSM client certificate file",
+            ),
+            (
+                certificate.clone(),
+                absent,
+                "cannot read the HSM client key file",
+            ),
+            (
+                not_pem.clone(),
+                not_pem,
+                "the HSM client certificate and key cannot be used",
+            ),
+            (certificate, key, "building the HSM service's client"),
+        ] {
+            let settings = HsmSettings {
+                url: "https://hsm.site.test".to_string(),
+                ca_file: ca.clone(),
+                client_certificate_file,
+                client_key_file,
+            };
             let error = match HsmClient::new(&settings) {
                 Ok(_) => panic!("the client was built"),
                 Err(err) => format!("{err:#}"),

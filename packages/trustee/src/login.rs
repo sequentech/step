@@ -335,3 +335,48 @@ mod otp_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod grant_tests {
+    use super::*;
+
+    /// The token requests of a login go to its realm and name its client,
+    /// with the client's secret when it has one, whichever grant it uses.
+    #[test]
+    fn a_login_names_its_realm_client_and_secret_for_either_grant() {
+        let password = Login::Password(Credentials {
+            keycloak_url: "https://id.fixture.invalid".into(),
+            realm: "tenant-a".into(),
+            client_id: "public-client".into(),
+            client_secret: None,
+            username: "trustee1".into(),
+            password: "fixture-password".into(),
+            otp_file: None,
+            keycloak_ca_file: None,
+        });
+        let account = Login::ClientCredentials(ServiceAccount {
+            keycloak_url: "https://id.fixture.invalid".into(),
+            realm: "tenant-b".into(),
+            client_id: "sealed-client".into(),
+            client_secret: "fixture-client-secret".into(),
+            keycloak_ca_file: None,
+        });
+        assert_eq!(
+            (
+                password.realm(),
+                password.client_id(),
+                password.client_secret()
+            ),
+            ("tenant-a", "public-client", None)
+        );
+        assert_eq!(
+            (
+                account.realm(),
+                account.client_id(),
+                account.client_secret()
+            ),
+            ("tenant-b", "sealed-client", Some("fixture-client-secret"))
+        );
+        assert_eq!(password.keycloak_url(), account.keycloak_url());
+    }
+}
