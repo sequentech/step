@@ -155,18 +155,23 @@ test("generates and publishes after gold login, then starts, pauses and closes o
         order_by: {created_at: "desc"},
     })
     expect(portal.graphql.callsTo("GenerateBallotPublication")).toHaveLength(0)
-    // A slow navigation leaves the non-gold tab live long enough for its ordinary
-    // event polling to rerender. The real OIDC exchange must still run and resume once.
-    await page.route(
-        (url) => url.pathname.endsWith("/protocol/openid-connect/auth"),
-        async (route) => {
-            const reads = () => portal.graphql.callsTo("sequent_backend_election_event").length
-            const before = reads()
-            await expect.poll(reads).toBeGreaterThan(before + 1)
-            await route.fallback()
-        },
-        {times: 1}
-    )
+    // Let the old, non-gold tab refresh while the browser makes the step-up's
+    // real PKCE challenge. Do not change its input, result, or OIDC handling.
+    await page.exposeFunction("waitForEventRefreshBeforeGold", async () => {
+        const reads = () => portal.graphql.callsTo("sequent_backend_election_event").length
+        const before = reads()
+        await expect.poll(reads).toBeGreaterThan(before + 1)
+    })
+    await page.evaluate(() => {
+        const digest = crypto.subtle.digest.bind(crypto.subtle)
+        crypto.subtle.digest = async (...args) => {
+            crypto.subtle.digest = digest
+            await (
+                window as Window & {waitForEventRefreshBeforeGold: () => Promise<void>}
+            ).waitForEventRefreshBeforeGold()
+            return digest(...args)
+        }
+    })
     await page.getByRole("button", {name: "Generate Publication", exact: true}).click()
     await expect.poll(() => portal.graphql.callsTo("GenerateBallotPublication").length).toBe(1)
     await expect.poll(() => portal.graphql.callsTo("GetTaskById").length).toBeGreaterThan(0)
