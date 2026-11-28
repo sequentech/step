@@ -21,14 +21,16 @@ use crate::postgres::keys_ceremony;
 use crate::postgres::trustee;
 use crate::services::ceremonies::serialize_logs::*;
 use crate::services::election_event_board::get_election_event_board;
+use crate::services::trustee_registration::TrusteeKeysError;
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
 use protocol_board::{generate_manager, initial_trustees, Committee, DkgBoard, RawTrusteeRecord};
 use sequent_core::services::jwt::JwtClaims;
 use sequent_core::types::ceremonies::{
-    CeremoniesPolicy, KeysCeremonyExecutionStatus, KeysCeremonyStatus,
+    CeremoniesPolicy, KeysCeremonyExecutionStatus, KeysCeremonyStatus, TrusteeKeysCustody,
 };
 use sequent_core::types::hasura::core::KeysCeremony;
+use std::collections::HashMap;
 use tracing::{event, info, instrument, Level};
 
 /// Immutable custody challenge of a listed trustee. No private keys leave the runner.
@@ -306,12 +308,26 @@ where
         policy,
     } = request;
 
+    // No runner registers new keys for these trustees until the ceremony is
+    // stored with the keys read here.
+    store.lock_trustee_registration_shared(tenant_id).await?;
     // verify trustee names and fetch their objects to get their ids
     let trustees = store
         .trustees_by_name(tenant_id, &trustee_names)
         .await
         .with_context(|| "can't find trustees")?;
     validate_new_ceremony_trustees(trustee_names.len(), trustees.len(), threshold)?;
+    let custodies = trustees
+        .iter()
+        .map(|row| Ok((row.name.clone(), trustee::trustee_custody(row)?)))
+        .collect::<Result<HashMap<_, _>>>()?;
+    let sealed = custodies
+        .values()
+        .filter(|custody| **custody == TrusteeKeysCustody::HSM_SEALED)
+        .count();
+    if sealed > 0 && policy == CeremoniesPolicy::AUTOMATED_CEREMONIES {
+        return Err(TrusteeKeysError::AutomatedCeremony.into());
+    }
 
     // get the election event
     let election_event = store.election_event(tenant_id, election_event_id).await?;
@@ -355,13 +371,26 @@ where
     let committee = Committee::new(&raw_trustees)?;
     let manager = generate_manager();
     let dkg = DkgBoard::new(&keys_ceremony_uuid, &manager, &committee, threshold)?;
+    let mut ceremony_trustees = initial_trustees(&committee);
+    for ceremony_trustee in &mut ceremony_trustees {
+        if let Some(custody) = custodies.get(&Some(ceremony_trustee.name.clone())) {
+            ceremony_trustee.keys_custody = *custody;
+        }
+    }
+    if sealed > 0 {
+        info!(
+            keys_ceremony_id = %keys_ceremony_id,
+            "starting a keys ceremony with {sealed} of its {} trustees' keys sealed to the HSM",
+            ceremony_trustees.len()
+        );
+    }
     let status = serde_json::to_value(KeysCeremonyStatus {
         stop_date: None,
         public_key: None,
         public_key_hash: None,
         failure: None,
         logs: generate_keys_initial_log_at(&trustee_names, clock.now()),
-        trustees: initial_trustees(&committee),
+        trustees: ceremony_trustees,
     })?;
     let is_default = election_id.is_none();
 

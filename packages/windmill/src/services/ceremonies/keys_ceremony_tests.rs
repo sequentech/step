@@ -847,3 +847,72 @@ fn malformed_ceremony_status_cannot_hide_a_reported_public_key() {
         CeremonyPublicKeyState::NotOnBoard
     );
 }
+
+/// The fixture, with `name`'s keys sealed to the HSM.
+fn with_sealed_trustee(fixture: Fixture, name: &str) -> Fixture {
+    for trustee in fixture.store.tables().trustees.iter_mut() {
+        if trustee.name.as_deref() == Some(name) {
+            trustee.annotations = Some(json!({"keys_custody": "HSM_SEALED"}));
+        }
+    }
+    fixture
+}
+
+#[tokio::test]
+async fn a_ceremony_records_each_trustees_keys_custody() {
+    let fixture = with_sealed_trustee(Fixture::new(), OTHER_TRUSTEE);
+
+    fixture
+        .create(creation(Some(ELECTION), 2, &[TRUSTEE, OTHER_TRUSTEE]))
+        .await
+        .unwrap();
+
+    // A trustee that holds its own keys is written as before.
+    assert_eq!(
+        fixture.ceremony(NEW_CEREMONY).status.unwrap()["trustees"],
+        json!([
+            {"name": "trustee1", "status": "WAITING"},
+            {"name": "trustee2", "status": "WAITING", "keys_custody": "HSM_SEALED"},
+        ])
+    );
+}
+
+#[tokio::test]
+async fn an_automated_ceremony_with_a_sealed_trustee_is_refused_before_anything_is_stored() {
+    let fixture = with_sealed_trustee(Fixture::new(), TRUSTEE);
+
+    let error = fixture
+        .create(KeysCeremonyRequest {
+            policy: CeremoniesPolicy::AUTOMATED_CEREMONIES,
+            ..creation(Some(ELECTION), 2, &[TRUSTEE, OTHER_TRUSTEE])
+        })
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        error.downcast_ref::<TrusteeKeysError>(),
+        Some(&TrusteeKeysError::AutomatedCeremony)
+    );
+    assert!(fixture.nothing_created());
+    assert!(fixture.audit.entries().is_empty());
+
+    // A manual one starts.
+    fixture
+        .create(creation(Some(ELECTION), 2, &[TRUSTEE, OTHER_TRUSTEE]))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn the_trustees_are_read_while_their_registrations_are_locked() {
+    let fixture = Fixture::new();
+
+    fixture
+        .create(creation(Some(ELECTION), 2, &[TRUSTEE, OTHER_TRUSTEE]))
+        .await
+        .unwrap();
+
+    let tables = fixture.store.tables();
+    assert_eq!(tables.registration_locks, vec![TENANT.to_string()]);
+    assert_eq!(tables.trustee_reads_locked, vec![true]);
+}
