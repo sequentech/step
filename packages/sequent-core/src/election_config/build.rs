@@ -53,9 +53,16 @@ pub use tables::{
 /// with no information in it, and the importer overwrites these anyway.
 pub const DEFAULT_CREATED_AT: &str = "2026-01-01T00:00:00.000000Z";
 
-/// Bundle format version written when neither a base export nor an option says
-/// otherwise.
-pub const DEFAULT_VERSION: &str = "v10.0.0";
+/// Bundle format version written when the base export does not say otherwise.
+///
+/// The platform line this crate belongs to ([`PLATFORM_VERSION`]), because the
+/// bundle has the shape this crate's importer reads. A base export's own string
+/// `version` is still carried verbatim: the Admin Portal's historical import
+/// passes the running platform's `APP_VERSION` that way, and an existing
+/// export keeps the version it was written by.
+///
+/// [`PLATFORM_VERSION`]: crate::util::version::PLATFORM_VERSION
+pub const DEFAULT_VERSION: &str = crate::util::version::PLATFORM_VERSION;
 
 /// The bundle's signing configuration, carried over from a base export.
 const SIGNING_RULES_KEY: &str = "signing_rules";
@@ -107,7 +114,11 @@ pub fn control_columns(sheet_key: &str) -> &'static [&'static str] {
         ],
         SHEET_ELECTIONS => &[IVR_I18N_COLUMN],
         SHEET_CONTESTS => &["election.external_id", IVR_I18N_COLUMN],
-        SHEET_CANDIDATES => &["contest.external_id", IVR_I18N_COLUMN],
+        SHEET_CANDIDATES => &[
+            "contest.external_id",
+            IVR_I18N_COLUMN,
+            super::workbook_photo::COLUMN,
+        ],
         SHEET_AREAS => &["parent.external_id"],
         SHEET_AREA_CONTESTS => &["area.external_id", "contest.external_id"],
         SHEET_SCHEDULED_EVENTS => &[
@@ -139,9 +150,17 @@ pub const PARAMETER_PREFIXES: &[&str] = &[
     "election_event.",
 ];
 
+pub(super) const WORKBOOK_TENANT_PARAMETER: &str = "tenant_package";
+
 /// Parameters the builder acts on directly rather than carrying as metadata.
-pub const HANDLED_PARAMETERS: &[&str] =
-    &["tenant_id", realm::PARAM_LOGIN_CUSTOM_CSS];
+pub const HANDLED_PARAMETERS: &[&str] = &[
+    WORKBOOK_TENANT_PARAMETER,
+    "tenant_id",
+    super::messaging_config::PARAMETER,
+    realm::PARAM_LOGIN_CUSTOM_CSS,
+    realm::PARAM_EVENT_REALM,
+    realm::PARAM_EVENT_REALM_SOURCE_ID,
+];
 
 /// Fields of a base entity that describe *that* event rather than the platform's
 /// defaults, and so must not leak into a new one.
@@ -206,7 +225,7 @@ const SCRUB_AREA: &[&str] = &[
 ];
 
 /// What a caller may vary about a build.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct BuildOptions {
     /// The tenant id to write into the file.
     ///
@@ -272,6 +291,13 @@ pub struct BuildOptions {
     /// `.unwrap_or_default()` and becomes an empty string, so the ceremony
     /// imports with a member who does not exist and nothing reports it.
     pub keys_ceremony: Option<KeysCeremonyPlan>,
+
+    /// Whether the census leaves voters' contact details to enrollment.
+    ///
+    /// A historical census carries no email or mobile: enrollment collects them.
+    /// Warning that such voters cannot be sent a one-time code would then be true
+    /// of every voter and say nothing.
+    pub census_contacts_at_enrollment: bool,
 
     /// Whether the key ceremony is run by people or by the platform.
     ///
@@ -364,7 +390,7 @@ impl ImageFile {
 }
 
 /// A built bundle: the JSON document and what was worth saying about it.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Bundle {
     pub slug: String,
     pub tenant_id: String,
@@ -416,6 +442,10 @@ pub struct Bundle {
     /// event import.
     pub admin_realm_patch: Map<String, Value>,
 
+    /// Noncredential tenant sections from the workbook, for deliveries only.
+    #[cfg(feature = "election_config_archive")]
+    pub(super) workbook_tenant_artifacts: Vec<super::archive::Artifact>,
+
     /// The preset that was applied, if any.
     pub auth_preset: Option<&'static str>,
 
@@ -434,6 +464,12 @@ pub fn build(
     options: &BuildOptions,
     sources: &Sources,
 ) -> Result<Bundle, Report> {
+    super::demo_credentials::reject_ordinary_credentials(workbook.sheets())?;
+    super::portable_messaging::validate_workbook_sheets(
+        workbook.sheets(),
+        options.base_export.as_ref(),
+    )
+    .map_err(Report::from_problem)?;
     Builder::new(workbook, templates, options, sources)?.build()
 }
 
@@ -481,6 +517,8 @@ struct Builder<'a> {
     contest_ids: Vec<(String, String)>,
     area_ids: Vec<(String, String)>,
     area_names: Vec<(String, String)>,
+    /// See [`BuildOptions::census_contacts_at_enrollment`].
+    census_contacts_at_enrollment: bool,
 }
 
 impl<'a> Builder<'a> {
@@ -550,6 +588,8 @@ impl<'a> Builder<'a> {
             contest_ids: Vec::new(),
             area_ids: Vec::new(),
             area_names: Vec::new(),
+            census_contacts_at_enrollment: options
+                .census_contacts_at_enrollment,
         };
 
         builder.parameters = builder.read_parameters();
@@ -571,11 +611,28 @@ impl<'a> Builder<'a> {
         let candidates = self.build_candidates();
         let areas = self.build_areas();
         let area_contests = self.build_area_contests();
-        let event = self.build_election_event();
+        let event = self.build_election_event(&elections);
         // After the event, because a stale base event id is swapped out of the
         // realm's URLs and that id comes from the base export.
         let realm = self.build_realm();
         let admin_realm_patch = self.admin_realm_patch();
+        // Validate the effective realm after explicit overrides; a standalone
+        // patch is checked too, before any artifact can carry a placeholder.
+        let credential_source = if realm.is_null() {
+            Value::Object(self.realm_patch.patch.clone())
+        } else {
+            realm.clone()
+        };
+        if let Err(problem) =
+            super::scanovate::validate_authoring(&credential_source)
+        {
+            self.report.push(problem);
+        }
+        if let Some(notice) =
+            super::scanovate::credential_notice(&credential_source)
+        {
+            self.report.push(notice);
+        }
 
         // **No keys ceremony, ever, from either path.**
         //
@@ -760,6 +817,18 @@ impl<'a> Builder<'a> {
             "version": version,
         });
 
+        match super::messaging_config::from_rows(
+            self.workbook.rows(SHEET_PARAMETERS),
+            &self.base_export,
+            &self.election_ids,
+        ) {
+            Ok(Some(config)) => {
+                export[super::messaging_config::PARAMETER] = config
+            }
+            Ok(None) => {}
+            Err(problem) => self.report.push(problem),
+        }
+
         // How the event signs its protected actions belongs to the event as a
         // whole, so a base export's configuration is carried over as it is:
         // that is how a client's preset (its rules and certificate checks)
@@ -774,6 +843,40 @@ impl<'a> Builder<'a> {
             }
         }
 
+        // The workbook's own signing sheets, field by field, over the base
+        // export: a sheet is what the author (or the plan, or the historical
+        // source) said, and a sheet with no rows says "no rules". An absent
+        // sheet leaves the base export's value, or nothing.
+        match crate::election_config::signing_sheet::PlannedSigning::from_workbook(
+            self.workbook,
+        ) {
+            Ok(signing) => {
+                if let Some(rules) = signing.rules {
+                    export[SIGNING_RULES_KEY] = serde_json::to_value(rules)
+                        .expect("signing rules serialize");
+                }
+                if let Some(checks) = signing.checks {
+                    export[SIGNING_CHECKS_KEY] = serde_json::to_value(checks)
+                        .expect("certificate checks serialize");
+                }
+                if let Some(matrix) = signing.approval_matrix {
+                    export[APPROVAL_MATRIX_KEY] = matrix;
+                }
+            }
+            Err(problems) => {
+                for problem in problems {
+                    self.report.push(problem);
+                }
+            }
+        }
+
+        if let Err(problem) =
+            super::signing_sheet::require_signing_receiver(&export)
+        {
+            self.report.push(problem);
+            return Err(self.report);
+        }
+
         // Built after the entities, because every one of these resolves an
         // external_id against them.
         let voters = self.build_voters();
@@ -782,6 +885,26 @@ impl<'a> Builder<'a> {
         let admin_users = self.build_admin_users();
         let role_permissions = self.build_role_permissions();
         let templates = self.build_templates();
+        #[cfg(feature = "election_config_archive")]
+        let workbook_tenant_artifacts =
+            match super::tenant_package::workbook_artifacts(
+                self.workbook.rows(SHEET_PARAMETERS),
+                &self.tenant_id,
+            ) {
+                Ok(artifacts) => artifacts,
+                Err(problem) => {
+                    self.report.push(problem);
+                    Vec::new()
+                }
+            };
+
+        #[cfg(not(feature = "election_config_archive"))]
+        if self.parameter(WORKBOOK_TENANT_PARAMETER).is_some() {
+            self.warn(
+                WORKBOOK_TENANT_PARAMETER,
+                "tenant settings are omitted because this build does not support delivery archives",
+            );
+        }
 
         if self.report.has_errors() {
             return Err(self.report);
@@ -804,6 +927,8 @@ impl<'a> Builder<'a> {
             materials: material_files,
             realm_patch: self.realm_patch,
             admin_realm_patch,
+            #[cfg(feature = "election_config_archive")]
+            workbook_tenant_artifacts,
             auth_preset: self.auth_preset.map(|preset| preset.name),
             warnings: self.report,
         })
@@ -1080,7 +1205,7 @@ impl<'a> Builder<'a> {
         merged
     }
 
-    fn build_election_event(&mut self) -> Value {
+    fn build_election_event(&mut self, elections: &Value) -> Value {
         let context = json!({
             "id": self.event_id,
             "tenant_id": self.tenant_id,
@@ -1093,6 +1218,20 @@ impl<'a> Builder<'a> {
         let event_id = self.event_id.clone();
         let tenant_id = self.tenant_id.clone();
         let base = self.base("election_event", SCRUB_EVENT);
+        // Unscrubbed, so a base event row counts even when the build scrubs
+        // every field it has.
+        let mut origin =
+            EventOrigin::of(self.base("election_event", &[]).as_ref());
+        // A workbook written from a reopened event before the plan stated its
+        // mode carries no base export, but it does carry the event it came
+        // from beside its realm. That event exists, so it is not new.
+        if origin == EventOrigin::New
+            && self
+                .parameter(realm::PARAM_EVENT_REALM_SOURCE_ID)
+                .is_some_and(|id| !value_as_text(id).trim().is_empty())
+        {
+            origin = EventOrigin::Existing(None);
+        }
         let mut event = self.under_base(
             event,
             "election_event",
@@ -1114,6 +1253,19 @@ impl<'a> Builder<'a> {
             {
                 self.report.push(problem);
             }
+        }
+        if default_ballot_identity(&mut event, origin, elections)
+            == IdentityDefault::LegacyVoterId
+        {
+            // Said out loud: a base export made before the setting existed
+            // may be meant only as a source of platform defaults.
+            self.warn(
+                "election_event.presentation.ballot_identity",
+                "the base export's event names no ballot_identity, so it is \
+                 built as voter-id, as the platform reads an event that \
+                 predates the setting. Set presentation.ballot_identity to \
+                 choose another mode.",
+            );
         }
 
         // The telephone channel's configuration, as the platform keeps it.
@@ -1203,6 +1355,12 @@ impl<'a> Builder<'a> {
             else {
                 continue;
             };
+
+            if external_id.contains('|') {
+                self.problem(row.origin(Some("external_id")), Code::InvalidValue,
+                    "an election external_id must not contain '|', the voter authorization separator");
+                continue;
+            }
 
             let election_id = self.ids.uid("election", &[&external_id]);
             self.election_ids
@@ -1374,6 +1532,7 @@ impl<'a> Builder<'a> {
         let rows: Vec<Row> = self.workbook.rows(SHEET_CANDIDATES).to_vec();
         let mut candidates = Vec::new();
         let mut seen: Vec<(String, usize)> = Vec::new();
+        let mut photos = super::workbook_photo::Budget::default();
 
         for row in &rows {
             let Some(external_id) =
@@ -1414,6 +1573,35 @@ impl<'a> Builder<'a> {
                 ],
             );
             candidate.insert("external_id".to_string(), json!(external_id));
+
+            // An inline photo is converted to the same attached public image
+            // as one chosen in the wizard. Never emit its data URL into JSON.
+            match photos.read(row) {
+                Ok(Some(photo)) => {
+                    let document_id = super::architect::image_document_id(
+                        &self.ids,
+                        &external_id,
+                    );
+                    if self.image_for(&document_id).is_some() {
+                        self.report.push(super::workbook_photo::problem(
+                            row,
+                            "provide only one photo for a candidate",
+                        ));
+                    } else {
+                        candidate.insert(
+                            "image_document_id".to_string(),
+                            json!(document_id),
+                        );
+                        self.images.push(ImageFile {
+                            document_id,
+                            file_name: photo.file_name,
+                            bytes: photo.bytes,
+                        });
+                    }
+                }
+                Ok(None) => (),
+                Err(problem) => self.report.push(problem),
+            }
 
             // The photograph's other half. `image_document_id` came from the row;
             // the url is composed here because it embeds the tenant, and this is
@@ -1740,6 +1928,171 @@ fn event_row(workbook: &Workbook) -> Result<Row, Problem> {
     }
 }
 
+/// Whether the event being built already exists somewhere, and the identity
+/// mode it carries there.
+#[derive(Debug, Clone, PartialEq)]
+enum EventOrigin {
+    /// No base export names an event: a configuration made from scratch.
+    New,
+    /// The base export carries an event row: one reopened in Architect
+    /// (`plan_from_event`) or an export handed to the build as its base. Holds
+    /// the mode that row names, if it names one.
+    Existing(Option<Value>),
+}
+
+impl EventOrigin {
+    fn of(base_event: Option<&Map<String, Value>>) -> Self {
+        match base_event {
+            None => EventOrigin::New,
+            Some(event) => EventOrigin::Existing(
+                event
+                    .get("presentation")
+                    .and_then(Value::as_object)
+                    .and_then(named_ballot_identity)
+                    .cloned(),
+            ),
+        }
+    }
+}
+
+const BALLOT_IDENTITY_KEY: &str = "ballot_identity";
+
+/// The presentation's identity mode, unless absent, null or blank.
+fn named_ballot_identity(presentation: &Map<String, Value>) -> Option<&Value> {
+    match presentation.get(BALLOT_IDENTITY_KEY)? {
+        Value::Null => None,
+        Value::String(text) if text.trim().is_empty() => None,
+        named => Some(named),
+    }
+}
+
+/// The identity mode an event gets when nothing names one.
+///
+/// A new configuration is pseudonymous, unless it needs what a pseudonym
+/// cannot give (see [`needs_voter_id`]). An existing event keeps the mode its
+/// base row names; one that names none predates the setting, and the platform
+/// has always read that absence as `voter-id` (`BallotIdentity::default()`).
+/// Identity is immutable, so the rebuild writes that mode out rather than
+/// quietly changing it.
+///
+/// Applied last, after the event row, the base export and the
+/// `election_event.*` parameters, so a mode any of them names wins. Absent,
+/// null or blank names none. Not a template default, because the template
+/// outranks the base and would rewrite a reopened event's mode.
+///
+/// A new configuration that ends up pseudonymous, whatever named the mode,
+/// gets the settings the platform requires of one where they are unset (see
+/// [`pseudonym_companions`]). An existing event's settings are its own and are
+/// never filled in: the validator reports what a pseudonym lacks instead.
+fn default_ballot_identity(
+    event: &mut Map<String, Value>,
+    origin: EventOrigin,
+    elections: &Value,
+) -> IdentityDefault {
+    use crate::types::vote_privacy::BallotIdentity;
+    let voter_id = needs_voter_id(event, elections);
+    let presentation = event
+        .entry("presentation".to_string())
+        .or_insert_with(|| Value::Object(Map::new()));
+    if presentation.is_null() {
+        *presentation = Value::Object(Map::new());
+    }
+    // Another shape is the validator's to report, not ours to replace.
+    let Some(presentation) = presentation.as_object_mut() else {
+        return IdentityDefault::Kept;
+    };
+    let new = origin == EventOrigin::New;
+    let mut outcome = IdentityDefault::Kept;
+    if named_ballot_identity(presentation).is_none() {
+        let mode = match origin {
+            EventOrigin::New if voter_id => json!(BallotIdentity::VoterId),
+            EventOrigin::New => json!(BallotIdentity::Pseudonym),
+            EventOrigin::Existing(Some(named)) => named,
+            EventOrigin::Existing(None) => {
+                outcome = IdentityDefault::LegacyVoterId;
+                json!(BallotIdentity::VoterId)
+            }
+        };
+        presentation.insert(BALLOT_IDENTITY_KEY.to_string(), mode);
+    }
+    if new
+        && presentation.get(BALLOT_IDENTITY_KEY)
+            == Some(&json!(BallotIdentity::Pseudonym))
+    {
+        pseudonym_companions(presentation);
+    }
+    outcome
+}
+
+/// What [`default_ballot_identity`] did, where the build should say so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IdentityDefault {
+    /// A mode was named, or the default needs no notice.
+    Kept,
+    /// An existing event named none and was written out as voter-id.
+    LegacyVoterId,
+}
+
+/// The annotation that turns on reconciliation with an external voter list.
+const DATAFIX_ID_KEY: &str = "datafix:id";
+
+/// Whether a new event needs ballots keyed by voter id.
+///
+/// The platform's own rules (windmill `services/vote_privacy.rs`):
+/// reconciliation with an external voter list is keyed by voter id, and a
+/// telephone vote cannot carry the voter signature a pseudonym requires, so
+/// a pseudonymous event with the telephone channel on, for the event or any
+/// of its elections, is never published.
+fn needs_voter_id(event: &Map<String, Value>, elections: &Value) -> bool {
+    let reconciled = event
+        .get("annotations")
+        .and_then(Value::as_object)
+        .is_some_and(|annotations| annotations.contains_key(DATAFIX_ID_KEY));
+    // `true` or `"true"`: windmill's own publication check reads the
+    // channel as text (`voting_channels->>'telephone'='true'`).
+    let telephone = |channels: Option<&Value>| match channels
+        .and_then(|channels| channels.get("telephone"))
+    {
+        Some(Value::Bool(on)) => *on,
+        Some(Value::String(text)) => text.trim() == "true",
+        _ => false,
+    };
+    let elections = elections.as_array().map(Vec::as_slice).unwrap_or(&[]);
+    reconciled
+        || telephone(event.get("voting_channels"))
+        || elections
+            .iter()
+            .any(|election| telephone(election.get("voting_channels")))
+}
+
+/// What the platform requires of a pseudonymous event, where unset.
+///
+/// Windmill refuses to publish or cast on a pseudonymous event without signed
+/// ballot-box receipts and voter signatures (`require_signed_receipts`), so a
+/// pseudonym without them would build an event nobody can vote in. A value
+/// the author set is kept, even an incompatible one: `validate`'s
+/// `check_ballot_identity` refuses that bundle, naming what is wrong, rather
+/// than the build silently overriding the author.
+fn pseudonym_companions(presentation: &mut Map<String, Value>) {
+    presentation
+        .entry("voter_signing_policy".to_string())
+        .or_insert_with(|| json!("with-signature"));
+    presentation
+        .entry("network_data_policy".to_string())
+        .or_insert_with(|| json!("do-not-store"));
+    let receipts = presentation
+        .entry("receipts".to_string())
+        .or_insert_with(|| Value::Object(Map::new()));
+    if receipts.is_null() {
+        *receipts = Value::Object(Map::new());
+    }
+    if let Some(receipts) = receipts.as_object_mut() {
+        receipts
+            .entry("policy".to_string())
+            .or_insert_with(|| json!("signed-by-ballot-box"));
+    }
+}
+
 fn lookup(table: &[(String, String)], key: &str) -> Option<String> {
     table
         .iter()
@@ -1792,4 +2145,18 @@ pub(crate) fn has_error_saying(report: &Report, needle: &str) -> bool {
     report
         .errors()
         .any(|problem| problem.message.contains(needle))
+}
+
+impl std::fmt::Debug for BuildOptions {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("BuildOptions")
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for Bundle {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("Bundle").finish_non_exhaustive()
+    }
 }

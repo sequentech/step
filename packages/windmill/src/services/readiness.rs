@@ -4,16 +4,17 @@
 //! Compare authoritative event snapshots and record a successful readiness check.
 
 use crate::domain::readiness::{
-    self, ConfigurationEvidence, ElectionEvidence, EventEvidence, PublicationEvidence,
-    ReadinessEvidence, ReadinessReport,
+    self, ConfigurationEvidence, ElectionEvidence, EventEvidence, EventRole, PublicationEvidence,
+    ReadinessEvidence, ReadinessReport, RehearsalComparison,
 };
+use crate::domain::readiness_rehearsal::{evaluate_rehearsal, RehearsalReport};
 use crate::postgres::{
     area, ballot_box_seal, ballot_publication, ballot_style, configuration_packages, election,
     election_event, signing, voter_import,
 };
 use crate::services::audit_log::AuditActor;
 use crate::services::audit_log_writer::delivery_id;
-use crate::services::ballot_box_reads::get_event_ballot_box;
+use crate::services::ballot_box_reads::{get_event_ballot_box, get_event_ballot_box_read_only};
 use crate::services::ballot_box_seal::{deadline, expected_ballot_boxes};
 use crate::services::ballot_styles::design_check::check_active_publication_designs;
 use crate::services::database::get_keycloak_pool;
@@ -32,7 +33,6 @@ use sequent_core::types::voter_import::VotersImportedEvidence;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
-use voting_crypto::signing::VerificationKey;
 use voting_crypto::RecordDeserialize;
 
 /// Where a readiness check stopped without a verdict, as error context. It
@@ -43,6 +43,10 @@ pub enum ReadinessStage {
     OfficialEvidence,
     TestedEvidence,
     SignedAppend,
+    /// Rehearsal comparisons: the event in the first request position.
+    ReferenceEvidence,
+    /// Rehearsal comparisons: the event in the second request position.
+    ComparedEvidence,
 }
 
 impl std::fmt::Display for ReadinessStage {
@@ -52,6 +56,8 @@ impl std::fmt::Display for ReadinessStage {
             ReadinessStage::OfficialEvidence => "the official event's evidence could not be read",
             ReadinessStage::TestedEvidence => "the tested event's evidence could not be read",
             ReadinessStage::SignedAppend => "every check passed but the signed entry could not be confirmed on the official event's log; check its Logs before running it again",
+            ReadinessStage::ReferenceEvidence => "the first compared event's evidence could not be read",
+            ReadinessStage::ComparedEvidence => "the second compared event's evidence could not be read",
         })
     }
 }
@@ -223,10 +229,10 @@ async fn voter_receipt_delivered(
     };
     let message = Message::record_deserialize(&delivered.message.message)?;
     let key =
-        crate::services::electoral_log_board::get_board_signing_key(tx, tenant, Some(event), board)
+        crate::services::electoral_log_board::get_board_public_key(tx, tenant, Some(event), board)
             .await?;
     message
-        .verify(&VerificationKey::from_sk(&key)?)
+        .verify(&key)
         .context("Voter-import evidence has an invalid electoral-log signature")?;
     if message.statement.head.event.0 != event {
         return Ok(false);
@@ -259,55 +265,22 @@ fn complete_designs(approved: &[BallotDesign], published: &[DesignDigest]) -> bo
     !expected.is_empty() && expected == actual
 }
 
+/// Inspect the active publication and seals of an event in its tested role.
 pub async fn snapshot(tx: &Transaction<'_>, tenant: &str, event_id: &str) -> Result<EventEvidence> {
-    let event = election_event::get_election_event_by_id(tx, tenant, event_id).await?;
-    let presentation = event.get_presentation()?.unwrap_or_default();
-    let elections = election::get_elections(tx, tenant, event_id).await?;
-    let ids: Vec<String> = elections
-        .iter()
-        .map(|election| election.id.clone())
-        .collect();
-    let ballot_box = get_event_ballot_box(tx, tenant, event_id).await?;
-    // Counts every stored status, including ballots not yet sequenced. All
-    // current elections of this event are official; practice uses isolated
-    // events until EMS-TEST-VOTING supplies an explicit designation contract.
-    let ballot_count = ordinary_ballot_count(&ballot_box.store, event_id).await?;
-    // Review-stage receipts are already stored ballots even before the voter
-    // confirms casting. They cannot be evidence of an untouched official event.
-    let received_ballot_count: i64 = ballot_box
-        .store
-        .client()
-        .await?
-        .query_one(
-            "SELECT count(*) FROM ballot_box_received WHERE election_event_id = $1",
-            &[&Uuid::parse_str(event_id)?],
-        )
-        .await?
-        .try_get(0)?;
-    let tally_count: i64 = tx.query_one(
-        "SELECT count(*) FROM sequent_backend.tally_session WHERE tenant_id = $1 AND election_event_id = $2",
-        &[&Uuid::parse_str(tenant)?, &Uuid::parse_str(event_id)?],
-    ).await?.try_get(0)?;
-    let voters = voter_import::latest_voter_import(tx, tenant, event_id).await?;
-    let pending_import: bool = tx.query_one(
-        "SELECT EXISTS (SELECT 1 FROM sequent_backend.tasks_execution WHERE tenant_id = $1 AND election_event_id = $2 AND type = 'IMPORT_USERS' AND execution_status = 'IN_PROGRESS')",
-        &[&Uuid::parse_str(tenant)?, &Uuid::parse_str(event_id)?],
-    ).await?.try_get(0)?;
-    let voter_log_delivered = match &voters {
-        Some(receipt) => {
-            voter_receipt_delivered(
-                tx,
-                tenant,
-                &ballot_box.store,
-                &ballot_box.board,
-                event_id,
-                receipt,
-            )
-            .await?
-        }
-        None => false,
-    };
-    let current_voter_counts = current_registry_counts(tx, tenant, event_id).await?;
+    snapshot_for(tx, tenant, event_id, SnapshotScope::Tested, false).await
+}
+
+#[derive(Clone, Copy)]
+enum SnapshotScope {
+    Official,
+    Tested,
+}
+
+async fn tested_publication_evidence(
+    tx: &Transaction<'_>,
+    tenant: &str,
+    event_id: &str,
+) -> Result<(Option<PublicationEvidence>, BTreeSet<(String, String)>)> {
     let mut expected_boxes = BTreeSet::new();
     let mut publication_ids = Vec::new();
     let mut digests = Vec::new();
@@ -353,6 +326,72 @@ pub async fn snapshot(tx: &Transaction<'_>, tenant: &str, event_id: &str) -> Res
             }),
         design_count: digests.len(),
     });
+    Ok((publication, expected_boxes))
+}
+
+async fn snapshot_for(
+    tx: &Transaction<'_>,
+    tenant: &str,
+    event_id: &str,
+    scope: SnapshotScope,
+    read_only: bool,
+) -> Result<EventEvidence> {
+    let event = election_event::get_election_event_by_id(tx, tenant, event_id).await?;
+    let presentation = event.get_presentation()?.unwrap_or_default();
+    let elections = election::get_elections(tx, tenant, event_id).await?;
+    let ids: Vec<String> = elections
+        .iter()
+        .map(|election| election.id.clone())
+        .collect();
+    let ballot_box = if read_only {
+        get_event_ballot_box_read_only(tx, tenant, event_id).await?
+    } else {
+        get_event_ballot_box(tx, tenant, event_id).await?
+    };
+    // Counts every stored status, including ballots not yet sequenced. All
+    // current elections of this event are official; practice uses isolated
+    // events until EMS-TEST-VOTING supplies an explicit designation contract.
+    let ballot_count = ordinary_ballot_count(&ballot_box.store, event_id).await?;
+    // Review-stage receipts are already stored ballots even before the voter
+    // confirms casting. They cannot be evidence of an untouched official event.
+    let received_ballot_count: i64 = ballot_box
+        .store
+        .client()
+        .await?
+        .query_one(
+            "SELECT count(*) FROM ballot_box_received WHERE election_event_id = $1",
+            &[&Uuid::parse_str(event_id)?],
+        )
+        .await?
+        .try_get(0)?;
+    let tally_count: i64 = tx.query_one(
+        "SELECT count(*) FROM sequent_backend.tally_session WHERE tenant_id = $1 AND election_event_id = $2",
+        &[&Uuid::parse_str(tenant)?, &Uuid::parse_str(event_id)?],
+    ).await?.try_get(0)?;
+    let voters = voter_import::latest_voter_import(tx, tenant, event_id).await?;
+    let pending_import: bool = tx.query_one(
+        "SELECT EXISTS (SELECT 1 FROM sequent_backend.tasks_execution WHERE tenant_id = $1 AND election_event_id = $2 AND type = 'IMPORT_USERS' AND execution_status = 'IN_PROGRESS')",
+        &[&Uuid::parse_str(tenant)?, &Uuid::parse_str(event_id)?],
+    ).await?.try_get(0)?;
+    let voter_log_delivered = match &voters {
+        Some(receipt) => {
+            voter_receipt_delivered(
+                tx,
+                tenant,
+                &ballot_box.store,
+                &ballot_box.board,
+                event_id,
+                receipt,
+            )
+            .await?
+        }
+        None => false,
+    };
+    let current_voter_counts = current_registry_counts(tx, tenant, event_id).await?;
+    let (publication, expected_boxes) = match scope {
+        SnapshotScope::Official => (None, BTreeSet::new()),
+        SnapshotScope::Tested => tested_publication_evidence(tx, tenant, event_id).await?,
+    };
     let uuids: Vec<Uuid> = ids
         .iter()
         .map(|id| Uuid::parse_str(id))
@@ -432,7 +471,7 @@ pub async fn verify(
     actor: &AuditActor,
 ) -> Result<ReadinessReport> {
     let evidence = ReadinessEvidence {
-        official: snapshot(tx, tenant, official)
+        official: snapshot_for(tx, tenant, official, SnapshotScope::Official, false)
             .await
             .context(ReadinessStage::OfficialEvidence)?,
         tested: snapshot(tx, tenant, tested)
@@ -451,6 +490,90 @@ pub async fn verify(
     )
     .await
     .context(ReadinessStage::SignedAppend)
+}
+
+/// Advisory locks only. A rehearsal runs in a read-only transaction, which
+/// refuses row locks as well as every write; imports and signing still wait.
+pub async fn lock_events_read_only(
+    tx: &Transaction<'_>,
+    tenant: &str,
+    reference: &str,
+    compared: &str,
+) -> Result<()> {
+    lock_read_only(tx, tenant, reference, compared)
+        .await
+        .context(ReadinessStage::Locks)
+}
+
+async fn lock_read_only(
+    tx: &Transaction<'_>,
+    tenant: &str,
+    reference: &str,
+    compared: &str,
+) -> Result<()> {
+    ensure!(reference != compared, "The compared events must differ");
+    let tenant_uuid = Uuid::parse_str(tenant)?;
+    let mut events = [Uuid::parse_str(reference)?, Uuid::parse_str(compared)?];
+    events.sort();
+    for event in events {
+        signing::lock_signing_event(tx, tenant_uuid, event).await?;
+        voter_import::lock_voter_imports(tx, tenant, &event.to_string()).await?;
+        let row = tx
+            .query_opt(
+                "SELECT id FROM sequent_backend.election_event WHERE tenant_id = $1 AND id = $2",
+                &[&tenant_uuid, &event],
+            )
+            .await?;
+        ensure!(
+            row.is_some(),
+            "Election event not found in the authenticated tenant"
+        );
+    }
+    Ok(())
+}
+
+fn rehearsal_scope(role: EventRole) -> SnapshotScope {
+    match role {
+        EventRole::Official => SnapshotScope::Official,
+        _ => SnapshotScope::Tested,
+    }
+}
+
+/// A read-only rehearsal comparison. It refuses to run unless the database
+/// itself enforces read-only, and it has no recorder: its report type cannot
+/// reach `record_if_passed` or the signed `ReadinessVerified` writer.
+pub async fn compare_rehearsal(
+    tx: &Transaction<'_>,
+    tenant: &str,
+    comparison: RehearsalComparison,
+    reference: &str,
+    compared: &str,
+) -> Result<RehearsalReport> {
+    let transaction = tx
+        .query_one(
+            "SELECT current_setting('transaction_read_only'), current_setting('transaction_isolation')",
+            &[],
+        )
+        .await?;
+    let read_only: String = transaction.try_get(0)?;
+    let isolation: String = transaction.try_get(1)?;
+    ensure!(
+        read_only == "on" && isolation == "repeatable read",
+        "A rehearsal comparison requires one read-only repeatable-read evidence snapshot"
+    );
+    let (left, right) = comparison.roles();
+    let reference_evidence = snapshot_for(tx, tenant, reference, rehearsal_scope(left), true)
+        .await
+        .context(ReadinessStage::ReferenceEvidence)?;
+    let compared_evidence = snapshot_for(tx, tenant, compared, rehearsal_scope(right), true)
+        .await
+        .context(ReadinessStage::ComparedEvidence)?;
+    Ok(evaluate_rehearsal(
+        comparison,
+        reference_evidence,
+        compared_evidence,
+        chrono::Utc::now().to_rfc3339(),
+    ))
 }
 
 struct EventRecorder<'a, 'tx> {
@@ -580,11 +703,10 @@ mod tests {
             entries: Mutex::new(Vec::new()),
             fail: false,
         };
-        let breakages: [fn(&mut ReadinessEvidence); 5] = [
+        let breakages: [fn(&mut ReadinessEvidence); 4] = [
             |evidence| evidence.tested.configuration = None,
             |evidence| evidence.tested.voter_log_delivered = false,
             |evidence| evidence.official.tally_session_count = 1,
-            |evidence| evidence.official.publication = None,
             |evidence| evidence.tested.sealed_boxes.clear(),
         ];
         for (index, breakage) in breakages.into_iter().enumerate() {
@@ -607,6 +729,8 @@ mod tests {
             ReadinessStage::OfficialEvidence,
             ReadinessStage::TestedEvidence,
             ReadinessStage::SignedAppend,
+            ReadinessStage::ReferenceEvidence,
+            ReadinessStage::ComparedEvidence,
         ];
         let texts: BTreeSet<String> = stages.iter().map(ToString::to_string).collect();
         assert_eq!(texts.len(), stages.len());

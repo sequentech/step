@@ -24,13 +24,22 @@ fn zip(members: &[(&str, &[u8])]) -> Vec<u8> {
     out.finish().unwrap().into_inner()
 }
 
-/// A synthetic delivery with every section.
+/// A synthetic delivery containing the six legacy sections.
 fn delivery() -> Vec<u8> {
+    delivery_with_messaging(false)
+}
+
+fn delivery_with_messaging(portable: bool) -> Vec<u8> {
+    let event_json: &[u8] = if portable {
+        br#"{"messaging_config":{"version":1,"channels":[{"channel":"EMAIL","account_id":"package:email","purposes":["OTP"]}]}}"#
+    } else {
+        b"{}"
+    };
     let event = zip(&[
-        ("export_election_event-e1.json", b"{}"),
+        ("export_election_event-e1.json", event_json),
         ("export_voters-e1.csv", b"username\nv1\n"),
     ]);
-    let portal = zip(&[
+    let mut portal_members: Vec<(&str, &[u8])> = vec![
         (
             "tenant_platform-t1.json",
             br#"{"votingChannels":{"online":true}}"#,
@@ -40,7 +49,14 @@ fn delivery() -> Vec<u8> {
         ("admin_users.csv", b"username,group_name\nop,admin\n"),
         ("trustees_public.json", b"[]"),
         ("export_templates-t1.csv", b"alias\n"),
-    ]);
+    ];
+    if portable {
+        portal_members.push((
+            "tenant_messaging_accounts.json",
+            br#"{"format":"sequent.tenant-messaging-accounts/1","accounts":[{"reference":"email","name":"Synthetic email","sender":{"provider":"AWS_SES","from_address":"demo@example.invalid"}}]}"#,
+        ));
+    }
+    let portal = zip(&portal_members);
     zip(&[
         ("official_election_setup.zip", &event),
         ("admin_portal_settings.zip", &portal),
@@ -48,9 +64,18 @@ fn delivery() -> Vec<u8> {
     ])
 }
 
-fn all_required() -> Requirements {
+const LEGACY_SECTIONS: [Section; 6] = [
+    Section::TenantConfiguration,
+    Section::TenantSettings,
+    Section::RolePermissions,
+    Section::AdminAccounts,
+    Section::Trustees,
+    Section::ElectionEvent,
+];
+
+fn legacy_requirements() -> Requirements {
     Requirements {
-        sections: Section::APPLY_ORDER.to_vec(),
+        sections: LEGACY_SECTIONS.to_vec(),
         census: CensusRequirement::Required,
     }
 }
@@ -58,6 +83,8 @@ fn all_required() -> Requirements {
 /// A target that holds one "applied" flag per section.
 #[derive(Default)]
 struct Fake {
+    managed_roster: Option<crate::services::managed_webauthn_roster::Binding>,
+    operator: Option<String>,
     applied: Mutex<BTreeSet<Section>>,
     submissions: Mutex<Vec<Section>>,
     fail: Option<Section>,
@@ -90,6 +117,14 @@ impl Drop for Release {
 
 #[async_trait]
 impl PackageTarget for Fake {
+    fn managed_roster_binding(&self) -> Option<&crate::services::managed_webauthn_roster::Binding> {
+        self.managed_roster.as_ref()
+    }
+
+    fn managed_preview_operator_binding(&self) -> Option<&str> {
+        self.operator.as_deref()
+    }
+
     async fn preview(&self, section: Section, files: &[Artifact]) -> Result<SectionPreview> {
         assert!(!files.is_empty(), "a section is previewed with its files");
         self.calls.lock().unwrap().push((
@@ -212,7 +247,7 @@ fn status(record: &ApplicationRecord, section: Section) -> &SectionStatus {
 }
 
 fn plan() -> PackagePlan {
-    plan_package(&delivery(), &all_required()).unwrap()
+    plan_package(&delivery(), &legacy_requirements()).unwrap()
 }
 
 #[test]
@@ -245,6 +280,43 @@ fn a_delivery_is_read_into_each_sections_files() {
 }
 
 #[tokio::test]
+async fn portable_messaging_is_optional_for_legacy_but_can_be_required_and_applied() {
+    let legacy = plan();
+    assert_eq!(
+        legacy.coverage.sections[&Section::MessagingAccounts],
+        SectionState::NotIncluded
+    );
+    let mut requirements = legacy_requirements();
+    requirements.sections.push(Section::MessagingAccounts);
+    let missing = plan_package(&delivery(), &requirements).unwrap();
+    assert_eq!(missing.coverage.missing(), [Section::MessagingAccounts]);
+
+    let plan = plan_package(&delivery_with_messaging(true), &requirements).unwrap();
+    assert!(plan.coverage.is_complete());
+    let [account_file] = plan.payloads[&Section::MessagingAccounts].as_slice() else {
+        panic!("the portable section needs exactly one member");
+    };
+    assert_eq!(account_file.name, "tenant_messaging_accounts.json");
+    assert!(sequent_core::election_config::portable_messaging::parse(&account_file.bytes).is_ok());
+    let target = Fake::default();
+    let record = run(
+        &plan,
+        "t1",
+        ApplyMode::Apply,
+        None,
+        &target,
+        &Saved::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(record.outcome, Outcome::Applied);
+    assert_eq!(
+        *target.submissions.lock().unwrap(),
+        Section::APPLY_ORDER.to_vec()
+    );
+}
+
+#[tokio::test]
 async fn applying_runs_every_section_in_order_and_confirms_each_from_the_target() {
     let target = Fake::default();
     let store = Saved::default();
@@ -254,9 +326,13 @@ async fn applying_runs_every_section_in_order_and_confirms_each_from_the_target(
     assert_eq!(record.outcome, Outcome::Applied);
     assert_eq!(
         *target.submissions.lock().unwrap(),
-        Section::APPLY_ORDER.to_vec()
+        LEGACY_SECTIONS.to_vec()
     );
-    for section in Section::APPLY_ORDER {
+    assert_eq!(
+        status(&record, Section::MessagingAccounts),
+        &SectionStatus::NotIncluded
+    );
+    for section in LEGACY_SECTIONS {
         assert_eq!(
             *status(&record, section),
             SectionStatus::Applied {
@@ -336,7 +412,7 @@ async fn a_missing_required_section_refuses_and_is_named() {
             ("admin_portal_settings.zip", &portal),
         ])
     };
-    let plan = plan_package(&without_trustees, &all_required()).unwrap();
+    let plan = plan_package(&without_trustees, &legacy_requirements()).unwrap();
     let target = Fake::default();
     let record = run(
         &plan,
@@ -1272,4 +1348,407 @@ async fn the_admin_portal_fixture_is_what_the_task_records() {
         golden,
         "the Admin Portal fixture is out of date; regenerate with SEQUENT_WRITE_PACKAGE_GOLDEN=1"
     );
+}
+
+// ---- format 2: a package is imported exactly once --------------------------
+//
+// `V2Admission` adds the platform's real admission rule
+// (configuration_package_sections::admission_problem) to the fake target:
+// `recorded` is the tenant's import record of this package (shared, as the
+// database is between invocations), and `by_this_run` is set only when THIS
+// invocation's event submission succeeded, as PlatformTarget does.
+
+const DERIVED: &str = "00000000-0000-4000-8000-0000000000e9";
+
+struct V2Admission {
+    fake: Fake,
+    recorded: Arc<Mutex<Option<String>>>,
+    by_this_run: AtomicBool,
+    /// Another invocation commits the import when this section is applied.
+    concurrent_commit_at: Option<Section>,
+    format: sequent_core::election_config::manifest::ManifestFormat,
+}
+
+impl V2Admission {
+    fn new(recorded: Arc<Mutex<Option<String>>>) -> Self {
+        V2Admission {
+            fake: Fake::default(),
+            recorded,
+            by_this_run: AtomicBool::new(false),
+            concurrent_commit_at: None,
+            format: sequent_core::election_config::manifest::ManifestFormat::V2,
+        }
+    }
+}
+
+#[async_trait]
+impl PackageTarget for V2Admission {
+    async fn preview(&self, section: Section, files: &[Artifact]) -> Result<SectionPreview> {
+        use sequent_core::election_config::package_verify::Freshness;
+        let mut preview = self.fake.preview(section, files).await?;
+        let last = self
+            .recorded
+            .lock()
+            .unwrap()
+            .clone()
+            .map(|into| (Ok(Freshness::AlreadyImported), into));
+        if let Some(blocker) =
+            crate::services::import::configuration_package_sections::admission_problem(
+                last.as_ref().map(|(f, into)| (f.clone(), into.as_str())),
+                DERIVED,
+                self.format,
+                1,
+                self.by_this_run.load(Ordering::SeqCst),
+            )
+        {
+            preview.blockers.insert(0, blocker);
+        }
+        Ok(preview)
+    }
+    async fn begin(&self, section: Section) -> Result<Option<String>> {
+        self.fake.begin(section).await
+    }
+    async fn apply(
+        &self,
+        s: Section,
+        f: &[Artifact],
+        t: Option<&str>,
+    ) -> Result<SectionSubmission> {
+        let submission = self.fake.apply(s, f, t).await?;
+        if self.concurrent_commit_at == Some(s) {
+            *self.recorded.lock().unwrap() = Some(DERIVED.to_string());
+        }
+        if s == Section::ElectionEvent {
+            // The event import records the package, and this run knows it did.
+            *self.recorded.lock().unwrap() = Some(DERIVED.to_string());
+            self.by_this_run.store(true, Ordering::SeqCst);
+        }
+        Ok(submission)
+    }
+    async fn submission_state(&self, t: &str) -> Result<TaskState> {
+        self.fake.submission_state(t).await
+    }
+    async fn settle(&self, t: &str, ok: bool) -> Result<()> {
+        self.fake.settle(t, ok).await
+    }
+}
+
+fn applied_everything(target: &V2Admission) {
+    *target.fake.applied.lock().unwrap() = Section::APPLY_ORDER.iter().copied().collect();
+}
+
+#[tokio::test]
+async fn format_2_the_same_run_completes_after_its_own_event_import_records_the_package() {
+    // run() re-previews the event section after applying it; that re-preview
+    // sees the package recorded, by THIS run, and must converge.
+    let recorded = Arc::new(Mutex::new(None));
+    let target = V2Admission::new(recorded.clone());
+    let record = run(
+        &plan(),
+        "t1",
+        ApplyMode::Apply,
+        None,
+        &target,
+        &Saved::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(record.outcome, Outcome::Applied);
+    assert!(matches!(
+        status(&record, Section::ElectionEvent),
+        SectionStatus::Applied { .. }
+    ));
+    assert_eq!(recorded.lock().unwrap().as_deref(), Some(DERIVED));
+}
+
+#[tokio::test]
+async fn format_2_a_fresh_replay_is_refused_before_any_write_preview_and_apply() {
+    let recorded = Arc::new(Mutex::new(Some(DERIVED.to_string())));
+    for mode in [ApplyMode::Preview, ApplyMode::Apply] {
+        let target = V2Admission::new(recorded.clone());
+        applied_everything(&target);
+        let record = run(&plan(), "t1", mode, None, &target, &Saved::default())
+            .await
+            .unwrap();
+        assert_eq!(record.outcome, Outcome::Refused, "{mode:?}");
+        assert!(
+            target.fake.submissions.lock().unwrap().is_empty(),
+            "{mode:?}: nothing submitted"
+        );
+        let blocked = match status(&record, Section::TenantConfiguration) {
+            SectionStatus::Blocked { preview } => preview.blockers[0].clone(),
+            other => panic!("{mode:?}: {other:?}"),
+        };
+        assert!(
+            blocked.contains("a format-2 package is imported exactly once"),
+            "{blocked}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn format_2_a_retry_after_the_import_committed_is_refused_and_writes_nothing() {
+    // An earlier run committed the event import and stopped before settling.
+    let earlier_recorded = Arc::new(Mutex::new(None));
+    let earlier = V2Admission::new(earlier_recorded.clone());
+    let mut interrupted = run(
+        &plan(),
+        "t1",
+        ApplyMode::Apply,
+        None,
+        &earlier,
+        &Saved::default(),
+    )
+    .await
+    .unwrap();
+    interrupt(&mut interrupted, Section::ElectionEvent);
+    // The retry, resuming that record (choose_prior), is a new invocation.
+    let retry = V2Admission::new(earlier_recorded.clone());
+    applied_everything(&retry);
+    retry
+        .fake
+        .tasks
+        .lock()
+        .unwrap()
+        .insert("task-ElectionEvent".into(), TaskState::Interrupted);
+    let record = run(
+        &plan(),
+        "t1",
+        ApplyMode::Apply,
+        Some(&interrupted),
+        &retry,
+        &Saved::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(record.outcome, Outcome::Refused);
+    assert!(
+        retry.fake.submissions.lock().unwrap().is_empty(),
+        "no new writes"
+    );
+}
+
+#[tokio::test]
+async fn format_2_an_import_committed_by_another_invocation_stops_this_run_before_its_event() {
+    // Another invocation records the package while this one is applying its
+    // tenant sections: the event section's re-preview refuses it.
+    let recorded = Arc::new(Mutex::new(None));
+    let mut target = V2Admission::new(recorded.clone());
+    target.concurrent_commit_at = Some(Section::Trustees);
+    let record = run(
+        &plan(),
+        "t1",
+        ApplyMode::Apply,
+        None,
+        &target,
+        &Saved::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(record.outcome, Outcome::Failed);
+    assert!(!target
+        .fake
+        .submissions
+        .lock()
+        .unwrap()
+        .contains(&Section::ElectionEvent));
+    // It stops at the first re-preview after the other commit (here the
+    // trustees section's own convergence check), never reaching the event.
+    assert!(!matches!(
+        status(&record, Section::ElectionEvent),
+        SectionStatus::Applied { .. }
+    ));
+    let blocked_for_replay = Section::APPLY_ORDER
+        .iter()
+        .any(|s| match record.status(*s) {
+            Some(SectionStatus::Blocked { preview }) => preview
+                .blockers
+                .iter()
+                .any(|b| b.contains("a format-2 package is imported exactly once")),
+            Some(SectionStatus::Failed { error, .. }) => {
+                error.contains("a format-2 package is imported exactly once")
+            }
+            _ => false,
+        });
+    assert!(
+        blocked_for_replay,
+        "a section is blocked because the package was imported elsewhere"
+    );
+}
+
+#[tokio::test]
+async fn format_1_keeps_its_same_event_resume() {
+    let recorded = Arc::new(Mutex::new(Some(DERIVED.to_string())));
+    let mut target = V2Admission::new(recorded);
+    target.format = sequent_core::election_config::manifest::ManifestFormat::V1;
+    applied_everything(&target);
+    let record = run(
+        &plan(),
+        "t1",
+        ApplyMode::Apply,
+        None,
+        &target,
+        &Saved::default(),
+    )
+    .await
+    .unwrap();
+    assert_ne!(record.outcome, Outcome::Refused);
+    assert!(target.fake.submissions.lock().unwrap().is_empty());
+}
+
+#[derive(Default)]
+struct RetrySaved {
+    records: Saved,
+    requirements: Mutex<Vec<(String, Requirements)>>,
+}
+
+#[async_trait]
+impl ProgressStore for RetrySaved {
+    async fn save(&self, record: &ApplicationRecord) -> Result<()> {
+        self.records.save(record).await
+    }
+
+    async fn remember_retry_requirements(
+        &self,
+        digest: &str,
+        requirements: &Requirements,
+    ) -> Result<()> {
+        self.requirements
+            .lock()
+            .unwrap()
+            .push((digest.into(), requirements.clone()));
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_refused_resume_preview_offers_original_requirements_without_changing_the_journal() {
+    let archive = delivery_with_messaging(true);
+    let mut original = legacy_requirements();
+    original
+        .sections
+        .retain(|section| *section != Section::Trustees);
+    original.sections.insert(4, Section::MessagingAccounts);
+    let original_plan = plan_package(&archive, &original).unwrap();
+    let altered = plan_package(
+        &archive,
+        &Requirements {
+            sections: vec![Section::ElectionEvent],
+            census: CensusRequirement::Optional,
+        },
+    )
+    .unwrap();
+    let mut target = Fake {
+        operator: Some("authorized-operator-stamp".into()),
+        managed_roster: Some(crate::services::managed_webauthn_roster::Binding {
+            sha256: "a".repeat(64),
+            generation: 1,
+            required_approvals: 2,
+        }),
+        fail: Some(Section::ElectionEvent),
+        ..Fake::default()
+    };
+
+    // First Apply confirms the exact choices and stops on ElectionEvent.
+    let preview = run(
+        &original_plan,
+        "tenant",
+        ApplyMode::Preview,
+        None,
+        &target,
+        &Saved::default(),
+    )
+    .await
+    .unwrap();
+    let prior = run(
+        &original_plan,
+        "tenant",
+        ApplyMode::Apply,
+        Some(&preview),
+        &target,
+        &Saved::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(prior.outcome, Outcome::Failed);
+    assert!(prior.history_of(Section::MessagingAccounts).applied);
+    let prior_copy = prior.clone();
+    let submitted_before = target.submissions.lock().unwrap().clone();
+    target.calls.lock().unwrap().clear();
+
+    let store = RetrySaved::default();
+    let error = run(
+        &altered,
+        "tenant",
+        ApplyMode::Preview,
+        Some(&prior),
+        &target,
+        &store,
+    )
+    .await
+    .unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("This retry did not change the tenant"));
+    assert_eq!(
+        *store.requirements.lock().unwrap(),
+        [(original_plan.package_sha256.clone(), original)]
+    );
+    assert!(store.records.0.lock().unwrap().is_empty()); // no usable Preview/Apply record
+    assert!(target.calls.lock().unwrap().is_empty()); // no target reads or changes
+    assert_eq!(prior, prior_copy);
+
+    // Same choices may take a fresh Preview but don't start another Apply.
+    let restored = run(
+        &original_plan,
+        "tenant",
+        ApplyMode::Preview,
+        Some(&prior),
+        &target,
+        &Saved::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(restored.outcome, Outcome::Previewed);
+    assert!(restored.history_of(Section::MessagingAccounts).applied);
+    assert_eq!(*target.submissions.lock().unwrap(), submitted_before);
+
+    for (plan, tenant, mode) in [
+        (&altered, "other-tenant", ApplyMode::Preview),
+        (&plan(), "tenant", ApplyMode::Preview),
+        (&altered, "tenant", ApplyMode::Apply),
+    ] {
+        let denied = RetrySaved::default();
+        assert!(run(plan, tenant, mode, Some(&prior), &target, &denied)
+            .await
+            .is_err());
+        assert!(denied.requirements.lock().unwrap().is_empty());
+    }
+    let mut changed_coverage = original_plan.clone();
+    changed_coverage.coverage.census = SectionState::Missing;
+    let denied = RetrySaved::default();
+    assert!(run(
+        &changed_coverage,
+        "tenant",
+        ApplyMode::Preview,
+        Some(&prior),
+        &target,
+        &denied
+    )
+    .await
+    .is_err());
+    assert!(denied.requirements.lock().unwrap().is_empty());
+    target.managed_roster.as_mut().unwrap().generation = 2;
+    let denied = RetrySaved::default();
+    assert!(run(
+        &altered,
+        "tenant",
+        ApplyMode::Preview,
+        Some(&prior),
+        &target,
+        &denied
+    )
+    .await
+    .is_err());
+    assert!(denied.requirements.lock().unwrap().is_empty());
 }

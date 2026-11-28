@@ -35,6 +35,7 @@ pub enum ErrorCode {
     UuidParseFailed,
     UnknownError,
     InvalidEventProcessor,
+    InvalidSchedule,
     InvalidPasswordPolicy,
     PasswordPolicyNotConfigured,
     PasswordPolicyMinimumLengthMissing,
@@ -58,6 +59,8 @@ pub enum ErrorCode {
     LockedDown,
     /// A sort key that isn't a column (the log list's range filter keys).
     InvalidOrderBy,
+    /// A ballot-id filter that isn't an even number of hex characters, at most a Ballot ID long.
+    InvalidBallotId,
     /// The document's row, or its stored file, is gone (fetchDocument).
     DocumentNotFound,
     InvalidCastVoteOrder,
@@ -67,6 +70,25 @@ pub enum ErrorCode {
     InvalidReadinessCheck,
     InvalidTrusteeAction,
     TaskQueuesUnavailable,
+    /// An enrollment's application that can't be rejected as its email
+    /// being in use: the server's own checks didn't confirm it.
+    ApplicationNotRejectable,
+    #[strum(serialize = "manual-verification-delivery-failed")]
+    ManualVerificationDeliveryFailed,
+    #[strum(serialize = "manual-verification-unavailable")]
+    ManualVerificationUnavailable,
+    #[strum(serialize = "architect-roster-fresh-auth-required")]
+    ArchitectRosterFreshAuthRequired,
+    #[strum(serialize = "architect-roster-management-forbidden")]
+    ArchitectRosterManagementForbidden,
+    #[strum(serialize = "architect-roster-stale-generation")]
+    ArchitectRosterStaleGeneration,
+    #[strum(serialize = "architect-roster-package-busy")]
+    ArchitectRosterPackageBusy,
+    #[strum(serialize = "architect-roster-invalid")]
+    ArchitectRosterInvalid,
+    #[strum(serialize = "architect-roster-unavailable")]
+    ArchitectRosterUnavailable,
     // Add any other needed error codes
 }
 

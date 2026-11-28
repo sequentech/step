@@ -10,13 +10,21 @@
 //! requiring a permission fails the second.
 
 use super::{
-    bearer, client, http, is_isolated_child, run_isolated, OTHER_TENANT_ID,
-    SUPER_ADMIN_TENANT_ID, TENANT_ID, USER_ID,
+    bearer, client, http, is_isolated_child, run_isolated,
+    run_isolated_with_env, OTHER_TENANT_ID, SUPER_ADMIN_TENANT_ID, TENANT_ID,
+    USER_ID,
 };
 use crate::test_claims::Claims;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use chrono::Utc;
+use openssl::{
+    bn::BigNumContext,
+    ec::{EcGroup, EcKey, PointConversionForm},
+    nid::Nid,
+};
 use rocket::http::{ContentType, Status};
 use rocket::local::asynchronous::Client;
+use sequent_core::election_config::webauthn_proof::{Roster, ROSTER_FORMAT};
 use sequent_core::types::permissions::{Permissions, VoterPermissions};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -25,6 +33,39 @@ use std::time::Duration;
 const EVENT_ID: &str = "test-event";
 const AREA_ID: &str = "test-area";
 const USERNAME: &str = "test-username";
+const ROSTER_RP_ID: &str = "architect.example";
+const ROSTER_ORIGIN: &str = "https://architect.example";
+
+fn public_roster_fixture() -> (String, String) {
+    let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
+    let mut context = BigNumContext::new().unwrap();
+    let mut keys = Vec::new();
+    for (i, role) in ["approver", "approver", "final-signer"]
+        .into_iter()
+        .enumerate()
+    {
+        let public = EcKey::generate(&group)
+            .unwrap()
+            .public_key()
+            .to_bytes(&group, PointConversionForm::UNCOMPRESSED, &mut context)
+            .unwrap();
+        keys.push(json!({
+            "key": format!("00000000-0000-4000-8000-{i:012x}"),
+            "credential_id": URL_SAFE_NO_PAD.encode([i as u8; 16]),
+            "subject": format!("synthetic-official-{i}"),
+            "role": role, "algorithm": "es256",
+            "public_key": URL_SAFE_NO_PAD.encode(public),
+            "record_sha256": "c".repeat(64),
+        }));
+    }
+    let public = json!({
+        "format": ROSTER_FORMAT, "tenant": TENANT_ID,
+        "rp_id": ROSTER_RP_ID, "origins": [ROSTER_ORIGIN], "keys": keys,
+    })
+    .to_string();
+    let digest = Roster::sha256(&public);
+    (public, digest)
+}
 const VOTING_PORTAL_CLIENT: &str = "voting-portal";
 // Some routes parse these ids as UUIDs before reaching a backend.
 pub(super) const UUID_TENANT_ID: &str = "00000000-0000-0000-0000-00000000000a";
@@ -63,6 +104,10 @@ enum Identity {
     Admin,
     /// An admin who has just authenticated at the gold level.
     Gold,
+    /// A just-authenticated ordinary Admin Portal operator.
+    RosterOperator,
+    /// A just-authenticated user with tenant permissions but no current admin membership.
+    UnlistedRosterOperator,
     /// An admin of the super-admin tenant the child process configures.
     SuperAdmin,
     /// An admin of a tenant whose id is a UUID.
@@ -80,11 +125,21 @@ impl Identity {
             Self::UuidTenant => UUID_TENANT_ID,
             _ => TENANT_ID,
         };
-        let claims = Claims::new(tenant_id, USER_ID).username(USERNAME);
+        let subject = match self {
+            Self::UnlistedRosterOperator => {
+                "edfc7aed-0ef3-4c54-a155-db2bb9c54d70"
+            }
+            Self::RosterOperator => "0490df33-69ca-42cd-927d-178341a0ad92",
+            _ => USER_ID,
+        };
+        let claims = Claims::new(tenant_id, subject).username(USERNAME);
         match self {
             Self::Gold => claims
                 .acr(&Permissions::GOLD.to_string())
                 .auth_time(Utc::now().timestamp()),
+            Self::RosterOperator | Self::UnlistedRosterOperator => {
+                claims.auth_time(Utc::now().timestamp())
+            }
             Self::Voter | Self::PrivacyVoter => claims
                 .azp(VOTING_PORTAL_CLIENT)
                 .area(AREA_ID)
@@ -98,6 +153,8 @@ impl Identity {
         }
     }
 }
+
+const UNWRAP_PATH: &str = "/configuration-package-intake/unwrap";
 
 struct Case {
     identity: Identity,
@@ -116,11 +173,26 @@ impl Case {
         client: &Client,
         permissions: &[String],
     ) -> Result<Reply, String> {
-        let request = client
+        let mut request = client
             .post(concrete(self.path))
             .header(ContentType::JSON)
             .header(bearer(&self.identity.claims().roles(permissions)))
             .body(self.body.to_string());
+        // The direct package intake also needs the first-party transport
+        // (403 before its permissions otherwise): loopback plain HTTP, same
+        // origin, so these cases measure its permission guard.
+        if self.path == UNWRAP_PATH {
+            request = request
+                .header(rocket::http::Header::new("Host", "localhost:3002"))
+                .header(rocket::http::Header::new(
+                    "Origin",
+                    "http://localhost:3002",
+                ))
+                .header(rocket::http::Header::new(
+                    "Sec-Fetch-Site",
+                    "same-origin",
+                ));
+        }
         let response =
             tokio::time::timeout(Duration::from_secs(3), request.dispatch())
                 .await
@@ -176,6 +248,7 @@ macro_rules! case {
 fn cases() -> Vec<Case> {
     use Permissions::*;
     use VoterPermissions::{ACK_SUPPORT_MATERIALS, CAST_VOTE};
+    let (roster_json, roster_sha256) = public_roster_fixture();
     vec![
         case!(PrivacyVoter, "/audit-ballot", {"election_id": ELECTION_ID, "ballot_id": "FTBE-MHRX"}, [CAST_VOTE], BACKEND, UNAUTHORIZED),
         case!(PrivacyVoter, "/ballot-box-log", {"election_event_id": UUID_EVENT_ID}, [CAST_VOTE], BACKEND, FORBIDDEN),
@@ -281,6 +354,8 @@ fn cases() -> Vec<Case> {
         case!(Admin, "/export-election-event", {"election_event_id": EVENT_ID, "export_configurations": {}}, [ELECTION_EVENT_READ], BACKEND, UNAUTHORIZED),
         case!(Admin, "/export-election-event-logs", {"election_event_id": EVENT_ID, "format": "CSV"}, [LOGS_EXPORT], BACKEND, UNAUTHORIZED),
         case!(Admin, "/export-tally-results", {"election_event_id": EVENT_ID, "tally_session_id": "test-session"}, [TALLY_RESULTS_READ], BACKEND, UNAUTHORIZED),
+        case!(Admin, "/tally-public-verification-boards", {"election_event_id": UUID_V4_EVENT_ID, "tally_session_id": UUID_V4_EVENT_ID}, [TALLY_RESULTS_READ], BACKEND, UNAUTHORIZED),
+        case!(Admin, "/tally-public-verification-transcript", {"election_event_id": UUID_V4_EVENT_ID, "tally_session_id": UUID_V4_EVENT_ID, "tally_board": "tally_d9792af071b849528aac94bc0fead5f7_0"}, [TALLY_RESULTS_READ], BACKEND, UNAUTHORIZED),
         case!(Admin, "/export-tasks-execution", {"tenant_id": TENANT_ID, "election_event_id": EVENT_ID}, [TASKS_READ], BACKEND, UNAUTHORIZED),
         // The task row is written before the permission check.
         case!(Admin, "/export-template", {"tenant_id": TENANT_ID}, [TEMPLATE_WRITE], BACKEND, BACKEND),
@@ -300,14 +375,23 @@ fn cases() -> Vec<Case> {
         case!(Gold, "/generate-ballot-publication", {"election_event_id": EVENT_ID}, [PUBLISH_WRITE], BACKEND, UNAUTHORIZED_JSON),
         case!(Admin, "/generate-google-meeting", {"summary": "test", "description": "test", "start_date_time": "2030-01-01T10:00:00Z", "end_date_time": "2030-01-01T11:00:00Z", "time_zone": "UTC", "attendee_emails": []}, [GOOGLE_MEET_LINK], BACKEND, UNAUTHORIZED),
         case!(Admin, "/generate-preview-url", {"tenant_id": TENANT_ID, "document_id": "test-document"}, [GENERATE_PREVIEW], BACKEND, UNAUTHORIZED),
-        case!(Admin, "/generate-report", {"report_id": "test-report", "tenant_id": TENANT_ID, "report_mode": "PREVIEW"}, [REPORT_READ], BACKEND, UNAUTHORIZED),
-        // The permission is checked in the caller's tenant, not the body's.
-        case!(Admin, "/generate-report", {"report_id": "test-report", "tenant_id": OTHER_TENANT_ID, "report_mode": "PREVIEW"}, [REPORT_READ], BACKEND, UNAUTHORIZED),
+        // A preview needs report-preview and a generation report-generate,
+        // both with report-read.
+        case!(Admin, "/generate-report", {"report_id": "test-report", "tenant_id": TENANT_ID, "report_mode": "PREVIEW"}, [REPORT_READ, REPORT_PREVIEW], BACKEND, UNAUTHORIZED),
+        case!(Admin, "/generate-report", {"report_id": "test-report", "tenant_id": TENANT_ID, "report_mode": "REAL"}, [REPORT_READ, REPORT_GENERATE], BACKEND, UNAUTHORIZED),
+        // The report is read in the request's tenant, so that tenant is the
+        // one authorized: another tenant's report is refused before any read.
+        case!(Admin, "/generate-report", {"report_id": "test-report", "tenant_id": OTHER_TENANT_ID, "report_mode": "PREVIEW"}, [REPORT_READ, REPORT_PREVIEW], UNAUTHORIZED, UNAUTHORIZED),
+        // A super-admin may act on another tenant, with the same permissions.
+        case!(SuperAdmin, "/generate-report", {"report_id": "test-report", "tenant_id": TENANT_ID, "report_mode": "PREVIEW"}, [REPORT_READ, REPORT_PREVIEW], BACKEND, UNAUTHORIZED),
         case!(Admin, "/generate-transmission-report", {"tenant_id": TENANT_ID, "election_event_id": EVENT_ID, "election_id": ELECTION_ID, "tally_session_id": ELECTION_ID}, [TRANSMISSION_REPORT_GENERATE], BACKEND, UNAUTHORIZED),
         case!(Admin, "/generate-template", {"type": "BallotImages", "election_event_id": EVENT_ID, "election_id": "test-election", "tally_session_id": "test-session"}, [REPORT_READ], BACKEND, UNAUTHORIZED),
-        case!(Admin, "/get-manual-verification-pdf", {"tenant_id": TENANT_ID, "election_event_id": EVENT_ID, "voter_id": "test-voter"}, [VOTER_MANUALLY_VERIFY], BACKEND, UNAUTHORIZED),
+        case!(UuidTenant, "/get-manual-verification-pdf", {"tenant_id": UUID_TENANT_ID, "election_event_id": UUID_EVENT_ID, "voter_id": "test-voter"}, [VOTER_MANUALLY_VERIFY], BACKEND, UNAUTHORIZED_JSON),
+        case!(UuidTenant, "/manual-verification-authority", {"tenant_id": UUID_TENANT_ID, "election_event_id": UUID_EVENT_ID, "voter_id":"test-voter","phase":"issue"}, [SERVICE_ACCOUNT], BACKEND, UNAUTHORIZED),
         case!(Admin, "/generate-voter-information-letter", {"election_event_id": EVENT_ID, "voter_id": "test-voter"}, [VOTER_INFORMATION_LETTER, DOCUMENT_PASSWORD_READ], BACKEND, FORBIDDEN_JSON),
         case!(Voter, "/get-ballot-files-urls", {"election_event_id": EVENT_ID}, [CAST_VOTE], BACKEND, FORBIDDEN),
+        case!(UuidTenant, "/get-architect-approval-policy", {"tenant_id": UUID_TENANT_ID}, [TENANT_WRITE, USER_WRITE, ROLE_WRITE, TRUSTEE_CREATE, TRUSTEE_WRITE, ELECTION_EVENT_CREATE], BACKEND, UNAUTHORIZED),
+        case!(UuidTenant, "/get-architect-approval-policy", {"tenant_id": OTHER_TENANT_ID}, [TENANT_WRITE, USER_WRITE, ROLE_WRITE, TRUSTEE_CREATE, TRUSTEE_WRITE, ELECTION_EVENT_CREATE], UNAUTHORIZED, UNAUTHORIZED),
         case!(Admin, "/get-approval-matrix", {"election_event_id": EVENT_ID}, [APPLICATION_READ], BACKEND, UNAUTHORIZED_JSON),
         case!(Admin, "/get-ballot-publication-changes", {"election_event_id": EVENT_ID, "ballot_publication_id": "test-publication"}, [PUBLISH_READ], BACKEND, UNAUTHORIZED),
         case!(Admin, "/get-custom-url", {"redirect_to": "https://redirect.invalid"}, [ELECTION_EVENT_READ], BACKEND_TEXT, UNAUTHORIZED),
@@ -348,6 +432,19 @@ fn cases() -> Vec<Case> {
         case!(Admin, "/import-templates", {"tenant_id": TENANT_ID, "document_id": "test-document"}, [TEMPLATE_WRITE], BACKEND, UNAUTHORIZED),
         case!(Admin, "/import-tenant-config", {"tenant_id": TENANT_ID, "document_id": "test-document", "import_configurations": {}}, [TENANT_WRITE], BACKEND, UNAUTHORIZED),
         case!(Admin, "/apply-configuration-package", {"tenant_id": TENANT_ID, "document_id": "test-document", "mode": "preview"}, [TENANT_WRITE, USER_WRITE, ROLE_WRITE, TRUSTEE_CREATE, TRUSTEE_WRITE, ELECTION_EVENT_CREATE], BACKEND, UNAUTHORIZED),
+        // intake_permissions(): the package permissions plus provisioning
+        // package messaging. A well-formed body with UUID tenant and document
+        // passes parsing; the first backend call is the database pool.
+        case!(UuidTenant, "/configuration-package-intake/unwrap", {"document_id": ELECTION_ID, "password": "synthetic-transfer-password"}, [TENANT_WRITE, USER_WRITE, ROLE_WRITE, TRUSTEE_CREATE, TRUSTEE_WRITE, ELECTION_EVENT_CREATE, MESSAGING_ACCOUNT_READ, MESSAGING_ACCOUNT_WRITE, MESSAGING_CONFIG_WRITE], BACKEND, UNAUTHORIZED),
+        case!(RosterOperator, "/get-architect-signer-roster-status", {"tenant_id": TENANT_ID}, [TENANT_WRITE, USER_WRITE, ROLE_WRITE, TRUSTEE_CREATE, TRUSTEE_WRITE, ELECTION_EVENT_CREATE], BACKEND, UNAUTHORIZED_JSON),
+        case!(RosterOperator, "/get-architect-signer-roster-status", {"tenant_id": OTHER_TENANT_ID}, [TENANT_WRITE, USER_WRITE, ROLE_WRITE, TRUSTEE_CREATE, TRUSTEE_WRITE, ELECTION_EVENT_CREATE], UNAUTHORIZED_JSON, UNAUTHORIZED_JSON),
+        case!(RosterOperator, "/preview-architect-signer-roster", {"tenant_id": TENANT_ID, "roster_json": roster_json, "expected_sha256": roster_sha256}, [TENANT_WRITE, USER_WRITE, ROLE_WRITE, TRUSTEE_CREATE, TRUSTEE_WRITE, ELECTION_EVENT_CREATE], FORBIDDEN_JSON, UNAUTHORIZED_JSON),
+        case!(RosterOperator, "/activate-architect-signer-roster", {"tenant_id": TENANT_ID, "roster_json": roster_json, "expected_sha256": roster_sha256, "generation": "0"}, [TENANT_WRITE, USER_WRITE, ROLE_WRITE, TRUSTEE_CREATE, TRUSTEE_WRITE, ELECTION_EVENT_CREATE], FORBIDDEN_JSON, UNAUTHORIZED_JSON),
+        case!(UnlistedRosterOperator, "/preview-architect-signer-roster", {"tenant_id": TENANT_ID, "roster_json": roster_json, "expected_sha256": roster_sha256}, [TENANT_WRITE, USER_WRITE, ROLE_WRITE, TRUSTEE_CREATE, TRUSTEE_WRITE, ELECTION_EVENT_CREATE], FORBIDDEN_JSON, UNAUTHORIZED_JSON),
+        case!(UnlistedRosterOperator, "/activate-architect-signer-roster", {"tenant_id": TENANT_ID, "roster_json": roster_json, "expected_sha256": roster_sha256, "generation": "0"}, [TENANT_WRITE, USER_WRITE, ROLE_WRITE, TRUSTEE_CREATE, TRUSTEE_WRITE, ELECTION_EVENT_CREATE], FORBIDDEN_JSON, UNAUTHORIZED_JSON),
+        case!(Admin, "/activate-architect-signer-roster", {"tenant_id": TENANT_ID, "roster_json": roster_json, "expected_sha256": roster_sha256, "generation": "0"}, [TENANT_WRITE, USER_WRITE, ROLE_WRITE, TRUSTEE_CREATE, TRUSTEE_WRITE, ELECTION_EVENT_CREATE], FORBIDDEN_JSON, UNAUTHORIZED_JSON),
+        case!(RosterOperator, "/preview-architect-signer-roster", {"tenant_id": OTHER_TENANT_ID, "roster_json": roster_json, "expected_sha256": roster_sha256}, [TENANT_WRITE, USER_WRITE, ROLE_WRITE, TRUSTEE_CREATE, TRUSTEE_WRITE, ELECTION_EVENT_CREATE], UNAUTHORIZED_JSON, UNAUTHORIZED_JSON),
+        case!(RosterOperator, "/activate-architect-signer-roster", {"tenant_id": OTHER_TENANT_ID, "roster_json": roster_json, "expected_sha256": roster_sha256, "generation": "0"}, [TENANT_WRITE, USER_WRITE, ROLE_WRITE, TRUSTEE_CREATE, TRUSTEE_WRITE, ELECTION_EVENT_CREATE], UNAUTHORIZED_JSON, UNAUTHORIZED_JSON),
         // Import authorization runs before a task row can be created.
         case!(Admin, "/import-users", {"tenant_id": TENANT_ID, "document_id": "test-document"}, [USER_CREATE], BACKEND, UNAUTHORIZED),
         case!(Admin, "/import-users", {"tenant_id": TENANT_ID, "election_event_id": EVENT_ID, "document_id": "test-document"}, [VOTER_CREATE], BACKEND, UNAUTHORIZED),
@@ -398,9 +495,12 @@ fn cases() -> Vec<Case> {
         case!(UuidTenant, "/messaging/recount-voters", {"election_event_id": UUID_EVENT_ID}, [MESSAGING_CONFIG_READ], BACKEND, UNAUTHORIZED_JSON),
         // The task row is written before the permission check.
         case!(Admin, "/miru/create-transmission-package", {"election_event_id": EVENT_ID, "election_id": "test-election", "area_id": AREA_ID, "tally_session_id": "test-session", "force": false}, [MIRU_CREATE], BACKEND, BACKEND),
+        // Reads only the caller's own tenant policy; another tenant id is refused.
+        case!(UuidTenant, "/miru/operational-signing-mode", {"tenant_id": UUID_TENANT_ID}, [MIRU_SIGN], BACKEND, FORBIDDEN_JSON),
         case!(Admin, "/miru/record-download", {"election_event_id": EVENT_ID, "election_id": "test-election", "area_id": AREA_ID, "tally_session_id": "test-session", "document_id": "test-document"}, [MIRU_DOWNLOAD], BACKEND, UNAUTHORIZED),
         case!(Admin, "/miru/send-transmission-package", {"election_id": "test-election", "area_id": AREA_ID, "tally_session_id": "test-session"}, [MIRU_SEND], BACKEND, UNAUTHORIZED),
-        case!(Admin, "/miru/upload-signature", {"election_id": "test-election", "area_id": AREA_ID, "tally_session_id": "test-session", "document_id": "test-document", "password": "test-password"}, [MIRU_SIGN], BACKEND_TEXT, UNAUTHORIZED),
+        // Checks the tenant's signing policy in the database before anything else.
+        case!(Admin, "/miru/upload-signature", {"election_id": "test-election", "area_id": AREA_ID, "tally_session_id": "test-session", "document_id": "test-document", "password": "test-password"}, [MIRU_SIGN], BACKEND, UNAUTHORIZED),
         // Plugins receive the claims and make their own decisions.
         case!(UuidTenant, "/monitoring/export", {"election_event_id": UUID_EVENT_ID, "dashboard_id": "overview", "snapshot_revision": 1, "format": "CSV"}, [MONITORING_VIEW], BACKEND, UNAUTHORIZED_JSON),
         case!(UuidTenant, "/monitoring/get-config", {"election_event_id": UUID_EVENT_ID, "kind": "widget", "key": "turnout"}, [MONITORING_CONFIGURE], BACKEND, UNAUTHORIZED_JSON),
@@ -443,6 +543,10 @@ fn cases() -> Vec<Case> {
         case!(Admin, "/scheduled-event", {"tenant_id": OTHER_TENANT_ID, "election_event_id": EVENT_ID, "event_processor": "CREATE_REPORT", "event_payload": {}}, [REPORT_GENERATE], UNAUTHORIZED, UNAUTHORIZED),
         // The other processors are not authorized, and only return an id.
         case!(Admin, "/scheduled-event", {"tenant_id": OTHER_TENANT_ID, "event_processor": "START_VOTING_PERIOD", "event_payload": {}}, [], BACKEND),
+        case!(UuidTenant, "/set-architect-approval-policy", {"tenant_id": UUID_TENANT_ID, "required_approvals": 2, "generation": "0"}, [TENANT_WRITE, USER_WRITE, ROLE_WRITE, TRUSTEE_CREATE, TRUSTEE_WRITE, ELECTION_EVENT_CREATE], BACKEND, UNAUTHORIZED),
+        case!(UuidTenant, "/set-architect-approval-policy", {"tenant_id": OTHER_TENANT_ID, "required_approvals": 2, "generation": "0"}, [TENANT_WRITE, USER_WRITE, ROLE_WRITE, TRUSTEE_CREATE, TRUSTEE_WRITE, ELECTION_EVENT_CREATE], UNAUTHORIZED, UNAUTHORIZED),
+        case!(Admin, "/set-configuration-signing", {"tenant_id": TENANT_ID, "configuration_signing": {"policy": "optional"}}, [TENANT_WRITE, USER_WRITE, ROLE_WRITE, TRUSTEE_CREATE, TRUSTEE_WRITE, ELECTION_EVENT_CREATE], BACKEND, UNAUTHORIZED),
+        case!(Admin, "/set-configuration-signing", {"tenant_id": OTHER_TENANT_ID, "configuration_signing": {"policy": "optional"}}, [TENANT_WRITE, USER_WRITE, ROLE_WRITE, TRUSTEE_CREATE, TRUSTEE_WRITE, ELECTION_EVENT_CREATE], UNAUTHORIZED, UNAUTHORIZED),
         case!(Admin, "/set-custom-url", {"origin": "https://origin.invalid", "redirect_to": "https://redirect.invalid", "dns_prefix": "test", "election_id": EVENT_ID, "key": "login"}, [ELECTION_EVENT_WRITE], BACKEND, FORBIDDEN),
         case!(Admin, "/set-google-service-account-key", {"service_account_key": {}}, [TENANT_WRITE], BACKEND, UNAUTHORIZED),
         case!(Admin, "/set-role-permission", {"tenant_id": TENANT_ID, "role_id": "test-role", "permission_name": "test-permission"}, [USER_PERMISSION_WRITE, ROLE_WRITE], BACKEND_TEXT, UNAUTHORIZED),
@@ -480,6 +584,14 @@ fn cases() -> Vec<Case> {
         case!(UuidTenant, "/upsert-area", {"name": "test-area", "election_event_id": UUID_EVENT_ID, "tenant_id": UUID_TENANT_ID, "area_contest_ids": []}, [AREA_CREATE], BACKEND, UNAUTHORIZED),
         case!(Admin, "/upsert-areas", {"election_event_id": EVENT_ID, "document_id": "test-document"}, [AREA_WRITE], BACKEND, UNAUTHORIZED),
         case!(Admin, "/verify-application", {"applicant_id": "test-applicant", "applicant_data": {}, "tenant_id": TENANT_ID, "election_event_id": EVENT_ID, "annotations": {}}, [SERVICE_ACCOUNT], BACKEND, UNAUTHORIZED_JSON),
+        case!(Admin, "/reject-application-email-in-use", {"tenant_id": TENANT_ID, "election_event_id": EVENT_ID, "application_id": "test-application", "session_id": "test-session", "user_id": USER_ID}, [SERVICE_ACCOUNT], BACKEND, UNAUTHORIZED_JSON),
+        // Only the tenant's own service account rejects an application late:
+        // not for another tenant, not from the super admin tenant, and never
+        // an election officer or a voter.
+        case!(Admin, "/reject-application-email-in-use", {"tenant_id": OTHER_TENANT_ID, "election_event_id": EVENT_ID, "application_id": "test-application", "session_id": "test-session", "user_id": USER_ID}, [SERVICE_ACCOUNT], UNAUTHORIZED_JSON, UNAUTHORIZED_JSON),
+        case!(SuperAdmin, "/reject-application-email-in-use", {"tenant_id": TENANT_ID, "election_event_id": EVENT_ID, "application_id": "test-application", "session_id": "test-session", "user_id": USER_ID}, [SERVICE_ACCOUNT], UNAUTHORIZED_JSON, UNAUTHORIZED_JSON),
+        case!(Admin, "/reject-application-email-in-use", {"tenant_id": TENANT_ID, "election_event_id": EVENT_ID, "application_id": "test-application", "session_id": "test-session", "user_id": USER_ID}, [APPLICATION_WRITE], UNAUTHORIZED_JSON, UNAUTHORIZED_JSON),
+        case!(Voter, "/reject-application-email-in-use", {"tenant_id": TENANT_ID, "election_event_id": EVENT_ID, "application_id": "test-application", "session_id": "test-session", "user_id": USER_ID}, [CAST_VOTE], UNAUTHORIZED_JSON, UNAUTHORIZED_JSON),
         // Who may act on a request depends on the request: the requester, its
         // action's sign permission or a reader, checked after reading it.
         case!(UuidTenant, "/signing-requests/get", {"request_id": ELECTION_ID}, [], BACKEND),
@@ -518,9 +630,18 @@ async fn minimum_permissions_reach_the_backend_and_one_fewer_is_denied() {
     if !is_isolated_child() {
         // Nothing is scripted, so every Keycloak call gets HTTP 500.
         let peer = http::HttpServer::start(vec![]);
-        run_isolated(
+        // Only this isolated child sees the synthetic managed receiver. A
+        // writes fail closed if the directory cannot confirm membership.
+        // Missing package permissions stop even before a directory lookup.
+        run_isolated_with_env(
             "request_boundaries::route_permissions::minimum_permissions_reach_the_backend_and_one_fewer_is_denied",
             &peer.url,
+            &[
+                ("WINDMILL_WEBAUTHN_PACKAGES", "portal-managed"),
+                ("WINDMILL_WEBAUTHN_PACKAGES_TENANT_ID", TENANT_ID),
+                ("WINDMILL_WEBAUTHN_PACKAGES_EXPECTED_RP_ID", ROSTER_RP_ID),
+                ("WINDMILL_WEBAUTHN_PACKAGES_EXPECTED_ORIGIN", ROSTER_ORIGIN),
+            ],
         );
         peer.finish();
         return;
@@ -556,6 +677,48 @@ async fn minimum_permissions_reach_the_backend_and_one_fewer_is_denied() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[rocket::async_test]
+async fn pinned_roster_is_read_only_even_for_a_fresh_tenant_operator() {
+    if !is_isolated_child() {
+        use std::io::Write;
+        let (public, digest) = public_roster_fixture();
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        file.write_all(public.as_bytes()).unwrap();
+        let peer = http::HttpServer::start(vec![]);
+        run_isolated_with_env(
+            "request_boundaries::route_permissions::pinned_roster_is_read_only_even_for_a_fresh_tenant_operator",
+            &peer.url,
+            &[
+                ("WINDMILL_WEBAUTHN_PACKAGES", "site-pinned"),
+                ("WINDMILL_WEBAUTHN_PACKAGES_TENANT_ID", TENANT_ID),
+                ("WINDMILL_WEBAUTHN_PACKAGES_ROSTER_FILE", file.path().to_str().unwrap()),
+                ("WINDMILL_WEBAUTHN_PACKAGES_ROSTER_SHA256", &digest),
+                ("WINDMILL_WEBAUTHN_PACKAGES_REQUIRED_APPROVALS", "2"),
+            ],
+        );
+        peer.finish();
+        return;
+    }
+    let client = client().await;
+    let mut tested = 0;
+    for case in cases().iter().filter(|case| {
+        matches!(case.identity, Identity::RosterOperator)
+            && case.body["tenant_id"] == TENANT_ID
+            && matches!(
+                case.path,
+                "/preview-architect-signer-roster"
+                    | "/activate-architect-signer-roster"
+            )
+    }) {
+        assert_eq!(
+            case.send(&client, &case.permissions).await,
+            Ok(FORBIDDEN_JSON)
+        );
+        tested += 1;
+    }
+    assert_eq!(tested, 2);
 }
 
 /// The routes that name a realm after the request's tenant or election event.

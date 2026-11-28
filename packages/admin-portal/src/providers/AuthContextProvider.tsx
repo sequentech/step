@@ -90,7 +90,10 @@ export interface AuthContextValues {
 
     isGoldUser: () => boolean
 
-    reauthWithGold: (redirectUri: string) => Promise<void>
+    reauthWithGold: (redirectUri: string, forceFresh?: boolean) => Promise<void>
+
+    /** Require a new authentication in the existing tenant realm. */
+    reauthenticate?: () => Promise<void>
 }
 
 /**
@@ -339,7 +342,21 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
         return isGold && isFresh
     }
 
-    const reauthWithGold = async (redirectUri: string): Promise<void> => {
+    const reauthWithGold = async (redirectUri: string, forceFresh = false): Promise<void> => {
+        if (forceFresh) {
+            if (
+                !keycloak?.authenticated ||
+                new URL(redirectUri).origin !== window.location.origin
+            ) {
+                throw new Error("No authenticated same-origin return")
+            }
+            await keycloak.login({
+                acr: {essential: true, values: [IPermissions.GOLD_PERMISSION]},
+                prompt: "login",
+                redirectUri,
+            })
+            return
+        }
         try {
             await keycloak?.login({
                 acr: {essential: true, values: [IPermissions.GOLD_PERMISSION]},
@@ -348,6 +365,15 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
         } catch (error) {
             console.error("Re-authentication failed:", error)
         }
+    }
+
+    const reauthenticate = async (): Promise<void> => {
+        if (!keycloak?.authenticated) throw new Error("No authenticated tenant realm")
+        // Exact same-origin Settings route, without carrying an activation candidate.
+        await keycloak.login({
+            prompt: "login",
+            redirectUri: window.location.origin + window.location.pathname,
+        })
     }
 
     const createKeycloak = (tenantId?: string) => {
@@ -611,6 +637,7 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
                 updateTokenAndPermissionLabels,
                 isGoldUser,
                 reauthWithGold,
+                reauthenticate,
                 initKeycloak,
             }}
         >

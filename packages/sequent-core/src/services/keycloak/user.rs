@@ -295,8 +295,19 @@ impl From<User> for UserRepresentation {
     }
 }
 
+/// A Keycloak error without the request's URL, whose query holds the search
+/// text and email of a voter search.
+fn without_url(error: KeycloakError) -> KeycloakError {
+    match error {
+        KeycloakError::ReqwestFailure(error) => {
+            KeycloakError::ReqwestFailure(error.without_url())
+        }
+        error => error,
+    }
+}
+
 impl KeycloakAdminClient {
-    #[instrument(skip(self), err)]
+    #[instrument(skip(self, search, email), err)]
     pub async fn list_users(
         self,
         tenant_id: &str,
@@ -328,14 +339,14 @@ impl KeycloakAdminClient {
                 None,
             )
             .await
-            .map_err(|err| anyhow!("{:?}", err))?;
+            .map_err(|err| anyhow!("{:?}", without_url(err)))?;
         let count: i32 = self
             .client
             .realm_users_count_get(
                 realm, email, None, None, None, None, None, search, None,
             )
             .await
-            .map_err(|err| anyhow!("{:?}", err))?;
+            .map_err(|err| anyhow!("{:?}", without_url(err)))?;
         let users = user_representations
             .clone()
             .into_iter()
@@ -356,7 +367,12 @@ impl KeycloakAdminClient {
         Ok(current_user.into())
     }
 
-    #[instrument(skip(self, password), err)]
+    #[instrument(
+        skip(
+            self, attributes, email, first_name, last_name, username, password
+        ),
+        err
+    )]
     pub async fn edit_user(
         self,
         realm: &str,
@@ -406,7 +422,18 @@ impl KeycloakAdminClient {
         .await
     }
 
-    #[instrument(skip(self, credentials), err)]
+    #[instrument(
+        skip(
+            self,
+            attributes,
+            email,
+            first_name,
+            last_name,
+            username,
+            credentials
+        ),
+        err
+    )]
     pub async fn edit_user_with_credentials(
         self,
         realm: &str,
@@ -540,6 +567,61 @@ impl KeycloakAdminClient {
         })?;
         let user_id = created_user_id(response.headers())?;
         self.get_user(realm, &user_id).await
+    }
+
+    /// Only POST; do not change an account that already exists.
+    #[cfg(feature = "election_config_signing")]
+    pub async fn create_user_with_demo_password_verifier(
+        &self,
+        realm: &str,
+        user: &User,
+        group: &str,
+        proof: &crate::election_config::demo_credentials::DemoLoginVerifier,
+    ) -> Result<()> {
+        validate_keycloak_path_segment(realm)?;
+        if !matches!(group, "trustee" | "sbei")
+            || user.username.as_deref() != Some(proof.username.as_str())
+        {
+            return Err(anyhow!("invalid demo identity create request"));
+        }
+        let mut rep: UserRepresentation = user.clone().into();
+        rep.id = None;
+        rep.groups = Some(vec![format!("/{group}")]);
+        rep.credentials=Some(vec![CredentialRepresentation {
+            type_:Some("password".to_owned()),
+            credential_data:Some(serde_json::json!({"algorithm":"pbkdf2-sha256","hashIterations":proof.iterations,"additionalParameters":{}}).to_string()),
+            secret_data:Some(serde_json::json!({"value":proof.verifier,"salt":proof.salt,"additionalParameters":{}}).to_string()),
+            ..Default::default()
+        }]);
+        let admin = Self::pub_new()
+            .await
+            .map_err(|_| anyhow!("could not open target identity store"))?;
+        let mut endpoint =
+            reqwest::Url::parse(&format!("{}/admin/realms/", admin.url))
+                .map_err(|_| anyhow!("invalid identity store URL"))?;
+        endpoint
+            .path_segments_mut()
+            .map_err(|_| anyhow!("invalid identity store URL"))?
+            .pop_if_empty()
+            .extend([realm, "users"]);
+        let token =
+            admin.token_supplier.get(&admin.url).await.map_err(|_| {
+                anyhow!("could not authorize identity store request")
+            })?;
+        let result = admin
+            .client
+            .post(endpoint)
+            .bearer_auth(token)
+            .json(&rep)
+            .send()
+            .await
+            .map_err(|_| anyhow!("identity store create request failed"))?;
+        if result.status() != reqwest::StatusCode::CREATED {
+            return Err(anyhow!(
+                "target identity store did not create the demo account"
+            ));
+        }
+        Ok(())
     }
 
     #[instrument(skip(self), err)]

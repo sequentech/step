@@ -58,6 +58,10 @@ use windmill::services::signing::approve::{
 };
 use windmill::services::signing::crl::{refresh_chain_crls, HttpCrlFetcher};
 use windmill::services::signing::directory::KeycloakUserDirectory;
+use windmill::services::signing::operational_policy::{
+    approval_signing_mode, require_legacy_request, require_legacy_signing,
+    signing_mode_for_event, OperationalSigningMode,
+};
 use windmill::services::signing::pdf::PdfPrepared;
 use windmill::services::signing::requests::{
     cancel, event_info, export_requests, get_panel, handover, reads_event_info,
@@ -72,6 +76,12 @@ use windmill::services::signing::signers::GroupChange;
 use windmill::services::signing::{InvalidReason, SigningCaller, SigningError};
 use windmill::tasks::audit_log_outbox::kick_audit_log_outbox;
 use windmill::tasks::signing_log_outbox::kick_signing_log_outbox;
+
+#[cfg(feature = "comelec-demo-direct-hsm")]
+#[path = "signing_direct_initialize.rs"]
+mod direct_initialize;
+#[cfg(feature = "comelec-demo-direct-hsm")]
+pub(crate) use direct_initialize::mount_direct_initialize;
 
 pub type SigningReply<T> = Result<Json<T>, SigningFailure>;
 
@@ -240,6 +250,14 @@ pub async fn get_signing_request(
     services: &State<HarvestServices>,
     body: Json<RequestIdInput>,
 ) -> SigningReply<PanelOutput> {
+    get_signing_request_with_scope(claims, services, body).await
+}
+
+async fn get_signing_request_with_scope(
+    claims: JwtClaims,
+    services: &HarvestServices,
+    body: Json<RequestIdInput>,
+) -> SigningReply<PanelOutput> {
     let tenant_id = tenant_of(&claims)?;
     let request_id = uuid_of(&body.request_id, "request_id")?;
     let caller = SigningCaller::from_claims(&claims);
@@ -290,6 +308,13 @@ pub async fn approve_signing_request(
     body: Json<ApproveBody>,
 ) -> SigningReply<ApproveOutcome> {
     let tenant_id = tenant_of(&claims)?;
+    let mut client = hasura(services).await?;
+    {
+        let policy_tx = client.transaction().await.map_err(internal)?;
+        require_legacy_signing(&policy_tx, tenant_id)
+            .await
+            .map_err(|error| SigningFailure::forbidden(error.to_string()))?;
+    }
     let body = body.into_inner();
     let input = ApproveInput {
         request_id: uuid_of(&body.request_id, "request_id")?,
@@ -312,14 +337,24 @@ pub async fn approve_signing_request(
         revision: body.revision,
     };
     let caller = writer(&claims, tenant_id, services).await?;
-    let mut client = hasura(services).await?;
     // The chain's revocation lists, outside any lock: a download failure
     // is left to the checks, which refuse or accept per the event.
     let request = {
         let transaction = client.transaction().await.map_err(internal)?;
-        get_signing_request_in_tenant(&transaction, tenant_id, input.request_id)
-            .await
-            .map_err(internal)?
+        let request = get_signing_request_in_tenant(
+            &transaction,
+            tenant_id,
+            input.request_id,
+        )
+        .await
+        .map_err(internal)?;
+        if let Some(row) = &request {
+            // Before the legacy certificate chain can cause revocation-list I/O.
+            require_legacy_request(&transaction, row).await.map_err(
+                |error| SigningFailure::forbidden(error.to_string()),
+            )?;
+        }
+        request
     };
     if let Some(request) = request {
         if let Err(error) = refresh_chain_crls(
@@ -363,10 +398,14 @@ pub async fn report_signing_open_failure(
     body: Json<OpenFailureBody>,
 ) -> SigningReply<RequestIdOutput> {
     let tenant_id = tenant_of(&claims)?;
+
     let request_id = uuid_of(&body.request_id, "request_id")?;
     let caller = writer(&claims, tenant_id, services).await?;
     let mut client = hasura(services).await?;
     let transaction = client.transaction().await.map_err(internal)?;
+    require_legacy_signing(&transaction, tenant_id)
+        .await
+        .map_err(|error| SigningFailure::forbidden(error.to_string()))?;
     let result = report_open_failure(
         &transaction,
         &caller,
@@ -631,6 +670,13 @@ pub async fn signing_rule_capacity(
     Ok(Json(capacity))
 }
 
+#[derive(Debug, Serialize)]
+pub struct EventInfoWithMode {
+    #[serde(flatten)]
+    event: SigningEventInfo,
+    operational_signing_mode: &'static str,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct EventInfoBody {
     election_event_id: String,
@@ -645,7 +691,7 @@ pub async fn signing_event_info(
     claims: JwtClaims,
     services: &State<HarvestServices>,
     body: Json<EventInfoBody>,
-) -> SigningReply<SigningEventInfo> {
+) -> SigningReply<EventInfoWithMode> {
     require(&claims, vec![])?;
     let caller = SigningCaller::from_claims(&claims);
     // Any one of several permissions reads it.
@@ -663,6 +709,17 @@ pub async fn signing_event_info(
         hasura_client.transaction().await.map_err(internal)?;
     let keycloak_transaction =
         keycloak_client.transaction().await.map_err(internal)?;
+    let operational_signing_mode = match signing_mode_for_event(
+        &hasura_transaction,
+        tenant_id,
+        election_event_id,
+    )
+    .await
+    .map_err(internal)?
+    {
+        OperationalSigningMode::LegacyP12 => "legacy-p12",
+        OperationalSigningMode::HsmRequired => "hsm-required",
+    };
     let info = event_info(
         &hasura_transaction,
         &keycloak_transaction,
@@ -672,7 +729,50 @@ pub async fn signing_event_info(
     )
     .await
     .map_err(signing_failure)?;
-    Ok(Json(info))
+    Ok(Json(EventInfoWithMode {
+        event: info,
+        operational_signing_mode,
+    }))
+}
+
+/// The independent MIRU legacy upload permission sees only this tenant's
+/// current mode. It does not acquire access to signers, events, or keys.
+#[derive(Debug, Serialize)]
+pub struct MiruOperationalSigningModeOutput {
+    tenant_id: Uuid,
+    mode: &'static str,
+}
+
+#[derive(Deserialize)]
+pub struct MiruOperationalSigningModeInput {
+    tenant_id: Uuid,
+}
+
+#[instrument(skip_all)]
+#[post("/miru/operational-signing-mode", format = "json", data = "<body>")]
+pub async fn miru_operational_signing_mode(
+    claims: JwtClaims,
+    services: &State<HarvestServices>,
+    body: Json<MiruOperationalSigningModeInput>,
+) -> SigningReply<MiruOperationalSigningModeOutput> {
+    require(&claims, vec![Permissions::MIRU_SIGN])?;
+    let tenant = tenant_of(&claims)?;
+    if body.tenant_id != tenant {
+        return Err(signing_failure(SigningError::Forbidden(
+            "This signing policy belongs to another tenant.".into(),
+        )));
+    }
+    let mut client = hasura(services).await?;
+    let tx = client.transaction().await.map_err(internal)?;
+    let mode =
+        match approval_signing_mode(&tx, tenant).await.map_err(internal)? {
+            OperationalSigningMode::LegacyP12 => "legacy-p12",
+            OperationalSigningMode::HsmRequired => "hsm-required",
+        };
+    Ok(Json(MiruOperationalSigningModeOutput {
+        tenant_id: tenant,
+        mode,
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -692,9 +792,15 @@ pub async fn prepare_signing_pdf(
     body: Json<PdfPrepareBody>,
 ) -> SigningReply<PdfPrepared> {
     let tenant_id = tenant_of(&claims)?;
+    let mut client = hasura(services).await?;
+    {
+        let policy_tx = client.transaction().await.map_err(internal)?;
+        require_legacy_signing(&policy_tx, tenant_id)
+            .await
+            .map_err(|error| SigningFailure::forbidden(error.to_string()))?;
+    }
     let request_id = uuid_of(&body.request_id, "request_id")?;
     let caller = writer(&claims, tenant_id, services).await?;
-    let mut client = hasura(services).await?;
     let prepared = services
         .signing
         .documents

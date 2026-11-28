@@ -5,18 +5,29 @@
 //! This versioned profile is deterministic, local and data-only. It deliberately
 //! requires decisions the historical files cannot establish: ballot policy,
 //! census eligibility and which records outside configured seats are in scope.
+//!
+//! The SQL may be in the legacy or the documented post-qualification schema
+//! ([`SourceSchema`]). The workbook may be a full one, for one dump, or a
+//! defaults workbook without an `Elections` sheet, whose elections and areas are
+//! derived from the SQL so that one workbook serves any dump.
 
 use super::{
     problem::{Code, Problem, Report},
-    sheet::{Row, Sheet, Workbook},
+    sheet::{Origin, Row, Sheet, Workbook},
     sql_dump::{read_mysql_dump, SqlDump, SqlTable, SqlValue},
     xlsx::read_xlsx,
 };
-use chrono::{DateTime, FixedOffset, NaiveDateTime, TimeZone};
+use chrono::{DateTime, FixedOffset, NaiveDateTime};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
+
+#[path = "historical_defaults.rs"]
+mod defaults;
+#[path = "historical_schema.rs"]
+mod schema;
+pub use schema::SourceSchema;
 
 pub const PROFILE: &str = "legacy-seat-v1";
 /// The default language of the built-in event and election templates, used for
@@ -92,6 +103,26 @@ pub enum AffiliationPolicy {
     RequireKnownParty,
     PreserveUnresolvedCode,
 }
+/// What to do with text the dump may have narrowed. mysqldump converts every
+/// value to its connection charset and writes `?` for a character that charset
+/// cannot hold, so a `?` in a text column declared wider than that charset may
+/// be a lost letter; the dump cannot say which.
+#[derive(
+    Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum ConnectionCharsetPolicy {
+    /// Refuse such values: export again in a charset as wide as the columns.
+    #[default]
+    RequireLossless,
+    /// Import them as written. Bound to the reviewed source files.
+    AcceptReplacedCharacters,
+}
+impl ConnectionCharsetPolicy {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
 /// How a preserved source voter is joined to the area it votes in.
 ///
 /// The join is a named contract rather than an implicit assumption, and the
@@ -104,6 +135,16 @@ pub enum VoterAreaJoin {
     /// A voter matching no in-scope row, or a key shared by rows with different
     /// outcomes, is a visible per-row problem.
     PopulationPrecinctTuple,
+    /// `voters.(MAILCOUNTRY, MAILEMBASSY)` equals `pop.(PROV_CODE, MUN_CODE)`,
+    /// for the post-qualification schema, whose voters carry no precinct. Every
+    /// source row for a voter's location must agree on its area and scope. A
+    /// conflicting location is rejected for every voter using it, never guessed.
+    MailCountryEmbassy,
+    /// A reviewed post-qualification dump also identifies mail offices by
+    /// `pop.(MUN_CODE, BRGY_CODE)`. If the ordinary mail key is absent, a
+    /// unique in-scope office key with exact source geography can be used.
+    /// Known conflicts are never overridden. Requires both source digests.
+    PostQualificationMailOfficeCodes,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -167,6 +208,13 @@ pub struct HistoricalOptions {
     pub source_digests: Option<SourceDigests>,
     #[serde(default)]
     pub affiliation: AffiliationPolicy,
+    /// Absent unless accepted, so earlier reviewed decisions keep their exact
+    /// encoding and digest.
+    #[serde(
+        default,
+        skip_serializing_if = "ConnectionCharsetPolicy::is_default"
+    )]
+    pub connection_charset: ConnectionCharsetPolicy,
     /// Offset for timezone-less historical Excel dates. No implicit local timezone.
     pub schedule_offset_minutes: Option<i32>,
 }
@@ -175,8 +223,13 @@ pub struct HistoricalOptions {
 #[serde(rename_all = "camelCase")]
 pub struct Summary {
     pub profile: String,
+    pub source_schema: SourceSchema,
     pub sql_sha256: String,
     pub workbook_sha256: String,
+    /// The workbook was a defaults workbook: elections and areas came from the
+    /// SQL.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub defaults_workbook: bool,
     pub source_rows: BTreeMap<String, usize>,
     pub generated_rows: BTreeMap<String, usize>,
     pub selected_candidates: usize,
@@ -217,6 +270,79 @@ fn problem(
         format!("SQL table {table} row {} column {column}", row + 1),
         message,
     )
+}
+/// How many characters a charset can hold, in order; `None` for one this
+/// profile does not read.
+fn charset_width(charset: &str) -> Option<u8> {
+    match charset.to_ascii_lowercase().as_str() {
+        "ascii" => Some(0),
+        "latin1" => Some(1),
+        "utf8" | "utf8mb3" => Some(2),
+        "utf8mb4" => Some(3),
+        _ => None,
+    }
+}
+/// Text values that may have lost characters: a `?` in a text column declared
+/// in a wider charset than the connection charset its rows were written in.
+/// One problem per column, at its first such row. Binary columns are never
+/// converted, and a dump without `SET NAMES` was not converted either.
+fn replaced_characters(dump: &SqlDump) -> Report {
+    const TEXT: [&str; 8] = [
+        "char",
+        "varchar",
+        "tinytext",
+        "text",
+        "mediumtext",
+        "longtext",
+        "enum",
+        "set",
+    ];
+    let mut report = Report::default();
+    for (name, table) in &dump.tables {
+        let Some(written) = table.data_charset.as_deref() else {
+            continue;
+        };
+        let Some(width) = charset_width(written) else {
+            continue;
+        };
+        for (index, column) in table.columns.iter().enumerate() {
+            if !table
+                .column_types
+                .get(column)
+                .is_some_and(|t| TEXT.contains(&t.as_str()))
+            {
+                continue;
+            }
+            let Some(declared) =
+                table.column_charsets.get(column).or(table.charset.as_ref())
+            else {
+                continue;
+            };
+            if charset_width(declared).is_none_or(|w| w <= width) {
+                continue;
+            }
+            let suspect: Vec<usize> = (0..table.rows.len())
+                .filter(|&row| {
+                    matches!(table.rows[row].get(index),
+                        Some(SqlValue::Bytes(b)) if b.contains(&b'?'))
+                })
+                .collect();
+            if let Some(&first) = suspect.first() {
+                report.push(problem(
+                    name,
+                    first,
+                    column,
+                    Code::NotApproved,
+                    &format!(
+                        "{} value(s) contain '?', which mysqldump writes for characters a {written} connection cannot hold in this {} column; export again with --default-character-set=utf8mb4, or review and accept the replaced characters",
+                        suspect.len(),
+                        declared.to_ascii_lowercase(),
+                    ),
+                ));
+            }
+        }
+    }
+    report
 }
 fn fail(summary: Summary, p: Problem) -> Refused {
     let mut report = Report::default();
@@ -263,9 +389,117 @@ pub fn adapt(
                 .count()
         })
         .sum();
+    if options.connection_charset == ConnectionCharsetPolicy::RequireLossless {
+        let report = replaced_characters(&dump);
+        if !report.problems.is_empty() {
+            return Err(Refused {
+                summary: summary.clone(),
+                report,
+            });
+        }
+    }
+    let (dump, source_schema) =
+        schema::normalize(dump).map_err(|p| fail(summary.clone(), p))?;
+    summary.source_schema = source_schema;
+    if options.voter_area_join
+        == Some(VoterAreaJoin::PostQualificationMailOfficeCodes)
+    {
+        check_mail_office_decision(options, &summary)
+            .map_err(|problem| fail(summary.clone(), problem))?;
+    }
+    let workbook = read_workbook(xlsx, &summary)?;
+    let (workbook, derived) = if defaults::is_defaults(&workbook) {
+        summary.defaults_workbook = true;
+        let derived = defaults::derive(&dump, &workbook).map_err(|p| {
+            fail(
+                summary.clone(),
+                schema::source_names(p.into(), source_schema)
+                    .problems
+                    .remove(0),
+            )
+        })?;
+        (
+            derived.workbook,
+            Some((derived.areas_by_precinct, derived.schedule_rows)),
+        )
+    } else {
+        (workbook, None)
+    };
+    // Enums, strings and numbers only: encoding them cannot fail.
+    summary.decisions_sha256 = format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(options).unwrap_or_default())
+    );
+    let dates = || {
+        let dates = historical_dates(xlsx, options.schedule_offset_minutes)?;
+        Ok(match &derived {
+            // A derived schedule row takes the date of the row it came from.
+            Some((_, rows)) => rows
+                .iter()
+                .enumerate()
+                .filter_map(|(i, source)| {
+                    dates.get(source).map(|date| (i + 2, date.clone()))
+                })
+                .collect(),
+            None => dates,
+        })
+    };
+    let result = map(
+        &dump,
+        &workbook,
+        dates,
+        derived.as_ref().map(|(areas, _)| areas),
+        options,
+        &mut summary,
+    );
+    result
+        .map(|workbook| Adapted {
+            workbook,
+            summary: summary.clone(),
+        })
+        .map_err(|report| Refused {
+            summary,
+            report: schema::source_names(report, source_schema),
+        })
+}
+
+fn check_mail_office_decision(
+    options: &HistoricalOptions,
+    summary: &Summary,
+) -> Result<(), Problem> {
+    if summary.source_schema != SourceSchema::PostQualification
+        || options.census != CensusPolicy::PreserveSourceVoters
+    {
+        return Err(Problem::error(
+            Code::InvalidValue,
+            "historical decisions voterAreaJoin",
+            "reviewed mail office codes require a post-qualification dump and preserve-source-voters",
+        ));
+    }
+    let digests = options.source_digests.as_ref().ok_or_else(|| {
+        Problem::error(
+            Code::NotApproved,
+            "historical decisions sourceDigests",
+            "reviewed mail office codes must be bound to both source-file hashes",
+        )
+    })?;
+    if digests.sql_sha256 != summary.sql_sha256
+        || digests.workbook_sha256 != summary.workbook_sha256
+    {
+        return Err(Problem::error(
+            Code::IntegrityMismatch,
+            "historical decisions sourceDigests",
+            "decisions describe different source bytes",
+        ));
+    }
+    Ok(())
+}
+
+/// Read a supplemental workbook within the source limits.
+fn read_workbook(xlsx: &[u8], summary: &Summary) -> Result<Workbook, Refused> {
     if xlsx.len() > 32 * 1024 * 1024 {
         return Err(fail(
-            summary,
+            summary.clone(),
             Problem::error(
                 Code::Unreadable,
                 "workbook",
@@ -286,7 +520,7 @@ pub fn adapt(
         })?;
     if zipped.len() > 1024 {
         return Err(fail(
-            summary,
+            summary.clone(),
             Problem::error(
                 Code::Unreadable,
                 "workbook",
@@ -320,25 +554,7 @@ pub fn adapt(
                 )
             })?;
     }
-    let workbook = read_xlsx(xlsx).map_err(|p| fail(summary.clone(), p))?;
-    summary.decisions_sha256 = format!(
-        "{:x}",
-        Sha256::digest(serde_json::to_vec(options).map_err(|_| fail(
-            summary.clone(),
-            Problem::error(
-                Code::InvalidValue,
-                "historical decisions",
-                "could not encode decisions"
-            )
-        ))?)
-    );
-    let result = map(&dump, &workbook, xlsx, options, &mut summary);
-    result
-        .map(|workbook| Adapted {
-            workbook,
-            summary: summary.clone(),
-        })
-        .map_err(|report| Refused { summary, report })
+    read_xlsx(xlsx).map_err(|p| fail(summary.clone(), p))
 }
 
 struct Data<'a> {
@@ -372,6 +588,34 @@ impl<'a> Data<'a> {
             }
         }
         Ok(Self { name, table })
+    }
+    /// A PICTURE BLOB bypasses the connection charset entirely. Absence is
+    /// normal in older schemas and in reconstructed demo dumps.
+    fn picture(
+        &self,
+        row: usize,
+        index: Option<usize>,
+        budget: &mut super::workbook_photo::SqlBudget,
+    ) -> Result<Option<super::workbook_photo::PreparedPhoto>, Problem> {
+        let Some(SqlValue::Bytes(raw)) =
+            index.and_then(|i| self.table.rows[row].get(i))
+        else {
+            return Ok(None);
+        };
+        if raw.is_empty() {
+            return Ok(None);
+        }
+        let invalid = |why: &str| {
+            problem(self.name, row, "PICTURE", Code::InvalidValue, why)
+                .id("candidate.sql-photo")
+        };
+        if !matches!(
+            self.table.column_types.get("PICTURE").map(String::as_str),
+            Some("tinyblob" | "blob" | "mediumblob" | "longblob")
+        ) {
+            return Err(invalid("nonempty PICTURE must be declared as a BLOB"));
+        }
+        budget.decode(raw).map(Some).map_err(invalid)
     }
     /// A name as the ballot shows it, unchanged; a blank one is refused rather
     /// than shown as `-`.
@@ -413,10 +657,14 @@ impl<'a> Data<'a> {
                 "source value is null",
             ));
         };
+        // mysqldump converts every value to its connection charset, so that is
+        // what the bytes are in; the declared column charset only describes
+        // storage. A dump that never declared one is read by the declaration.
         let charset = self
             .table
-            .column_charsets
-            .get(column)
+            .data_charset
+            .as_ref()
+            .or(self.table.column_charsets.get(column))
             .or(self.table.charset.as_ref())
             .map(String::as_str)
             .unwrap_or("ascii");
@@ -502,6 +750,153 @@ impl<'a> Data<'a> {
         })
     }
 }
+
+/// Resolve an explicit precinct cluster as written. When it is SQL NULL, some
+/// COMELEC dumps still provide the exact barangay and its city in the geography
+/// table. The barangay key has no extra zero; the transmission route key does.
+fn precinct_barangay(
+    populations: &Data<'_>,
+    pop: usize,
+    barangays: &Data<'_>,
+    by_id: &BTreeMap<String, usize>,
+) -> Result<usize, Problem> {
+    const CLUSTER: &str = "CLUSTERPOLLCENTER";
+    if let Some(explicit) = populations.optional(pop, CLUSTER)? {
+        return barangays.lookup(by_id, &explicit, pop, CLUSTER);
+    }
+
+    let geography_code =
+        |column| precinct_geography_code(populations, pop, column);
+    let city = format!(
+        "{}{}",
+        geography_code("PROV_CODE")?,
+        geography_code("MUN_CODE")?
+    );
+    let id = format!("{city}{}", geography_code("BRGY_CODE")?);
+    // by_id already refuses every duplicate ID_BARANGAY in the source.
+    let row = by_id.get(&id).copied().ok_or_else(|| {
+        problem(
+            "pop",
+            pop,
+            CLUSTER,
+            Code::DanglingReference,
+            "NULL precinct cluster has no exact allbgy.ID_BARANGAY match",
+        )
+    })?;
+    if barangays.text(row, "ID_CITY")? != city {
+        return Err(problem(
+            "pop",
+            pop,
+            CLUSTER,
+            Code::ConflictingColumns,
+            "inferred barangay's allbgy.ID_CITY disagrees with the precinct city",
+        ));
+    }
+    Ok(row)
+}
+
+fn precinct_geography_code(
+    populations: &Data<'_>,
+    pop: usize,
+    column: &str,
+) -> Result<String, Problem> {
+    let value = populations.text(pop, column)?;
+    if value.trim().is_empty() {
+        return Err(problem(
+            "pop",
+            pop,
+            column,
+            Code::MissingField,
+            "source geography code is blank",
+        ));
+    }
+    Ok(value)
+}
+
+/// Find the source station without rewriting it. Only the post-qualification
+/// schema can use a corroborated city + cluster OVCS route on a legacy miss.
+fn precinct_route(
+    populations: &Data<'_>,
+    pop: usize,
+    city: &str,
+    routes: &Data<'_>,
+    by_source: &BTreeMap<String, usize>,
+    schema: SourceSchema,
+) -> Result<usize, Problem> {
+    let barangay = populations.text(pop, "BRGY_CODE")?;
+    let legacy_key = format!("{city}0{barangay}");
+    let legacy = routes.lookup(by_source, &legacy_key, pop, "TRANS_SOURCE_ID");
+    if legacy.is_ok() || schema != SourceSchema::PostQualification {
+        return legacy;
+    }
+
+    for column in ["PROV_CODE", "MUN_CODE", "BRGY_CODE"] {
+        precinct_geography_code(populations, pop, column)?;
+    }
+    let cluster_number = |column| {
+        let value = populations.text(pop, column)?;
+        value
+            .parse::<u16>()
+            .ok()
+            .filter(|number| {
+                *number <= 9999 && value.bytes().all(|b| b.is_ascii_digit())
+            })
+            .ok_or_else(|| {
+                problem(
+                    "pop",
+                    pop,
+                    column,
+                    Code::InvalidValue,
+                    "expected a numeric cluster representable in four digits",
+                )
+            })
+    };
+    let conflicting = |column, message| {
+        problem("pop", pop, column, Code::ConflictingColumns, message)
+    };
+    let cluster = cluster_number("CLUSTER")?;
+    if cluster_number("GROUPNUMBER")? != cluster {
+        return Err(conflicting(
+            "GROUPNUMBER",
+            "GROUPNUMBER disagrees with CLUSTER",
+        ));
+    }
+    let cluster = format!("{cluster:04}");
+    let precinct = populations.text(pop, "CLUSTEREDPRECINCT")?;
+    let valid_length = match precinct.as_bytes() {
+        [_, _, _, _] => true,
+        [_, _, _, _, suffix] => suffix.is_ascii_uppercase(),
+        _ => false,
+    };
+    if !valid_length || precinct.get(..4) != Some(cluster.as_str()) {
+        return Err(conflicting(
+            "CLUSTEREDPRECINCT",
+            "CLUSTEREDPRECINCT must be the same four-digit cluster followed by at most one uppercase ASCII letter",
+        ));
+    }
+    if populations.text(pop, "CODE")? != format!("{city}{barangay}{precinct}") {
+        return Err(conflicting(
+            "CODE",
+            "CODE disagrees with the precinct geography and CLUSTEREDPRECINCT",
+        ));
+    }
+
+    let key = format!("{city}{cluster}");
+    let row = routes.lookup(by_source, &key, pop, "TRANS_SOURCE_ID")?;
+    // The post-qualification schema normalizes TYPE to MACHINE_TYPE. A
+    // city-only CCS row is neither looked up nor accepted as an OVCS route.
+    if routes.text(row, "MACHINE_TYPE")? != "OVCS" {
+        return Err(problem(
+            "trans_route",
+            row,
+            "MACHINE_TYPE",
+            Code::InvalidValue,
+            "post-qualification cluster route must have type OVCS",
+        ));
+    }
+    Ok(row)
+}
+
 fn latin1(byte: u8) -> char {
     // MySQL's latin1 uses Windows-1252 in the 0x80–0x9f range.
     const C1: [char; 32] = [
@@ -519,8 +914,14 @@ fn rows_sheet(name: &str, rows: Vec<Row>) -> Sheet {
     Sheet {
         name: name.into(),
         key: super::sheet::normalise_sheet_name(name),
-        headers: rows.first().map_or(Vec::new(), |r| {
-            r.cells.iter().map(|(k, _)| k.clone()).collect()
+        // Every row's columns: a derived area may carry one the first lacks.
+        headers: rows.iter().fold(Vec::new(), |mut headers, r| {
+            for (k, _) in &r.cells {
+                if !headers.contains(k) {
+                    headers.push(k.clone());
+                }
+            }
+            headers
         }),
         rows,
     }
@@ -630,6 +1031,291 @@ fn historical_annotations(
     }
     Ok(())
 }
+/// Sheets the dump has nothing to say about, carried to the build as they are:
+/// the same sheets, with the same columns, as any import workbook's.
+const PASSED_THROUGH: &[&str] = &[
+    "templates",
+    "reports",
+    "adminusers",
+    "permissions",
+    "contacts",
+    "trustees",
+    "ceremony",
+    "milestones",
+    "messages",
+    "notes",
+    super::signing_sheet::SHEET_SIGNING_RULES,
+    super::signing_sheet::SHEET_SIGNING_CHECKS,
+    super::signing_sheet::SHEET_APPROVAL_MATRIX,
+    super::signing_sheet::SHEET_SIGNING_NOTICES,
+];
+/// Account fields absent from the SQL census. Identity and area stay source-owned.
+fn apply_voter_rows(
+    sheet: Option<&Sheet>,
+    voters: &mut [Row],
+    census: CensusPolicy,
+) -> Result<(), Problem> {
+    let Some(sheet) = sheet else {
+        return Ok(());
+    };
+    const ALLOWED: &[&str] = &[
+        "username",
+        "email",
+        "email_verified",
+        "enabled",
+        "authorized-election-ids",
+        "sequent.read-only.id-card-type",
+        "sequent.read-only.id-card-number",
+        "sequent.read-only.id-card-number-validated",
+    ];
+    for column in &sheet.headers {
+        if !column.is_empty() && !ALLOWED.contains(&column.as_str()) {
+            let origin = Origin::column(&sheet.name, column);
+            return Err(Problem::error(
+                Code::ConflictingColumns, origin.to_string(),
+                "historical Voters accepts only username, email, email_verified, enabled, authorized-election-ids and the reviewed id-card-type, id-card-number, id-card-number-validated attributes; identity and area come from SQL",
+            ).at(&origin));
+        }
+    }
+    if !sheet.rows.is_empty() && census != CensusPolicy::PreserveSourceVoters {
+        return Err(Problem::error(
+            Code::NotApproved,
+            "sheet Voters",
+            "a supplemental voter account requires preserve-source-voters",
+        ));
+    }
+    let index = workbook_index(voters, "username")?;
+    let mut seen = BTreeSet::new();
+    for given in &sheet.rows {
+        let username = text(given, "username")?;
+        let origin = given.origin(Some("username"));
+        if !seen.insert(username.clone()) {
+            return Err(Problem::error(
+                Code::DuplicateId,
+                origin.to_string(),
+                "supplemental voter username is duplicated",
+            )
+            .at(&origin));
+        }
+        let Some(&at) = index.get(&username) else {
+            return Err(Problem::error(
+                Code::DanglingReference,
+                origin.to_string(),
+                "supplemental voter username has no source census row",
+            )
+            .at(&origin));
+        };
+        for (column, value) in &given.cells {
+            if column == "username" {
+                continue;
+            }
+            let valid = match column.as_str() {
+                "email"
+                | "sequent.read-only.id-card-type"
+                | "sequent.read-only.id-card-number" => {
+                    matches!(value, Value::String(_) | Value::Null)
+                }
+                "sequent.read-only.id-card-number-validated" => matches!(
+                    value,
+                    Value::String(_) | Value::Bool(_) | Value::Null
+                ),
+                "enabled" | "email_verified" => match value {
+                    Value::Bool(_) => true,
+                    Value::String(text) => matches!(
+                        text.trim().to_lowercase().as_str(),
+                        "true" | "false" | "yes" | "no" | "x" | "1" | "0"
+                    ),
+                    Value::Number(number) => {
+                        number.as_i64().is_some_and(|n| n == 0 || n == 1)
+                    }
+                    _ => false,
+                },
+                // References are validated against the generated elections by the builder.
+                "authorized-election-ids" => {
+                    super::sheet::voter_election_keys(value).is_ok()
+                }
+                _ => false,
+            };
+            if !valid {
+                let origin = given.origin(Some(column));
+                return Err(Problem::error(
+                    Code::InvalidValue,
+                    origin.to_string(),
+                    "invalid supplemental voter account value",
+                )
+                .at(&origin));
+            }
+            set(&mut voters[at], column, value.clone());
+        }
+    }
+    Ok(())
+}
+
+/// What a `Contests` row may not change: the identity, the election and the
+/// counting the source's seats decide.
+const SOURCE_CONTEST_COLUMNS: &[&str] = &[
+    "external_id",
+    "election.external_id",
+    "min_votes",
+    "max_votes",
+    "winning_candidates_num",
+    "voting_type",
+    "counting_algorithm",
+];
+/// Give contests the columns the dump lacks, such as a description. A row
+/// without a `name` is every contest's; one with a `name` is the contest the
+/// source names so (its `CONTEST`), after the defaults. A name no contest has is
+/// not an error, so one workbook serves every dump. `{max_votes}` in a value is
+/// the contest's seat count.
+fn apply_contest_rows(
+    given: &[Row],
+    contests: &mut BTreeMap<String, Row>,
+) -> Result<(), Problem> {
+    for given in given {
+        for (column, _) in &given.cells {
+            if SOURCE_CONTEST_COLUMNS.contains(&column.as_str())
+                || column.starts_with("annotations.miru:")
+            {
+                return Err(Problem::error(
+                    Code::ConflictingColumns,
+                    given.origin(Some(column)).to_string(),
+                    "this contest column comes from the SQL source",
+                ));
+            }
+        }
+    }
+    let (defaults, named): (Vec<&Row>, Vec<&Row>) =
+        given.iter().partition(|r| r.get("name").is_none());
+    for contest in contests.values_mut() {
+        let source_name = contest
+            .text("annotations.miru:contest-name")
+            .unwrap_or_default()
+            .to_string();
+        let max_votes = contest
+            .get("max_votes")
+            .map(|v| v.to_string())
+            .unwrap_or_default();
+        let rows = defaults.iter().chain(
+            named
+                .iter()
+                .filter(|r| r.text("name") == Some(source_name.as_str())),
+        );
+        for given in rows {
+            for (column, value) in &given.cells {
+                if column == "name" {
+                    continue;
+                }
+                let value = match value {
+                    Value::String(text) => {
+                        json!(text.replace("{max_votes}", &max_votes))
+                    }
+                    other => other.clone(),
+                };
+                set(contest, column, value);
+            }
+        }
+    }
+    Ok(())
+}
+/// Optional display-only supplements, keyed by the exact SQL CAND_CODE.
+/// Never replace source identity, affiliation or contest membership. A typo or
+/// duplicate is refused instead of silently dropping an operator's changes.
+fn apply_candidate_rows(
+    given: &[Row],
+    candidates: &mut BTreeMap<String, Row>,
+    placement_budget: &mut super::workbook_photo::Budget,
+) -> Result<(), Problem> {
+    let mut seen = BTreeSet::new();
+    let mut source_budget = super::workbook_photo::Budget::default();
+    for given in given {
+        let id = text(given, "source_candidate_id")?;
+        if !seen.insert(id.clone()) {
+            return Err(Problem::error(
+                Code::DuplicateId,
+                given.origin(Some("source_candidate_id")).to_string(),
+                "candidate supplement is declared more than once",
+            ));
+        }
+        for (column, _) in &given.cells {
+            if column != "source_candidate_id"
+                && !["presentation", "description", "labels"]
+                    .contains(&column.as_str())
+                && column != "image_data_url"
+                && !column.starts_with("presentation.")
+                && !column.starts_with("description.")
+            {
+                return Err(Problem::error(Code::ConflictingColumns,
+                    given.origin(Some(column)).to_string(),
+                    "candidate supplements may only set presentation, description, labels or image_data_url"));
+            }
+        }
+        let mut prepared = None;
+        let mut matched = false;
+        for candidate in candidates.values_mut().filter(|candidate| {
+            candidate.text("annotations.miru:candidate-id") == Some(id.as_str())
+        }) {
+            matched = true;
+            for (column, value) in &given.cells {
+                if column == super::workbook_photo::COLUMN {
+                    if !super::workbook_photo::present(value) {
+                        continue;
+                    }
+                    if candidate.get(column).is_some() {
+                        let origin = given.origin(Some(column));
+                        return Err(Problem::error(Code::ConflictingColumns, origin.to_string(), "both SQL PICTURE and Excel image_data_url are populated; leave exactly one photo source for this candidate").at(&origin).id("candidate.photo-source-conflict"));
+                    }
+                    if prepared.is_none() {
+                        prepared = source_budget.prepare_cell(given)?;
+                    }
+                    if let Some(photo) = &prepared {
+                        placement_budget.charge_picture(photo).map_err(
+                            |why| super::workbook_photo::problem(given, why),
+                        )?;
+                        set(candidate, column, json!(photo.url));
+                    }
+                    continue;
+                }
+                if column != "source_candidate_id" {
+                    set(candidate, column, value.clone());
+                }
+            }
+        }
+        if !matched {
+            return Err(Problem::error(
+                Code::DanglingReference,
+                given.origin(Some("source_candidate_id")).to_string(),
+                "candidate supplement has no in-scope SQL candidate",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A `Reports` row names its election by alias, as a schedule does, since the
+/// author never sees the external ids the source decides.
+fn reports_by_alias(
+    sheet: &Sheet,
+    aliases: &BTreeMap<String, String>,
+) -> Result<Sheet, Problem> {
+    let mut sheet = sheet.clone();
+    for report in &mut sheet.rows {
+        let Some(alias) = report.text("election_alias").map(str::to_string)
+        else {
+            continue;
+        };
+        let id = aliases.get(&alias).ok_or_else(|| {
+            Problem::error(
+                Code::DanglingReference,
+                report.origin(Some("election_alias")).to_string(),
+                "report alias has no configured election",
+            )
+        })?;
+        report.cells.retain(|(c, _)| c != "election_alias");
+        set(report, "election.external_id", json!(id));
+    }
+    sheet.headers = rows_sheet(&sheet.name, sheet.rows.clone()).headers;
+    Ok(sheet)
+}
 fn sheet_row<'a>(
     rows: &'a [Row],
     index: &BTreeMap<String, usize>,
@@ -645,6 +1331,21 @@ fn sheet_row<'a>(
         )
     })
 }
+
+/// A COMELEC seat may name VICE-PRESIDENT without the hyphen. Use that
+/// spelling only for the lookup and only if no exact contest name exists.
+fn seat_contest_lookup_name<'a>(
+    name: &'a str,
+    contests_by_name: &BTreeMap<String, usize>,
+) -> &'a str {
+    match name {
+        "VICE PRESIDENT" if !contests_by_name.contains_key(name) => {
+            "VICE-PRESIDENT"
+        }
+        _ => name,
+    }
+}
+
 /// Resolve every candidate's contest and seat against the whole source, before
 /// any seat is selected. Scope policy filters valid rows; it must never be what
 /// a broken reference hides behind. Codes are source configuration, not personal
@@ -690,7 +1391,8 @@ fn check_candidate_references(
             ));
         };
         let name = seats.text(seat, "CONTEST")?;
-        let contest = contests_by_name.get(&name).copied().ok_or_else(|| {
+        let key = seat_contest_lookup_name(&name, contests_by_name);
+        let contest = contests_by_name.get(key).copied().ok_or_else(|| {
             problem(
                 "seat",
                 seat,
@@ -719,17 +1421,24 @@ fn check_candidate_references(
     Ok(())
 }
 
+/// `dates` reads the schedule's instants, by schedule row number. `derived` is the
+/// area row of each `pop` row when the workbook was derived from the SQL; its
+/// areas are then joined by row, since a derived area's name need not be unique.
 fn map(
     dump: &SqlDump,
     workbook: &Workbook,
-    xlsx: &[u8],
+    dates: impl FnOnce() -> Result<BTreeMap<usize, String>, Problem>,
+    derived: Option<&BTreeMap<usize, usize>>,
     options: &HistoricalOptions,
     summary: &mut Summary,
 ) -> Result<Workbook, Report> {
     for name in TABLES {
         Data::new(dump, name, &[])?;
     }
-    if dump.tables.keys().any(|n| !TABLES.contains(&n.as_str())) {
+    if dump.tables.keys().any(|n| {
+        !TABLES.contains(&n.as_str())
+            && !schema::OPTIONAL_TABLES.contains(&n.as_str())
+    }) {
         return Err(Problem::error(
             Code::InvalidValue,
             "SQL schema",
@@ -828,10 +1537,15 @@ fn map(
             "electionevent",
             "elections",
             "areas",
+            "contests",
+            "candidates",
             "scheduledevents",
             "ccsservers",
+            "parameters",
+            "voters",
         ]
         .contains(&sheet.key.as_str())
+            && !PASSED_THROUGH.contains(&sheet.key.as_str())
         {
             return Err(Problem::error(
                 Code::InvalidValue,
@@ -976,7 +1690,10 @@ fn map(
         .filter(|p| !ei.contains_key(*p))
         .count();
     let arows = workbook.rows("areas");
-    let ai = workbook_index(arows, "name")?;
+    let ai = match derived {
+        Some(_) => BTreeMap::new(),
+        None => workbook_index(arows, "name")?,
+    };
     summary.area_workbook_rows = arows.iter().map(|r| r.number).collect();
     summary.precincts = (0..populations.table.rows.len())
         .map(|pop| {
@@ -986,12 +1703,7 @@ fn map(
                 pop,
                 "POLLCENTER_CODE",
             )?;
-            let bgy = barangays.lookup(
-                &bi,
-                &populations.text(pop, "CLUSTERPOLLCENTER")?,
-                pop,
-                "CLUSTERPOLLCENTER",
-            )?;
+            let bgy = precinct_barangay(&populations, pop, &barangays, &bi)?;
             let city = format!(
                 "{}{}",
                 populations.text(pop, "PROV_CODE")?,
@@ -1005,11 +1717,17 @@ fn map(
             } else {
                 barangay
             };
-            let workbook_area_rows = arows
-                .iter()
-                .filter(|r| r.text("name") == Some(&name))
-                .map(|r| r.number)
-                .collect();
+            let workbook_area_rows = match derived {
+                Some(areas) => areas
+                    .get(&pop)
+                    .map(|&i| vec![arows[i].number])
+                    .unwrap_or_default(),
+                None => arows
+                    .iter()
+                    .filter(|r| r.text("name") == Some(&name))
+                    .map(|r| r.number)
+                    .collect(),
+            };
             Ok(PrecinctSummary {
                 source_row: pop + 1,
                 center_row: center + 1,
@@ -1018,13 +1736,26 @@ fn map(
         })
         .collect::<Result<_, Problem>>()?;
     let mut associations: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    if derived.is_some()
+        && (!options.election_mappings.is_empty()
+            || !options.area_mappings.is_empty())
+    {
+        return Err(Problem::error(
+            Code::InvalidValue,
+            "historical decisions electionMappings + areaMappings",
+            "associations name workbook rows, and a defaults workbook has no election or area rows",
+        )
+        .into());
+    }
     if !options.election_mappings.is_empty()
         || !options.area_mappings.is_empty()
         || options.post_coverage == PostCoverage::WorkbookPostsOnly
         || options.precinct_coverage == PostCoverage::WorkbookPostsOnly
         || options.affiliation == AffiliationPolicy::PreserveUnresolvedCode
+        || options.connection_charset
+            == ConnectionCharsetPolicy::AcceptReplacedCharacters
     {
-        let digests=options.source_digests.as_ref().ok_or_else(||Problem::error(Code::NotApproved,"historical decisions sourceDigests","explicit associations or limited post coverage must be bound to both source-file hashes"))?;
+        let digests=options.source_digests.as_ref().ok_or_else(||Problem::error(Code::NotApproved,"historical decisions sourceDigests","explicit associations, limited coverage and accepted exceptions must be bound to both source-file hashes"))?;
         if digests.sql_sha256 != summary.sql_sha256
             || digests.workbook_sha256 != summary.workbook_sha256
         {
@@ -1079,14 +1810,17 @@ fn map(
         )
         .into());
     }
+    // A derived workbook has a context for every center a precinct uses, so the
+    // centers it leaves out place no voters and are only counted.
     if summary.excluded_polling_centers > 0
+        && derived.is_none()
         && options.post_coverage != PostCoverage::WorkbookPostsOnly
     {
         return Err(Problem::error(Code::BallotCoverage,"sheet Elections election_post","SQL polling centers have no workbook context; provide coverage or explicitly choose workbook-posts-only with source hashes").into());
     }
     let mut used_workbook_rows = BTreeSet::new();
 
-    let mut area_associations = BTreeMap::new();
+    let mut area_associations = derived.cloned().unwrap_or_default();
     for mapping in &options.area_mappings {
         let workbook_index = arows
             .iter()
@@ -1128,51 +1862,74 @@ fn map(
     let mut output_candidates = BTreeMap::new();
     let mut output_links = BTreeMap::new();
     let mut used_candidates = BTreeSet::new();
+    let picture_index = candidates
+        .table
+        .columns
+        .iter()
+        .position(|column| column == "PICTURE");
+    let mut sql_pictures = BTreeMap::new();
+    let mut source_photo_budget = super::workbook_photo::SqlBudget::default();
+    let mut placement_budget = super::workbook_photo::Budget::default();
     let mut unresolved_affiliations = BTreeSet::new();
-    // (PROV_CODE, MUN_CODE, PRECINCT) -> area external_id for an in-scope pop row,
-    // or None for an out-of-scope one, recorded from the same crosswalk the areas
-    // are built from so source voters can join to an area. EVERY pop row is recorded
-    // (before the scope filters) so a key shared by an excluded row is caught as a
-    // conflict instead of silently assigning its voters to the in-scope area.
-    let mut precinct_area_index: BTreeMap<
-        (String, String, String),
-        Option<VoterArea>,
-    > = BTreeMap::new();
+    let mut precinct_area_index =
+        VoterAreaIndex::new(summary.source_schema, options.voter_area_join);
     for pop in 0..populations.table.rows.len() {
-        // Only the voter-preserving census needs this crosswalk (and the source
-        // PRECINCT column); other policies leave the pop schema untouched.
-        let precinct_key =
-            if options.census == CensusPolicy::PreserveSourceVoters {
-                Some((
-                    populations.text(pop, "PROV_CODE")?,
-                    populations.text(pop, "MUN_CODE")?,
-                    populations.text(pop, "PRECINCT")?,
-                ))
-            } else {
-                None
-            };
+        // Only the voter-preserving census needs this crosswalk (and, for the
+        // precinct join, the source PRECINCT column); other policies leave the
+        // pop schema untouched.
+        let precinct_key = match (options.census, options.voter_area_join) {
+            (CensusPolicy::PreserveSourceVoters, Some(join)) => Some((
+                populations.text(pop, "PROV_CODE")?,
+                populations.text(pop, "MUN_CODE")?,
+                match join {
+                    VoterAreaJoin::PopulationPrecinctTuple => {
+                        populations.text(pop, "PRECINCT")?
+                    }
+                    VoterAreaJoin::MailCountryEmbassy
+                    | VoterAreaJoin::PostQualificationMailOfficeCodes => {
+                        String::new()
+                    }
+                },
+            )),
+            _ => None,
+        };
         let center = centers.lookup(
             &ci,
             &populations.text(pop, "POLLCENTER_CODE")?,
             pop,
             "POLLCENTER_CODE",
         )?;
-        let bgy = barangays.lookup(
-            &bi,
-            &populations.text(pop, "CLUSTERPOLLCENTER")?,
-            pop,
-            "CLUSTERPOLLCENTER",
-        )?;
+        let bgy = precinct_barangay(&populations, pop, &barangays, &bi)?;
         let city_code = format!(
             "{}{}",
             populations.text(pop, "PROV_CODE")?,
             populations.text(pop, "MUN_CODE")?
         );
+        let office =
+            match (precinct_area_index.use_office_codes, precinct_key.as_ref())
+            {
+                (true, Some((province, municipality, _))) => mail_office_key(
+                    &populations,
+                    pop,
+                    province,
+                    municipality,
+                    &city_code,
+                    &barangays,
+                    bgy,
+                )?,
+                _ => None,
+            };
         let municipality =
             municipalities.lookup(&mi, &city_code, pop, "ID_CITY")?;
-        let route_code =
-            format!("{}0{}", city_code, populations.text(pop, "BRGY_CODE")?);
-        let route = routes.lookup(&ri, &route_code, pop, "TRANS_SOURCE_ID")?;
+        let route = precinct_route(
+            &populations,
+            pop,
+            &city_code,
+            &routes,
+            &ri,
+            summary.source_schema,
+        )?;
+        let route_code = routes.text(route, "TRANS_SOURCE_ID")?;
         let post = centers.text(center, "POLLING_PLACE")?;
         let barangay = barangays.text(bgy, "AREANAME")?;
         let area_name = if barangay == post {
@@ -1182,7 +1939,7 @@ fn map(
         };
         let Some(contexts) = ei.get(&post) else {
             if let Some(key) = &precinct_key {
-                record_precinct_area(&mut precinct_area_index, key, None, pop)?;
+                precinct_area_index.record(key, office.as_ref(), None, pop)?;
             }
             summary.excluded_precinct_rows += 1;
             continue;
@@ -1192,7 +1949,7 @@ fn map(
             && options.precinct_coverage == PostCoverage::WorkbookPostsOnly
         {
             if let Some(key) = &precinct_key {
-                record_precinct_area(&mut precinct_area_index, key, None, pop)?;
+                precinct_area_index.record(key, office.as_ref(), None, pop)?;
             }
             summary.excluded_precinct_rows += 1;
             continue;
@@ -1208,9 +1965,9 @@ fn map(
         set(&mut area, "external_id", json!(area_id));
         if let Some(key) = &precinct_key {
             let (country, embassy) = voter_location(&area);
-            record_precinct_area(
-                &mut precinct_area_index,
+            precinct_area_index.record(
                 key,
+                office.as_ref(),
                 Some(VoterArea {
                     external_id: area_id.clone(),
                     country,
@@ -1359,9 +2116,10 @@ fn map(
                     seat,
                     "GEOCODE",
                 )?;
+                let name = seats.text(seat, "CONTEST")?;
                 let contest = contests.lookup(
                     &ti,
-                    &seats.text(seat, "CONTEST")?,
+                    seat_contest_lookup_name(&name, &ti),
                     seat,
                     "CONTEST",
                 )?;
@@ -1421,10 +2179,7 @@ fn map(
                             ("counting_algorithm", json!("plurality-at-large")),
                             ("presentation.sort_order", json!(order)),
                             ("annotations.miru:contest-id", json!(district)),
-                            (
-                                "annotations.miru:contest-name",
-                                json!(seats.text(seat, "CONTEST")?),
-                            ),
+                            ("annotations.miru:contest-name", json!(name)),
                         ],
                     ),
                 );
@@ -1448,7 +2203,30 @@ fn map(
                         continue;
                     }
                     let code = candidates.text(candidate, "CAND_CODE")?;
-                    used_candidates.insert(code.clone());
+                    if used_candidates.insert(code.clone()) {
+                        if let Some(photo) = candidates.picture(
+                            candidate,
+                            picture_index,
+                            &mut source_photo_budget,
+                        )? {
+                            sql_pictures.insert(code.clone(), photo);
+                        }
+                    }
+                    let photo = sql_pictures.get(&code);
+                    if let Some(photo) = photo {
+                        placement_budget.charge_picture(photo).map_err(
+                            |why| {
+                                problem(
+                                    "candidate",
+                                    candidate,
+                                    "PICTURE",
+                                    Code::InvalidValue,
+                                    why,
+                                )
+                                .id("candidate.sql-photo")
+                            },
+                        )?;
+                    }
                     candidate_order += 1;
                     let mut candidate_row = row(
                         "Candidates",
@@ -1477,11 +2255,23 @@ fn map(
                             ),
                         ],
                     );
+                    if let Some(photo) = photo {
+                        set(
+                            &mut candidate_row,
+                            super::workbook_photo::COLUMN,
+                            json!(photo.url),
+                        );
+                    }
                     if let Some(party) = candidates
                         .optional(candidate, "NOMINATEDBY")?
-                        .filter(|s| !s.is_empty())
+                        .filter(|s| !s.trim().is_empty())
                     {
                         if let Some(&party_row) = pi.get(&party) {
+                            let registered =
+                                parties.name(party_row, "NAME_PARTY")?;
+                            let short = parties
+                                .optional(party_row, "SHORT_NAME")?
+                                .filter(|name| !name.trim().is_empty());
                             set(
                                 &mut candidate_row,
                                 "annotations.miru:candidate-affiliation-id",
@@ -1490,12 +2280,12 @@ fn map(
                             set(
                                 &mut candidate_row,
                                 "annotations.miru:candidate-affiliation-registered-name",
-                                json!(parties.text(party_row, "NAME_PARTY")?),
+                                json!(registered),
                             );
                             set(
                                 &mut candidate_row,
                                 "annotations.miru:candidate-affiliation-party",
-                                json!(parties.text(party_row, "SHORT_NAME")?),
+                                json!(short.as_deref().unwrap_or(&registered)),
                             );
                         } else {
                             unresolved_affiliations.insert(code.clone());
@@ -1543,7 +2333,7 @@ fn map(
         )
         .into());
     }
-    let dates = historical_dates(xlsx, options.schedule_offset_minutes)?;
+    let dates = dates()?;
     let mut schedules = Vec::new();
     for (i, original) in workbook.rows("scheduledevents").iter().enumerate() {
         let alias = text(original, "election_alias")?;
@@ -1577,15 +2367,23 @@ fn map(
             ],
         ));
     }
-    let voter_rows = if options.census == CensusPolicy::PreserveSourceVoters {
-        build_source_voter_rows(dump, &precinct_area_index, summary)?
-    } else {
-        Vec::new()
+    let mut voter_rows = match (options.census, options.voter_area_join) {
+        (CensusPolicy::PreserveSourceVoters, Some(join)) => {
+            build_source_voter_rows(dump, join, &precinct_area_index, summary)?
+        }
+        _ => Vec::new(),
     };
+    apply_voter_rows(
+        workbook.sheet("voters"),
+        &mut voter_rows,
+        options.census,
+    )?;
     let provenance = json!({
         "profile": PROFILE,
+        "sourceSchema": summary.source_schema,
         "sqlSha256": summary.sql_sha256,
         "workbookSha256": summary.workbook_sha256,
+        "defaultsWorkbook": summary.defaults_workbook,
         "decisionsSha256": summary.decisions_sha256,
         "sourceRows": summary.source_rows,
         "selectedCandidates": summary.selected_candidates,
@@ -1609,6 +2407,39 @@ fn map(
         "annotations.import:provenance",
         json!(provenance),
     );
+    // A historical event predates `ballot_identity`, and the platform has
+    // always read an event that names none as voter-id: the conversion keeps
+    // that mode rather than letting the build treat it as a new, pseudonymous
+    // configuration. A mode the supplemental workbook names is kept.
+    let named = event
+        .get("presentation.ballot_identity")
+        .is_some_and(|mode| match mode {
+            Value::Null => false,
+            Value::String(text) => !text.trim().is_empty(),
+            _ => true,
+        });
+    if !named {
+        set(
+            &mut event,
+            "presentation.ballot_identity",
+            json!(crate::types::vote_privacy::BallotIdentity::VoterId),
+        );
+    }
+    apply_contest_rows(workbook.rows("contests"), &mut output_contests)?;
+    apply_candidate_rows(
+        workbook.rows("candidates"),
+        &mut output_candidates,
+        &mut placement_budget,
+    )?;
+    let aliases: BTreeMap<String, String> = output_elections
+        .values()
+        .filter_map(|r| {
+            Some((
+                r.text("alias")?.to_string(),
+                r.text("external_id")?.to_string(),
+            ))
+        })
+        .collect();
     let mut sheets = vec![
         rows_sheet("ElectionEvent", vec![event]),
         rows_sheet("Elections", output_elections.into_values().collect()),
@@ -1620,6 +2451,19 @@ fn map(
     ];
     if !voter_rows.is_empty() {
         sheets.push(rows_sheet("Voters", voter_rows));
+    }
+    // What the dump cannot hold about the realm (its display name, the login
+    // stylesheet) is the build's to check, the same as for any workbook.
+    if let Some(parameters) = workbook.sheet("parameters") {
+        sheets.push(parameters.clone());
+    }
+    for key in PASSED_THROUGH {
+        if let Some(sheet) = workbook.sheet(key) {
+            sheets.push(match *key {
+                "reports" => reports_by_alias(sheet, &aliases)?,
+                _ => sheet.clone(),
+            });
+        }
     }
     summary.generated_rows = sheets
         .iter()
@@ -1681,23 +2525,34 @@ fn format_embassy(value: &str) -> String {
     let Some((last, head)) = words.split_last() else {
         return String::new();
     };
-    const SPECIAL: [&str; 4] = ["D.C.", "DC", "SAR", "ROC"];
-    let mut out: Vec<String> = head
-        .iter()
-        .map(|w| {
-            if SPECIAL.contains(&w.to_uppercase().as_str()) {
-                w.to_uppercase()
-            } else {
-                title_word(w)
-            }
-        })
-        .collect();
+    let mut out: Vec<String> = head.iter().map(|w| place_word(w)).collect();
     out.push(if last.chars().count() <= 3 {
         last.to_uppercase()
     } else {
         title_word(last)
     });
     out.join(" ")
+}
+
+/// Words a place name keeps in capitals.
+const SPECIAL: [&str; 4] = ["D.C.", "DC", "SAR", "ROC"];
+
+fn place_word(word: &str) -> String {
+    if SPECIAL.contains(&word.to_uppercase().as_str()) {
+        word.to_uppercase()
+    } else {
+        title_word(word)
+    }
+}
+
+/// A place as a voter reads it: `ABU DHABI` is `Abu Dhabi`, every word title-cased
+/// the way [`format_embassy`] does all but a post's last one.
+fn format_place(value: &str) -> String {
+    value
+        .split_whitespace()
+        .map(place_word)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Derive the canonical `(country, embassy)` attribute values from a resolved area
@@ -1716,28 +2571,172 @@ fn voter_location(area: &Row) -> (String, String) {
     (format!("{country_head}/{embassy}"), embassy)
 }
 
-/// Record a pop row's `(PROV_CODE, MUN_CODE, PRECINCT)` key against the area it
-/// resolves to (`Some`) or against being out of scope (`None`). Every pop row is
-/// recorded, so a key that two rows share with different outcomes (two areas, or an
-/// in-scope and an out-of-scope row) is a conflict rather than a silent
-/// misassignment.
-fn record_precinct_area(
-    index: &mut BTreeMap<(String, String, String), Option<VoterArea>>,
-    key: &(String, String, String),
-    area: Option<VoterArea>,
-    row: usize,
-) -> Result<(), Problem> {
-    match index.get(key) {
-        Some(existing) if *existing != area => Err(problem(
-            "pop",
+type VoterLocation = (String, String, String);
+
+struct MailOfficeKey {
+    location: VoterLocation,
+    proven: bool,
+}
+
+/// A source office key only earns a mapping if the same selected barangay has
+/// the exact geographic ID and independently names the same city. Keep
+/// unproven keys visible for collision detection, never as usable mappings.
+fn mail_office_key(
+    populations: &Data<'_>,
+    pop: usize,
+    province: &str,
+    municipality: &str,
+    city: &str,
+    barangays: &Data<'_>,
+    bgy: usize,
+) -> Result<Option<MailOfficeKey>, Problem> {
+    let barangay = populations.text(pop, "BRGY_CODE")?;
+    if [province, municipality, &barangay]
+        .iter()
+        .any(|part| part.trim().is_empty())
+    {
+        return Ok(None);
+    }
+    let proven = barangays.text(bgy, "ID_BARANGAY")?
+        == format!("{city}{barangay}")
+        && barangays
+            .table
+            .columns
+            .iter()
+            .any(|column| column == "ID_CITY")
+        && barangays.optional(bgy, "ID_CITY")?.as_deref() == Some(city);
+    Ok(Some(MailOfficeKey {
+        location: (municipality.to_owned(), barangay, String::new()),
+        proven,
+    }))
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum VoterAreaMatch {
+    InScope(VoterArea),
+    OutOfScope,
+    Ambiguous,
+    Unproven,
+}
+
+/// Records all source rows, including excluded ones, before looking up voters.
+/// For the coarser post-qualification mail key, keep disagreements as unusable
+/// keys and report them only for voters who use them. Other joins stay strict
+/// even for unused keys.
+struct VoterAreaIndex {
+    locations: BTreeMap<VoterLocation, VoterAreaMatch>,
+    offices: BTreeMap<VoterLocation, VoterAreaMatch>,
+    defer_mail_conflicts: bool,
+    use_office_codes: bool,
+}
+
+impl VoterAreaIndex {
+    fn new(schema: SourceSchema, join: Option<VoterAreaJoin>) -> Self {
+        Self {
+            locations: BTreeMap::new(),
+            offices: BTreeMap::new(),
+            defer_mail_conflicts: schema == SourceSchema::PostQualification
+                && matches!(
+                    join,
+                    Some(
+                        VoterAreaJoin::MailCountryEmbassy
+                            | VoterAreaJoin::PostQualificationMailOfficeCodes
+                    )
+                ),
+            use_office_codes: join
+                == Some(VoterAreaJoin::PostQualificationMailOfficeCodes),
+        }
+    }
+
+    fn record(
+        &mut self,
+        key: &VoterLocation,
+        office: Option<&MailOfficeKey>,
+        area: Option<VoterArea>,
+        row: usize,
+    ) -> Result<(), Problem> {
+        let outcome =
+            area.map_or(VoterAreaMatch::OutOfScope, VoterAreaMatch::InScope);
+        if let Some(office) = office {
+            let office_outcome = if office.proven {
+                outcome.clone()
+            } else {
+                VoterAreaMatch::Unproven
+            };
+            Self::insert(
+                &mut self.offices,
+                &office.location,
+                office_outcome,
+                true,
+                row,
+            )?;
+        }
+        Self::insert(
+            &mut self.locations,
+            key,
+            outcome,
+            self.defer_mail_conflicts,
             row,
-            "PRECINCT",
-            Code::DuplicateId,
-            "a (province, municipality, precinct) maps to two different areas or scopes",
-        )),
-        _ => {
-            index.insert(key.clone(), area);
-            Ok(())
+        )
+    }
+
+    fn insert(
+        index: &mut BTreeMap<VoterLocation, VoterAreaMatch>,
+        key: &VoterLocation,
+        outcome: VoterAreaMatch,
+        defer_conflicts: bool,
+        row: usize,
+    ) -> Result<(), Problem> {
+        match index.entry(key.clone()) {
+            Entry::Vacant(entry) => {
+                entry.insert(outcome);
+            }
+            Entry::Occupied(mut entry) if entry.get() != &outcome => {
+                if !defer_conflicts {
+                    return Err(problem(
+                        "pop",
+                        row,
+                        "PRECINCT",
+                        Code::DuplicateId,
+                        "a voter location (province, municipality and, by precinct, the precinct) maps to two different areas or scopes",
+                    ));
+                }
+                // Do not let a later agreeing row pick one side of a conflict.
+                entry.insert(VoterAreaMatch::Ambiguous);
+            }
+            Entry::Occupied(_) => {}
+        }
+        Ok(())
+    }
+
+    fn area(
+        &self,
+        key: &VoterLocation,
+        voter_row: usize,
+        column: &str,
+        unmatched: &str,
+    ) -> Result<&VoterArea, Problem> {
+        use VoterAreaMatch::{Ambiguous, InScope, OutOfScope};
+        let direct = self.locations.get(key);
+        let office = self.offices.get(key);
+        let rejected =
+            |code, message| problem("voters", voter_row, column, code, message);
+        let disagree = "the ordinary mail key and the reviewed office key disagree on the voter area or scope";
+        match (direct, office) {
+            (Some(Ambiguous), _) | (_, Some(Ambiguous)) => Err(rejected(
+                Code::DuplicateId,
+                "voter mail location maps to different areas or scopes in the source; resolve the conflicting source mappings before import",
+            )),
+            (Some(InScope(direct)), Some(InScope(office))) if direct != office => {
+                Err(rejected(Code::ConflictingColumns, disagree))
+            }
+            (Some(InScope(_)), Some(OutOfScope)) | (Some(OutOfScope), Some(InScope(_))) => {
+                Err(rejected(Code::ConflictingColumns, disagree))
+            }
+            // The office key fills an absent ordinary key, never an excluded
+            // or conflicting one. A single unproven office key cannot assign a voter.
+            (Some(InScope(area)), _) | (None, Some(InScope(area))) => Ok(area),
+            _ => Err(rejected(Code::DanglingReference, unmatched)),
         }
     }
 }
@@ -1763,26 +2762,29 @@ fn record_precinct_area(
 ///   `source_country`/`source_embassy` for audit.
 /// Alongside the canonical fields, the raw source values are kept for audit:
 /// `source_maternal_name`, `source_suffix`, `source_dob_year`/`_month`/`_day`,
-/// `source_country`/`source_embassy` (the SQL codes) and `source_precinct`. The
-/// abroad status is kept raw as `source_abroad_status` with no eligibility inference.
+/// `source_country`/`source_embassy` (the SQL codes) and, from a legacy dump,
+/// `source_precinct`. A legacy abroad status is kept raw as `source_abroad_status`
+/// with no eligibility inference; a post-qualification dump has neither column.
 /// A supplied date of birth that is incomplete or not a real calendar date, and an
 /// area with no embassy/country label, each raise a visible per-row problem rather
 /// than a silent blank. Email, mobile and password are intentionally left unset;
-/// enrollment collects them later. Source columns outside this mapping are not carried.
+/// enrollment collects them later, so the build is told not to warn about them. Source columns outside this mapping are not carried.
 ///
-/// Each voter joins to an area through the same `(PROV_CODE, MUN_CODE, PRECINCT)`
-/// crosswalk recorded while the areas were built. A voter whose
-/// `(COUNTRY, EMBASSY, PRECINCT)` has no in-scope area raises a visible per-row error
+/// Each voter joins to an area through the crosswalk recorded while the areas were
+/// built, keyed as the join decides: `(COUNTRY, EMBASSY, PRECINCT)` against
+/// `(PROV_CODE, MUN_CODE, PRECINCT)`, or the post-qualification
+/// `(MAILCOUNTRY, MAILEMBASSY)` against `(PROV_CODE, MUN_CODE)`. Only the
+/// separately reviewed office-code mode also checks `(MUN_CODE, BRGY_CODE)`.
+/// A voter whose location has no in-scope area raises a visible per-row error
 /// rather than being silently dropped.
 fn build_source_voter_rows(
     dump: &SqlDump,
-    precinct_area_index: &BTreeMap<(String, String, String), Option<VoterArea>>,
+    join: VoterAreaJoin,
+    precinct_area_index: &VoterAreaIndex,
     summary: &mut Summary,
 ) -> Result<Vec<Row>, Report> {
-    let voters = Data::new(
-        dump,
-        "voters",
-        &[
+    let columns: &[&str] = match join {
+        VoterAreaJoin::PopulationPrecinctTuple => &[
             "ID",
             "FIRSTNAME",
             "LASTNAME",
@@ -1791,15 +2793,25 @@ fn build_source_voter_rows(
             "PRECINCT",
             "ABROADSTATUS",
         ],
-    )?;
+        VoterAreaJoin::MailCountryEmbassy
+        | VoterAreaJoin::PostQualificationMailOfficeCodes => {
+            &["ID", "FIRSTNAME", "LASTNAME", "MAILCOUNTRY", "MAILEMBASSY"]
+        }
+    };
+    let voters = Data::new(dump, "voters", columns)?;
     let mut rows = Vec::with_capacity(voters.table.rows.len());
     let mut report = Report::default();
     let mut usernames = BTreeSet::new();
     // Every row is checked, so the refusal names each failing voter rather than
     // only the first one.
     for v in 0..voters.table.rows.len() {
-        match source_voter_row(&voters, v, precinct_area_index, &mut usernames)
-        {
+        match source_voter_row(
+            &voters,
+            v,
+            join,
+            precinct_area_index,
+            &mut usernames,
+        ) {
             Ok(voter) => rows.push(voter),
             Err(p) => report.push(p),
         }
@@ -1815,7 +2827,8 @@ fn build_source_voter_rows(
 fn source_voter_row(
     voters: &Data<'_>,
     v: usize,
-    precinct_area_index: &BTreeMap<(String, String, String), Option<VoterArea>>,
+    join: VoterAreaJoin,
+    precinct_area_index: &VoterAreaIndex,
     usernames: &mut BTreeSet<String>,
 ) -> Result<Row, Problem> {
     {
@@ -1829,24 +2842,39 @@ fn source_voter_row(
                 "voter id is duplicated",
             ));
         }
-        let country = voters.text(v, "COUNTRY")?;
-        let embassy = voters.text(v, "EMBASSY")?;
-        let precinct = voters.text(v, "PRECINCT")?;
-        let area = match precinct_area_index
-            .get(&(country.clone(), embassy.clone(), precinct.clone()))
-        {
-            Some(Some(area)) => area,
-            // Absent key or an out-of-scope (None) row: surface, never guess.
-            _ => {
-                return Err(problem(
-                    "voters",
-                    v,
-                    "PRECINCT",
-                    Code::DanglingReference,
+        let (country_column, embassy_column, precinct_column, message) =
+            match join {
+                VoterAreaJoin::PopulationPrecinctTuple => (
+                    "COUNTRY",
+                    "EMBASSY",
+                    Some("PRECINCT"),
                     "voter (country, embassy, precinct) has no in-scope area; the matching source polling row is absent or out of scope",
-                ))
-            }
-        };
+                ),
+                VoterAreaJoin::MailCountryEmbassy => (
+                    "MAILCOUNTRY",
+                    "MAILEMBASSY",
+                    None,
+                    "voter (mail country, mail embassy) has no in-scope area; the matching source polling row is absent or out of scope",
+                ),
+                VoterAreaJoin::PostQualificationMailOfficeCodes => (
+                    "MAILCOUNTRY",
+                    "MAILEMBASSY",
+                    None,
+                    "voter mail location has no verified in-scope ordinary or office key in the source",
+                ),
+            };
+        let country = voters.text(v, country_column)?;
+        let embassy = voters.text(v, embassy_column)?;
+        let precinct = precinct_column
+            .map(|column| voters.text(v, column))
+            .transpose()?
+            .unwrap_or_default();
+        let area = precinct_area_index.area(
+            &(country.clone(), embassy.clone(), precinct.clone()),
+            v,
+            precinct_column.unwrap_or(embassy_column),
+            message,
+        )?;
         // The area must carry a usable embassy/country label, or enrollment matching
         // would compare against a blank value. Surface it instead of emitting one.
         if area.embassy.is_empty()
@@ -1886,45 +2914,48 @@ fn source_voter_row(
                 )
             })?
             .unwrap_or_default();
-        Ok(row(
-            "Voters",
-            v,
-            vec![
-                ("username", json!(username)),
-                ("area.external_id", json!(area.external_id)),
-                // Canonical COMELEC identity attributes, named exactly as the
-                // registration user profile and the enrollment approval matrix read
-                // them (keycloak.hbs user profile; approvalMatrix.json compares
-                // firstName/middleName/lastName/dateOfBirth/embassy). first_name and
-                // last_name become Keycloak firstName/lastName in build_voters.
-                ("first_name", json!(voters.text(v, "FIRSTNAME")?)),
-                ("last_name", json!(voters.text(v, "LASTNAME")?)),
-                ("middleName", json!(optional("MATERNALNAME")?)),
-                ("suffix", json!(optional("SUFFIX")?)),
-                ("dateOfBirth", json!(date_of_birth)),
-                // Location under the canonical keys the registration selects and the
-                // matrix compare. The values are derived from the voter's resolved
-                // area the same way the registration option lists are, so they match.
-                ("country", json!(area.country)),
-                ("embassy", json!(area.embassy)),
-                // Raw source values kept for audit (parent asked for raw preservation):
-                // the identity components as supplied, the post/country codes and
-                // precinct as they appear in the SQL, and the abroad status verbatim
-                // (never turned into eligibility). build_voters drops any all-blank one.
-                ("source_maternal_name", json!(optional("MATERNALNAME")?)),
-                ("source_suffix", json!(optional("SUFFIX")?)),
-                ("source_dob_year", json!(dob_year)),
-                ("source_dob_month", json!(dob_month)),
-                ("source_dob_day", json!(dob_day)),
-                ("source_country", json!(country)),
-                ("source_embassy", json!(embassy)),
-                ("source_precinct", json!(precinct)),
-                (
-                    "source_abroad_status",
-                    json!(voters.text(v, "ABROADSTATUS")?),
-                ),
-            ],
-        ))
+        let mut columns = vec![
+            ("username", json!(username)),
+            ("area.external_id", json!(area.external_id)),
+            // Canonical COMELEC identity attributes, named exactly as the
+            // registration user profile and the enrollment approval matrix read
+            // them (keycloak.hbs user profile; approvalMatrix.json compares
+            // firstName/middleName/lastName/dateOfBirth/embassy). first_name and
+            // last_name become Keycloak firstName/lastName in build_voters.
+            ("first_name", json!(voters.text(v, "FIRSTNAME")?)),
+            ("last_name", json!(voters.text(v, "LASTNAME")?)),
+            ("middleName", json!(optional("MATERNALNAME")?)),
+            ("suffix", json!(optional("SUFFIX")?)),
+            ("dateOfBirth", json!(date_of_birth)),
+            // Location under the canonical keys the registration selects and the
+            // matrix compare. The values are derived from the voter's resolved
+            // area the same way the registration option lists are, so they match.
+            ("country", json!(area.country)),
+            ("embassy", json!(area.embassy)),
+            // Raw source values kept for audit (parent asked for raw preservation):
+            // the identity components as supplied, the post/country codes and
+            // precinct as they appear in the SQL, and the abroad status verbatim
+            // (never turned into eligibility). build_voters drops any all-blank one.
+            ("source_maternal_name", json!(optional("MATERNALNAME")?)),
+            ("source_suffix", json!(optional("SUFFIX")?)),
+            ("source_dob_year", json!(dob_year)),
+            ("source_dob_month", json!(dob_month)),
+            ("source_dob_day", json!(dob_day)),
+            ("source_country", json!(country)),
+            ("source_embassy", json!(embassy)),
+        ];
+        // Legacy only: a post-qualification dump has neither column, and an
+        // always-blank one would only be dropped again with a warning.
+        if precinct_column.is_some() {
+            columns.push(("source_precinct", json!(precinct)));
+        }
+        if voters.table.columns.iter().any(|c| c == "ABROADSTATUS") {
+            columns.push((
+                "source_abroad_status",
+                json!(optional("ABROADSTATUS")?),
+            ));
+        }
+        Ok(row("Voters", v, columns))
     }
 }
 
@@ -1950,6 +2981,30 @@ fn compose_date_of_birth(
             .ok_or(()),
         _ => Err(()),
     }
+}
+
+/// A timezone-less date at the reviewed UTC offset. There is no implicit one.
+fn offset_instant(
+    naive: NaiveDateTime,
+    offset: Option<i32>,
+    at: &str,
+) -> Result<String, Problem> {
+    // Within ±14 hours every offset is valid and every local time has exactly
+    // one instant, so the reviewed offset is the only thing that can be missing.
+    let zone = offset
+        .filter(|n| (-840..=840).contains(n))
+        .and_then(|n| FixedOffset::east_opt(n * 60))
+        .ok_or_else(|| {
+            Problem::error(
+                Code::NotApproved,
+                at,
+                "timezone-less dates require an explicit UTC offset in minutes",
+            )
+        })?;
+    Ok(
+        DateTime::<FixedOffset>::from_naive_utc_and_offset(naive - zone, zone)
+            .to_rfc3339(),
+    )
 }
 
 fn historical_dates(
@@ -2025,26 +3080,7 @@ fn historical_dates(
                 "date must be an instant or an Excel date",
             )
         })?;
-        let minutes =
-            offset.filter(|n| (-840..=840).contains(n)).ok_or_else(|| {
-                Problem::error(
-                Code::NotApproved,
-                &at,
-                "timezone-less dates require an explicit UTC offset in minutes",
-            )
-            })?;
-        let zone = FixedOffset::east_opt(minutes * 60).ok_or_else(|| {
-            Problem::error(Code::InvalidValue, &at, "invalid UTC offset")
-        })?;
-        let instant =
-            zone.from_local_datetime(&naive).single().ok_or_else(|| {
-                Problem::error(
-                    Code::InvalidValue,
-                    &at,
-                    "date cannot be resolved",
-                )
-            })?;
-        dates.insert(i + 1, instant.to_rfc3339());
+        dates.insert(i + 1, offset_instant(naive, offset, &at)?);
     }
     Ok(dates)
 }

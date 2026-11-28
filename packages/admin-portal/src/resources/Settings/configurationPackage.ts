@@ -16,6 +16,7 @@ export const PACKAGE_SECTIONS = [
     "role-permissions",
     "admin-accounts",
     "trustees",
+    "messaging-accounts",
     "election-event",
 ] as const
 
@@ -28,9 +29,9 @@ export interface PackageRequirements {
     census: CensusRequirement
 }
 
-/** What a complete delivery carries: every section and its census. */
+/** Default required sections and census; portable messaging is opt-in. */
 export const COMPLETE_DELIVERY: PackageRequirements = {
-    sections: [...PACKAGE_SECTIONS],
+    sections: PACKAGE_SECTIONS.filter((section) => section !== "messaging-accounts"),
     census: "required",
 }
 
@@ -71,6 +72,8 @@ export interface SectionView {
     taskId?: string
     reconciled?: boolean
     error?: string
+    /** True only when a saved messaging submission records a create or replace. */
+    messagingWrite?: boolean
     /** Whether any run so far confirmed the section applied. */
     earlierApplied: boolean
     /** Every task begun for the section, by any run, oldest first. */
@@ -99,6 +102,35 @@ export interface ApplicationView {
 const asObject = (value: unknown): Record<string, any> =>
     value && typeof value === "object" ? (value as Record<string, any>) : {}
 
+export const readPreviouslyApplied = (
+    annotations: unknown,
+    executionStatus: string | null | undefined
+) => {
+    const fields = asObject(annotations)
+    const receipt = asObject(fields.previouslyApplied)
+    const mode: unknown = receipt.mode
+    const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+    if (
+        fields.application != null ||
+        (mode !== "preview" && mode !== "apply") ||
+        (executionStatus !== "SUCCESS" && !(mode === "apply" && executionStatus === "FAILED")) ||
+        typeof fields.packageSha256 !== "string" ||
+        !/^[0-9a-f]{64}$/.test(fields.packageSha256) ||
+        typeof receipt.taskId !== "string" ||
+        !uuid.test(receipt.taskId) ||
+        typeof receipt.electionEventId !== "string" ||
+        !uuid.test(receipt.electionEventId)
+    ) {
+        return null
+    }
+    return {
+        taskId: receipt.taskId,
+        electionEventId: receipt.electionEventId,
+        packageSha256: fields.packageSha256,
+        mode,
+    }
+}
+
 /** The record in a task row's annotations, or null while the task has none yet. */
 export const readApplication = (annotations: unknown): ApplicationView | null => {
     const record = asObject(asObject(annotations).application)
@@ -126,6 +158,23 @@ export const readApplication = (annotations: unknown): ApplicationView | null =>
                 taskId: submission.taskId ?? status.task_id ?? undefined,
                 reconciled: typeof status.reconciled === "boolean" ? status.reconciled : undefined,
                 error: typeof status.error === "string" ? status.error : undefined,
+                ...(section.section === "messaging-accounts"
+                    ? {
+                          messagingWrite: [
+                              submission,
+                              ...(Array.isArray(history.submissions) ? history.submissions : []),
+                          ].some((entry: unknown) => {
+                              const changes = asObject(asObject(entry).detail).changes
+                              return (
+                                  Array.isArray(changes) &&
+                                  changes.some((item: unknown) => {
+                                      const action = asObject(item).action
+                                      return action === "create" || action === "replace"
+                                  })
+                              )
+                          }),
+                      }
+                    : {}),
                 earlierApplied: history.applied === true,
                 submissions: (Array.isArray(history.submissions) ? history.submissions : [])
                     .map((entry: unknown) => asObject(entry).taskId)
@@ -158,18 +207,102 @@ export const readApplication = (annotations: unknown): ApplicationView | null =>
     }
 }
 
+export interface ManagedPreviewBinding {
+    sha256: string
+    generation: string
+    requiredApprovals: number
+}
+
+/** Only the completed Preview's own, server-persisted trust and import plan
+ * can authorize confirmation. Never substitute the roster observed at upload. */
+export const readManagedPreview = (
+    annotations: unknown,
+    tenantId: string,
+    requirements: PackageRequirements
+): ManagedPreviewBinding | null => {
+    const record = asObject(asObject(annotations).application)
+    if (
+        record.format !== "sequent.package-application/1" ||
+        record.tenantId !== tenantId ||
+        record.mode !== "preview" ||
+        record.outcome !== "previewed"
+    )
+        return null
+    const binding = asObject(record.managedRosterBinding)
+    const plan = asObject(record.managedRequirements)
+    if (
+        typeof binding.sha256 !== "string" ||
+        !/^[0-9a-f]{64}$/.test(binding.sha256) ||
+        !Number.isSafeInteger(binding.generation) ||
+        binding.generation < 1 ||
+        !Number.isSafeInteger(binding.requiredApprovals) ||
+        binding.requiredApprovals < 1 ||
+        !Array.isArray(plan.sections) ||
+        new Set(plan.sections).size !== plan.sections.length ||
+        !sameRequirements({sections: plan.sections, census: plan.census}, requirements)
+    )
+        return null
+    return {
+        sha256: binding.sha256,
+        generation: String(binding.generation),
+        requiredApprovals: binding.requiredApprovals,
+    }
+}
+
+/**
+ * Whether a section's preview proposes a change: what the Apply confirmation
+ * lists and what the page counts. Messaging accounts also counts for its
+ * account changes (a portable replacement, for one), even when needsApply is unset.
+ */
+export const proposesChange = (section: SectionView): boolean =>
+    !!section.preview?.needsApply ||
+    (section.section === "messaging-accounts" && changeEntries(section.preview?.changes).length > 0)
+
 /** How many sections a preview would change. */
 export const sectionsToChange = (view: ApplicationView): number =>
-    view.sections.filter((s) => s.preview?.needsApply).length
+    view.sections.filter(proposesChange).length
+
+export type PortablePreviewState = "not-needed" | "matched" | "unavailable"
+
+/** The receiving task must bind portable declarations to the operator's exact
+ * successful Preview even where the signing roster itself is not managed. */
+export const readPortablePreview = (
+    annotations: unknown,
+    tenantId: string,
+    requirements: PackageRequirements
+): PortablePreviewState => {
+    const record = asObject(asObject(annotations).application)
+    const sections = asObject(asObject(record.coverage).sections)
+    if (asObject(sections["messaging-accounts"]).state !== "present") return "not-needed"
+    const plan = asObject(record.managedRequirements)
+    if (
+        record.format !== "sequent.package-application/1" ||
+        record.tenantId !== tenantId ||
+        record.mode !== "preview" ||
+        record.outcome !== "previewed" ||
+        typeof record.messagingPlanSha256 !== "string" ||
+        !/^[0-9a-f]{64}$/.test(record.messagingPlanSha256) ||
+        !Array.isArray(plan.sections) ||
+        new Set(plan.sections).size !== plan.sections.length ||
+        !sameRequirements({sections: plan.sections, census: plan.census}, requirements)
+    )
+        return "unavailable"
+    return "matched"
+}
 
 export interface PreviewedPackage {
     tenantId: string
     documentId: string
     requirements: PackageRequirements
     view: ApplicationView
+    taskId?: string
+    /** Authenticated digest of the uploaded document this finished task previewed. */
+    encryptedPayloadSha256?: string
+    managedBinding?: ManagedPreviewBinding | null
+    portablePreview?: PortablePreviewState
 }
 
-const sameRequirements = (a: PackageRequirements, b: PackageRequirements): boolean =>
+export const sameRequirements = (a: PackageRequirements, b: PackageRequirements): boolean =>
     a.census === b.census &&
     a.sections.length === b.sections.length &&
     a.sections.every((section) => b.sections.includes(section))
@@ -222,11 +355,86 @@ export const lastLogLine = (logs: unknown): string | undefined => {
 /** The submission a page is following, kept so a reload resumes it. */
 export interface ActiveSubmission {
     taskId: string
+    /** Operator who submitted the task; older recalled entries do not trigger election refresh. */
+    actor?: string
+    electionsRefreshed?: boolean
     mode: ApplyMode
     documentId: string
     requirements: PackageRequirements
     /** The SHA-256 the operator entered for the upload, if any. */
     expectedSha?: string | null
+    /** Whether the exact SHA is from authenticated encrypted delivery. */
+    encryptedPayloadSha256?: string
+    /** The stopped Apply task this Preview continues, when it is a recovery. */
+    recoveryOf?: string
+}
+
+/** Recorded reasons for a terminal refusal; this is never an eligible preview. */
+export const readRefusedPreview = (
+    task: {id: string; execution_status?: string | null; annotations?: unknown} | null | undefined,
+    submitted: Pick<ActiveSubmission, "taskId" | "mode"> | null | undefined
+) => {
+    if (
+        !task ||
+        submitted?.mode !== "preview" ||
+        task.id !== submitted.taskId ||
+        task.execution_status !== "FAILED"
+    ) {
+        return null
+    }
+    const view = readApplication(task.annotations)
+    if (view?.mode !== "preview" || view.outcome !== "refused") return null
+    const coverage = asObject(asObject(asObject(task.annotations).application).coverage)
+    return {
+        blockers: view.sections.flatMap(({section, state, preview}) =>
+            state === "blocked"
+                ? (preview?.blockers ?? []).map((reason) => `${section}: ${reason}`)
+                : []
+        ),
+        missingSections: view.sections
+            .filter(({state}) => state === "missing")
+            .map(({section}) => section),
+        censusMissing: asObject(coverage.census).state === "missing",
+    }
+}
+
+/** The receiver's safe options for this rejected Preview. A previous task
+ * is not a new authorization and these options are never saved in the browser.
+ */
+export const readPackageRetry = (
+    annotations: unknown,
+    tenantId: string,
+    submitted: ActiveSubmission
+): {requirements: PackageRequirements; packageSha256: string} | null => {
+    const row = asObject(annotations)
+    const hint = asObject(row.packageRetry)
+    const plan = asObject(hint.requirements)
+    const digest = hint.packageSha256
+    if (
+        row.application ||
+        row.previouslyApplied ||
+        hint.tenantId !== tenantId ||
+        typeof digest !== "string" ||
+        !/^[0-9a-f]{64}$/.test(digest) ||
+        [submitted.encryptedPayloadSha256, submitted.expectedSha].some(
+            (expected) =>
+                !!expected && (typeof expected !== "string" || expected.toLowerCase() !== digest)
+        ) ||
+        !submitted.requirements ||
+        !Array.isArray(submitted.requirements.sections) ||
+        !Array.isArray(plan.sections) ||
+        plan.sections.some((section) => !PACKAGE_SECTIONS.includes(section)) ||
+        new Set(plan.sections).size !== plan.sections.length ||
+        (plan.census !== "required" && plan.census !== "optional")
+    )
+        return null
+    const requirements: PackageRequirements = {
+        sections: PACKAGE_SECTIONS.filter((section) => plan.sections.includes(section)),
+        census: plan.census,
+    }
+    return sameRequirements(requirements, submitted.requirements)
+        ? null
+        : {requirements, packageSha256: digest}
 }
 
 const storageKey = (tenantId: string) => `configurationPackage.active.${tenantId}`
@@ -270,6 +478,18 @@ export const forgetSubmission = (tenantId: string): void => {
 const names = (value: unknown): string[] =>
     Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : []
 
+const changeEntries = (changes: unknown): unknown[] =>
+    Array.isArray(changes) ? changes : changes ? [changes] : []
+
+const isPortableReference = (value: unknown): value is string =>
+    typeof value === "string" && /^package:[a-z0-9-]+$/.test(value)
+
+export const hasPortableReplacement = (changes: unknown): boolean =>
+    changeEntries(changes).some((raw) => {
+        const change = asObject(raw)
+        return isPortableReference(change.reference) && change.action === "replace"
+    })
+
 /**
  * One readable line per proposed change of a section's preview: what it
  * names (a field, group, username, trustee or event), the action, and the
@@ -277,10 +497,32 @@ const names = (value: unknown): string[] =>
  * platform did not mean as a name (a setting's value, a record) is never
  * shown; a display name's old and new text are the only values shown.
  */
-export const changeLines = (changes: unknown): string[] => {
-    const entries = Array.isArray(changes) ? changes : changes ? [changes] : []
-    return entries.map((raw) => {
+export const changeLines = (changes: unknown, replaceLabel = "replace"): string[] => {
+    return changeEntries(changes).map((raw) => {
         const change = asObject(raw)
+        const reference = change.reference
+        if (
+            isPortableReference(reference) &&
+            (change.action === "create" || change.action === "reuse" || change.action === "replace")
+        ) {
+            const provider =
+                typeof change.provider === "string" &&
+                [
+                    "AWS_SES",
+                    "AWS_SNS",
+                    "VIBER_INFOBIP",
+                    "WHATSAPP_CLOUD_API",
+                    "MESSENGER_SEND_API",
+                ].includes(change.provider)
+                    ? change.provider
+                    : null
+            const channel =
+                typeof change.channel === "string" && /^[A-Z_]{2,24}$/.test(change.channel)
+                    ? change.channel
+                    : null
+            const action = change.action === "replace" ? replaceLabel : change.action
+            return [safeText(reference), action, channel, provider].filter(Boolean).join(" · ")
+        }
         const subject = ["field", "username", "group", "name", "electionEventId"]
             .map((key) => change[key])
             .filter((v): v is string => typeof v === "string")
@@ -298,6 +540,27 @@ export const changeLines = (changes: unknown): string[] => {
             if (values.length) parts.push(`${label}: ${values.join(", ")}`)
         }
         if (typeof change.censusSize === "number") parts.push(`census: ${change.censusSize}`)
+        // What the importer warns about without blocking, such as a file from a
+        // different major version (meta#14760): said on the line, not dropped.
+        const warnings = names(change.warnings)
+        if (warnings.length) parts.push(`warning: ${warnings.map(safeText).join("; ")}`)
+        if (Array.isArray(change.pendingMessaging)) {
+            for (const rawMessaging of change.pendingMessaging) {
+                const {channel, purposes} = asObject(rawMessaging)
+                const pending = names(purposes).filter(
+                    (purpose) => purpose === "OTP" || purpose === "NOTICE"
+                )
+                if (
+                    typeof channel === "string" &&
+                    /^[A-Z_]{2,24}$/.test(channel) &&
+                    pending.length
+                ) {
+                    parts.push(
+                        `${channel}: ${pending.join(", ")} disabled pending provider verification`
+                    )
+                }
+            }
+        }
         if (
             change.field === "displayName" &&
             (typeof change.to === "string" || change.to === null)

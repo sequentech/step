@@ -5,6 +5,75 @@ import englishTranslation, {TranslationType} from "./en"
 
 const dutchTranslation: TranslationType = {
     translations: {
+        architectApprovalPolicy: englishTranslation.translations.architectApprovalPolicy,
+        configurationSigning: {
+            title: "Vertrouwen in pakketondertekening",
+            description:
+                "Welke configuratiepakketten deze tenant importeert: of een pakket ondertekend moet zijn, naar welke roots de ondertekeningssleutel en de certificaten van de goedkeurders moeten leiden, en hoeveel goedkeuringen van verschillende personen nodig zijn. Hier worden alleen certificaten geaccepteerd, nooit sleutels.",
+            current: "Nu:",
+            policy: "Handtekeningen",
+            requiredApprovals: "Vereiste goedkeuringen",
+            requiredApprovalsHelp:
+                "Geldige goedkeuringen van verschillende personen die een pakket nodig heeft (0 tot 16).",
+            packageRoots: "Roots voor pakketondertekening (PEM)",
+            packageRootsHelp:
+                "De certificaatautoriteiten die de sleutel uitgeven die de pakketten ondertekent.",
+            staffRoots: "Roots van goedkeurders (PEM)",
+            staffRootsHelp:
+                "De certificaatautoriteiten die de certificaten van de goedkeurders uitgeven.",
+            certificates_one: "{{count}} certificaat.",
+            certificates_other: "{{count}} certificaten.",
+            loadFile: "Een PEM-bestand laden",
+            save: "Controleren en opslaan",
+            saved: "Opgeslagen. Importen worden voortaan hiermee gecontroleerd.",
+            refused: "Niet opgeslagen: los de onderstaande problemen op.",
+            invalidApprovals: "Goedkeuringen moeten een geheel getal van 0 tot {{max}} zijn.",
+            noAnswer: "Het platform gaf geen antwoord; er is niets bekend als opgeslagen.",
+            states: {
+                "not-configured":
+                    "Niet ingesteld: niet-ondertekende bestanden worden geïmporteerd, ondertekende pakketten geweigerd",
+                "optional":
+                    "Optioneel: ondertekende pakketten worden gecontroleerd, niet-ondertekende bestanden geïmporteerd",
+                "required":
+                    "Vereist: alleen ondertekende pakketten met {{approvals}} goedkeuringen worden geïmporteerd",
+                "unreadable": "Onleesbaar: elke import mislukt tot opnieuw is opgeslagen",
+            },
+            policies: {
+                optional: "Optioneel",
+                required: "Vereist",
+            },
+            columns: {
+                setting: "Instelling",
+                subject: "Onderwerp",
+                validUntil: "Geldig tot",
+                fingerprint: "SHA-256-vingerafdruk",
+                signerId: "Ondertekenaar-ID",
+                name: "Naam",
+                roles: "Rollen",
+                keys: "Sleutelpins (SPKI SHA-256)",
+            },
+            minimumFormat: "Oudste pakketformaat",
+            formats: {
+                v1: "Formaat 1 (geen ingeschreven ondertekenaars)",
+                v2: "Formaat 2 (alleen ingeschreven ondertekenaars)",
+            },
+            separation: "Laatste ondertekenaar",
+            separations: {
+                separate: "Gescheiden van de goedkeurders",
+                allowed: "Mag ook hebben goedgekeurd",
+            },
+            loadPolicy: "Ondertekeningsbeleid laden",
+            policyDigest: "SHA-256 van het beleid:",
+            policyErrors: {
+                "not-json": "Het bestand is geen JSON.",
+                "not-a-policy": "Het bestand is geen ondertekeningsbeleid.",
+                "other-tenant": "Het bestand is voor een andere tenant.",
+                "no-minimum": "Het beleid moet zijn minimale pakketformaat vermelden.",
+                "unknown-field":
+                    "Het bestand bevat een veld dat het ondertekeningsbeleid niet kent (verkeerd gespeld?).",
+                "no-tenant": "Het bestand moet zijn tenant vermelden (tenant_id).",
+            },
+        },
         configurationPackage: englishTranslation.translations.configurationPackage,
         ballotPrivacy: englishTranslation.translations.ballotPrivacy,
         readiness: {
@@ -33,10 +102,58 @@ const dutchTranslation: TranslationType = {
             noDetail: "De server gaf geen verdere details voor deze controle.",
             reasons: "Waarom het mislukte",
             noArea: "geen of een onbekend gebied",
+            rehearsal: {
+                label: "Vergelijking",
+                readOnly:
+                    "Alleen-lezen oefenvergelijking. Er wordt niets naar de evenementen geschreven en er wordt geen gereedheid vastgelegd.",
+                modes: {
+                    production: "Productiegereedheid (ondertekend)",
+                    rehearsal_ert_stl: "Oefening: ERT en STL (alleen-lezen)",
+                    rehearsal_official_ert: "Oefening: officieel en ERT (alleen-lezen)",
+                    rehearsal_official_stl: "Oefening: officieel en STL (alleen-lezen)",
+                },
+                roles: {
+                    official: "Officieel evenement",
+                    tested: "Getest evenement",
+                    ert: "ERT-evenement",
+                    stl: "STL-evenement",
+                },
+                verdicts: {
+                    consistent: "Oefenvergelijking consistent. Dit is geen gereedheidsverificatie.",
+                    inconsistent:
+                        "Oefenvergelijking inconsistent. Los de bevindingen op en voer haar opnieuw uit.",
+                    not_verified:
+                        "Niet geverifieerd. Het beschikbare bewijs kan deze vergelijking niet aantonen.",
+                },
+                chips: {
+                    consistent: "Consistent",
+                    inconsistent: "Inconsistent",
+                    not_verified: "Niet geverifieerd",
+                },
+                checks: {
+                    configuration:
+                        "Dezelfde goedgekeurde ondertekende configuratie, apart geïmporteerd",
+                    own_census: "Eigen gecertificeerd kiezersbestand per evenement",
+                    census_subset:
+                        "Het STL-kiezersbestand is een deelverzameling van het officiële",
+                    lifecycle: "Levenscyclus: officieel onaangeroerd, oefeningen gesloten",
+                    seal: "Eigen publicatie en verzegelingen van elke oefening",
+                },
+                findings: {
+                    revision_not_distinct:
+                        "Beide evenementen hebben pakketrevisie {{revision}}; elk heeft een eigen, apart geïmporteerde revisie nodig.",
+                    subset_area_exceeds:
+                        "Het STL-kiezersbestand heeft {{stl}} kiezers in {{area}}, meer dan de {{official}} van het officiële gecertificeerde bestand.",
+                    subset_not_verified:
+                        "Deelverzameling niet geverifieerd: gecertificeerde imports leggen alleen bestandshashes en aantallen per gebied vast. Er is geen stabiele kiezersidentiteit, gecertificeerd lidmaatschapsregister of goedgekeurde selectie van STL-kiezers om aan te tonen dat elke STL-kiezer een officiële kiezer is.",
+                },
+            },
             eventRoles: {
                 official: "officiële",
                 tested: "geteste",
                 both: "beide",
+                ert: "ERT",
+                stl: "STL",
             },
             scope: {
                 event: "Het {{event}} evenement",
@@ -784,6 +901,7 @@ const dutchTranslation: TranslationType = {
                     adminKey: "Beheersleutel van {{name}}",
                     systemOnly: "Alleen de systeemsleutel van het log",
                     systemSignature: "Systeemhandtekening",
+                    approverKeyFingerprint: "Vingerafdruk van de sleutel van de goedkeurder",
                     publicKey: "Gepubliceerde beheersleutel",
                 },
             },
@@ -844,6 +962,99 @@ const dutchTranslation: TranslationType = {
                 statementTimestampFrom: "Tijdstempel van de verklaring van",
                 statementTimestampTo: "Tijdstempel van de verklaring tot",
                 timeZone: "Tijdzone",
+            },
+            statementKind: {
+                Unknown: "Onbekende vermelding",
+                CastVote: "Stem uitgebracht",
+                CastVoteError: "Stem uitbrengen mislukt",
+                ElectionPublish: "Verkiezing gepubliceerd",
+                ElectionVotingPeriodOpen: "Stemming geopend (verkiezing)",
+                ElectionVotingPeriodClose: "Stemming gesloten (verkiezing)",
+                ElectionVotingPeriodPause: "Stemming gepauzeerd (verkiezing)",
+                ElectionEventVotingPeriodOpen: "Stemming geopend (evenement)",
+                ElectionEventVotingPeriodClose: "Stemming gesloten (evenement)",
+                ElectionEventVotingPeriodPause: "Stemming gepauzeerd (evenement)",
+                KeyGeneration: "Sleutels gegenereerd",
+                KeyInsertionStart: "Sleutelinvoer gestart",
+                KeyInsertionCeremony: "Ceremonie voor sleutelinvoer",
+                TallyOpen: "Telling gestart",
+                TallyClose: "Telling voltooid",
+                TallyResumedWithResolution: "Telling hervat na een besluit",
+                TallyPausedPendingResolution: "Telling gepauzeerd in afwachting van een besluit",
+                TallyTieResolved: "Gelijke stand beslecht",
+                TallyTieResolutionUpdated: "Beslissing over gelijke stand bijgewerkt",
+                SendTemplate: "Sjabloon verzonden",
+                SendCommunications: "Berichten verzonden",
+                KeycloakUserEvent: "Gebeurtenis van gebruikersaccount",
+                VoterPublicKey: "Publieke sleutel van kiezer",
+                AdminPublicKey: "Publieke sleutel van beheerder",
+                CertificateAuthEvent: "Aanmelding met certificaat",
+                PhoneBlacklistUpdated: "Lijst met geblokkeerde telefoons bijgewerkt",
+                ResultsPublicationAction: "Publicatie van resultaten",
+                ExternalApiRequest: "Verzoek aan externe API",
+                ExternalReconciliation: "Externe afstemming",
+                BallotPublicationFailure: "Publicatie van stembiljet mislukt",
+                ElectoralLogCheckpoint: "Controlepunt van de log",
+                ElectoralLogContinuation: "Vervolg van de log",
+                MonitoringConfigChanged: "Monitoringinstellingen gewijzigd",
+                SigningRequestCreated: "Ondertekeningsverzoek aangemaakt",
+                SigningCertificateOpenFailed: "Ondertekeningscertificaat kon niet worden geopend",
+                SigningRequestSigned: "Goedkeuring ondertekend",
+                SigningSignatureRefused: "Handtekening geweigerd",
+                SigningCertificateRegistered: "Ondertekeningscertificaat geregistreerd",
+                SigningHandover: "Ondertekening overgedragen",
+                SigningRequestCancelled: "Ondertekeningsverzoek geannuleerd",
+                SigningRequestExpired: "Ondertekeningsverzoek verlopen",
+                SigningRequestCompleted: "Goedkeuringsdrempel bereikt",
+                SigningActionExecuted: "Goedgekeurde actie afgerond of mislukt",
+                SigningRuleChanged: "Ondertekeningsregel gewijzigd",
+                SigningPermissionChanged: "Ondertekeningsrecht gewijzigd",
+                SigningIssuerChanged: "Uitgever voor ondertekening gewijzigd",
+                SigningChecksChanged: "Ondertekeningscontroles gewijzigd",
+                SigningCertificateRevoked: "Ondertekeningscertificaat ingetrokken",
+                SigningRequestsExported: "Ondertekeningsverzoeken geëxporteerd",
+                LifecycleWindowChanged: "Venster van het stemschema gewijzigd",
+                ScheduleRecomputeApplied: "Schema herberekend",
+                ScheduleImported: "Schema geïmporteerd",
+                ScheduledOutcomeChanged: "Gepland resultaat gewijzigd",
+                ElectionInitialized: "Verkiezing geïnitialiseerd",
+                LockdownChanged: "Vergrendeling gewijzigd",
+                ConfigurationPackageImported: "Configuratiepakket geïmporteerd",
+                ReportGenerated: "Rapport gegenereerd",
+                ApprovalMatrixUpdated: "Goedkeuringsmatrix bijgewerkt",
+                BallotBoxSealed: "Stembus verzegeld",
+                BallotBoxSealFailed: "Verzegelen van stembus mislukt",
+                TallyBallotBoxVerified: "Stembus geverifieerd voor de telling",
+                TallyBallotBoxRejected: "Stembus afgewezen voor de telling",
+                TenantLogOpened: "Log van tenant geopend",
+                TenantAdminAction: "Beheeractie van tenant",
+                AdminChange: "Beheerwijziging",
+                KeycloakAdminEvent: "Gebeurtenis van identiteitsbeheer",
+                LogsExported: "Logs geëxporteerd",
+                LogWriterStarted: "Logschrijver gestart",
+                LogWriterStopped: "Logschrijver gestopt",
+                TransmissionFileDownloaded: "Verzendbestand gedownload",
+                VotersImported: "Kiezers geïmporteerd",
+                ReadinessVerified: "Gereedheid geverifieerd",
+                BallotReceived: "Stembiljet ontvangen",
+                BallotAudited: "Stembiljet gecontroleerd",
+                PseudonymResolved: "Pseudoniem herleid",
+                ForensicRead: "Forensische inzage",
+                CastVoteSealKeyPublished:
+                    "Versleutelingssleutel voor uitgebrachte stemmen gepubliceerd",
+            },
+            signingActivity: {
+                row: {
+                    created: "Handtekeningverzoek aangemaakt voor {{action}}",
+                    approved: "Goedkeuring ondertekend voor {{action}}",
+                    quorum: "Vereiste goedkeuringen verzameld voor {{action}}",
+                    completed: "Actie voltooid: {{action}}",
+                    failed: "Actie mislukt: {{action}}",
+                    cancelled: "Handtekeningverzoek geannuleerd voor {{action}}",
+                    expired: "Handtekeningverzoek verlopen voor {{action}}",
+                    rejected: "Handtekening geweigerd",
+                    progress: "({{approved}} van {{required}})",
+                },
             },
             scheduledOutcome: {
                 outcome: {
@@ -1128,6 +1339,8 @@ const dutchTranslation: TranslationType = {
             voterLoginURL: "Login URL kiezer",
             voterEnrollURL: "Inschrijvings-URL kiezer",
             voterEnrollKioskURL: "Inschrijvings-URL kiosk kiezer",
+            showQrCode: "QR-code tonen: {{link}}",
+            closeQrCode: "Sluiten",
             ballotBoxes: {
                 show: "Stembussen tonen",
                 loadError:
@@ -1425,6 +1638,11 @@ const dutchTranslation: TranslationType = {
                     },
                 },
                 lockdownState: {
+                    scheduleEnd: "Einde van de lockdown plannen",
+                    replaceEnd: "Gepland einde wijzigen",
+                    cancelEnd: "Gepland einde annuleren",
+                    ambiguousEnd: "Het geplande einde van de lockdown is ongeldig of onduidelijk.",
+                    cancelInvalidEnds: "Alle geplande einden van de lockdown annuleren",
                     since: "Vergrendeld sinds {{date}}.",
                     scheduledEnd: "Einde van de vergrendeling gepland voor {{date}}.",
                     endScheduled: "Er is een einde van de vergrendeling gepland.",
@@ -1840,6 +2058,9 @@ const dutchTranslation: TranslationType = {
                 encryptWithPassword: "Versleutelen met wachtwoord",
                 passwordForcedNote:
                     "Het archief wordt hoe dan ook met een wachtwoord beveiligd: rapporten, aanvragen en bulletinboardgegevens worden altijd versleuteld. Vink het vakje aan om ook ontsleutelde geheime kiezersvelden op te nemen.",
+                integrationSecrets: "Integratiegeheimen (servicereferenties)",
+                integrationSecretsNote:
+                    "Na ontsleuteling bevat het archief het liveness-geheim van Scanovate in leesbare tekst. Houd het archief en het wachtwoord geheim en importeer het alleen waar die Liveness Plus-dienst gebruikt moet worden.",
                 includeVoters: "Kiezers Opnemen",
                 activityLogs: "Activiteitenlogs",
                 bulletinBoard: "Prikbord",
@@ -2148,11 +2369,13 @@ const dutchTranslation: TranslationType = {
                     subtitle: "Kiezer aanmaken",
                 },
                 manualVerification: {
-                    label: "Handmatig Verifiëren",
-                    verify: "Deze kiezer handmatig verifiëren",
-                    body: "Verifieer deze kiezer handmatig. U ontvangt een PDF met een QR-code link waarmee de kiezer kan inloggen zonder online KYC.",
+                    label: "Identiteit handmatig verifiëren",
+                    verify: "Verificatiedocument aanvragen",
+                    body: "Vraag een privé-pdf met een QR-code aan voor deze kiezer. Als er handtekeningen nodig zijn, wordt het document pas na goedkeuring uitgegeven. Dit keurt geen inschrijvingsaanvraag goed.",
                     noEmailOrPhone:
                         "Deze kiezer kan niet handmatig worden geverifieerd omdat er geen e-mailadres of telefoonnummer aan hen is toegewezen.",
+                    waiting: "Het document wacht op handtekeningen.",
+                    download: "Verificatiedocument downloaden",
                 },
                 emptyHeader: "Nog geen kiezers.",
                 askCreate: "Wilt u er een aanmaken?",
@@ -2199,10 +2422,11 @@ const dutchTranslation: TranslationType = {
                     deleteError: "Fout bij verwijderen kiezer",
                     deleteSuccess: "Kiezer verwijderd",
                     multipleDeleteSuccess: "Kiezers verwijderd",
-                    manualVerificationError: "Fout bij handmatig verifiëren van de kiezer",
+                    manualVerificationError:
+                        "Handmatige identiteitsverificatie aanvragen is niet gelukt",
 
                     manualVerificationSuccess:
-                        "Kiezer succesvol handmatig geverifieerd, PDF downloaden...",
+                        "Het document voor handmatige identiteitsverificatie wordt gedownload.",
                 },
             },
             roles: {
@@ -2256,7 +2480,9 @@ const dutchTranslation: TranslationType = {
                 "sign-generate-election-returns": "Ondertekenen: processen-verbaal genereren",
                 "sign-generate-reports": "Ondertekenen: andere verkiezingsrapporten genereren",
                 "sign-transmit-results": "Ondertekenen: resultaten verzenden",
-                "sign-approve-voter": "Ondertekenen: een kiezer handmatig goedkeuren",
+                "sign-approve-voter": "Ondertekenen: een inschrijvingsaanvraag goedkeuren",
+                "sign-authorize-manual-verification":
+                    "Ondertekenen: handmatige identiteitsverificatie toestaan",
                 "sign-approve-configuration": "Ondertekenen: een configuratieversie goedkeuren",
                 "sign-key-ceremony": "Ondertekenen: een sleutelfragment bevestigen",
                 "sign-tally-key": "Ondertekenen: een sleutelfragment bijdragen",
@@ -2277,6 +2503,7 @@ const dutchTranslation: TranslationType = {
                 "voter-write": "Kiezer Bewerken",
                 "voter-secret-attribute-read": "Geheime Kiezersvelden Tonen",
                 "voter-secret-attribute-write": "Geheime Kiezersvelden Bewerken",
+                "integration-secret-read": "Integratiegeheimen Exporteren",
                 "user-create": "Gebruiker Aanmaken",
                 "user-read": "Gebruiker Lezen",
                 "user-write": "Gebruiker Bewerken",
@@ -2596,6 +2823,7 @@ const dutchTranslation: TranslationType = {
                 ELECTORAL_RESULTS: "Verkiezingsresultaten",
                 MANUAL_VERIFICATION: "Handmatige Verificatie",
                 PARTICIPATION_REPORT: "Participatierapport",
+                OV_WHO_VOTED: "Lijst van kiezers die hebben gestemd",
                 STATISTICAL_REPORT: "Statistisch Rapport",
                 OVCS_EVENTS: "Monitoring Stemmen Buitenland - OVCS Gebeurtenissen",
                 AUDIT_LOGS: "Auditlogs",
@@ -2791,6 +3019,9 @@ const dutchTranslation: TranslationType = {
                         delete: "Weet u zeker dat u dit item wilt verwijderen?",
                         sealsUnknown:
                             "De zegels van de stembussen konden niet worden gecontroleerd: als er verzegelde stembussen zijn, wordt het verwijderen geweigerd.",
+                        archiveNamed: 'Weet u zeker dat u "{{name}}" wilt archiveren?',
+                        unarchiveNamed: 'Weet u zeker dat u "{{name}}" wilt dearchiveren?',
+                        deleteNamed: 'Weet u zeker dat u "{{name}}" wilt verwijderen?',
                     },
                     notification: {
                         success: {
@@ -2913,6 +3144,13 @@ const dutchTranslation: TranslationType = {
                 "label": "Vorm icoon selectievakje kandidaten",
                 "square-checkbox": "Vierkant Selectievakje",
                 "round-checkbox": "Rond Selectievakje",
+            },
+            candidatesLayout: {
+                "label": "Indeling van kandidaten",
+                "helperText":
+                    "Het raster van het papieren stembiljet toont kandidaten als genummerde vakjes met een in te kleuren cirkel, kolom voor kolom, volgens Kolommen (4 indien leeg). Stemmingen met rangschikking gebruiken altijd de lijst.",
+                "list": "Lijst",
+                "paper-grid": "Raster van papieren stembiljet",
             },
             checkableListPolicy: {
                 "allow-selecting-candidates-and-lists": "Kandidaten en Lijsten",
@@ -3092,6 +3330,52 @@ const dutchTranslation: TranslationType = {
         tally: {
             errorUploadingSignature: "Er was een fout bij het uploaden van de handtekening",
             downloadTransmissionPackage: "Transmissiepakket Downloaden",
+            publicVerification: {
+                sectionTitle: "Cryptografische verificatie",
+                description:
+                    "Verifieer in je browser het prikbord van deze telling: het zero-knowledge-bewijs van elk versleuteld stembiljet, het shufflebewijs van elke mix en het ontsleutelingsbewijs van elke trustee. De controles zijn verankerd in de gegevens die dit platform over de prikborden bewaart. Voer voor een onafhankelijke audit de opdracht trustee verify uit met ankers uit het ondertekende configuratiepakket.",
+                verify: "Prikbord verifiëren",
+                verifyAgain: "Opnieuw verifiëren",
+                unavailable: "Beschikbaar zodra de telling is afgerond.",
+                loading: "De prikborden van de telling worden gelezen…",
+                progress: "Batch {{current}} van {{total}} wordt geverifieerd…",
+                empty: "Deze telling heeft geen prikbordbatches om te verifiëren.",
+                failed: "De verificatie kon niet worden uitgevoerd: {{message}}",
+                verifierUnavailable: "Deze browser kon de verificatie niet starten: {{message}}",
+                summary: {
+                    verified: "Alle batches geverifieerd: {{count}} van {{total}}.",
+                    invalid:
+                        "Batches die de verificatie niet doorstonden: {{count}} van {{total}}.",
+                    error: "Batches die niet konden worden geverifieerd: {{count}} van {{total}}. Elke rij geeft de reden.",
+                    incomplete:
+                        "Onvolledige batches: {{count}} van {{total}}. Vereiste publicaties ontbreken, dus ze zijn niet geverifieerd.",
+                },
+                checks: {
+                    title: "Geverifieerd in elke batch:",
+                    ballots: "Het zero-knowledge-bewijs van elk versleuteld stembiljet",
+                    mixing: "Het shufflebewijs van elke mix, op volgorde, onderschreven door de andere trustees",
+                    decryption:
+                        "Het ontsleutelingsbewijs van elke trustee, met de uitslag opnieuw berekend en gelijk",
+                },
+                columns: {
+                    batch: "Batch",
+                    ballots: "Stembiljetten",
+                    result: "Resultaat",
+                    detail: "Details",
+                },
+                batch: "Batch {{batch}}",
+                status: {
+                    verified: "Geverifieerd",
+                    incomplete: "Onvolledig",
+                    invalid: "Ongeldig",
+                    error: "Niet geverifieerd",
+                },
+                detail: {
+                    verified: "Alle bewijzen en publicaties van de batch zijn gecontroleerd.",
+                    incomplete: "Vereiste publicaties ontbreken op het prikbord.",
+                },
+                download: "Bewijs downloaden",
+            },
             resultsPublication: {
                 sectionTitle: "Publiceren op de resultatenwebsite",
                 policyTitle: "Resultatenwebsite",
@@ -3283,6 +3567,19 @@ const dutchTranslation: TranslationType = {
                     "Beëindig het stemmen in elke geselecteerde verkiezing en stop de actieve stemkanalen voordat u de telling aanmaakt.",
                 sealBallotBoxes:
                     "Een verkiezing kan worden geteld zodra elke stembus is verzegeld en het zegelrecord ervan is gepubliceerd.",
+            },
+            failure: {
+                title: "De telling is mislukt",
+                detail: "Details",
+                reason: {
+                    BOARD_CONFIGURATION_MISMATCH:
+                        "Een telbord komt niet overeen met de configuratie die bij de sleutelceremonie is vastgelegd.",
+                    INVALID_BOARD_CONTENT: "Een telbord bevat inhoud die niet kan worden gebruikt.",
+                    TRUSTEE_HALTED: "Een trustee heeft de telling gestopt en een fout gemeld.",
+                    SEALED_BALLOTS_REFUSED:
+                        "Sommige opgeslagen stembiljetten kunnen niet worden geteld: ze gaan niet open of komen niet overeen met hun records. Er zijn geen stembiljetten geteld. Los de oorzaak op en start daarna een nieuwe telling.",
+                    unknown: "De telling kon niet worden voltooid.",
+                },
             },
             createTallySuccess: "Telling aangemaakt",
             createTallyError: "Kon telling niet aanmaken",
@@ -3840,6 +4137,7 @@ const dutchTranslation: TranslationType = {
                 ACTIVITY_LOGS: "Activiteitenlogs",
                 MANUAL_VERIFICATION: "Handmatige Verificatie",
                 PARTICIPATION_REPORT: "Participatierapport",
+                OV_WHO_VOTED: "Lijst van kiezers die hebben gestemd",
             },
             method: {
                 email: "E-mail",
@@ -4106,7 +4404,7 @@ const dutchTranslation: TranslationType = {
                 differs: "Anders",
                 compareNote: "Bij namen tellen hoofdletters, accenten en koppeltekens niet mee.",
                 compareJoint:
-                    "Bij rijbewijzen en zeemansboekjes worden voornaam en tweede naam samen vergeleken.",
+                    "Bij rijbewijzen, zeemansboekjes en door de scanner gelezen paspoorten worden voornaam en tweede naam samen vergeleken.",
                 applicationId: "Aanvraag-ID",
                 copy: "Kopiëren",
                 copied: "Gekopieerd",
@@ -4146,6 +4444,7 @@ const dutchTranslation: TranslationType = {
                     "insufficient-information": "Ontbrekende gegevens",
                     "no-matching-voter": "Geen overeenkomende kiezer",
                     "voter-already-approved": "Al goedgekeurd",
+                    "EMAIL_IN_USE": "E-mail gebruikt door een andere kiezer",
                     "other": "Anders",
                 },
                 hint: {
@@ -4203,8 +4502,7 @@ const dutchTranslation: TranslationType = {
                 noneApply: "Geen van de bovenstaande regels is van toepassing",
                 andWord: "en",
                 and: " en ",
-                appliesToExample: "Van toepassing op uw voorbeeld",
-                cameFrom: "Besliste over de inschrijving waar u vandaan komt",
+                appliesToExample: "Beslist in de simulatie",
                 voterIsTold: "De kiezer krijgt te horen: “{{reason}}”.",
                 sentence: "Als geldt: {{when}}, dan {{outcome}}.",
                 sentenceOtherwise:
@@ -4227,13 +4525,71 @@ const dutchTranslation: TranslationType = {
                     more: "+{{count}} meer",
                 },
                 test: "Een voorbeeld proberen",
-                testHelp:
-                    "Beschrijf een inschrijving om te zien welke regel erover beslist. Uw niet-opgeslagen wijzigingen tellen mee.",
+                example: {
+                    stateSample: "Voorbeeldinschrijving",
+                    sampleText:
+                        "Een geverifieerde kiezer uit het register, nog niet ingeschreven, bij wie alle vergeleken gegevens gelijk zijn.",
+                    stateCustom: "Uw voorbeeld",
+                    customText: "Uitgegaan van het voorbeeld.",
+                    recorded: "Vastgelegde beslissing",
+                    recordedRule: "Regel {{number}} van versie {{version}} · {{decision}}.",
+                    recordedLast: "Laatste regel van versie {{version}} · {{decision}}.",
+                    severalApproved: "Er pasten meerdere kiezers uit het register.",
+                    statusNow: "De status is nu {{status}}.",
+                    noChanges:
+                        "Een voorbeeld proberen wijzigt geen inschrijving en slaat niets op.",
+                    edit: "Voorbeeld bewerken",
+                    editing: "Voorbeeld bewerken — nog niet toegepast",
+                    editingHelp:
+                        "Uw wijzigingen tellen pas als u ze toepast. Tot dan gebruikt de simulatie het toegepaste voorbeeld met de regels op het scherm.",
+                    apply: "Toepassen",
+                    notRecorded: "Niet vastgelegd",
+                    withFirstName: "Vergeleken met de voornaam",
+                    notComparedForId: "Niet vergeleken voor dit document",
+                    noLongerOffered: "{{id}} (niet meer aangeboden)",
+                    simulation: "Huidige simulatie",
+                    rulesOnScreen: "Regels op het scherm",
+                    rulesUnsaved: "Regels op het scherm, inclusief niet-opgeslagen wijzigingen",
+                    goToRule: "Naar regel {{number}}",
+                    goToLast: "Naar de laatste regel",
+                    titleEnrollment: "Simulatie van de inschrijving van {{name}}",
+                    titleUnnamed: "Simulatie van een inschrijving",
+                    back: "Terug naar de inschrijving",
+                    backLabel: "Terug naar de inschrijving van {{name}}",
+                    noChangesEnrollment:
+                        "De simulatie wijzigt niets aan deze inschrijving en slaat niets op.",
+                    unreadable:
+                        "De vastgelegde beslissing van deze inschrijving is niet leesbaar, daarom gebruikt de simulatie de voorbeeldinschrijving.",
+                    stateRecorded: "Vastgelegde gegevens · in de simulatie",
+                    stateChanged: "Andere gegevens · in de simulatie",
+                    stateUnreadable: "Voorbeeldinschrijving — niet de vastgelegde gegevens",
+                    changedNote: "De inschrijving houdt haar vastgelegde gegevens.",
+                    editDetails: "Andere gegevens proberen",
+                    editingDetails: "Andere gegevens proberen — nog niet in de simulatie",
+                    editingDetailsHelp:
+                        "Deze gegevens beslissen niets tot u ze toepast. Tot dan gebruikt de simulatie de gegevens hierboven met de regels op het scherm.",
+                    restore: "De vastgelegde gegevens invullen",
+                    resetSample: "Het voorbeeld invullen",
+                    decides: "In de simulatie beslist regel {{number}}.",
+                    lastDecides: "In de simulatie past geen regel: de laatste regel beslist.",
+                    evaluating: "Bepalen welke regel over de simulatie beslist…",
+                    stillApplied: "De gemarkeerde regel beslist nog steeds over de simulatie.",
+                    comparison: {
+                        SAME: "De huidige simulatie geeft dezelfde beslissing als de vastgelegde.",
+                        DIFFERENT:
+                            "De huidige simulatie geeft een andere beslissing dan de vastgelegde.",
+                        EDITED: "Dit zijn niet de vastgelegde gegevens, daarom wordt de simulatie niet met de vastgelegde beslissing vergeleken.",
+                        NOT_RECORDED:
+                            "Een vergeleken gegeven is niet vastgelegd, daarom wordt de simulatie niet met de vastgelegde beslissing vergeleken.",
+                        SEVERAL_VOTERS:
+                            "Er zijn meerdere kiezers uit het register vergeleken, daarom wordt de simulatie niet met de vastgelegde beslissing vergeleken.",
+                        UNKNOWN_VOTERS:
+                            "Het aantal vergeleken kiezers uit het register is niet vastgelegd, daarom wordt de simulatie niet met de vastgelegde beslissing vergeleken.",
+                    },
+                },
                 testDetails: "Vergeleken gegevens",
-                applies: "Regel {{number}} is van toepassing",
-                otherwiseApplies: "De laatste regel is van toepassing",
-                testError: "Het voorbeeld kon niet worden geprobeerd.",
-                testInvalid: "Corrigeer deze regels om een voorbeeld te proberen:",
+                testError: "De simulatie kon niet worden uitgevoerd.",
+                testInvalid: "Herstel deze regels om de simulatie uit te voeren:",
                 ruleError: "Regel {{number}}: {{error}}",
                 invariants: {
                     MANUAL_ENTRY_NOT_ACCEPTED:
@@ -4391,6 +4747,8 @@ const dutchTranslation: TranslationType = {
             },
         },
         monitoring: {
+            configuredDashboards: "Configureerbare dashboards",
+            modeChangeError: "De dashboardmodus kon niet worden gewijzigd. Probeer het opnieuw.",
             title: "Monitoring",
             loading: "Monitoring laden",
             unavailableAlert:
@@ -4971,6 +5329,25 @@ const dutchTranslation: TranslationType = {
                 'Weet u zeker dat u het certificaat "{{name}}" (vingerafdruk: {{fingerprint}}) wilt verwijderen?',
         },
         signing: {
+            localSetup: {
+                continue: "Doorgaan met aanmelden",
+                register: "Mijn ondertekeningssleutel registreren",
+                phase: {
+                    "setup-available":
+                        "Stel uw ondertekeningssleutel voor deze post in. Verifieer eerst uw wachtwoord en eenmalige code.",
+                    "waiting-for-setup-gold":
+                        "Ga verder met aanmelden om uw identiteit voor deze instelling te verifiëren.",
+                    "setup-confirmation-required":
+                        "Identiteit geverifieerd. Kies Mijn ondertekeningssleutel registreren om de sleutel voor deze post aan te maken.",
+                    "setup-retry-available":
+                        "Het apparaat heeft dit verzoek nog niet opgehaald. U kunt hetzelfde verzoek opnieuw verzenden.",
+                    "setup-pending":
+                        "De instelling is nog niet voltooid. Voor goedkeuring zijn een ondertekeningssleutel en een geregistreerd personeelscertificaat vereist.",
+                    "setup-recovery-required":
+                        "Een beheerder moet deze instelling controleren. Er is geen goedkeuring vastgelegd.",
+                },
+            },
+            operational: englishTranslation.translations.signing.operational,
             terms: {
                 post: "Post",
                 posts: "Posts",
@@ -4978,6 +5355,8 @@ const dutchTranslation: TranslationType = {
             tab: {
                 title: "Handtekeningen",
                 intro: "Beschermde acties worden pas uitgevoerd nadat genoeg bevoegde personen ze met hun digitale certificaat hebben ondertekend. Elke handtekening wordt gecontroleerd tegen de vertrouwde uitgevers en vastgelegd in het logboek.",
+                hsmIntro:
+                    "Bevoegde personen keuren beschermde acties goed. Elke goedkeuring wordt vastgelegd in het verkiezingslogboek.",
                 protectedActions: "Beschermde acties",
                 certificates: "Certificaten",
                 requests: "Verzoeken",
@@ -5066,13 +5445,22 @@ const dutchTranslation: TranslationType = {
                         "Gestart in Telling, Verzending. Stelt het ondertekende resultatenpakket samen voor de bestemmingen; de handtekeningen vullen de handtekeningenlijst.",
                 },
                 "approve-voter": {
-                    label: "Een kiezer handmatig goedkeuren",
-                    short: "Goedkeuring kiezer",
-                    permissionName: "een kiezer handmatig goedkeuren",
-                    object: "goedkeuring van de kiezer",
+                    label: "Een inschrijvingsaanvraag goedkeuren",
+                    short: "Goedkeuring van inschrijving",
+                    permissionName: "een inschrijvingsaanvraag goedkeuren",
+                    object: "goedkeuring van inschrijving",
                     appliesTo: "De $t(signing.terms.post) van de kiezer",
                     description:
-                        "Gestart in Goedkeuringen. Keurt de kiezer goed en geeft de inloggegevens uit.",
+                        "Op het tabblad Goedkeuringen wordt de aanvraag goedgekeurd en krijgt de kiezer inloggegevens.",
+                },
+                "authorize-manual-verification": {
+                    label: "Handmatige identiteitsverificatie toestaan",
+                    short: "Handmatige identiteitsverificatie",
+                    permissionName: "handmatige identiteitsverificatie toestaan",
+                    object: "handmatige identiteitsverificatie",
+                    appliesTo: "De $t(signing.terms.post) van de kiezer",
+                    description:
+                        "In de kiezerslijst kan een medewerker hiermee een document met een verificatielink uitgeven. Dit keurt geen inschrijvingsaanvraag goed.",
                 },
                 "approve-configuration": {
                     label: "Een configuratieversie goedkeuren",
@@ -5103,6 +5491,8 @@ const dutchTranslation: TranslationType = {
             },
             protectedActions: {
                 intro: "Elke handtekening wordt gezet met het digitale certificaat op het beveiligingstoken van de ondertekenaar.",
+                hsmIntro:
+                    "Bekijk wie elke actie kan goedkeuren en hoeveel goedkeuringen nodig zijn.",
                 columns: {
                     action: "Actie",
                     appliesTo: "Geldt voor",
@@ -5514,6 +5904,12 @@ const dutchTranslation: TranslationType = {
                 scheduled_events: "Nieuwe geplande gebeurtenissen",
                 ballots_and_contests: "Stembiljetten en verkiezingen",
                 application_id: "Aanvraag",
+                voter_id: "Kiezersaccount",
+                initiation_id: "Verificatieverzoek",
+                post_id: "$t(signing.terms.post)",
+                area_id: "Kiesgebied van de kiezer",
+                requester_id: "Account van de aanvrager",
+                secret_attributes: "Namen van beschermde kenmerken",
                 applicant_registry_id: "Registeraccount",
                 decision: "Besluit",
                 submitted_at: "Ingediend",
@@ -5550,6 +5946,8 @@ const dutchTranslation: TranslationType = {
                     "generate-reports": "$t(signing.actions.generate-reports.label)",
                     "transmit-results": "$t(signing.actions.transmit-results.label)",
                     "approve-voter": "$t(signing.actions.approve-voter.label)",
+                    "authorize-manual-verification":
+                        "$t(signing.actions.authorize-manual-verification.label)",
                     "approve-configuration": "$t(signing.actions.approve-configuration.label)",
                     "key-ceremony": "$t(signing.actions.key-ceremony.label)",
                     "tally-key": "$t(signing.actions.tally-key.label)",
@@ -6119,6 +6517,8 @@ const dutchTranslation: TranslationType = {
                     "{{channel}} kan nog geen {{purpose}} verzenden. Ontbreekt: {{blockers}}.",
                 TEMPLATE_NOT_APPROVED:
                     "De {{channel}}-sjabloon voor {{purpose}} in {{language}} is niet goedgekeurd door de provider.",
+                TEMPLATE_BUTTON_WITHOUT_VALUE:
+                    "Een knop van de {{channel}}-sjabloon voor {{purpose}} in {{language}} heeft geen waarde.",
                 OUT_OF_WINDOW_NOT_SUPPORTED:
                     "{{channel}} kan met dit account niet buiten een gespreksvenster verzenden: het heeft geen gespreksvenster, of de berichten hebben al een sjabloon nodig.",
                 ELECTION_CHANNEL_NOT_ENABLED:
@@ -6149,6 +6549,7 @@ const dutchTranslation: TranslationType = {
                 WHATSAPP_CLOUD_API: "WhatsApp Cloud API (Meta)",
                 MESSENGER_SEND_API: "Messenger Platform (Meta)",
                 VIBER_INFOBIP: "Viber Business Messages (Infobip)",
+                WHATSAPP_INFOBIP: "WhatsApp Business (Infobip)",
                 CONSOLE: "Console (niet meer ondersteund)",
                 HTTP_API: "Aangepaste HTTP-API (niet meer ondersteund)",
             },
@@ -6211,6 +6612,24 @@ const dutchTranslation: TranslationType = {
                 REPORT_PASSWORD: "Wachtwoord voor rapporten",
             },
             deliveryUnavailable: "Aflevering niet beschikbaar",
+            templateButtons: {
+                title: "Sjabloonknoppen",
+                help: "De waarden waarmee de knoppen van de sjabloon worden verzonden, in de volgorde waarin ze erin staan. {{code}} wordt vervangen door de verzonden code.",
+                choice: {
+                    DEFAULT: "Standaard voor het doel",
+                    CUSTOM: "Ingesteld voor deze sjabloon",
+                },
+                type: "Knoptype",
+                parameter: "Waarde",
+                add: "Knop toevoegen",
+                remove: "Knop verwijderen",
+                none: "Geen knoppen",
+                required: "Vul een waarde in",
+                types: {
+                    URL: "URL (code kopiëren of link)",
+                    QUICK_REPLY: "Snel antwoord",
+                },
+            },
             templates: {
                 noMethod: "Kies minstens één methode voor de sjabloon.",
                 parameters: "Sjabloonparameters",
@@ -6237,11 +6656,18 @@ const dutchTranslation: TranslationType = {
                 intro: {
                     WHATSAPP:
                         "WhatsApp verzendt alleen sjablonen die Meta heeft goedgekeurd voor het WhatsApp Business-account. Het bericht moet overeenkomen met de goedgekeurde sjabloon; kies wat de parameters vult.",
-                    VIBER: "Viber verzendt codes en transactionele berichten alleen met sjablonen die de Viber-partner heeft goedgekeurd. Het bericht moet overeenkomen met de goedgekeurde sjabloon; kies wat de parameters vult.",
+                    VIBER: "Een Viber-account verzendt sjablonen die de Viber-partner heeft goedgekeurd of vrije tekst. Bij goedgekeurde sjablonen moet het bericht overeenkomen met de sjabloon; kies wat de parameters vult. Bij vrije tekst wordt de tekst hieronder verzonden zoals hij is.",
                 },
                 approvedWording: "Goedgekeurde tekst",
                 approvedWordingHelp:
                     "Een kopie van de goedgekeurde sjabloon, gebruikt als voorbeeld. Hier wijzigen verandert niet wat de provider verzendt.",
+                buttonsHelp:
+                    "Gebruikt door WhatsApp via Infobip met de providersjabloon hierboven. Zonder die sjabloon worden de sjabloon van het evenement en de knoppen ervan gebruikt.",
+                viberWording: "Tekst",
+                viberWordingHelp:
+                    "Een account dat vrije tekst verzendt, verzendt deze tekst zoals hij is. Bij goedgekeurde sjablonen is het een kopie van de sjabloon, gebruikt als voorbeeld, en verandert het niet wat wordt verzonden.",
+                sendsWrittenText:
+                    "Dit account verzendt vrije tekst: de tekst hierboven wordt verzonden zoals hij is en heeft geen goedgekeurde sjabloon nodig.",
                 providerTemplateTitle: "Sjabloon van de provider",
                 providerTemplateHelp:
                     "Optioneel. De naam of ID van de goedgekeurde sjabloon bij de provider. Indien leeg wordt de sjabloon van het verkiezingsevenement gebruikt die aan de alias van deze sjabloon is gekoppeld, of de standaard van het evenement voor het doel.",
@@ -6605,6 +7031,7 @@ const dutchTranslation: TranslationType = {
                 page_name: "Paginanaam",
                 page_username: "Gebruikersnaam van de pagina",
                 base_url: "Basis-URL van de API",
+                sender_number: "Afzendernummer",
                 sender: "Afzendernaam",
                 provider_approval: "Goedkeuring van de provider",
                 is_default: "Standaard {{channel}}-account voor nieuwe verkiezingsevenementen",
@@ -6624,6 +7051,8 @@ const dutchTranslation: TranslationType = {
                     "Gebruikt voor de m.me-link die kiezers openen om hun code te krijgen.",
                 api_version: "Bijvoorbeeld v23.0.",
                 base_url: "De basis-URL van de Infobip-API van het account.",
+                sender_number:
+                    "Het WhatsApp-nummer dat bij Infobip is geregistreerd, in internationaal formaat, zoals 447796344125.",
                 sender: "De goedgekeurde afzender die kiezers zien.",
                 provider_approval:
                     "Meta staat berichten van overheden via WhatsApp alleen toe via een goedgekeurde regeling. Kies Goedkeuring van de provider bevestigd zodra Meta dit voor dit account heeft goedgekeurd; tot die tijd kunnen codes en berichten voor dit account niet worden ingeschakeld.",
@@ -6664,6 +7093,19 @@ const dutchTranslation: TranslationType = {
                 templateId: "Sjabloon-ID bij de partner",
                 add: "Sjabloon toevoegen",
                 remove: "Sjabloon verwijderen",
+                contentMode: {
+                    title: "Berichtinhoud",
+                    APPROVED_TEMPLATES: "Goedgekeurde sjablonen",
+                    FREE_TEXT: "Vrije tekst",
+                },
+                contentModeHelp: {
+                    APPROVED_TEMPLATES:
+                        "Codes en berichten worden verzonden met de sjablonen die de Viber-partner heeft goedgekeurd, hieronder ingevoerd.",
+                    FREE_TEXT:
+                        "Codes en berichten worden verzonden als hun eigen tekst, zoals sms. Er is geen goedgekeurde sjabloon nodig.",
+                },
+                freeTextWarning:
+                    "Viber rekent transactionele berichten zonder goedgekeurde sjabloon af tegen het promotietarief en kan promotionele inhoud als eerste bericht aan een kiezer weigeren. Controleer met de partner of dit account codes als vrije tekst mag verzenden.",
             },
             limits: {
                 title: "Verzendlimieten",
@@ -6716,6 +7158,10 @@ const dutchTranslation: TranslationType = {
                 VIBER_INFOBIP: {
                     API_KEY: "De Infobip-API-sleutel.",
                 },
+                WHATSAPP_INFOBIP: {
+                    API_KEY:
+                        "De Infobip-API-sleutel, met de scopes whatsapp:manage en whatsapp:message:send.",
+                },
             },
             webhook: {
                 title: "Afleverrapporten",
@@ -6726,6 +7172,8 @@ const dutchTranslation: TranslationType = {
                         "Voer deze callback-URL in bij de webhookinstellingen van Meta. Afleverrapporten en de tik van de kiezer op Aan de slag komen hier binnen en worden gecontroleerd met het app-geheim.",
                     VIBER_INFOBIP:
                         "Infobip verstuurt Viber-afleverrapporten naar deze callback-URL via een abonnement met Basic-authenticatie.",
+                    WHATSAPP_INFOBIP:
+                        "Infobip verstuurt WhatsApp-afleverrapporten naar deze callback-URL via een abonnement met Basic-authenticatie.",
                     AWS_SES:
                         "Abonneer deze callback-URL (HTTPS) op het onderwerp voor afleverberichten. Aflever- en bounce-gebeurtenissen komen hier binnen en worden gecontroleerd met de handtekening van Amazon.",
                 },
@@ -6790,13 +7238,14 @@ const dutchTranslation: TranslationType = {
                 copyPassword: "Wachtwoord voor rapporten kopiëren",
                 error: "De inloggegevens voor rapporten konden niet worden gegenereerd.",
                 step: {
-                    subscription: "Maak in Infobip een abonnement aan voor Viber-afleverrapporten.",
+                    subscription:
+                        "Maak in Infobip een abonnement aan voor {{channel}}-afleverrapporten.",
                     url: "Stel de URL in op de callback-URL van dit account.",
                     auth: "Kies Basic-authenticatie en voer de gebruikersnaam en het wachtwoord voor rapporten in.",
                 },
                 confirmTitle: "Inloggegevens voor rapporten vervangen?",
                 confirmBody:
-                    "De huidige gebruikersnaam en het wachtwoord voor rapporten werken meteen niet meer. Tot het Infobip-abonnement de nieuwe heeft, worden Viber-afleverrapporten geweigerd en blijven berichten op Geaccepteerd staan.",
+                    "De huidige gebruikersnaam en het wachtwoord voor rapporten werken meteen niet meer. Tot het Infobip-abonnement de nieuwe heeft, worden {{channel}}-afleverrapporten geweigerd en blijven berichten op Geaccepteerd staan.",
                 confirm: "Vervangen",
             },
         },

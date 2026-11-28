@@ -13,6 +13,9 @@
 //! the trustee's route consumes the completed request ([`consume_gate`]).
 
 use super::log::SystemOutcome;
+use super::operational_policy::local_scope::{for_target, Target};
+use super::operational_policy::OperationalSigningMode;
+use super::operational_quorum::has_operational_quorum;
 use super::requests::{
     cancel_request, expire_request, is_overdue, is_the_trustee, read_request, relock,
     stage_request_step,
@@ -162,12 +165,44 @@ pub async fn effective_rule(
     election_event_id: Uuid,
     action: SigningAction,
 ) -> anyhow::Result<SigningRule> {
-    Ok(
-        get_signing_rule(hasura_transaction, tenant_id, election_event_id, action)
-            .await?
-            .map(|row| row.rule)
-            .unwrap_or_else(|| SigningRule::default_for(action)),
+    let mode = super::operational_policy::local_scope::event_action_mode(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
     )
+    .await?;
+    effective_rule_in_mode(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        action,
+        mode,
+    )
+    .await
+}
+
+// The rule remains event-wide; only its enforcement mode can be narrower.
+pub(super) async fn effective_rule_in_mode(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: Uuid,
+    election_event_id: Uuid,
+    action: SigningAction,
+    mode: OperationalSigningMode,
+) -> anyhow::Result<SigningRule> {
+    let effective = get_signing_rule(hasura_transaction, tenant_id, election_event_id, action)
+        .await?
+        .map(|row| row.rule);
+    if mode == OperationalSigningMode::HsmRequired {
+        let rule = effective
+            .filter(SigningRule::is_required)
+            .with_context(|| {
+                format!("Server-managed signing needs a required rule for {action}.")
+            })?;
+        rule.validate()
+            .context("Invalid required server-managed signing rule")?;
+        return Ok(rule);
+    }
+    Ok(effective.unwrap_or_else(|| SigningRule::default_for(action)))
 }
 
 /// [`guard_at`] now.
@@ -195,23 +230,34 @@ pub async fn guard_at(
 ) -> SigningResult<GuardOutcome> {
     let scope = &request.scope;
     scope.check(request.action)?;
-    // Most actions need no signatures: read the rule without the lock.
-    let rule = effective_rule(
+    // Hold policy through this guard AND the enclosing route's direct effect.
+    let (mode, _latch) = for_target(
         hasura_transaction,
         scope.tenant_id,
         scope.election_event_id,
         request.action,
+        Target::Intent(scope.election_id, scope.area_id, &request.subject),
+    )
+    .await
+    .context("Resolve action signing policy")?;
+    let rule = effective_rule_in_mode(
+        hasura_transaction,
+        scope.tenant_id,
+        scope.election_event_id,
+        request.action,
+        mode,
     )
     .await?;
     if !rule.is_required() {
         return Ok(GuardOutcome::Proceed);
     }
     lock_signing_event(hasura_transaction, scope.tenant_id, scope.election_event_id).await?;
-    let rule = effective_rule(
+    let rule = effective_rule_in_mode(
         hasura_transaction,
         scope.tenant_id,
         scope.election_event_id,
         request.action,
+        mode,
     )
     .await?;
     if !rule.is_required() {
@@ -411,6 +457,9 @@ pub async fn guard_at(
             &waiting,
         )));
     };
+    #[cfg(feature = "comelec-demo-direct-hsm")]
+    super::direct_multi_event::bind(hasura_transaction, &created, _latch).await?;
+
     stage_request_step(
         hasura_transaction,
         &created,
@@ -452,6 +501,9 @@ pub async fn consume_gate(
     expected_subject: &Value,
 ) -> SigningResult<SigningRequestRow> {
     let found = read_request(hasura_transaction, tenant_id, request_id).await?;
+    let mode = super::operational_policy::request_signing_mode(hasura_transaction, &found)
+        .await
+        .context("Operational signing policy unavailable")?;
     if found.election_event_id != election_event_id || found.action != action {
         return Err(SigningError::NotFound(
             "There is no such signing request.".into(),
@@ -475,6 +527,13 @@ pub async fn consume_gate(
         request.id,
     )
     .await?;
+    if mode == OperationalSigningMode::LegacyP12
+        && approvals.iter().any(SigningApprovalRow::is_direct_demo)
+    {
+        return Err(SigningError::Forbidden(
+            "This trustee proof has no active direct HSM scope.".into(),
+        ));
+    }
     if !approvals
         .iter()
         .any(|approval| approval.user_id == caller.user_id)
@@ -491,6 +550,22 @@ pub async fn consume_gate(
                 request.code, request.status
             ),
         });
+    }
+    if mode == OperationalSigningMode::HsmRequired {
+        let current =
+            effective_rule(hasura_transaction, tenant_id, election_event_id, action).await?;
+        if !has_operational_quorum(
+            hasura_transaction,
+            &request,
+            &approvals,
+            i64::from(current.required()),
+        )
+        .await?
+        {
+            return Err(SigningError::Forbidden(
+                "This trustee request lacks an applied server-managed signing quorum.".into(),
+            ));
+        }
     }
     if canonical(&request.subject, "subject")? != canonical(expected_subject, "subject")? {
         return Err(SigningError::Conflict(format!(

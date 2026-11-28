@@ -83,7 +83,11 @@ const SAVED_PRESENTATION_DEFAULTS = {
         language_detection_policy: "browser-detect",
     },
     elections_order: "alphabetical",
-    voting_portal_countdown_policy: {policy: "NO_COUNTDOWN"},
+    voting_portal_countdown_policy: {
+        policy: "NO_COUNTDOWN",
+        countdown_anticipation_secs: 60,
+        countdown_alert_anticipation_secs: 180,
+    },
     custom_urls: {},
     skip_election_list: false,
     show_user_profile: false,
@@ -232,6 +236,7 @@ test("exports an encrypted archive, tracks its task and reveals the generated pa
             applications: false,
             tally: true,
             include_certificates: false,
+            include_integration_secrets: false,
         },
     })
     expect(call.headers["x-hasura-role"]).toBe("election-event-read")
@@ -417,6 +422,7 @@ test("exports chosen content unencrypted and marks a failed export task", async 
             applications: false,
             tally: false,
             include_certificates: true,
+            include_integration_secrets: false,
         },
     })
     await expect(page.getByText("Task: Export Election Event", {exact: true})).toBeVisible()

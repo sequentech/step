@@ -54,6 +54,10 @@ pub enum Permissions {
     VOTER_SECRET_ATTRIBUTE_READ,
     #[strum(serialize = "voter-secret-attribute-write")]
     VOTER_SECRET_ATTRIBUTE_WRITE,
+    /// Export the Scanovate `liveness-secret` and download archives that
+    /// carry it.
+    #[strum(serialize = "integration-secret-read")]
+    INTEGRATION_SECRET_READ,
     #[strum(serialize = "user-create")]
     USER_CREATE,
     #[strum(serialize = "user-read")]
@@ -509,6 +513,8 @@ pub enum Permissions {
     SIGN_TRANSMIT_RESULTS,
     #[strum(serialize = "sign-approve-voter")]
     SIGN_APPROVE_VOTER,
+    #[strum(serialize = "sign-authorize-manual-verification")]
+    SIGN_AUTHORIZE_MANUAL_VERIFICATION,
     #[strum(serialize = "sign-approve-configuration")]
     SIGN_APPROVE_CONFIGURATION,
     #[strum(serialize = "sign-key-ceremony")]

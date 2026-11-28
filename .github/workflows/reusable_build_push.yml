@@ -11,10 +11,20 @@ on:
         description: 'The tag to use for the images'
         required: false
         type: string
+      scope:
+        description: 'Images to build: all, authoring, or architect'
+        required: false
+        type: string
+        default: all
       push:
         description: 'Whether to push the images'
         required: true
         type: boolean
+      push_root:
+        description: 'Whether to also push the images marked root_ecr to the root account (581718213778) ECR'
+        required: false
+        type: boolean
+        default: false
     secrets:
       PAT:
         required: false
@@ -24,89 +34,43 @@ on:
         required: false
       AWS_SECRET_ACCESS_KEY_GLOBALDOT:
         required: false
+      AWS_ACCESS_KEY_ID:
+        required: false
+      AWS_SECRET_ACCESS_KEY:
+        required: false
+
+permissions:
+  contents: read
 
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select the requested image scope
+        id: select
+        env:
+          BUILD_SCOPE: ${{ inputs.scope }}
+        run: |
+          matrix=$(python3 .github/scripts/build_image_matrix.py "$BUILD_SCOPE")
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
   build-and-push:
+    needs: plan
     runs-on: ubuntu-24.04
     environment: release
     timeout-minutes: 360
+    permissions:
+      contents: read
+      id-token: write
     strategy:
       max-parallel: 15
-      matrix:
-        include:
-          - service: keycloak
-            context: packages
-            file: packages/Dockerfile.keycloak
-            build_contexts: |
-              beyond=./beyond
-              scripts=./scripts
-
-          - service: voting-portal
-            context: packages
-            file: packages/Dockerfile.prod
-            spa_name: "voting-portal"
-
-          - service: admin-portal
-            context: packages
-            file: packages/Dockerfile.prod
-            spa_name: "admin-portal"
-
-          - service: ballot-verifier
-            context: packages
-            file: packages/Dockerfile.prod
-            spa_name: "ballot-verifier"
-
-          - service: results-portal
-            context: packages
-            file: packages/Dockerfile.prod
-            spa_name: "results-portal"
-
-          - service: harvest
-            context: packages
-            file: packages/harvest/Dockerfile.prod
-
-          - service: b4v6
-            context: packages/wbraid
-            file: packages/wbraid/crates/b4/Dockerfile
-
-          - service: trustee
-            context: packages
-            file: packages/trustee/Dockerfile.prod
-
-          - service: windmill
-            context: packages
-            file: packages/windmill/Dockerfile.prod
-
-          - service: hasura
-            # Build context is the hasura project dir (migrations/metadata live here),
-            # not repo root — Dockerfile COPYs are relative to this path.
-            context: hasura
-            file: packages/Dockerfile.hasura
-
-          - service: loadtesting
-            context: .
-            file: packages/loadtesting/Dockerfile
-
-          # Beyond's Election Architect static wizard, from the pinned beyond
-          # gitlink and this step's election-config WASM (built below with the
-          # repository's Nix recipe), with the airgap release's recipe.
-          - service: election-architect
-            context: beyond/packages
-            file: beyond/airgap/docker/election-architect.Dockerfile
-            build_contexts: |
-              step_packages=./packages
-              election_config_wasm=./packages/sequent-core/pkg-election-config
-
-          # Beyond's Delivery Orchestrator, from the pinned beyond gitlink.
-          - service: delivery-orchestrator
-            context: beyond/packages/delivery-orchestrator
-            file: beyond/packages/delivery-orchestrator/Dockerfile
-            build_contexts: |
-              guide_source=./beyond/docs/docusaurus
-
-          # - service: mock_server
-          #   context: packages/e2e/src/mock_server
-          #   file: packages/e2e/src/mock_server/Dockerfile.prod
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
 
       fail-fast: false
 
@@ -127,7 +91,9 @@ jobs:
         ref: ${{ steps.beyond.outputs.sha }}
         token: ${{ secrets.PAT }}
         path: beyond
-        submodules: recursive
+        # Architect uses the outer Step's named Docker contexts, not the
+        # reciprocal Step gitlink inside Beyond.
+        submodules: ${{ matrix.service == 'election-architect' && 'false' || 'recursive' }}
         persist-credentials: false
 
     # The Architect image takes its sources and WASM from this step's
@@ -136,12 +102,35 @@ jobs:
     - name: Check this step's packages/ is the one beyond pins
       if: matrix.service == 'election-architect'
       run: |
-        pinned=$(git -C beyond rev-parse HEAD:step)
-        git fetch --no-tags --depth 1 origin "$pinned"
+        pinned=$(git -C beyond rev-parse --verify HEAD:step)
+        git fetch --no-tags --no-recurse-submodules --depth 1 origin "$pinned"
         ours=$(git rev-parse HEAD:packages)
         theirs=$(git rev-parse "$pinned:packages")
         echo "step $GITHUB_SHA packages $ours; beyond pins step $pinned packages $theirs"
-        test "$ours" = "$theirs"
+        if [ "$ours" != "$theirs" ]; then
+          echo "::error title=Architect source mismatch::Step packages tree $ours differs from $theirs pinned by Beyond at Step $pinned. Align the Step and Beyond gitlinks before publishing Architect."
+          exit 1
+        fi
+
+    # The platform release the Architect's core contract holds its bundles to.
+    # The image's context is beyond/packages only, so the recipe takes it as a
+    # build argument. A release tag (v11.0.0-rc.12) is the release itself. Any
+    # other tag (a run number, a manual label) is not a platform version, so
+    # those builds use what the pinned beyond's airgap release states.
+    - name: Resolve the Architect's platform version
+      if: matrix.service == 'election-architect'
+      id: platform
+      env:
+        TAG: ${{ inputs.tag }}
+      run: |
+        if printf '%s\n' "$TAG" | grep -Eqx 'v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?'; then
+          version=$TAG source="the release tag"
+        else
+          version=$(beyond/airgap/docker/platform-app-version.sh beyond/airgap/kubernetes/config/step-env.yaml)
+          source="beyond's airgap step-env.yaml (tag '$TAG' is not a release version)"
+        fi
+        echo "Architect platform version: $version, from $source"
+        echo "version=$version" >> "$GITHUB_OUTPUT"
 
     - name: Set short SHA
       run: echo "SHORT_SHA=$(echo $GITHUB_SHA | cut -c 1-7)" >> $GITHUB_ENV
@@ -178,19 +167,100 @@ jobs:
       id: login-ecr
       uses: aws-actions/amazon-ecr-login@v2
 
-    - name: Build & Push to ECR
+    # Built to a local OCI layout and copied from there, so ECR and both Artifact
+    # Registries get the same digest from one build.
+    - name: Build
+      id: image
       uses: docker/build-push-action@v6
       with:
         context: ${{ matrix.context }}
         file: ${{ matrix.file }}
-        push: ${{ inputs.push }}
-        tags: |
-          ${{ vars.AWS_ECR_REGISTRY_GLOBALDOT }}/${{ matrix.service }}:${{ env.SHORT_SHA }}
-          ${{ vars.AWS_ECR_REGISTRY_GLOBALDOT }}/${{ matrix.service }}:${{ inputs.tag || github.run_number }}
+        outputs: ${{ inputs.push && format('type=oci,dest={0}/image,tar=false', runner.temp) || '' }}
         cache-from: type=registry,ref=${{ vars.AWS_ECR_REGISTRY_GLOBALDOT }}/${{ matrix.service }}:buildcache
         cache-to: ${{ inputs.push && format('type=registry,ref={0}/{1}:buildcache,mode=max', vars.AWS_ECR_REGISTRY_GLOBALDOT, matrix.service) || '' }}
+        labels: |
+          org.opencontainers.image.revision=${{ github.sha }}
+          io.sequent.beyond.revision=${{ steps.beyond.outputs.sha }}
         build-contexts: ${{ matrix.build_contexts }}
         build-args: |
           SPA_NAME=${{ matrix.spa_name }}
           FEATURES=${{ matrix.features }}
           STEP_REVISION=${{ github.sha }}
+          PLATFORM_APP_VERSION=${{ steps.platform.outputs.version }}
+
+    # After the build: this token lasts an hour, and a build can take several.
+    - name: Authenticate to Google Cloud
+      if: inputs.push
+      id: gcp-auth
+      uses: google-github-actions/auth@v3
+      with:
+        workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+        service_account: ${{ vars.GCP_IMAGE_PUSH_SERVICE_ACCOUNT }}
+        token_format: access_token
+        create_credentials_file: false
+
+    - name: Login to Artifact Registry (dev)
+      if: inputs.push
+      uses: docker/login-action@v3
+      with:
+        registry: europe-west4-docker.pkg.dev
+        username: oauth2accesstoken
+        password: ${{ steps.gcp-auth.outputs.access_token }}
+
+    - name: Login to Artifact Registry (prod)
+      if: inputs.push
+      uses: docker/login-action@v3
+      with:
+        registry: us-east1-docker.pkg.dev
+        username: oauth2accesstoken
+        password: ${{ steps.gcp-auth.outputs.access_token }}
+
+    # Root account 581718213778: OVCS pushes to eu-west-1 (Ireland).
+    # Other releases retain ca-central-1 (Canada) for ECR replication.
+    # Only publish images marked root_ecr. These credentials go after
+    # everything using Globaldot's credentials.
+    - name: Configure AWS credentials (root account)
+      if: inputs.push && inputs.push_root && matrix.root_ecr
+      uses: aws-actions/configure-aws-credentials@v4
+      with:
+        aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        aws-region: ${{ github.ref_name == 'ovcs' && 'eu-west-1' || 'ca-central-1' }}
+
+    - name: Login to Amazon ECR (root account)
+      if: inputs.push && inputs.push_root && matrix.root_ecr
+      id: root-ecr
+      uses: aws-actions/amazon-ecr-login@v2
+
+    # The prod registry has immutable tags, and rebuilding a commit changes its
+    # digest. A short SHA tag there would stop a built commit getting a new tag.
+    - name: Push to ECR and Artifact Registry
+      if: inputs.push
+      env:
+        SERVICE: ${{ matrix.service }}
+        TAG: ${{ inputs.tag || github.run_number }}
+        ECR_REGISTRY: ${{ vars.AWS_ECR_REGISTRY_GLOBALDOT }}
+        ROOT_ECR_REGISTRY: ${{ inputs.push_root && matrix.root_ecr && steps.root-ecr.outputs.registry || '' }}
+      run: |
+        ecr="docker://$ECR_REGISTRY/$SERVICE"
+        dev="docker://europe-west4-docker.pkg.dev/sequentech-dev/sequent/$SERVICE"
+        prod="docker://us-east1-docker.pkg.dev/sequent-production/sequent/$SERVICE"
+        root=()
+        if [ -n "$ROOT_ECR_REGISTRY" ]; then
+          root=("docker://$ROOT_ECR_REGISTRY/$SERVICE:$SHORT_SHA" "docker://$ROOT_ECR_REGISTRY/$SERVICE:$TAG")
+        fi
+        .github/scripts/push_image.sh "$RUNNER_TEMP/image" \
+          "$ecr:$SHORT_SHA" "$ecr:$TAG" \
+          "${root[@]}" \
+          "$dev:$SHORT_SHA" "$dev:$TAG" \
+          --immutable "$prod:$TAG"
+
+    - name: Record immutable image provenance
+      if: inputs.push
+      env:
+        IMAGE: ${{ vars.AWS_ECR_REGISTRY_GLOBALDOT }}/${{ matrix.service }}
+        DIGEST: ${{ steps.image.outputs.digest }}
+        STEP_COMMIT: ${{ github.sha }}
+        BEYOND_COMMIT: ${{ steps.beyond.outputs.sha }}
+      run: |
+        printf '%s\n' "Image: $IMAGE@$DIGEST" "Step: $STEP_COMMIT" "Beyond: $BEYOND_COMMIT" >> "$GITHUB_STEP_SUMMARY"

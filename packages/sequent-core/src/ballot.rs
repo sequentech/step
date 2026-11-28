@@ -60,11 +60,23 @@ pub type I18nContent<T = Option<String>> = HashMap<String, T>;
 
 pub type Annotations = HashMap<String, String>;
 
-#[derive(PartialEq, Debug, Clone, Canonical)]
+#[derive(PartialEq, Clone, Canonical)]
 pub struct ReplicationChoice {
     pub ciphertext: cryptography::cryptosystem::naoryung::Ciphertext<cryptography::context::RistrettoCtx, 1>,
     pub plaintext: [u8; 30],
     pub randomness: <cryptography::context::RistrettoCtx as cryptography::context::Context>::Scalar,
+}
+
+/// Shows the ciphertext only: the plaintext and the randomness reveal the
+/// vote.
+impl std::fmt::Debug for ReplicationChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReplicationChoice")
+            .field("ciphertext", &self.ciphertext)
+            .field("plaintext", &"<redacted>")
+            .field("randomness", &"<redacted>")
+            .finish()
+    }
 }
 
 #[derive(
@@ -976,6 +988,35 @@ pub enum CandidatesIconCheckboxPolicy {
     ROUND_CHECKBOX, // RadioButton icon
 }
 
+/// How a contest's candidates are laid out on the ballot screen.
+#[derive(
+    Debug,
+    BorshSerialize,
+    BorshDeserialize,
+    Serialize,
+    Deserialize,
+    PartialEq,
+    Eq,
+    JsonSchema,
+    Clone,
+    Copy,
+    EnumString,
+    Display,
+    Default,
+)]
+pub enum CandidatesLayout {
+    /// One card per candidate, in `columns` columns.
+    #[strum(serialize = "list")]
+    #[serde(rename = "list")]
+    #[default]
+    List,
+    /// A dense grid of numbered cells with a fill-in circle, filled column
+    /// by column, like a printed paper ballot.
+    #[strum(serialize = "paper-grid")]
+    #[serde(rename = "paper-grid")]
+    PaperGrid,
+}
+
 #[allow(non_camel_case_types)]
 #[derive(
     Debug,
@@ -1308,6 +1349,14 @@ pub struct ElectionEventPresentation {
     pub enrollment: Option<Enrollment>,
     pub otp: Option<Otp>,
     pub voter_signing_policy: Option<VoterSigningPolicy>,
+    /// Who signs the event's electoral log entries; missing means
+    /// [`ElectoralLogSignerPolicy::SOFTWARE`], as before this field existed.
+    /// Skipped by Borsh, as `ballot_tracker_policy` is: a positional field
+    /// would change `ballot_style_hash` for every election. Not written when
+    /// unset, so re-serialized events don't gain the key.
+    #[borsh(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub electoral_log_signer_policy: Option<ElectoralLogSignerPolicy>,
     pub voter_certificate_policy: Option<VoterCertificatePolicy>,
     pub weighted_voting_policy: Option<WeightedVotingPolicy>,
     pub ceremonies_policy: Option<CeremoniesPolicy>,
@@ -1995,6 +2044,10 @@ pub struct ContestPresentation {
     pub types_presentation: Option<HashMap<String, Option<TypePresentation>>>,
     pub sort_order: Option<i64>,
     pub columns: Option<u64>,
+    /// Skipped in Borsh so that published ballot styles keep their hashes.
+    #[borsh(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidates_layout: Option<CandidatesLayout>,
 }
 
 impl ContestPresentation {
@@ -2023,6 +2076,7 @@ impl ContestPresentation {
             duplicated_rank_policy: Some(EDuplicatedRankPolicy::default()),
             preference_gaps_policy: Some(EPreferenceGapsPolicy::default()),
             columns: None,
+            candidates_layout: None,
         }
     }
 }
@@ -2350,6 +2404,36 @@ pub enum ContestEncryptionPolicy {
     #[strum(serialize = "single-contest")]
     #[serde(rename = "single-contest")]
     SINGLE_CONTEST,
+}
+
+/// Who holds the keys that sign an election event's electoral log.
+#[allow(non_camel_case_types)]
+#[derive(
+    Default,
+    Display,
+    Serialize,
+    Deserialize,
+    Debug,
+    PartialEq,
+    Eq,
+    Clone,
+    Copy,
+    EnumString,
+    JsonSchema,
+)]
+pub enum ElectoralLogSignerPolicy {
+    /// The platform's own keys, kept in its vault (the behaviour of every
+    /// event created before this setting existed).
+    #[default]
+    #[strum(serialize = "software")]
+    #[serde(rename = "software")]
+    SOFTWARE,
+    /// A signer the installation provides, whose keys are held outside the
+    /// platform. An event that asks for it is refused, never signed with
+    /// software keys, where none is installed.
+    #[strum(serialize = "external")]
+    #[serde(rename = "external")]
+    EXTERNAL,
 }
 
 #[allow(non_camel_case_types)]
@@ -4146,5 +4230,167 @@ mod ballot_box_seal_policy_tests {
             borsh::to_vec(&sealed).unwrap(),
             borsh::to_vec(&legacy).unwrap()
         );
+    }
+}
+
+#[cfg(test)]
+mod candidates_layout_tests {
+    use super::*;
+
+    #[test]
+    fn the_default_is_the_list() {
+        assert_eq!(CandidatesLayout::default(), CandidatesLayout::List);
+    }
+
+    #[test]
+    fn the_layout_round_trips_through_its_names() {
+        for (layout, name) in [
+            (CandidatesLayout::List, "list"),
+            (CandidatesLayout::PaperGrid, "paper-grid"),
+        ] {
+            assert_eq!(
+                serde_json::to_value(layout).unwrap(),
+                serde_json::json!(name)
+            );
+            assert_eq!(
+                serde_json::from_value::<CandidatesLayout>(serde_json::json!(
+                    name
+                ))
+                .unwrap(),
+                layout
+            );
+            assert_eq!(layout.to_string(), name);
+            assert_eq!(name.parse::<CandidatesLayout>().unwrap(), layout);
+        }
+    }
+
+    #[test]
+    fn an_unknown_layout_is_rejected() {
+        assert!(
+            serde_json::from_value::<CandidatesLayout>(serde_json::json!(
+                "grid"
+            ))
+            .is_err()
+        );
+        assert!("grid".parse::<CandidatesLayout>().is_err());
+    }
+
+    #[test]
+    fn a_presentation_without_the_field_has_no_layout() {
+        let presentation: ContestPresentation =
+            serde_json::from_value(serde_json::json!({"columns": 2})).unwrap();
+        assert_eq!(presentation.candidates_layout, None);
+        assert_eq!(ContestPresentation::new().candidates_layout, None);
+    }
+
+    #[test]
+    fn an_absent_layout_is_not_written() {
+        let value =
+            serde_json::to_value(ContestPresentation::default()).unwrap();
+        assert!(value.get("candidates_layout").is_none());
+    }
+
+    #[test]
+    fn a_presentation_reads_and_writes_the_paper_grid() {
+        let presentation: ContestPresentation =
+            serde_json::from_value(serde_json::json!({
+                "candidates_layout": "paper-grid"
+            }))
+            .unwrap();
+        assert_eq!(
+            presentation.candidates_layout,
+            Some(CandidatesLayout::PaperGrid)
+        );
+        assert_eq!(
+            serde_json::to_value(&presentation).unwrap()["candidates_layout"],
+            serde_json::json!("paper-grid")
+        );
+    }
+
+    #[test]
+    fn the_layout_does_not_change_the_ballot_style_bytes() {
+        let legacy = ContestPresentation::default();
+        let paper = ContestPresentation {
+            candidates_layout: Some(CandidatesLayout::PaperGrid),
+            ..ContestPresentation::default()
+        };
+        assert_eq!(
+            borsh::to_vec(&paper).unwrap(),
+            borsh::to_vec(&legacy).unwrap()
+        );
+    }
+}
+
+#[cfg(test)]
+mod electoral_log_signer_policy_tests {
+    use super::*;
+
+    #[test]
+    fn events_without_the_setting_keep_software_keys() {
+        let presentation: ElectionEventPresentation =
+            serde_json::from_value(serde_json::json!({})).unwrap();
+        assert_eq!(presentation.electoral_log_signer_policy, None);
+        assert_eq!(
+            presentation.electoral_log_signer_policy.unwrap_or_default(),
+            ElectoralLogSignerPolicy::SOFTWARE
+        );
+    }
+
+    #[test]
+    fn the_setting_does_not_change_borsh_bytes_or_unset_json() {
+        let without =
+            borsh::to_vec(&ElectionEventPresentation::default()).unwrap();
+        let with = ElectionEventPresentation {
+            electoral_log_signer_policy: Some(
+                ElectoralLogSignerPolicy::EXTERNAL,
+            ),
+            ..ElectionEventPresentation::default()
+        };
+        assert_eq!(
+            borsh::to_vec(&with).unwrap(),
+            without,
+            "ballot_style_hash must not change"
+        );
+        let json =
+            serde_json::to_value(ElectionEventPresentation::default()).unwrap();
+        assert!(json.get("electoral_log_signer_policy").is_none());
+    }
+
+    #[test]
+    fn a_borsh_round_trip_drops_the_setting_so_it_is_read_from_json_only() {
+        // The consequence of the Borsh skip: a presentation decoded from a
+        // ballot style always reads as unset (software). Windmill reads the
+        // setting from the event's stored JSON only.
+        let with = ElectionEventPresentation {
+            electoral_log_signer_policy: Some(
+                ElectoralLogSignerPolicy::EXTERNAL,
+            ),
+            ..ElectionEventPresentation::default()
+        };
+        let decoded: ElectionEventPresentation =
+            borsh::from_slice(&borsh::to_vec(&with).unwrap()).unwrap();
+        assert_eq!(decoded.electoral_log_signer_policy, None);
+    }
+
+    #[test]
+    fn the_setting_reads_and_writes_its_names_and_refuses_others() {
+        let presentation: ElectionEventPresentation = serde_json::from_value(
+            serde_json::json!({"electoral_log_signer_policy": "external"}),
+        )
+        .unwrap();
+        assert_eq!(
+            presentation.electoral_log_signer_policy,
+            Some(ElectoralLogSignerPolicy::EXTERNAL)
+        );
+        let written = serde_json::to_value(&presentation).unwrap();
+        assert_eq!(written["electoral_log_signer_policy"], "external");
+        assert_eq!(
+            "software".parse::<ElectoralLogSignerPolicy>().unwrap(),
+            ElectoralLogSignerPolicy::SOFTWARE
+        );
+        assert!(serde_json::from_value::<ElectionEventPresentation>(
+            serde_json::json!({"electoral_log_signer_policy": "other"})
+        )
+        .is_err());
     }
 }

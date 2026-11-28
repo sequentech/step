@@ -109,6 +109,7 @@ fn sound() -> Blueprint {
 
                         image: None,
                         annotations: Default::default(),
+                        columns: Default::default(),
                     },
                     PlannedCandidate {
                         external_id: "bob".to_string(),
@@ -121,11 +122,13 @@ fn sound() -> Blueprint {
 
                         image: None,
                         annotations: Default::default(),
+                        columns: Default::default(),
                     },
                 ],
                 areas: Vec::new(),
                 overrides: Overrides::default(),
                 annotations: Default::default(),
+                columns: Default::default(),
             }],
             ..Default::default()
         }],
@@ -343,6 +346,7 @@ fn each_area_gets_the_contests_it_and_its_parents_vote_on() {
             allow_early_voting: false,
             description: String::new(),
             annotations: Default::default(),
+            columns: Default::default(),
         },
         PlannedArea {
             external_id: "north".to_string(),
@@ -351,6 +355,7 @@ fn each_area_gets_the_contests_it_and_its_parents_vote_on() {
             allow_early_voting: false,
             description: String::new(),
             annotations: Default::default(),
+            columns: Default::default(),
         },
         PlannedArea {
             external_id: "south".to_string(),
@@ -359,6 +364,7 @@ fn each_area_gets_the_contests_it_and_its_parents_vote_on() {
             allow_early_voting: false,
             description: String::new(),
             annotations: Default::default(),
+            columns: Default::default(),
         },
     ];
 
@@ -385,10 +391,12 @@ fn each_area_gets_the_contests_it_and_its_parents_vote_on() {
 
             image: None,
             annotations: Default::default(),
+            columns: Default::default(),
         }],
         areas: vec!["north".to_string()],
         overrides: Overrides::default(),
         annotations: Default::default(),
+        columns: Default::default(),
     });
 
     let bundle = built(&plan);
@@ -500,6 +508,7 @@ fn a_plan_nobody_would_get_a_ballot_for_says_so() {
         allow_early_voting: false,
         description: String::new(),
         annotations: Default::default(),
+        columns: Default::default(),
     }];
     // A contest assigned to an area that is not North: no area votes on it.
     plan.elections[0].contests[0].areas = vec!["north".to_string()];
@@ -539,6 +548,7 @@ fn the_areas_come_back_named_without_changing_the_document() {
             allow_early_voting: false,
             description: String::new(),
             annotations: Default::default(),
+            columns: Default::default(),
         },
         PlannedArea {
             external_id: "south".to_string(),
@@ -547,6 +557,7 @@ fn the_areas_come_back_named_without_changing_the_document() {
             allow_early_voting: false,
             description: String::new(),
             annotations: Default::default(),
+            columns: Default::default(),
         },
     ];
     plan.elections[0].contests[0].areas =
@@ -698,6 +709,7 @@ fn two_areas() -> Blueprint {
             allow_early_voting: false,
             description: String::new(),
             annotations: Default::default(),
+            columns: Default::default(),
         })
         .collect();
     plan.elections[0].contests[0].areas =
@@ -966,6 +978,67 @@ fn the_same_plan_has_the_same_design_digests() {
         ballot_design_digests(&built(&two_elections())).unwrap(),
         ballot_design_digests(&built(&two_elections())).unwrap()
     );
+}
+
+#[test]
+fn a_published_receipt_key_does_not_change_the_signed_design() {
+    use crate::ballot::{BallotBoxKey, ReceiptsPolicy};
+
+    let bundle = built(&two_elections());
+    let approved =
+        design::versioned(&[], ballot_design_digests(&bundle).unwrap());
+    let (schema, mut styles) = ballot_styles(
+        &bundle,
+        bundle.export.clone(),
+        &PreviewOptions::default(),
+    )
+    .unwrap();
+    let keys = DesignKeys::of_entities(
+        &schema.areas,
+        &schema.elections,
+        &schema.contests,
+        &schema.candidates,
+    )
+    .unwrap();
+    let compare = |styles: &[BallotStyle]| {
+        let digests = design::ballot_design_digests(styles, &keys).unwrap();
+        design::mismatches(&approved, &digests)
+    };
+
+    assert!(styles.iter().all(|style| style.ballot_box_key.is_none()));
+    assert!(compare(&styles).is_empty());
+
+    // An explicit null also represents the same legacy, pre-publish style.
+    let mut null_key = serde_json::to_value(&styles[0]).unwrap();
+    null_key["ballot_box_key"] = Value::Null;
+    styles[0] = serde_json::from_value(null_key).unwrap();
+    assert!(compare(&styles).is_empty());
+
+    // The receiver attaches the validated receipt key only at publication.
+    for id in ["test-key-1", "test-key-2"] {
+        styles[0].ballot_box_key = Some(BallotBoxKey {
+            key_id: id.to_string(),
+            public_key: format!("synthetic-public-key-{id}"),
+        });
+        assert!(compare(&styles).is_empty());
+    }
+
+    // Receipt *policy* is approved design; it must still be checked.
+    let receipt = styles[0]
+        .election_event_presentation
+        .as_mut()
+        .unwrap()
+        .receipts
+        .as_mut()
+        .unwrap();
+    receipt.policy = Some(ReceiptsPolicy::DISABLED);
+    assert_eq!(compare(&styles).len(), 1);
+
+    let mut changed = two_elections();
+    changed.elections[1].contests[0].candidates[0].name =
+        Translated::new("Alicia");
+    let altered = ballot_design_digests(&built(&changed)).unwrap();
+    assert_eq!(design::mismatches(&approved, &altered).len(), 1);
 }
 
 #[test]

@@ -104,7 +104,7 @@ configuration field is required.
 | Instructions                 | `.instructions-title`, `.instructions-description`, `.instructions-steps`, `.instructions-step`, `.instructions-select-step`, `.instructions-review-step`, `.instructions-cast-step`                                                                                                                                                                                                                                                                                                         |
 | Eligibility declaration      | `.security-confirmation` (complete declaration), `.security-confirmation-checkbox`, `.security-confirmation-label`                                                                                                                                                                                                                                                                                                                                                                           |
 | Start actions                | `.start-voting-button`, `.decline-to-vote-button`                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| Contests and choices         | `.contest`, `.contest-container`, `.contest-title`, `.contest-description`, `.contest-options-toggle`, `.candidates-container`, `.candidates-list`, `.candidates-list-title`, `.candidates-list-toggle`, `.candidates-list-checkbox`, `.candidates-selected-count`, `.candidate-item`, `.candidate-title`, `.candidate-description`, `.candidate-checkbox`, `.candidate-input`, `.candidate-writein-textfield`, `.candidate-position-select`, `.candidate-position-label`, `.candidate-link` |
+| Contests and choices         | `.contest`, `.contest-container`, `.contest-title`, `.contest-description`, `.contest-options-toggle`, `.candidates-container`, `.candidates-list`, `.candidates-list-title`, `.candidates-list-toggle`, `.candidates-list-checkbox`, `.candidates-selected-count`, `.candidate-item`, `.candidate-title`, `.candidate-description`, `.candidate-checkbox`, `.candidate-input`, `.candidate-writein-textfield`, `.candidate-position-select`, `.candidate-position-label`, `.candidate-link`, paper ballot grid: `.contest-paper-heading`, `.contest-paper-subtitle`, `.candidates-paper-grid`, `.paper-candidate`, `.paper-candidate-checked`, `.paper-candidate-mark`, `.paper-candidate-name` |
 | Vote/Review actions          | `.back-button`, `.clear-selection-button`, `.next-button`, `.edit-ballot-button`, `.audit-button`, `.cast-ballot-button`, `.cast-ballot-error`                                                                                                                                                                                                                                                                                                                                               |
 | Review tracker               | `.hash-container`, `.hash-text`, `.hash-actions`, `.hash-copy-button`, `.hash-help-button`, `.hash-copy-status`                                                                                                                                                                                                                                                                                                                                                                              |
 | Locator search/result        | `.ballot-locator-content`, `.ballot-locator-search`, `.ballot-locator-result`, `.ballot-id-field` (whole field), `.ballot-id-input`, `.ballot-id-error`, `.ballot-lookup-status`, `.ballot-content-description`, `.ballot-content`, `.locate-ballot-button`, `.locate-again-button`, `.back-button`                                                                                                                                                                                          |
@@ -114,25 +114,30 @@ Validation messages also retain their [message-specific CSS hooks](./08-ballot-e
 
 ## Supported CSS features
 
-The voting portal applies Custom CSS after removing the parts that load files from
-other sites or add text to the page:
+The voting portal and the ballot verifier apply Custom CSS after removing the parts
+that load files from other sites or add text to the page:
 
-- `url()` must point to the voting portal's own origin, the public files bucket or
-  a `data:` URI. A declaration with any other URL is skipped, so host images in the
+- `url()` must point to the page's own origin, the public files bucket or a `data:`
+  URI. A declaration with any other URL is skipped, so host images in the
   public bucket instead of linking to another site.
 - Only `@media`, `@supports`, `@container`, `@layer` and `@keyframes` at-rules are
   kept. `@import` and `@font-face` rules are skipped, as are `image-set()`,
   `image()` and `src()` values.
-- `content`, `quotes`, `list-style`, `list-style-type`, `text-overflow`,
-  `text-emphasis`, `text-emphasis-style` and `hyphenate-character` are skipped when
-  their value has a non-empty string or a `var()` reference. `content: ""` for
-  decorative pseudo-elements still works.
+- `content`, `quotes`, `list-style`, `list-style-image`, `list-style-type`,
+  `text-overflow`, `text-emphasis`, `text-emphasis-style` and `hyphenate-character` are
+  skipped when their value has a non-empty string, a `url()`, or a `var()`, `attr()`,
+  `counter()` or `counters()` reference. `content: ""` for decorative pseudo-elements
+  still works.
+- `list-style` and `list-style-type` keep only markers that show no letters: `none`,
+  `disc`, `circle`, `square`, `decimal`, `decimal-leading-zero`, `disclosure-open` and
+  `disclosure-closed`, with `inside` or `outside`.
 - Comments are removed. Declarations, rules and at-rules with backslash escapes,
   control characters or `//` outside a string are skipped.
 - If the stylesheet cannot be parsed, for example because of an unbalanced brace
   or quote, none of it is applied.
 
-The same rules apply to the CSS of ballot styles that were published earlier.
+The same rules apply to the CSS of ballot styles that were published earlier, and
+to the CSS inside an auditable ballot imported into the ballot verifier.
 
 ## Confirmation Ballot ID
 

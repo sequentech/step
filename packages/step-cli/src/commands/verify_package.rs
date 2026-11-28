@@ -324,6 +324,7 @@ mod tests {
         ];
         let content = Content {
             files: file_entries(&members).unwrap(),
+            ballot_design_digest_algorithm: Default::default(),
             ballot_designs: Vec::new(),
             reports: Vec::new(),
         };
@@ -345,6 +346,7 @@ mod tests {
                 producer: BTreeMap::new(),
             },
             revocation_lists: Vec::new(),
+            signing: None,
         };
         let payload = approval_payload(
             &manifest.configuration.external_id,
@@ -361,6 +363,7 @@ mod tests {
                 algorithm: SignatureAlgorithm::EcdsaP256Sha256,
                 certificate_chain: approver.chain_pem.clone(),
                 signature: STANDARD.encode(sign(&approver.key, payload.as_bytes())),
+                signer_id: None,
             });
         }
         let bytes = manifest.to_bytes().unwrap();

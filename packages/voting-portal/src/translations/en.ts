@@ -39,7 +39,8 @@ const englishTranslation = {
             search: "Find a Ballot ID or pseudonym",
             placeholder: "Ballot ID or pseudonym",
             clear: "Clear search",
-            ballots: "{{count}} ballots",
+            ballots_one: "{{count}} ballot",
+            ballots_other: "{{count}} ballots",
             matches: "{{count}} of {{total}} ballots match",
             capped: "More than {{count}} of {{total}} ballots match; type more of the code",
             ballotId: "Ballot ID",
@@ -237,6 +238,11 @@ const englishTranslation = {
             acclamation: {
                 description:
                     "This contest was decided by acclamation. Its candidates are elected without a vote, so no option can be selected and no vote is recorded for it.",
+            },
+            paperBallot: {
+                voteForNoMoreThan_one: "Vote for no more than {{count}}",
+                voteForNoMoreThan_many: "Vote for no more than {{count}}",
+                voteForNoMoreThan_other: "Vote for no more than {{count}}",
             },
         },
         votingScreen: {
@@ -699,6 +705,7 @@ const englishTranslation = {
             ambiguous:
                 "More than one of your ballots matches {{ballotId}}. Use the full ballot ID.",
             contentDesc: "This is your Ballot content: ",
+            contentSealed: "Your ballot is stored sealed, so its content is not shown here.",
             wrongFormatBallotId: "Invalid Ballot ID format",
             ballotIdNotFoundAtFilter:
                 "Not found, check that your Ballot ID is correct and belongs to this user.",

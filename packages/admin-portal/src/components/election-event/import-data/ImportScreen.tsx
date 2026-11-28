@@ -4,6 +4,10 @@
 
 import {
     Box,
+    Dialog as MuiDialog,
+    DialogTitle,
+    DialogContent,
+    DialogActions,
     styled,
     Button,
     TextField,
@@ -25,12 +29,34 @@ import {SimpleForm, useNotify} from "react-admin"
 import {EFileIntegrityPolicy} from "@sequentech/ui-core"
 import {selectImportFiles} from "@/services/ImportFileSelection"
 import {ImportRequestError} from "@/services/ImportRequestError"
+import {
+    CREDENTIALS_DELIVERY_VERSION,
+    isEncryptedSignedDeliveryFile,
+    passwordTransportAllowed,
+    signedDeliveryVersion,
+    unlockSignedDelivery,
+    unwrapOnServer,
+    type ServerUnwrapReply,
+} from "@/services/SignedDeliveryWorkerClient"
 import {SettingsContext} from "@/providers/SettingsContextProvider"
 
 const DOWNLOAD_URL_LIFETIME_MS = 1000
 
 interface ImportScreenProps {
-    doImport: (documentId: string, sha256: string, password?: string) => Promise<void>
+    doImport: (
+        documentId: string,
+        sha256: string,
+        password?: string,
+        encryptedPayloadSha256?: string
+    ) => Promise<void>
+    /** Only the complete configuration package drawer supports the new signed envelope. */
+    signedDeliveryUpload?: boolean
+    /**
+     * The signed-in session's access token, from the authenticated caller.
+     * Only for the direct same-origin unwrap of encrypted packages that carry
+     * messaging credentials; without it that unwrap is refused, never tried.
+     */
+    getAccessToken?: () => string | undefined
     uploadCallback?: (documentId: string, password?: string, shaField?: string) => Promise<void>
     doCancel: () => void
     onSourceChange?: () => void
@@ -105,6 +131,8 @@ export const ImportScreenMemo: React.MemoExoticComponent<React.FC<ImportScreenPr
             problems,
             allowHistoricalSource,
             formatLabel,
+            signedDeliveryUpload,
+            getAccessToken,
         } = props
         const requiresSha = props.fileIntegrityPolicy === EFileIntegrityPolicy.REQUIRED_SHA256
         const {globalSettings} = React.useContext(SettingsContext)
@@ -122,6 +150,17 @@ export const ImportScreenMemo: React.MemoExoticComponent<React.FC<ImportScreenPr
         const [passwordDialogOpen, setPasswordDialogOpen] = useState<boolean>(false)
         const passwordInputRef = useRef<HTMLInputElement>(null)
         const [password, setPassword] = useState<string>("")
+        const [signedUpload, setSignedUpload] = useState<{documentId: string; sha256: string}>()
+        const signedPayloadSha =
+            signedUpload?.documentId === documentId ? signedUpload?.sha256 : undefined
+        const selectedSha = signedPayloadSha ?? shaField
+        const [unlocking, setUnlocking] = useState(false)
+        const [passwordError, setPasswordError] = useState("")
+        const signedRequest = useRef<AbortController | null>(null)
+        // The selected encrypted package's envelope version, read once when it
+        // is chosen: V2 (messaging credentials) is unwrapped only by the server.
+        const deliveryVersion = useRef<number | undefined>(undefined)
+        useEffect(() => () => signedRequest.current?.abort(), [])
         const [theFile, setTheFile] = useState<File | undefined>()
         const [generatedHash, setGeneratedHash] = useState<string | null>(null)
         const [selectionError, setSelectionError] = useState("")
@@ -135,9 +174,16 @@ export const ImportScreenMemo: React.MemoExoticComponent<React.FC<ImportScreenPr
         const [stage, setStage] = useState<keyof typeof stageLabels>("select")
 
         useEffect(() => {
+            if (signedDeliveryUpload) {
+                signedRequest.current?.abort()
+                signedRequest.current = null
+                setSignedUpload(undefined)
+                setUnlocking(false)
+                setIsUploading(false)
+            }
             setShaField("")
             setDocumentId(null)
-        }, [refresh])
+        }, [refresh, signedDeliveryUpload])
 
         useEffect(() => {
             const changed = previousConverterUrl.current !== converterUrl
@@ -188,13 +234,14 @@ export const ImportScreenMemo: React.MemoExoticComponent<React.FC<ImportScreenPr
             }
         }, [passwordDialogOpen, passwordInputRef.current])
 
-        const uploadFile = async (url: string, file: File) => {
+        const uploadFile = async (url: string, file: File, signal?: AbortSignal) => {
             const response = await fetch(url, {
                 method: "PUT",
                 headers: {
                     "Content-Type": file.type,
                 },
                 body: file,
+                ...(signal ? {signal} : {}),
             })
             if (!response.ok) {
                 throw new Error("File upload failed")
@@ -204,7 +251,11 @@ export const ImportScreenMemo: React.MemoExoticComponent<React.FC<ImportScreenPr
         const uploadFileToS3 = async (
             theFile: File,
             uploadPassword: string,
-            packageHash = shaField
+            packageHash = shaField,
+            signal?: AbortSignal,
+            // Server unwrap of an encrypted package with messaging credentials:
+            // the signed ZIP's SHA-256, or undefined when it was refused.
+            unwrap?: (documentId: string) => Promise<string | undefined>
         ) => {
             setIsUploading(true)
             setStage("uploading")
@@ -219,25 +270,43 @@ export const ImportScreenMemo: React.MemoExoticComponent<React.FC<ImportScreenPr
                             : theFile.type,
                         size: theFile.size,
                         is_public: false,
+                        ...(signedDeliveryUpload && {configuration_package: true}),
                     },
                 })
+                if (signal?.aborted) return
                 if (!data?.get_upload_url?.url) throw new Error("missing upload URL")
-                await uploadFile(data.get_upload_url.url, theFile)
+                await uploadFile(data.get_upload_url.url, theFile, signal)
+                if (signal?.aborted) return
                 uploadedId = data.get_upload_url.document_id
             } catch {
+                if (signal?.aborted) return
                 setStage("transport-error")
                 setIsUploading(false)
                 notify(t("electionEventScreen.import.fileUploadError"), {type: "error"})
                 return
             }
             try {
+                if (unwrap) {
+                    setStage("validating")
+                    const unwrappedHash = await unwrap(uploadedId)
+                    if (signal?.aborted) return
+                    if (!unwrappedHash) {
+                        setStage("select")
+                        return
+                    }
+                    packageHash = unwrappedHash
+                }
                 if (uploadCallback) {
                     setStage("validating")
                     await uploadCallback(uploadedId, uploadPassword, packageHash)
                 }
+                if (signal?.aborted) return
                 setDocumentId(uploadedId)
                 setStage(allowHistoricalSource && uploadCallback ? "ready" : "uploaded")
-                notify(t("electionEventScreen.import.fileUploadSuccess"), {type: "success"})
+                notify("electionEventScreen.import.fileUploadSuccess", {
+                    type: "success",
+                    messageArgs: {_: t("electionEventScreen.import.fileUploadSuccess")},
+                })
                 return uploadedId
             } catch (error) {
                 setStage(
@@ -247,12 +316,23 @@ export const ImportScreenMemo: React.MemoExoticComponent<React.FC<ImportScreenPr
                 )
                 notify(t("electionEventScreen.import.fileUploadError"), {type: "error"})
             } finally {
-                setIsUploading(false)
+                if (!signal?.aborted) setIsUploading(false)
             }
         }
 
         const handleFiles = async (files: FileList | null) => {
-            if (loading || isUploading || passwordDialogOpen) return
+            if (
+                loading ||
+                isUploading ||
+                unlocking ||
+                passwordDialogOpen ||
+                (signedDeliveryUpload && disableImport)
+            )
+                return
+            signedRequest.current?.abort()
+            signedRequest.current = null
+            setSignedUpload(undefined)
+            setPasswordError("")
             setDocumentId(null)
             if (generatedHash && shaField === generatedHash) setShaField("")
             setGeneratedHash(null)
@@ -288,14 +368,42 @@ export const ImportScreenMemo: React.MemoExoticComponent<React.FC<ImportScreenPr
             setHistoricalFiles([])
             const theFile = selected[0]
             setTheFile(theFile)
-            const isEncrypted = theFile?.name.endsWith(".ezip") || false
+            deliveryVersion.current = undefined
+            let isEncrypted = theFile?.name.endsWith(".ezip") || false
+            if (signedDeliveryUpload && theFile) {
+                const request = new AbortController()
+                signedRequest.current = request
+                setUnlocking(true)
+                try {
+                    isEncrypted = await isEncryptedSignedDeliveryFile(theFile)
+                    if (request.signal.aborted) return
+                    deliveryVersion.current = isEncrypted
+                        ? await signedDeliveryVersion(theFile)
+                        : undefined
+                    if (request.signal.aborted) return
+                } catch {
+                    if (!request.signal.aborted) {
+                        setSelectionError(
+                            String(
+                                t("configurationPackage.encrypted.unreadable", {
+                                    defaultValue:
+                                        "Could not read the configuration package. Nothing was uploaded.",
+                                })
+                            )
+                        )
+                    }
+                    return
+                } finally {
+                    if (!request.signal.aborted) setUnlocking(false)
+                }
+            }
             if (isEncrypted) {
                 setPasswordDialogOpen(true)
                 return
             }
 
             if (theFile) {
-                await uploadFileToS3(theFile, "")
+                await uploadFileToS3(theFile, "", shaField, signedRequest.current?.signal)
             } else {
                 setIsUploading(false)
                 notify(t("electionEventScreen.import.fileUploadError"), {type: "error"})
@@ -303,6 +411,214 @@ export const ImportScreenMemo: React.MemoExoticComponent<React.FC<ImportScreenPr
         }
 
         const handlePasswordSubmit = async (value: boolean) => {
+            if (signedDeliveryUpload) {
+                if (!theFile || !value) {
+                    setPassword("")
+                    setPasswordError("")
+                    setPasswordDialogOpen(false)
+                    setTheFile(undefined)
+                    return
+                }
+                if (unlocking || signedRequest.current?.signal.aborted) return
+                if (!password) {
+                    setPasswordError(
+                        String(
+                            t("configurationPackage.encrypted.passwordRequired", {
+                                defaultValue:
+                                    "Enter the password for this encrypted configuration package.",
+                            })
+                        )
+                    )
+                    return
+                }
+                const entered = shaField.trim().toLowerCase()
+                if (entered && !/^[a-f0-9]{64}$/.test(entered)) {
+                    setPasswordError(String(t("configurationPackage.shaMalformed")))
+                    return
+                }
+                signedRequest.current?.abort()
+                const request = new AbortController()
+                signedRequest.current = request
+                setUnlocking(true)
+                setPasswordError("")
+                try {
+                    if (deliveryVersion.current === CREDENTIALS_DELIVERY_VERSION) {
+                        // Messaging credentials are unwrapped by the server only:
+                        // check the transport before anything is uploaded.
+                        let target: URL | undefined
+                        try {
+                            target = new URL(globalThis.location.origin)
+                        } catch {
+                            target = undefined
+                        }
+                        if (
+                            !globalThis.isSecureContext ||
+                            !target ||
+                            !passwordTransportAllowed(target)
+                        ) {
+                            setPasswordError(
+                                String(
+                                    t("configurationPackage.encrypted.serverInsecure", {
+                                        defaultValue:
+                                            "This package carries messaging credentials. Open the Admin Portal over HTTPS (or on this computer) to upload it. Nothing was uploaded.",
+                                    })
+                                )
+                            )
+                            return
+                        }
+                        if (!getAccessToken?.()) {
+                            setPasswordError(
+                                String(
+                                    t("configurationPackage.encrypted.serverRefused", {
+                                        defaultValue:
+                                            "The server could not accept this package's messaging credentials. Upload it again over HTTPS.",
+                                    })
+                                )
+                            )
+                            return
+                        }
+                        const transfer = password
+                        setPassword("")
+                        setPasswordDialogOpen(false)
+                        setTheFile(undefined)
+                        setShaField("")
+                        const outcome: {
+                            refused?: Exclude<ServerUnwrapReply, {ok: true}>["reason"]
+                            sha256?: string
+                        } = {}
+                        const id = await uploadFileToS3(
+                            theFile,
+                            "",
+                            undefined,
+                            request.signal,
+                            async (documentId) => {
+                                // The entered digest, if any, is checked by the
+                                // server before it stages anything.
+                                const reply = await unwrapOnServer(
+                                    documentId,
+                                    transfer,
+                                    getAccessToken?.(),
+                                    request.signal,
+                                    undefined,
+                                    undefined,
+                                    undefined,
+                                    entered || undefined
+                                )
+                                if (!reply.ok) {
+                                    outcome.refused = reply.reason
+                                    return undefined
+                                }
+                                outcome.sha256 = reply.sha256
+                                return reply.sha256
+                            }
+                        )
+                        if (request.signal.aborted) return
+                        const reason = outcome.refused
+                        if (reason) {
+                            setSelectionError(
+                                String(
+                                    reason === "decrypt"
+                                        ? t("configurationPackage.encrypted.serverDecryptFailed", {
+                                              defaultValue:
+                                                  "Could not unlock this configuration package. Check the password and file, then upload it again.",
+                                          })
+                                        : reason === "mismatch"
+                                          ? t("configurationPackage.encrypted.serverHashMismatch", {
+                                                defaultValue:
+                                                    "The entered SHA-256 does not match the signed ZIP. Upload the package again.",
+                                            })
+                                          : t("configurationPackage.encrypted.serverRefused", {
+                                                defaultValue:
+                                                    "The server could not accept this package's messaging credentials. Upload it again over HTTPS.",
+                                            })
+                                )
+                            )
+                            return
+                        }
+                        // Only a successful upload and unwrap can pin a document.
+                        if (id && outcome.sha256) {
+                            setSignedUpload({documentId: id, sha256: outcome.sha256})
+                        }
+                        return
+                    }
+                    if (request.signal.aborted) return
+                    // Start the worker first, then discard the password from the form.
+                    const unlocking = unlockSignedDelivery(theFile, password, request.signal)
+                    setPassword("")
+                    const outcome = await unlocking
+                    if (request.signal.aborted) return
+                    if (!outcome.ok) {
+                        if (outcome.reason === "size") {
+                            setPasswordDialogOpen(false)
+                            setTheFile(undefined)
+                            setSelectionError(
+                                String(
+                                    t("configurationPackage.encrypted.tooLarge", {
+                                        defaultValue:
+                                            "Encrypted configuration packages must not exceed 256 MiB of signed ZIP data. Nothing was uploaded.",
+                                    })
+                                )
+                            )
+                        } else {
+                            setPasswordError(
+                                String(
+                                    t(
+                                        outcome.reason === "decrypt"
+                                            ? "configurationPackage.encrypted.decryptFailed"
+                                            : "configurationPackage.encrypted.unavailable",
+                                        {
+                                            defaultValue:
+                                                outcome.reason === "decrypt"
+                                                    ? "Could not unlock this configuration package. Check the password and file. Nothing was uploaded."
+                                                    : "Could not load the local package unlocker. Use HTTPS or localhost and reopen the drawer. Nothing was uploaded.",
+                                        }
+                                    )
+                                )
+                            )
+                        }
+                        return
+                    }
+                    if (entered && entered !== outcome.sha256) {
+                        setPasswordError(
+                            String(
+                                t("configurationPackage.encrypted.innerHashMismatch", {
+                                    defaultValue:
+                                        "The entered SHA-256 does not match the decrypted signed ZIP. Nothing was uploaded.",
+                                })
+                            )
+                        )
+                        return
+                    }
+                    // File copies the bytes into an immutable Blob; its generic
+                    // filename also keeps a password-bearing source name private.
+                    const zip = new File([outcome.bytes], "configuration-package.zip", {
+                        type: "application/zip",
+                    })
+                    setPasswordDialogOpen(false)
+                    setTheFile(undefined)
+                    // The entered digest, if any, was for these bytes only.
+                    setShaField("")
+                    const id = await uploadFileToS3(zip, "", outcome.sha256, request.signal)
+                    // Only a successful upload of these bytes can pin a document.
+                    if (!request.signal.aborted && id) {
+                        setSignedUpload({documentId: id, sha256: outcome.sha256})
+                    }
+                } catch {
+                    if (!request.signal.aborted) {
+                        setPasswordError(
+                            String(
+                                t("configurationPackage.encrypted.unavailable", {
+                                    defaultValue:
+                                        "Could not load the local package unlocker. Nothing was uploaded.",
+                                })
+                            )
+                        )
+                    }
+                } finally {
+                    if (!request.signal.aborted) setUnlocking(false)
+                }
+                return
+            }
             setPasswordDialogOpen(false)
             if (!theFile || !value) {
                 return
@@ -310,14 +626,18 @@ export const ImportScreenMemo: React.MemoExoticComponent<React.FC<ImportScreenPr
             await uploadFileToS3(theFile, password)
         }
 
-        const validSha = /^[a-fA-F0-9]{64}$/.test(shaField)
+        const validSha = /^[a-fA-F0-9]{64}$/.test(selectedSha)
 
         const submitImport = async (id = documentId) => {
             if (!id || (requiresSha && !validSha)) return
             setLoading(true)
             setStage("creating")
             try {
-                await doImport(id, shaField, password)
+                if (signedDeliveryUpload && signedUpload?.documentId === id) {
+                    await doImport(id, signedUpload.sha256, undefined, signedUpload.sha256)
+                } else {
+                    await doImport(id, shaField, password)
+                }
                 setStage("submitted")
             } catch (error) {
                 setStage(
@@ -337,14 +657,14 @@ export const ImportScreenMemo: React.MemoExoticComponent<React.FC<ImportScreenPr
                 if (id) await submitImport(id)
                 return
             }
-            if (!shaField) {
+            if (!selectedSha) {
                 setShowShaDialog(true)
                 return
             }
             await submitImport()
         }
 
-        const isWorking = () => loading || isUploading
+        const isWorking = () => loading || isUploading || unlocking
         const downloadConvertedZip = () => {
             setDownloadAnchor(null)
             setDownloadError("")
@@ -381,15 +701,22 @@ export const ImportScreenMemo: React.MemoExoticComponent<React.FC<ImportScreenPr
         return (
             <Box sx={{padding: "0"}}>
                 <TextField
-                    disabled={isWorking() || !!generatedHash}
+                    disabled={isWorking() || !!generatedHash || !!signedPayloadSha}
                     required={requiresSha}
                     helperText={
-                        requiresSha ? t("electionEventScreen.import.shaRequiredHelp") : undefined
+                        requiresSha
+                            ? t("electionEventScreen.import.shaRequiredHelp")
+                            : signedDeliveryUpload
+                              ? t("configurationPackage.encrypted.innerHashHelp", {
+                                    defaultValue:
+                                        "For an encrypted package, enter the optional SHA-256 of the signed ZIP inside it.",
+                                })
+                              : undefined
                     }
                     error={requiresSha && shaField.length > 0 && !validSha}
                     label={String(t("electionEventScreen.import.sha"))}
                     size="small"
-                    value={shaField}
+                    value={selectedSha}
                     onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
                         setShaField(e.target.value)
                     }
@@ -547,7 +874,9 @@ export const ImportScreenMemo: React.MemoExoticComponent<React.FC<ImportScreenPr
                             ? String(
                                   t("electionEventScreen.import.create", {defaultValue: "Create"})
                               )
-                            : t("electionEventScreen.import.import")}
+                            : signedDeliveryUpload
+                              ? t("configurationPackage.preview")
+                              : t("electionEventScreen.import.import")}
                     </ImportStyles.ImportButton>
                 </Box>
 
@@ -568,35 +897,89 @@ export const ImportScreenMemo: React.MemoExoticComponent<React.FC<ImportScreenPr
                     {t("electionEventScreen.import.shaDialog.description")}
                 </Dialog>
 
-                <Dialog
-                    open={passwordDialogOpen}
-                    handleClose={handlePasswordSubmit}
-                    title={String(t("electionEventScreen.import.passwordDialog.title"))}
-                    ok={"Ok"}
-                    variant="info"
-                >
-                    <>
-                        <SimpleForm toolbar={false} component={Box}>
-                            <Box>
-                                <InputLabel>
-                                    {t("electionEventScreen.import.passwordDialog.description")}:
-                                </InputLabel>
-                                <PasswordInputStyle
-                                    label={false}
-                                    source="password"
-                                    helperText={false}
-                                    onChange={(e) => setPassword(e.target.value)}
-                                    inputProps={{
-                                        "ref": passwordInputRef,
-                                        "aria-label": t(
-                                            "electionEventScreen.import.passwordDialog.label"
-                                        ),
+                {signedDeliveryUpload ? (
+                    <MuiDialog
+                        open={passwordDialogOpen}
+                        onClose={() => !unlocking && void handlePasswordSubmit(false)}
+                        aria-labelledby="signed-delivery-password-title"
+                    >
+                        <Box
+                            component="form"
+                            onSubmit={(event) => {
+                                event.preventDefault()
+                                void handlePasswordSubmit(true)
+                            }}
+                        >
+                            <DialogTitle id="signed-delivery-password-title">
+                                {t("electionEventScreen.import.passwordDialog.title")}
+                            </DialogTitle>
+                            <DialogContent>
+                                <TextField
+                                    autoFocus
+                                    fullWidth
+                                    disabled={unlocking}
+                                    type="password"
+                                    autoComplete="off"
+                                    label={t("electionEventScreen.import.passwordDialog.label")}
+                                    value={password}
+                                    onChange={(event) => {
+                                        setPassword(event.target.value)
+                                        setPasswordError("")
                                     }}
                                 />
-                            </Box>
-                        </SimpleForm>
-                    </>
-                </Dialog>
+                                {passwordError && (
+                                    <Typography role="alert" color="error">
+                                        {passwordError}
+                                    </Typography>
+                                )}
+                            </DialogContent>
+                            <DialogActions>
+                                <Button
+                                    disabled={unlocking}
+                                    onClick={() => void handlePasswordSubmit(false)}
+                                >
+                                    {t("electionEventScreen.import.cancel")}
+                                </Button>
+                                <Button disabled={unlocking} type="submit">
+                                    {t("configurationPackage.encrypted.unlock", {
+                                        defaultValue: "Unlock package",
+                                    })}
+                                </Button>
+                            </DialogActions>
+                        </Box>
+                    </MuiDialog>
+                ) : (
+                    <Dialog
+                        open={passwordDialogOpen}
+                        handleClose={handlePasswordSubmit}
+                        title={String(t("electionEventScreen.import.passwordDialog.title"))}
+                        ok={"Ok"}
+                        variant="info"
+                    >
+                        <>
+                            <SimpleForm toolbar={false} component={Box}>
+                                <Box>
+                                    <InputLabel>
+                                        {t("electionEventScreen.import.passwordDialog.description")}
+                                        :
+                                    </InputLabel>
+                                    <PasswordInputStyle
+                                        label={false}
+                                        source="password"
+                                        helperText={false}
+                                        onChange={(e) => setPassword(e.target.value)}
+                                        inputProps={{
+                                            "ref": passwordInputRef,
+                                            "aria-label": t(
+                                                "electionEventScreen.import.passwordDialog.label"
+                                            ),
+                                        }}
+                                    />
+                                </Box>
+                            </SimpleForm>
+                        </>
+                    </Dialog>
+                )}
             </Box>
         )
     }

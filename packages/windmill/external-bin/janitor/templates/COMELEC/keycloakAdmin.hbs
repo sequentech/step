@@ -1991,6 +1991,15 @@
         "attributes": {}
       },
       {
+        "id": "f6ca1b94-abee-4773-8702-e724444412b4",
+        "name": "integration-secret-read",
+        "description": "Export authenticator integration secrets and download archives carrying them",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "9c67adb8-ae12-43ad-a3f4-2bc275fc888a",
+        "attributes": {}
+      },
+      {
         "id": "c5b7b9da-905c-4a00-a016-c0dc35812604",
         "name": "voter-write",
         "description": "",
@@ -2191,7 +2200,16 @@
       {
         "id": "ae185642-2645-44bf-aa8f-760f1aeb761b",
         "name": "sign-approve-voter",
-        "description": "Sign: approve a voter manually",
+        "description": "Sign: approve an enrollment application",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "9c67adb8-ae12-43ad-a3f4-2bc275fc888a",
+        "attributes": {}
+      },
+      {
+        "id": "0843453f-d335-5e54-ac40-47c511bafdda",
+        "name": "sign-authorize-manual-verification",
+        "description": "Sign: authorize manual identity verification",
         "composite": false,
         "clientRole": false,
         "containerId": "9c67adb8-ae12-43ad-a3f4-2bc275fc888a",
@@ -2750,6 +2768,7 @@
         "voter-read",
         "voter-secret-attribute-read",
         "voter-secret-attribute-write",
+        "integration-secret-read",
         "election-event-reports-tab",
         "election-event-scheduled-tab",
         "election-type-write",
@@ -2854,6 +2873,7 @@
         "sign-generate-reports",
         "sign-transmit-results",
         "sign-approve-voter",
+        "sign-authorize-manual-verification",
         "sign-approve-configuration",
         "sign-key-ceremony",
         "sign-tally-key"
@@ -2867,6 +2887,8 @@
       "subGroups": [],
       "attributes": {},
       "realmRoles": [
+        "document-download",
+        "document-read",
         "election-event-publish-tab",
         "publish-write",
         "publish-results-write",
@@ -4092,7 +4114,7 @@
           "protocolMapper": "oidc-hardcoded-claim-mapper",
           "consentRequired": false,
           "config": {
-            "claim.value": "cli-account-admin",
+            "claim.value": "admin-user",
             "userinfo.token.claim": "true",
             "id.token.claim": "true",
             "access.token.claim": "true",

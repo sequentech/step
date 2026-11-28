@@ -36,6 +36,41 @@ type TrusteeBoardsOutput {
     boards: [TrusteeBoard!]!
 }
 
+type Query {
+    get_tally_public_verification_boards(
+        election_event_id: String!
+        tally_session_id: String!
+    ): TallyVerificationBoardsOutput!
+}
+
+type TallyVerificationBoard {
+    dkg_board: String!
+    tally_board: String!
+    batch: Int!
+    election_presentation: jsonb
+    contest_presentation: jsonb
+    area_name: String
+    configuration_message: String!
+    ballots_message: String!
+}
+
+type TallyVerificationBoardsOutput {
+    boards: [TallyVerificationBoard!]!
+}
+
+type Query {
+    get_tally_public_verification_transcript(
+        election_event_id: String!
+        tally_session_id: String!
+        tally_board: String!
+    ): TallyVerificationTranscript!
+}
+
+type TallyVerificationTranscript {
+    dkg_messages: [String!]!
+    tally_messages: [String!]!
+}
+
 type TrusteeReportOutput {
     accepted: Boolean!
 }
@@ -71,6 +106,7 @@ type Mutation {
     readiness_check(
         official_event_id: String!
         tested_event_id: String!
+        comparison: ReadinessComparison
     ): jsonb!
 }
 
@@ -669,6 +705,7 @@ type Mutation {
         is_public: Boolean!
         is_local: Boolean
         election_event_id: String
+        configuration_package: Boolean
     ): GetUploadUrlOutput
 }
 
@@ -747,7 +784,16 @@ type Mutation {
 }
 
 type Mutation {
+    set_configuration_signing(
+        tenant_id: String!
+        configuration_signing: jsonb!
+    ): SetConfigurationSigningOutput
+}
+
+type Mutation {
     apply_configuration_package(
+        encrypted_payload_sha256: String
+        preview_task_id: uuid
         tenant_id: String!
         document_id: String!
         mode: String!
@@ -1077,6 +1123,17 @@ enum ReportEncryptionPolicy {
     configured_password
 }
 
+"""
+Absent or production is the strict check that alone can sign ReadinessVerified.
+The rehearsal modes are read-only comparisons and never write.
+"""
+enum ReadinessComparison {
+    production
+    rehearsal_ert_stl
+    rehearsal_official_ert
+    rehearsal_official_stl
+}
+
 enum OrderDirection {
     asc
     desc
@@ -1297,6 +1354,8 @@ input CreatePermissionInput {
 }
 
 input GetManualVerificationInput {
+    recover_request_id: String
+    initiation_id: String
     tenant_id: String!
     election_event_id: String!
     voter_id: String!
@@ -1367,6 +1426,7 @@ input ExportOptions {
     applications: Boolean
     tally: Boolean
     include_certificates: Boolean
+    include_integration_secrets: Boolean
 }
 
 input ApplicationVerifyBody {
@@ -1416,6 +1476,7 @@ input CountUsersInput {
 }
 
 type GetManualVerificationOutput {
+    signing_request: jsonb
     document_id: String
     status: String
 }
@@ -2122,6 +2183,74 @@ type ExportTrusteesOutput {
 type SetVoterAuthenticationOutput {
     success: Boolean!
     message: String
+}
+
+type Query {
+    get_architect_approval_policy(
+        tenant_id: String!
+    ): ArchitectApprovalPolicyOutput
+}
+
+type Mutation {
+    set_architect_approval_policy(
+        tenant_id: String!
+        required_approvals: Int
+        generation: String!
+    ): ArchitectApprovalPolicyOutput
+}
+
+type ArchitectApprovalPolicyOutput {
+    required_approvals: Int
+    generation: String!
+}
+
+type Query {
+    get_architect_signer_roster_status(
+        tenant_id: uuid!
+    ): ArchitectSignerRosterStatus
+    preview_architect_signer_roster(
+        tenant_id: uuid!
+        roster_json: String!
+        expected_sha256: String!
+    ): ArchitectSignerRosterPreview
+}
+
+type Mutation {
+    activate_architect_signer_roster(
+        tenant_id: uuid!
+        roster_json: String!
+        expected_sha256: String!
+        generation: String!
+    ): ArchitectSignerRosterStatus
+}
+
+enum ArchitectSignerRosterMode {
+    not_enabled
+    site_pinned
+    portal_managed
+    unavailable
+}
+
+type ArchitectSignerRosterStatus {
+    mode: ArchitectSignerRosterMode!
+    generation: String!
+    active_sha256: String
+    required_approvals: Int!
+    can_manage: Boolean!
+}
+
+type ArchitectSignerRosterPreview {
+    generation: String!
+    candidate_sha256: String!
+    approver_count: Int!
+    final_signer_count: Int!
+    rp_id: String!
+    origins: [String!]!
+}
+
+type SetConfigurationSigningOutput {
+    saved: Boolean!
+    check: jsonb!
 }
 
 type ApplyConfigurationPackageOutput {

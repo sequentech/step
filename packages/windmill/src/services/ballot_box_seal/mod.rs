@@ -26,7 +26,7 @@ use crate::services::documents::{
     upload_and_return_document, upload_and_return_public_event_document,
 };
 use crate::services::electoral_log_board::{
-    get_board_signing_key, get_event_databases, get_event_store,
+    get_board_signer, get_event_databases, get_event_store,
 };
 use crate::services::users::{
     census_voters_from_ballot_identities, list_keycloak_enabled_users_with_identity,
@@ -38,6 +38,7 @@ use chrono::{DateTime, Utc};
 use deadpool_postgres::{Client as DbClient, Transaction};
 use electoral_log::adapters::ballot_box_seal::is_sealed_refusal;
 use electoral_log::adapters::postgres::PostgresStore;
+use electoral_log::signer::SharedSigner;
 use sequent_core::ballot::{
     BallotBoxSealPolicy, BallotBoxSealRecordPolicy, BallotStyle as SequentBallotStyle,
     DelegatedVotingPolicy, ElectionEventPresentation, WeightedVotingPolicy,
@@ -268,7 +269,7 @@ pub trait SealEnvironment: Send + Sync {
         tenant_id: &str,
         election_event_id: &str,
         board: &str,
-    ) -> Result<SigningKey>;
+    ) -> Result<SharedSigner>;
 
     /// The census of the area for the election (alias `election_alias`), keyed
     /// by the event's ballot identity: pseudonym for privacy events, otherwise voter ID.
@@ -320,8 +321,8 @@ impl SealEnvironment for ProductionSealEnvironment {
         tenant_id: &str,
         election_event_id: &str,
         board: &str,
-    ) -> Result<SigningKey> {
-        get_board_signing_key(
+    ) -> Result<SharedSigner> {
+        get_board_signer(
             hasura_transaction,
             tenant_id,
             Some(election_event_id),
@@ -537,7 +538,7 @@ pub fn census_from_csv(
 }
 
 /// The event's published ballot styles of the given elections: the styles
-/// of a generated or published ballot publication (what the tally reads).
+/// of a generated and published ballot publication (what the tally reads).
 pub async fn published_ballot_styles(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
@@ -575,31 +576,13 @@ async fn published_style_rows(
     election_event_id: &str,
     election_ids: &[String],
 ) -> Result<Vec<sequent_core::types::hasura::core::BallotStyle>> {
-    let styles = get_ballot_styles_by_elections(
+    get_ballot_styles_by_elections(
         hasura_transaction,
         tenant_id,
         election_event_id,
         &election_ids.to_vec(),
     )
-    .await?;
-    let published: std::collections::HashSet<String> = hasura_transaction
-        .query(
-            "SELECT id::text FROM sequent_backend.ballot_publication
-             WHERE tenant_id = $1 AND election_event_id = $2
-             AND (COALESCE(is_generated, false) OR published_at IS NOT NULL)",
-            &[
-                &Uuid::parse_str(tenant_id)?,
-                &Uuid::parse_str(election_event_id)?,
-            ],
-        )
-        .await?
-        .into_iter()
-        .map(|row| row.get(0))
-        .collect();
-    Ok(styles
-        .into_iter()
-        .filter(|style| published.contains(&style.ballot_publication_id))
-        .collect())
+    .await
 }
 
 /// The ballot boxes the published ballot styles define: one (election id,

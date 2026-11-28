@@ -511,11 +511,13 @@ fn the_platform_sheets_are_carried_through() {
             &[
                 vec![
                     crate::election_config::paths::Cell::text("username"),
-                    crate::election_config::paths::Cell::text("password"),
+                    crate::election_config::paths::Cell::text("email"),
                 ],
                 vec![
                     crate::election_config::paths::Cell::text("officer"),
-                    crate::election_config::paths::Cell::text("secret"),
+                    crate::election_config::paths::Cell::text(
+                        "officer@example.test",
+                    ),
                 ],
             ],
         )
@@ -531,7 +533,13 @@ fn the_platform_sheets_are_carried_through() {
     // And it is still there after writing the plan out again, which is what makes
     // the rebuilt delivery carry `admin_users.csv`.
     let again = workbook_of(&back).unwrap();
-    assert!(again.has("adminusers"));
+    let admins = again.sheet("adminusers").expect("admin roster retained");
+    assert_eq!(
+        admins.rows[0]
+            .get("email")
+            .and_then(serde_json::Value::as_str),
+        Some("officer@example.test"),
+    );
 }
 
 // -- what a cell cannot carry --------------------------------------------------
@@ -1471,6 +1479,97 @@ fn a_schedule_typed_by_hand_is_read_and_an_unknown_event_kept_with_a_warning() {
     assert!(warnings[0].message.contains("SEND_REMINDER"));
 }
 
+/// Editing an imported workbook must not turn a Bangkok-only transition
+/// into a transition for every election.
+#[test]
+fn a_scoped_schedule_round_trips_without_opening_other_elections() {
+    use serde_json::json;
+    let scheduled = |kind, election, at| {
+        vec![
+            ("election.external_id", json!(election)),
+            ("event_type", json!(kind)),
+            ("scheduled_datetime", json!(at)),
+        ]
+    };
+    let open =
+        scheduled("START_VOTING_PERIOD", "bangkok", "2026-12-24T18:28:00Z");
+    let workbook = |rows| {
+        minimal(vec![
+            sheet_of(
+                "Elections",
+                vec![
+                    vec![("external_id", json!("bangkok"))],
+                    vec![("external_id", json!("tokyo"))],
+                ],
+            ),
+            sheet_of("ScheduledEvents", rows),
+        ])
+    };
+    let read = plan_from_workbook(&workbook(vec![open.clone()])).unwrap();
+    assert!(read.plan.schedule.voting_opens.is_none());
+    assert!(read.plan.schedule.voting_closes.is_none());
+    let with_unsupported = plan_from_workbook(&workbook(vec![
+        open.clone(),
+        scheduled("SEND_TEMPLATE", "", "2026-12-24T18:28:00Z"),
+    ]))
+    .unwrap();
+    assert_eq!(with_unsupported.plan.platform[0].rows.len(), 1);
+    assert!(warnings_of(&with_unsupported)
+        .iter()
+        .any(|p| p.message.contains("SEND_TEMPLATE")));
+    let saved = serde_json::to_string(&read.plan).unwrap();
+    let mut plan: Blueprint = serde_json::from_str(&saved).unwrap();
+    let expected = &read.plan.platform[0].rows;
+    let rebuilt = to_workbook(&plan, &Sources::from_plan(&plan)).unwrap();
+    assert_eq!(rebuilt.rows("scheduledevents"), expected);
+
+    plan.schedule.voting_opens = Some(Timestamp::utc("2026-12-24T18:28"));
+    let report = super::super::architect::validate_plan(
+        &plan,
+        &Sources::from_plan(&plan),
+    );
+    assert!(report
+        .problems
+        .iter()
+        .any(|p| p.message.contains("overlapping")));
+    plan.schedule.voting_opens = None;
+    plan.elections.retain(|e| e.external_id != "bangkok");
+    let report = super::super::architect::validate_plan(
+        &plan,
+        &Sources::from_plan(&plan),
+    );
+    assert!(report
+        .problems
+        .iter()
+        .any(|p| p.message.contains("names no election")));
+
+    for (extra, needle) in [
+        (open.clone(), "already scheduled"),
+        (
+            scheduled("START_VOTING_PERIOD", "unknown", "2026-12-24T18:28:00Z"),
+            "names no election",
+        ),
+        (
+            scheduled("END_VOTING_PERIOD", "bangkok", "2026-12-24T18:27:00Z"),
+            "must close after",
+        ),
+        (
+            scheduled("END_VOTING_PERIOD", "bangkok", "2026-12-24T18:29:00"),
+            "RFC3339",
+        ),
+        (
+            scheduled("END_VOTING_PERIOD", "", "2026-12-24T18:29:00Z"),
+            "cannot be mixed",
+        ),
+    ] {
+        let refused = errors_of(&workbook(vec![open.clone(), extra]));
+        assert!(
+            refused.iter().any(|p| p.message.contains(needle)),
+            "{refused:?}"
+        );
+    }
+}
+
 #[test]
 fn a_ceremony_sheet_reads_its_keys_and_refuses_what_it_cannot_mean() {
     use serde_json::json;
@@ -1707,4 +1806,86 @@ fn a_reports_sheet_the_plan_holds_whole_is_not_carried_as_well() {
     .expect("reads");
     assert_eq!(read.plan.reports.len(), 1);
     assert!(read.plan.platform.is_empty());
+}
+
+/// Cells a converted event brings that the plan cannot take as they are: each
+/// is reported or left out, and nothing else is lost with it.
+#[test]
+fn cells_the_plan_cannot_take_are_reported_or_left_out() {
+    use serde_json::json;
+    let mut sheets = workbook_of(&sound()).unwrap().sheets().to_vec();
+    let set = |row: &mut Row, column: &str, value: Value| {
+        row.cells.retain(|(c, _)| c != column);
+        row.cells.push((column.to_string(), value));
+    };
+    for sheet in &mut sheets {
+        let Some(row) = sheet.rows.first_mut() else {
+            continue;
+        };
+        match sheet.key.as_str() {
+            "electionevent" => {
+                set(row, "presentation.ceremonies_policy", json!("by-lot"));
+                set(
+                    row,
+                    "presentation.i18n.en",
+                    json!({"name": " ", "greeting": "Welcome", "count": 3}),
+                );
+                set(row, "annotations", json!({"source:rows": 12}));
+                set(row, "presentation.unused", Value::Null);
+            }
+            "contests" => {
+                set(row, "presentation.over_vote_policy", json!("sometimes"))
+            }
+            _ => {}
+        }
+    }
+    let read = plan_from_workbook(&Workbook::new(sheets).unwrap()).unwrap();
+
+    let warned = |column: &str| {
+        warnings_of(&read)
+            .iter()
+            .any(|problem| problem.path.contains(column))
+    };
+    assert!(warned("presentation.ceremonies_policy"));
+    assert!(warned("presentation.over_vote_policy"));
+    assert_eq!(
+        read.plan.ceremony_policy,
+        crate::types::ceremonies::CeremoniesPolicy::default()
+    );
+    // Only the portal's own strings are portal texts; a blank name in the
+    // object leaves the name column's.
+    assert_eq!(
+        read.plan.i18n.get("en"),
+        Some(&BTreeMap::from([(
+            "greeting".to_string(),
+            "Welcome".to_string()
+        )]))
+    );
+    assert_eq!(read.plan.name, sound().name);
+    assert_eq!(
+        read.plan.annotations.get("source:rows").map(String::as_str),
+        Some("12")
+    );
+    assert!(!read.plan.columns.contains_key("presentation.unused"));
+}
+
+/// A carried column fills the writer's blank cell and never overwrites one
+/// the plan wrote.
+#[test]
+fn a_carried_column_fills_a_blank_cell_and_leaves_a_written_one() {
+    use serde_json::json;
+    let mut plan = sound();
+    plan.css = String::new();
+    plan.elections_order = "alphabetical".to_string();
+    plan.columns = BTreeMap::from([
+        ("presentation.css".to_string(), json!("body {}")),
+        ("presentation.elections_order".to_string(), json!("custom")),
+    ]);
+    let workbook = to_workbook(&plan, &Sources::default()).unwrap();
+    let event = &workbook.rows("electionevent")[0];
+    assert_eq!(event.get("presentation.css"), Some(&json!("body {}")));
+    assert_eq!(
+        event.get("presentation.elections_order"),
+        Some(&json!("alphabetical"))
+    );
 }

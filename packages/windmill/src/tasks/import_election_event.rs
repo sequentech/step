@@ -29,7 +29,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tracing::{event, info, instrument, Level};
 
-#[derive(Deserialize, Debug, Clone, Serialize)]
+/// `Debug` is written by hand: it never shows the archive's password.
+#[derive(Deserialize, Clone, Serialize)]
 pub struct ImportElectionEventBody {
     pub tenant_id: String,
     pub document_id: String,
@@ -52,6 +53,19 @@ pub struct ImportElectionEventBody {
     /// the server from that user's permissions.
     #[serde(default)]
     pub privileges: ImportUsersPrivileges,
+}
+
+impl std::fmt::Debug for ImportElectionEventBody {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ImportElectionEventBody")
+            .field("tenant_id", &self.tenant_id)
+            .field("document_id", &self.document_id)
+            .field("password", &self.password.as_ref().map(|_| "<redacted>"))
+            .field("check_only", &self.check_only)
+            .field("sha256", &self.sha256)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The tenant log's entry of an imported election event: the SHA-256 of the
@@ -103,7 +117,7 @@ fn imported_event_name(event: &ElectionEvent) -> Option<String> {
         .filter(|name| !name.is_empty() && name != "-")
 }
 
-#[instrument(err)]
+#[instrument(err, skip(object, task_execution))]
 #[wrap_map_err::wrap_map_err(TaskError)]
 #[celery::task]
 pub async fn import_election_event(
@@ -123,6 +137,29 @@ pub async fn execute(
     tenant_id: String,
     task_execution: TasksExecution,
 ) -> Result<()> {
+    execute_with_package_snapshot(
+        object,
+        election_event_id,
+        tenant_id,
+        task_execution,
+        None,
+        None,
+    )
+    .await
+}
+
+/// Only full-package Apply may pass its already-admitted original snapshot.
+/// It is not present on either of the serialized import task bodies.
+pub(crate) async fn execute_with_package_snapshot(
+    object: ImportElectionEventBody,
+    election_event_id: String,
+    tenant_id: String,
+    task_execution: TasksExecution,
+    package_snapshot: Option<std::sync::Arc<[u8]>>,
+    package_messaging: Option<
+        std::sync::Arc<crate::services::import::configuration_package_messaging::PackageMessaging>,
+    >,
+) -> Result<()> {
     // What the import left out, with its reason, for the task's log.
     let notes = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let result = provide_hasura_transaction(|hasura_transaction| {
@@ -130,6 +167,8 @@ pub async fn execute(
         let tenant_id = tenant_id.clone();
         let election_event_id = election_event_id.clone();
         let notes = notes.clone();
+        let package_snapshot = package_snapshot.clone();
+        let package_messaging = package_messaging.clone();
 
         Box::pin(async move {
             let imported = import_election_event_service::process_document(
@@ -137,6 +176,8 @@ pub async fn execute(
                 object.clone(),
                 election_event_id.clone(),
                 tenant_id.clone(),
+                package_snapshot.as_deref(),
+                package_messaging.as_deref(),
             )
             .await?;
             let name = imported_name(hasura_transaction, &tenant_id, &election_event_id).await?;
@@ -211,6 +252,19 @@ mod tests {
             "encryption_protocol": "RSA256",
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn debug_never_shows_the_archive_password() {
+        let synthetic = "synthetic-archive-password-91c2";
+        let object = body(json!({
+            "tenant_id": TENANT_ID,
+            "document_id": "document",
+            "password": synthetic,
+        }));
+        let formatted = format!("{object:?}");
+        assert!(!formatted.contains(synthetic), "{formatted}");
+        assert!(formatted.contains("<redacted>"));
     }
 
     /// The name is read from the presentation, in the default language: the

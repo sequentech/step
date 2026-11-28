@@ -4,6 +4,9 @@
 
 pub mod configuration_package;
 pub mod configuration_package_apply;
+pub mod configuration_package_credentials;
+pub mod configuration_package_demo_credentials;
+pub mod configuration_package_messaging;
 pub mod configuration_package_sections;
 pub mod configuration_package_target;
 pub mod import_bulletin_boards;
@@ -14,6 +17,7 @@ pub mod import_tally;
 pub mod import_tenant;
 pub mod import_tenant_config;
 pub mod import_users;
+pub mod realm_channels;
 pub mod rejection;
 
 mod realm_identity_providers;

@@ -17,6 +17,7 @@
 /apply-reconciliation-changes
 /cast-ballot
 /change-application-status
+/configuration-package-intake/unwrap
 /confirm-key-custody
 /configure-results-website-policy
 /count-users
@@ -118,6 +119,7 @@
 /list-user-roles
 /locate-ballot
 /manage-election-dates
+/manual-verification-authority
 /messages/link
 /messages/link/confirm
 /messages/link/status
@@ -138,6 +140,7 @@
 /messaging/recount-voters
 /messaging/voter-counts
 /miru/create-transmission-package
+/miru/operational-signing-mode
 /miru/record-download
 /miru/send-transmission-package
 /miru/upload-signature
@@ -164,6 +167,7 @@
 /receipt-document
 /recount-tally-session
 /refresh-results-publication-index
+/reject-application-email-in-use
 /render-document-pdf
 /resolve-results-publication
 /resolve-voter-pseudonym
@@ -174,6 +178,7 @@
 /revoke-results-publication
 /save-approval-matrix
 /scheduled-event
+/set-configuration-signing
 /set-custom-url
 /set-google-service-account-key
 /set-role-permission
@@ -184,6 +189,8 @@
 /staff-certificates
 /staff-certificates/<id>/revoke
 /submit-tally-resolution
+/tally-public-verification-boards
+/tally-public-verification-transcript
 /trustee/action-result
 /trustee/boards/report
 /trustee/request-server-custody
@@ -220,3 +227,8 @@
 /preview-scheduled-outcome-change
 /save-lifecycle-policies
 /readiness-check
+/get-architect-approval-policy
+/set-architect-approval-policy
+/get-architect-signer-roster-status
+/preview-architect-signer-roster
+/activate-architect-signer-roster

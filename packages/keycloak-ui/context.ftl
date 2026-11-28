@@ -8,7 +8,8 @@ window.kcContext.sequent = {
     loginValidationPolicy: "${(realm.attributes['login-validation-policy']!'BROWSER')?js_string}",
     loginHintUsernamePolicy: "${(realm.attributes['loginHintUsernamePolicy']!'EDITABLE')?js_string}",
     voterAccessibilitySettingsPolicy: "${(realm.attributes['voter-accessibility-settings-policy']!'disabled')?js_string}",
-    audioInstructionsPolicy: "${(realm.attributes['audio-instructions-policy']!'disabled')?js_string}"
+    audioInstructionsPolicy: "${(realm.attributes['audio-instructions-policy']!'disabled')?js_string}"<#if msg("loginCustomCss") != "loginCustomCss">,
+    loginCustomCss: decodeHtmlEntities("${msg("loginCustomCss")?js_string}")</#if>
 };
 <#if courier??>
 window.kcContext.courier = "${courier?string?js_string}";
@@ -78,6 +79,7 @@ window.kcContext.enrollmentOutcome = {
     "messageOtp.auth.sentTo", "messageOtp.auth.sentToChannel", "messageOtp.auth.openApp",
     "messageOtp.auth.tooManyAttempts", "messageOtp.auth.restart", "messageOtp.auth.neutralSent",
     "messageOtp.delivery.unknown", "messageOtp.delivery.failed",
+    "messageOtp.delivery.failedCode", "messageOtp.delivery.retry",
     "messageOtp.messenger.title", "messageOtp.messenger.ifMessenger",
     "messageOtp.messenger.intro", "messageOtp.messenger.introPage",
     "messageOtp.messenger.connect",
@@ -143,6 +145,19 @@ window.kcContext.enrollmentOutcome = {
     "scanovateHelpFaceLight", "scanovateHelpFaceAlone", "scanovateHelpVideoDocument",
     "scanovateHelpVideoFace", "scanovateHelpVideoStill", "scanovateHelpClose",
     "scanovateStopTitle", "scanovateStopText", "scanovateStopConfirm", "scanovateStopCancel",
+    "scanovateDocumentStepTitle", "scanovateDocumentStepLead", "scanovateDocumentFrameTitle",
+    "scanovateUseFrontCamera", "scanovateUseRearCamera",
+    "scanovateFaceStepTitle", "scanovateFaceStepLead", "scanovateFaceFrameTitle",
+    "scanovateHoldingStepTitle", "scanovateHoldingStepLead", "scanovateHoldingCameraLabel",
+    "scanovateHoldingPhotoLabel", "scanovateHoldingKeepStill", "scanovateHoldingCountdown",
+    "scanovateHoldingProgress", "scanovateHoldingRetake", "scanovateHoldingUse",
+    "scanovateHoldingClose", "scanovateHoldingSwitchCamera", "scanovateHoldingSwitchFailed",
+    "scanovateHoldingSwitching",
+    "scanovateUploadProblemTitle", "scanovateUploadProblemText",
+    "scanovateCameraProblemTitle", "scanovateCameraProblemText", "scanovateSessionExpiredTitle",
+    "scanovateSessionExpiredText", "scanovateStartAgainTitle", "scanovateStartAgainText",
+    "scanovateClosedTitle", "scanovateClosedText", "scanovateProblemTitle", "scanovateProblemText",
+    "scanovateCheckingScanned",
     "scanovateCheckingTitle", "scanovateCheckingLead",
     "scanovateCheckingVerifying", "scanovateCheckingReading", "scanovateErrorHeading",
     "scanovateErrorFinalHeading", "scanovateErrorTipsTitle", "scanovateTipLight",

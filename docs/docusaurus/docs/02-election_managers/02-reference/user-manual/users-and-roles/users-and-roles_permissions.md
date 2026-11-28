@@ -17,11 +17,13 @@ it.
 
 The `trustee` and `admin-lockdown` roles of a new tenant do not include the `admin-user`
 permission. Trustees work with the key and tally ceremony permissions, and admin lockdown users
-with the publication permissions; the admin portal runs their requests with those permissions.
+with the publication permissions and `document-read` and `document-download`, which let them
+download exports. The admin portal runs their requests with those permissions.
 
 Tenants created before this change keep the roles they were created with. After upgrading, open
 **Users and Roles** > **Roles**, edit the `trustee` and `admin-lockdown` roles of each tenant, and
-remove the `admin-user` permission from them. Users must log in again for the change to apply.
+remove the `admin-user` permission from them. Add `document-read` and `document-download` to
+`admin-lockdown`. Users must log in again for the change to apply.
 
 ## Secret Voter Field Permissions
 
@@ -133,7 +135,7 @@ several people. Each part of it has its own permission, and signing each action 
 | `signing-requests-read` | See the Requests sub-tab. Users limited by permission labels see their Posts' requests. |
 | `signing-requests-cancel` | Cancel someone else's waiting request. The person who started a request can always cancel it. |
 | `signing-requests-export` | Export the requests as CSV. |
-| `sign-<action>` | Sign that action: `sign-initialize-voting`, `sign-open-voting`, `sign-close-voting`, `sign-generate-election-returns`, `sign-generate-reports`, `sign-transmit-results`, `sign-approve-voter`, `sign-approve-configuration`, `sign-key-ceremony` and `sign-tally-key`. |
+| `sign-<action>` | Sign that action: `sign-initialize-voting`, `sign-open-voting`, `sign-close-voting`, `sign-generate-election-returns`, `sign-generate-reports`, `sign-transmit-results`, `sign-approve-voter`, `sign-authorize-manual-verification`, `sign-approve-configuration`, `sign-key-ceremony` and `sign-tally-key`. |
 
 Changing who can sign an action takes `role-write`, from the rule drawer or here. With `role-write`
 but without `user-permission-write`, a user can turn only the `sign-<action>` permissions on or off; the

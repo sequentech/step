@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
+import {directHsmApprovalBuild} from "@/lib/signing/operationalApprovalPolicy"
+import {SettingsContext} from "@/providers/SettingsContextProvider"
+import {localOfficerSettings} from "@/lib/signing/localInitializeOfficerApi"
 import React, {
     useContext,
     useEffect,
@@ -14,7 +17,6 @@ import React, {
 import {useRecordContext, useSidebarState, RecordContextProvider} from "react-admin"
 import {Sequent_Backend_Election_Event} from "@/gql/graphql"
 import ElectionHeader from "@/components/ElectionHeader"
-import {ListIpAddress} from "@/resources/ElectionEvent/ListIpAddress"
 import {AuthContext} from "@/providers/AuthContextProvider"
 import {IPermissions} from "@/types/keycloak"
 import {useTranslation} from "react-i18next"
@@ -32,22 +34,16 @@ import {Alert, Box, CircularProgress} from "@mui/material"
 import {Tabs} from "@/components/Tabs"
 import {useNavigate, useLocation} from "react-router-dom"
 import {useAliasRenderer} from "@/hooks/useAliasRenderer"
-import {monitoringLock} from "@/components/monitoring/useMonitoringPermissions"
 import {LOGS_TAB_ID} from "@/components/logs/messagingLogFilters"
 import {showMessagingTab} from "./messagingTabAccess"
 import {LockdownBanner} from "./LockdownBanner"
 import {ElectionEventDataTab} from "./ElectionEventDataTab"
+import {ElectionEventDashboardTab as DashboardTab} from "./ElectionEventDashboardTab"
 import {EEventDataMode, useElectionEventDataMode} from "./useElectionEventDataMode"
 
 // ---------------------------------------------------------------------
 // Lazy load all tab contents
 // ---------------------------------------------------------------------
-const DashboardElectionEvent = lazy(() => import("@/components/dashboard/election-event/Dashboard"))
-const MonitoringDashboardTab = lazy(() =>
-    import("@/components/monitoring/MonitoringDashboardTab").then((m) => ({
-        default: m.MonitoringDashboardTab,
-    }))
-)
 const EditElectionEventTextData = lazy(() =>
     import("./EditElectionEventTextData").then((m) => ({default: m.default}))
 )
@@ -106,40 +102,6 @@ const EditElectionEventReports = lazy(() =>
 // ---------------------------------------------------------------------
 // Stable Tab Components (all use useRecordContext)
 // ---------------------------------------------------------------------
-
-interface ITabProps {
-    refreshRef: React.RefObject<HTMLButtonElement | null>
-    handleChildMount: () => void
-}
-
-const DashboardTab: React.FC<ITabProps> = ({refreshRef, handleChildMount}) => {
-    const record = useRecordContext<Sequent_Backend_Election_Event>()
-    const lock = monitoringLock(record)
-    return (
-        <Suspense fallback={<div>Loading Dashboard...</div>}>
-            <Box sx={{width: "100%", minWidth: 0}}>
-                {/* A failed seal is an incident the event shows in both monitoring modes. */}
-                <FailedSealsBanner
-                    electionEventId={record?.id}
-                    presentation={record?.presentation}
-                />
-                <MonitoringDashboardTab
-                    electionEventId={record?.id}
-                    lock={lock}
-                    footer={<ListIpAddress />}
-                    legacy={
-                        <Box sx={{overflowX: "auto"}}>
-                            <DashboardElectionEvent
-                                refreshRef={refreshRef}
-                                onMount={handleChildMount}
-                            />
-                        </Box>
-                    }
-                />
-            </Box>
-        </Suspense>
-    )
-}
 
 const LocalizationTab: React.FC = () => (
     <Suspense fallback={<div>Loading Localization...</div>}>
@@ -274,6 +236,7 @@ const ApprovalsTab: React.FC<{showList: string | undefined}> = ({showList}) => {
 export const ElectionEventTabs: React.FC = () => {
     const record = useRecordContext<Sequent_Backend_Election_Event>()
     const authContext = useContext(AuthContext)
+    const {globalSettings: localSettings} = useContext(SettingsContext)
     const dataMode = useElectionEventDataMode(record)
     const {t} = useTranslation()
     const location = useLocation()
@@ -325,12 +288,13 @@ export const ElectionEventTabs: React.FC = () => {
     }, [loadedChildren])
 
     // Clean URL on mount
+    const recordId = record?.id
     useEffect(() => {
-        if (record) {
+        if (recordId) {
             const basePath = location.pathname.split("/").slice(0, 3).join("/")
             navigate(basePath)
         }
-    }, [location.pathname, navigate, record])
+    }, [location.pathname, navigate, recordId])
 
     // Permission checks
     const isElectionEventLocked =
@@ -418,7 +382,7 @@ export const ElectionEventTabs: React.FC = () => {
         ) &&
         authContext.isAuthorized(true, authContext.tenantId, [
             IPermissions.SIGNING_RULES_READ,
-            IPermissions.SIGNING_CERTIFICATES_READ,
+            ...(directHsmApprovalBuild() ? [] : [IPermissions.SIGNING_CERTIFICATES_READ]),
             IPermissions.SIGNING_REQUESTS_READ,
         ])
     const showCAs =
@@ -501,6 +465,7 @@ export const ElectionEventTabs: React.FC = () => {
         // Signatures
         if (showSignatures) {
             result.push({
+                id: "signatures",
                 label: t("signing.tab.title"),
                 component: SignaturesTab,
             })
@@ -579,10 +544,7 @@ export const ElectionEventTabs: React.FC = () => {
                 label: t("electionEventScreen.tabs.approvals"),
                 component: ApprovalsTab,
                 props: {showList: showApprovalList},
-                action: () => {
-                    setShowApprovalList(uuidv4())
-                    localStorage.setItem("approvals_status_filter", "pending")
-                },
+                action: () => setShowApprovalList(uuidv4()),
             })
         }
 
@@ -617,6 +579,15 @@ export const ElectionEventTabs: React.FC = () => {
         pendingTallySheetImportId,
         clearPendingTallySheetImportId,
     ])
+
+    const localOfficerTabIndex = tabs.findIndex((tab) => tab.id === "signatures")
+    const localOfficerReturn =
+        new URLSearchParams(location.search).get("tabId") === "local-initialize-officer" &&
+        authContext.hasRole("signing-certificates-register") &&
+        Boolean(localOfficerSettings(window.location.origin, authContext.tenantId, localSettings))
+    useEffect(() => {
+        if (localOfficerReturn && localOfficerTabIndex >= 0) setSelectedTab(localOfficerTabIndex)
+    }, [localOfficerReturn, localOfficerTabIndex])
 
     const tallySheetImportsTabIndex = tabs.findIndex((tab) => tab.id === "tally-sheet-imports")
     const dataTabIndex = tabs.findIndex((tab) => tab.id === "data")

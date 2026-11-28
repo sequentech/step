@@ -45,6 +45,43 @@ use crate::election_config::validate;
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
+// These exports also ship in the lightweight Admin Portal WASM build. They
+// unwrap bytes only; they do not decide whether a signed delivery is trusted.
+#[cfg(target_arch = "wasm32")]
+use crate::election_config::encrypted_delivery as delivery_encryption;
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen(js_name = isEncryptedSignedDelivery)]
+pub fn is_encrypted_signed_delivery_js(bytes: &[u8]) -> bool {
+    delivery_encryption::is_encrypted_signed_delivery(bytes)
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen(js_name = encryptedSignedDeliveryFileLimit)]
+pub fn encrypted_signed_delivery_file_limit_js() -> u32 {
+    delivery_encryption::MAX_ENCRYPTED_SIGNED_DELIVERY_BYTES as u32
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen(js_name = encryptSignedDelivery)]
+pub fn encrypt_signed_delivery_js(
+    bytes: &[u8],
+    password: &str,
+) -> Result<Vec<u8>, JsError> {
+    delivery_encryption::encrypt_signed_delivery(bytes, password)
+        .map_err(|error| JsError::new(&error.to_string()))
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen(js_name = decryptSignedDelivery)]
+pub fn decrypt_signed_delivery_js(
+    bytes: &[u8],
+    password: &str,
+) -> Result<Vec<u8>, JsError> {
+    delivery_encryption::decrypt_signed_delivery(bytes, password)
+        .map_err(|error| JsError::new(&error.to_string()))
+}
+
 #[cfg(feature = "election_config_archive")]
 use crate::election_config::render::TemplateSet;
 #[cfg(feature = "election_config_xlsx")]
@@ -346,6 +383,13 @@ fn presets_for(
         })
 }
 
+/// Classify a picked workbook without opening, serialising or exposing values.
+#[cfg(feature = "election_config_xlsx")]
+#[wasm_bindgen(js_name = isOrdinaryWorkbook)]
+pub fn is_ordinary_workbook(bytes: &[u8]) -> bool {
+    crate::election_config::demo_credentials::is_ordinary_workbook(bytes)
+}
+
 /// Build an importable bundle from a workbook the user picked.
 ///
 /// `workbook` is the bytes of an `.xlsx` — what a file input hands over. The
@@ -510,6 +554,7 @@ pub fn historical_import_info() -> Result<JsValue, JsError> {
 #[wasm_bindgen(js_name = buildFromHistorical)]
 pub fn build_from_historical(
     sql: &[u8],
+    // A full workbook, or a defaults workbook without an `Elections` sheet.
     workbook: &[u8],
     decisions: JsValue,
     options: JsValue,
@@ -544,7 +589,10 @@ pub fn build_from_historical(
     let decisions: HistoricalOptions =
         serde_wasm_bindgen::from_value(decisions)
             .map_err(|_| JsError::new("historical decisions are invalid"))?;
-    let options = build_options(options)?;
+    let options = BuildOptions {
+        census_contacts_at_enrollment: true,
+        ..build_options(options)?
+    };
     let request: Option<PackageRequest> =
         if package_request.is_undefined() || package_request.is_null() {
             None
@@ -914,6 +962,13 @@ pub fn compile_plan_js(
     // deserializes to `Option::None`. A named field cannot be dropped that way.
     let profile = profile_from(&options)?;
     let sources = sources_from(&options, &plan)?;
+    let tenant = match tenant_package_from(&options)? {
+        Ok(tenant) => tenant,
+        Err(report) => {
+            return to_js(&Output::refused(report)).map(IBuildOutput::from)
+        }
+    };
+    let record = historical_record_from(&options)?;
     let options = build_options(options)?;
 
     let templates = match TemplateSet::builtin() {
@@ -939,6 +994,27 @@ pub fn compile_plan_js(
         Err(problem) => return failed(problem).map(IBuildOutput::from),
     };
 
+    // The tenant's sections go in the delivery only: the importable zip and
+    // the auxiliary files above stay what the plan alone produced.
+    let mut delivered = compiled.layout.clone();
+    if let Some(tenant) = &tenant {
+        if let Err(problem) =
+            crate::election_config::tenant_package::add_profile_to_layout(
+                &mut delivered,
+                tenant,
+                &compiled.bundle.tenant_id,
+            )
+        {
+            return to_js(&Output::refused(Report::from_problem(problem)))
+                .map(IBuildOutput::from);
+        }
+    }
+    if let Some(record) = &record {
+        delivered.auxiliary.push(
+            crate::election_config::tenant_package::historical_record(record),
+        );
+    }
+
     to_js(&Output {
         importable: compiled.layout.importable.iter().map(File::from).collect(),
         auxiliary: compiled.layout.auxiliary.iter().map(File::from).collect(),
@@ -946,7 +1022,7 @@ pub fn compile_plan_js(
             name: compiled.layout.archive_name.clone(),
             bytes: zipped,
         }),
-        delivery: match archive::delivery(&compiled.layout) {
+        delivery: match archive::delivery(&delivered) {
             Ok(artifact) => Some(File::from(&artifact)),
             // A delivery that cannot be written is a bug in this tool rather than a
             // problem with the plan, and the importable zip above is unaffected — so
@@ -957,6 +1033,60 @@ pub fn compile_plan_js(
         event_external_id: Some(compiled.bundle.event_external_id.clone()),
     })
     .map(IBuildOutput::from)
+}
+
+/// The tenant package a delivery profile adds to the plan's delivery, from
+/// `options.tenantPackage`: the same document `buildFromHistorical` takes, so
+/// a historical event edited in the wizard is delivered with the same tenant
+/// sections as one downloaded from the review. The inner `Err` is a package
+/// that does not read, said as the build's own refusal.
+#[cfg(feature = "election_config_archive")]
+fn tenant_package_from(
+    options: &JsValue,
+) -> Result<
+    Result<
+        Option<crate::election_config::tenant_package::TenantPackage>,
+        Report,
+    >,
+    JsError,
+> {
+    #[derive(serde::Deserialize, Default)]
+    #[serde(default, rename_all = "camelCase")]
+    struct Carrying {
+        tenant_package: Option<serde_json::Value>,
+    }
+    if !options.is_object() {
+        return Ok(Ok(None));
+    }
+    let carrying: Carrying = serde_wasm_bindgen::from_value(options.clone())
+        .map_err(|error| JsError::new(&format!("bad options: {error}")))?;
+    Ok(carrying
+        .tenant_package
+        .as_ref()
+        .map(crate::election_config::tenant_package::read)
+        .transpose())
+}
+
+/// `options.historicalRecord`: the summary `openFromHistorical` returned for
+/// the event this plan was opened from, recorded in the delivery as the
+/// review's download records it.
+#[cfg(feature = "election_config_archive")]
+fn historical_record_from(
+    options: &JsValue,
+) -> Result<Option<serde_json::Value>, JsError> {
+    #[derive(serde::Deserialize, Default)]
+    #[serde(default, rename_all = "camelCase")]
+    struct Carrying {
+        historical_record: Option<serde_json::Value>,
+    }
+    if !options.is_object() {
+        return Ok(None);
+    }
+    let carrying: Carrying = serde_wasm_bindgen::from_value(options.clone())
+        .map_err(|error| JsError::new(&format!("bad options: {error}")))?;
+    Ok(carrying
+        .historical_record
+        .filter(|record| !record.is_null()))
 }
 
 /// The ballots this plan's voters would be given.
@@ -1184,7 +1314,9 @@ pub fn plan_in_delivery_js(bytes: &[u8]) -> Result<JsValue, JsError> {
             ))
         })?;
 
-    to_js(&value)
+    architect::read_plan_value(value.clone())
+        .map_err(|_| JsError::new("the plan is invalid or contains administrator or trustee credentials"))?;
+    to_js_plan(&value)
 }
 
 /// Every report type and the formats it can be generated in, the first being
@@ -1220,6 +1352,11 @@ struct PackageTrustInput {
     required_approvals: u16,
     #[serde(default)]
     last: Option<crate::election_config::package_verify::LastImport>,
+    /// Format 2: the installation's signing policy JSON
+    /// (`InstalledSigning`). When present, the package is checked against
+    /// it for its tenant, exactly as the importer will.
+    #[serde(default)]
+    installed_signing: Option<String>,
 }
 
 /// The outcome of checking a package: the problems, and when there are none,
@@ -1233,6 +1370,11 @@ struct PackageCheck {
     signer: Option<crate::election_config::package_verify::CertificateIdentity>,
     approvers: Vec<crate::election_config::package_verify::CertificateIdentity>,
     freshness: Option<crate::election_config::package_verify::Freshness>,
+    /// Format 2: the enrolled IDs of the final signer and the approvers.
+    #[serde(default)]
+    signer_id: Option<String>,
+    #[serde(default)]
+    approver_ids: Vec<String>,
 }
 
 #[cfg(feature = "election_config_signing")]
@@ -1270,14 +1412,27 @@ pub fn verify_configuration_package_js(
         signer: None,
         approvers: Vec::new(),
         freshness: None,
+        signer_id: None,
+        approver_ids: Vec::new(),
     };
 
-    let trust = match PackageTrust::from_pem(
-        &input.package_roots,
-        &input.staff_roots,
-        &input.revocation_lists,
-        input.required_approvals,
-    ) {
+    let trust = match &input.installed_signing {
+        Some(json) => {
+            match crate::election_config::standalone_signing::InstalledSigning::read(json) {
+                Ok(installed) => installed
+                    .signing
+                    .trust_for(&installed.tenant_id, Vec::new()),
+                Err(report) => return to_js(&refused(report)),
+            }
+        }
+        None => PackageTrust::from_pem(
+            &input.package_roots,
+            &input.staff_roots,
+            &input.revocation_lists,
+            input.required_approvals,
+        ),
+    };
+    let trust = match trust {
         Ok(trust) => trust,
         Err(problem) => return to_js(&refused(Report::from_problem(problem))),
     };
@@ -1296,6 +1451,8 @@ pub fn verify_configuration_package_js(
         signer: Some(verified.signer),
         approvers: verified.approvers,
         freshness: Some(fresh),
+        signer_id: verified.signer_id,
+        approver_ids: verified.approver_ids,
     })
 }
 
@@ -1354,7 +1511,7 @@ pub fn open_configuration(
         },
     };
 
-    to_js(&answer)
+    to_js_plan(&answer)
 }
 
 // -- opening, with what travelled beside the plan ------------------------------
@@ -1433,6 +1590,8 @@ pub struct OpenedConfiguration {
     report: Report,
     source: Option<crate::election_config::open::Source>,
     sources: Option<sources::Sources>,
+    /// A historical conversion's summary, the delivery's record of it.
+    record: Option<serde_json::Value>,
 }
 
 #[cfg(all(
@@ -1444,7 +1603,7 @@ impl OpenedConfiguration {
     /// The plan, or `null` when nothing could be read. Read `report` then.
     #[wasm_bindgen(js_name = plan)]
     pub fn plan(&self) -> Result<JsValue, JsError> {
-        to_js(&self.plan)
+        to_js_plan(&self.plan)
     }
 
     /// Everything found on the way, errors and warnings together.
@@ -1457,6 +1616,15 @@ impl OpenedConfiguration {
     #[wasm_bindgen(js_name = source)]
     pub fn source(&self) -> Result<JsValue, JsError> {
         to_js(&self.source)
+    }
+
+    /// A historical conversion's summary (source digests, counts and
+    /// decisions), or `undefined`. `compilePlan` takes it back as
+    /// `historicalRecord`, so the wizard's delivery keeps the record the
+    /// review's download carries.
+    #[wasm_bindgen(js_name = record)]
+    pub fn record(&self) -> Result<JsValue, JsError> {
+        to_js(&self.record)
     }
 
     /// The census that travelled with it, if one did.
@@ -1522,15 +1690,66 @@ pub fn open_file(
                 report: opened.report,
                 source: Some(opened.source),
                 sources: Some(opened.sources),
+                record: None,
             },
             Err(report) => OpenedConfiguration {
                 plan: None,
                 report,
                 source: None,
                 sources: None,
+                record: None,
             },
         },
     )
+}
+
+/// A historical source, converted and opened in the wizard rather than built.
+///
+/// The same conversion `buildFromHistorical` runs, read back as a plan the way
+/// a dropped workbook is, so every screen can review and change it before the
+/// wizard builds the delivery. A refused conversion answers like an unreadable
+/// file: no plan, and the report says why.
+#[cfg(all(
+    feature = "election_config_xlsx",
+    feature = "election_config_archive"
+))]
+#[wasm_bindgen(js_name = openFromHistorical)]
+pub fn open_from_historical(
+    sql: &[u8],
+    workbook: &[u8],
+    decisions: JsValue,
+) -> Result<OpenedConfiguration, JsError> {
+    use crate::election_config::historical::{adapt, HistoricalOptions};
+    use crate::election_config::plan_from_workbook::plan_from_workbook;
+    let decisions: HistoricalOptions =
+        serde_wasm_bindgen::from_value(decisions)
+            .map_err(|_| JsError::new("historical decisions are invalid"))?;
+    let refused = |report: Report| OpenedConfiguration {
+        plan: None,
+        report,
+        source: None,
+        sources: None,
+        record: None,
+    };
+    let adapted = match adapt(sql, workbook, &decisions) {
+        Ok(adapted) => adapted,
+        Err(refusal) => return Ok(refused(refusal.report)),
+    };
+    let read = match plan_from_workbook(&adapted.workbook) {
+        Ok(read) => read,
+        Err(report) => return Ok(refused(report)),
+    };
+    Ok(OpenedConfiguration {
+        plan: Some(serde_json::to_value(&read.plan).map_err(|error| {
+            JsError::new(&format!("this plan could not be read: {error}"))
+        })?),
+        report: read.report,
+        source: Some(crate::election_config::open::Source::Workbook),
+        sources: Some(read.sources),
+        record: Some(serde_json::to_value(&adapted.summary).map_err(|_| {
+            JsError::new("cannot record the conversion summary")
+        })?),
+    })
 }
 
 /// The zip the wizard hands over when somebody saves.
@@ -1585,6 +1804,40 @@ pub fn save_file_js(
 /// other default is written only where the plan says nothing, so seeding cannot
 /// overwrite an answer somebody already gave — and a second copy of that in
 /// another language is a second opinion about what a profile means.
+/// Start a new plan from a profile: its `seeds`, then everything
+/// `applyProfile` does. For a plan started from nothing only; a plan that was
+/// opened or handed in goes through `applyProfile`, which never writes a seed.
+#[cfg(feature = "election_config_archive")]
+#[wasm_bindgen(js_name = seedNewPlan)]
+pub fn seed_new_plan_js(
+    plan: JsValue,
+    profile: JsValue,
+) -> Result<JsValue, JsError> {
+    let plan = plan_from_js(plan)?;
+    let document: profile::ClientProfile =
+        serde_wasm_bindgen::from_value(profile)
+            .map_err(|error| JsError::new(&format!("bad profile: {error}")))?;
+    let first = |report: Report| {
+        report
+            .problems
+            .first()
+            .map(|problem| problem.message.clone())
+            .unwrap_or_default()
+    };
+    let read = profile::Profile::read(&document).map_err(|report| {
+        JsError::new(&format!("this profile cannot be read: {}", first(report)))
+    })?;
+    let seeded = profile::seed_new_plan(&plan, &read).map_err(|report| {
+        JsError::new(&format!(
+            "this profile cannot seed a plan: {}",
+            first(report)
+        ))
+    })?;
+    seeded
+        .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+        .map_err(|error| JsError::new(&format!("cannot hand back: {error}")))
+}
+
 #[cfg(feature = "election_config_archive")]
 #[wasm_bindgen(js_name = applyProfile)]
 pub fn apply_profile_js(
@@ -1646,6 +1899,12 @@ pub fn read_profile_js(profile: JsValue) -> Result<JsValue, JsError> {
         /// preference about the wizard rather than about the election, which is
         /// why it travels here and not through `defaults`.
         preview_slim: bool,
+        /// What a new plan's signing configuration starts as under this
+        /// profile (its `seeds`, applied to a blank plan exactly as
+        /// `seedNewPlan` applies them). Empty when the profile seeds none.
+        /// The wizard offers it as an explicit "apply the profile's policy"
+        /// on a plan that was opened rather than started, never silently.
+        seeded_signing: crate::election_config::signing_sheet::PlannedSigning,
         warnings: Report,
     }
 
@@ -1655,7 +1914,7 @@ pub fn read_profile_js(profile: JsValue) -> Result<JsValue, JsError> {
         })?;
 
     match profile::Profile::read(&document) {
-        Ok(read) => to_js(&Read {
+        Ok(read) => to_js_plan(&Read {
             id: read.id.clone(),
             display_name: read.display_name.clone(),
             hidden: read
@@ -1666,6 +1925,12 @@ pub fn read_profile_js(profile: JsValue) -> Result<JsValue, JsError> {
             presets: read.presets.clone(),
             only_our_presets: read.only_our_presets,
             preview_slim: read.preview_slim,
+            seeded_signing: profile::seed_new_plan(
+                &crate::election_config::architect::Blueprint::default(),
+                &read,
+            )
+            .map(|plan| plan.signing)
+            .unwrap_or_default(),
             locked: read
                 .locked_paths()
                 .into_iter()
@@ -1929,6 +2194,8 @@ fn build_options(options: JsValue) -> Result<BuildOptions, JsError> {
         // time would mean two ways to say the same thing and one of them stale.
         images: Vec::new(),
         ceremony_policy: Default::default(),
+        // Set by `build_from_historical`, whose census this is about.
+        census_contacts_at_enrollment: false,
     })
 }
 
@@ -2012,6 +2279,23 @@ fn failed(problem: Problem) -> Result<JsValue, JsError> {
 /// that also turns `None` into `null` instead of `undefined` and changes how
 /// bytes serialise, and `compile_plan` hands artifacts across as bytes. One flag,
 /// for the one thing that was wrong.
+/// [`to_js`] for a plan (or a profile's seeded part of one), keeping `null`.
+///
+/// A plan says "never" with `null`: a signing rule's `expires_minutes: null` is
+/// "requests never expire", while an absent one is 60 minutes. `to_js` turns
+/// `None` into `undefined`, which the front end then sends back as absent — so
+/// an opened plan's never-expiring rule came back as a 60-minute one. Plans from
+/// `applyProfile`/`seedNewPlan` already cross as `json_compatible` (with nulls),
+/// so the front end reads nulls in a plan already; this makes every door agree.
+fn to_js_plan<T: Serialize>(value: &T) -> Result<JsValue, JsError> {
+    let serializer = serde_wasm_bindgen::Serializer::new()
+        .serialize_maps_as_objects(true)
+        .serialize_missing_as_null(true);
+    value
+        .serialize(&serializer)
+        .map_err(|error| JsError::new(&format!("could not convert: {error}")))
+}
+
 fn to_js<T: Serialize>(value: &T) -> Result<JsValue, JsError> {
     let serializer =
         serde_wasm_bindgen::Serializer::new().serialize_maps_as_objects(true);
@@ -2070,4 +2354,397 @@ impl CensusCsvReader {
             .map_err(|message| JsError::new(&message))?;
         serde_wasm_bindgen::to_value(&batch).map_err(JsError::from)
     }
+}
+
+// ---------------------------------------------------------------------------
+// Format-2 standalone signing: the same builders the signing companion uses.
+// ---------------------------------------------------------------------------
+
+/// What a standalone page shows about the installed policy.
+#[cfg(feature = "election_config_signing")]
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InstalledSummary {
+    report: Report,
+    tenant_id: Option<String>,
+    policy_sha256: Option<String>,
+    required_approvals: u16,
+    signers: Vec<crate::election_config::signing_policy::EnrolledSigner>,
+}
+
+/// Reads and checks the installation's signing policy (`signing-policy.json`).
+#[cfg(feature = "election_config_signing")]
+#[wasm_bindgen(js_name = readInstalledSigning)]
+pub fn read_installed_signing_js(json: &str) -> Result<JsValue, JsError> {
+    use crate::election_config::standalone_signing::InstalledSigning;
+    match InstalledSigning::read(json) {
+        Ok(installed) => {
+            let digest = installed
+                .policy_sha256()
+                .map_err(|p| JsError::new(&p.message))?;
+            to_js(&InstalledSummary {
+                report: Report::default(),
+                tenant_id: Some(installed.tenant_id.clone()),
+                policy_sha256: Some(digest),
+                required_approvals: installed.signing.required_approvals,
+                signers: installed.signing.signers.clone(),
+            })
+        }
+        Err(report) => to_js(&InstalledSummary {
+            report,
+            tenant_id: None,
+            policy_sha256: None,
+            required_approvals: 0,
+            signers: Vec::new(),
+        }),
+    }
+}
+
+#[cfg(feature = "election_config_signing")]
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RequestOutput {
+    report: Report,
+    /// `request.json`, as written: what approvers open with the delivery.
+    request_json: Option<String>,
+    delivery: Option<File>,
+    code: Option<String>,
+}
+
+#[cfg(feature = "election_config_signing")]
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ConfigurationInput {
+    external_id: String,
+    name: String,
+    revision: u64,
+}
+
+/// The approval request for a plan: compiled as `compilePlan` compiles it
+/// (with the delivery profile's tenant sections), its content as a revision,
+/// bound to the installed policy.
+#[cfg(feature = "election_config_signing")]
+#[wasm_bindgen(js_name = approvalRequest)]
+pub fn approval_request_js(
+    plan: JsValue,
+    options: JsValue,
+    installed_signing: &str,
+    configuration: JsValue,
+) -> Result<JsValue, JsError> {
+    use crate::election_config::manifest::{
+        revision_content_with_algorithm, ConfigurationRevision,
+    };
+    use crate::election_config::standalone_signing::{
+        approval_request, InstalledSigning,
+    };
+    let refused = |report: Report| RequestOutput {
+        report,
+        request_json: None,
+        delivery: None,
+        code: None,
+    };
+    let installed = match InstalledSigning::read(installed_signing) {
+        Ok(installed) => installed,
+        Err(report) => return to_js(&refused(report)),
+    };
+    let configuration: ConfigurationInput =
+        serde_wasm_bindgen::from_value(configuration).map_err(|error| {
+            JsError::new(&format!("bad configuration: {error}"))
+        })?;
+    let plan = plan_from_js(plan)?;
+    let profile = profile_from(&options)?;
+    let sources = sources_from(&options, &plan)?;
+    let tenant = match tenant_package_from(&options)? {
+        Ok(tenant) => tenant,
+        Err(report) => return to_js(&refused(report)),
+    };
+    let options = build_options(options)?;
+    let templates = match TemplateSet::builtin() {
+        Ok(templates) => templates,
+        Err(problem) => return to_js(&refused(Report::from_problem(problem))),
+    };
+    let mut compiled = match architect::compile_plan(architect::Compile {
+        plan: &plan,
+        templates: &templates,
+        options: &options,
+        profile: profile.as_ref(),
+        sources: sources.as_ref(),
+    }) {
+        Ok(compiled) => compiled,
+        Err(report) => return to_js(&refused(report)),
+    };
+    if let Some(tenant) = &tenant {
+        if let Err(problem) =
+            crate::election_config::tenant_package::add_profile_to_layout(
+                &mut compiled.layout,
+                tenant,
+                &compiled.bundle.tenant_id,
+            )
+        {
+            return to_js(&refused(Report::from_problem(problem)));
+        }
+    }
+    let revision = match revision_content_with_algorithm(
+        &compiled,
+        &[],
+        super::design::DesignDigestAlgorithm::V2,
+    ) {
+        Ok(revision) => revision,
+        Err(report) => return to_js(&refused(report)),
+    };
+    let request = match approval_request(
+        &installed,
+        ConfigurationRevision {
+            external_id: configuration.external_id,
+            name: configuration.name,
+            revision: configuration.revision,
+            previous: None,
+        },
+        &revision,
+    ) {
+        Ok(request) => request,
+        Err(report) => return to_js(&refused(report)),
+    };
+    let delivery = match archive::zip(&revision.members) {
+        Ok(bytes) => File {
+            name: revision.delivery_name.clone(),
+            bytes,
+        },
+        Err(problem) => return to_js(&refused(Report::from_problem(problem))),
+    };
+    let request_json = serde_json::to_string_pretty(&request)
+        .map_err(|error| JsError::new(&error.to_string()))?;
+    to_js(&RequestOutput {
+        report: Report::default(),
+        code: Some(request.code.clone()),
+        request_json: Some(request_json),
+        delivery: Some(delivery),
+    })
+}
+
+#[cfg(feature = "election_config_signing")]
+fn read_request(
+    json: &str,
+) -> Result<crate::election_config::standalone_signing::ApprovalRequest, Report>
+{
+    serde_json::from_str(json).map_err(|error| {
+        Report::from_problem(
+            Problem::error(
+                crate::election_config::problem::Code::Unreadable,
+                "request.json",
+                format!("the approval request can't be read: {error}"),
+            )
+            .id("request.unreadable"),
+        )
+    })
+}
+
+/// Checks a request against its delivery and the installed policy: what
+/// every approver and the final signer do before signing anything.
+#[cfg(feature = "election_config_signing")]
+#[wasm_bindgen(js_name = checkApprovalRequest)]
+pub fn check_approval_request_js(
+    installed_signing: &str,
+    request_json: &str,
+    delivery: &[u8],
+) -> Result<JsValue, JsError> {
+    use crate::election_config::standalone_signing::{
+        check_request, InstalledSigning,
+    };
+    let report =
+        InstalledSigning::read(installed_signing).and_then(|installed| {
+            let request = read_request(request_json)?;
+            check_request(&installed, &request, delivery).map(|_| ())
+        });
+    to_js(&match report {
+        Ok(()) => Report::default(),
+        Err(report) => report,
+    })
+}
+
+/// One approval, checked as the importer will count it, before an approver's
+/// page hands it out. A report: empty when it counts.
+#[cfg(feature = "election_config_signing")]
+#[wasm_bindgen(js_name = checkApprovalV2)]
+pub fn check_approval_v2_js(
+    installed_signing: &str,
+    request_json: &str,
+    delivery: &[u8],
+    approval_json: &str,
+) -> Result<JsValue, JsError> {
+    use crate::election_config::standalone_signing::{
+        check_approval, check_request, InstalledSigning,
+    };
+    let now = chrono::DateTime::from_timestamp_millis(browser_now() as i64)
+        .ok_or_else(|| JsError::new("the browser's clock can't be read"))?;
+    let result =
+        InstalledSigning::read(installed_signing).and_then(|installed| {
+            let request = read_request(request_json)?;
+            let checked = check_request(&installed, &request, delivery)?;
+            let approval: crate::election_config::manifest::Approval =
+                serde_json::from_str(approval_json).map_err(|error| {
+                    Report::from_problem(
+                        Problem::error(
+                            crate::election_config::problem::Code::Unreadable,
+                            "approval",
+                            format!("the approval can't be read: {error}"),
+                        )
+                        .id("request.unreadable-approvals"),
+                    )
+                })?;
+            check_approval(&installed, &checked, &approval, now).map(|_| ())
+        });
+    to_js(&match result {
+        Ok(()) => Report::default(),
+        Err(report) => report,
+    })
+}
+
+/// The exact bytes an approver signs for `signer_id`.
+#[cfg(feature = "election_config_signing")]
+#[wasm_bindgen(js_name = approvalPayloadV2)]
+pub fn approval_payload_v2_js(
+    request_json: &str,
+    signer_id: &str,
+) -> Result<String, JsError> {
+    let request = read_request(request_json).map_err(|report| {
+        JsError::new(
+            &report
+                .errors()
+                .map(|p| p.message.clone())
+                .collect::<Vec<_>>()
+                .join("; "),
+        )
+    })?;
+    crate::election_config::manifest::approval_payload_v2(
+        &request.binding,
+        signer_id,
+    )
+    .map_err(|problem| JsError::new(&problem.message))
+}
+
+#[cfg(feature = "election_config_signing")]
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ManifestOutput {
+    report: Report,
+    manifest: Option<File>,
+}
+
+/// The format-2 manifest, once every approval, role and the separation rule
+/// hold under the installed policy at the browser's time. The caller signs
+/// `manifest.bytes` exactly.
+#[cfg(feature = "election_config_signing")]
+#[wasm_bindgen(js_name = assembleManifestV2)]
+pub fn assemble_manifest_v2_js(
+    installed_signing: &str,
+    request_json: &str,
+    delivery: &[u8],
+    approvals_json: &str,
+    final_signer: JsValue,
+) -> Result<JsValue, JsError> {
+    use crate::election_config::standalone_signing::{
+        assemble_manifest, check_request, FinalSigner, InstalledSigning,
+    };
+    let now = chrono::DateTime::from_timestamp_millis(browser_now() as i64)
+        .ok_or_else(|| JsError::new("the browser's clock can't be read"))?;
+    let final_signer: FinalSigner =
+        serde_wasm_bindgen::from_value(final_signer).map_err(|error| {
+            JsError::new(&format!("bad final signer: {error}"))
+        })?;
+    let result =
+        InstalledSigning::read(installed_signing).and_then(|installed| {
+            let request = read_request(request_json)?;
+            let approvals: Vec<crate::election_config::manifest::Approval> =
+                serde_json::from_str(approvals_json).map_err(|error| {
+                    Report::from_problem(
+                        Problem::error(
+                            crate::election_config::problem::Code::Unreadable,
+                            "approvals",
+                            format!("the approvals can't be read: {error}"),
+                        )
+                        .id("request.unreadable-approvals"),
+                    )
+                })?;
+            // Checked here, against the installed policy and its delivery: the
+            // page can't hand the assembly a request that wasn't.
+            let checked = check_request(&installed, &request, delivery)?;
+            let manifest = assemble_manifest(
+                &installed,
+                &checked,
+                approvals,
+                &final_signer,
+                now,
+            )?;
+            manifest.to_bytes().map_err(Report::from_problem)
+        });
+    to_js(&match result {
+        Ok(bytes) => ManifestOutput {
+            report: Report::default(),
+            manifest: Some(File {
+                name: crate::election_config::manifest::MANIFEST_MEMBER
+                    .to_string(),
+                bytes,
+            }),
+        },
+        Err(report) => ManifestOutput {
+            report,
+            manifest: None,
+        },
+    })
+}
+
+#[cfg(feature = "election_config_signing")]
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PackageOutput {
+    report: Report,
+    package: Option<File>,
+}
+
+/// The signed package, only once the importer's full check passes against
+/// the installed policy at the browser's time.
+#[cfg(feature = "election_config_signing")]
+#[wasm_bindgen(js_name = assemblePackageV2)]
+pub fn assemble_package_v2_js(
+    installed_signing: &str,
+    request_json: &str,
+    delivery: &[u8],
+    manifest: &[u8],
+    signature: &[u8],
+    chain_pem: &str,
+) -> Result<JsValue, JsError> {
+    use crate::election_config::standalone_signing::{
+        assemble_verified_package, check_request, InstalledSigning,
+    };
+    let now = chrono::DateTime::from_timestamp_millis(browser_now() as i64)
+        .ok_or_else(|| JsError::new("the browser's clock can't be read"))?;
+    let result =
+        InstalledSigning::read(installed_signing).and_then(|installed| {
+            let request = read_request(request_json)?;
+            let checked = check_request(&installed, &request, delivery)?;
+            assemble_verified_package(
+                &installed, &checked, manifest, signature, chain_pem, now,
+            )
+        });
+    to_js(&match result {
+        Ok(artifact) => PackageOutput {
+            report: Report::default(),
+            package: Some(File::from(&artifact)),
+        },
+        Err(report) => PackageOutput {
+            report,
+            package: None,
+        },
+    })
+}
+
+/// The SPKI pin a format-2 policy enrolls for a certificate (PEM).
+#[cfg(feature = "election_config_signing")]
+#[wasm_bindgen(js_name = spkiPin)]
+pub fn spki_pin_js(certificate_pem: &str) -> Result<String, JsError> {
+    crate::election_config::package_verify::spki_sha256_of_certificate(
+        certificate_pem,
+    )
+    .map_err(|reason| JsError::new(&reason))
 }

@@ -54,6 +54,7 @@ import org.keycloak.userprofile.UserProfile;
 import org.keycloak.userprofile.UserProfileContext;
 import org.keycloak.userprofile.UserProfileProvider;
 import org.keycloak.userprofile.ValidationException;
+import sequent.keycloak.authenticator.EnrollmentDocumentPolicy;
 import sequent.keycloak.authenticator.messaging.ContactDetails;
 import sequent.keycloak.authenticator.messaging.MessageChannel;
 import sequent.keycloak.authenticator.messaging.MessagingAttributes;
@@ -678,11 +679,31 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     AuthenticatorConfigModel config = context.getAuthenticatorConfig();
     Map<String, String> configMap = config.getConfig();
     final String formMode = configMap.get(FORM_MODE);
+    if (!FormMode.LOGIN.getValue().equals(formMode)
+        && EnrollmentDocumentPolicy.isRegistrationRoute(context.getUriInfo())) {
+      // Keycloak renders the page after FormActions and exposes no final Response here.
+      // The stock offline ingress and Keycloak do not set Permissions-Policy. Append without
+      // replacing unrelated transport fields; rendered authenticator pages are merged separately.
+      context
+          .getSession()
+          .getContext()
+          .getHttpResponse()
+          .addHeader(EnrollmentDocumentPolicy.HEADER, EnrollmentDocumentPolicy.NO_DISPLAY_CAPTURE);
+    }
     final boolean passwordRequired =
         Boolean.parseBoolean(Optional.ofNullable(configMap.get(PASSWORD_REQUIRED)).orElse("true"));
 
     Set<String> hiddenProfileAttributes = getHiddenProfileAttributes(configMap);
-    prefillFromLoginHints(context, form, configMap, hiddenProfileAttributes);
+    MultivaluedMap<String, String> hints =
+        prefillFromLoginHints(context, form, configMap, hiddenProfileAttributes);
+
+    // Only the initial render prefills, so a redisplayed form keeps what the voter typed. Coming
+    // back from a later step, it shows what the voter entered then.
+    MultivaluedMap<String, String> formData = new MultivaluedHashMap<>(hints);
+    formData.putAll(Utils.enteredFormData(context.getAuthenticationSession()));
+    if (!formData.isEmpty() && "GET".equals(context.getHttpRequest().getHttpMethod())) {
+      form.setFormData(formData);
+    }
 
     form.setAttribute("passwordRequired", passwordRequired);
     form.setAttribute("formMode", formMode);
@@ -695,7 +716,8 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     checkNotOtherUserAuthenticating(context);
   }
 
-  private void prefillFromLoginHints(
+  /** Marks the locked login hints, and returns the hints the form starts with. */
+  private MultivaluedMap<String, String> prefillFromLoginHints(
       FormContext context,
       LoginFormsProvider form,
       Map<String, String> configMap,
@@ -705,7 +727,7 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
             resolveLoginHintPrefill(context, configMap, hiddenProfileAttributes), () -> form);
 
     if (prefill.isEmpty()) {
-      return;
+      return new MultivaluedHashMap<>();
     }
 
     // The marker is set on every render so locked fields stay locked when the
@@ -715,11 +737,7 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
           LoginHintRegistrationPrefill.READ_ONLY_ATTRIBUTES,
           List.copyOf(prefill.lockedAttributes()));
     }
-
-    // Only the initial render prefills, so a redisplayed form keeps what the voter typed.
-    if ("GET".equals(context.getHttpRequest().getHttpMethod())) {
-      form.setFormData(prefill.writableHints());
-    }
+    return prefill.writableHints();
   }
 
   private LoginHintPrefill.HintResolution resolveLoginHintPrefill(
