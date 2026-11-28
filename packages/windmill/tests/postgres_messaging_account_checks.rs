@@ -210,7 +210,7 @@ async fn the_daily_pass_checks_due_accounts_and_backs_off_from_failing_ones() {
         async move {
             let mut client = pool.get().await.unwrap();
             let tx = client.transaction().await.unwrap();
-            let mut due: Vec<Uuid> = due_accounts(&tx, now)
+            let mut due: Vec<Uuid> = due_accounts(&tx, now, &Endpoints::default())
                 .await
                 .unwrap()
                 .into_iter()

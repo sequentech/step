@@ -115,7 +115,11 @@ pub fn account_summary_with(
         provider_approval: account.provider_approval,
         readiness: account.readiness,
         check: account.status.clone(),
-        identity: Some(account.sender.identity()),
+        identity: Some(
+            super::dispatch::Dispatcher::configured_endpoints()
+                .map(|endpoints| super::accounts::check_identity(&account.sender, endpoints))
+                .unwrap_or_else(|| account.sender.identity()),
+        ),
         public_label: account.sender.public_label(),
         messenger_page: account.sender.messenger_page(),
         callback_blockers: vec![],

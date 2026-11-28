@@ -71,7 +71,15 @@ pub async fn rocket() -> rocket::Rocket<rocket::Build> {
     dotenv().ok();
     init_log_with_filter(true, services::request_logging::enabled);
 
+    let dispatcher = windmill::services::messaging::dispatch::Dispatcher::global()
+        .await
+        .expect("Verify messaging provider configuration before starting Harvest");
+
     let services = HarvestServices::production();
+    routes::fake_provider::warn_if_unmounted(
+        services.messaging_fake_provider_routes,
+        dispatcher.endpoints.fake_provider.as_deref(),
+    );
     let policy =
         services.databases.hasura().await.get().await.expect(
             "The shared operational signing database must be available",

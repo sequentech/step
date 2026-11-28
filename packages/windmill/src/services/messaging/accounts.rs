@@ -25,9 +25,9 @@ use messaging::webhooks::NumberChange as NumberChangeSignal;
 use sequent_core::services::keycloak::get_event_realm;
 use sequent_core::types::keycloak::MESSENGER_PAGE_ATTR_NAME;
 use sequent_core::types::messaging::{
-    purpose_readiness, AccountCheck, AccountSender, CallbackStatus, CheckSource, CredentialName,
-    CredentialRecord, MessageChannel, MessagePurpose, MessagingProvider, NumberChange,
-    ProviderSupport, ReadinessBlocker, NUMBER_CHANGES_KEPT,
+    purpose_readiness, AccountCheck, AccountIdentity, AccountSender, CallbackStatus, CheckSource,
+    CredentialName, CredentialRecord, MessageChannel, MessagePurpose, MessagingProvider,
+    NumberChange, ProviderSupport, ReadinessBlocker, NUMBER_CHANGES_KEPT,
 };
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -116,16 +116,30 @@ pub fn send_readiness(
     account: &MessagingAccount,
     purpose: MessagePurpose,
 ) -> std::result::Result<(), ReadinessBlocker> {
+    send_readiness_with(account, purpose, &Endpoints::default())
+}
+
+pub(super) fn send_readiness_with(
+    account: &MessagingAccount,
+    purpose: MessagePurpose,
+    endpoints: &Endpoints,
+) -> std::result::Result<(), ReadinessBlocker> {
     if account.provider.support() == ProviderSupport::UNSUPPORTED {
         return Err(ReadinessBlocker::UNSUPPORTED_PROVIDER);
     }
     let Some(capabilities) = account.sender.capabilities(account.channel) else {
         return Err(ReadinessBlocker::UNSUPPORTED_PURPOSE);
     };
+    let endpoint = endpoints
+        .endpoint_for(&account.sender)
+        .map_err(|_| ReadinessBlocker::UNSUPPORTED_PROVIDER)?;
+    endpoints
+        .fake_address_for(&account.sender)
+        .map_err(|_| ReadinessBlocker::FAKE_PROVIDER_NOT_CONFIGURED)?;
     let readiness = purpose_readiness(
         &capabilities,
         account.provider_approval,
-        Some(&account.sender.identity()),
+        Some(&account.sender.identity_for_endpoint(endpoint)),
         &account.status,
         purpose,
         None,
@@ -536,7 +550,7 @@ pub async fn replace_checked_credentials(
         return Ok(None);
     };
     if let Some(check) = &check {
-        store_candidate_check(tx, &account, check.clone()).await?;
+        store_candidate_check(tx, &account, check.clone(), endpoints).await?;
         info!(account = %account.id, "credentials replaced after a check that connected");
     }
     Ok(Some(CredentialsOutcome::Replaced(replaced, check)))
@@ -559,10 +573,17 @@ async fn run_check(account: &Account, endpoints: &Endpoints) -> AccountCheck {
             Err(error) => failed(error.to_string()),
         },
     };
-    check.details.identity = Some(account.sender.identity());
+    check.details.identity = Some(check_identity(&account.sender, endpoints));
     check.details.started_at = Some(started_at);
     check.details.attempted_at = None;
     check
+}
+
+pub(super) fn check_identity(sender: &AccountSender, endpoints: &Endpoints) -> AccountIdentity {
+    match endpoints.endpoint_for(sender) {
+        Ok(endpoint) => sender.identity_for_endpoint(endpoint),
+        Err(_) => sender.identity(),
+    }
 }
 
 /// A check's result as the account stores it, with what the check itself
@@ -592,7 +613,14 @@ pub async fn store_check(
     account: &MessagingAccount,
     check: AccountCheck,
 ) -> Result<Option<AccountCheck>> {
-    store(tx, account, check, Some(&account.credentials)).await
+    store(
+        tx,
+        account,
+        check,
+        Some(&account.credentials),
+        &Endpoints::default(),
+    )
+    .await
 }
 
 /// [`store_check`] for a check of credentials saved in the same
@@ -601,8 +629,9 @@ pub async fn store_candidate_check(
     tx: &Transaction<'_>,
     account: &MessagingAccount,
     check: AccountCheck,
+    endpoints: &Endpoints,
 ) -> Result<Option<AccountCheck>> {
-    store(tx, account, check, None).await
+    store(tx, account, check, None, endpoints).await
 }
 
 async fn store(
@@ -610,18 +639,18 @@ async fn store(
     account: &MessagingAccount,
     check: AccountCheck,
     credentials: Option<&BTreeMap<CredentialName, CredentialRecord>>,
+    endpoints: &Endpoints,
 ) -> Result<Option<AccountCheck>> {
     let mut check = with_account_details(account, check);
-    let checked = check
-        .details
-        .identity
-        .clone()
-        .unwrap_or_else(|| account.sender.identity());
+    if !check.is_for(&check_identity(&account.sender, endpoints)) {
+        warn!(account = %account.id, "check not stored: {CHECK_DROPPED_REASON}");
+        return Ok(None);
+    }
     let stored = store_messaging_account_check(
         tx,
         &account.tenant_id,
         &account.id,
-        &checked,
+        &account.sender.identity(),
         credentials,
         &check,
     )
@@ -690,7 +719,13 @@ pub struct StoredCheck {
 /// account. Any answer from the provider is stored as usual.
 pub fn keeps_declared_check(account: &MessagingAccount, check: &AccountCheck) -> bool {
     account.status.details.source == CheckSource::CONFIGURATION_PACKAGE
-        && account.status.is_for(&account.sender.identity())
+        && account.status.is_for(
+            check
+                .details
+                .identity
+                .as_ref()
+                .unwrap_or(&account.sender.identity()),
+        )
         && !check.connected
         && check.reason.as_deref() == Some(PROVIDER_UNREACHABLE)
 }
@@ -719,7 +754,15 @@ pub async fn check_account(
         }));
     }
     Ok(Some(
-        match store_check(tx, &account, check.clone()).await? {
+        match store(
+            tx,
+            &account,
+            check.clone(),
+            Some(&account.credentials),
+            endpoints,
+        )
+        .await?
+        {
             Some(check) => StoredCheck {
                 check,
                 outcome: CheckOutcome::STORED,

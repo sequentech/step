@@ -26,6 +26,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 pub const META_GRAPH_URL: &str = "https://graph.facebook.com";
+const SIMULATOR_AWS_REGION: &str = "us-east-1";
 /// Requests that take longer end as unknown outcomes.
 pub const PROVIDER_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -71,7 +72,50 @@ pub const INFOBIP_URL_ENV: &str = "MESSAGING_INFOBIP_URL";
 /// The endpoint of the AWS services (SES and SNS).
 pub const AWS_ENDPOINT_URL_ENV: &str = "MESSAGING_AWS_ENDPOINT_URL";
 pub const FAKE_PROVIDER_URL_ENV: &str = "MESSAGING_FAKE_PROVIDER_URL";
+pub const PROVIDERS_ENV: &str = "MESSAGING_PROVIDERS";
 pub const FAKE_PROVIDER_NOT_CONFIGURED: &str = "This deployment has no fake provider";
+pub const PROVIDER_CANNOT_BE_SIMULATED: &str =
+    "This deployment simulates every message and this provider has no simulator";
+
+#[allow(non_camel_case_types)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, strum_macros::Display, strum_macros::EnumString,
+)]
+pub enum ProviderPolicy {
+    #[default]
+    ANY,
+    FAKE_ONLY,
+}
+
+#[derive(Clone)]
+pub struct SimulationKey([u8; 32]);
+
+impl std::fmt::Debug for SimulationKey {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("SimulationKey([redacted])")
+    }
+}
+
+impl SimulationKey {
+    pub fn new(secret: &[u8]) -> Result<Self> {
+        use hmac::{Hmac, Mac};
+        let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret)?;
+        mac.update(b"step:messaging:simulation:v1");
+        Ok(Self(mac.finalize().into_bytes().into()))
+    }
+
+    fn credential(&self, account_id: &str, name: CredentialName) -> Result<String> {
+        use hmac::{Hmac, Mac};
+        let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&self.0)?;
+        mac.update(name.to_string().as_bytes());
+        mac.update(b"\0");
+        mac.update(account_id.as_bytes());
+        Ok(format!(
+            "STEPFAKE{}",
+            hex::encode_upper(mac.finalize().into_bytes())
+        ))
+    }
+}
 
 /// Deployment-owned provider addresses. With a fake base configured, the
 /// account selects its destination. The old overrides support deployments
@@ -87,6 +131,8 @@ pub struct Endpoints {
     pub aws: Option<String>,
     /// An optional base shared by the fake Meta, Infobip and AWS adapters.
     pub fake_provider: Option<String>,
+    pub policy: ProviderPolicy,
+    pub simulation_key: Option<SimulationKey>,
 }
 
 /// What the log shows of a deployment address: its host and port only,
@@ -104,12 +150,18 @@ pub fn logged_address(url: &str) -> String {
 
 impl Endpoints {
     /// Read the same way by harvest and windmill.
-    pub fn from_env() -> Self {
+    pub fn from_env() -> Result<Self> {
+        if matches!(
+            std::env::var(PROVIDERS_ENV),
+            Err(std::env::VarError::NotUnicode(_))
+        ) {
+            return Err(anyhow!("{PROVIDERS_ENV} must be ANY or FAKE_ONLY"));
+        }
         Self::from_vars(|name| std::env::var(name).ok())
     }
 
     /// Unset and blank variables are absent.
-    pub fn from_vars(var: impl Fn(&str) -> Option<String>) -> Self {
+    pub fn from_vars(var: impl Fn(&str) -> Option<String>) -> Result<Self> {
         let read = |name: &str| {
             var(name)
                 .map(|value| value.trim().trim_end_matches('/').to_string())
@@ -120,7 +172,19 @@ impl Endpoints {
             infobip: read(INFOBIP_URL_ENV),
             aws: read(AWS_ENDPOINT_URL_ENV),
             fake_provider: read(FAKE_PROVIDER_URL_ENV),
+            policy: var(PROVIDERS_ENV)
+                .filter(|value| !value.trim().is_empty())
+                .map(|value| value.trim().parse())
+                .transpose()
+                .map_err(|_| anyhow!("{PROVIDERS_ENV} must be ANY or FAKE_ONLY"))?
+                .unwrap_or_default(),
+            simulation_key: None,
         };
+        if endpoints.policy == ProviderPolicy::FAKE_ONLY && endpoints.fake_provider.is_none() {
+            return Err(anyhow!(
+                "{FAKE_PROVIDER_URL_ENV} is required by {PROVIDERS_ENV}=FAKE_ONLY"
+            ));
+        }
         for (name, value) in [
             (META_GRAPH_URL_ENV, &endpoints.meta_graph),
             (INFOBIP_URL_ENV, &endpoints.infobip),
@@ -135,18 +199,57 @@ impl Endpoints {
         }
         if let Some(address) = &endpoints.fake_provider {
             tracing::info!(
+                policy = %endpoints.policy,
                 "{FAKE_PROVIDER_URL_ENV} is configured ({})",
                 logged_address(address)
             );
         }
-        endpoints
+        Ok(endpoints)
     }
 
-    /// Resolve the simulator only for an account that explicitly selects it.
+    pub fn endpoint_for(&self, sender: &AccountSender) -> Result<ProviderEndpoint> {
+        match (self.policy, sender.provider_endpoint()) {
+            (ProviderPolicy::FAKE_ONLY, Some(_)) => Ok(ProviderEndpoint::FAKE_PROVIDER),
+            (ProviderPolicy::FAKE_ONLY, None) => Err(anyhow!(PROVIDER_CANNOT_BE_SIMULATED)),
+            (ProviderPolicy::ANY, endpoint) => Ok(endpoint.unwrap_or_default()),
+        }
+    }
+
+    /// For an account with real credentials that the deployment forces to
+    /// the simulator, replace the entire outbound credential set.
+    pub fn simulated_credentials(
+        &self,
+        account_id: &str,
+        sender: &AccountSender,
+    ) -> Result<Option<BTreeMap<CredentialName, String>>> {
+        if self.policy != ProviderPolicy::FAKE_ONLY
+            || sender.provider_endpoint() != Some(ProviderEndpoint::PROVIDER)
+        {
+            return Ok(None);
+        }
+        let key = self
+            .simulation_key
+            .as_ref()
+            .ok_or_else(|| anyhow!("Simulator credentials are unavailable"))?;
+        let provider = sender.provider();
+        let names = match provider {
+            MessagingProvider::AWS_SES | MessagingProvider::AWS_SNS => {
+                provider.accepted_credentials()
+            }
+            _ => provider.required_credentials(),
+        };
+        names
+            .into_iter()
+            .map(|name| Ok((name, key.credential(account_id, name)?)))
+            .collect::<Result<BTreeMap<_, _>>>()
+            .map(Some)
+    }
+
+    /// Resolve the simulator when the account or deployment selects it.
     /// Missing or invalid deployment configuration must never fall back to
     /// the account's real provider.
     pub fn fake_address_for(&self, sender: &AccountSender) -> Result<Option<String>> {
-        if sender.provider_endpoint() != Some(ProviderEndpoint::FAKE_PROVIDER) {
+        if self.endpoint_for(sender)? != ProviderEndpoint::FAKE_PROVIDER {
             return Ok(None);
         }
         let segment = match sender.provider() {
@@ -248,14 +351,26 @@ pub async fn build(
     let address = fake
         .as_deref()
         .or_else(|| endpoints.deployment_address(provider));
+    let mut account = account.clone();
+    if let Some(credentials) = endpoints.simulated_credentials(&account.id, &account.sender)? {
+        account.credentials = credentials;
+    }
     for credential in provider.required_credentials() {
         account
             .credential(credential)
             .map_err(|_| anyhow!(missing_credential_reason(credential)))?;
     }
-    let mut account = account.clone();
     if let Some(address) = address {
         Endpoints::apply_address(&mut account.sender, address);
+    }
+    if fake.is_some() {
+        if let AccountSender::AWS_SES { region, .. } | AccountSender::AWS_SNS { region, .. } =
+            &mut account.sender
+        {
+            // A fake endpoint can sign any region. Avoid the workload
+            // metadata fallback for accounts without a stored region.
+            region.get_or_insert_with(|| SIMULATOR_AWS_REGION.to_string());
+        }
     }
     Ok(match &account.sender {
         AccountSender::WHATSAPP_CLOUD_API { .. } => Box::new(whatsapp::WhatsAppSender::new(
@@ -586,7 +701,8 @@ mod tests {
             ),
             (INFOBIP_URL_ENV, "http://harvest:8400/fake-provider/infobip"),
             (AWS_ENDPOINT_URL_ENV, "  "),
-        ]));
+        ]))
+        .unwrap();
         assert_eq!(
             endpoints.meta_graph.as_deref(),
             Some("http://harvest:8400/fake-provider/meta")
@@ -596,7 +712,7 @@ mod tests {
             Some("http://harvest:8400/fake-provider/infobip")
         );
         assert_eq!(endpoints.aws, None);
-        let unset = Endpoints::from_vars(vars(&[]));
+        let unset = Endpoints::from_vars(vars(&[])).unwrap();
         assert_eq!(
             (unset.meta_graph, unset.infobip, unset.aws),
             (None, None, None)
@@ -655,7 +771,8 @@ mod tests {
         let endpoints = Endpoints::from_vars(vars(&[(
             "MESSAGING_FAKE_PROVIDER_URL",
             "http://harvest:8400/fake-provider/",
-        )]));
+        )]))
+        .unwrap();
         let mut senders = [
             (serde_json::to_value(whatsapp(None)).unwrap(), "meta"),
             (
@@ -700,6 +817,108 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn fake_only_does_not_build_a_real_adapter_when_simulation_credentials_are_unavailable() {
+        let endpoints = Endpoints::from_vars(vars(&[
+            ("MESSAGING_PROVIDERS", "FAKE_ONLY"),
+            (FAKE_PROVIDER_URL_ENV, "http://127.0.0.1:9/fake-provider"),
+        ]))
+        .unwrap();
+        let error = build(
+            &account(MessageChannel::VIBER, viber("https://abc.api.infobip.com")),
+            &reqwest::Client::new(),
+            &endpoints,
+        )
+        .await
+        .err()
+        .expect("the account must not send with its real credentials");
+        assert_eq!(error.to_string(), "Simulator credentials are unavailable");
+    }
+
+    #[test]
+    fn unknown_policy_and_missing_fake_only_address_are_refused() {
+        let invalid = Endpoints::from_vars(vars(&[(PROVIDERS_ENV, "FAKE-ONLY")])).unwrap_err();
+        assert_eq!(
+            invalid.to_string(),
+            "MESSAGING_PROVIDERS must be ANY or FAKE_ONLY"
+        );
+        let missing = Endpoints::from_vars(vars(&[(PROVIDERS_ENV, "FAKE_ONLY")])).unwrap_err();
+        assert_eq!(
+            missing.to_string(),
+            "MESSAGING_FAKE_PROVIDER_URL is required by MESSAGING_PROVIDERS=FAKE_ONLY"
+        );
+    }
+
+    #[tokio::test]
+    async fn fake_only_replaces_real_credentials_before_sending() {
+        let real = TestServer::start(vec![]).await;
+        let fake = TestServer::start(vec![Reply::Json(
+            200,
+            json!({
+                "messages": [{"messageId": "k:1"}]
+            }),
+        )])
+        .await;
+        let mut endpoints = Endpoints::from_vars(vars(&[
+            (PROVIDERS_ENV, "FAKE_ONLY"),
+            (FAKE_PROVIDER_URL_ENV, &fake.base_url),
+        ]))
+        .unwrap();
+        endpoints.simulation_key = Some(SimulationKey::new(b"simulation test").unwrap());
+        let account = account(MessageChannel::VIBER, viber(&real.base_url));
+        let sender = build(&account, &reqwest::Client::new(), &endpoints)
+            .await
+            .unwrap();
+        assert!(matches!(
+            sender.send(&viber_notice()).await,
+            SendOutcome::Accepted { .. }
+        ));
+        assert!(real.requests().is_empty());
+        let requests = fake.requests();
+        assert_eq!(requests[0].path, "/infobip/viber/2/messages");
+        let auth = requests[0].header("authorization").unwrap();
+        assert!(auth.starts_with("App STEPFAKE"));
+        assert!(!auth.contains("key-1"));
+    }
+
+    #[tokio::test]
+    async fn simulated_aws_checks_without_a_saved_region_use_a_local_default() {
+        let fake = TestServer::start(vec![Reply::Raw(
+            200,
+            "text/xml",
+            concat!(
+                "<GetSMSSandboxAccountStatusResponse xmlns=\"http://sns.amazonaws.com/doc/2010-03-31/\">",
+                "<GetSMSSandboxAccountStatusResult><IsInSandbox>false</IsInSandbox>",
+                "</GetSMSSandboxAccountStatusResult><ResponseMetadata><RequestId>test</RequestId>",
+                "</ResponseMetadata></GetSMSSandboxAccountStatusResponse>"
+            )
+            .to_string(),
+        )]).await;
+        let mut endpoints = Endpoints::from_vars(vars(&[
+            (PROVIDERS_ENV, "FAKE_ONLY"),
+            (FAKE_PROVIDER_URL_ENV, &fake.base_url),
+        ]))
+        .unwrap();
+        endpoints.simulation_key = Some(SimulationKey::new(b"simulation test").unwrap());
+        let sender = serde_json::from_value(json!({
+            "provider": "AWS_SNS",
+            "sender_id": "Elections"
+        }))
+        .unwrap();
+        let adapter = build(
+            &account(MessageChannel::SMS, sender),
+            &reqwest::Client::new(),
+            &endpoints,
+        )
+        .await
+        .unwrap();
+        assert!(adapter.check().await.connected);
+        let requests = fake.requests();
+        let auth = requests[0].header("authorization").unwrap();
+        assert!(auth.contains("Credential=STEPFAKE"));
+        assert!(auth.contains("/us-east-1/sns/aws4_request"));
+    }
+
+    #[tokio::test]
     async fn infobip_sends_to_the_deployment_address() {
         let server = TestServer::start(vec![Reply::Json(
             200,
@@ -733,7 +952,8 @@ mod tests {
         let endpoints = Endpoints::from_vars(vars(&[
             (FAKE_PROVIDER_URL_ENV, &fake.base_url),
             (INFOBIP_URL_ENV, &fake.base_url),
-        ]));
+        ]))
+        .unwrap();
         let mut wire = serde_json::to_value(viber(&real.base_url)).unwrap();
         wire["provider_endpoint"] = json!("FAKE_PROVIDER");
         let fake_sender = serde_json::from_value(wire).unwrap();
@@ -764,7 +984,7 @@ mod tests {
         }))
         .unwrap();
         let endpoints =
-            Endpoints::from_vars(vars(&[(FAKE_PROVIDER_URL_ENV, "http://127.0.0.1:9")]));
+            Endpoints::from_vars(vars(&[(FAKE_PROVIDER_URL_ENV, "http://127.0.0.1:9")])).unwrap();
         let error = build(
             &account(MessageChannel::SMS, sender),
             &reqwest::Client::new(),

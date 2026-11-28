@@ -6,10 +6,8 @@
 //!
 //! `MESSAGING_FAKE_PROVIDER_ROUTES=ENABLED` mounts these routes under
 //! `/fake-provider`; that is all the variable does, and nothing else reads
-//! it. Senders reach them only because the deployment's provider endpoint
-//! variables (`MESSAGING_META_GRAPH_URL`, `MESSAGING_INFOBIP_URL`,
-//! `MESSAGING_AWS_ENDPOINT_URL`) point here, as they would point at any
-//! provider. The routes are internal, like the rest of harvest.
+//! it. Set `MESSAGING_FAKE_PROVIDER_URL` to Harvest's fake provider base
+//! to use the internal routes as the deployment's simulator.
 //!
 //! - They answer the providers' send and check requests with the
 //!   providers' normal success shapes. Every message is accepted.
@@ -59,6 +57,7 @@ use windmill::postgres::tenant::get_tenant_ids;
 use windmill::services::messaging::accounts::{
     runtime_account, CALLBACK_NOT_CONFIGURED,
 };
+use windmill::services::messaging::dispatch::Dispatcher;
 use windmill::services::messaging::keys::{tenant_key, TenantKey};
 use windmill::services::vault::decrypt_with_master_secret;
 
@@ -66,6 +65,27 @@ use windmill::services::vault::decrypt_with_master_secret;
 pub const FAKE_PROVIDER_ROUTES_ENV: &str = "MESSAGING_FAKE_PROVIDER_ROUTES";
 /// Where the routes are mounted.
 pub const BASE: &str = "/fake-provider";
+
+pub(crate) fn warn_if_unmounted(
+    routes: FakeProviderRoutes,
+    configured_url: Option<&str>,
+) {
+    if routes == FakeProviderRoutes::DISABLED
+        && configured_url
+            .and_then(|url| reqwest::Url::parse(url).ok())
+            .is_some_and(|url| {
+                url.path().trim_end_matches('/') == BASE
+                    && url.host_str().is_some_and(|host| {
+                        matches!(
+                            host,
+                            "harvest" | "localhost" | "127.0.0.1" | "[::1]"
+                        ) || host.starts_with("harvest.step-apps.svc.")
+                    })
+            })
+    {
+        warn!("The fake provider points to Harvest, but MESSAGING_FAKE_PROVIDER_ROUTES is disabled");
+    }
+}
 /// How many messages the list keeps per tenant; older ones are dropped. A
 /// bulk send in one tenant never pushes another tenant's messages out.
 pub const CAPACITY: usize = 1000;
@@ -697,8 +717,24 @@ async fn signed_by(
     request: &AwsRequest,
     body: &[u8],
 ) -> Result<Senders, Refused> {
+    let endpoints = &Dispatcher::global()
+        .await
+        .map_err(|_| Refused::ACCOUNTS_UNREADABLE)?
+        .endpoints;
     let mut signed = vec![];
     for account in senders.0 {
+        if let Some(credentials) = endpoints
+            .simulated_credentials(&account.id.to_string(), &account.sender)
+            .map_err(|_| Refused::ACCOUNTS_UNREADABLE)?
+        {
+            if credentials
+                .get(&CredentialName::AWS_SECRET_ACCESS_KEY)
+                .is_some_and(|secret| request.signed_with(body, secret))
+            {
+                signed.push(account);
+            }
+            continue;
+        }
         match account_credential(
             databases,
             &account,
@@ -767,8 +803,25 @@ async fn credentialed(
     let pool = databases.hasura().await;
     let mut client = pool.get().await?;
     let tx = client.transaction().await?;
+    let endpoints = &Dispatcher::global().await?.endpoints;
     let mut found = vec![];
     for account in candidates {
+        if let Some(credentials) = endpoints
+            .simulated_credentials(&account.id.to_string(), &account.sender)?
+        {
+            if credentials
+                .get(&credential)
+                .is_some_and(|value| same_secret(value, presented))
+            {
+                found.push(account);
+            }
+            continue;
+        }
+        if endpoints.fake_provider.is_some()
+            && endpoints.fake_address_for(&account.sender)?.is_none()
+        {
+            continue;
+        }
         match runtime_account(&tx, &account).await {
             Ok(runtime) => {
                 if runtime

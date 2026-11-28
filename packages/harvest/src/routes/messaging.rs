@@ -1049,9 +1049,14 @@ pub async fn upsert_messaging_account(
     // The candidate's check describes the account as saved: it is its
     // status, and readiness comes from it again.
     if let Some(check) = &candidate_check {
-        store_candidate_check(&tx, &account, check.clone())
-            .await
-            .map_err(internal)?;
+        store_candidate_check(
+            &tx,
+            &account,
+            check.clone(),
+            &dispatcher().await?.endpoints,
+        )
+        .await
+        .map_err(internal)?;
     }
     tx.commit().await.map_err(|e| internal(e.into()))?;
     kick_audit_log_outbox();
