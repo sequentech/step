@@ -15,11 +15,12 @@
 
 use std::fmt;
 
+use anyhow::{anyhow, ensure, Result};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use strum_macros::{Display, EnumIter, EnumString};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 /// The format a sealed trustee keys file declares.
 pub const SEALED_TRUSTEE_KEYS_FORMAT: &str = "sequent-trustee-keys-v1";
@@ -34,6 +35,8 @@ pub const TRUSTEE_KEYS_KEY_PREFIX: &str = "trustee-keys/";
 pub const MAX_SEALABLE_NAME_BYTES: usize = 64;
 /// The most bytes a sealed file's `sealed` decodes to.
 pub const MAX_SEALED_BYTES: usize = 2048;
+/// The most bytes of keys the service seals: it seals 1 to this many.
+pub const MAX_TRUSTEE_KEYS_BYTES: usize = 1024;
 
 /// The longest election event, keys ceremony or tally session id the service
 /// takes, in bytes.
@@ -70,6 +73,22 @@ impl fmt::Debug for TrusteeKeysSeal {
 impl Drop for TrusteeKeysSeal {
     fn drop(&mut self) {
         self.keys.zeroize();
+    }
+}
+
+impl TrusteeKeysSeal {
+    /// The request that seals `keys` for a keys ceremony of an election
+    /// event.
+    pub fn new(
+        election_event_id: String,
+        keys_ceremony_id: String,
+        keys: &[u8],
+    ) -> TrusteeKeysSeal {
+        TrusteeKeysSeal {
+            election_event_id,
+            keys_ceremony_id,
+            keys: STANDARD.encode(keys),
+        }
     }
 }
 
@@ -165,6 +184,29 @@ impl fmt::Debug for OpenedTrusteeKeys {
 impl Drop for OpenedTrusteeKeys {
     fn drop(&mut self) {
         self.keys.zeroize();
+    }
+}
+
+impl OpenedTrusteeKeys {
+    /// The opened keys, decoded into a buffer that is overwritten when it is
+    /// dropped. Keys that are not base64, or longer than
+    /// [`MAX_TRUSTEE_KEYS_BYTES`], are refused without being quoted.
+    pub fn decode(&self) -> Result<Zeroizing<Vec<u8>>> {
+        ensure!(
+            self.keys.len() <= MAX_TRUSTEE_KEYS_BYTES.div_ceil(3) * 4,
+            "the opened keys are too long"
+        );
+        // Room for the whole decoding, so the buffer is never moved.
+        let mut keys =
+            Zeroizing::new(Vec::with_capacity(self.keys.len() / 4 * 3 + 3));
+        STANDARD
+            .decode_vec(&self.keys, &mut *keys)
+            .map_err(|_| anyhow!("the opened keys are not base64"))?;
+        ensure!(
+            keys.len() <= MAX_TRUSTEE_KEYS_BYTES,
+            "the opened keys are too long"
+        );
+        Ok(keys)
     }
 }
 

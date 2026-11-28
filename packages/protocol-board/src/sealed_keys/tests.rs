@@ -505,3 +505,40 @@ fn an_error_answer_reads_with_a_known_code_an_unknown_code_or_none() {
         assert_eq!(none.known_code(), None, "{wire}");
     }
 }
+
+#[test]
+fn a_seal_request_carries_its_keys_as_padded_base64() {
+    let keys = b"a keys file's text";
+    let seal =
+        TrusteeKeysSeal::new(EVENT.to_string(), CEREMONY.to_string(), keys);
+    assert_eq!(seal.election_event_id, EVENT);
+    assert_eq!(seal.keys_ceremony_id, CEREMONY);
+    assert_eq!(seal.keys, STANDARD.encode(keys));
+}
+
+#[test]
+fn opened_keys_decode_up_to_the_limit_and_refuse_anything_else_unquoted() {
+    let opened = |keys: String| OpenedTrusteeKeys { keys };
+    let text = b"a keys file's text";
+    let decoded = opened(STANDARD.encode(text)).decode().unwrap();
+    assert_eq!(decoded.as_slice(), text);
+
+    let at_limit = vec![7u8; MAX_TRUSTEE_KEYS_BYTES];
+    let decoded = opened(STANDARD.encode(&at_limit)).decode().unwrap();
+    assert_eq!(decoded.as_slice(), at_limit.as_slice());
+
+    for bad in [
+        STANDARD.encode(vec![7u8; MAX_TRUSTEE_KEYS_BYTES + 1]),
+        "A".repeat(MAX_TRUSTEE_KEYS_BYTES * 2),
+        "not base64, but a token-like value".to_string(),
+        KEYS.trim_end_matches('=').to_string(),
+    ] {
+        match opened(bad.clone()).decode() {
+            Ok(_) => panic!("decoded {bad}"),
+            Err(error) => {
+                let error = format!("{error:#}");
+                assert!(!error.contains(&bad), "{error}");
+            }
+        }
+    }
+}

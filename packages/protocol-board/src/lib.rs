@@ -84,7 +84,8 @@ pub use encoding::{
 };
 pub use ids::BoardName;
 pub use keyring::KeyRing;
-pub use secrets::{TrusteePublicKeys, TrusteeSecrets};
+pub use secrets::{SealableKeys, TrusteePublicKeys, TrusteeSecrets};
+pub use sequent_core::types::ceremonies::TrusteeKeysCustody;
 pub use sequent_core::types::protocol_board::ProtocolBoardKind;
 pub use tally::{
     transition as tally_transition, TallyBoardReading, TallyBoardRef,

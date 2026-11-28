@@ -458,7 +458,7 @@ pub async fn event_updates(
     Ok(TrusteeEventUpdates {
         boards,
         actions,
-        sealed_boards: Vec::new(),
+        sealed_boards: None,
     })
 }
 

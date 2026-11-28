@@ -27,6 +27,46 @@ pub(crate) struct Request {
 pub(crate) fn platform(
     answers: Vec<(u16, &str)>,
 ) -> (PlatformClient, JoinHandle<Vec<Request>>) {
+    let (url, server) = serve(answers);
+    let client = PlatformClient::new(
+        &format!("{url}/v1/graphql"),
+        Credentials {
+            keycloak_url: url,
+            realm: "tenant-fixture".into(),
+            client_id: "api-key-client".into(),
+            client_secret: None,
+            otp_file: None,
+            keycloak_ca_file: None,
+            username: "trustee1".into(),
+            password: "fixture-password".into(),
+        },
+    )
+    .unwrap();
+    (client, server)
+}
+
+/// A platform whose client logs in as its client's service account.
+fn platform_as_service_account(
+    answers: Vec<(u16, &str)>,
+) -> (PlatformClient, JoinHandle<Vec<Request>>) {
+    let (url, server) = serve(answers);
+    let client = PlatformClient::with_login(
+        &format!("{url}/v1/graphql"),
+        Login::ClientCredentials(ServiceAccount {
+            keycloak_url: url,
+            realm: "tenant-fixture".into(),
+            client_id: "sealed-trustee-client".into(),
+            client_secret: "fixture-client-secret".into(),
+            keycloak_ca_file: None,
+        }),
+    )
+    .unwrap();
+    (client, server)
+}
+
+/// A server on a free local port that answers each request it gets with the
+/// next of `answers`, and returns the requests: its URL and its thread.
+fn serve(answers: Vec<(u16, &str)>) -> (String, JoinHandle<Vec<Request>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -91,21 +131,7 @@ pub(crate) fn platform(
         }
         requests
     });
-    let client = PlatformClient::new(
-        &format!("{url}/v1/graphql"),
-        Credentials {
-            keycloak_url: url,
-            realm: "tenant-fixture".into(),
-            client_id: "api-key-client".into(),
-            client_secret: None,
-            otp_file: None,
-            keycloak_ca_file: None,
-            username: "trustee1".into(),
-            password: "fixture-password".into(),
-        },
-    )
-    .unwrap();
-    (client, server)
+    (url, server)
 }
 
 fn report() -> TrusteeReport {
@@ -394,4 +420,56 @@ async fn board_headers_renew_a_due_token_or_log_in_again() {
     assert!(grants[1].contains("refresh_token=refresh-1"), "{grants:?}");
     assert!(grants[2].contains("refresh_token=refresh-2"), "{grants:?}");
     assert!(grants[3].contains("grant_type=password"), "{grants:?}");
+}
+
+/// The form fields of a token request, by name.
+fn form_fields(request: &Request) -> HashMap<String, String> {
+    assert_eq!(
+        request.line,
+        "POST /realms/tenant-fixture/protocol/openid-connect/token HTTP/1.1"
+    );
+    String::from_utf8_lossy(&request.body)
+        .split('&')
+        .filter_map(|field| field.split_once('='))
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_service_account_logs_in_with_the_client_credentials_grant_alone() {
+    let (mut client, server) =
+        platform_as_service_account(vec![(200, TOKEN), (200, BOARDS)]);
+    client.list().await.unwrap();
+    let requests = server.join().unwrap();
+    assert_eq!(requests.len(), 2);
+
+    let mut names: Vec<_> = form_fields(&requests[0]).into_keys().collect();
+    names.sort_unstable();
+    assert_eq!(names, ["client_id", "client_secret", "grant_type"]);
+    let fields = form_fields(&requests[0]);
+    assert_eq!(fields["grant_type"], "client_credentials");
+    assert_eq!(fields["client_id"], "sealed-trustee-client");
+    assert_eq!(fields["client_secret"], "fixture-client-secret");
+    graphql_body(&requests[1]);
+}
+
+/// A due token is replaced by a new grant, even when Keycloak sent a
+/// refresh token with it.
+#[tokio::test]
+async fn a_service_account_renews_its_token_with_a_new_grant() {
+    use protocol_board::trustee_sessions::RequestHeaders;
+
+    const DUE: &str = r#"{"access_token":"due-token","expires_in":0,"refresh_token":"refresh-1"}"#;
+    let (client, server) =
+        platform_as_service_account(vec![(200, DUE), (200, TOKEN)]);
+    let headers = client.board_headers();
+    assert_eq!(headers.headers().await.unwrap(), bearer("due-token"));
+    assert_eq!(headers.headers().await.unwrap(), bearer("issued-token"));
+    let requests = server.join().unwrap();
+    assert_eq!(requests.len(), 2);
+    for request in &requests {
+        let fields = form_fields(request);
+        assert_eq!(fields["grant_type"], "client_credentials");
+        assert!(!fields.contains_key("refresh_token"), "{fields:?}");
+    }
 }

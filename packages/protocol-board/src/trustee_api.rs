@@ -57,10 +57,11 @@ pub struct TrusteeEventUpdates {
     pub boards: Vec<TrusteeBoard>,
     #[serde(default)]
     pub actions: Vec<TrusteeAction>,
-    /// The DKG boards whose keys this trustee has sealed to the HSM. Left out
-    /// when there are none, as older platforms answer.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub sealed_boards: Vec<BoardName>,
+    /// The DKG boards whose keys this trustee has sealed to the HSM. Absent
+    /// when the platform doesn't say, as older platforms answer; present,
+    /// even empty, it is the whole list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sealed_boards: Option<Vec<BoardName>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -665,18 +666,33 @@ mod tests {
         });
         let updates: TrusteeEventUpdates =
             serde_json::from_value(legacy.clone()).unwrap();
-        assert!(updates.sealed_boards.is_empty());
+        assert_eq!(updates.sealed_boards, None);
         assert_eq!(serde_json::to_value(&updates).unwrap(), legacy);
 
         let mut sealed = legacy;
         sealed["sealed_boards"] = json!([DKG_NAME]);
         let updates: TrusteeEventUpdates =
             serde_json::from_value(sealed.clone()).unwrap();
-        assert_eq!(updates.sealed_boards, vec![board_name(DKG_NAME)]);
+        assert_eq!(updates.sealed_boards, Some(vec![board_name(DKG_NAME)]));
         assert_eq!(serde_json::to_value(&updates).unwrap(), sealed);
 
         sealed["sealed_boards"] = json!(["../dkg"]);
         assert!(serde_json::from_value::<TrusteeEventUpdates>(sealed).is_err());
+    }
+
+    /// An empty list is an answer: none of the trustee's boards are sealed.
+    /// It reads as such and is written back.
+    #[test]
+    fn updates_with_an_empty_sealed_boards_list_read_and_write_it() {
+        let wire = json!({
+            "boards": [{"name": DKG_NAME, "kind": "DKG", "parent": null}],
+            "actions": [],
+            "sealed_boards": []
+        });
+        let updates: TrusteeEventUpdates =
+            serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(updates.sealed_boards, Some(Vec::new()));
+        assert_eq!(serde_json::to_value(&updates).unwrap(), wire);
     }
 
     const SERVICE_ERROR: &str = "the key service said so";
