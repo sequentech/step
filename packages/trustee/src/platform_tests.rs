@@ -18,15 +18,57 @@ const BOARDS: &str = r#"{"data":{"list_trustee_boards":{"boards":[{"name":"dkg_d
 const ACCEPTED: &str = r#"{"data":{"report_trustee_board":{"accepted":true}}}"#;
 
 pub(crate) struct Request {
-    line: String,
-    headers: HashMap<String, String>,
-    body: Vec<u8>,
+    pub(crate) line: String,
+    pub(crate) headers: HashMap<String, String>,
+    pub(crate) body: Vec<u8>,
 }
 
 /// Own the bound port and use bounded I/O; no backend services are required.
 pub(crate) fn platform(
     answers: Vec<(u16, &str)>,
 ) -> (PlatformClient, JoinHandle<Vec<Request>>) {
+    let (url, server) = serve(answers);
+    let client = PlatformClient::new(
+        &format!("{url}/v1/graphql"),
+        Credentials {
+            keycloak_url: url,
+            realm: "tenant-fixture".into(),
+            client_id: "api-key-client".into(),
+            client_secret: None,
+            otp_file: None,
+            keycloak_ca_file: None,
+            username: "trustee1".into(),
+            password: "fixture-password".into(),
+        },
+    )
+    .unwrap();
+    (client, server)
+}
+
+/// A platform whose client logs in as its client's service account.
+fn platform_as_service_account(
+    answers: Vec<(u16, &str)>,
+) -> (PlatformClient, JoinHandle<Vec<Request>>) {
+    let (url, server) = serve(answers);
+    let client = PlatformClient::with_login(
+        &format!("{url}/v1/graphql"),
+        Login::ClientCredentials(ServiceAccount {
+            keycloak_url: url,
+            realm: "tenant-fixture".into(),
+            client_id: "sealed-trustee-client".into(),
+            client_secret: "fixture-client-secret".into(),
+            keycloak_ca_file: None,
+        }),
+    )
+    .unwrap();
+    (client, server)
+}
+
+/// A server on a free local port that answers each request it gets with the
+/// next of `answers`, and returns the requests: its URL and its thread.
+pub(crate) fn serve(
+    answers: Vec<(u16, &str)>,
+) -> (String, JoinHandle<Vec<Request>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -91,21 +133,7 @@ pub(crate) fn platform(
         }
         requests
     });
-    let client = PlatformClient::new(
-        &format!("{url}/v1/graphql"),
-        Credentials {
-            keycloak_url: url,
-            realm: "tenant-fixture".into(),
-            client_id: "api-key-client".into(),
-            client_secret: None,
-            otp_file: None,
-            keycloak_ca_file: None,
-            username: "trustee1".into(),
-            password: "fixture-password".into(),
-        },
-    )
-    .unwrap();
-    (client, server)
+    (url, server)
 }
 
 fn report() -> TrusteeReport {
@@ -271,6 +299,7 @@ async fn updates_fetch_boards_and_actions_together_and_results_need_acknowledgem
         },
         outcome: protocol_board::TrusteeActionOutcome::Failed {
             detail: "keys unavailable".into(),
+            code: None,
         },
     };
     client.action_result(&result).await.unwrap();
@@ -326,6 +355,7 @@ async fn action_results_require_explicit_acknowledgement_and_are_retried() {
         },
         outcome: protocol_board::TrusteeActionOutcome::Failed {
             detail: "keys unavailable".into(),
+            code: None,
         },
     };
     for rejected in [
@@ -392,4 +422,131 @@ async fn board_headers_renew_a_due_token_or_log_in_again() {
     assert!(grants[1].contains("refresh_token=refresh-1"), "{grants:?}");
     assert!(grants[2].contains("refresh_token=refresh-2"), "{grants:?}");
     assert!(grants[3].contains("grant_type=password"), "{grants:?}");
+}
+
+/// The form fields of a token request, by name.
+fn form_fields(request: &Request) -> HashMap<String, String> {
+    assert_eq!(
+        request.line,
+        "POST /realms/tenant-fixture/protocol/openid-connect/token HTTP/1.1"
+    );
+    String::from_utf8_lossy(&request.body)
+        .split('&')
+        .filter_map(|field| field.split_once('='))
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_service_account_logs_in_with_the_client_credentials_grant_alone() {
+    let (mut client, server) =
+        platform_as_service_account(vec![(200, TOKEN), (200, BOARDS)]);
+    client.list().await.unwrap();
+    let requests = server.join().unwrap();
+    assert_eq!(requests.len(), 2);
+
+    let mut names: Vec<_> = form_fields(&requests[0]).into_keys().collect();
+    names.sort_unstable();
+    assert_eq!(names, ["client_id", "client_secret", "grant_type"]);
+    let fields = form_fields(&requests[0]);
+    assert_eq!(fields["grant_type"], "client_credentials");
+    assert_eq!(fields["client_id"], "sealed-trustee-client");
+    assert_eq!(fields["client_secret"], "fixture-client-secret");
+    graphql_body(&requests[1]);
+}
+
+/// A due token is replaced by a new grant, even when Keycloak sent a
+/// refresh token with it.
+#[tokio::test]
+async fn a_service_account_renews_its_token_with_a_new_grant() {
+    use protocol_board::trustee_sessions::RequestHeaders;
+
+    const DUE: &str = r#"{"access_token":"due-token","expires_in":0,"refresh_token":"refresh-1"}"#;
+    let (client, server) =
+        platform_as_service_account(vec![(200, DUE), (200, TOKEN)]);
+    let headers = client.board_headers();
+    assert_eq!(headers.headers().await.unwrap(), bearer("due-token"));
+    assert_eq!(headers.headers().await.unwrap(), bearer("issued-token"));
+    let requests = server.join().unwrap();
+    assert_eq!(requests.len(), 2);
+    for request in &requests {
+        let fields = form_fields(request);
+        assert_eq!(fields["grant_type"], "client_credentials");
+        assert!(!fields.contains_key("refresh_token"), "{fields:?}");
+    }
+}
+
+/// A certificate's PEM block whose contents cannot be decoded.
+pub(crate) const DAMAGED_PEM: &str =
+    "-----BEGIN CERTIFICATE-----\n%%%%\n-----END CERTIFICATE-----\n";
+
+/// A PEM block that says it is a `label` and holds no such thing.
+pub(crate) fn pem_block(label: &str) -> String {
+    format!(
+        "-----BEGIN {label}-----\nbm90IHdoYXQgdGhlIGxhYmVsIHNheXM=\n-----END {label}-----\n"
+    )
+}
+
+/// A service account given a Keycloak CA logs in through a client that
+/// trusts only that CA, so a file that can't be used refuses the client.
+#[test]
+fn a_service_account_with_a_keycloak_ca_file_needs_a_usable_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let no_certificates = tmp.path().join("no-certificates.pem");
+    std::fs::write(&no_certificates, "no certificates here\n").unwrap();
+    let not_a_certificate = tmp.path().join("not-a-certificate.pem");
+    std::fs::write(&not_a_certificate, pem_block("CERTIFICATE")).unwrap();
+    let damaged = tmp.path().join("damaged.pem");
+    std::fs::write(&damaged, DAMAGED_PEM).unwrap();
+
+    for (ca_file, expected) in [
+        (
+            tmp.path().join("absent.pem"),
+            "cannot read the Keycloak CA certificate file",
+        ),
+        (no_certificates, "the Keycloak CA file has no certificates"),
+        (damaged, "loading the Keycloak CA certificates"),
+        (
+            not_a_certificate,
+            "building the service account's Keycloak client",
+        ),
+    ] {
+        let client = PlatformClient::with_login(
+            "https://portal.fixture.invalid/v1/graphql",
+            Login::ClientCredentials(ServiceAccount {
+                keycloak_url: "https://id.fixture.invalid".into(),
+                realm: "tenant-fixture".into(),
+                client_id: "sealed-trustee-client".into(),
+                client_secret: "fixture-client-secret".into(),
+                keycloak_ca_file: Some(ca_file),
+            }),
+        );
+        let error = match client {
+            Ok(_) => panic!("the client was built"),
+            Err(error) => format!("{error:#}"),
+        };
+        assert!(error.contains(expected), "{error}");
+        assert!(!error.contains("fixture-client-secret"), "{error}");
+    }
+}
+
+/// A refused grant says which client could not log in, and nothing of what
+/// it sent.
+#[tokio::test]
+async fn a_service_account_whose_grant_is_refused_is_named_without_its_secret()
+{
+    let (mut client, server) = platform_as_service_account(vec![(
+        401,
+        r#"{"error":"unauthorized_client"}"#,
+    )]);
+    let error = format!("{:#}", client.list().await.unwrap_err());
+    assert!(
+        error.contains(
+            "logging in to realm tenant-fixture as client sealed-trustee-client"
+        ),
+        "{error}"
+    );
+    assert!(error.contains("HTTP 401"), "{error}");
+    assert!(!error.contains("fixture-client-secret"), "{error}");
+    assert_eq!(server.join().unwrap().len(), 1);
 }

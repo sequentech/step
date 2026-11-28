@@ -209,6 +209,7 @@ async fn server_proof_is_durable_idempotent_and_leaves_human_approval_pending() 
     let mut replaced = result;
     replaced.outcome = TrusteeActionOutcome::Failed {
         detail: "replace proof".into(),
+        code: None,
     };
     assert!(
         trustee_updates::submit_action_result(&tx, &f.claims, &replaced)
@@ -291,6 +292,7 @@ async fn failed_work_retries_with_a_new_id_and_rejects_the_old_result() {
     let mut failure = f.pending(&tx, None).await;
     failure.outcome = TrusteeActionOutcome::Failed {
         detail: "mismatched runner keys".into(),
+        code: None,
     };
     trustee_updates::submit_action_result(&tx, &f.claims, &failure)
         .await

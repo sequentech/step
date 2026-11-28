@@ -4,7 +4,8 @@
 
 //! The trustee's login to the platform: Keycloak's password grant for the
 //! trustee's user, as step-cli logs a trustee in, and the renewal of the token
-//! it gets.
+//! it gets. A runner whose keys are sealed to the HSM logs in with its
+//! client's service account instead, and renews its token with a new grant.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -45,11 +46,64 @@ pub(crate) struct Credentials {
     pub(crate) keycloak_ca_file: Option<PathBuf>,
 }
 
-/// Access tokens of the trustee's user, renewed before they expire.
+/// The client whose service account a runner whose keys are sealed to the
+/// HSM logs in as. Read once from the environment and used here only.
+pub(crate) struct ServiceAccount {
+    pub(crate) keycloak_url: String,
+    /// The tenant realm, `tenant-<tenant id>`.
+    pub(crate) realm: String,
+    pub(crate) client_id: String,
+    pub(crate) client_secret: String,
+    pub(crate) keycloak_ca_file: Option<PathBuf>,
+}
+
+/// How a runner logs in to the platform.
+pub(crate) enum Login {
+    /// As the trustee's user, with Keycloak's password grant.
+    Password(Credentials),
+    /// As its client's service account, with Keycloak's client credentials
+    /// grant.
+    #[allow(dead_code)] // Until the sealed start (S-4 step f) logs in so.
+    ClientCredentials(ServiceAccount),
+}
+
+impl Login {
+    fn keycloak_url(&self) -> &str {
+        match self {
+            Login::Password(credentials) => &credentials.keycloak_url,
+            Login::ClientCredentials(account) => &account.keycloak_url,
+        }
+    }
+
+    fn realm(&self) -> &str {
+        match self {
+            Login::Password(credentials) => &credentials.realm,
+            Login::ClientCredentials(account) => &account.realm,
+        }
+    }
+
+    fn client_id(&self) -> &str {
+        match self {
+            Login::Password(credentials) => &credentials.client_id,
+            Login::ClientCredentials(account) => &account.client_id,
+        }
+    }
+
+    fn client_secret(&self) -> Option<&str> {
+        match self {
+            Login::Password(credentials) => {
+                credentials.client_secret.as_deref()
+            }
+            Login::ClientCredentials(account) => Some(&account.client_secret),
+        }
+    }
+}
+
+/// Access tokens of the runner's login, renewed before they expire.
 pub(crate) struct TokenSource {
     http: reqwest::Client,
     token_url: String,
-    credentials: Credentials,
+    login: Login,
     token: Option<Token>,
     last_otp: Option<String>,
 }
@@ -96,19 +150,19 @@ struct TokenResponse {
 }
 
 impl TokenSource {
-    pub(crate) fn new(
+    pub(crate) fn with_login(
         http: reqwest::Client,
-        credentials: Credentials,
+        login: Login,
     ) -> TokenSource {
         let token_url = format!(
             "{}/realms/{}/protocol/openid-connect/token",
-            credentials.keycloak_url.trim_end_matches('/'),
-            credentials.realm
+            login.keycloak_url().trim_end_matches('/'),
+            login.realm()
         );
         TokenSource {
             http,
             token_url,
-            credentials,
+            login,
             token: None,
             last_otp: None,
         }
@@ -138,7 +192,32 @@ impl TokenSource {
     }
 
     async fn log_in(&mut self) -> Result<Token> {
-        let credentials = &self.credentials;
+        let credentials = match &self.login {
+            Login::Password(credentials) => credentials,
+            Login::ClientCredentials(account) => {
+                let form = [
+                    ("grant_type", "client_credentials"),
+                    ("client_id", account.client_id.as_str()),
+                    ("client_secret", account.client_secret.as_str()),
+                ];
+                let mut token =
+                    self.request(&form).await.with_context(|| {
+                        format!(
+                            "logging in to realm {} as client {}",
+                            account.realm, account.client_id
+                        )
+                    })?;
+                // A service account's token is renewed by a new grant, not
+                // with a refresh token.
+                token.refresh = None;
+                info!(
+                    realm = %account.realm,
+                    client = %account.client_id,
+                    "logged in to the platform as the client's service account"
+                );
+                return Ok(token);
+            }
+        };
         let mut form = vec![
             ("grant_type", "password"),
             ("scope", "openid"),
@@ -176,11 +255,11 @@ impl TokenSource {
     async fn renew(&self, refresh_token: &str) -> Result<Token> {
         let mut form = vec![
             ("grant_type", "refresh_token"),
-            ("client_id", self.credentials.client_id.as_str()),
+            ("client_id", self.login.client_id()),
             ("refresh_token", refresh_token),
         ];
-        if let Some(secret) = &self.credentials.client_secret {
-            form.push(("client_secret", secret.as_str()));
+        if let Some(secret) = self.login.client_secret() {
+            form.push(("client_secret", secret));
         }
         self.request(&form).await.context("renewing the token")
     }
@@ -254,5 +333,50 @@ mod otp_tests {
                 .to_string()
                 .contains(invalid));
         }
+    }
+}
+
+#[cfg(test)]
+mod grant_tests {
+    use super::*;
+
+    /// The token requests of a login go to its realm and name its client,
+    /// with the client's secret when it has one, whichever grant it uses.
+    #[test]
+    fn a_login_names_its_realm_client_and_secret_for_either_grant() {
+        let password = Login::Password(Credentials {
+            keycloak_url: "https://id.fixture.invalid".into(),
+            realm: "tenant-a".into(),
+            client_id: "public-client".into(),
+            client_secret: None,
+            username: "trustee1".into(),
+            password: "fixture-password".into(),
+            otp_file: None,
+            keycloak_ca_file: None,
+        });
+        let account = Login::ClientCredentials(ServiceAccount {
+            keycloak_url: "https://id.fixture.invalid".into(),
+            realm: "tenant-b".into(),
+            client_id: "sealed-client".into(),
+            client_secret: "fixture-client-secret".into(),
+            keycloak_ca_file: None,
+        });
+        assert_eq!(
+            (
+                password.realm(),
+                password.client_id(),
+                password.client_secret()
+            ),
+            ("tenant-a", "public-client", None)
+        );
+        assert_eq!(
+            (
+                account.realm(),
+                account.client_id(),
+                account.client_secret()
+            ),
+            ("tenant-b", "sealed-client", Some("fixture-client-secret"))
+        );
+        assert_eq!(password.keycloak_url(), account.keycloak_url());
     }
 }

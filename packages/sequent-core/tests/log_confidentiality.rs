@@ -20,7 +20,7 @@ use keycloak::KeycloakAdmin;
 use logs::with_captured_logs;
 use rocket::http::{Header, Status};
 use rocket::local::asynchronous::Client;
-use sequent_core::services::connection::AuthHeaders;
+use sequent_core::services::connection::{AuthHeaders, BearerToken};
 use sequent_core::services::jwt::{decode_jwt, JwtClaims};
 use sequent_core::services::keycloak::KeycloakAdminClient;
 use serde_json::{json, Value};
@@ -78,6 +78,45 @@ async fn request_guards_log_no_header_values() {
     assert!(logs.contains("JwtClaims guard"), "{logs}");
     assert!(logs.contains("AuthHeaders guard"), "{logs}");
     for value in [ADMIN_SECRET, COOKIE, BASIC_CREDENTIALS] {
+        assert!(!logs.contains(value), "{value} in logs: {logs}");
+    }
+}
+
+#[rocket::get("/bearer")]
+fn bearer(_bearer: BearerToken) {}
+
+/// The bearer guard keeps the token for its route, never for the logs.
+#[rocket::async_test]
+async fn bearer_guard_logs_no_token() {
+    const TOKEN: &str = "BearerTokenValue5e8b";
+    let client =
+        Client::untracked(rocket::build().mount("/", rocket::routes![bearer]))
+            .await
+            .expect("rocket client");
+
+    let (statuses, logs) = with_captured_logs(async {
+        let mut statuses =
+            vec![client.get("/bearer").dispatch().await.status()];
+        for authorization in [
+            format!("Bearer {TOKEN}"),
+            format!("Basic {BASIC_CREDENTIALS}"),
+        ] {
+            statuses.push(
+                client
+                    .get("/bearer")
+                    .header(Header::new("Authorization", authorization))
+                    .dispatch()
+                    .await
+                    .status(),
+            );
+        }
+        statuses
+    })
+    .await;
+
+    assert_eq!(statuses, vec![Status::Unauthorized; 3]);
+    assert!(logs.contains("BearerToken guard"), "{logs}");
+    for value in [TOKEN, BASIC_CREDENTIALS] {
         assert!(!logs.contains(value), "{value} in logs: {logs}");
     }
 }

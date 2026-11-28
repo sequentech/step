@@ -5,7 +5,9 @@
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::{Client as DbClient, Transaction};
 use sequent_core::services::uuid_validation::parse_uuid_v4;
+use sequent_core::types::ceremonies::TrusteeKeysCustody;
 use sequent_core::types::hasura::core::Trustee;
+use sequent_core::types::trustee_keys::TRUSTEE_KEYS_CUSTODY_ANNOTATION;
 use serde_json::value::Value;
 use tokio_postgres::row::Row;
 use tracing::{event, instrument, Level};
@@ -150,7 +152,8 @@ pub async fn get_all_trustees(
 }
 
 /// Register a native trustee's two public keys in the tenant, as the
-/// Settings → Trustees form does. Returns the new row's id.
+/// Settings → Trustees form does, with the row's `annotations` (none for a
+/// trustee that holds its own keys). Returns the new row's id.
 #[instrument(err, skip(hasura_transaction, public_key, share_encryption_public_key))]
 pub async fn insert_trustee(
     hasura_transaction: &Transaction<'_>,
@@ -158,13 +161,14 @@ pub async fn insert_trustee(
     name: &str,
     public_key: &str,
     share_encryption_public_key: &str,
+    annotations: Option<&Value>,
 ) -> Result<String> {
     let statement = hasura_transaction
         .prepare(
             r#"
                 INSERT INTO sequent_backend.trustee
-                    (tenant_id, name, public_key, share_encryption_public_key)
-                VALUES ($1, $2, $3, $4)
+                    (tenant_id, name, public_key, share_encryption_public_key, annotations)
+                VALUES ($1, $2, $3, $4, $5)
                 RETURNING id;
             "#,
         )
@@ -177,10 +181,113 @@ pub async fn insert_trustee(
                 &name,
                 &public_key,
                 &share_encryption_public_key,
+                &annotations,
             ],
         )
         .await
         .with_context(|| format!("Error registering trustee {name}"))?;
     let id: Uuid = row.get("id");
     Ok(id.to_string())
+}
+
+/// Replace a trustee's two public keys, and record who holds its keys in its
+/// annotations, keeping its other annotations.
+#[instrument(err, skip(hasura_transaction, public_key, share_encryption_public_key))]
+pub async fn replace_trustee_public_keys(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    trustee_id: &str,
+    public_key: &str,
+    share_encryption_public_key: &str,
+    keys_custody: TrusteeKeysCustody,
+) -> Result<()> {
+    let updated = hasura_transaction
+        .execute(
+            r#"
+                UPDATE sequent_backend.trustee
+                SET
+                    public_key = $3,
+                    share_encryption_public_key = $4,
+                    annotations = COALESCE(annotations, '{}'::jsonb)
+                        || jsonb_build_object($5::text, $6::text),
+                    last_updated_at = now()
+                WHERE
+                    tenant_id = $1 AND
+                    id = $2;
+            "#,
+            &[
+                &parse_uuid_v4(tenant_id)?,
+                &parse_uuid_v4(trustee_id)?,
+                &public_key,
+                &share_encryption_public_key,
+                &TRUSTEE_KEYS_CUSTODY_ANNOTATION,
+                &keys_custody.to_string(),
+            ],
+        )
+        .await
+        .with_context(|| format!("Error replacing the public keys of trustee {trustee_id}"))?;
+    if updated != 1 {
+        return Err(anyhow!("Trustee {trustee_id} not found"));
+    }
+    Ok(())
+}
+
+/// Who holds the trustee's keys, as its annotations record it. A trustee
+/// whose annotations don't say holds its own keys.
+pub fn trustee_custody(trustee: &Trustee) -> Result<TrusteeKeysCustody> {
+    match trustee
+        .annotations
+        .as_ref()
+        .and_then(|annotations| annotations.get(TRUSTEE_KEYS_CUSTODY_ANNOTATION))
+    {
+        None | Some(Value::Null) => Ok(TrusteeKeysCustody::SELF_HELD),
+        Some(Value::String(custody)) => custody
+            .parse()
+            .map_err(|_| anyhow!("trustee {} has an unknown keys custody", trustee.id)),
+        Some(_) => Err(anyhow!(
+            "trustee {} has an unreadable keys custody",
+            trustee.id
+        )),
+    }
+}
+
+/// The advisory lock that serializes the registrations of a tenant's
+/// trustees by name: the one a configuration package's trustees section
+/// takes too.
+fn trustee_registration_lock_key(tenant_id: &str) -> String {
+    format!("trustee-registration:{tenant_id}")
+}
+
+/// Holds the tenant's other trustee registrations, and the ceremonies about
+/// to start with its trustees, back until this transaction ends.
+#[instrument(err, skip(hasura_transaction))]
+pub async fn lock_trustee_registration(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+) -> Result<()> {
+    hasura_transaction
+        .query_one(
+            "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+            &[&trustee_registration_lock_key(tenant_id)],
+        )
+        .await
+        .context("could not lock the tenant's trustee registrations")?;
+    Ok(())
+}
+
+/// Holds the tenant's trustee registrations back until this transaction
+/// ends, while other holders of this shared lock go on.
+#[instrument(err, skip(hasura_transaction))]
+pub async fn lock_trustee_registration_shared(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+) -> Result<()> {
+    hasura_transaction
+        .query_one(
+            "SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))",
+            &[&trustee_registration_lock_key(tenant_id)],
+        )
+        .await
+        .context("could not lock the tenant's trustee registrations")?;
+    Ok(())
 }

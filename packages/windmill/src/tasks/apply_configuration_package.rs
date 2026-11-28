@@ -1609,7 +1609,7 @@ mod tests {
         assert_eq!(fail_delivery(&tx, task, &busy).await.unwrap(), 1);
         assert_eq!(found[0].tenant_id, tenant.to_string());
 
-        let id = insert_trustee(&tx, &tenant.to_string(), "t1", "c2lnbg==", "c2hhcmU=")
+        let id = insert_trustee(&tx, &tenant.to_string(), "t1", "c2lnbg==", "c2hhcmU=", None)
             .await
             .unwrap();
         let trustees = get_all_trustees(&tx, &tenant.to_string()).await.unwrap();

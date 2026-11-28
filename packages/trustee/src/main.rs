@@ -17,6 +17,7 @@ mod device;
 // Inert RFC 8628 transport for Keycloak's device grant; not wired either.
 #[cfg(test)]
 mod device_transport;
+mod hsm;
 mod identity;
 mod login;
 mod platform;
@@ -26,12 +27,12 @@ use std::env;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use anyhow::{anyhow, Context as _, Result};
+use anyhow::{anyhow, bail, Context as _, Result};
 use clap::{Parser, Subcommand};
 use tracing::info;
 use tracing_subscriber::EnvFilter;
 
-use crate::config::Config;
+use crate::config::{Config, StartConfig};
 use crate::platform::PlatformClient;
 use protocol_board::trustee_sessions::{B4Boards, SessionSet, SessionStores};
 
@@ -147,7 +148,13 @@ fn main() -> Result<()> {
             trustee_config,
         } => {
             init_logging()?;
-            let config = Config::read(b4_url, trustee_config)?;
+            let config = match StartConfig::read(b4_url, trustee_config)? {
+                StartConfig::SelfHeld(config) => config,
+                // The sealed start comes with S-4 step f.
+                StartConfig::HsmSealed(_) => {
+                    bail!("this runner does not yet run with keys sealed to the HSM")
+                }
+            };
             // braid's transport and persistence futures are not `Send`.
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()

@@ -127,6 +127,11 @@ pub enum ServerCustodyReply {
     Failed { detail: String },
 }
 
+/// Why a custody proof action answered with sealed keys is refused, and what
+/// one stored anyway replies.
+const SEALED_FOR_CUSTODY_PROOF: &str =
+    "The trustee answered a custody proof request with sealed keys";
+
 impl StoredAction {
     fn reply(&self) -> ServerCustodyReply {
         match &self.outcome {
@@ -134,8 +139,12 @@ impl StoredAction {
             Some(TrusteeActionOutcome::Ready { custody_proof_json }) => ServerCustodyReply::Ready {
                 custody_proof_json: custody_proof_json.clone(),
             },
-            Some(TrusteeActionOutcome::Failed { detail }) => ServerCustodyReply::Failed {
+            Some(TrusteeActionOutcome::Failed { detail, .. }) => ServerCustodyReply::Failed {
                 detail: detail.clone(),
+            },
+            // `validate_result` refuses it; one stored anyway fails visibly.
+            Some(TrusteeActionOutcome::Sealed { .. }) => ServerCustodyReply::Failed {
+                detail: SEALED_FOR_CUSTODY_PROOF.to_string(),
             },
         }
     }
@@ -199,6 +208,10 @@ fn validate_result(
     ensure!(
         pending.id == result.id && &pending.request == trusted && &result.request == trusted,
         "The result does not match a requested trustee action"
+    );
+    ensure!(
+        !matches!(result.outcome, TrusteeActionOutcome::Sealed { .. }),
+        SEALED_FOR_CUSTODY_PROOF
     );
     if let TrusteeActionOutcome::Ready { custody_proof_json } = &result.outcome {
         ensure!(
@@ -442,7 +455,11 @@ pub async fn event_updates(
     let boards = crate::services::trustee_boards::list_boards(tx, tenant, Some(name))
         .await?
         .boards;
-    Ok(TrusteeEventUpdates { boards, actions })
+    Ok(TrusteeEventUpdates {
+        boards,
+        actions,
+        sealed_boards: None,
+    })
 }
 
 pub async fn submit_action_result(
@@ -549,5 +566,34 @@ mod tests {
             custody_proof_json: other.attest(&secrets).unwrap(),
         };
         assert!(validate_result(&action, &request, &result).is_err());
+    }
+
+    /// A custody proof action is answered with a proof or a failure. Sealed
+    /// keys are refused, and one stored anyway fails visibly rather than
+    /// leaving the upload pending.
+    #[test]
+    fn a_custody_proof_action_refuses_sealed_keys_and_a_stored_answer_fails_visibly() {
+        let request = request();
+        let mut action = StoredAction {
+            id: "pending".into(),
+            request: request.clone(),
+            requested_by: "operator".into(),
+            outcome: None,
+        };
+        let sealed = protocol_board::TrusteeActionOutcome::Sealed {
+            sealed_trustee_keys_json: "{}".into(),
+        };
+        let result = protocol_board::TrusteeActionResult {
+            id: "pending".into(),
+            request: request.clone(),
+            outcome: sealed.clone(),
+        };
+        let refusal = validate_result(&action, &request, &result).unwrap_err();
+        assert_eq!(refusal.to_string(), SEALED_FOR_CUSTODY_PROOF);
+        action.outcome = Some(sealed);
+        assert!(matches!(
+            action.reply(),
+            ServerCustodyReply::Failed { detail } if detail == SEALED_FOR_CUSTODY_PROOF
+        ));
     }
 }

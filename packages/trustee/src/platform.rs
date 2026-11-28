@@ -5,6 +5,7 @@
 //! The trustee's calls to the platform: which boards are its own, and the
 //! report of a halt on one of them.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -18,7 +19,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
-use crate::login::{BoardHeaders, Credentials, SharedTokens, TokenSource};
+use crate::login::{
+    BoardHeaders, Credentials, Login, ServiceAccount, SharedTokens, TokenSource,
+};
 
 /// How long a request to the platform may take before it counts as failed.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -82,45 +85,45 @@ impl PlatformClient {
         graphql_url: &str,
         credentials: Credentials,
     ) -> Result<PlatformClient> {
+        PlatformClient::with_login(graphql_url, Login::Password(credentials))
+    }
+
+    /// A client of the platform that logs in as `login` says.
+    pub(crate) fn with_login(
+        graphql_url: &str,
+        login: Login,
+    ) -> Result<PlatformClient> {
         let http = reqwest::Client::builder()
             .timeout(REQUEST_TIMEOUT)
             .build()
             .context("building the platform's HTTP client")?;
-        let token_http = if credentials.client_id
-            == crate::login::NATIVE_TRUSTEE_CLIENT
-        {
-            let path = credentials
-                .keycloak_ca_file
-                .as_ref()
-                .context("the native trustee client needs its site CA")?;
-            let pem = std::fs::read(path).map_err(|_| {
-                anyhow::anyhow!("cannot read the Keycloak CA certificate file")
-            })?;
-            let certs = reqwest::Certificate::from_pem_bundle(&pem)
-                .context("loading the Keycloak CA certificates")?;
-            if certs.is_empty() {
-                anyhow::bail!("the Keycloak CA file has no certificates");
+        let token_http = match &login {
+            Login::Password(credentials)
+                if credentials.client_id
+                    == crate::login::NATIVE_TRUSTEE_CLIENT =>
+            {
+                let path = credentials
+                    .keycloak_ca_file
+                    .as_ref()
+                    .context("the native trustee client needs its site CA")?;
+                keycloak_http(
+                    path,
+                    "building the native trustee Keycloak client",
+                )?
             }
-            let mut builder = reqwest::Client::builder()
-                .timeout(REQUEST_TIMEOUT)
-                .redirect(reqwest::redirect::Policy::none())
-                .https_only(true)
-                .no_proxy()
-                .tls_built_in_root_certs(false);
-            for certificate in certs {
-                builder = builder.add_root_certificate(certificate);
-            }
-            builder
-                .build()
-                .context("building the native trustee Keycloak client")?
-        } else {
+            Login::ClientCredentials(ServiceAccount {
+                keycloak_ca_file: Some(path),
+                ..
+            }) => keycloak_http(
+                path,
+                "building the service account's Keycloak client",
+            )?,
             // Keep the established shared transport for other clients.
-            http.clone()
+            Login::Password(_) | Login::ClientCredentials(_) => http.clone(),
         };
         Ok(PlatformClient {
-            tokens: Arc::new(Mutex::new(TokenSource::new(
-                token_http,
-                credentials,
+            tokens: Arc::new(Mutex::new(TokenSource::with_login(
+                token_http, login,
             ))),
             http,
             graphql_url: graphql_url.to_owned(),
@@ -151,6 +154,7 @@ impl PlatformClient {
                 Ok(TrusteeEventUpdates {
                     boards: self.list().await?,
                     actions: Vec::new(),
+                    sealed_boards: None,
                 })
             }
             Err(error) => Err(error),
@@ -220,6 +224,33 @@ impl PlatformClient {
         }
         answer.data.context("the trustee API returned no data")
     }
+}
+
+/// The client of Keycloak's token requests that trusts only the CA in `path`:
+/// https only, without redirects or a proxy. `building` names it if it can't
+/// be built.
+fn keycloak_http(
+    path: &Path,
+    building: &'static str,
+) -> Result<reqwest::Client> {
+    let pem = std::fs::read(path).map_err(|_| {
+        anyhow::anyhow!("cannot read the Keycloak CA certificate file")
+    })?;
+    let certs = reqwest::Certificate::from_pem_bundle(&pem)
+        .context("loading the Keycloak CA certificates")?;
+    if certs.is_empty() {
+        anyhow::bail!("the Keycloak CA file has no certificates");
+    }
+    let mut builder = reqwest::Client::builder()
+        .timeout(REQUEST_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        .https_only(true)
+        .no_proxy()
+        .tls_built_in_root_certs(false);
+    for certificate in certs {
+        builder = builder.add_root_certificate(certificate);
+    }
+    builder.build().context(building)
 }
 
 /// Send a request and read its JSON answer.
