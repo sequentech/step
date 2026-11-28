@@ -18,7 +18,7 @@
 //   SectionState: kebab-case, tag = "state"
 //   (sequent-core/src/election_config/package_contract.rs).
 
-const coverage = {
+const coverage = () => ({
     members: [
         {
             container: null,
@@ -47,7 +47,7 @@ const coverage = {
         "election-event": {state: "present", members: ["event.zip"]},
     },
     census: {state: "present", members: ["export_voters-e1.csv"]},
-}
+})
 
 const history = (applied: boolean, taskId?: string) => ({
     submissions: taskId ? [{taskId, detail: {}}] : [],
@@ -67,7 +67,7 @@ const application = (outcome: string, mode: string, sections: unknown[]) => ({
         tenantId: "t1",
         packageSha256: "abcdef0123456789abcdef",
         mode,
-        coverage,
+        coverage: coverage(),
         sections,
         outcome,
     },
