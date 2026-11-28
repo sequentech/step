@@ -200,7 +200,8 @@ async fn tenant_events(tx: &Transaction<'_>, tenant: &Uuid) -> Result<Vec<EventS
 }
 
 /// Ballots cast in the tenant's election events, from their electoral-log
-/// databases.
+/// databases. As the application role: windmill, which runs the reset, has
+/// no reader-role credentials (only harvest does).
 async fn cast_ballots(tenant_id: &str) -> Result<u64> {
     let databases = get_event_databases().await?;
     let tenant = Uuid::parse_str(tenant_id)?;
@@ -209,7 +210,8 @@ async fn cast_ballots(tenant_id: &str) -> Result<u64> {
         if Uuid::parse_str(&event.tenant_id)? != tenant {
             continue;
         }
-        let client = databases.reader_client(&event.election_event_id).await?;
+        let store = databases.store(&event.election_event_id).await?;
+        let client = store.client().await?;
         let count: i64 = client
             .query_one("SELECT count(*) FROM ballot_box_ballot", &[])
             .await
