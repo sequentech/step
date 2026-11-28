@@ -143,7 +143,6 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
             // The task can't be read: what happened is unknown.
             setPhase("unknown")
         }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [phase, task, rows, taskError, taskLoading])
 
     const watchAgain = () => {
