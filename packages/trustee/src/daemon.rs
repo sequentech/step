@@ -78,6 +78,7 @@ async fn poll_once<A: BoardAccess>(
                             TrusteeActionOutcome::Failed {
                                 detail: "The request names another trustee"
                                     .into(),
+                                code: None,
                             }
                         } else {
                             match request.attest(secrets) {
@@ -88,6 +89,7 @@ async fn poll_once<A: BoardAccess>(
                                 }
                                 Err(error) => TrusteeActionOutcome::Failed {
                                     detail: format!("{error:#}"),
+                                    code: None,
                                 },
                             }
                         };
@@ -102,7 +104,9 @@ async fn poll_once<A: BoardAccess>(
                             error!(action = %result.id, "Submitting trustee action result: {error:#}");
                         }
                     }
-                    TrusteeActionKind::Unknown => {
+                    TrusteeActionKind::SealTrusteeKeys { .. }
+                    | TrusteeActionKind::OpenTrusteeKeys { .. }
+                    | TrusteeActionKind::Unknown => {
                         tracing::debug!(action = %action.id, "Skipping unsupported trustee action")
                     }
                 }

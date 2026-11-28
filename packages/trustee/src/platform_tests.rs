@@ -271,6 +271,7 @@ async fn updates_fetch_boards_and_actions_together_and_results_need_acknowledgem
         },
         outcome: protocol_board::TrusteeActionOutcome::Failed {
             detail: "keys unavailable".into(),
+            code: None,
         },
     };
     client.action_result(&result).await.unwrap();
@@ -326,6 +327,7 @@ async fn action_results_require_explicit_acknowledgement_and_are_retried() {
         },
         outcome: protocol_board::TrusteeActionOutcome::Failed {
             detail: "keys unavailable".into(),
+            code: None,
         },
     };
     for rejected in [

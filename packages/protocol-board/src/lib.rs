@@ -38,6 +38,7 @@ mod configuration;
 mod custody;
 mod encoding;
 mod ids;
+pub mod keyring;
 pub mod sealed_keys;
 mod secrets;
 mod tally;
@@ -82,6 +83,7 @@ pub use encoding::{
     HashHex,
 };
 pub use ids::BoardName;
+pub use keyring::KeyRing;
 pub use secrets::{TrusteePublicKeys, TrusteeSecrets};
 pub use sequent_core::types::protocol_board::ProtocolBoardKind;
 pub use tally::{
@@ -91,9 +93,10 @@ pub use tally::{
 pub use tally_board::{Quorum, SignedBallots, TallyBoard};
 pub use tally_view::TallyView;
 pub use trustee_api::{
-    TrusteeAction, TrusteeActionKind, TrusteeActionOutcome,
-    TrusteeActionResult, TrusteeBoard, TrusteeBoardsResponse,
-    TrusteeEventUpdates, TrusteeReport, TrusteeReportKind,
+    hsm_service_failure, TrusteeAction, TrusteeActionFailure,
+    TrusteeActionKind, TrusteeActionOutcome, TrusteeActionResult, TrusteeBoard,
+    TrusteeBoardsResponse, TrusteeEventUpdates, TrusteeReport,
+    TrusteeReportKind,
 };
 pub use view::{DkgStatus, DkgView};
 

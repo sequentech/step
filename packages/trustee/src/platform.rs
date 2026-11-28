@@ -151,6 +151,7 @@ impl PlatformClient {
                 Ok(TrusteeEventUpdates {
                     boards: self.list().await?,
                     actions: Vec::new(),
+                    sealed_boards: Vec::new(),
                 })
             }
             Err(error) => Err(error),
