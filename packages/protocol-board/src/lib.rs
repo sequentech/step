@@ -38,6 +38,7 @@ mod configuration;
 mod custody;
 mod encoding;
 mod ids;
+pub mod sealed_keys;
 mod secrets;
 mod tally;
 mod tally_board;
