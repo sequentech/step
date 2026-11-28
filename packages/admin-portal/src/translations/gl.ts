@@ -6534,6 +6534,7 @@ const galegoTranslation: TranslationType = {
                 NEEDS_APPROVED_TEMPLATE: "Precisa un modelo aprobado",
                 UNSUPPORTED_PROVIDER: "Provedor non compatible: substitúa esta conta",
                 CALLBACK_NOT_CONFIGURED: "Enderezo de retorno non configurado",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Esta instalación non ten un provedor simulado",
                 REPORT_CREDENTIALS_MISSING: "Credenciais de informes non xeradas",
             },
             readiness: {
@@ -6749,6 +6750,7 @@ const galegoTranslation: TranslationType = {
                 NOT_SUBSCRIBED: "A aplicación non está subscrita á páxina",
                 NUMBER_STATUS_NOT_READ: "Non se puido ler o estado do número",
                 CALLBACK_NOT_CONFIGURED: "Enderezo de retorno non configurado",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Esta instalación non ten un provedor simulado",
                 UNSUPPORTED_PROVIDER: "Provedor non compatible: substitúa esta conta",
                 CREDENTIALS_FOLLOW_ENDPOINT: "Volva introducir as credenciais para o novo enderezo",
                 NO_CONTACT_CHANNEL: "Sen canle de contacto",

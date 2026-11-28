@@ -14,6 +14,7 @@ import {
     EMessagingProvider,
     EOutOfWindowPolicy,
     EProviderApproval,
+    EProviderEndpoint,
     EReadinessBlocker,
     ERecipientKind,
     EVENT_MESSAGING_CONFIG_VERSION,
@@ -242,6 +243,12 @@ export const accountIdentity = (sender: IAccountSender): IAccountIdentity => {
         const trimmed = value?.trim()
         if (trimmed) ids[name] = trimmed
     }
+    if (
+        "provider_endpoint" in sender &&
+        sender.provider_endpoint === EProviderEndpoint.FAKE_PROVIDER
+    ) {
+        ids.provider_endpoint = EProviderEndpoint.FAKE_PROVIDER
+    }
     return {provider: sender.provider, ids}
 }
 
@@ -257,14 +264,14 @@ const sameIdentity = (a: IAccountIdentity, b: IAccountIdentity): boolean => {
 /**
  * Whether a check describes an account whose identity is `current`
  * (`AccountCheck::is_for`). A check that doesn't name its identity was
- * stored before identities were recorded and counts.
+ * stored before identities were recorded and counts for the real provider.
  */
 export const checkIsFor = (
     check: IAccountCheck | null | undefined,
     current: IAccountIdentity
 ): boolean => {
     const checked = check?.details?.identity
-    return !checked || sameIdentity(checked, current)
+    return checked ? sameIdentity(checked, current) : !current.ids.provider_endpoint
 }
 
 /**

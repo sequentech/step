@@ -6592,6 +6592,7 @@ const dutchTranslation: TranslationType = {
                 NEEDS_APPROVED_TEMPLATE: "Goedgekeurde sjabloon nodig",
                 UNSUPPORTED_PROVIDER: "Niet-ondersteunde provider: vervang dit account",
                 CALLBACK_NOT_CONFIGURED: "Callbackadres niet ingesteld",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Deze implementatie heeft geen nepprovider",
                 REPORT_CREDENTIALS_MISSING: "Inloggegevens voor rapporten niet gegenereerd",
             },
             readiness: {
@@ -6812,6 +6813,7 @@ const dutchTranslation: TranslationType = {
                 NOT_SUBSCRIBED: "De app is niet geabonneerd op de pagina",
                 NUMBER_STATUS_NOT_READ: "De status van het nummer kon niet worden gelezen",
                 CALLBACK_NOT_CONFIGURED: "Callbackadres niet ingesteld",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Deze implementatie heeft geen nepprovider",
                 UNSUPPORTED_PROVIDER: "Niet-ondersteunde provider: vervang dit account",
                 CREDENTIALS_FOLLOW_ENDPOINT:
                     "Voer de inloggegevens opnieuw in voor het nieuwe adres",

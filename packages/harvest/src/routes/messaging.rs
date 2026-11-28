@@ -32,8 +32,8 @@ use sequent_core::types::messaging::{
     CreateMessengerLinkResponse, CredentialName, EventMessagingConfig,
     MessageAttemptState, MessageChannel, MessageContent, MessagePurpose,
     MessageReason, MessagingProvider, MessengerLinkRequest,
-    MessengerLinkStatus, ProviderApproval, ReadinessPolicy, SendMessageRequest,
-    SendMessageResponse, REALM_ATTR_MESSAGING,
+    MessengerLinkStatus, ProviderApproval, ProviderEndpoint, ReadinessPolicy,
+    SendMessageRequest, SendMessageResponse, REALM_ATTR_MESSAGING,
 };
 use sequent_core::types::permissions::Permissions;
 use sequent_core::types::voter_channel::{voter_channel, VoterChannel};
@@ -44,7 +44,7 @@ use std::str::FromStr;
 use tracing::{error, info, instrument, warn};
 use uuid::Uuid;
 use windmill::postgres::messaging::{
-    account_endpoint, check_account_update, get_messaging_account,
+    check_account_update, endpoint_changed, get_messaging_account,
     identity_changed, insert_messaging_account,
     update_messaging_account_reentering, AccountSettings, MessagingAccount,
 };
@@ -954,6 +954,15 @@ pub async fn upsert_messaging_account(
         readiness: ReadinessPolicy::PROVIDER_CHECK,
         is_default: input.is_default.unwrap_or(false),
     };
+    if settings.sender.provider_endpoint()
+        == Some(ProviderEndpoint::FAKE_PROVIDER)
+    {
+        dispatcher()
+            .await?
+            .endpoints
+            .fake_address_for(&settings.sender)
+            .map_err(bad_request)?;
+    }
     let mut client = db_client(services).await?;
     let tx = client.transaction().await.map_err(|e| internal(e.into()))?;
     audit::act_for(&tx, &claims).await?;
@@ -981,8 +990,7 @@ pub async fn upsert_messaging_account(
         entered_credentials(&current, &values).map_err(bad_request)?;
         // A candidate check against a new address answers only "didn't
         // connect": what an address answered isn't shown (R5-04).
-        let new_address = account_endpoint(&current.sender)
-            != account_endpoint(&settings.sender);
+        let new_address = endpoint_changed(&current.sender, &settings.sender);
         let credentials_check = input.credentials_check.unwrap_or_default();
         if candidate_check_needed(&current, &values)
             && credentials_check == CredentialsCheck::SKIPPED

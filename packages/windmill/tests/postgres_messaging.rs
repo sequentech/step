@@ -141,6 +141,7 @@ fn sms_settings(name: &str, is_default: bool) -> AccountSettings {
         channel: MessageChannel::SMS,
         name: name.to_string(),
         sender: AccountSender::AWS_SNS {
+            provider_endpoint: Default::default(),
             sender_id: Some("COMELEC".to_string()),
             origination_number: None,
             region: Some("ap-southeast-1".to_string()),
@@ -237,6 +238,7 @@ async fn an_account_cannot_switch_provider_or_channel() {
     let mut settings = sms_settings("SMS", false);
     settings.channel = MessageChannel::EMAIL;
     settings.sender = AccountSender::AWS_SES {
+        provider_endpoint: Default::default(),
         from_address: "noreply@example.org".to_string(),
         from_name: None,
         region: None,
@@ -424,6 +426,7 @@ async fn the_sweep_lists_page_by_keyset_and_skip_what_they_cannot_act_on() {
             channel: MessageChannel::VIBER,
             name: "Viber".to_string(),
             sender: AccountSender::VIBER_INFOBIP {
+                provider_endpoint: Default::default(),
                 base_url: "https://api.example.org".to_string(),
                 sender: "Elections".to_string(),
                 content_mode: Default::default(),

@@ -6656,6 +6656,7 @@ const tagalogTranslation: TranslationType = {
                 NEEDS_APPROVED_TEMPLATE: "Kailangan ng aprubadong template",
                 UNSUPPORTED_PROVIDER: "Hindi suportadong provider: palitan ang account na ito",
                 CALLBACK_NOT_CONFIGURED: "Hindi naka-configure ang callback address",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Walang simuladong provider sa deployment na ito",
                 REPORT_CREDENTIALS_MISSING: "Hindi pa nabubuo ang mga kredensyal para sa ulat",
             },
             readiness: {
@@ -6874,6 +6875,7 @@ const tagalogTranslation: TranslationType = {
                 NOT_SUBSCRIBED: "Hindi naka-subscribe ang app sa Page",
                 NUMBER_STATUS_NOT_READ: "Hindi mabasa ang status ng numero",
                 CALLBACK_NOT_CONFIGURED: "Hindi naka-configure ang callback address",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Walang simuladong provider sa deployment na ito",
                 UNSUPPORTED_PROVIDER: "Hindi suportadong provider: palitan ang account na ito",
                 CREDENTIALS_FOLLOW_ENDPOINT:
                     "Ilagay muli ang mga kredensyal para sa bagong address",

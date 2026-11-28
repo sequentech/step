@@ -1378,6 +1378,7 @@ mod tests {
         );
         // Viber's entered templates have no buttons.
         let viber = AccountSender::VIBER_INFOBIP {
+            provider_endpoint: Default::default(),
             base_url: "https://x.api.infobip.com".to_string(),
             sender: "COMELEC".to_string(),
             approved_templates: BTreeMap::from([(

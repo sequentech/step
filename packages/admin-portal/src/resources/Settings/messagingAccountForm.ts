@@ -8,6 +8,7 @@ import {
     EMessagePurpose,
     EMessagingProvider,
     EProviderApproval,
+    EProviderEndpoint,
     EViberContentMode,
     IAccountLimits,
     IAccountSender,
@@ -99,6 +100,7 @@ export interface IAccountFormLimits {
 export interface IAccountFormValues {
     channel: EMessageChannel
     provider: EMessagingProvider
+    providerEndpoint: EProviderEndpoint
     name: string
     sender: Record<string, string>
     viberTemplates: IViberTemplateRow[]
@@ -123,6 +125,7 @@ export const emptyAccountForm = (
 ): IAccountFormValues => ({
     channel,
     provider,
+    providerEndpoint: EProviderEndpoint.PROVIDER,
     name: "",
     sender: initialSender(provider),
     viberTemplates: [],
@@ -145,6 +148,7 @@ export const withProvider = (
 ): IAccountFormValues => ({
     ...values,
     provider,
+    providerEndpoint: EProviderEndpoint.PROVIDER,
     sender: initialSender(provider),
     viberTemplates: [],
     viberContentMode: EViberContentMode.APPROVED_TEMPLATES,
@@ -189,6 +193,9 @@ const countText = (value: number | null | undefined): string =>
 export const formFromAccount = (account: IMessagingAccount): IAccountFormValues => ({
     channel: account.channel,
     provider: account.provider,
+    providerEndpoint:
+        ("provider_endpoint" in account.sender && account.sender.provider_endpoint) ||
+        EProviderEndpoint.PROVIDER,
     name: account.name,
     sender: senderValues(account.sender),
     viberTemplates:
@@ -247,10 +254,15 @@ const viberTemplates = (rows: IViberTemplateRow[]): IViberApprovedTemplates => {
 }
 
 export const senderFromForm = (values: IAccountFormValues): IAccountSender => {
+    const endpoint =
+        values.providerEndpoint === EProviderEndpoint.FAKE_PROVIDER
+            ? {provider_endpoint: values.providerEndpoint}
+            : {}
     switch (values.provider) {
         case EMessagingProvider.AWS_SES:
             return {
                 provider: EMessagingProvider.AWS_SES,
+                ...endpoint,
                 from_address: required(values, "from_address"),
                 from_name: optional(values, "from_name"),
                 region: optional(values, "region"),
@@ -266,6 +278,7 @@ export const senderFromForm = (values: IAccountFormValues): IAccountSender => {
         case EMessagingProvider.AWS_SNS:
             return {
                 provider: EMessagingProvider.AWS_SNS,
+                ...endpoint,
                 sender_id: optional(values, "sender_id"),
                 origination_number: optional(values, "origination_number"),
                 region: optional(values, "region"),
@@ -273,6 +286,7 @@ export const senderFromForm = (values: IAccountFormValues): IAccountSender => {
         case EMessagingProvider.WHATSAPP_CLOUD_API:
             return {
                 provider: EMessagingProvider.WHATSAPP_CLOUD_API,
+                ...endpoint,
                 business_account_id: required(values, "business_account_id"),
                 phone_number_id: required(values, "phone_number_id"),
                 display_phone_number: required(values, "display_phone_number"),
@@ -283,6 +297,7 @@ export const senderFromForm = (values: IAccountFormValues): IAccountSender => {
         case EMessagingProvider.MESSENGER_SEND_API:
             return {
                 provider: EMessagingProvider.MESSENGER_SEND_API,
+                ...endpoint,
                 page_id: required(values, "page_id"),
                 page_name: optional(values, "page_name"),
                 page_username: optional(values, "page_username"),
@@ -292,6 +307,7 @@ export const senderFromForm = (values: IAccountFormValues): IAccountSender => {
         case EMessagingProvider.VIBER_INFOBIP:
             return {
                 provider: EMessagingProvider.VIBER_INFOBIP,
+                ...endpoint,
                 base_url: required(values, "base_url"),
                 sender: required(values, "sender"),
                 approved_templates: viberTemplates(values.viberTemplates),
@@ -300,6 +316,7 @@ export const senderFromForm = (values: IAccountFormValues): IAccountSender => {
         case EMessagingProvider.WHATSAPP_INFOBIP:
             return {
                 provider: EMessagingProvider.WHATSAPP_INFOBIP,
+                ...endpoint,
                 base_url: required(values, "base_url"),
                 sender_number: required(values, "sender_number"),
                 display_name: optional(values, "display_name"),

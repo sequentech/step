@@ -105,6 +105,7 @@ fn a_links_page_scoped_id_is_made_up_digits_and_stable() {
 
 fn whatsapp_sender() -> AccountSender {
     AccountSender::WHATSAPP_CLOUD_API {
+        provider_endpoint: Default::default(),
         business_account_id: "waba-1".to_string(),
         phone_number_id: "pn-1".to_string(),
         display_phone_number: "+1 555 000 0001".to_string(),
@@ -116,6 +117,7 @@ fn whatsapp_sender() -> AccountSender {
 
 fn messenger_sender() -> AccountSender {
     AccountSender::MESSENGER_SEND_API {
+        provider_endpoint: Default::default(),
         page_id: "page-1".to_string(),
         page_name: None,
         page_username: Some("elections".to_string()),

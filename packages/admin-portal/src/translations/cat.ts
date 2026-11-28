@@ -6571,6 +6571,7 @@ const catalanTranslation: TranslationType = {
                 NEEDS_APPROVED_TEMPLATE: "Necessita una plantilla aprovada",
                 UNSUPPORTED_PROVIDER: "Proveïdor no compatible: substituïu aquest compte",
                 CALLBACK_NOT_CONFIGURED: "Adreça de retorn no configurada",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Aquest desplegament no té cap proveïdor simulat",
                 REPORT_CREDENTIALS_MISSING: "Credencials d'informes no generades",
             },
             readiness: {
@@ -6789,6 +6790,7 @@ const catalanTranslation: TranslationType = {
                 NOT_SUBSCRIBED: "L'aplicació no està subscrita a la pàgina",
                 NUMBER_STATUS_NOT_READ: "No s'ha pogut llegir l'estat del número",
                 CALLBACK_NOT_CONFIGURED: "Adreça de retorn no configurada",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Aquest desplegament no té cap proveïdor simulat",
                 UNSUPPORTED_PROVIDER: "Proveïdor no compatible: substituïu aquest compte",
                 CREDENTIALS_FOLLOW_ENDPOINT:
                     "Torneu a introduir les credencials per a la nova adreça",

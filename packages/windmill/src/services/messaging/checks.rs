@@ -308,6 +308,7 @@ mod tests {
 
     fn sns(sender_id: &str) -> AccountSender {
         AccountSender::AWS_SNS {
+            provider_endpoint: Default::default(),
             sender_id: Some(sender_id.to_string()),
             origination_number: None,
             region: None,

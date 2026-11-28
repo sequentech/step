@@ -1027,17 +1027,20 @@ mod tests {
         use sequent_core::types::messaging::{AccountSender, ProviderApproval, ReadinessPolicy};
         let sender = match provider {
             MessagingProvider::VIBER_INFOBIP => AccountSender::VIBER_INFOBIP {
+                provider_endpoint: Default::default(),
                 base_url: "https://a.api.infobip.com".to_string(),
                 sender: "Elections".to_string(),
                 content_mode: Default::default(),
                 approved_templates: Default::default(),
             },
             MessagingProvider::WHATSAPP_INFOBIP => AccountSender::WHATSAPP_INFOBIP {
+                provider_endpoint: Default::default(),
                 base_url: "https://a.api.infobip.com".to_string(),
                 sender_number: "447796344125".to_string(),
                 display_name: None,
             },
             _ => AccountSender::AWS_SNS {
+                provider_endpoint: Default::default(),
                 sender_id: None,
                 origination_number: None,
                 region: None,

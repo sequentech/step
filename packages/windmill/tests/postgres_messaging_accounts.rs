@@ -70,6 +70,7 @@ fn whatsapp(phone_number_id: &str) -> AccountSettings {
         channel: MessageChannel::WHATSAPP,
         name: "WhatsApp".to_string(),
         sender: AccountSender::WHATSAPP_CLOUD_API {
+            provider_endpoint: Default::default(),
             business_account_id: "waba-1".to_string(),
             phone_number_id: phone_number_id.to_string(),
             display_phone_number: "+63 2 8123 4567".to_string(),
@@ -692,6 +693,7 @@ async fn a_delete_during_a_config_save_that_uses_the_account_is_refused() {
         channel: MessageChannel::SMS,
         name: "SMS".to_string(),
         sender: AccountSender::AWS_SNS {
+            provider_endpoint: Default::default(),
             sender_id: Some("Elections".to_string()),
             origination_number: None,
             region: None,
@@ -767,6 +769,7 @@ async fn a_sender_change_gives_the_events_using_the_account_their_new_projection
         channel: MessageChannel::SMS,
         name: "SMS".to_string(),
         sender: AccountSender::AWS_SNS {
+            provider_endpoint: Default::default(),
             sender_id: Some(sender_id.to_string()),
             origination_number: None,
             region: None,
@@ -844,6 +847,7 @@ async fn a_page_change_counts_the_voters_connected_to_the_old_page() {
         channel: MessageChannel::MESSENGER,
         name: "Page".to_string(),
         sender: AccountSender::MESSENGER_SEND_API {
+            provider_endpoint: Default::default(),
             page_id: page_id.to_string(),
             page_name: Some("Elections".to_string()),
             page_username: None,
@@ -939,6 +943,7 @@ async fn a_page_change_counts_the_voters_connected_to_the_old_page() {
             channel: MessageChannel::SMS,
             name: "SMS".to_string(),
             sender: AccountSender::AWS_SNS {
+                provider_endpoint: Default::default(),
                 sender_id: Some("Elections".to_string()),
                 origination_number: None,
                 region: None,

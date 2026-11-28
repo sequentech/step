@@ -7,7 +7,7 @@
 use crate::types::messaging::{
     AccountCheck, AccountCheckDetails, AccountSender, CheckSource,
     EventMessagingConfig, MessageChannel, MessagePurpose, ProviderApproval,
-    ViberContentMode,
+    ProviderEndpoint, ViberContentMode,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -50,6 +50,11 @@ pub struct PortableMessagingAccount {
 #[serde(tag = "provider", deny_unknown_fields)]
 pub enum PortableSender {
     WHATSAPP_CLOUD_API {
+        #[serde(
+            default,
+            skip_serializing_if = "ProviderEndpoint::is_provider"
+        )]
+        provider_endpoint: ProviderEndpoint,
         business_account_id: String,
         phone_number_id: String,
         display_phone_number: String,
@@ -57,12 +62,22 @@ pub enum PortableSender {
         api_version: String,
     },
     MESSENGER_SEND_API {
+        #[serde(
+            default,
+            skip_serializing_if = "ProviderEndpoint::is_provider"
+        )]
+        provider_endpoint: ProviderEndpoint,
         page_id: String,
         page_name: Option<String>,
         page_username: Option<String>,
         api_version: String,
     },
     VIBER_INFOBIP {
+        #[serde(
+            default,
+            skip_serializing_if = "ProviderEndpoint::is_provider"
+        )]
+        provider_endpoint: ProviderEndpoint,
         base_url: String,
         sender: String,
         /// Absent: the receiver's default (approved templates), or the
@@ -77,6 +92,11 @@ pub enum PortableSender {
             Option<BTreeMap<MessagePurpose, BTreeMap<String, String>>>,
     },
     WHATSAPP_INFOBIP {
+        #[serde(
+            default,
+            skip_serializing_if = "ProviderEndpoint::is_provider"
+        )]
+        provider_endpoint: ProviderEndpoint,
         base_url: String,
         /// The WhatsApp number registered with Infobip, in international
         /// format, with or without `+`.
@@ -85,11 +105,21 @@ pub enum PortableSender {
         display_name: Option<String>,
     },
     AWS_SNS {
+        #[serde(
+            default,
+            skip_serializing_if = "ProviderEndpoint::is_provider"
+        )]
+        provider_endpoint: ProviderEndpoint,
         sender_id: Option<String>,
         origination_number: Option<String>,
         region: Option<String>,
     },
     AWS_SES {
+        #[serde(
+            default,
+            skip_serializing_if = "ProviderEndpoint::is_provider"
+        )]
+        provider_endpoint: ProviderEndpoint,
         from_address: String,
         from_name: Option<String>,
         region: Option<String>,
@@ -275,12 +305,14 @@ impl PortableMessagingAccount {
         use PortableSender::*;
         match &self.sender {
             WHATSAPP_CLOUD_API {
+                provider_endpoint,
                 business_account_id,
                 phone_number_id,
                 display_phone_number,
                 display_name,
                 api_version,
             } => AccountSender::WHATSAPP_CLOUD_API {
+                provider_endpoint: *provider_endpoint,
                 business_account_id: business_account_id.clone(),
                 phone_number_id: phone_number_id.clone(),
                 display_phone_number: display_phone_number.clone(),
@@ -289,11 +321,13 @@ impl PortableMessagingAccount {
                 api_base_url: None,
             },
             MESSENGER_SEND_API {
+                provider_endpoint,
                 page_id,
                 page_name,
                 page_username,
                 api_version,
             } => AccountSender::MESSENGER_SEND_API {
+                provider_endpoint: *provider_endpoint,
                 page_id: page_id.clone(),
                 page_name: page_name.clone(),
                 page_username: page_username.clone(),
@@ -301,11 +335,13 @@ impl PortableMessagingAccount {
                 api_base_url: None,
             },
             VIBER_INFOBIP {
+                provider_endpoint,
                 base_url,
                 sender,
                 content_mode,
                 approved_templates,
             } => AccountSender::VIBER_INFOBIP {
+                provider_endpoint: *provider_endpoint,
                 base_url: base_url.clone(),
                 sender: sender.clone(),
                 content_mode: content_mode.unwrap_or_default(),
@@ -314,28 +350,34 @@ impl PortableMessagingAccount {
                     .unwrap_or_default(),
             },
             WHATSAPP_INFOBIP {
+                provider_endpoint,
                 base_url,
                 sender_number,
                 display_name,
             } => AccountSender::WHATSAPP_INFOBIP {
+                provider_endpoint: *provider_endpoint,
                 base_url: base_url.clone(),
                 sender_number: sender_number.clone(),
                 display_name: display_name.clone(),
             },
             AWS_SNS {
+                provider_endpoint,
                 sender_id,
                 origination_number,
                 region,
             } => AccountSender::AWS_SNS {
+                provider_endpoint: *provider_endpoint,
                 sender_id: sender_id.clone(),
                 origination_number: origination_number.clone(),
                 region: region.clone(),
             },
             AWS_SES {
+                provider_endpoint,
                 from_address,
                 from_name,
                 region,
             } => AccountSender::AWS_SES {
+                provider_endpoint: *provider_endpoint,
                 from_address: from_address.clone(),
                 from_name: from_name.clone(),
                 region: region.clone(),
@@ -452,6 +494,7 @@ impl PortableSender {
                 display_phone_number,
                 display_name,
                 api_version,
+                ..
             } => {
                 digits(business_account_id, 1, 32)
                     && digits(phone_number_id, 1, 32)
@@ -464,6 +507,7 @@ impl PortableSender {
                 page_name,
                 page_username,
                 api_version,
+                ..
             } => {
                 digits(page_id, 1, 32)
                     && page_name.as_deref().is_none_or(label)
@@ -481,6 +525,7 @@ impl PortableSender {
                 sender,
                 content_mode: _,
                 approved_templates,
+                ..
             } => {
                 infobip(base_url)
                     && label(sender)
@@ -496,6 +541,7 @@ impl PortableSender {
                 base_url,
                 sender_number,
                 display_name,
+                ..
             } => {
                 let number =
                     sender_number.strip_prefix('+').unwrap_or(sender_number);
@@ -508,6 +554,7 @@ impl PortableSender {
                 sender_id,
                 origination_number,
                 region: r,
+                ..
             } => {
                 sender_id.as_deref().is_none_or(|s| {
                     (1..=11).contains(&s.len())
@@ -522,6 +569,7 @@ impl PortableSender {
                 from_address,
                 from_name,
                 region: r,
+                ..
             } => {
                 email(from_address)
                     && from_name.as_deref().is_none_or(label)
@@ -749,6 +797,35 @@ pub(super) fn validate_delivery(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_explicit_fake_choice_round_trips_and_names_its_check() {
+        let mut document = serde_json::json!({"format": FORMAT, "accounts": [{
+            "reference": "viber", "name": "Demo Viber", "sender": {
+                "provider": "VIBER_INFOBIP",
+                "base_url": "https://abc-1.api.infobip.com",
+                "sender": "Demo Voice",
+                "provider_endpoint": "FAKE_PROVIDER"
+            }
+        }]});
+        let package = parse(&serde_json::to_vec(&document).unwrap()).unwrap();
+        let account = &package.accounts[0];
+        let check = account
+            .declared_check(&Default::default(), "2026-11-28T00:00:00Z".into());
+        assert_eq!(
+            check.details.identity.unwrap().ids["provider_endpoint"],
+            "FAKE_PROVIDER"
+        );
+        assert_eq!(
+            serde_json::to_value(&package).unwrap()["accounts"][0]["sender"]
+                ["provider_endpoint"],
+            "FAKE_PROVIDER"
+        );
+
+        document["accounts"][0]["sender"]["base_url"] =
+            "http://harvest/fake-provider".into();
+        assert!(parse(&serde_json::to_vec(&document).unwrap()).is_err());
+    }
 
     #[test]
     fn strictly_consumes_sender_identities() {
@@ -999,6 +1076,7 @@ mod tests {
         assert_eq!(
             bundle.accounts[0].account_sender(),
             AccountSender::WHATSAPP_INFOBIP {
+                provider_endpoint: Default::default(),
                 base_url: "https://abc-1.api.infobip.com".into(),
                 sender_number: "447796344125".into(),
                 display_name: Some("Demo Elections".into()),
