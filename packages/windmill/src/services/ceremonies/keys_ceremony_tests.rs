@@ -10,7 +10,7 @@ use crate::adapters::memory::keys_ceremony::{
 };
 use chrono::{DateTime, Local, TimeZone};
 use sequent_core::types::ceremonies::Log;
-use sequent_core::types::ceremonies::{Trustee, TrusteeStatus};
+use sequent_core::types::ceremonies::{Trustee, TrusteeKeysCustody, TrusteeStatus};
 use sequent_core::types::hasura::core::Trustee as TrusteeRecord;
 use sequent_core::types::hasura::core::{Election, ElectionEvent};
 use serde_json::{json, Value};
@@ -105,6 +105,7 @@ fn keys_ceremony(
             .map(|(name, status)| Trustee {
                 name: name.to_string(),
                 status: status.clone(),
+                keys_custody: TrusteeKeysCustody::default(),
             })
             .collect(),
     };

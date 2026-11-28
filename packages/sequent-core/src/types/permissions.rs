@@ -116,6 +116,9 @@ pub enum Permissions {
     TALLY_READ,
     #[strum(serialize = "trustee-ceremony")]
     TRUSTEE_CEREMONY,
+    // register a trustee runner for keys sealed to the HSM
+    #[strum(serialize = "trustee-keys-register")]
+    TRUSTEE_KEYS_REGISTER,
     #[strum(serialize = "tally-start")]
     TALLY_START,
     #[strum(serialize = "tally-write")]
@@ -230,6 +233,9 @@ pub enum Permissions {
     CLOUDFLARE_WRITE,
     #[strum(serialize = "gold")]
     GOLD,
+    // gold with an OTP: the step-up sign-in that opens sealed trustee keys
+    #[strum(serialize = "gold-mfa")]
+    GOLD_MFA,
     #[strum(serialize = "silver")]
     SILVER,
     #[strum(serialize = "election-create")]

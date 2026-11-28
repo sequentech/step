@@ -11,7 +11,8 @@ use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, Local};
 use sequent_core::serialization::deserialize_with_path::deserialize_str;
 use sequent_core::types::ceremonies::{
-    CeremoniesPolicy, KeysCeremonyExecutionStatus, KeysCeremonyStatus, Log, Trustee, TrusteeStatus,
+    CeremoniesPolicy, KeysCeremonyExecutionStatus, KeysCeremonyStatus, Log, Trustee,
+    TrusteeKeysCustody, TrusteeStatus,
 };
 use sequent_core::types::hasura::core::{Election, KeysCeremony, Trustee as TrusteeRecord};
 use serde_json::Value;
@@ -128,6 +129,7 @@ pub fn initial_status(trustees: &[TrusteeRecord], logs: Vec<Log>) -> Result<Keys
                 Ok(Trustee {
                     name: trustee.name.clone().ok_or(anyhow!("empty trustee name"))?,
                     status: TrusteeStatus::WAITING,
+                    keys_custody: TrusteeKeysCustody::default(),
                 })
             })
             .collect::<Result<Vec<Trustee>>>()?,
@@ -326,8 +328,8 @@ fn with_trustee_status(
             .map(|trustee| {
                 if trustee.name == trustee_name {
                     Trustee {
-                        name: trustee.name.clone(),
                         status: trustee_status.clone(),
+                        ..trustee.clone()
                     }
                 } else {
                     trustee.clone()
@@ -406,6 +408,7 @@ mod tests {
                 .map(|(name, status)| Trustee {
                     name: name.to_string(),
                     status: status.clone(),
+                    keys_custody: TrusteeKeysCustody::default(),
                 })
                 .collect(),
         }
