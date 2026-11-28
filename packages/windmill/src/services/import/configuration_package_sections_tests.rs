@@ -75,6 +75,39 @@ fn matching_groups_need_nothing() {
 }
 
 #[test]
+fn an_import_never_takes_tenant_reset_away() {
+    // The admin group was granted tenant-reset on the receiving tenant; a
+    // package exported without it must leave it, or the import would revoke
+    // the right to reset itself.
+    let wanted = vec![GroupRoles {
+        group: "admin".into(),
+        roles: set(&["tally"]),
+    }];
+    let current = BTreeMap::from([("admin".to_string(), set(&["tally", "tenant-reset"]))]);
+    let preview = role_changes(&wanted, &current, &realm_roles());
+    assert!(!preview.needs_apply);
+    assert_eq!(preview.changes[0]["action"], "unchanged");
+    assert_eq!(preview.changes[0]["remove"], json!([]));
+
+    let current = BTreeMap::from([(
+        "admin".to_string(),
+        set(&["election-event-write", "tenant-reset"]),
+    )]);
+    let preview = role_changes(&wanted, &current, &realm_roles());
+    assert_eq!(
+        preview.changes[0],
+        json!({"group": "admin", "action": "update", "add": ["tally"], "remove": ["election-event-write"]})
+    );
+}
+
+#[test]
+fn only_tenant_reset_is_kept_on_import() {
+    assert!(kept_on_import("tenant-reset"));
+    assert!(!kept_on_import("tenant-delete"));
+    assert!(!kept_on_import("tally"));
+}
+
+#[test]
 fn an_unknown_role_blocks_before_any_group_changes() {
     // The importer would fail on this row after changing earlier groups; the
     // preview stops the whole section first.
