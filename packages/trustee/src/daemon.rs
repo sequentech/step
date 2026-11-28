@@ -785,8 +785,9 @@ async fn poll_once_sealed<S: SealedSessions, H: TrusteeKeysService>(
 
 #[cfg(test)]
 mod sealed_tests {
-    //! The cycles of a runner whose keys are sealed to the HSM, against the fake
-    //! platform, a fake HSM service and sessions that record what they are told.
+    //! The cycles of a runner whose keys are sealed to the HSM, against the
+    //! fake platform, a fake HSM service and sessions that record what they are
+    //! told.
 
     use std::cell::RefCell;
     use std::io;
