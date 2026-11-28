@@ -170,6 +170,25 @@ it("clears typed credentials and requires fresh ones when switching to the fake 
     )
 })
 
+it("shows forced simulation and disables the real-provider button", () => {
+    renderEditor(messenger(), true, {
+        fake_provider_available: true,
+        provider_policy: EProviderPolicy.FAKE_ONLY,
+    })
+    expect(screen.getByText("messaging.providerChoice.forced")).toBeInTheDocument()
+    expect(screen.getByText("messaging.providerChoice.fake")).toBeInTheDocument()
+    expect(screen.getByRole("button", {name: "messaging.providerChoice.useReal"})).toBeDisabled()
+})
+
+it("hides provider choices when this deployment has no fake provider", () => {
+    renderEditor(messenger(), true, {
+        fake_provider_available: false,
+        provider_policy: EProviderPolicy.ANY,
+    })
+    expect(screen.queryByRole("button", {name: "messaging.providerChoice.useFake"})).toBeNull()
+    expect(screen.queryByRole("button", {name: "messaging.providerChoice.useReal"})).toBeNull()
+})
+
 it("shows the full callback URL the backend gives, and Messenger's own description", () => {
     renderEditor(messenger())
     expect(screen.getByLabelText("messagingAccounts.webhook.url")).toHaveValue(CALLBACK_URL)
