@@ -243,12 +243,28 @@ fn replacement_settings(
         if let Some(endpoint) = current.sender.provider_endpoint() {
             next.sender.set_provider_endpoint(endpoint);
         }
-        if let AccountSender::VIBER_INFOBIP { base_url, .. }
-        | AccountSender::WHATSAPP_INFOBIP { base_url, .. } = &mut next.sender
-        {
-            if let Some(saved) = account_endpoint(&current.sender) {
-                *base_url = saved.to_owned();
-            }
+        match (&current.sender, &mut next.sender) {
+            (
+                AccountSender::VIBER_INFOBIP {
+                    base_url: saved, ..
+                },
+                AccountSender::VIBER_INFOBIP { base_url, .. },
+            )
+            | (
+                AccountSender::WHATSAPP_INFOBIP {
+                    base_url: saved, ..
+                },
+                AccountSender::WHATSAPP_INFOBIP { base_url, .. },
+            ) => base_url.clone_from(saved),
+            (
+                AccountSender::AWS_SES { region: saved, .. },
+                AccountSender::AWS_SES { region, .. },
+            )
+            | (
+                AccountSender::AWS_SNS { region: saved, .. },
+                AccountSender::AWS_SNS { region, .. },
+            ) => region.clone_from(saved),
+            _ => (),
         }
     }
     let same_identity = current.sender.identity() == next.sender.identity();
@@ -789,9 +805,10 @@ pub async fn apply(
                     .context(CHANGED)?;
             }
         }
-        // The prior sender's approval/check never becomes evidence for the
-        // replacement: the account is what its package declares it checked
-        // as, or unchecked. Keep safety history, not readiness.
+        // Keep the tenant's check when retaining the provider and identity.
+        // Otherwise only the package's declaration can evidence readiness.
+        let preserve_check =
+            keep && prior.is_some_and(|row| row.sender.identity() == wanted.sender.identity());
         let status = serde_json::to_value(replacement_status(
             declared,
             definition,
@@ -801,11 +818,12 @@ pub async fn apply(
         let changed = tx
             .execute(
                 "UPDATE sequent_backend.messaging_account
-                 SET status = jsonb_set($3::jsonb, '{details,number_changes}',
-                         COALESCE(status#>'{details,number_changes}', '[]'::jsonb)),
+                 SET status = CASE WHEN $4 THEN status
+                     ELSE jsonb_set($3::jsonb, '{details,number_changes}',
+                         COALESCE(status#>'{details,number_changes}', '[]'::jsonb)) END,
                      readiness = 'PROVIDER_CHECK', updated_at = now()
                  WHERE tenant_id = $1 AND id = $2",
-                &[&tenant, id, &status],
+                &[&tenant, id, &status, &preserve_check],
             )
             .await?;
         ensure!(changed == 1, CHANGED);

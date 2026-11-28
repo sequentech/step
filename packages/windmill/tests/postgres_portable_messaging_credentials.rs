@@ -472,6 +472,7 @@ async fn delivered_keys_install_once_for_the_uploader_and_keep_the_account_prist
 
     let mut proposed = serde_json::to_value(&replacement).unwrap();
     proposed["accounts"][0]["sender"]["provider_endpoint"] = serde_json::json!("FAKE_PROVIDER");
+    proposed["accounts"][0]["sender"]["region"] = serde_json::json!("eu-west-1");
     proposed["accounts"][0]["name"] = serde_json::json!("Renamed synthetic email");
     let proposed = parse(&serde_json::to_vec(&proposed).unwrap()).unwrap();
     let proposed_sha = "dc".repeat(32);
