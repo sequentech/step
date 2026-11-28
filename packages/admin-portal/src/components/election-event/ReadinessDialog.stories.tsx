@@ -124,13 +124,15 @@ const text = (key: string) => i18n.t(`readiness.${key}`)
 async function open(canvasElement: HTMLElement) {
     await userEvent.click(within(canvasElement).getByRole("button", {name: text("action")}))
     const dialog = within(await within(document.body).findByRole("dialog", {name: text("title")}))
-    await waitFor(() => expect(dialog.getByRole("combobox")).toBeEnabled())
+    await waitFor(() =>
+        expect(dialog.getByRole("combobox", {name: text("testedEvent")})).toBeEnabled()
+    )
     expect(dialog.getByRole("button", {name: text("run")})).toBeDisabled()
     return dialog
 }
 async function run(canvasElement: HTMLElement) {
     const dialog = await open(canvasElement)
-    await userEvent.click(dialog.getByRole("combobox"))
+    await userEvent.click(dialog.getByRole("combobox", {name: text("testedEvent")}))
     const options = await within(document.body).findAllByRole("option")
     expect(options.map((option) => option.textContent?.split(" · ")[0])).toEqual([
         "Alpha rehearsal",
@@ -224,7 +226,10 @@ export const Pending: Story = {
     play: async ({canvasElement}) => {
         const dialog = await run(canvasElement)
         await expect(dialog.getByRole("status")).toBeVisible()
-        expect(dialog.getByRole("combobox")).toBeDisabled()
+        expect(dialog.getByRole("combobox", {name: text("testedEvent")})).toBeDisabled()
+        expect(
+            dialog.getByRole("combobox", {name: (name) => name.includes(text("rehearsal.label"))})
+        ).toHaveAttribute("aria-disabled", "true")
         expect(dialog.getByRole("button", {name: text("running")})).toBeDisabled()
         expect(dialog.getByRole("button", {name: text("close")})).toBeDisabled()
     },
@@ -243,7 +248,7 @@ export const NoOtherEvents: Story = {
     args: {eventList: "empty"},
     play: async ({canvasElement}) => {
         const dialog = await open(canvasElement)
-        await userEvent.click(dialog.getByRole("combobox"))
+        await userEvent.click(dialog.getByRole("combobox", {name: text("testedEvent")}))
         await expect(await within(document.body).findByText(text("noEvents"))).toBeVisible()
     },
 }
