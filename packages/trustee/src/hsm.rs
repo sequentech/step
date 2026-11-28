@@ -12,9 +12,6 @@
 //! was lost may already have used the member's token. Answers are never
 //! quoted, since an open's answer holds the keys.
 
-// Until the sealed start (S-4 step f) uses it.
-#![allow(dead_code)]
-
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 

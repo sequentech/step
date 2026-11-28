@@ -550,3 +550,76 @@ async fn a_service_account_whose_grant_is_refused_is_named_without_its_secret()
     assert!(!error.contains("fixture-client-secret"), "{error}");
     assert_eq!(server.join().unwrap().len(), 1);
 }
+
+fn registration_answer(status: &str) -> String {
+    json!({"data": {"register_trustee_keys": {"status": status}}}).to_string()
+}
+
+#[tokio::test]
+async fn a_registration_sends_both_public_keys_as_sealed_and_reads_its_answer()
+{
+    let keys = protocol_board::TrusteeSecrets::generate()
+        .public_keys()
+        .unwrap();
+    for (status, expected) in [
+        ("REGISTERED", Registration::Registered),
+        ("TRUSTEE_KEYS_IN_USE", Registration::InUse),
+        (
+            "TRUSTEE_CUSTODY_CONFLICT",
+            Registration::Refused("TRUSTEE_CUSTODY_CONFLICT".into()),
+        ),
+    ] {
+        let answer = registration_answer(status);
+        let (mut client, server) = platform(vec![(200, TOKEN), (200, &answer)]);
+        assert_eq!(client.register_keys(&keys).await.unwrap(), expected);
+        let requests = server.join().unwrap();
+        let body = graphql_body(&requests[1]);
+        assert!(body["query"]
+            .as_str()
+            .unwrap()
+            .starts_with("mutation RegisterTrusteeKeys"));
+        assert_eq!(
+            body["variables"]["registration"],
+            json!({
+                "signing_public_key": keys.signing_public_key,
+                "share_encryption_public_key": keys.share_encryption_public_key,
+                "keys_custody": "HSM_SEALED",
+            })
+        );
+    }
+
+    // No answer is an error, not a registration.
+    let (mut client, server) = platform(vec![
+        (200, TOKEN),
+        (200, r#"{"data":{"register_trustee_keys":null}}"#),
+    ]);
+    assert!(client.register_keys(&keys).await.is_err());
+    server.join().unwrap();
+}
+
+#[tokio::test]
+async fn sealed_updates_read_the_sealed_boards_and_never_fall_back_to_the_board_list(
+) {
+    let (mut client, server) = platform(vec![
+        (200, TOKEN),
+        (
+            200,
+            r#"{"data":{"trustee_event_updates":{"boards":[],"actions":[],"sealed_boards":[]}}}"#,
+        ),
+        (
+            200,
+            r#"{"data":{"trustee_event_updates":{"boards":[],"actions":[]}}}"#,
+        ),
+    ]);
+    assert_eq!(
+        client.sealed_updates().await.unwrap().sealed_boards,
+        Some(Vec::new())
+    );
+    assert_eq!(client.sealed_updates().await.unwrap().sealed_boards, None);
+    server.join().unwrap();
+
+    let absent = r#"{"errors":[{"message":"Cannot query field \"trustee_event_updates\" on type \"query_root\"."}]}"#;
+    let (mut client, server) = platform(vec![(200, TOKEN), (200, absent)]);
+    assert!(client.sealed_updates().await.is_err());
+    assert_eq!(server.join().unwrap().len(), 2);
+}

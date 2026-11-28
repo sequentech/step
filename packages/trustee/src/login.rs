@@ -63,7 +63,6 @@ pub(crate) enum Login {
     Password(Credentials),
     /// As its client's service account, with Keycloak's client credentials
     /// grant.
-    #[allow(dead_code)] // Until the sealed start (S-4 step f) logs in so.
     ClientCredentials(ServiceAccount),
 }
 

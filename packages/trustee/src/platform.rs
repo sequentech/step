@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The trustee's calls to the platform: which boards are its own, and the
-//! report of a halt on one of them.
+//! report of a halt on one of them. A runner whose keys are sealed to the HSM
+//! also registers the public keys of each identity it generates.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -12,7 +13,7 @@ use std::time::Duration;
 use anyhow::{bail, Context as _, Result};
 use protocol_board::{
     TrusteeActionResult, TrusteeBoard, TrusteeBoardsResponse,
-    TrusteeEventUpdates, TrusteeReport,
+    TrusteeEventUpdates, TrusteeKeysCustody, TrusteePublicKeys, TrusteeReport,
 };
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -35,6 +36,36 @@ const LIST_BOARDS: &str =
     "query ListTrusteeBoards { list_trustee_boards { boards { name kind parent } } }";
 const REPORT_BOARD: &str =
     "mutation ReportTrusteeBoard($report: jsonb!) { report_trustee_board(report: $report) { accepted } }";
+const REGISTER_KEYS: &str =
+    "mutation RegisterTrusteeKeys($registration: jsonb!) { register_trustee_keys(registration: $registration) { status } }";
+
+/// The answer of a registration that took the keys.
+const REGISTERED: &str = "REGISTERED";
+/// The refusal of a registration while a running keys ceremony uses keys of
+/// this trustee that are not sealed for it.
+const KEYS_IN_USE: &str = "TRUSTEE_KEYS_IN_USE";
+
+#[derive(Deserialize)]
+struct RegistrationResult {
+    register_trustee_keys: Option<RegistrationStatus>,
+}
+
+#[derive(Deserialize)]
+struct RegistrationStatus {
+    status: String,
+}
+
+/// What the platform answered a registration of keys.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Registration {
+    /// New keys ceremonies take the registered keys.
+    Registered,
+    /// A running keys ceremony uses keys of this trustee that are not sealed
+    /// for it: the registration is tried again on the next cycle.
+    InUse,
+    /// Another refusal, by its code.
+    Refused(String),
+}
 
 #[derive(Deserialize)]
 struct GraphqlResponse<T> {
@@ -159,6 +190,43 @@ impl PlatformClient {
             }
             Err(error) => Err(error),
         }
+    }
+
+    /// The updates of a runner whose keys are sealed to the HSM: the event
+    /// updates query only. A platform without it holds no sealed keys, so
+    /// there is no falling back to the board list.
+    pub(crate) async fn sealed_updates(
+        &mut self,
+    ) -> Result<TrusteeEventUpdates> {
+        let answer: EventUpdatesResult =
+            self.query(EVENT_UPDATES, json!({})).await?;
+        Ok(answer.trustee_event_updates)
+    }
+
+    /// Register `keys` as the trustee's, with their secret halves sealed to
+    /// the HSM.
+    pub(crate) async fn register_keys(
+        &mut self,
+        keys: &TrusteePublicKeys,
+    ) -> Result<Registration> {
+        let registration = json!({
+            "signing_public_key": keys.signing_public_key,
+            "share_encryption_public_key": keys.share_encryption_public_key,
+            "keys_custody": TrusteeKeysCustody::HSM_SEALED,
+        });
+        let answer: RegistrationResult = self
+            .query(REGISTER_KEYS, json!({"registration": registration}))
+            .await
+            .context("registering the trustee's keys")?;
+        let status = answer
+            .register_trustee_keys
+            .context("the platform did not answer the registration")?
+            .status;
+        Ok(match status.as_str() {
+            REGISTERED => Registration::Registered,
+            KEYS_IN_USE => Registration::InUse,
+            _ => Registration::Refused(status),
+        })
     }
 
     pub(crate) async fn action_result(

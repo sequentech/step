@@ -87,7 +87,6 @@ impl StartConfig {
 
 /// A trustee whose keys are sealed to the HSM: it keeps no keys file, and
 /// logs in as its client's service account.
-#[allow(dead_code)] // Read by the sealed start (S-4 step f).
 pub(crate) struct SealedConfig {
     /// The board service.
     pub(crate) b4_url: String,

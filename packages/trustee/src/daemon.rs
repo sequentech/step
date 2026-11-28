@@ -4,20 +4,31 @@
 
 //! The poll loop: every second, report the halts the platform has not
 //! recorded, ask for this trustee's boards, follow the list and advance the
-//! sessions.
+//! sessions. A runner whose keys are sealed to the HSM also registers its
+//! identity, has its keys sealed, and has them opened for the actions a
+//! member of the trustee authorizes.
 
-use std::time::Duration;
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result};
+use async_trait::async_trait;
 use tokio::signal::unix::{signal, SignalKind};
 use tokio::time::sleep;
-use tracing::{error, info};
+use tracing::{debug, error, info};
 
-use crate::platform::PlatformClient;
+use crate::hsm::TrusteeKeysService;
+use crate::platform::{PlatformClient, Registration};
+use protocol_board::sealed_keys::{
+    MemberAuthorization, SealedKeysFor, SealedKeysRefusal, SealedTrusteeKeys,
+    TrusteeKeysOpen, TrusteeKeysPurpose, TrusteeKeysSeal,
+};
 use protocol_board::trustee_sessions::{BoardAccess, SessionSet};
 use protocol_board::{
-    TrusteeActionKind, TrusteeActionOutcome, TrusteeActionResult,
-    TrusteeSecrets,
+    BoardName, CustodyRequest, KeyRing, ProtocolBoardKind, TrusteeAction,
+    TrusteeActionFailure, TrusteeActionKind, TrusteeActionOutcome,
+    TrusteeActionResult, TrusteeBoard, TrusteeEventUpdates, TrusteePublicKeys,
+    TrusteeReport, TrusteeSecrets,
 };
 
 /// The pause between two cycles.
@@ -115,6 +126,1613 @@ async fn poll_once<A: BoardAccess>(
             sessions.advance().await;
         }
         Err(err) => error!("fetching this trustee's event updates: {err:#}"),
+    }
+}
+
+/// What a runner whose keys are sealed to the HSM needs of its sessions.
+#[async_trait(?Send)]
+pub(crate) trait SealedSessions {
+    fn pending_reports(&self) -> Vec<TrusteeReport>;
+    fn settle(&mut self, board: &BoardName);
+    fn keyring_mut(&mut self) -> &mut KeyRing;
+    async fn reconcile(&mut self, list: &[TrusteeBoard]);
+    async fn reconcile_sealed(
+        &mut self,
+        list: &[TrusteeBoard],
+        sealed: &[BoardName],
+    );
+    async fn advance(&mut self);
+}
+
+#[async_trait(?Send)]
+impl<A: BoardAccess> SealedSessions for SessionSet<A> {
+    fn pending_reports(&self) -> Vec<TrusteeReport> {
+        SessionSet::pending_reports(self)
+    }
+
+    fn settle(&mut self, board: &BoardName) {
+        SessionSet::settle(self, board);
+    }
+
+    fn keyring_mut(&mut self) -> &mut KeyRing {
+        SessionSet::keyring_mut(self)
+    }
+
+    async fn reconcile(&mut self, list: &[TrusteeBoard]) {
+        SessionSet::reconcile(self, list).await;
+    }
+
+    async fn reconcile_sealed(
+        &mut self,
+        list: &[TrusteeBoard],
+        sealed: &[BoardName],
+    ) {
+        SessionSet::reconcile_sealed(self, list, sealed).await;
+    }
+
+    async fn advance(&mut self) {
+        SessionSet::advance(self).await;
+    }
+}
+
+/// Whether the identity new keys ceremonies are to take is registered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RegistrationState {
+    Pending,
+    Registered,
+}
+
+/// An answer to an action, kept until the platform acknowledges it, so that
+/// a repeated action is answered again without a second call to the HSM
+/// service.
+struct Answer {
+    result: TrusteeActionResult,
+    /// The identity whose keys the answer sealed.
+    sealed: Option<TrusteePublicKeys>,
+}
+
+/// Why an open fails, as its result says it.
+type OpenFailure = (Option<TrusteeActionFailure>, String);
+
+/// What an open is for, once the action is checked.
+enum OpenPurpose {
+    Check,
+    Tally(BoardName),
+}
+
+/// What a runner whose keys are sealed to the HSM keeps between cycles.
+pub(crate) struct SealedRunner {
+    trustee_name: String,
+    /// The longest that keys opened for a tally are held for its board.
+    max_hold: Duration,
+    /// The identity new keys ceremonies are to take.
+    current: TrusteePublicKeys,
+    registration: RegistrationState,
+    /// Whether the last registration was refused as in use, so that it is
+    /// logged once.
+    in_use_logged: bool,
+    /// Earlier identities: dropped once every listed DKG board is sealed.
+    retiring: Vec<TrusteePublicKeys>,
+    /// Answers the platform has not acknowledged, by action id.
+    unacknowledged: BTreeMap<String, Answer>,
+    /// The actions whose answers the platform acknowledged.
+    acknowledged: BTreeSet<String>,
+    /// The actions this runner doesn't answer, so that each is logged once.
+    unanswered: BTreeSet<String>,
+    /// The tally boards opened keys are held for, and whether each has been
+    /// listed since.
+    held: BTreeMap<BoardName, bool>,
+}
+
+impl SealedRunner {
+    /// A runner that takes part with a fresh identity, added to `keyring`
+    /// and registered on the first cycle.
+    pub(crate) fn start(
+        trustee_name: String,
+        max_hold: Duration,
+        keyring: &mut KeyRing,
+    ) -> Result<SealedRunner> {
+        Ok(SealedRunner {
+            trustee_name,
+            max_hold,
+            current: fresh_identity(keyring)?,
+            registration: RegistrationState::Pending,
+            in_use_logged: false,
+            retiring: Vec::new(),
+            unacknowledged: BTreeMap::new(),
+            acknowledged: BTreeSet::new(),
+            unanswered: BTreeSet::new(),
+            held: BTreeMap::new(),
+        })
+    }
+
+    async fn register(&mut self, platform: &mut PlatformClient) {
+        match platform.register_keys(&self.current).await {
+            Ok(Registration::Registered) => {
+                info!("registered this runner's identity for the next keys ceremonies");
+                self.registration = RegistrationState::Registered;
+                self.in_use_logged = false;
+            }
+            Ok(Registration::InUse) => {
+                if !self.in_use_logged {
+                    info!(
+                        "a running keys ceremony uses keys of this trustee \
+                         that are not sealed for it: registering again on \
+                         each cycle"
+                    );
+                    self.in_use_logged = true;
+                }
+            }
+            Ok(Registration::Refused(code)) => {
+                error!(code = %code, "the platform refused this runner's identity");
+            }
+            Err(err) => error!("registering this runner's identity: {err:#}"),
+        }
+    }
+
+    /// Answer `action`, or send its answer again, at most once per cycle. An
+    /// action is never answered twice: an answer the platform hasn't
+    /// acknowledged is sent again as it was.
+    async fn act<H: TrusteeKeysService>(
+        &mut self,
+        platform: &mut PlatformClient,
+        keyring: &mut KeyRing,
+        hsm: &H,
+        action: TrusteeAction,
+        now: u64,
+    ) {
+        let TrusteeAction { id, action } = action;
+        if self.acknowledged.contains(&id) {
+            return;
+        }
+        let answer = match self.unacknowledged.remove(&id) {
+            Some(answer) => answer,
+            None => match self.answer(keyring, hsm, &id, action, now).await {
+                Some(answer) => answer,
+                None => return,
+            },
+        };
+        match platform.action_result(&answer.result).await {
+            Ok(()) => {
+                if let Some(sealed) = &answer.sealed {
+                    self.rotate_after_seal(keyring, sealed);
+                }
+                self.acknowledged.insert(id);
+            }
+            Err(err) => {
+                error!(action = %id, "Submitting trustee action result: {err:#}");
+                self.unacknowledged.insert(id, answer);
+            }
+        }
+    }
+
+    async fn answer<H: TrusteeKeysService>(
+        &mut self,
+        keyring: &mut KeyRing,
+        hsm: &H,
+        id: &str,
+        action: TrusteeActionKind,
+        now: u64,
+    ) -> Option<Answer> {
+        match action {
+            TrusteeActionKind::CreateCustodyProof { request } => Some(Answer {
+                result: TrusteeActionResult {
+                    id: id.to_string(),
+                    request,
+                    outcome: TrusteeActionOutcome::Failed {
+                        detail: "This trustee's keys are sealed to the HSM: \
+                                 a member of the trustee opens them for a \
+                                 custody check"
+                            .into(),
+                        code: Some(TrusteeActionFailure::KeysNotHeld),
+                    },
+                },
+                sealed: None,
+            }),
+            TrusteeActionKind::SealTrusteeKeys { request } => {
+                self.seal(keyring, hsm, id, request).await
+            }
+            TrusteeActionKind::OpenTrusteeKeys {
+                request,
+                file,
+                authorization,
+                board,
+            } => {
+                let outcome = match self
+                    .open(
+                        keyring,
+                        hsm,
+                        &request,
+                        file,
+                        authorization,
+                        board,
+                        now,
+                    )
+                    .await
+                {
+                    Ok(custody_proof_json) => {
+                        TrusteeActionOutcome::Ready { custody_proof_json }
+                    }
+                    Err((code, detail)) => {
+                        TrusteeActionOutcome::Failed { detail, code }
+                    }
+                };
+                Some(Answer {
+                    result: TrusteeActionResult {
+                        id: id.to_string(),
+                        request,
+                        outcome,
+                    },
+                    sealed: None,
+                })
+            }
+            TrusteeActionKind::Unknown => {
+                debug!(action = %id, "Skipping unsupported trustee action");
+                None
+            }
+        }
+    }
+
+    /// Seal the keys of the ring's identity that `request` names, with one
+    /// call to the HSM service. A request for keys the ring doesn't hold is
+    /// not answered.
+    async fn seal<H: TrusteeKeysService>(
+        &mut self,
+        keyring: &KeyRing,
+        hsm: &H,
+        id: &str,
+        request: CustodyRequest,
+    ) -> Option<Answer> {
+        let keys = request_keys(&request);
+        let secrets = if request.trustee_name == self.trustee_name {
+            keyring.by_public_keys(&keys)
+        } else {
+            None
+        };
+        let Some(secrets) = secrets else {
+            if self.unanswered.insert(id.to_string()) {
+                info!(action = %id, "not answering a seal of keys this runner doesn't hold");
+            }
+            return None;
+        };
+        let seal = match secrets.to_sealable() {
+            Ok(sealable) => TrusteeKeysSeal::new(
+                request.election_event_id.clone(),
+                request.keys_ceremony_id.clone(),
+                sealable.as_bytes(),
+            ),
+            Err(err) => {
+                return Some(Answer {
+                    result: TrusteeActionResult {
+                        id: id.to_string(),
+                        request,
+                        outcome: TrusteeActionOutcome::Failed {
+                            detail: format!("{err:#}"),
+                            code: None,
+                        },
+                    },
+                    sealed: None,
+                })
+            }
+        };
+        let answered = hsm.seal(&seal).await;
+        drop(seal);
+        let outcome = match answered {
+            Ok(file) => match file.check(&scope_of(&request)) {
+                Ok(()) => match serde_json::to_string(&file) {
+                    Ok(sealed_trustee_keys_json) => {
+                        TrusteeActionOutcome::Sealed {
+                            sealed_trustee_keys_json,
+                        }
+                    }
+                    Err(err) => TrusteeActionOutcome::Failed {
+                        detail: format!("writing the sealed file: {err}"),
+                        code: None,
+                    },
+                },
+                Err(refusal) => TrusteeActionOutcome::Failed {
+                    detail: format!(
+                        "The HSM service answered with a sealed file that is \
+                         not this request's: {refusal}"
+                    ),
+                    code: Some(TrusteeActionFailure::HsmUnavailable),
+                },
+            },
+            Err(failure) => TrusteeActionOutcome::Failed {
+                detail: failure.detail,
+                code: Some(failure.code),
+            },
+        };
+        let sealed = matches!(outcome, TrusteeActionOutcome::Sealed { .. })
+            .then_some(keys);
+        Some(Answer {
+            result: TrusteeActionResult {
+                id: id.to_string(),
+                request,
+                outcome,
+            },
+            sealed,
+        })
+    }
+
+    /// The custody proof of `request` with the keys `file` opens, with one
+    /// call to the HSM service, made only once the request, the file and the
+    /// authorization agree. A check's keys are dropped as soon as the proof
+    /// is made; a tally's are held for its board.
+    #[allow(clippy::too_many_arguments)]
+    async fn open<H: TrusteeKeysService>(
+        &mut self,
+        keyring: &mut KeyRing,
+        hsm: &H,
+        request: &CustodyRequest,
+        file: SealedTrusteeKeys,
+        authorization: MemberAuthorization,
+        board: Option<BoardName>,
+        now: u64,
+    ) -> Result<String, OpenFailure> {
+        let purpose = open_purpose(
+            &self.trustee_name,
+            request,
+            &file,
+            &authorization,
+            board,
+        )?;
+        let opened = hsm
+            .open(&TrusteeKeysOpen {
+                file,
+                authorization,
+            })
+            .await
+            .map_err(|failure| (Some(failure.code), failure.detail))?;
+        let secrets = {
+            let keys = opened.decode().map_err(|_| {
+                (
+                    Some(TrusteeActionFailure::HsmUnavailable),
+                    "The HSM service answered with keys this runner cannot \
+                     read"
+                        .to_string(),
+                )
+            })?;
+            TrusteeSecrets::from_opened(&keys).map_err(|_| {
+                (
+                    Some(TrusteeActionFailure::FileDamaged),
+                    "The opened file holds no trustee keys".to_string(),
+                )
+            })?
+        };
+        drop(opened);
+        if secrets.public_keys().ok() != Some(request_keys(request)) {
+            return Err((
+                Some(TrusteeActionFailure::FileRefused),
+                "The opened keys are not the ones the request names".into(),
+            ));
+        }
+        let proof = request
+            .attest(&secrets)
+            .map_err(|err| (None, format!("{err:#}")))?;
+        match purpose {
+            OpenPurpose::Check => drop(secrets),
+            OpenPurpose::Tally(board) => {
+                let until = now.saturating_add(self.max_hold.as_secs());
+                keyring
+                    .hold(secrets, board.clone(), until)
+                    .map_err(|err| (None, format!("{err:#}")))?;
+                self.held.entry(board).or_insert(false);
+            }
+        }
+        Ok(proof)
+    }
+
+    /// Once the platform has acknowledged that the keys of the current
+    /// identity are sealed, a new identity is made, to be registered; the
+    /// sealed one retires.
+    fn rotate_after_seal(
+        &mut self,
+        keyring: &mut KeyRing,
+        sealed: &TrusteePublicKeys,
+    ) {
+        if *sealed != self.current {
+            return;
+        }
+        match fresh_identity(keyring) {
+            Ok(next) => {
+                let previous = std::mem::replace(&mut self.current, next);
+                self.retiring.push(previous);
+                self.registration = RegistrationState::Pending;
+                info!(
+                    "this runner's keys are sealed to the HSM: a new identity \
+                     is registered for the next keys ceremonies"
+                );
+            }
+            Err(err) => error!("making a new identity: {err:#}"),
+        }
+    }
+
+    /// End the holds of the boards that are no longer listed, and the holds
+    /// that are due.
+    fn follow_holds(
+        &mut self,
+        keyring: &mut KeyRing,
+        list: &[TrusteeBoard],
+        now: u64,
+    ) {
+        self.held.retain(|board, seen| {
+            if list.iter().any(|listed| listed.name == *board) {
+                *seen = true;
+                true
+            } else if *seen {
+                keyring.release(board);
+                info!(board = %board, "no longer listed: its opened keys are released");
+                false
+            } else {
+                true
+            }
+        });
+        for board in keyring.drop_expired(now) {
+            self.held.remove(&board);
+            info!(board = %board, "the hold of its opened keys ended");
+        }
+    }
+
+    /// Drop the earlier identities once the new one is registered and an
+    /// answer that knows the sealed boards has every listed DKG board sealed.
+    fn retire(
+        &mut self,
+        keyring: &mut KeyRing,
+        list: &[TrusteeBoard],
+        sealed: Option<&[BoardName]>,
+    ) {
+        if self.retiring.is_empty()
+            || self.registration != RegistrationState::Registered
+        {
+            return;
+        }
+        let Some(sealed) = sealed else {
+            return;
+        };
+        let all_sealed = list
+            .iter()
+            .filter(|board| matches!(board.kind, ProtocolBoardKind::DKG))
+            .all(|board| sealed.contains(&board.name));
+        if !all_sealed {
+            return;
+        }
+        for keys in self.retiring.drain(..) {
+            keyring.drop_fresh(&keys);
+        }
+        info!("every listed keys ceremony has this trustee's keys sealed: earlier identities dropped");
+    }
+}
+
+/// Add a fresh identity to `keyring`, and give its public keys.
+fn fresh_identity(keyring: &mut KeyRing) -> Result<TrusteePublicKeys> {
+    let secrets = TrusteeSecrets::generate();
+    let keys = secrets.public_keys()?;
+    keyring.add_fresh(secrets)?;
+    Ok(keys)
+}
+
+/// The public keys `request` names.
+fn request_keys(request: &CustodyRequest) -> TrusteePublicKeys {
+    TrusteePublicKeys {
+        signing_public_key: request.signing_public_key.clone(),
+        share_encryption_public_key: request
+            .share_encryption_public_key
+            .clone(),
+    }
+}
+
+/// The tenant, election event, trustee and keys ceremony `request` names.
+fn scope_of(request: &CustodyRequest) -> SealedKeysFor<'_> {
+    SealedKeysFor {
+        tenant_id: &request.tenant_id,
+        election_event_id: &request.election_event_id,
+        trustee: &request.trustee_name,
+        keys_ceremony_id: &request.keys_ceremony_id,
+    }
+}
+
+/// What an open is for, if the request is this trustee's and the request,
+/// the file and the authorization name the same tenant, election event,
+/// keys ceremony and trustee, and, for a tally, the same tally session and a
+/// board. A damaged file is FILE_DAMAGED; any other mismatch, FILE_REFUSED.
+fn open_purpose(
+    trustee_name: &str,
+    request: &CustodyRequest,
+    file: &SealedTrusteeKeys,
+    authorization: &MemberAuthorization,
+    board: Option<BoardName>,
+) -> Result<OpenPurpose, OpenFailure> {
+    let refused = |detail: &str| {
+        (Some(TrusteeActionFailure::FileRefused), detail.to_string())
+    };
+    if request.trustee_name != trustee_name {
+        return Err(refused("The request names another trustee"));
+    }
+    file.check(&scope_of(request)).map_err(|refusal| {
+        let code = match refusal {
+            SealedKeysRefusal::Format
+            | SealedKeysRefusal::NotBase64
+            | SealedKeysRefusal::TooLarge => TrusteeActionFailure::FileDamaged,
+            SealedKeysRefusal::Tenant
+            | SealedKeysRefusal::ElectionEvent
+            | SealedKeysRefusal::Trustee
+            | SealedKeysRefusal::KeysCeremony
+            | SealedKeysRefusal::KeyId
+            | SealedKeysRefusal::KeyVersion => {
+                TrusteeActionFailure::FileRefused
+            }
+        };
+        (Some(code), refusal.to_string())
+    })?;
+    if authorization.election_event_id != request.election_event_id
+        || authorization.keys_ceremony_id != request.keys_ceremony_id
+    {
+        return Err(refused(
+            "The authorization is for another election event or keys ceremony",
+        ));
+    }
+    match (
+        &authorization.purpose,
+        request.tally_session_id.as_deref(),
+        board,
+    ) {
+        (TrusteeKeysPurpose::Check {}, None, None) => Ok(OpenPurpose::Check),
+        (
+            TrusteeKeysPurpose::Tally { tally_session_id },
+            Some(requested),
+            Some(board),
+        ) if tally_session_id == requested => Ok(OpenPurpose::Tally(board)),
+        _ => Err(refused("The authorization is for another purpose or tally")),
+    }
+}
+
+/// Seconds since the Unix epoch.
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+/// Run sealed cycles until SIGTERM or SIGINT, which end the loop between two
+/// cycles.
+pub(crate) async fn run_sealed<S: SealedSessions, H: TrusteeKeysService>(
+    mut platform: PlatformClient,
+    mut sessions: S,
+    hsm: H,
+    mut runner: SealedRunner,
+) -> Result<()> {
+    let mut terminate =
+        signal(SignalKind::terminate()).context("listening for SIGTERM")?;
+    let mut interrupt =
+        signal(SignalKind::interrupt()).context("listening for SIGINT")?;
+    loop {
+        poll_once_sealed(
+            &mut platform,
+            &mut sessions,
+            &hsm,
+            &mut runner,
+            unix_now(),
+        )
+        .await;
+        tokio::select! {
+            () = sleep(CYCLE_PAUSE) => {}
+            _ = terminate.recv() => {
+                info!("SIGTERM received: stopping");
+                return Ok(());
+            }
+            _ = interrupt.recv() => {
+                info!("SIGINT received: stopping");
+                return Ok(());
+            }
+        }
+    }
+}
+
+/// One cycle of a runner whose keys are sealed to the HSM: report the halts
+/// the platform has not recorded, register the current identity until it is
+/// taken, answer the actions, follow the list (with the sealed boards only
+/// when the answer has them), end the holds that are over, drop the retired
+/// identities, and advance the sessions. A failed update ends the cycle
+/// with nothing answered, opened, closed or advanced.
+async fn poll_once_sealed<S: SealedSessions, H: TrusteeKeysService>(
+    platform: &mut PlatformClient,
+    sessions: &mut S,
+    hsm: &H,
+    runner: &mut SealedRunner,
+    now: u64,
+) {
+    for report in sessions.pending_reports() {
+        match platform.report(&report).await {
+            Ok(()) => {
+                info!(board = %report.board, "the platform recorded the halt");
+                sessions.settle(&report.board);
+            }
+            Err(err) => {
+                error!(board = %report.board, "reporting the halt: {err:#}");
+            }
+        }
+    }
+    if runner.registration == RegistrationState::Pending {
+        runner.register(platform).await;
+    }
+    let TrusteeEventUpdates {
+        boards,
+        actions,
+        sealed_boards,
+    } = match platform.sealed_updates().await {
+        Ok(updates) => updates,
+        Err(err) => {
+            error!("fetching this trustee's event updates: {err:#}");
+            return;
+        }
+    };
+    // Each action, and the member's token it may carry, is dropped as soon
+    // as it is answered.
+    for action in actions {
+        runner
+            .act(platform, sessions.keyring_mut(), hsm, action, now)
+            .await;
+    }
+    match &sealed_boards {
+        Some(sealed) => sessions.reconcile_sealed(&boards, sealed).await,
+        None => sessions.reconcile(&boards).await,
+    }
+    runner.follow_holds(sessions.keyring_mut(), &boards, now);
+    runner.retire(sessions.keyring_mut(), &boards, sealed_boards.as_deref());
+    sessions.advance().await;
+}
+
+#[cfg(test)]
+mod sealed_tests {
+    //! The cycles of a runner whose keys are sealed to the HSM, against the fake
+    //! platform, a fake HSM service and sessions that record what they are told.
+
+    use std::cell::RefCell;
+    use std::io;
+    use std::sync::{Arc, Mutex};
+
+    use protocol_board::sealed_keys::{
+        OpenedTrusteeKeys, SEALED_TRUSTEE_KEYS_FORMAT,
+    };
+    use serde_json::{json, Value};
+
+    use super::*;
+    use crate::hsm::HsmFailure;
+    use crate::platform::tests::{graphql_body, platform, Request, TOKEN};
+
+    const NAME: &str = "trustee1";
+    const ACKNOWLEDGED: &str =
+        r#"{"data":{"submit_trustee_action_result":{"accepted":true}}}"#;
+    /// Not a real token: a recognisable text to look for.
+    const MEMBER_TOKEN: &str = "MemberTokenValue81c4";
+    const DKG: &str = "dkg_d9792af071b849528aac94bc0fead5f7";
+    const OTHER_DKG: &str = "dkg_1a2b3c4d5e6f40718293a4b5c6d7e8f9";
+    const TALLY: &str = "tally_0f6a3b2c9d8e4f10a1b2c3d4e5f60718_3";
+    const MAX_HOLD: Duration = Duration::from_secs(3600);
+    const NOW: u64 = 1_800_000_000;
+
+    /// An HSM service that records its calls and gives the answers it is told.
+    #[derive(Default)]
+    struct FakeHsm {
+        /// The seals asked for: election event, keys ceremony and keys.
+        seals: RefCell<Vec<(String, String, String)>>,
+        /// The member's token of each open asked for.
+        opens: RefCell<Vec<String>>,
+        sealed: RefCell<Option<Result<SealedTrusteeKeys, HsmFailure>>>,
+        /// The opened keys, base64 encoded.
+        opened: RefCell<Option<Result<String, HsmFailure>>>,
+    }
+
+    impl FakeHsm {
+        fn sealing(answer: Result<SealedTrusteeKeys, HsmFailure>) -> FakeHsm {
+            let hsm = FakeHsm::default();
+            *hsm.sealed.borrow_mut() = Some(answer);
+            hsm
+        }
+
+        fn opening(answer: Result<String, HsmFailure>) -> FakeHsm {
+            let hsm = FakeHsm::default();
+            *hsm.opened.borrow_mut() = Some(answer);
+            hsm
+        }
+    }
+
+    #[async_trait(?Send)]
+    impl TrusteeKeysService for FakeHsm {
+        async fn seal(
+            &self,
+            request: &TrusteeKeysSeal,
+        ) -> Result<SealedTrusteeKeys, HsmFailure> {
+            self.seals.borrow_mut().push((
+                request.election_event_id.clone(),
+                request.keys_ceremony_id.clone(),
+                request.keys.clone(),
+            ));
+            self.sealed.borrow().clone().expect("no seal was expected")
+        }
+
+        async fn open(
+            &self,
+            request: &TrusteeKeysOpen,
+        ) -> Result<OpenedTrusteeKeys, HsmFailure> {
+            self.opens
+                .borrow_mut()
+                .push(request.authorization.token.clone());
+            self.opened
+                .borrow()
+                .clone()
+                .expect("no open was expected")
+                .map(|keys| OpenedTrusteeKeys { keys })
+        }
+    }
+
+    /// How the sessions were told to follow a list.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    enum Reconciled {
+        WithoutSealed(Vec<BoardName>),
+        WithSealed(Vec<BoardName>, Vec<BoardName>),
+    }
+
+    #[derive(Default)]
+    struct FakeSessions {
+        keyring: KeyRing,
+        reconciled: Vec<Reconciled>,
+        advanced: usize,
+    }
+
+    fn names(list: &[TrusteeBoard]) -> Vec<BoardName> {
+        list.iter().map(|board| board.name.clone()).collect()
+    }
+
+    #[async_trait(?Send)]
+    impl SealedSessions for FakeSessions {
+        fn pending_reports(&self) -> Vec<TrusteeReport> {
+            Vec::new()
+        }
+
+        fn settle(&mut self, _board: &BoardName) {}
+
+        fn keyring_mut(&mut self) -> &mut KeyRing {
+            &mut self.keyring
+        }
+
+        async fn reconcile(&mut self, list: &[TrusteeBoard]) {
+            self.reconciled.push(Reconciled::WithoutSealed(names(list)));
+        }
+
+        async fn reconcile_sealed(
+            &mut self,
+            list: &[TrusteeBoard],
+            sealed: &[BoardName],
+        ) {
+            self.reconciled
+                .push(Reconciled::WithSealed(names(list), sealed.to_vec()));
+        }
+
+        async fn advance(&mut self) {
+            self.advanced += 1;
+        }
+    }
+
+    fn board(name: &str) -> BoardName {
+        BoardName::parse(name).unwrap()
+    }
+
+    /// A runner whose identity is registered.
+    fn registered(sessions: &mut FakeSessions) -> SealedRunner {
+        let mut runner =
+            SealedRunner::start(NAME.into(), MAX_HOLD, &mut sessions.keyring)
+                .unwrap();
+        runner.registration = RegistrationState::Registered;
+        runner
+    }
+
+    fn request(
+        keys: &TrusteePublicKeys,
+        tally_session_id: Option<&str>,
+    ) -> CustodyRequest {
+        CustodyRequest {
+            tenant_id: "tenant".into(),
+            election_event_id: "event".into(),
+            keys_ceremony_id: "ceremony".into(),
+            tally_session_id: tally_session_id.map(str::to_string),
+            trustee_name: NAME.into(),
+            signing_public_key: keys.signing_public_key.clone(),
+            share_encryption_public_key: keys
+                .share_encryption_public_key
+                .clone(),
+        }
+    }
+
+    fn sealed_file() -> SealedTrusteeKeys {
+        SealedTrusteeKeys {
+            format: SEALED_TRUSTEE_KEYS_FORMAT.into(),
+            tenant_id: "tenant".into(),
+            election_event_id: "event".into(),
+            trustee: NAME.into(),
+            keys_ceremony_id: "ceremony".into(),
+            key_id: "trustee-keys/tenant/trustee1".into(),
+            key_version: 1,
+            sealed_at: "2026-11-28T10:00:00Z".into(),
+            sealed: "AAECAwQFBgcICQoLDA0ODw==".into(),
+        }
+    }
+
+    fn authorization(purpose: TrusteeKeysPurpose) -> MemberAuthorization {
+        MemberAuthorization {
+            token: MEMBER_TOKEN.into(),
+            member: "member-1".into(),
+            election_event_id: "event".into(),
+            keys_ceremony_id: "ceremony".into(),
+            purpose,
+        }
+    }
+
+    fn tally_purpose() -> TrusteeKeysPurpose {
+        TrusteeKeysPurpose::Tally {
+            tally_session_id: "tally".into(),
+        }
+    }
+
+    fn seal_action(id: &str, request: CustodyRequest) -> TrusteeAction {
+        TrusteeAction {
+            id: id.into(),
+            action: TrusteeActionKind::SealTrusteeKeys { request },
+        }
+    }
+
+    fn open_action(
+        id: &str,
+        request: CustodyRequest,
+        file: SealedTrusteeKeys,
+        purpose: TrusteeKeysPurpose,
+        board: Option<&str>,
+    ) -> TrusteeAction {
+        TrusteeAction {
+            id: id.into(),
+            action: TrusteeActionKind::OpenTrusteeKeys {
+                request,
+                file,
+                authorization: authorization(purpose),
+                board: board.map(self::board),
+            },
+        }
+    }
+
+    /// An open for a custody check of the keys of `secrets`.
+    fn check_action(id: &str, secrets: &TrusteeSecrets) -> TrusteeAction {
+        open_action(
+            id,
+            request(&secrets.public_keys().unwrap(), None),
+            sealed_file(),
+            TrusteeKeysPurpose::Check {},
+            None,
+        )
+    }
+
+    /// The keys of `secrets` as the HSM service opens them.
+    fn opened_keys(secrets: &TrusteeSecrets) -> String {
+        let sealable = secrets.to_sealable().unwrap();
+        TrusteeKeysSeal::new(String::new(), String::new(), sealable.as_bytes())
+            .keys
+            .clone()
+    }
+
+    /// The platform's answer to the updates query.
+    fn updates(
+        boards: &[(&str, Option<&str>)],
+        actions: Vec<TrusteeAction>,
+        sealed: Option<&[&str]>,
+    ) -> String {
+        let boards: Vec<TrusteeBoard> = boards
+            .iter()
+            .map(|(name, parent)| TrusteeBoard::of(name, *parent).unwrap())
+            .collect();
+        let mut updates = json!({"boards": boards, "actions": actions});
+        if let Some(sealed) = sealed {
+            updates["sealed_boards"] = json!(sealed);
+        }
+        json!({"data": {"trustee_event_updates": updates}}).to_string()
+    }
+
+    fn registration(status: &str) -> String {
+        json!({"data": {"register_trustee_keys": {"status": status}}})
+            .to_string()
+    }
+
+    fn result(call: &Request) -> Value {
+        graphql_body(call)["variables"]["result"].clone()
+    }
+
+    fn failure(code: TrusteeActionFailure, detail: &str) -> HsmFailure {
+        HsmFailure {
+            code,
+            detail: detail.into(),
+        }
+    }
+
+    async fn cycle(
+        client: &mut PlatformClient,
+        sessions: &mut FakeSessions,
+        hsm: &FakeHsm,
+        runner: &mut SealedRunner,
+    ) {
+        poll_once_sealed(client, sessions, hsm, runner, NOW).await;
+    }
+
+    #[tokio::test]
+    async fn a_seal_answers_with_the_services_file_and_a_new_identity_follows()
+    {
+        let mut sessions = FakeSessions::default();
+        let mut runner = registered(&mut sessions);
+        let sealed = runner.current.clone();
+        let answer = updates(
+            &[(DKG, None)],
+            vec![seal_action("seal", request(&sealed, None))],
+            Some(&[]),
+        );
+        let (mut client, server) =
+            platform(vec![(200, TOKEN), (200, &answer), (200, ACKNOWLEDGED)]);
+        let hsm = FakeHsm::sealing(Ok(sealed_file()));
+
+        cycle(&mut client, &mut sessions, &hsm, &mut runner).await;
+
+        let calls = server.join().unwrap();
+        assert_eq!(calls.len(), 3);
+        let result = result(&calls[2]);
+        assert_eq!(result["id"], "seal");
+        assert_eq!(result["status"], "SEALED");
+        let file: SealedTrusteeKeys = serde_json::from_str(
+            result["sealed_trustee_keys_json"].as_str().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(file, sealed_file());
+        // One seal, of the keys file of the identity the request names.
+        let secrets = sessions.keyring.by_public_keys(&sealed).unwrap();
+        assert_eq!(
+            *hsm.seals.borrow(),
+            vec![(
+                "event".to_string(),
+                "ceremony".to_string(),
+                opened_keys(secrets)
+            )]
+        );
+        // A new identity is to be registered; the sealed one is still held.
+        assert_ne!(runner.current, sealed);
+        assert_eq!(runner.registration, RegistrationState::Pending);
+        assert!(sessions.keyring.by_public_keys(&runner.current).is_some());
+        assert_eq!(
+            sessions.reconciled,
+            vec![Reconciled::WithSealed(vec![board(DKG)], Vec::new())]
+        );
+        assert_eq!(sessions.advanced, 1);
+    }
+
+    #[tokio::test]
+    async fn a_seal_of_keys_the_runner_does_not_hold_is_not_answered() {
+        let mut sessions = FakeSessions::default();
+        let mut runner = registered(&mut sessions);
+        let other = TrusteeSecrets::generate().public_keys().unwrap();
+        let mut another_trustee = request(&runner.current, None);
+        another_trustee.trustee_name = "trustee2".into();
+        let answer = updates(
+            &[],
+            vec![
+                seal_action("other-keys", request(&other, None)),
+                seal_action("other-trustee", another_trustee),
+            ],
+            Some(&[]),
+        );
+        let (mut client, server) = platform(vec![(200, TOKEN), (200, &answer)]);
+        let hsm = FakeHsm::default();
+
+        cycle(&mut client, &mut sessions, &hsm, &mut runner).await;
+
+        assert_eq!(server.join().unwrap().len(), 2, "no result was sent");
+        assert!(hsm.seals.borrow().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_open_for_a_check_attests_and_forgets_the_keys() {
+        let mut sessions = FakeSessions::default();
+        let mut runner = registered(&mut sessions);
+        let sealed = TrusteeSecrets::generate();
+        let keys = sealed.public_keys().unwrap();
+        let answer =
+            updates(&[], vec![check_action("check", &sealed)], Some(&[]));
+        let (mut client, server) =
+            platform(vec![(200, TOKEN), (200, &answer), (200, ACKNOWLEDGED)]);
+        let hsm = FakeHsm::opening(Ok(opened_keys(&sealed)));
+
+        cycle(&mut client, &mut sessions, &hsm, &mut runner).await;
+
+        let result = result(&server.join().unwrap()[2]);
+        assert_eq!(result["status"], "READY");
+        assert!(request(&keys, None)
+            .verifies(result["custody_proof_json"].as_str().unwrap())
+            .unwrap());
+        assert_eq!(*hsm.opens.borrow(), vec![MEMBER_TOKEN.to_string()]);
+        assert!(sessions.keyring.by_public_keys(&keys).is_none());
+        assert!(runner.held.is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_open_for_a_tally_holds_the_keys_until_the_board_leaves_the_list_or_the_hold_ends(
+    ) {
+        let sealed = TrusteeSecrets::generate();
+        let keys = sealed.public_keys().unwrap();
+        let open = || {
+            open_action(
+                "tally",
+                request(&keys, Some("tally")),
+                sealed_file(),
+                tally_purpose(),
+                Some(TALLY),
+            )
+        };
+        let listed = [(DKG, None), (TALLY, Some(DKG))];
+
+        // The board leaves the list.
+        let mut sessions = FakeSessions::default();
+        let mut runner = registered(&mut sessions);
+        let first = updates(&listed, vec![open()], Some(&[DKG]));
+        let second = updates(&[(DKG, None)], Vec::new(), Some(&[DKG]));
+        let (mut client, server) = platform(vec![
+            (200, TOKEN),
+            (200, &first),
+            (200, ACKNOWLEDGED),
+            (200, &second),
+        ]);
+        let hsm = FakeHsm::opening(Ok(opened_keys(&sealed)));
+        cycle(&mut client, &mut sessions, &hsm, &mut runner).await;
+        assert!(sessions.keyring.holds(&board(TALLY)));
+        assert!(sessions.keyring.by_public_keys(&keys).is_some());
+        cycle(&mut client, &mut sessions, &hsm, &mut runner).await;
+        assert!(!sessions.keyring.holds(&board(TALLY)));
+        assert!(sessions.keyring.by_public_keys(&keys).is_none());
+        let calls = server.join().unwrap();
+        let result = result(&calls[2]);
+        assert_eq!(result["status"], "READY");
+        assert!(request(&keys, Some("tally"))
+            .verifies(result["custody_proof_json"].as_str().unwrap())
+            .unwrap());
+        assert_eq!(hsm.opens.borrow().len(), 1);
+
+        // The hold ends while the board is still listed.
+        let mut sessions = FakeSessions::default();
+        let mut runner = registered(&mut sessions);
+        let first = updates(&listed, vec![open()], Some(&[DKG]));
+        let later = updates(&listed, Vec::new(), Some(&[DKG]));
+        let (mut client, server) = platform(vec![
+            (200, TOKEN),
+            (200, &first),
+            (200, ACKNOWLEDGED),
+            (200, &later),
+            (200, &later),
+        ]);
+        let hsm = FakeHsm::opening(Ok(opened_keys(&sealed)));
+        poll_once_sealed(&mut client, &mut sessions, &hsm, &mut runner, NOW)
+            .await;
+        let almost = NOW + MAX_HOLD.as_secs() - 1;
+        poll_once_sealed(&mut client, &mut sessions, &hsm, &mut runner, almost)
+            .await;
+        assert!(sessions.keyring.holds(&board(TALLY)));
+        let due = NOW + MAX_HOLD.as_secs();
+        poll_once_sealed(&mut client, &mut sessions, &hsm, &mut runner, due)
+            .await;
+        assert!(!sessions.keyring.holds(&board(TALLY)));
+        assert!(sessions.keyring.by_public_keys(&keys).is_none());
+        assert!(runner.held.is_empty());
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_open_whose_request_file_or_authorization_disagree_is_refused_without_calling_the_service(
+    ) {
+        let mut sessions = FakeSessions::default();
+        let mut runner = registered(&mut sessions);
+        let keys = TrusteeSecrets::generate().public_keys().unwrap();
+        let check = || request(&keys, None);
+        let tally = || request(&keys, Some("tally"));
+        let file = |change: fn(&mut SealedTrusteeKeys)| {
+            let mut file = sealed_file();
+            change(&mut file);
+            file
+        };
+        let mut another_event = open_action(
+            "another-event",
+            check(),
+            sealed_file(),
+            TrusteeKeysPurpose::Check {},
+            None,
+        );
+        if let TrusteeActionKind::OpenTrusteeKeys { authorization, .. } =
+            &mut another_event.action
+        {
+            authorization.election_event_id = "another-event".into();
+        }
+        let mut another_trustee = check();
+        another_trustee.trustee_name = "trustee2".into();
+        let cases = [
+            (another_event, "FILE_REFUSED"),
+            (
+                open_action(
+                    "file-of-another-event",
+                    check(),
+                    file(|file| {
+                        file.election_event_id = "another-event".into()
+                    }),
+                    TrusteeKeysPurpose::Check {},
+                    None,
+                ),
+                "FILE_REFUSED",
+            ),
+            (
+                open_action(
+                    "file-of-another-ceremony",
+                    check(),
+                    file(|file| file.keys_ceremony_id = "another".into()),
+                    TrusteeKeysPurpose::Check {},
+                    None,
+                ),
+                "FILE_REFUSED",
+            ),
+            (
+                open_action(
+                    "not-a-sealed-file",
+                    check(),
+                    file(|file| file.format = "another-format".into()),
+                    TrusteeKeysPurpose::Check {},
+                    None,
+                ),
+                "FILE_DAMAGED",
+            ),
+            (
+                open_action(
+                    "another-trustee",
+                    another_trustee,
+                    sealed_file(),
+                    TrusteeKeysPurpose::Check {},
+                    None,
+                ),
+                "FILE_REFUSED",
+            ),
+            (
+                open_action(
+                    "check-of-a-tally",
+                    tally(),
+                    sealed_file(),
+                    TrusteeKeysPurpose::Check {},
+                    None,
+                ),
+                "FILE_REFUSED",
+            ),
+            (
+                open_action(
+                    "tally-without-board",
+                    tally(),
+                    sealed_file(),
+                    tally_purpose(),
+                    None,
+                ),
+                "FILE_REFUSED",
+            ),
+            (
+                open_action(
+                    "another-tally",
+                    request(&keys, Some("another-tally")),
+                    sealed_file(),
+                    tally_purpose(),
+                    Some(TALLY),
+                ),
+                "FILE_REFUSED",
+            ),
+        ];
+        let expected: Vec<(String, &str)> = cases
+            .iter()
+            .map(|(action, code)| (action.id.clone(), *code))
+            .collect();
+        let answer = updates(
+            &[],
+            cases.into_iter().map(|(action, _)| action).collect(),
+            Some(&[]),
+        );
+        let mut answers = vec![(200, TOKEN), (200, answer.as_str())];
+        answers.extend(expected.iter().map(|_| (200, ACKNOWLEDGED)));
+        let (mut client, server) = platform(answers);
+        let hsm = FakeHsm::default();
+
+        cycle(&mut client, &mut sessions, &hsm, &mut runner).await;
+
+        let calls = server.join().unwrap();
+        for ((id, code), call) in expected.iter().zip(&calls[2..]) {
+            let result = result(call);
+            assert_eq!(result["id"], *id);
+            assert_eq!(result["status"], "FAILED", "{id}");
+            assert_eq!(result["code"], *code, "{id}");
+        }
+        assert!(hsm.opens.borrow().is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_services_refusals_and_unusable_keys_map_to_failure_codes() {
+        let sealed = TrusteeSecrets::generate();
+        let not_a_keys_file = {
+            let seal = TrusteeKeysSeal::new(
+                String::new(),
+                String::new(),
+                b"not = \"a keys file\"",
+            );
+            seal.keys.clone()
+        };
+        let cases = [
+            (
+                Err(failure(
+                    TrusteeActionFailure::SignInAgain,
+                    "The HSM service answered 401 (step_up): sign in again",
+                )),
+                "SIGN_IN_AGAIN",
+            ),
+            (
+                Err(failure(
+                    TrusteeActionFailure::HsmUnavailable,
+                    "The HSM service could not be reached",
+                )),
+                "HSM_UNAVAILABLE",
+            ),
+            (Ok(opened_keys(&TrusteeSecrets::generate())), "FILE_REFUSED"),
+            (Ok("not base64!".to_string()), "HSM_UNAVAILABLE"),
+            (Ok(not_a_keys_file), "FILE_DAMAGED"),
+        ];
+        for (opened, code) in cases {
+            let mut sessions = FakeSessions::default();
+            let mut runner = registered(&mut sessions);
+            let answer =
+                updates(&[], vec![check_action("check", &sealed)], Some(&[]));
+            let (mut client, server) = platform(vec![
+                (200, TOKEN),
+                (200, &answer),
+                (200, ACKNOWLEDGED),
+            ]);
+            let hsm = FakeHsm::opening(opened.clone());
+            cycle(&mut client, &mut sessions, &hsm, &mut runner).await;
+            let result = result(&server.join().unwrap()[2]);
+            assert_eq!(result["status"], "FAILED", "{code}");
+            assert_eq!(result["code"], code);
+            if let Err(failure) = opened {
+                assert_eq!(result["detail"], failure.detail);
+            }
+            assert_eq!(hsm.opens.borrow().len(), 1);
+            assert!(sessions
+                .keyring
+                .by_public_keys(&sealed.public_keys().unwrap())
+                .is_none());
+        }
+
+        // A seal the service refuses fails with its code, and nothing rotates.
+        let mut sessions = FakeSessions::default();
+        let mut runner = registered(&mut sessions);
+        let current = runner.current.clone();
+        let answer = updates(
+            &[],
+            vec![seal_action("seal", request(&current, None))],
+            Some(&[]),
+        );
+        let (mut client, server) =
+            platform(vec![(200, TOKEN), (200, &answer), (200, ACKNOWLEDGED)]);
+        let hsm = FakeHsm::sealing(Err(failure(
+            TrusteeActionFailure::HsmUnavailable,
+            "The HSM service answered 503 (device): busy",
+        )));
+        cycle(&mut client, &mut sessions, &hsm, &mut runner).await;
+        let result = result(&server.join().unwrap()[2]);
+        assert_eq!(result["status"], "FAILED");
+        assert_eq!(result["code"], "HSM_UNAVAILABLE");
+        assert_eq!(runner.current, current);
+        assert_eq!(runner.registration, RegistrationState::Registered);
+    }
+
+    #[tokio::test]
+    async fn an_unacknowledged_answer_is_sent_again_without_a_second_call() {
+        let mut sessions = FakeSessions::default();
+        let mut runner = registered(&mut sessions);
+        let sealed = TrusteeSecrets::generate();
+        let answer =
+            updates(&[], vec![check_action("check", &sealed)], Some(&[]));
+        let (mut client, server) = platform(vec![
+            (200, TOKEN),
+            (200, &answer),
+            (503, "temporarily unavailable"),
+            (200, &answer),
+            (200, ACKNOWLEDGED),
+            (200, &answer),
+        ]);
+        let hsm = FakeHsm::opening(Ok(opened_keys(&sealed)));
+
+        for _ in 0..3 {
+            cycle(&mut client, &mut sessions, &hsm, &mut runner).await;
+        }
+
+        let calls = server.join().unwrap();
+        assert_eq!(
+            calls.len(),
+            6,
+            "an acknowledged action is not answered again"
+        );
+        assert_eq!(result(&calls[2]), result(&calls[4]));
+        assert_eq!(result(&calls[4])["status"], "READY");
+        assert_eq!(hsm.opens.borrow().len(), 1, "one open per action");
+    }
+
+    #[tokio::test]
+    async fn a_custody_proof_request_fails_as_keys_not_held() {
+        let mut sessions = FakeSessions::default();
+        let mut runner = registered(&mut sessions);
+        let custody = TrusteeAction {
+            id: "custody".into(),
+            action: TrusteeActionKind::CreateCustodyProof {
+                request: request(&runner.current, None),
+            },
+        };
+        let answer = updates(&[], vec![custody], Some(&[]));
+        let (mut client, server) =
+            platform(vec![(200, TOKEN), (200, &answer), (200, ACKNOWLEDGED)]);
+
+        cycle(&mut client, &mut sessions, &FakeHsm::default(), &mut runner)
+            .await;
+
+        let result = result(&server.join().unwrap()[2]);
+        assert_eq!(result["status"], "FAILED");
+        assert_eq!(result["code"], "KEYS_NOT_HELD");
+    }
+
+    #[tokio::test]
+    async fn rotation_registers_the_new_identity_before_dropping_the_old_one_and_waits_for_unsealed_ceremonies(
+    ) {
+        let mut sessions = FakeSessions::default();
+        let mut runner = registered(&mut sessions);
+        let old = runner.current.clone();
+        let sealing = updates(
+            &[(DKG, None)],
+            vec![seal_action("seal", request(&old, None))],
+            Some(&[]),
+        );
+        let one_sealed = updates(&[(DKG, None)], Vec::new(), Some(&[DKG]));
+        let other_unsealed = updates(
+            &[(DKG, None), (OTHER_DKG, None)],
+            Vec::new(),
+            Some(&[DKG]),
+        );
+        let without_sealed =
+            updates(&[(DKG, None), (OTHER_DKG, None)], Vec::new(), None);
+        let all_sealed = updates(
+            &[(DKG, None), (OTHER_DKG, None)],
+            Vec::new(),
+            Some(&[DKG, OTHER_DKG]),
+        );
+        let in_use = registration("TRUSTEE_KEYS_IN_USE");
+        let taken = registration("REGISTERED");
+        let (mut client, server) = platform(vec![
+            // The old identity's keys are sealed: a new identity follows.
+            (200, TOKEN),
+            (200, &sealing),
+            (200, ACKNOWLEDGED),
+            // Its registration waits: the old one is kept.
+            (200, &in_use),
+            (200, &one_sealed),
+            // Registered, but another ceremony is not sealed yet.
+            (200, &taken),
+            (200, &other_unsealed),
+            // An answer that doesn't know the sealed boards decides nothing.
+            (200, &without_sealed),
+            // Every listed DKG board is sealed.
+            (200, &all_sealed),
+        ]);
+        let hsm = FakeHsm::sealing(Ok(sealed_file()));
+
+        cycle(&mut client, &mut sessions, &hsm, &mut runner).await;
+        let new = runner.current.clone();
+        assert_ne!(new, old);
+        for expected_old_held in [true, true, true, false] {
+            cycle(&mut client, &mut sessions, &hsm, &mut runner).await;
+            assert_eq!(
+                sessions.keyring.by_public_keys(&old).is_some(),
+                expected_old_held
+            );
+            assert!(sessions.keyring.by_public_keys(&new).is_some());
+        }
+
+        let calls = server.join().unwrap();
+        assert_eq!(calls.len(), 9);
+        for index in [3, 5] {
+            assert_eq!(
+                graphql_body(&calls[index])["variables"]["registration"]
+                    ["signing_public_key"],
+                new.signing_public_key
+            );
+        }
+        assert_eq!(runner.registration, RegistrationState::Registered);
+        assert!(runner.retiring.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_registration_in_use_is_tried_again_each_cycle_while_the_cycle_goes_on(
+    ) {
+        let mut sessions = FakeSessions::default();
+        let mut runner =
+            SealedRunner::start(NAME.into(), MAX_HOLD, &mut sessions.keyring)
+                .unwrap();
+        let custody = TrusteeAction {
+            id: "custody".into(),
+            action: TrusteeActionKind::CreateCustodyProof {
+                request: request(&runner.current, None),
+            },
+        };
+        let with_action = updates(&[(DKG, None)], vec![custody], Some(&[]));
+        let quiet = updates(&[(DKG, None)], Vec::new(), Some(&[]));
+        let in_use = registration("TRUSTEE_KEYS_IN_USE");
+        let taken = registration("REGISTERED");
+        let (mut client, server) = platform(vec![
+            (200, TOKEN),
+            (200, &in_use),
+            (200, &with_action),
+            (200, ACKNOWLEDGED),
+            (200, &in_use),
+            (200, &quiet),
+            (200, &taken),
+            (200, &quiet),
+            (200, &quiet),
+        ]);
+        let hsm = FakeHsm::default();
+
+        for _ in 0..4 {
+            cycle(&mut client, &mut sessions, &hsm, &mut runner).await;
+        }
+
+        let calls = server.join().unwrap();
+        assert_eq!(calls.len(), 9);
+        assert_eq!(result(&calls[3])["code"], "KEYS_NOT_HELD");
+        assert_eq!(runner.registration, RegistrationState::Registered);
+        assert_eq!(sessions.advanced, 4);
+    }
+
+    #[tokio::test]
+    async fn only_an_answer_with_the_sealed_boards_reconciles_with_them() {
+        let mut sessions = FakeSessions::default();
+        let mut runner = registered(&mut sessions);
+        let without = updates(&[(DKG, None)], Vec::new(), None);
+        let with = updates(&[(DKG, None)], Vec::new(), Some(&[]));
+        let (mut client, server) =
+            platform(vec![(200, TOKEN), (200, &without), (200, &with)]);
+
+        for _ in 0..2 {
+            cycle(&mut client, &mut sessions, &FakeHsm::default(), &mut runner)
+                .await;
+        }
+
+        server.join().unwrap();
+        assert_eq!(
+            sessions.reconciled,
+            vec![
+                Reconciled::WithoutSealed(vec![board(DKG)]),
+                Reconciled::WithSealed(vec![board(DKG)], Vec::new()),
+            ]
+        );
+    }
+
+    /// Everything the log is written to.
+    #[derive(Clone, Default)]
+    struct Captured(Arc<Mutex<Vec<u8>>>);
+
+    impl io::Write for Captured {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Runs `run` with a subscriber that writes every event and the fields of
+    /// every new span, at every level, and returns its output and the log, as
+    /// sequent-core's log tests capture it.
+    async fn with_captured_logs<T>(
+        run: impl std::future::Future<Output = T>,
+    ) -> (T, String) {
+        use tracing::instrument::WithSubscriber as _;
+
+        let logs = Captured::default();
+        let writer = logs.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::TRACE)
+            .with_span_events(tracing_subscriber::fmt::format::FmtSpan::NEW)
+            .with_writer(move || writer.clone())
+            .finish();
+        let output = async {
+            // A callsite another test's thread reached first, with no
+            // subscriber listening, may have been cached as never logged: ask
+            // every callsite again now that this one listens.
+            tracing::callsite::rebuild_interest_cache();
+            run.await
+        }
+        .with_subscriber(subscriber)
+        .await;
+        let contents = logs.0.lock().unwrap().clone();
+        (output, String::from_utf8_lossy(&contents).into_owned())
+    }
+
+    #[tokio::test]
+    async fn no_log_line_result_or_error_holds_the_token_or_the_keys() {
+        let sealed = TrusteeSecrets::generate();
+        let keys_file = sealed.to_toml().unwrap();
+        let opened = opened_keys(&sealed);
+        let (sent, log) = with_captured_logs(every_kind_of_open(&sealed)).await;
+
+        assert!(log.contains("Submitting trustee action result"), "{log}");
+        let signing_key = keys_file
+            .lines()
+            .next()
+            .and_then(|line| line.split('"').nth(1))
+            .unwrap()
+            .to_string();
+        for text in std::iter::once(&log).chain(&sent) {
+            for secret in [MEMBER_TOKEN, opened.as_str(), signing_key.as_str()]
+            {
+                assert!(!text.contains(secret), "{secret} in {text}");
+            }
+        }
+    }
+
+    /// Opens of the keys of `sealed` for a check and a tally, answered with the
+    /// keys, a refusal and another trustee's keys, each first result refused by
+    /// the platform and sent again. The bodies sent to the platform.
+    async fn every_kind_of_open(sealed: &TrusteeSecrets) -> Vec<String> {
+        let opened = opened_keys(sealed);
+        let mut sent = Vec::new();
+        for answer in [
+            Ok(opened.clone()),
+            Err(failure(
+                TrusteeActionFailure::SignInAgain,
+                "The HSM service answered 401 (step_up): sign in again",
+            )),
+            Ok(opened_keys(&TrusteeSecrets::generate())),
+        ] {
+            let mut sessions = FakeSessions::default();
+            let mut runner = registered(&mut sessions);
+            let tally = open_action(
+                "tally",
+                request(&sealed.public_keys().unwrap(), Some("tally")),
+                sealed_file(),
+                tally_purpose(),
+                Some(TALLY),
+            );
+            let answer_json = updates(
+                &[(TALLY, Some(DKG))],
+                vec![check_action("check", sealed), tally],
+                None,
+            );
+            // The first result is refused, so it is logged and sent again.
+            let (mut client, server) = platform(vec![
+                (200, TOKEN),
+                (200, &answer_json),
+                (500, "the platform failed"),
+                (200, ACKNOWLEDGED),
+                (200, &answer_json),
+                (200, ACKNOWLEDGED),
+            ]);
+            let hsm = FakeHsm::opening(answer);
+            for _ in 0..2 {
+                cycle(&mut client, &mut sessions, &hsm, &mut runner).await;
+            }
+            for call in server.join().unwrap().iter().skip(1) {
+                sent.push(graphql_body(call).to_string());
+            }
+        }
+        sent
     }
 }
 
