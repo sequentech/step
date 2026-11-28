@@ -6,7 +6,7 @@
 //! served on a loopback port with the routes mounted, in front of the
 //! migrated test database, with the webhook component in front of harvest,
 //! as on the development stack: the provider adapters send to the routes
-//! through the deployment's endpoint variables, and the reports come back
+//! through the deployment's simulator URL, and the reports come back
 //! through the component and `/messaging/callbacks` to the ledger.
 
 use super::*;
@@ -14,9 +14,7 @@ use crate::route_services::rows::{self, Event};
 use crate::route_services::service_tokens::RealmSigner;
 use crate::route_services::{Services, RELAY_SECRET};
 use crate::test_claims::Claims;
-use messaging::providers::{
-    AWS_ENDPOINT_URL_ENV, INFOBIP_URL_ENV, META_GRAPH_URL_ENV,
-};
+use messaging::providers::{FAKE_PROVIDER_URL_ENV, PROVIDERS_ENV};
 use messaging::webhooks::{self as parsed, WebhookEvent};
 use sequent_core::types::messaging::{
     callback_blocker, purpose_readiness, EventChannelConfig,
@@ -498,9 +496,8 @@ impl Stack {
         let harvest = format!("http://127.0.0.1:{harvest_port}");
         let component = format!("http://127.0.0.1:{component_port}");
         // What the development .env sets, on loopback ports.
-        std::env::set_var(META_GRAPH_URL_ENV, format!("{harvest}{BASE}/meta"));
-        std::env::set_var(INFOBIP_URL_ENV, format!("{harvest}{BASE}/infobip"));
-        std::env::set_var(AWS_ENDPOINT_URL_ENV, format!("{harvest}{BASE}/aws"));
+        std::env::set_var(FAKE_PROVIDER_URL_ENV, format!("{harvest}{BASE}"));
+        std::env::set_var(PROVIDERS_ENV, "ANY");
         std::env::set_var(
             messaging::relay::WEBHOOKS_PUBLIC_URL_ENV,
             &component,
@@ -587,10 +584,11 @@ impl Stack {
     async fn account_as(
         &self,
         claims: &Claims,
-        sender: Value,
+        mut sender: Value,
         credentials: Value,
         generate: Value,
     ) -> String {
+        sender["provider_endpoint"] = json!("FAKE_PROVIDER");
         let bearer = claims.bearer();
         let post = |path: &'static str, body: Value| {
             let bearer = bearer.clone();

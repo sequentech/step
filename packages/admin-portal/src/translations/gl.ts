@@ -6485,6 +6485,14 @@ const galegoTranslation: TranslationType = {
             },
         },
         messaging: {
+            providerChoice: {
+                fake: "Provedor simulado",
+                useFake: "Usar o provedor simulado",
+                useReal: "Usar o provedor real",
+                forced: "Esta instalación simula todas as mensaxes",
+                switchNeedsCredentials: "O cambio require credenciais",
+                keepCurrent: "Manter o provedor actual",
+            },
             channel: {
                 EMAIL: "Correo electrónico",
                 SMS: "SMS",

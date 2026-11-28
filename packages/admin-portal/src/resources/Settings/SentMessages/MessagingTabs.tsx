@@ -4,7 +4,7 @@
 import React, {useCallback} from "react"
 import {useSearchParams} from "react-router-dom"
 import {useTranslation} from "react-i18next"
-import {Box, Tab, Tabs} from "@mui/material"
+import {Box, Chip, Tab, Tabs} from "@mui/material"
 import {SentMessages} from "./SentMessages"
 import {useFakeGetStarted, useSentMessages} from "./useSentMessages"
 import {
@@ -94,6 +94,7 @@ export const MessagingTabs: React.FC<IMessagingTabsProps> = ({
             ) : null}
             {tab === "SENT_MESSAGES" ? (
                 <Box sx={{p: 2}}>
+                    <Chip sx={{mb: 1}} size="small" label={t("messaging.providerChoice.fake")} />
                     <SentMessages
                         messages={sent.messages}
                         mode={mode}

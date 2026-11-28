@@ -57,6 +57,16 @@ export enum EProviderEndpoint {
     FAKE_PROVIDER = "FAKE_PROVIDER",
 }
 
+export enum EProviderPolicy {
+    ANY = "ANY",
+    FAKE_ONLY = "FAKE_ONLY",
+}
+
+export interface IMessagingProviderDeployment {
+    fake_provider_available: boolean
+    provider_policy: EProviderPolicy
+}
+
 /** Providers that were removed: their accounts still load, to be replaced. */
 export const UNSUPPORTED_PROVIDERS: EMessagingProvider[] = [
     EMessagingProvider.HTTP_API,
@@ -407,6 +417,7 @@ export interface IMessagingAccount {
     provider: EMessagingProvider
     name: string
     sender: IAccountSender
+    provider_deployment?: IMessagingProviderDeployment
     credentials?: ICredentialRecords | null
     limits?: IAccountLimits | null
     provider_approval?: EProviderApproval | null
@@ -523,6 +534,7 @@ export interface IAccountSummary {
     /** The account's identity now: `check` counts only if it is of it. */
     identity?: IAccountIdentity | null
     check: IAccountCheck
+    routing_blocker?: EReadinessBlocker
     public_label?: string | null
     messenger_page?: IMessengerPage | null
 }

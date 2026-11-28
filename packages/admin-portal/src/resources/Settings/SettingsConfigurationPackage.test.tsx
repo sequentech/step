@@ -1681,6 +1681,39 @@ describe("configuration package hub layout", () => {
         expect(mockManagedApply).not.toHaveBeenCalled()
     })
 
+    it("requires the operator to retain each reviewed provider before submitting Apply", async () => {
+        const view = await previewed()
+        finishPortablePreview(undefined, [
+            {
+                reference: "package:ses",
+                action: "replace",
+                channel: "EMAIL",
+                provider: "AWS_SES",
+                keep_provider: true,
+            },
+        ])
+        view.rerender(<SettingsConfigurationPackage />)
+        await act(async () => fireEvent.click(applyButton()))
+        const confirm = screen.getByTestId("package-apply-confirm") as HTMLButtonElement
+        expect(confirm.disabled).toBe(true)
+        fireEvent.click(
+            screen.getByRole("checkbox", {
+                name: "messaging.providerChoice.keepCurrent · package:ses",
+            })
+        )
+        expect(confirm.disabled).toBe(false)
+        mockManagedApply.mockResolvedValue(accepted("task-a"))
+        await act(async () => fireEvent.click(confirm))
+        expect(mockManagedApply).toHaveBeenCalledWith(
+            expect.objectContaining({
+                variables: expect.objectContaining({
+                    previewTaskId: "task-p",
+                    keepMessagingProviders: ["package:ses"],
+                }),
+            })
+        )
+    })
+
     it("makes a blocked preview historical after Change requirements and previews the same import again", async () => {
         mockApply.mockResolvedValue(accepted("task-p"))
         const {rerender} = render(<SettingsConfigurationPackage />)

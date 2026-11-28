@@ -120,6 +120,8 @@ pub fn account_summary_with(
                 .map(|endpoints| super::accounts::check_identity(&account.sender, endpoints))
                 .unwrap_or_else(|| account.sender.identity()),
         ),
+        routing_blocker: super::dispatch::Dispatcher::configured_endpoints()
+            .and_then(|endpoints| super::accounts::routing_blocker(&account.sender, endpoints)),
         public_label: account.sender.public_label(),
         messenger_page: account.sender.messenger_page(),
         callback_blockers: vec![],
@@ -768,6 +770,7 @@ mod tests {
             identity: None,
             public_label: None,
             messenger_page: None,
+            routing_blocker: None,
             callback_blockers: vec![],
         }
     }

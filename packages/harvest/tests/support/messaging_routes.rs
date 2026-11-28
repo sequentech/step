@@ -16,7 +16,7 @@ use crate::route_services::{
     http, json, post, post_as, text, Services, RELAY_SECRET,
 };
 use crate::test_claims::Claims;
-use messaging::providers::{AWS_ENDPOINT_URL_ENV, META_GRAPH_URL_ENV};
+use messaging::providers::{FAKE_PROVIDER_URL_ENV, PROVIDERS_ENV};
 use messaging::relay::{
     self, CallbackEnvelope, CallbackMethod, CallbackProvider, RelayResponse,
 };
@@ -86,7 +86,7 @@ fn uuid(id: &str) -> Uuid {
 
 /// The default SMS account, sending through Amazon SNS.
 fn texts(name: &str) -> Value {
-    json!({
+    test_account_endpoint(json!({
         "channel": "SMS",
         "name": name,
         "sender": {
@@ -96,7 +96,7 @@ fn texts(name: &str) -> Value {
             "region": "eu-west-1",
         },
         "is_default": true,
-    })
+    }))
 }
 
 /// SNS's answer to a Publish.
@@ -136,7 +136,7 @@ async fn page_found() -> TestServer {
         ),
     ])
     .await;
-    std::env::set_var(META_GRAPH_URL_ENV, &server.base_url);
+    set_test_simulator(&server.base_url);
     server
 }
 
@@ -144,16 +144,33 @@ async fn page_found() -> TestServer {
 /// reads it once per process: only in an isolated test.
 async fn sns_answering(replies: Vec<Reply>) -> TestServer {
     let server = TestServer::start(replies).await;
-    std::env::set_var(AWS_ENDPOINT_URL_ENV, &server.base_url);
+    set_test_simulator(&server.base_url);
     server
 }
 
+static TEST_SIMULATOR: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+fn set_test_simulator(url: &str) {
+    std::env::set_var(FAKE_PROVIDER_URL_ENV, url);
+    std::env::set_var(PROVIDERS_ENV, "ANY");
+    TEST_SIMULATOR.get_or_init(|| ());
+}
+
+fn test_account_endpoint(mut input: Value) -> Value {
+    if TEST_SIMULATOR.get().is_some() {
+        input["sender"]["provider_endpoint"] = json!("FAKE_PROVIDER");
+    }
+    input
+}
+
 fn sns(name: &str) -> Value {
-    json!({"name": name, "sender": {"provider": "AWS_SNS"}})
+    test_account_endpoint(
+        json!({"name": name, "sender": {"provider": "AWS_SNS"}}),
+    )
 }
 
 fn messenger() -> Value {
-    json!({
+    test_account_endpoint(json!({
         "name": "Page",
         "sender": {
             "provider": "MESSENGER_SEND_API",
@@ -162,7 +179,7 @@ fn messenger() -> Value {
             "page_username": "elections",
             "api_version": "v23.0",
         },
-    })
+    }))
 }
 
 /// A provider described by configuration; `reports` makes it take callbacks.
@@ -2596,7 +2613,7 @@ async fn a_provider_that_answers_too_late_leaves_the_message_unknown() {
         },
     )
     .await;
-    std::env::set_var(AWS_ENDPOINT_URL_ENV, &sns.base_url);
+    set_test_simulator(&sns.base_url);
     let id = texts_account(&client, &event).await;
     checked(&services, &id).await;
 
@@ -2634,7 +2651,7 @@ async fn a_get_started_is_answered_before_the_code_it_releases_is_sent() {
         json!({"message_id": "m_code"}),
     )])
     .await;
-    std::env::set_var(META_GRAPH_URL_ENV, &graph.base_url);
+    set_test_simulator(&graph.base_url);
     let services = services()
         .await
         .with_messaging_webhooks_url("https://callbacks.example.org");

@@ -6542,6 +6542,14 @@ const dutchTranslation: TranslationType = {
             },
         },
         messaging: {
+            providerChoice: {
+                fake: "Simulatieprovider",
+                useFake: "Gebruik de simulatieprovider",
+                useReal: "Gebruik de echte provider",
+                forced: "Deze implementatie simuleert alle berichten",
+                switchNeedsCredentials: "Voor de overstap zijn inloggegevens nodig",
+                keepCurrent: "Huidige provider behouden",
+            },
             channel: {
                 EMAIL: "E-mail",
                 SMS: "Sms",

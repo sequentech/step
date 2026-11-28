@@ -66,6 +66,8 @@ pub struct ApplyConfigurationPackageBody {
     /// What the operator previewed. Required for portal-managed Apply.
     #[serde(default)]
     pub preview_task_id: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub keep_messaging_providers: BTreeSet<String>,
     /// Present for password-encrypted delivery; only these exact authenticated,
     /// signed inner bytes may be previewed or applied.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -833,19 +835,22 @@ async fn execute(
                         })
                         .unwrap_or_default(),
                 );
-            Ok::<_, anyhow::Error>(std::sync::Arc::new(PackageMessaging::new(
-                sequent_core::services::uuid_validation::parse_uuid_v4(&body.tenant_id)?,
-                package_sha256.clone(),
-                definitions,
-                confirmed_messaging,
-                staged_document,
-                // Harvest sets this from the verified JWT (audit::actor), never
-                // from the request body: staged credentials need their uploader.
-                body.audit_actor
-                    .as_ref()
-                    .and_then(|actor| actor.user_id.clone()),
-                &declared,
-            )))
+            Ok::<_, anyhow::Error>(std::sync::Arc::new(
+                PackageMessaging::new(
+                    sequent_core::services::uuid_validation::parse_uuid_v4(&body.tenant_id)?,
+                    package_sha256.clone(),
+                    definitions,
+                    confirmed_messaging,
+                    staged_document,
+                    // Harvest sets this from the verified JWT (audit::actor), never
+                    // from the request body: staged credentials need their uploader.
+                    body.audit_actor
+                        .as_ref()
+                        .and_then(|actor| actor.user_id.clone()),
+                    &declared,
+                )
+                .with_confirmed_providers(body.keep_messaging_providers.clone()),
+            ))
         })
         .transpose()?;
     transaction.commit().await?;

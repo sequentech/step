@@ -9,6 +9,7 @@ import {
     EMessageChannel,
     EMessagingProvider,
     EProviderApproval,
+    EProviderPolicy,
     EReadinessPolicy,
     IAccountCheck,
     IAccountCheckDetails,
@@ -100,7 +101,11 @@ const viber = (overrides: Partial<IMessagingAccount> = {}): IMessagingAccount =>
         ...overrides,
     })
 
-const renderEditor = (account?: IMessagingAccount, canWrite = true) => {
+const renderEditor = (
+    account?: IMessagingAccount,
+    canWrite = true,
+    deployment?: React.ComponentProps<typeof MessagingAccountEditor>["deployment"]
+) => {
     const onChanged = jest.fn()
     const onClose = jest.fn()
     const onCreated = jest.fn()
@@ -108,6 +113,7 @@ const renderEditor = (account?: IMessagingAccount, canWrite = true) => {
         <MessagingAccountEditor
             account={account}
             canWrite={canWrite}
+            deployment={deployment}
             onChanged={onChanged}
             onCreated={onCreated}
             onClose={onClose}
@@ -137,6 +143,31 @@ it("renders only the selected provider's identifiers", () => {
     )
     expect(screen.queryByLabelText(/messagingAccounts.field.from_address/)).toBeNull()
     expect(screen.queryByLabelText(/messagingAccounts.field.phone_number_id/)).toBeNull()
+})
+
+it("clears typed credentials and requires fresh ones when switching to the fake provider", async () => {
+    renderEditor(messenger(), true, {
+        fake_provider_available: true,
+        provider_policy: EProviderPolicy.ANY,
+    })
+    fireEvent.click(
+        screen.getByRole("button", {name: "messagingAccounts.credentials.replaceNamed"})
+    )
+    const token = screen.getByLabelText("messaging.credential.ACCESS_TOKEN")
+    fireEvent.change(token, {target: {value: "typed-for-real"}})
+    fireEvent.click(screen.getByRole("button", {name: "messaging.providerChoice.useFake"}))
+    expect(token).toHaveValue("")
+    fireEvent.click(screen.getByRole("button", {name: "messagingAccounts.editor.save"}))
+    expect(mockUpsert).not.toHaveBeenCalled()
+    fireEvent.change(token, {target: {value: "simulator-token"}})
+    mockUpsert.mockResolvedValue({data: {upsert_messaging_account: {id: "account-1"}}})
+    fireEvent.click(screen.getByRole("button", {name: "messagingAccounts.editor.save"}))
+    await waitFor(() =>
+        expect(mockUpsert.mock.calls[0]?.[0].variables).toMatchObject({
+            sender: {provider_endpoint: "FAKE_PROVIDER"},
+            credentials: {ACCESS_TOKEN: "simulator-token"},
+        })
+    )
 })
 
 it("shows the full callback URL the backend gives, and Messenger's own description", () => {

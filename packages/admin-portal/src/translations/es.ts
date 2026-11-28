@@ -6940,6 +6940,14 @@ const spanishTranslation: TranslationType = {
             },
         },
         messaging: {
+            providerChoice: {
+                fake: "Proveedor simulado",
+                useFake: "Usar el proveedor simulado",
+                useReal: "Usar el proveedor real",
+                forced: "Este despliegue simula todos los mensajes",
+                switchNeedsCredentials: "El cambio requiere credenciales",
+                keepCurrent: "Mantener el proveedor actual",
+            },
             channel: {
                 EMAIL: "Correo electrónico",
                 SMS: "SMS",

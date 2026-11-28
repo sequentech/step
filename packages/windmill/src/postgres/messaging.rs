@@ -339,18 +339,14 @@ pub async fn update_messaging_account_reentering(
             ],
         )
         .await?;
-    // Page-scoped IDs verified on an unfinished link must never be paired
-    // with the replacement Page. The account lock is always taken before
-    // link locks (also by creation, binding and confirmation).
-    if current
-        .sender
-        .messenger_page()
-        .map(|page| page.page_id.trim().to_owned())
-        != settings
-            .sender
+    // Unfinished links belong to the Page and provider that started them.
+    // Creation, binding and confirmation also lock the account first.
+    let messenger_route = |sender: &AccountSender| {
+        sender
             .messenger_page()
-            .map(|page| page.page_id.trim().to_owned())
-    {
+            .map(|page| (page.page_id.trim().to_owned(), sender.provider_endpoint()))
+    };
+    if messenger_route(&current.sender) != messenger_route(&settings.sender) {
         tx.execute(
             "UPDATE sequent_backend.messenger_link
              SET state = 'EXPIRED', encrypted_payload = NULL, updated_at = now()

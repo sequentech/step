@@ -45,7 +45,7 @@ use tracing::{error, info, instrument, warn};
 use uuid::Uuid;
 use windmill::postgres::messaging::{
     check_account_update, endpoint_changed, get_messaging_account,
-    identity_changed, insert_messaging_account,
+    identity_changed, insert_messaging_account, lock_messaging_account,
     update_messaging_account_reentering, AccountSettings, MessagingAccount,
 };
 use windmill::services::messaging::accounts::{
@@ -1023,6 +1023,18 @@ pub async fn upsert_messaging_account(
             }
             candidate_check = Some(check);
         }
+        let locked = lock_messaging_account(&tx, &tenant_id, &id)
+            .await
+            .map_err(internal)?
+            .ok_or_else(unknown_account)?;
+        if locked.sender != current.sender
+            || locked.credentials != current.credentials
+        {
+            return Err(bad_request(
+                "The messaging account changed while saving. Reload it and try again.",
+            )
+            .into());
+        }
     }
     let account = match id {
         Some(id) => update_messaging_account_reentering(
@@ -1357,6 +1369,8 @@ pub struct AccountCallbackStatus {
 #[derive(Serialize, Debug, PartialEq, Eq)]
 pub struct CallbackStatusOutput {
     accounts: Vec<AccountCallbackStatus>,
+    fake_provider_available: bool,
+    provider_policy: String,
 }
 
 /// For the event tab, Logs and Settings (`messaging-config-read` or
@@ -1385,7 +1399,10 @@ pub async fn messaging_callback_status(
             .await
             .map_err(internal)?;
     tx.commit().await.map_err(|e| internal(e.into()))?;
+    let endpoints = &dispatcher().await?.endpoints;
     Ok(Json(CallbackStatusOutput {
+        fake_provider_available: endpoints.fake_provider.is_some(),
+        provider_policy: endpoints.policy.to_string(),
         accounts: accounts
             .iter()
             .map(|account| {

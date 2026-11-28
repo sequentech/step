@@ -9,10 +9,11 @@
 use super::keys::{credential_secret_key, tenant_key, TenantKey};
 use crate::postgres::messaging::{
     delete_messaging_account, empty_status, event_configs_using_account, get_messaging_account,
-    record_credentials_replaced, store_messaging_account_check, MessagingAccount,
+    lock_messaging_account, record_credentials_replaced, store_messaging_account_check,
+    MessagingAccount,
 };
-use crate::services::vault::{delete_secret, read_secret, replace_secret};
-use anyhow::{anyhow, Result};
+use crate::services::vault::{delete_secret, replace_secret};
+use anyhow::{anyhow, ensure, Result};
 use chrono::Utc;
 use deadpool_postgres::Transaction;
 use messaging::destination::Destination;
@@ -150,6 +151,19 @@ pub(super) fn send_readiness_with(
     }
 }
 
+pub(super) fn routing_blocker(
+    sender: &AccountSender,
+    endpoints: &Endpoints,
+) -> Option<ReadinessBlocker> {
+    if endpoints.endpoint_for(sender).is_err() {
+        return Some(ReadinessBlocker::UNSUPPORTED_PROVIDER);
+    }
+    endpoints
+        .fake_address_for(sender)
+        .err()
+        .map(|_| ReadinessBlocker::FAKE_PROVIDER_NOT_CONFIGURED)
+}
+
 /// What stops the account's callbacks from reaching Step, for a given
 /// public base URL: the callback address ([`callback_readiness_with`]) and,
 /// for Infobip, the report credentials its subscription sends, read
@@ -260,13 +274,40 @@ fn runtime_callback_url(account: &MessagingAccount) -> Option<String> {
 
 /// The account with its credentials decrypted, ready for an adapter.
 pub async fn runtime_account(tx: &Transaction<'_>, account: &MessagingAccount) -> Result<Account> {
-    let tenant = account.tenant_id.to_string();
+    use crate::services::vault::vault::decrypt_stored_secret_value;
+
+    // Under READ COMMITTED, reading the row and the secrets in separate
+    // statements can pair a stale sender with the new destination's keys.
+    let names: BTreeMap<_, _> = account
+        .provider
+        .accepted_credentials()
+        .into_iter()
+        .map(|name| (credential_secret_key(&account.id, name), name))
+        .collect();
+    let keys: Vec<_> = names.keys().map(String::as_str).collect();
+    let rows = tx
+        .query(
+            "SELECT account.sender, secret.key, secret.value
+         FROM sequent_backend.messaging_account account
+         LEFT JOIN sequent_backend.secret secret
+           ON secret.tenant_id = account.tenant_id AND secret.key = ANY($3)
+         WHERE account.tenant_id = $1 AND account.id = $2",
+            &[&account.tenant_id, &account.id, &keys],
+        )
+        .await?;
+    let sender = rows
+        .first()
+        .map(|row| -> Result<AccountSender> { Ok(serde_json::from_value(row.try_get("sender")?)?) })
+        .transpose()?;
+    ensure!(
+        sender.as_ref() == Some(&account.sender),
+        "The messaging account changed while loading its credentials"
+    );
     let mut credentials = BTreeMap::new();
-    for name in account.provider.accepted_credentials() {
-        if let Some(value) =
-            read_secret(tx, &tenant, None, &credential_secret_key(&account.id, name)).await?
-        {
-            credentials.insert(name, value);
+    for row in &rows {
+        if let Some(key) = row.try_get::<_, Option<&str>>("key")? {
+            let value: &[u8] = row.try_get("value")?;
+            credentials.insert(names[key], decrypt_stored_secret_value(value).await?);
         }
     }
     Ok(Account {
@@ -295,7 +336,7 @@ pub async fn replace_credentials(
     values: &BTreeMap<CredentialName, String>,
     generate_verify_token: bool,
 ) -> Result<Option<ReplacedCredentials>> {
-    let Some(account) = get_messaging_account(tx, tenant_id, account_id).await? else {
+    let Some(account) = lock_messaging_account(tx, tenant_id, account_id).await? else {
         return Ok(None);
     };
     let accepted = account.provider.accepted_credentials();
@@ -544,6 +585,13 @@ pub async fn replace_checked_credentials(
     } else {
         None
     };
+    let Some(current) = lock_messaging_account(tx, tenant_id, account_id).await? else {
+        return Ok(None);
+    };
+    ensure!(
+        current.sender == account.sender && current.credentials == account.credentials,
+        "The messaging account changed while checking its credentials. Try again."
+    );
     let Some(replaced) =
         replace_credentials(tx, tenant_id, account_id, values, generate_verify_token).await?
     else {

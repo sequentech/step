@@ -6501,6 +6501,14 @@ const basqueTranslation: TranslationType = {
             },
         },
         messaging: {
+            providerChoice: {
+                fake: "Hornitzaile simulatua",
+                useFake: "Erabili hornitzaile simulatua",
+                useReal: "Erabili benetako hornitzailea",
+                forced: "Inplementazio honek mezu guztiak simulatzen ditu",
+                switchNeedsCredentials: "Aldaketak kredentzialak behar ditu",
+                keepCurrent: "Mantendu uneko hornitzailea",
+            },
             channel: {
                 EMAIL: "Posta elektronikoa",
                 SMS: "SMS",

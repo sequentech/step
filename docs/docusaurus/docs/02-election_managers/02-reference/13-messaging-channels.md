@@ -810,9 +810,24 @@ in the month it was made, so a retry counts again, as providers bill it:
 Messages never handed to a provider (refused, waiting for the sending
 limit, or a code that expired first) aren't counted. No prices are shown.
 
-## Sent messages (development stacks only)
+## Choose a real or fake provider
 
-On a development or demonstration stack whose fake provider is turned on,
+In **Settings > Messaging**, open an account and use **Use the fake provider**
+or **Use the real provider** next to its provider address. AWS accounts show
+the controls in their sender settings. The controls appear when the deployment
+has a simulator. Step keeps the real address, and changing the choice requires
+the credentials for the selected destination again. Check the connection
+before sending. A previous check applies only to the destination it tested.
+
+Accounts that use the simulator show **Fake provider** in Settings, in the
+account editor, and beside the election's channel. Messages from those
+accounts are simulated, including on production deployments. A deployment
+configured to simulate every Step message shows a banner and disables the
+real-provider button.
+
+## Sent messages
+
+When the deployment mounts Harvest's simulator,
 **Settings > Messaging** has two tabs, **Accounts** and **Sent messages**.
 Sent messages shows what the fake provider received, as the voters' apps
 would show it; none of it reached a real voter, and codes are visible so
@@ -821,7 +836,7 @@ choice is kept in the address as `?channel=` (`all`, `whatsapp`, `viber`,
 `messenger`, `sms` or `email`), so a link opens the same view. The
 Messenger view has a **Get Started** box: paste the link from the
 enrollment page and press Get Started to stand in for the voter's tap.
-Real deployments never show this tab. See
+The **Fake provider** label identifies this as the simulator's inbox. See
 [Messaging development](../../07-developers/14-messaging/03-messaging-development.md#sent-messages-viewer).
 
 ## Going live

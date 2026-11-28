@@ -6607,6 +6607,14 @@ const tagalogTranslation: TranslationType = {
             },
         },
         messaging: {
+            providerChoice: {
+                fake: "Simuladong provider",
+                useFake: "Gamitin ang simuladong provider",
+                useReal: "Gamitin ang tunay na provider",
+                forced: "Sini-simulate ng deployment na ito ang lahat ng mensahe",
+                switchNeedsCredentials: "Kailangan ng mga kredensyal para lumipat",
+                keepCurrent: "Panatilihin ang kasalukuyang provider",
+            },
             channel: {
                 EMAIL: "Email",
                 SMS: "SMS",

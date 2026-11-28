@@ -65,12 +65,6 @@ impl Account {
     }
 }
 
-/// The Graph API address for WhatsApp and Messenger.
-pub const META_GRAPH_URL_ENV: &str = "MESSAGING_META_GRAPH_URL";
-/// The Infobip API address for Viber.
-pub const INFOBIP_URL_ENV: &str = "MESSAGING_INFOBIP_URL";
-/// The endpoint of the AWS services (SES and SNS).
-pub const AWS_ENDPOINT_URL_ENV: &str = "MESSAGING_AWS_ENDPOINT_URL";
 pub const FAKE_PROVIDER_URL_ENV: &str = "MESSAGING_FAKE_PROVIDER_URL";
 pub const PROVIDERS_ENV: &str = "MESSAGING_PROVIDERS";
 pub const FAKE_PROVIDER_NOT_CONFIGURED: &str = "This deployment has no fake provider";
@@ -117,17 +111,15 @@ impl SimulationKey {
     }
 }
 
-/// Deployment-owned provider addresses. With a fake base configured, the
-/// account selects its destination. The old overrides support deployments
-/// that still use deployment-wide routing during the transition.
+/// Deployment simulator settings and provider policy.
 #[derive(Debug, Clone, Default)]
 pub struct Endpoints {
-    /// [`META_GRAPH_URL_ENV`]. Default: the account's `api_base_url`, else
-    /// [`META_GRAPH_URL`].
+    /// Direct loopback peers for adapter integration tests.
+    #[cfg(any(test, feature = "test-support"))]
     pub meta_graph: Option<String>,
-    /// [`INFOBIP_URL_ENV`]. Default: the account's `base_url`.
+    #[cfg(any(test, feature = "test-support"))]
     pub infobip: Option<String>,
-    /// [`AWS_ENDPOINT_URL_ENV`]. Default: the real AWS endpoints.
+    #[cfg(any(test, feature = "test-support"))]
     pub aws: Option<String>,
     /// An optional base shared by the fake Meta, Infobip and AWS adapters.
     pub fake_provider: Option<String>,
@@ -146,6 +138,21 @@ pub fn logged_address(url: &str) -> String {
         },
         Err(_) => "an unreadable address".to_string(),
     }
+}
+
+fn simulator_base_url(base: &str) -> Result<reqwest::Url> {
+    let invalid = || anyhow!("The deployment's fake provider address is invalid");
+    let url = reqwest::Url::parse(base).map_err(|_| invalid())?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(invalid());
+    }
+    Ok(url)
 }
 
 impl Endpoints {
@@ -168,9 +175,6 @@ impl Endpoints {
                 .filter(|value| !value.is_empty())
         };
         let endpoints = Endpoints {
-            meta_graph: read(META_GRAPH_URL_ENV),
-            infobip: read(INFOBIP_URL_ENV),
-            aws: read(AWS_ENDPOINT_URL_ENV),
             fake_provider: read(FAKE_PROVIDER_URL_ENV),
             policy: var(PROVIDERS_ENV)
                 .filter(|value| !value.trim().is_empty())
@@ -178,31 +182,22 @@ impl Endpoints {
                 .transpose()
                 .map_err(|_| anyhow!("{PROVIDERS_ENV} must be ANY or FAKE_ONLY"))?
                 .unwrap_or_default(),
-            simulation_key: None,
+            ..Self::default()
         };
         if endpoints.policy == ProviderPolicy::FAKE_ONLY && endpoints.fake_provider.is_none() {
             return Err(anyhow!(
                 "{FAKE_PROVIDER_URL_ENV} is required by {PROVIDERS_ENV}=FAKE_ONLY"
             ));
         }
-        for (name, value) in [
-            (META_GRAPH_URL_ENV, &endpoints.meta_graph),
-            (INFOBIP_URL_ENV, &endpoints.infobip),
-            (AWS_ENDPOINT_URL_ENV, &endpoints.aws),
-        ] {
-            if let Some(value) = value.as_ref().filter(|_| endpoints.fake_provider.is_none()) {
-                tracing::info!(
-                    "{name} is set: accounts' own addresses are not used ({})",
-                    logged_address(value)
-                );
-            }
-        }
         if let Some(address) = &endpoints.fake_provider {
+            simulator_base_url(address)?;
             tracing::info!(
                 policy = %endpoints.policy,
                 "{FAKE_PROVIDER_URL_ENV} is configured ({})",
                 logged_address(address)
             );
+        } else {
+            tracing::info!(policy = %endpoints.policy, "No messaging simulator is configured");
         }
         Ok(endpoints)
     }
@@ -262,30 +257,16 @@ impl Endpoints {
             .fake_provider
             .as_deref()
             .ok_or_else(|| anyhow!(FAKE_PROVIDER_NOT_CONFIGURED))?;
-        let invalid = || anyhow!("The deployment's fake provider address is invalid");
-        let mut url = reqwest::Url::parse(base).map_err(|_| invalid())?;
-        if !matches!(url.scheme(), "http" | "https")
-            || url.host_str().is_none()
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.query().is_some()
-            || url.fragment().is_some()
-        {
-            return Err(invalid());
-        }
+        let mut url = simulator_base_url(base)?;
         url.path_segments_mut()
-            .map_err(|_| invalid())?
+            .map_err(|_| anyhow!("The deployment's fake provider address is invalid"))?
             .pop_if_empty()
             .push(segment);
         Ok(Some(url.into()))
     }
 
-    /// The deployment address that replaces this provider's account
-    /// address, if one is set.
-    pub fn deployment_address(&self, provider: MessagingProvider) -> Option<&str> {
-        if self.fake_provider.is_some() {
-            return None;
-        }
+    #[cfg(any(test, feature = "test-support"))]
+    fn test_address(&self, provider: MessagingProvider) -> Option<&str> {
         match provider {
             MessagingProvider::WHATSAPP_CLOUD_API | MessagingProvider::MESSENGER_SEND_API => {
                 self.meta_graph.as_deref()
@@ -319,12 +300,6 @@ impl Endpoints {
 
 /// What an administrator is told when the deployment's address replaces
 /// the account's: the account's own address isn't used.
-pub fn endpoint_notice(endpoints: &Endpoints, provider: MessagingProvider) -> Option<String> {
-    endpoints.deployment_address(provider).map(|address| {
-        format!("This deployment sends {provider} requests to {address}; the account's own address is not used")
-    })
-}
-
 pub fn http_client() -> Result<reqwest::Client> {
     Ok(reqwest::Client::builder()
         .timeout(PROVIDER_TIMEOUT)
@@ -348,9 +323,9 @@ pub async fn build(
         ));
     }
     let fake = endpoints.fake_address_for(&account.sender)?;
-    let address = fake
-        .as_deref()
-        .or_else(|| endpoints.deployment_address(provider));
+    let address = fake.as_deref();
+    #[cfg(any(test, feature = "test-support"))]
+    let address = address.or_else(|| endpoints.test_address(provider));
     let mut account = account.clone();
     if let Some(credentials) = endpoints.simulated_credentials(&account.id, &account.sender)? {
         account.credentials = credentials;
@@ -693,66 +668,21 @@ mod tests {
     }
 
     #[test]
-    fn deployment_addresses_come_from_the_environment() {
+    fn legacy_environment_addresses_cannot_override_real_accounts() {
         let endpoints = Endpoints::from_vars(vars(&[
-            (
-                META_GRAPH_URL_ENV,
-                " http://harvest:8400/fake-provider/meta/ ",
-            ),
-            (INFOBIP_URL_ENV, "http://harvest:8400/fake-provider/infobip"),
-            (AWS_ENDPOINT_URL_ENV, "  "),
+            ("MESSAGING_META_GRAPH_URL", "http://127.0.0.1:9"),
+            ("MESSAGING_INFOBIP_URL", "http://127.0.0.1:9"),
+            ("MESSAGING_AWS_ENDPOINT_URL", "http://127.0.0.1:9"),
         ]))
         .unwrap();
+        assert!(endpoints.fake_provider.is_none());
         assert_eq!(
-            endpoints.meta_graph.as_deref(),
-            Some("http://harvest:8400/fake-provider/meta")
+            endpoints.endpoint_for(&whatsapp(None)).unwrap(),
+            ProviderEndpoint::PROVIDER
         );
-        assert_eq!(
-            endpoints.infobip.as_deref(),
-            Some("http://harvest:8400/fake-provider/infobip")
-        );
-        assert_eq!(endpoints.aws, None);
-        let unset = Endpoints::from_vars(vars(&[])).unwrap();
-        assert_eq!(
-            (unset.meta_graph, unset.infobip, unset.aws),
-            (None, None, None)
-        );
-    }
-
-    #[test]
-    fn a_deployment_address_wins_over_the_accounts_for_meta_and_infobip_alike() {
-        let deployment = Endpoints {
-            meta_graph: Some("http://graph.internal".to_string()),
-            infobip: Some("http://infobip.internal".to_string()),
-            ..Default::default()
-        };
-        let unset = Endpoints::default();
-        for (mut sender, expected) in [
-            (
-                whatsapp(Some("https://bsp.example.org")),
-                whatsapp(Some("http://graph.internal")),
-            ),
-            (whatsapp(None), whatsapp(Some("http://graph.internal"))),
-            (
-                viber("https://abc.api.infobip.com"),
-                viber("http://infobip.internal"),
-            ),
-        ] {
-            assert_eq!(unset.deployment_address(sender.provider()), None);
-            let address = deployment.deployment_address(sender.provider()).unwrap();
-            Endpoints::apply_address(&mut sender, address);
-            assert_eq!(sender, expected);
-        }
-        assert!(
-            endpoint_notice(&deployment, MessagingProvider::VIBER_INFOBIP)
-                .unwrap()
-                .contains("http://infobip.internal")
-        );
-        assert_eq!(
-            endpoint_notice(&unset, MessagingProvider::VIBER_INFOBIP),
-            None
-        );
-        assert_eq!(endpoint_notice(&deployment, MessagingProvider::SMTP), None);
+        assert!(endpoints
+            .test_address(MessagingProvider::VIBER_INFOBIP)
+            .is_none());
     }
 
     fn account(channel: MessageChannel, sender: AccountSender) -> Account {
@@ -848,6 +778,17 @@ mod tests {
         );
     }
 
+    #[test]
+    fn invalid_simulator_addresses_are_refused_at_startup() {
+        for address in [
+            "harvest:8400/fake-provider",
+            "http://user@harvest:8400/fake-provider",
+            "http://harvest:8400/fake-provider?query=yes",
+        ] {
+            assert!(Endpoints::from_vars(vars(&[(FAKE_PROVIDER_URL_ENV, address)])).is_err());
+        }
+    }
+
     #[tokio::test]
     async fn fake_only_replaces_real_credentials_before_sending() {
         let real = TestServer::start(vec![]).await;
@@ -919,7 +860,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn infobip_sends_to_the_deployment_address() {
+    async fn the_infobip_adapter_supports_an_injected_loopback_peer() {
         let server = TestServer::start(vec![Reply::Json(
             200,
             json!({"messages": [{"messageId": "k:1"}]}),
@@ -949,11 +890,8 @@ mod tests {
         let reply = || Reply::Json(200, json!({"messages": [{"messageId": "k:1"}]}));
         let real = TestServer::start(vec![reply()]).await;
         let fake = TestServer::start(vec![reply()]).await;
-        let endpoints = Endpoints::from_vars(vars(&[
-            (FAKE_PROVIDER_URL_ENV, &fake.base_url),
-            (INFOBIP_URL_ENV, &fake.base_url),
-        ]))
-        .unwrap();
+        let endpoints =
+            Endpoints::from_vars(vars(&[(FAKE_PROVIDER_URL_ENV, &fake.base_url)])).unwrap();
         let mut wire = serde_json::to_value(viber(&real.base_url)).unwrap();
         wire["provider_endpoint"] = json!("FAKE_PROVIDER");
         let fake_sender = serde_json::from_value(wire).unwrap();

@@ -1262,6 +1262,9 @@ pub struct AccountSummary {
     /// identity ([`AccountCheck::is_for`]).
     #[serde(default)]
     pub identity: Option<AccountIdentity>,
+    /// A deployment setting prevents sending on this account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routing_blocker: Option<ReadinessBlocker>,
     /// Public, non-secret label shown to voters (sender name, Page name).
     pub public_label: Option<String>,
     /// Messenger only: the Page voters open to connect.
@@ -1565,6 +1568,7 @@ impl EventMessagingConfig {
                     *purpose,
                     None,
                 );
+                readiness.blockers.extend(account.routing_blocker);
                 readiness.blockers.extend(callback_blocker(
                     channel,
                     *purpose,
@@ -2130,6 +2134,30 @@ impl AccountSender {
         }
     }
 
+    pub fn set_provider_endpoint(&mut self, endpoint: ProviderEndpoint) {
+        match self {
+            Self::AWS_SES {
+                provider_endpoint, ..
+            }
+            | Self::AWS_SNS {
+                provider_endpoint, ..
+            }
+            | Self::WHATSAPP_CLOUD_API {
+                provider_endpoint, ..
+            }
+            | Self::MESSENGER_SEND_API {
+                provider_endpoint, ..
+            }
+            | Self::VIBER_INFOBIP {
+                provider_endpoint, ..
+            }
+            | Self::WHATSAPP_INFOBIP {
+                provider_endpoint, ..
+            } => *provider_endpoint = endpoint,
+            Self::SMTP { .. } | Self::HTTP_API(_) | Self::CONSOLE {} => {}
+        }
+    }
+
     /// What identifies the sender to its provider: a check of another
     /// identity says nothing about this one. Names, labels, API versions
     /// and templates are not part of it.
@@ -2670,6 +2698,7 @@ mod tests {
             identity: None,
             public_label: Some(format!("{id} label")),
             messenger_page: None,
+            routing_blocker: None,
             callback_blockers: vec![],
         }
     }

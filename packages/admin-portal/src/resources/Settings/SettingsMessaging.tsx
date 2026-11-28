@@ -6,6 +6,7 @@ import {useMutation} from "@apollo/client"
 import {useGetOne, useNotify} from "react-admin"
 import {useTranslation} from "react-i18next"
 import {
+    Alert,
     Box,
     Button,
     Chip,
@@ -36,6 +37,7 @@ import {useMessagingAccounts} from "@/hooks/useMessagingAccounts"
 import {IPermissions} from "@/types/keycloak"
 import {
     EMessagePurpose,
+    EProviderPolicy,
     EReadinessBlocker,
     IMessagingAccount,
     MESSAGE_CHANNELS,
@@ -45,6 +47,7 @@ import {
     accountSenderLabel,
     accountUnsupported,
     checkedForAnotherIdentity,
+    usesFakeProvider,
 } from "@/services/messaging"
 import {actionRefusalReason, reasonText} from "@/services/messagingReasons"
 import {CHECK_MESSAGING_ACCOUNT} from "@/queries/CheckMessagingAccount"
@@ -114,6 +117,7 @@ const MessagingAccountList: React.FC = () => {
         loading,
         error,
         refetch,
+        deployment,
     } = useMessagingAccounts({
         callbackStatus: true,
     })
@@ -250,7 +254,16 @@ const MessagingAccountList: React.FC = () => {
                                                 label={t(`messaging.channel.${account.channel}`)}
                                             />
                                         </TableCell>
-                                        <TableCell>{account.name}</TableCell>
+                                        <TableCell>
+                                            {account.name}
+                                            {usesFakeProvider(account.sender, deployment) && (
+                                                <Chip
+                                                    sx={{ml: 1}}
+                                                    size="small"
+                                                    label={t("messaging.providerChoice.fake")}
+                                                />
+                                            )}
+                                        </TableCell>
                                         <TableCell>
                                             {accountSenderLabel(account.sender) ?? "–"}
                                         </TableCell>
@@ -430,6 +443,9 @@ const MessagingAccountList: React.FC = () => {
                 </TableContainer>
             )}
 
+            {deployment?.provider_policy === EProviderPolicy.FAKE_ONLY && (
+                <Alert severity="info">{t("messaging.providerChoice.forced")}</Alert>
+            )}
             <Drawer
                 anchor="right"
                 open={drawer.kind === "ADD" || !!drawerAccount}
@@ -445,6 +461,7 @@ const MessagingAccountList: React.FC = () => {
                     <MessagingAccountEditor
                         key="new"
                         canWrite={canWrite}
+                        deployment={deployment}
                         onChanged={reload}
                         onCreated={created}
                         onClose={() => setDrawer({kind: "CLOSED"})}
@@ -455,6 +472,7 @@ const MessagingAccountList: React.FC = () => {
                         key={drawerAccount.id}
                         account={drawerAccount}
                         canWrite={canWrite}
+                        deployment={deployment}
                         initialCallback={drawer.kind === "CREATED" ? drawer.callback : undefined}
                         onChanged={reload}
                         onClose={() => setDrawer({kind: "CLOSED"})}

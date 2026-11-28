@@ -7030,6 +7030,14 @@ const englishTranslation = {
             },
         },
         messaging: {
+            providerChoice: {
+                fake: "Fake provider",
+                useFake: "Use the fake provider",
+                useReal: "Use the real provider",
+                forced: "This deployment simulates every message",
+                switchNeedsCredentials: "Switch needs credentials",
+                keepCurrent: "Keep the current provider",
+            },
             channel: {
                 EMAIL: "Email",
                 SMS: "SMS",

@@ -6563,6 +6563,14 @@ const frenchTranslation: TranslationType = {
             },
         },
         messaging: {
+            providerChoice: {
+                fake: "Fournisseur simulé",
+                useFake: "Utiliser le fournisseur simulé",
+                useReal: "Utiliser le fournisseur réel",
+                forced: "Ce déploiement simule tous les messages",
+                switchNeedsCredentials: "Le changement exige des identifiants",
+                keepCurrent: "Conserver le fournisseur actuel",
+            },
             channel: {
                 EMAIL: "E-mail",
                 SMS: "SMS",

@@ -6522,6 +6522,14 @@ const catalanTranslation: TranslationType = {
             },
         },
         messaging: {
+            providerChoice: {
+                fake: "Proveïdor simulat",
+                useFake: "Fes servir el proveïdor simulat",
+                useReal: "Fes servir el proveïdor real",
+                forced: "Aquest desplegament simula tots els missatges",
+                switchNeedsCredentials: "El canvi requereix credencials",
+                keepCurrent: "Mantén el proveïdor actual",
+            },
             channel: {
                 EMAIL: "Correu electrònic",
                 SMS: "SMS",

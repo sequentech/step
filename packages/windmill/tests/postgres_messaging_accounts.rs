@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 use uuid::Uuid;
 use windmill::postgres::messaging::{
     get_messaging_account, insert_messaging_account, update_messaging_account,
-    update_messaging_account_status, AccountSettings,
+    update_messaging_account_reentering, update_messaging_account_status, AccountSettings,
 };
 use windmill::services::messaging::accounts::{
     check_account, delete_account, flag_number_change, replace_checked_credentials,
@@ -104,6 +104,83 @@ async fn stored_token(tx: &Transaction<'_>, world: &World, account: &Uuid) -> St
         .credential(CredentialName::ACCESS_TOKEN)
         .unwrap()
         .to_string()
+}
+
+#[tokio::test]
+async fn a_previous_sender_snapshot_cannot_load_credentials_for_the_new_provider() {
+    use sequent_core::types::messaging::ProviderEndpoint;
+
+    let pool = schema::pool().await;
+    let mut client = pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let world = world(&tx, 0xc050).await;
+    let mut settings = whatsapp("pn-1");
+    let account = insert_messaging_account(&tx, &world.tenant, &settings, "snapshot-test")
+        .await
+        .unwrap();
+    let tokens = |token: &str| BTreeMap::from([(CredentialName::ACCESS_TOKEN, token.to_owned())]);
+    replace_credentials(
+        &tx,
+        &world.tenant,
+        &account.id,
+        &tokens("real-token"),
+        false,
+    )
+    .await
+    .unwrap();
+    let previous = get_messaging_account(&tx, &world.tenant, &account.id)
+        .await
+        .unwrap()
+        .unwrap();
+    let actor = "11111111-1111-4111-8111-111111111111";
+    tx.query_one(
+        "SELECT set_config('sequent.audit_actor', $1, true)",
+        &[&json!({"user_id": actor, "origin": "harvest"}).to_string()],
+    )
+    .await
+    .unwrap();
+    let AccountSender::WHATSAPP_CLOUD_API {
+        provider_endpoint, ..
+    } = &mut settings.sender
+    else {
+        panic!("expected WhatsApp");
+    };
+    *provider_endpoint = ProviderEndpoint::FAKE_PROVIDER;
+    update_messaging_account_reentering(
+        &tx,
+        &world.tenant,
+        &account.id,
+        &settings,
+        &[CredentialName::ACCESS_TOKEN].into_iter().collect(),
+    )
+    .await
+    .unwrap();
+    replace_credentials(
+        &tx,
+        &world.tenant,
+        &account.id,
+        &tokens("fake-token"),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        runtime_account(&tx, &previous)
+            .await
+            .unwrap_err()
+            .to_string(),
+        "The messaging account changed while loading its credentials"
+    );
+    assert_eq!(stored_token(&tx, &world, &account.id).await, "fake-token");
+    let detail = tx.query_one(
+        "SELECT details FROM sequent_backend.audit_log_outbox
+         WHERE tenant_id = $1 AND details #>> '{object,id}' = $2
+           AND details->'changes' @> $3",
+        &[&world.tenant, &account.id.to_string(),
+          &json!([{"path": "sender.provider_endpoint", "old": "PROVIDER", "new": "FAKE_PROVIDER"}])],
+    ).await.unwrap().get::<_, serde_json::Value>(0);
+    assert_eq!(detail["actor"]["user_id"], actor);
+    tx.rollback().await.unwrap();
 }
 
 /// BC-F11: a replacement is checked before it is saved. A candidate that

@@ -817,8 +817,8 @@ async fn credentialed(
             }
             continue;
         }
-        if endpoints.fake_provider.is_some()
-            && endpoints.fake_address_for(&account.sender)?.is_none()
+        if endpoints.endpoint_for(&account.sender)?
+            != sequent_core::types::messaging::ProviderEndpoint::FAKE_PROVIDER
         {
             continue;
         }

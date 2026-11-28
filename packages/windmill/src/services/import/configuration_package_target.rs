@@ -1304,6 +1304,8 @@ impl PackageTarget for PlatformTarget {
 fn portable_blocker(error: &anyhow::Error) -> String {
     let msg = error.to_string();
     if msg == super::configuration_package_messaging::STALE
+        || msg == messaging::providers::FAKE_PROVIDER_NOT_CONFIGURED
+        || msg == crate::postgres::messaging::ENDPOINT_CREDENTIALS_REASON
         || msg.starts_with("The signed event ")
         || msg.starts_with("portable messaging requires ")
         || msg.starts_with("The destination messaging ")
@@ -1322,6 +1324,16 @@ fn portable_blocker(error: &anyhow::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn provider_switch_errors_are_visible_in_package_review() {
+        for reason in [
+            messaging::providers::FAKE_PROVIDER_NOT_CONFIGURED,
+            crate::postgres::messaging::ENDPOINT_CREDENTIALS_REASON,
+        ] {
+            assert_eq!(portable_blocker(&anyhow!(reason)), reason);
+        }
+    }
 
     #[test]
     fn the_event_id_is_stable_per_tenant_and_package_and_a_valid_v4() {
