@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::services::import::configuration_package_sections::kept_on_import;
 use crate::types::error::Result;
 use anyhow::{anyhow, Context};
 use keycloak::types::{GroupRepresentation, RealmRepresentation, RoleRepresentation};
@@ -336,8 +337,10 @@ pub async fn read_roles_config_file(
                 .cloned()
                 .collect();
 
+            // A group keeps the roles the receiving tenant owns.
             let to_remove_names: Vec<String> = current_role_names
                 .difference(&target_role_names)
+                .filter(|role| !kept_on_import(role))
                 .cloned()
                 .collect();
 
