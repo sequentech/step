@@ -241,6 +241,25 @@ describe("authenticated Gold return", () => {
     )
 
     it.each([
+        {
+            label: "a settings response from an unexpected URL",
+            reply: response(settings, origin + "/other-settings.json"),
+        },
+        {
+            label: "settings without a GraphQL endpoint",
+            reply: response({...settings, HASURA_URL: undefined}, origin + "/global-settings.json"),
+        },
+    ])("does not exchange a proof with $label", async ({reply}) => {
+        const b = browser()
+        expect(markBeforeFullRedirect(b.storage, tab)).toBe(true)
+        fetchStub.mockResolvedValueOnce(reply)
+        expect(await finishOperationalApproval(b.candidate, proof)).toBe(true)
+        expect(readDisplayReturn(b.storage, path)?.result).toBe("reconcile")
+        expect(mockAdapter.init).not.toHaveBeenCalled()
+        expect(fetchStub).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([
         "https://elsewhere.invalid/v1/graphql",
         "https://elsewhere.invalid/hasura/v1/graphql",
         "https://127.0.0.1:13444/hasura/v1/graphql",
@@ -264,6 +283,21 @@ describe("authenticated Gold return", () => {
         expect(String(fetchStub.mock.calls[1][0])).toBe(origin + graphPath)
         expect(readDisplayReturn(b.storage, path)?.result).toBe("reconcile")
     })
+
+    it.each([
+        {label: "no result", result: null},
+        {label: "a different phase", result: {...tab, phase: "setup-confirmation-required"}},
+    ])(
+        "reconciles without retrying when the configured GraphQL path returns $label",
+        async ({result}) => {
+            const b = install(result, {...settings, HASURA_URL: "/hasura/v1/graphql"})
+            expect(await finishOperationalApproval(b.candidate, proof)).toBe(true)
+            expect(String(fetchStub.mock.calls[1][0])).toBe(origin + "/hasura/v1/graphql")
+            expect(readDisplayReturn(b.storage, path)?.result).toBe("reconcile")
+            expect(await finishOperationalApproval(b.candidate, proof)).toBe(false)
+            expect(fetchStub).toHaveBeenCalledTimes(2)
+        }
+    )
 
     it("uses the shared return only to confirm the local setup attempt and then restores its dialog", async () => {
         const portal = "http://localhost:3002"
