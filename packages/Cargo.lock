@@ -9536,6 +9536,7 @@ dependencies = [
  "sha1",
  "sha2 0.10.9",
  "sha256",
+ "simple-rijndael",
  "strum 0.27.2",
  "strum_macros 0.27.2",
  "tempfile",
@@ -9974,6 +9975,12 @@ name = "simdutf8"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
+
+[[package]]
+name = "simple-rijndael"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "843fc9945b08a629a18fb7eaf7d76d9e2ef2fa628c5ea1b7782627fc21bb2285"
 
 [[package]]
 name = "simple_asn1"

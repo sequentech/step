@@ -27,7 +27,10 @@ use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 mod defaults;
 #[path = "historical_schema.rs"]
 mod schema;
+#[path = "historical_sql_columns.rs"]
+mod sql_columns;
 pub use schema::SourceSchema;
+pub(crate) use sql_columns::SqlColumnCredentials;
 
 pub const PROFILE: &str = "legacy-seat-v1";
 /// The default language of the built-in event and election templates, used for
@@ -357,13 +360,22 @@ pub fn adapt(
     xlsx: &[u8],
     options: &HistoricalOptions,
 ) -> Result<Adapted, Refused> {
+    adapt_with_sql_column_credentials(sql, xlsx, options, None)
+}
+
+pub(crate) fn adapt_with_sql_column_credentials(
+    sql: &[u8],
+    xlsx: &[u8],
+    options: &HistoricalOptions,
+    credentials: Option<&SqlColumnCredentials>,
+) -> Result<Adapted, Refused> {
     let mut summary = Summary {
         profile: PROFILE.into(),
         sql_sha256: format!("{:x}", Sha256::digest(sql)),
         workbook_sha256: format!("{:x}", Sha256::digest(xlsx)),
         ..Summary::default()
     };
-    let dump = read_mysql_dump(sql).map_err(|e| {
+    let mut dump = read_mysql_dump(sql).map_err(|e| {
         fail(
             summary.clone(),
             Problem::error(
@@ -389,6 +401,11 @@ pub fn adapt(
                 .count()
         })
         .sum();
+    let mut workbook = read_workbook(xlsx, &summary)?;
+    if let Some(sheet) = workbook.take_sheet(sql_columns::SHEET_KEY) {
+        sql_columns::decrypt(&mut dump, &sheet, credentials)
+            .map_err(|problem| fail(summary.clone(), problem))?;
+    }
     if options.connection_charset == ConnectionCharsetPolicy::RequireLossless {
         let report = replaced_characters(&dump);
         if !report.problems.is_empty() {
@@ -407,7 +424,6 @@ pub fn adapt(
         check_mail_office_decision(options, &summary)
             .map_err(|problem| fail(summary.clone(), problem))?;
     }
-    let workbook = read_workbook(xlsx, &summary)?;
     let (workbook, derived) = if defaults::is_defaults(&workbook) {
         summary.defaults_workbook = true;
         let derived = defaults::derive(&dump, &workbook).map_err(|p| {
@@ -597,8 +613,9 @@ impl<'a> Data<'a> {
         index: Option<usize>,
         budget: &mut super::workbook_photo::SqlBudget,
     ) -> Result<Option<super::workbook_photo::PreparedPhoto>, Problem> {
-        let Some(SqlValue::Bytes(raw)) =
-            index.and_then(|i| self.table.rows[row].get(i))
+        let Some(raw) = index
+            .and_then(|i| self.table.rows[row].get(i))
+            .and_then(SqlValue::as_bytes)
         else {
             return Ok(None);
         };
@@ -647,15 +664,18 @@ impl<'a> Data<'a> {
                     "source column is absent",
                 )
             })?;
-        let value = self.table.rows.get(row).and_then(|r| r.get(index));
-        let Some(SqlValue::Bytes(bytes)) = value else {
-            return Err(problem(
-                self.name,
-                row,
-                column,
-                Code::MissingField,
-                "source value is null",
-            ));
+        let bytes = match self.table.rows.get(row).and_then(|r| r.get(index)) {
+            Some(SqlValue::DecryptedText(text)) => return Ok(text.clone()),
+            Some(SqlValue::Bytes(bytes)) => bytes,
+            Some(SqlValue::Null) | None => {
+                return Err(problem(
+                    self.name,
+                    row,
+                    column,
+                    Code::MissingField,
+                    "source value is null",
+                ));
+            }
         };
         // mysqldump converts every value to its connection charset, so that is
         // what the bytes are in; the declared column charset only describes
@@ -1493,10 +1513,7 @@ fn map(
             for (i, row) in table.rows.iter().enumerate() {
                 let values: Vec<Vec<u8>> = columns
                     .iter()
-                    .filter_map(|&c| match &row[c] {
-                        SqlValue::Null => None,
-                        SqlValue::Bytes(b) => Some(b.clone()),
-                    })
+                    .filter_map(|&c| row[c].as_bytes().map(<[u8]>::to_vec))
                     .collect();
                 if values.len() == columns.len() && !seen.insert(values) {
                     return Err(problem(

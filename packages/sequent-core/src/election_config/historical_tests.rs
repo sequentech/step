@@ -5520,3 +5520,241 @@ fn duplicate_source_code_precedes_photo_selection_and_blank_supplement_preserves
     apply_test_candidate_rows(&[blank], &mut made).unwrap();
     assert_eq!(made["context"].text("image_data_url"), Some("sql-photo"));
 }
+
+fn encrypted_sql_source() -> (Vec<u8>, Vec<u8>) {
+    let (sql, xlsx) = fixture();
+    // Synthetic Rijndael-CBC vectors produced with py3rijndael 0.3.3.
+    let sql = String::from_utf8(sql).unwrap().replace(
+        "INSERT INTO `candidate` VALUES ('0007','Example Candidate','C01','S01','PR01');",
+        "INSERT INTO `candidate` VALUES \
+         ('yIZJxF8TcWZgNwLxl+Gm1R/WRhrd9AiBnrpBbACn258=',\
+          'BelNms03X0PSDt8OtLyDs983PMxHVEE8LyYuAHcfHhA=','C01','S01',\
+          'skAcQQVTesiPZgQ8wm1iSSPrwkaRqSdGY0UksDO/bOQ='),\
+         ('tpAes8bEWnlMNCQr5Fxd9LGdKsC4Y7z0WhGi7sQ4G08=',\
+          '6o5qde3j/kXlhrB+tuOZXdWbgFGXNXiZjkksHcGIzQY/r3RM7GkuQOm4ZUFSo4Rz4x5FheKmID7gtPAqevfD/Q==',\
+          'C01','S01',NULL);",
+    ).replace("`NAMEONBALLOT` text", "`NAMEONBALLOT` text CHARACTER SET utf8mb4");
+    let xlsx = changed_workbook(&xlsx, |sheets| {
+        sheets.push(encrypted_sql_hint(&[
+            "CAND_CODE",
+            "NAMEONBALLOT",
+            "NOMINATEDBY",
+        ]));
+        sheets.push(rows_sheet(
+            "Candidates",
+            vec![row(
+                "Candidates",
+                2,
+                vec![
+                    ("source_candidate_id", json!("0008")),
+                    ("description", json!("Description from the workbook")),
+                ],
+            )],
+        ));
+    });
+    (format!("SET NAMES latin1;\n{sql}").into_bytes(), xlsx)
+}
+
+fn encrypted_sql_hint(columns: &[&str]) -> Sheet {
+    let mut sheet = rows_sheet(
+        "EncryptedSqlColumns",
+        columns
+            .iter()
+            .enumerate()
+            .map(|(index, column)| {
+                row(
+                    "EncryptedSqlColumns",
+                    index + 2,
+                    vec![
+                        ("SqlTable", json!("candidate")),
+                        ("SqlColumn", json!(column)),
+                    ],
+                )
+            })
+            .collect(),
+    );
+    sheet.headers = vec!["SqlTable".into(), "SqlColumn".into()];
+    sheet
+}
+
+#[test]
+fn encrypted_sql_workbook_requires_credentials_before_conversion() {
+    let (sql, xlsx) = encrypted_sql_source();
+    let refused = adapt(&sql, &xlsx, &reviewed()).unwrap_err();
+    assert_eq!(
+        refused.report.problems[0].id.as_deref(),
+        Some("historical.sql-column-credentials-required")
+    );
+}
+
+fn test_sql_column_credentials() -> SqlColumnCredentials {
+    SqlColumnCredentials {
+        password: "0123456789abcdef0123456789abcdef".into(),
+        iv: "fedcba9876543210fedcba9876543210".into(),
+    }
+}
+
+#[test]
+fn encrypted_sql_columns_are_applied_before_mapping_and_workbook_defaults() {
+    let (sql, xlsx) = encrypted_sql_source();
+    let adapted = adapt_with_sql_column_credentials(
+        &sql,
+        &xlsx,
+        &bound_options(&sql, &xlsx),
+        Some(&test_sql_column_credentials()),
+    )
+    .unwrap();
+    let candidates = adapted.workbook.rows("candidates");
+    assert_eq!(candidates.len(), 2);
+    assert_eq!(
+        candidates[0].text("presentation.i18n.en.name"),
+        Some("Élodie ?")
+    );
+    assert_eq!(
+        candidates[1].text("presentation.i18n.en.name"),
+        Some("Second synthetic candidate with a name spanning blocks")
+    );
+    assert_eq!(
+        candidates[0].text("annotations.miru:candidate-affiliation-id"),
+        Some("PR01")
+    );
+    assert!(candidates[1]
+        .get("annotations.miru:candidate-affiliation-id")
+        .is_none());
+    assert_eq!(
+        candidates[1].text("description"),
+        Some("Description from the workbook")
+    );
+    assert_eq!(adapted.summary.selected_candidates, 2);
+    assert!(adapted.workbook.sheet("encryptedsqlcolumns").is_none());
+    assert_eq!(
+        adapted.workbook.rows("elections")[0].text("presentation.i18n.en.name"),
+        Some("Example Election")
+    );
+}
+
+#[test]
+fn encrypted_sql_empty_hint_preserves_the_ordinary_import() {
+    let (sql, xlsx) = fixture();
+    let ordinary = adapt(&sql, &xlsx, &reviewed()).unwrap();
+    let xlsx =
+        changed_workbook(&xlsx, |sheets| sheets.push(encrypted_sql_hint(&[])));
+    let with_empty = adapt(&sql, &xlsx, &reviewed()).unwrap();
+    assert_ne!(
+        with_empty.summary.workbook_sha256,
+        ordinary.summary.workbook_sha256
+    );
+    assert_eq!(
+        with_empty.workbook.sheet_names(),
+        ordinary.workbook.sheet_names()
+    );
+    for (with_hint, original) in with_empty
+        .workbook
+        .sheets()
+        .iter()
+        .zip(ordinary.workbook.sheets())
+    {
+        assert_eq!(with_hint.rows.len(), original.rows.len());
+        for (with_hint, original) in with_hint.rows.iter().zip(&original.rows) {
+            assert_eq!(
+                with_hint.without(&["annotations.import:provenance"]),
+                original.without(&["annotations.import:provenance"])
+            );
+        }
+    }
+}
+
+#[test]
+fn encrypted_sql_hint_errors_precede_the_credential_prompt() {
+    let (sql, ordinary) = fixture();
+    for (column_names, message) in [
+        (vec!["UNKNOWN"], "no column"),
+        (vec!["NAMEONBALLOT", "NAMEONBALLOT"], "more than once"),
+    ] {
+        let xlsx = changed_workbook(&ordinary, |sheets| {
+            sheets.push(encrypted_sql_hint(&column_names))
+        });
+        let refused = adapt(&sql, &xlsx, &reviewed()).unwrap_err();
+        let issue = &refused.report.problems[0];
+        assert_eq!(issue.code, Code::InvalidValue);
+        assert!(issue.message.contains(message));
+        assert!(issue.path.contains("EncryptedSqlColumns"));
+    }
+    let xlsx = changed_workbook(&ordinary, |sheets| {
+        let mut hint = encrypted_sql_hint(&[]);
+        hint.headers[1] = "WrongHeader".into();
+        sheets.push(hint);
+    });
+    assert!(
+        adapt(&sql, &xlsx, &reviewed()).unwrap_err().report.problems[0]
+            .message
+            .contains("must have SqlTable and SqlColumn")
+    );
+}
+
+#[test]
+fn encrypted_sql_refuses_invalid_cells_without_exposing_the_value() {
+    let (sql, xlsx) = encrypted_sql_source();
+    let sql = String::from_utf8(sql).unwrap();
+    let credentials = test_sql_column_credentials();
+    for (ciphertext, charset, message) in [
+        ("secret-!", "utf8mb4", "valid Base64"),
+        ("YQ==", "utf8mb4", "whole 32-byte blocks"),
+        (
+            "vWuyYY89qvprqYX4WluyylGKA7xioYAl4thtUdKKT84=",
+            "utf8mb4",
+            "valid UTF-8",
+        ),
+        (
+            "YCmRwY4DkxLMthUJsDdRcyhYv/MYKZdc52XFciNetMA=",
+            "utf8mb3",
+            "declared column charset",
+        ),
+    ] {
+        let source = sql
+            .replace("BelNms03X0PSDt8OtLyDs983PMxHVEE8LyYuAHcfHhA=", ciphertext)
+            .replace("utf8mb4", charset);
+        let refused = adapt_with_sql_column_credentials(
+            source.as_bytes(),
+            &xlsx,
+            &reviewed(),
+            Some(&credentials),
+        )
+        .unwrap_err();
+        let issue = &refused.report.problems[0];
+        assert_eq!(issue.path, "SQL table candidate row 1 column NAMEONBALLOT");
+        assert!(issue.message.contains(message), "{issue:?}");
+        assert!(!format!("{issue:?}").contains(ciphertext));
+    }
+    let wrong = SqlColumnCredentials {
+        password: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx".into(),
+        ..credentials
+    };
+    let refused = adapt_with_sql_column_credentials(
+        sql.as_bytes(),
+        &xlsx,
+        &reviewed(),
+        Some(&wrong),
+    )
+    .unwrap_err();
+    assert!(refused.report.problems[0].message.contains("valid UTF-8"));
+}
+
+#[test]
+fn encrypted_sql_columns_validate_declared_keys_after_decryption() {
+    let (sql, xlsx) = encrypted_sql_source();
+    let sql = String::from_utf8(sql).unwrap()
+        .replace("`NOMINATEDBY` text); INSERT INTO `candidate`", "`NOMINATEDBY` text, UNIQUE KEY (`CAND_CODE`)); INSERT INTO `candidate`")
+        .replace("tpAes8bEWnlMNCQr5Fxd9LGdKsC4Y7z0WhGi7sQ4G08=", "yIZJxF8TcWZgNwLxl+Gm1R/WRhrd9AiBnrpBbACn258=");
+    let refused = adapt_with_sql_column_credentials(
+        sql.as_bytes(),
+        &xlsx,
+        &reviewed(),
+        Some(&test_sql_column_credentials()),
+    )
+    .unwrap_err();
+    assert_eq!(refused.report.problems[0].code, Code::DuplicateId);
+    assert!(refused.report.problems[0]
+        .message
+        .contains("declared source key"));
+}
