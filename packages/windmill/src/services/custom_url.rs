@@ -698,12 +698,13 @@ fn tagged_election_event(comment: &str, tenant_id: &str) -> Option<String> {
 }
 
 /// What a tenant's custom URLs are in Cloudflare: the DNS records and page
-/// rules of each kind of custom URL of `election_event_ids`, and of the
-/// election events that DNS record comments tag for the tenant (events
-/// deleted earlier, whose records were left).
+/// rules of each kind of custom URL of `election_event_ids` and, with
+/// `include_tagged`, of the election events that DNS record comments tag for
+/// the tenant (events deleted earlier, whose records were left).
 fn tenant_custom_urls<'a>(
     tenant_id: &str,
     election_event_ids: &BTreeSet<String>,
+    include_tagged: bool,
     voting_portal_url: &str,
     keycloak_public_url: &str,
     records: &'a [DnsRecord],
@@ -711,11 +712,13 @@ fn tenant_custom_urls<'a>(
     dns_content: &str,
 ) -> (Vec<&'a DnsRecord>, Vec<&'a PageRule>) {
     let mut events = election_event_ids.clone();
-    events.extend(
-        records
-            .iter()
-            .filter_map(|record| tagged_election_event(record.comment.as_deref()?, tenant_id)),
-    );
+    if include_tagged {
+        events.extend(
+            records
+                .iter()
+                .filter_map(|record| tagged_election_event(record.comment.as_deref()?, tenant_id)),
+        );
+    }
     let mut found_records: Vec<&DnsRecord> = vec![];
     let mut found_rules: Vec<&PageRule> = vec![];
     for event in &events {
@@ -756,15 +759,35 @@ pub struct CustomUrlCleanup {
     pub page_rules_deleted: usize,
 }
 
-/// Deletes the tenant's custom URLs from Cloudflare (see `tenant_custom_urls`).
-/// Without Cloudflare settings no custom URL could be made, and there is
-/// nothing to delete. Each DNS record goes before its page rule, since an
-/// untagged record is only found through its rule; one already gone counts
-/// as deleted, so a retry finishes what a run left.
+/// Deletes the tenant's custom URLs from Cloudflare: those of
+/// `election_event_ids` and those that DNS records still tag for the tenant.
 #[instrument(err)]
 pub async fn delete_tenant_custom_urls(
     tenant_id: &str,
     election_event_ids: &BTreeSet<String>,
+) -> anyhow::Result<CustomUrlCleanup> {
+    delete_custom_urls(tenant_id, election_event_ids, true).await
+}
+
+/// Deletes the custom URLs of one election event from Cloudflare.
+#[instrument(err)]
+pub async fn delete_election_event_custom_urls(
+    tenant_id: &str,
+    election_event_id: &str,
+) -> anyhow::Result<CustomUrlCleanup> {
+    let events = BTreeSet::from([election_event_id.to_string()]);
+    delete_custom_urls(tenant_id, &events, false).await
+}
+
+/// Deletes custom URLs from Cloudflare (see `tenant_custom_urls`). Without
+/// Cloudflare settings no custom URL could be made, and there is nothing to
+/// delete. Each DNS record goes before its page rule, since an untagged
+/// record is only found through its rule; one already gone counts as
+/// deleted, so a retry finishes what a run left.
+async fn delete_custom_urls(
+    tenant_id: &str,
+    election_event_ids: &BTreeSet<String>,
+    include_tagged: bool,
 ) -> anyhow::Result<CustomUrlCleanup> {
     if get_cloudflare_vars().is_err() {
         info!("Cloudflare is not configured: no custom URLs to delete");
@@ -780,6 +803,7 @@ pub async fn delete_tenant_custom_urls(
     let (records, rules) = tenant_custom_urls(
         tenant_id,
         election_event_ids,
+        include_tagged,
         &voting_portal_url,
         &keycloak_public_url,
         &records,
@@ -1159,10 +1183,20 @@ mod tests {
         records: &[DnsRecord],
         rules: &[PageRule],
     ) -> (Vec<String>, Vec<String>) {
+        cleanup_ids_of(events, true, records, rules)
+    }
+
+    fn cleanup_ids_of(
+        events: &[&str],
+        include_tagged: bool,
+        records: &[DnsRecord],
+        rules: &[PageRule],
+    ) -> (Vec<String>, Vec<String>) {
         let events: BTreeSet<String> = events.iter().map(|e| e.to_string()).collect();
         let (records, rules) = tenant_custom_urls(
             TENANT_ID,
             &events,
+            include_tagged,
             VOTING_PORTAL_URL,
             KEYCLOAK_PUBLIC_URL,
             records,
@@ -1234,6 +1268,11 @@ mod tests {
         assert_eq!(
             cleanup_ids(&[], &records, &rules),
             (vec!["left".into()], vec!["r-left".into()])
+        );
+        // Deleting one election event touches only that event's.
+        assert_eq!(
+            cleanup_ids_of(&[ELECTION_EVENT_ID], false, &records, &rules),
+            (vec![], vec![])
         );
     }
 

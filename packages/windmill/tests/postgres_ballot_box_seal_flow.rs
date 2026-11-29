@@ -2228,7 +2228,6 @@ fn a_refused_event_delete_touches_no_board() {
             &tx,
             &w.tenant.to_string(),
             &w.event.to_string(),
-            "realm",
         )
         .await
         .unwrap_err();

@@ -4,6 +4,7 @@
 use crate::postgres::election_event::delete_election_event as delete_election_event_postgres;
 use crate::services::audit_log::AuditActor;
 use crate::services::ballot_box_seal::refuse_sealed_event_delete;
+use crate::services::custom_url::delete_election_event_custom_urls;
 use crate::services::tasks_execution::{update_complete, update_fail};
 use crate::tasks::audit_log_outbox::kick_audit_log_outbox;
 use crate::{
@@ -23,6 +24,9 @@ use futures::try_join;
 use sequent_core::types::hasura::core::TasksExecution;
 use tracing::instrument;
 
+/// The election event's data outside the database: its files, its realm
+/// and its custom URLs. It is removed once the event's deletion is
+/// committed, so that a deletion that rolls back keeps all of it.
 #[instrument(err)]
 async fn delete_election_event_related_data(
     tenant_id: &str,
@@ -31,7 +35,8 @@ async fn delete_election_event_related_data(
 ) -> AnyhowResult<()> {
     let documents_future = delete_election_event_related_documents(tenant_id, election_event_id);
     let keycloak_future = delete_keycloak_realm(realm);
-    try_join!(documents_future, keycloak_future)?;
+    let custom_urls_future = delete_election_event_custom_urls(tenant_id, election_event_id);
+    try_join!(documents_future, keycloak_future, custom_urls_future)?;
 
     Ok(())
 }
@@ -77,7 +82,6 @@ async fn delete_election_event(
                 hasura_transaction,
                 &tenant_id_cloned,
                 &election_event_id_cloned,
-                &realm,
             )
             .await
         })
@@ -85,6 +89,9 @@ async fn delete_election_event(
     .await?;
 
     kick_audit_log_outbox();
+    delete_election_event_related_data(&tenant_id, &election_event_id, &realm)
+        .await
+        .map_err(|e| anyhow!("Error deleting related non-transactional data: {e}"))?;
     // Retiring a database can't be rolled back, so it runs once the event's deletion
     // is committed. The database is kept, closed to connections, until it is erased
     // under the retention policy.
@@ -93,15 +100,15 @@ async fn delete_election_event(
         .map_err(|err| anyhow!("Error retiring the election event's electoral-log database: {err}"))
 }
 
-/// Deletes the election event in `hasura_transaction`, with its boards and
-/// its other non-transactional data. An event with ballot box seals is
-/// refused first, before anything is deleted (VOTE-FREEZE).
+/// Deletes the election event in `hasura_transaction`, and archives its
+/// boards. An event with ballot box seals is refused first, before anything
+/// is deleted (VOTE-FREEZE). Its files, realm and custom URLs go once the
+/// transaction commits (`delete_election_event_related_data`).
 #[instrument(skip(hasura_transaction), err)]
 pub async fn delete_election_event_in(
     hasura_transaction: &deadpool_postgres::Transaction<'_>,
     tenant_id: &str,
     election_event_id: &str,
-    realm: &str,
 ) -> AnyhowResult<()> {
     // Hold the parent row so a concurrent ceremony cannot add metadata between
     // archival and the explicit child cleanup (foreign keys take KEY SHARE).
@@ -114,11 +121,7 @@ pub async fn delete_election_event_in(
 
     delete_election_event_postgres(hasura_transaction, tenant_id, election_event_id)
         .await
-        .map_err(|err| anyhow!("Error deleting election event from postgres db: {err}"))?; // FIX APPLIED
-
-    delete_election_event_related_data(tenant_id, election_event_id, realm)
-        .await
-        .map_err(|e| anyhow!("Error deleting related non-transactional data: {e}"))?;
+        .map_err(|err| anyhow!("Error deleting election event from postgres db: {err}"))?;
 
     Ok(())
 }
