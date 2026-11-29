@@ -5814,6 +5814,16 @@ const spanishTranslation: TranslationType = {
                         "Un administrador debe revisar esta configuración. No se ha registrado ninguna aprobación.",
                 },
             },
+            serverHeld: {
+                note: "El servidor firma con la clave de firma que guarda para ti. Antes de firmar, vuelves a iniciar sesión con tu contraseña y el código de tu autenticador.",
+                signingIn: "Iniciando sesión…",
+                signedWithKey: "Con tu clave de firma guardada en el servidor",
+                freshLogin:
+                    "El servidor necesita un inicio de sesión más reciente con tu contraseña y el código de tu autenticador. Vuelve a firmar para iniciar sesión otra vez.",
+                forbidden:
+                    "Este servidor no firma con claves guardadas en el servidor. Cierra la solicitud y vuelve a abrirla.",
+                signInError: "No se pudo iniciar la sesión. Inténtalo de nuevo.",
+            },
             operational: {
                 signingAs: "Firmas con tu clave del HSM como {{name}}",
                 review: "Revisar",
@@ -6184,6 +6194,7 @@ const spanishTranslation: TranslationType = {
                 statusCount: "{{status}} · {{count}} de {{total}}",
                 expires: "Caduca {{time}}",
                 lastSignatureBy: "{{name}}, {{time}}",
+                serverHeldKey: "Con la clave guardada en el servidor",
                 empty: "Aún no hay solicitudes de firma.",
                 columns: {
                     request: "Solicitud",

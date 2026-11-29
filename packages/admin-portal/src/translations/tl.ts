@@ -5464,6 +5464,16 @@ const tagalogTranslation: TranslationType = {
                         "Kailangang suriin ito ng administrator. Wala pang naitalang pag-apruba.",
                 },
             },
+            serverHeld: {
+                note: "Pipirma ang server gamit ang signing key na iniingatan nito para sa iyo. Bago ito pumirma, mag-sign in ka ulit gamit ang iyong password at authenticator code.",
+                signingIn: "Nagsa-sign in…",
+                signedWithKey: "Gamit ang iyong signing key na nasa server",
+                freshLogin:
+                    "Kailangan ng server ng mas bagong sign-in gamit ang iyong password at authenticator code. Pumirma ulit para mag-sign in muli.",
+                forbidden:
+                    "Hindi pumipirma ang server na ito gamit ang mga key na nasa server. Isara ang request at buksan itong muli.",
+                signInError: "Hindi masimulan ang sign-in. Subukang muli.",
+            },
             operational: {
                 signingAs: "Pipirma ka gamit ang iyong HSM key bilang {{name}}",
                 review: "Suriin",
@@ -5840,6 +5850,7 @@ const tagalogTranslation: TranslationType = {
                 statusCount: "{{status}} · {{count}} sa {{total}}",
                 expires: "Mag-e-expire {{time}}",
                 lastSignatureBy: "{{name}}, {{time}}",
+                serverHeldKey: "Gamit ang key na nasa server",
                 empty: "Wala pang kahilingan sa pagpirma.",
                 columns: {
                     request: "Kahilingan",

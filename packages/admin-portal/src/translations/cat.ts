@@ -5439,6 +5439,7 @@ const catalanTranslation: TranslationType = {
                         "Un administrador ha de revisar aquesta configuració. No s’ha registrat cap aprovació.",
                 },
             },
+            serverHeld: englishTranslation.translations.signing.serverHeld,
             operational: englishTranslation.translations.signing.operational,
             terms: {
                 post: "Lloc",
@@ -5767,6 +5768,7 @@ const catalanTranslation: TranslationType = {
                 statusCount: "{{status}} · {{count}} de {{total}}",
                 expires: "Caduca {{time}}",
                 lastSignatureBy: "{{name}}, {{time}}",
+                serverHeldKey: "Amb la clau guardada al servidor",
                 empty: "Encara no hi ha sol·licituds de signatura.",
                 columns: {
                     request: "Sol·licitud",

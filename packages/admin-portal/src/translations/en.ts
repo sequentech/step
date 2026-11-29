@@ -5909,6 +5909,16 @@ const englishTranslation = {
                         "Setup needs an administrator’s review. No approval has been recorded.",
                 },
             },
+            serverHeld: {
+                note: "The server signs with the signing key it holds for you. Before it signs, you sign in again with your password and authenticator code.",
+                signingIn: "Signing in…",
+                signedWithKey: "With your server-held signing key",
+                freshLogin:
+                    "The server needs a more recent sign-in with your password and authenticator code. Sign again to sign in once more.",
+                forbidden:
+                    "This server doesn't sign with server-held keys. Close the request and open it again.",
+                signInError: "The sign-in couldn't start. Try again.",
+            },
             operational: {
                 signingAs: "Signing with your HSM key as {{name}}",
                 review: "Review",
@@ -6273,6 +6283,7 @@ const englishTranslation = {
                 statusCount: "{{status}} · {{count}} of {{total}}",
                 expires: "Expires {{time}}",
                 lastSignatureBy: "{{name}}, {{time}}",
+                serverHeldKey: "With the server-held key",
                 empty: "No signing requests yet.",
                 columns: {
                     request: "Request",
