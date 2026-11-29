@@ -196,3 +196,9 @@ The trustee server can also fail to open the file after the upload:
 A trustee server that restarts before the HSM has its keys loses them. The
 ceremony then fails with a reason that names `TRUSTEE_KEYS_LOST`, and a new key
 ceremony is needed.
+
+A custody file opened by the HSM works only in the election event and key
+ceremony it was made for. An election event imported from an archive is a copy
+with new IDs, so the HSM cannot open the original event's custody files there:
+the portal refuses them as the wrong file, and offers no new ones. Before a
+copied event can be tallied, run a new key ceremony in it.

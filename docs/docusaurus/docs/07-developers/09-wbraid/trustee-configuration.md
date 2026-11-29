@@ -510,6 +510,14 @@ has no custody-file download; trustees must bring their saved file. For copies
 imported before source scopes were preserved, reimport the original event archive
 to use the original custody files.
 
+This does not reach sealed trustees (`HSM_SEALED`). A sealed file opens only
+for the tenant, election event, trustee and keys ceremony it was sealed for,
+and an import neither copies the vault's sealed files nor seals the keys again.
+In a copied event, such a trustee's download stays `sealed-keys-pending`, and
+an upload of the original sealed file is refused with `trustee-keys-wrong-file`.
+A copied event whose keys ceremony has sealed trustees needs a new keys
+ceremony before it can be tallied.
+
 An event archive does not include native trustee private identities or their
 local runner state. An imported parent board reuses the trustee's original local
 DKG observations by the signed configuration's immutable ID. The runner still
