@@ -135,6 +135,15 @@ jobs:
       - name: Check Core database fixture dependencies
         if: env.COVERAGE_PROFILE == 'sequent-core'
         run: python3 head/scripts/dev/ci_dependencies.py --postgres
+      # windmill's ignored PAdES test (tests/signing_server_keys.rs) runs under
+      # --include-ignored and validates the signed PDFs with Poppler's pdfsig,
+      # which the hosted image does not include.
+      - name: Install Poppler's pdfsig
+        if: env.COVERAGE_PROFILE == 'windmill'
+        run: |
+          sudo apt-get update -o Acquire::Retries=3
+          sudo apt-get install -y --no-install-recommends -o Acquire::Retries=3 poppler-utils
+          python3 head/scripts/dev/ci_dependencies.py --pdfsig
       - name: Install the local PDF test browser
         if: env.COVERAGE_PROFILE == 'sequent-core' || env.COVERAGE_PROFILE == 'velvet'
         uses: ./head/.github/actions/setup-test-browser
