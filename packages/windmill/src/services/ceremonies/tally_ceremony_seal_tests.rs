@@ -283,7 +283,7 @@ async fn initialization_reports_do_not_read_the_seals() {
 
 #[tokio::test]
 async fn an_event_that_does_not_seal_reads_only_the_event_to_start() {
-    let ceremony = closed_event(json!({}));
+    let ceremony = closed_event(json!({"ballot_box_seal_policy": "do-not-seal"}));
     create(&ceremony, ELECTORAL_RESULTS).await.unwrap();
     for call in [
         TallyCall::BallotBoxSeals,

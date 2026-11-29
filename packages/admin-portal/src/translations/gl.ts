@@ -1084,6 +1084,7 @@ const galegoTranslation: TranslationType = {
                 PseudonymResolved: "Pseudónimo resolto",
                 ForensicRead: "Lectura forense",
                 CastVoteSealKeyPublished: "Publicación da chave de cifrado dos votos emitidos",
+                BallotDatabaseSealed: "Base de datos de votos selada",
             },
             signingActivity: {
                 row: {

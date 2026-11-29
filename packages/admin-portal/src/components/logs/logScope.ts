@@ -111,6 +111,7 @@ export const EVENT_LOG_STATEMENT_KINDS = [
     "PseudonymResolved",
     "ForensicRead",
     "CastVoteSealKeyPublished",
+    "BallotDatabaseSealed",
 ] as const
 
 export const LOG_EVENT_TYPES = ["USER", "SYSTEM"] as const

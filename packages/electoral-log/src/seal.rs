@@ -349,9 +349,18 @@ pub struct SealRecordLogEntry {
 impl SealRecordLogEntry {
     /// The `BallotBoxSealed` entry the log stored as `record`.
     pub fn sealed(record: &StoredRecord) -> SealRecordLogEntry {
+        Self::of_kind(record, StatementType::BallotBoxSealed)
+    }
+
+    /// The `BallotDatabaseSealed` entry the log stored as `record`.
+    pub fn database_sealed(record: &StoredRecord) -> SealRecordLogEntry {
+        Self::of_kind(record, StatementType::BallotDatabaseSealed)
+    }
+
+    fn of_kind(record: &StoredRecord, kind: StatementType) -> SealRecordLogEntry {
         SealRecordLogEntry {
             id: record.id,
-            statement_kind: StatementType::BallotBoxSealed.to_string(),
+            statement_kind: kind.to_string(),
             delivery_id: Some(record.delivery_id.clone()),
             log_uid: Some(record.log_uid.hyphenated().to_string()),
             leaf_index: Some(record.leaf_index),
@@ -545,7 +554,7 @@ impl fmt::Display for SealCheckError {
 
 impl std::error::Error for SealCheckError {}
 
-fn fail<T>(step: SealCheckStep, reason: impl Into<String>) -> Result<T, SealCheckError> {
+pub(crate) fn fail<T>(step: SealCheckStep, reason: impl Into<String>) -> Result<T, SealCheckError> {
     Err(SealCheckError {
         step,
         reason: reason.into(),
@@ -787,13 +796,34 @@ pub fn verify_record(
         );
     }
 
-    let system_pk =
-        VerificationKey::from_b64_string(&record.system_public_key).or_else(|error| {
-            fail(
-                Step::SystemSignature,
-                format!("the system key does not decode: {error}"),
-            )
-        })?;
+    let system_key_fingerprint =
+        check_signatures(&message, &record.system_public_key, expected_key)?;
+
+    Ok(SealCheck {
+        manifest: rebuilt,
+        message,
+        seal_hash: hash,
+        system_key_fingerprint,
+    })
+}
+
+/// Checks a seal message's signatures: the system signature with
+/// `system_public_key` (base64 SPKI DER), the sender's, that the sender is
+/// the system key (a seal is a system entry, so any other sender is a
+/// forgery) and, when one is expected, that the key is the expected one.
+/// Returns the key's fingerprint.
+pub(crate) fn check_signatures(
+    message: &Message,
+    system_public_key: &str,
+    expected_key: Option<&ExpectedKey>,
+) -> Result<String, SealCheckError> {
+    use SealCheckStep as Step;
+    let system_pk = VerificationKey::from_b64_string(system_public_key).or_else(|error| {
+        fail(
+            Step::SystemSignature,
+            format!("the system key does not decode: {error}"),
+        )
+    })?;
     let statement_bytes = message
         .statement
         .record_serialize()
@@ -846,17 +876,11 @@ pub fn verify_record(
             );
         }
     }
-
-    Ok(SealCheck {
-        manifest: rebuilt,
-        message,
-        seal_hash: hash,
-        system_key_fingerprint,
-    })
+    Ok(system_key_fingerprint)
 }
 
 /// Serde for a 64-byte hash as lowercase hex.
-mod hash_hex {
+pub(crate) mod hash_hex {
     use serde::{Deserialize, Deserializer, Serializer};
     use voting_crypto::hash::Hash;
 

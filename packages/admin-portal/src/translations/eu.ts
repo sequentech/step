@@ -1084,6 +1084,7 @@ const basqueTranslation: TranslationType = {
                 PseudonymResolved: "Ezizena ebatzita",
                 ForensicRead: "Irakurketa forentsea",
                 CastVoteSealKeyPublished: "Emandako botoak zifratzeko gakoa argitaratu da",
+                BallotDatabaseSealed: "Boto-datu-basea zigilatuta",
             },
             signingActivity: {
                 row: {

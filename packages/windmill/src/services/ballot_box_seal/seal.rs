@@ -735,7 +735,7 @@ async fn take_stored(
 
 /// The first channel of the election that holds its seal (see
 /// [`super::deadline`]).
-fn open_channel(election: &Election) -> Result<Option<HoldingChannel>> {
+pub(crate) fn open_channel(election: &Election) -> Result<Option<HoldingChannel>> {
     let status = election_status(election.status.clone())?;
     let channels: VotingChannels = election
         .voting_channels

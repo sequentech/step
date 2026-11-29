@@ -1093,6 +1093,7 @@ const frenchTranslation: TranslationType = {
                 PseudonymResolved: "Pseudonyme résolu",
                 ForensicRead: "Lecture forensique",
                 CastVoteSealKeyPublished: "Publication de la clé de chiffrement des votes exprimés",
+                BallotDatabaseSealed: "Base de données des bulletins scellée",
             },
             signingActivity: {
                 row: {

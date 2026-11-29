@@ -1097,6 +1097,7 @@ const tagalogTranslation: TranslationType = {
                 ForensicRead: "Forensic na pagbasa",
                 CastVoteSealKeyPublished:
                     "Inilathala ang susi sa pag-encrypt ng mga naihulog na balota",
+                BallotDatabaseSealed: "Selyado ang database ng mga balota",
             },
             signingActivity: {
                 row: {

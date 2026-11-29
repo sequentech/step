@@ -147,8 +147,8 @@ Configure advanced system behaviors for this Election Event.
   - **Multiple Contests**: Encrypt multiple contests together to enable ballot-level audit.
 - **Lockdown Status** shows whether the event is locked. During lockdown, an operator with schedule-write permission and access to every election can schedule, replace, or cancel the end from the banner. The event unlocks when the scheduler runs the end.
 - **Ballot Box Seal Policy**:
-  - **Do not seal** (default): voting closes as before.
-  - **Seal at close**: when voting closes, the ballot box of each area is sealed: a signed hash of its ballots goes to the bulletin board, no ballot can be added, changed or deleted, and voting cannot start again. It cannot be changed after voting has opened. See [Ballot box seal](./20-ballot-box-seal.md).
+  - **Seal at close** (default): when voting closes, the ballot box of each area is sealed: a signed hash of its ballots goes to the bulletin board, no ballot can be added, changed or deleted, and voting cannot start again. It cannot be changed after voting has opened. See [Ballot box seal](./20-ballot-box-seal.md).
+  - **Do not seal**: voting closes as before.
 - **Voting Portal Countdown Policy**:
   - Define the session timeout duration in seconds.
   - Configure the countdown warning and logout alert thresholds.

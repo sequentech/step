@@ -1481,6 +1481,7 @@ const spanishTranslation: TranslationType = {
                 ForensicRead: "Lectura forense",
                 CastVoteSealKeyPublished:
                     "Publicación de la clave de cifrado de los votos emitidos",
+                BallotDatabaseSealed: "Base de datos de votos sellada",
             },
             signingActivity: {
                 row: {

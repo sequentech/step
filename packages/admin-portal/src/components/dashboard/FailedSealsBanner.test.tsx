@@ -82,7 +82,7 @@ it("asks nothing when the viewer has no role that reads seals", () => {
 
 it("asks nothing for an event that doesn't seal at close", () => {
     mockFailed = [{id: "s1", election_id: "e1", area_id: "a1", failure_reason: "x"}]
-    withRoles(["tally-read"], {})
+    withRoles(["tally-read"], {ballot_box_seal_policy: "do-not-seal"})
     expect(mockUseQuery.mock.calls[0][1]).toMatchObject({skip: true})
     expect(screen.queryByRole("alert")).toBeNull()
 })

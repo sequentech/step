@@ -50,11 +50,14 @@ Status**.
 
 | Value | Effect |
 | --- | --- |
-| **Do not seal** (default) | Nothing changes. No seal is created, the tally works as before, and the Admin Portal shows no sealing texts. Existing and imported events without the setting use this value. |
-| **Seal at close** | When voting closes, the ballot box of each area is sealed, Closed becomes final for every election of the event, and the tally requires published seals. |
+| **Seal at close** (default) | When voting closes, the ballot box of each area is sealed, Closed becomes final for every election of the event, and the tally requires published seals. New and imported events without the setting use this value. |
+| **Do not seal** | Nothing changes. No seal is created, the tally works as before, and the Admin Portal shows no sealing texts. |
 
 The policy applies to the whole election event. An event created from a
-template or preset that sets **Seal at close** starts with it.
+template, preset or export that sets **Do not seal** keeps it. Events whose
+voting had already opened without the setting before Seal at close became the
+default were set to **Do not seal** when the platform was upgraded, so they keep
+the rules they ran with.
 
 **The policy is locked once voting has opened.** You can change it only while
 voting has never started on the event or on any of its elections, on any
@@ -262,6 +265,26 @@ holds cast ballots for it. Empty ballot boxes are sealed too, so the record
 proves that they were empty. Each ballot box is sealed exactly once. The set is
 fixed at the close: see the runbook about
 [an area added after the close](../../01-tutorials/22-admin_portal_tutorials_ballot-box-seal-runbook.md#an-area-added-after-the-close).
+
+## The ballot database seal
+
+Once every election of the event is closed and every ballot box seal is
+published, the platform also seals the event's whole ballot database: one
+`BallotDatabaseSealed` entry on the electoral log, signed with the same key as
+the box seals, next to the per-box `BallotBoxSealed` entries. It holds one hash
+of a manifest that lists every ballot box seal of the event, empty boxes
+included, with each box's seal hash, its ballots and its counted ballots, and
+the number of ballots in the database, in every status. A ballot that changes
+after the close changes its box's seal hash, and so no longer matches the
+database seal.
+
+The database is sealed once, by the task that publishes the last box, or by the
+background job within about a minute. It is not sealed while a box is pending
+or failed, or while the database holds ballots outside the sealed boxes. Its
+record, `ballot-box-seals/ballot-database.json`, is published like the box
+records, under the same Seal Record Publication policy. Auditors check it with
+`verify-ballot-database-seal`: see
+[Check the ballot database seal](../../../04-election_auditors/02-tutorials/06-auditor_verify-ballot-box-seal.md#check-the-ballot-database-seal).
 
 ## Stop and Start Voting with Seal at close
 
@@ -512,7 +535,7 @@ databases. See
 
 ## Electoral log entries
 
-The **Logs** tab shows four new statement kinds, filterable like the others.
+The **Logs** tab shows five new statement kinds, filterable like the others.
 Click **Show More** in an entry's Description to see the full description and a
 plain-words explanation: the seal hash and counts (and, when the box holds
 more ballots than it counts, why the others don't count), the Close voting
@@ -524,14 +547,17 @@ request, the failure reason, the tally session.
 | `BallotBoxSealFailed` | ERROR | Ballot box of *election*, *area* not sealed, it stays locked: *reason*. |
 | `TallyBallotBoxVerified` | INFO | Ballot box of *election*, *area* matches its seal: *counted* ballots counted. |
 | `TallyBallotBoxRejected` | ERROR | The ballot box of *election*, *area* does not match its seal: *what differs*. |
+| `BallotDatabaseSealed` | INFO | Ballot database sealed: *ballots* ballots in *boxes* ballot boxes, *counted* counted. |
 
-All four are system entries, signed by the election event's protocol manager
+All five are system entries, signed by the election event's protocol manager
 key, like every electoral log entry. "Counted" is the number of counted
 ballots, not their total weight. A `BallotBoxSealed` or `BallotBoxSealFailed`
 entry is stored in the same transaction as the seal it records, after every
 `CastVote` entry of the box, with a delivery ID of its own per box
 (`ballot-box-seal:<event>:<election>:<area>`, or
-`ballot-box-seal-failed:…`), so each box has at most one of each.
+`ballot-box-seal-failed:…`), so each box has at most one of each. The
+`BallotDatabaseSealed` entry has no election or area, and its delivery ID is
+`ballot-database-seal:<event>`, so an event has at most one.
 
 ## Every outcome, explained
 
