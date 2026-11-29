@@ -98,8 +98,7 @@ const galegoTranslation: TranslationType = {
                 willDelete:
                     "Eliminaranse {{events}} evento(s) electoral(is) e {{rows}} rexistro(s), cos seus votantes, papeletas, rexistros, ficheiros e dominios de acceso. Non se pode desfacer.",
                 keeps: "Consérvase: o propio inquilino, o seu rexistro, a súa configuración de sinatura e as contas de persoal e axustes que tiña antes do seu primeiro paquete de configuración.",
-                gold:
-                    "Para restablecer hai que verificar con Gold: inicias sesión de novo e o restablecemento comeza en canto volves.",
+                gold: "Para restablecer hai que verificar con Gold: inicias sesión de novo e o restablecemento comeza en canto volves.",
                 goldIncomplete:
                     "A verificación con Gold non se completou, así que non se restableceu nada. Verifica de novo con Gold para restablecer.",
                 confirmWithGold: "Verificar con Gold e restablecer",

@@ -101,8 +101,7 @@ const dutchTranslation: TranslationType = {
                 willDelete:
                     "Dit verwijdert {{events}} verkiezingsevenement(en) en {{rows}} opgeslagen record(s), met hun kiezers, stembiljetten, logboeken, bestanden en aanmeldrealms. Dit kan niet ongedaan worden gemaakt.",
                 keeps: "Bewaard: de tenant zelf, het eigen logboek, de ondertekeningsinstellingen en de medewerkersaccounts en instellingen van vóór het eerste configuratiepakket.",
-                gold:
-                    "Voor het terugzetten is verificatie met Gold nodig: u meldt zich opnieuw aan en het terugzetten begint zodra u terug bent.",
+                gold: "Voor het terugzetten is verificatie met Gold nodig: u meldt zich opnieuw aan en het terugzetten begint zodra u terug bent.",
                 goldIncomplete:
                     "De Gold-verificatie is niet voltooid, dus er is niets teruggezet. Verifieer opnieuw met Gold om terug te zetten.",
                 confirmWithGold: "Verifiëren met Gold en terugzetten",

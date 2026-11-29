@@ -7,7 +7,7 @@ import {expect, fn, userEvent, waitFor, within} from "storybook/test"
 import {AdminStoryProvider, graphqlBoundary, TENANT_ID} from "@/__stories__/AdminStoryProvider"
 import type {WidgetMeta} from "@/__stories__/widgetStory"
 import {IPermissions} from "@/types/keycloak"
-import {TenantResetCard, type TenantResetPreview} from "./TenantResetCard"
+import {PENDING_RESET_KEY, TenantResetCard, type TenantResetPreview} from "./TenantResetCard"
 
 enum EResetStory {
     READY = "READY",
@@ -108,6 +108,8 @@ export const VerifyWithGold: Story = {
             expect.stringContaining("tabId=configuration-package"),
             true
         )
+        // The confirmation waits for the Gold return; no later story may find it.
+        window.sessionStorage.removeItem(PENDING_RESET_KEY)
     },
 }
 

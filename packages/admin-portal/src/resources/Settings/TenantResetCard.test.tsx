@@ -216,7 +216,7 @@ test("a waiting reset of another tenant, or an old one, is never sent", () => {
 test("with fresh Gold, the reset is sent without signing in again", async () => {
     openDialog()
     type("tenant-reset-confirmation", "acme")
-    expect(confirmButton()).toHaveTextContent("configurationPackage.reset.confirm")
+    expect(confirmButton()).toHaveTextContent(/^configurationPackage\.reset\.confirm$/)
     fireEvent.click(confirmButton())
     await waitFor(() => expect(mockReset).toHaveBeenCalledTimes(1))
     expect(mockReauthWithGold).not.toHaveBeenCalled()

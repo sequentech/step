@@ -461,7 +461,10 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
                                 </Alert>
                             )}
                             {gold === "incomplete" ? (
-                                <Alert severity="warning" data-testid="tenant-reset-gold-incomplete">
+                                <Alert
+                                    severity="warning"
+                                    data-testid="tenant-reset-gold-incomplete"
+                                >
                                     {t("configurationPackage.reset.goldIncomplete")}
                                 </Alert>
                             ) : (
