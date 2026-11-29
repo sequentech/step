@@ -69,7 +69,9 @@ export const useServerCustodyProof = (scope: IServerCustodyScope) => {
             }
             setPhase(EServerCustodyPhase.SigningIn)
             try {
-                await reauthForTrusteeKeys(trusteeKeysReturnUri(window.location.href, target.screen))
+                await reauthForTrusteeKeys(
+                    trusteeKeysReturnUri(window.location.href, target.screen)
+                )
             } catch {
                 forgetTrusteeKeysUpload(storage, uploadScope)
                 setPhase(EServerCustodyPhase.Idle)
@@ -144,7 +146,9 @@ export const useServerCustodyProof = (scope: IServerCustodyScope) => {
                 clearTimeout(deadline)
                 if (controller.current === current) {
                     setPhase((previous) =>
-                        previous === EServerCustodyPhase.Waiting ? EServerCustodyPhase.Idle : previous
+                        previous === EServerCustodyPhase.Waiting
+                            ? EServerCustodyPhase.Idle
+                            : previous
                     )
                 }
             }

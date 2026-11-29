@@ -3280,17 +3280,21 @@ const catalanTranslation: TranslationType = {
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
                 sealedTitle: "Descarregar fitxer de claus segellades",
-                sealedSubtitle: "Desa aquest fitxer de claus segellades per confirmar la custòdia i per als recomptes futurs:",
+                sealedSubtitle:
+                    "Desa aquest fitxer de claus segellades per confirmar la custòdia i per als recomptes futurs:",
                 sealedDownloadButton: "Descarregar fitxer de claus segellades",
                 sealedDownloaded: "Fitxer de claus segellades descarregat correctament.",
-                sealing: "S’estan segellant les claus del teu custodi. La descàrrega començarà quan estiguin a punt…",
-                sealingTimeout: "Les claus del teu custodi encara no estan segellades. Torna a provar la descàrrega d’aquí a uns minuts.",
+                sealing:
+                    "S’estan segellant les claus del teu custodi. La descàrrega començarà quan estiguin a punt…",
+                sealingTimeout:
+                    "Les claus del teu custodi encara no estan segellades. Torna a provar la descàrrega d’aquí a uns minuts.",
                 title: "Descarregar fitxer de custòdia",
                 downloadButton: "Descarregar fitxer de custòdia",
                 confirmdDialog: {
                     ...englishTranslation.translations.keysGeneration.downloadStep.confirmdDialog,
                     sealedTitle: "Desar el fitxer de claus segellades",
-                    sealedDescription: "Desa dues còpies del fitxer de claus segellades en llocs segurs diferents. Sense ell, el teu custodi no podrà participar en un recompte.",
+                    sealedDescription:
+                        "Desa dues còpies del fitxer de claus segellades en llocs segurs diferents. Sense ell, el teu custodi no podrà participar en un recompte.",
                     title: "Desar el fitxer de custòdia",
                 },
             },
@@ -3303,20 +3307,33 @@ const catalanTranslation: TranslationType = {
                     "La teva custòdia ja està confirmada. Aquesta confirmació addicional és opcional.",
             },
             serverCustody: {
-                stepUpRedirect: "Et portem a iniciar sessió de nou amb la contrasenya i l’autenticador…",
-                stepUpRequired: "Torna a iniciar sessió amb la contrasenya i l’autenticador per obrir les claus segellades del teu custodi.",
-                signInAgain: "El teu inici de sessió ja no permet obrir les claus del teu custodi. Torna a iniciar sessió per continuar.",
+                stepUpRedirect:
+                    "Et portem a iniciar sessió de nou amb la contrasenya i l’autenticador…",
+                stepUpRequired:
+                    "Torna a iniciar sessió amb la contrasenya i l’autenticador per obrir les claus segellades del teu custodi.",
+                signInAgain:
+                    "El teu inici de sessió ja no permet obrir les claus del teu custodi. Torna a iniciar sessió per continuar.",
                 signInAgainButton: "Torna a iniciar sessió",
-                fileRefused: "L’HSM s’ha negat a obrir aquest fitxer per a tu. Comprova que és el fitxer del teu custodi.",
-                fileDamaged: "Aquest fitxer està malmès o no és aquell on es van segellar les claus. Carrega una de les còpies desades.",
-                keysNotHeld: "El teu servidor custodi no té les claus que necessita aquest pas. Demana a un operador que el revisi.",
-                hsmUnavailable: "L’HSM no ha pogut obrir ara les claus del teu custodi. Torna-ho a provar d’aquí a uns minuts.",
-                wrongFile: "Aquest no és el fitxer de claus segellades del teu custodi per a aquesta cerimònia de claus.",
-                custodyMismatch: "Aquest fitxer no correspon a com desa les claus el teu custodi. Carrega el fitxer que vas descarregar a la cerimònia de claus.",
-                sealedKeysPending: "Les claus del teu custodi encara s’estan segellant. Torna-ho a provar d’aquí a un minut.",
-                sealedDownloadInstructions: "Aquest fitxer conté les claus del teu custodi, segellades per l’HSM de la plataforma. No serveix sense aquest HSM i sense el teu inici de sessió amb contrasenya i autenticador. Desa’n dues còpies en llocs segurs diferents, com faries amb un fitxer de custòdia; sense ell, el teu custodi no podrà participar en un recompte.",
-                sealedUploadInstructions: "Carrega el fitxer de claus segellades. Tornaràs a iniciar sessió amb la contrasenya i l’autenticador; després la plataforma obrirà les claus i confirmarà la custòdia.",
-                sealedTallyNote: "Si les claus del teu custodi estan segellades, carrega en canvi el fitxer de claus segellades; abans tornaràs a iniciar sessió amb la contrasenya i l’autenticador.",
+                fileRefused:
+                    "L’HSM s’ha negat a obrir aquest fitxer per a tu. Comprova que és el fitxer del teu custodi.",
+                fileDamaged:
+                    "Aquest fitxer està malmès o no és aquell on es van segellar les claus. Carrega una de les còpies desades.",
+                keysNotHeld:
+                    "El teu servidor custodi no té les claus que necessita aquest pas. Demana a un operador que el revisi.",
+                hsmUnavailable:
+                    "L’HSM no ha pogut obrir ara les claus del teu custodi. Torna-ho a provar d’aquí a uns minuts.",
+                wrongFile:
+                    "Aquest no és el fitxer de claus segellades del teu custodi per a aquesta cerimònia de claus.",
+                custodyMismatch:
+                    "Aquest fitxer no correspon a com desa les claus el teu custodi. Carrega el fitxer que vas descarregar a la cerimònia de claus.",
+                sealedKeysPending:
+                    "Les claus del teu custodi encara s’estan segellant. Torna-ho a provar d’aquí a un minut.",
+                sealedDownloadInstructions:
+                    "Aquest fitxer conté les claus del teu custodi, segellades per l’HSM de la plataforma. No serveix sense aquest HSM i sense el teu inici de sessió amb contrasenya i autenticador. Desa’n dues còpies en llocs segurs diferents, com faries amb un fitxer de custòdia; sense ell, el teu custodi no podrà participar en un recompte.",
+                sealedUploadInstructions:
+                    "Carrega el fitxer de claus segellades. Tornaràs a iniciar sessió amb la contrasenya i l’autenticador; després la plataforma obrirà les claus i confirmarà la custòdia.",
+                sealedTallyNote:
+                    "Si les claus del teu custodi estan segellades, carrega en canvi el fitxer de claus segellades; abans tornaràs a iniciar sessió amb la contrasenya i l’autenticador.",
                 recoveryInstructions:
                     "Si heu importat aquest esdeveniment electoral o heu perdut el fitxer desat, descarregueu aquí el fitxer de custòdia actual. Deseu-lo i després carregueu-lo a continuació.",
                 fileFormat: "Format admès: JSON",

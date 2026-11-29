@@ -14,6 +14,10 @@ export const trusteeFilename = (trustee: string, artifact: string): string =>
 /** Name a sealed keys file after its trustee and keys ceremony, so that a
  * member keeping several can tell them apart. */
 export const sealedTrusteeKeysFilename = (trustee: string, keysCeremonyId: string): string =>
-    [SEALED_TRUSTEE_KEYS_FILENAME_PREFIX, safeName(trustee) || FALLBACK_TRUSTEE_NAME, safeName(keysCeremonyId)]
+    [
+        SEALED_TRUSTEE_KEYS_FILENAME_PREFIX,
+        safeName(trustee) || FALLBACK_TRUSTEE_NAME,
+        safeName(keysCeremonyId),
+    ]
         .filter(Boolean)
         .join("-") + ".json"

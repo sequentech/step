@@ -3289,17 +3289,21 @@ const tagalogTranslation: TranslationType = {
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
                 sealedTitle: "I-download ang file ng mga nakaselyong susi",
-                sealedSubtitle: "I-save ang file na ito ng mga nakaselyong susi para sa pagkumpirma ng kustodiya at sa mga susunod na pagbibilang:",
+                sealedSubtitle:
+                    "I-save ang file na ito ng mga nakaselyong susi para sa pagkumpirma ng kustodiya at sa mga susunod na pagbibilang:",
                 sealedDownloadButton: "I-download ang file ng mga nakaselyong susi",
                 sealedDownloaded: "Matagumpay na na-download ang file ng mga nakaselyong susi.",
-                sealing: "Isinasaselyo ang mga susi ng iyong trustee. Magsisimula ang download kapag handa na ang mga ito…",
-                sealingTimeout: "Hindi pa naseselyo ang mga susi ng iyong trustee. Subukang i-download muli pagkalipas ng ilang minuto.",
+                sealing:
+                    "Isinasaselyo ang mga susi ng iyong trustee. Magsisimula ang download kapag handa na ang mga ito…",
+                sealingTimeout:
+                    "Hindi pa naseselyo ang mga susi ng iyong trustee. Subukang i-download muli pagkalipas ng ilang minuto.",
                 title: "I-download ang file ng kustodiya",
                 downloadButton: "I-download ang file ng kustodiya",
                 confirmdDialog: {
                     ...englishTranslation.translations.keysGeneration.downloadStep.confirmdDialog,
                     sealedTitle: "I-save ang file ng mga nakaselyong susi",
-                    sealedDescription: "Mag-ingat ng dalawang kopya ng file ng mga nakaselyong susi sa magkaibang ligtas na lugar. Kung wala ito, hindi makakasali ang iyong trustee sa pagbibilang.",
+                    sealedDescription:
+                        "Mag-ingat ng dalawang kopya ng file ng mga nakaselyong susi sa magkaibang ligtas na lugar. Kung wala ito, hindi makakasali ang iyong trustee sa pagbibilang.",
                     title: "I-save ang file ng kustodiya",
                 },
             },
@@ -3313,20 +3317,33 @@ const tagalogTranslation: TranslationType = {
                     "Nakumpirma na ang iyong kustodiya. Opsyonal ang karagdagang pagkumpirmang ito.",
             },
             serverCustody: {
-                stepUpRedirect: "Dinadala ka para mag-sign in muli gamit ang iyong password at authenticator…",
-                stepUpRequired: "Mag-sign in muli gamit ang iyong password at authenticator upang mabuksan ang mga nakaselyong susi ng iyong trustee.",
-                signInAgain: "Hindi na sapat ang iyong pag-sign in para mabuksan ang mga susi ng iyong trustee. Mag-sign in muli upang magpatuloy.",
+                stepUpRedirect:
+                    "Dinadala ka para mag-sign in muli gamit ang iyong password at authenticator…",
+                stepUpRequired:
+                    "Mag-sign in muli gamit ang iyong password at authenticator upang mabuksan ang mga nakaselyong susi ng iyong trustee.",
+                signInAgain:
+                    "Hindi na sapat ang iyong pag-sign in para mabuksan ang mga susi ng iyong trustee. Mag-sign in muli upang magpatuloy.",
                 signInAgainButton: "Mag-sign in muli",
-                fileRefused: "Tinanggihan ng HSM na buksan ang file na ito para sa iyo. Tiyaking file ito ng iyong trustee.",
-                fileDamaged: "Sira ang file na ito o hindi ito ang file kung saan naselyo ang iyong mga susi. I-upload ang isa sa iyong mga na-save na kopya.",
-                keysNotHeld: "Wala sa iyong trustee server ang mga susing kailangan ng hakbang na ito. Hilingin sa isang operator na suriin ito.",
-                hsmUnavailable: "Hindi nabuksan ng HSM ang mga susi ng iyong trustee sa ngayon. Subukan muli pagkalipas ng ilang minuto.",
-                wrongFile: "Hindi ito ang file ng mga nakaselyong susi ng iyong trustee para sa key ceremony na ito.",
-                custodyMismatch: "Hindi tugma ang file na ito sa paraan ng pag-iingat ng iyong trustee sa mga susi nito. I-upload ang file na na-download mo sa key ceremony.",
-                sealedKeysPending: "Isinasaselyo pa ang mga susi ng iyong trustee. Subukan muli pagkalipas ng isang minuto.",
-                sealedDownloadInstructions: "Nasa file na ito ang mga susi ng iyong trustee, na naselyo ng HSM ng platform. Wala itong silbi kung wala ang HSM na iyon at ang iyong pag-sign in gamit ang password at authenticator. Mag-ingat ng dalawang kopya sa magkaibang ligtas na lugar, gaya ng isang file ng kustodiya; kung wala ito, hindi makakasali ang iyong trustee sa pagbibilang.",
-                sealedUploadInstructions: "I-upload ang iyong file ng mga nakaselyong susi. Magsa-sign in ka muli gamit ang iyong password at authenticator; pagkatapos ay bubuksan ng platform ang mga susi at kukumpirmahin ang iyong kustodiya.",
-                sealedTallyNote: "Kung nakaselyo ang mga susi ng iyong trustee, i-upload na lang ang file ng mga nakaselyong susi; magsa-sign in ka muna gamit ang iyong password at authenticator.",
+                fileRefused:
+                    "Tinanggihan ng HSM na buksan ang file na ito para sa iyo. Tiyaking file ito ng iyong trustee.",
+                fileDamaged:
+                    "Sira ang file na ito o hindi ito ang file kung saan naselyo ang iyong mga susi. I-upload ang isa sa iyong mga na-save na kopya.",
+                keysNotHeld:
+                    "Wala sa iyong trustee server ang mga susing kailangan ng hakbang na ito. Hilingin sa isang operator na suriin ito.",
+                hsmUnavailable:
+                    "Hindi nabuksan ng HSM ang mga susi ng iyong trustee sa ngayon. Subukan muli pagkalipas ng ilang minuto.",
+                wrongFile:
+                    "Hindi ito ang file ng mga nakaselyong susi ng iyong trustee para sa key ceremony na ito.",
+                custodyMismatch:
+                    "Hindi tugma ang file na ito sa paraan ng pag-iingat ng iyong trustee sa mga susi nito. I-upload ang file na na-download mo sa key ceremony.",
+                sealedKeysPending:
+                    "Isinasaselyo pa ang mga susi ng iyong trustee. Subukan muli pagkalipas ng isang minuto.",
+                sealedDownloadInstructions:
+                    "Nasa file na ito ang mga susi ng iyong trustee, na naselyo ng HSM ng platform. Wala itong silbi kung wala ang HSM na iyon at ang iyong pag-sign in gamit ang password at authenticator. Mag-ingat ng dalawang kopya sa magkaibang ligtas na lugar, gaya ng isang file ng kustodiya; kung wala ito, hindi makakasali ang iyong trustee sa pagbibilang.",
+                sealedUploadInstructions:
+                    "I-upload ang iyong file ng mga nakaselyong susi. Magsa-sign in ka muli gamit ang iyong password at authenticator; pagkatapos ay bubuksan ng platform ang mga susi at kukumpirmahin ang iyong kustodiya.",
+                sealedTallyNote:
+                    "Kung nakaselyo ang mga susi ng iyong trustee, i-upload na lang ang file ng mga nakaselyong susi; magsa-sign in ka muna gamit ang iyong password at authenticator.",
                 recoveryInstructions:
                     "Kung na-import mo ang kaganapang ito sa halalan o nawala ang na-save na file, i-download dito ang kasalukuyang file ng kustodiya. I-save ito, pagkatapos ay i-upload sa ibaba.",
                 fileFormat: "Sinusuportahang format: JSON",

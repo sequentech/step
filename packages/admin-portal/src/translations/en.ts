@@ -3753,19 +3753,30 @@ const englishTranslation = {
         keysGeneration: {
             serverCustody: {
                 stepUpRedirect: "Taking you to sign in again with your password and authenticator…",
-                stepUpRequired: "Sign in again with your password and authenticator to open your trustee's sealed keys.",
-                signInAgain: "Your sign-in no longer allows opening your trustee's keys. Sign in again to continue.",
+                stepUpRequired:
+                    "Sign in again with your password and authenticator to open your trustee's sealed keys.",
+                signInAgain:
+                    "Your sign-in no longer allows opening your trustee's keys. Sign in again to continue.",
                 signInAgainButton: "Sign in again",
-                fileRefused: "The HSM refused to open this file for you. Check that it is your trustee's file.",
-                fileDamaged: "This file is damaged or is not the one your keys were sealed in. Upload one of your saved copies.",
-                keysNotHeld: "Your trustee server does not hold the keys this step needs. Ask an operator to check it.",
-                hsmUnavailable: "The HSM could not open your trustee's keys right now. Try again in a few minutes.",
+                fileRefused:
+                    "The HSM refused to open this file for you. Check that it is your trustee's file.",
+                fileDamaged:
+                    "This file is damaged or is not the one your keys were sealed in. Upload one of your saved copies.",
+                keysNotHeld:
+                    "Your trustee server does not hold the keys this step needs. Ask an operator to check it.",
+                hsmUnavailable:
+                    "The HSM could not open your trustee's keys right now. Try again in a few minutes.",
                 wrongFile: "This is not your trustee's sealed keys file for this key ceremony.",
-                custodyMismatch: "This file does not match how your trustee keeps its keys. Upload the file you downloaded in the key ceremony.",
-                sealedKeysPending: "Your trustee's keys are still being sealed. Try again in a minute.",
-                sealedDownloadInstructions: "This file holds your trustee's keys, sealed by the platform's HSM. It is useless without that HSM and your sign-in with password and authenticator. Keep two copies in separate safe places, as you would a custody file; without it your trustee cannot take part in a tally.",
-                sealedUploadInstructions: "Upload your sealed keys file. You will sign in again with your password and authenticator, then the platform opens the keys and confirms your custody.",
-                sealedTallyNote: "If your trustee's keys are sealed, upload the sealed keys file instead; you will sign in again with your password and authenticator first.",
+                custodyMismatch:
+                    "This file does not match how your trustee keeps its keys. Upload the file you downloaded in the key ceremony.",
+                sealedKeysPending:
+                    "Your trustee's keys are still being sealed. Try again in a minute.",
+                sealedDownloadInstructions:
+                    "This file holds your trustee's keys, sealed by the platform's HSM. It is useless without that HSM and your sign-in with password and authenticator. Keep two copies in separate safe places, as you would a custody file; without it your trustee cannot take part in a tally.",
+                sealedUploadInstructions:
+                    "Upload your sealed keys file. You will sign in again with your password and authenticator, then the platform opens the keys and confirms your custody.",
+                sealedTallyNote:
+                    "If your trustee's keys are sealed, upload the sealed keys file instead; you will sign in again with your password and authenticator first.",
                 recoveryInstructions:
                     "If you imported this election event or lost the saved file, download its current custody file here. Save it, then upload it below.",
                 fileFormat: "Supported format: JSON",
@@ -3865,11 +3876,14 @@ const englishTranslation = {
             },
             downloadStep: {
                 sealedTitle: "Download Sealed Keys File",
-                sealedSubtitle: "Save this sealed keys file for custody confirmation and future tallies:",
+                sealedSubtitle:
+                    "Save this sealed keys file for custody confirmation and future tallies:",
                 sealedDownloadButton: "Download Sealed Keys File",
                 sealedDownloaded: "Sealed keys file downloaded successfully.",
-                sealing: "Your trustee's keys are being sealed. The download starts as soon as they are ready…",
-                sealingTimeout: "Your trustee's keys are not sealed yet. Try the download again in a few minutes.",
+                sealing:
+                    "Your trustee's keys are being sealed. The download starts as soon as they are ready…",
+                sealingTimeout:
+                    "Your trustee's keys are not sealed yet. Try the download again in a few minutes.",
                 title: "Download Custody File",
                 subtitle: "Save this custody file for custody confirmation and future tallies:",
                 downloadButton: "Download Custody File",
@@ -3881,7 +3895,8 @@ const englishTranslation = {
                     "The custody file is no longer available because the ceremony has moved on.",
                 confirmdDialog: {
                     sealedTitle: "Save Your Sealed Keys File",
-                    sealedDescription: "Keep two copies of the sealed keys file in separate safe places. Without it, your trustee cannot take part in a tally.",
+                    sealedDescription:
+                        "Keep two copies of the sealed keys file in separate safe places. Without it, your trustee cannot take part in a tally.",
                     ok: "Confirm Saved Copies and Continue",
                     cancel: "Go Back",
                     title: "Save Your Custody File",

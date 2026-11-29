@@ -3273,17 +3273,21 @@ const dutchTranslation: TranslationType = {
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
                 sealedTitle: "Bestand met verzegelde sleutels downloaden",
-                sealedSubtitle: "Bewaar dit bestand met verzegelde sleutels voor de bevestiging van bewaring en toekomstige tellingen:",
+                sealedSubtitle:
+                    "Bewaar dit bestand met verzegelde sleutels voor de bevestiging van bewaring en toekomstige tellingen:",
                 sealedDownloadButton: "Bestand met verzegelde sleutels downloaden",
                 sealedDownloaded: "Bestand met verzegelde sleutels gedownload.",
-                sealing: "De sleutels van uw trustee worden verzegeld. De download begint zodra ze klaar zijn…",
-                sealingTimeout: "De sleutels van uw trustee zijn nog niet verzegeld. Probeer de download over een paar minuten opnieuw.",
+                sealing:
+                    "De sleutels van uw trustee worden verzegeld. De download begint zodra ze klaar zijn…",
+                sealingTimeout:
+                    "De sleutels van uw trustee zijn nog niet verzegeld. Probeer de download over een paar minuten opnieuw.",
                 title: "Bewaringsbestand downloaden",
                 downloadButton: "Bewaringsbestand downloaden",
                 confirmdDialog: {
                     ...englishTranslation.translations.keysGeneration.downloadStep.confirmdDialog,
                     sealedTitle: "Bestand met verzegelde sleutels opslaan",
-                    sealedDescription: "Bewaar twee kopieën van het bestand met verzegelde sleutels op verschillende veilige plaatsen. Zonder dit bestand kan uw trustee niet aan een telling deelnemen.",
+                    sealedDescription:
+                        "Bewaar twee kopieën van het bestand met verzegelde sleutels op verschillende veilige plaatsen. Zonder dit bestand kan uw trustee niet aan een telling deelnemen.",
                     title: "Bewaringsbestand opslaan",
                 },
             },
@@ -3297,20 +3301,33 @@ const dutchTranslation: TranslationType = {
                     "Uw bewaring is al bevestigd. Deze aanvullende bevestiging is optioneel.",
             },
             serverCustody: {
-                stepUpRedirect: "U wordt doorgestuurd om opnieuw aan te melden met uw wachtwoord en authenticator…",
-                stepUpRequired: "Meld u opnieuw aan met uw wachtwoord en authenticator om de verzegelde sleutels van uw trustee te openen.",
-                signInAgain: "Met uw aanmelding kunnen de sleutels van uw trustee niet meer worden geopend. Meld u opnieuw aan om verder te gaan.",
+                stepUpRedirect:
+                    "U wordt doorgestuurd om opnieuw aan te melden met uw wachtwoord en authenticator…",
+                stepUpRequired:
+                    "Meld u opnieuw aan met uw wachtwoord en authenticator om de verzegelde sleutels van uw trustee te openen.",
+                signInAgain:
+                    "Met uw aanmelding kunnen de sleutels van uw trustee niet meer worden geopend. Meld u opnieuw aan om verder te gaan.",
                 signInAgainButton: "Opnieuw aanmelden",
-                fileRefused: "De HSM weigerde dit bestand voor u te openen. Controleer of het het bestand van uw trustee is.",
-                fileDamaged: "Dit bestand is beschadigd of is niet het bestand waarin uw sleutels zijn verzegeld. Upload een van uw bewaarde kopieën.",
-                keysNotHeld: "Uw trusteeserver heeft de sleutels voor deze stap niet. Vraag een beheerder om de server te controleren.",
-                hsmUnavailable: "De HSM kon de sleutels van uw trustee nu niet openen. Probeer het over een paar minuten opnieuw.",
-                wrongFile: "Dit is niet het bestand met verzegelde sleutels van uw trustee voor deze sleutelceremonie.",
-                custodyMismatch: "Dit bestand past niet bij de manier waarop uw trustee zijn sleutels bewaart. Upload het bestand dat u in de sleutelceremonie hebt gedownload.",
-                sealedKeysPending: "De sleutels van uw trustee worden nog verzegeld. Probeer het over een minuut opnieuw.",
-                sealedDownloadInstructions: "Dit bestand bevat de sleutels van uw trustee, verzegeld door de HSM van het platform. Zonder die HSM en uw aanmelding met wachtwoord en authenticator is het onbruikbaar. Bewaar twee kopieën op verschillende veilige plaatsen, zoals bij een bewaringsbestand; zonder dit bestand kan uw trustee niet aan een telling deelnemen.",
-                sealedUploadInstructions: "Upload uw bestand met verzegelde sleutels. U meldt zich opnieuw aan met uw wachtwoord en authenticator; daarna opent het platform de sleutels en bevestigt het uw bewaring.",
-                sealedTallyNote: "Zijn de sleutels van uw trustee verzegeld, upload dan het bestand met verzegelde sleutels; u meldt zich eerst opnieuw aan met uw wachtwoord en authenticator.",
+                fileRefused:
+                    "De HSM weigerde dit bestand voor u te openen. Controleer of het het bestand van uw trustee is.",
+                fileDamaged:
+                    "Dit bestand is beschadigd of is niet het bestand waarin uw sleutels zijn verzegeld. Upload een van uw bewaarde kopieën.",
+                keysNotHeld:
+                    "Uw trusteeserver heeft de sleutels voor deze stap niet. Vraag een beheerder om de server te controleren.",
+                hsmUnavailable:
+                    "De HSM kon de sleutels van uw trustee nu niet openen. Probeer het over een paar minuten opnieuw.",
+                wrongFile:
+                    "Dit is niet het bestand met verzegelde sleutels van uw trustee voor deze sleutelceremonie.",
+                custodyMismatch:
+                    "Dit bestand past niet bij de manier waarop uw trustee zijn sleutels bewaart. Upload het bestand dat u in de sleutelceremonie hebt gedownload.",
+                sealedKeysPending:
+                    "De sleutels van uw trustee worden nog verzegeld. Probeer het over een minuut opnieuw.",
+                sealedDownloadInstructions:
+                    "Dit bestand bevat de sleutels van uw trustee, verzegeld door de HSM van het platform. Zonder die HSM en uw aanmelding met wachtwoord en authenticator is het onbruikbaar. Bewaar twee kopieën op verschillende veilige plaatsen, zoals bij een bewaringsbestand; zonder dit bestand kan uw trustee niet aan een telling deelnemen.",
+                sealedUploadInstructions:
+                    "Upload uw bestand met verzegelde sleutels. U meldt zich opnieuw aan met uw wachtwoord en authenticator; daarna opent het platform de sleutels en bevestigt het uw bewaring.",
+                sealedTallyNote:
+                    "Zijn de sleutels van uw trustee verzegeld, upload dan het bestand met verzegelde sleutels; u meldt zich eerst opnieuw aan met uw wachtwoord en authenticator.",
                 recoveryInstructions:
                     "Als u deze verkiezing hebt geïmporteerd of het opgeslagen bestand kwijt bent, download dan hier het huidige bewaringsbestand. Sla het op en upload het hieronder.",
                 fileFormat: "Ondersteund formaat: JSON",

@@ -4,7 +4,7 @@ import {readFileSync} from "node:fs"
 import {resolve} from "node:path"
 import {runInNewContext} from "node:vm"
 import ts from "typescript"
-import {resolveCustodyFile, ServerCustodyError} from "./serverCustody"
+import {EServerCustodyFailure, resolveCustodyFile, ServerCustodyError} from "./serverCustody"
 
 const file = JSON.stringify({
     tenant_id: "tenant",
@@ -97,7 +97,7 @@ test("a deadline abort reports an unavailable server", async () => {
     const controller = new AbortController()
     const request = jest.fn(() => new Promise<never>(() => undefined))
     const result = resolveCustodyFile(file, scope, request, undefined, undefined, controller.signal)
-    controller.abort(new ServerCustodyError("unavailable"))
+    controller.abort(new ServerCustodyError(EServerCustodyFailure.Unavailable))
     await expect(result).rejects.toMatchObject({reason: "unavailable"})
 })
 
@@ -113,7 +113,7 @@ test("production ES5 errors retain their class and unavailable deadline reason",
         resolveCustodyFile: typeof resolveCustodyFile
     }
     runInNewContext(compiled.outputText, {exports, Error})
-    const error = new exports.ServerCustodyError("unavailable")
+    const error = new exports.ServerCustodyError(EServerCustodyFailure.Unavailable)
     expect(error).toBeInstanceOf(exports.ServerCustodyError)
     const controller = new AbortController()
     controller.abort(error)
