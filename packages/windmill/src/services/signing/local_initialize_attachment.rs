@@ -25,9 +25,7 @@ use deadpool_postgres::{Pool, Transaction};
 use openssl::nid::Nid;
 use openssl::sha::sha256;
 use openssl::x509::{CrlStatus, X509Crl, X509Req, X509};
-use sequent_core::services::jwt::{
-    decode_permission_labels, is_gold_level, JwtClaims,
-};
+use sequent_core::services::jwt::{decode_permission_labels, is_gold_level, JwtClaims};
 use sequent_core::signing::SignatureAlgorithm;
 use sequent_core::types::permissions::Permissions;
 use serde::Serialize;
