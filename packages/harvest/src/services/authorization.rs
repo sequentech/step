@@ -220,7 +220,7 @@ fn keys_custody_post(
 ) -> Result<&str, (Status, String)> {
     let post =
         one_custody_post(scope.assigned.iter().map(|label| label.as_deref()))?;
-    if scope.recorded.iter().all(|label| label == post) {
+    if matches!(scope.recorded.as_slice(), [recorded] if recorded == post) {
         Ok(post)
     } else {
         Err(missing_custody_post())
@@ -312,10 +312,7 @@ pub async fn authorize_tally_custody_permission_labels(
     if keys_custody_post(&keys)? != post {
         return Err(missing_custody_post());
     }
-    ensure_elections_permitted(
-        &PermissionLabels::from_claims(claims),
-        &elections,
-    )
+    member_belongs_to_custody_post(claims, post)
 }
 
 #[cfg(test)]
@@ -365,11 +362,22 @@ mod shared_trustee_custody_tests {
                 Err(missing_custody_post())
             );
         }
+        for labels in [
+            vec![],
+            vec!["post-b".into()],
+            vec!["post-a".into(), "post-b".into()],
+        ] {
+            let scope = CustodyPermissionLabels {
+                recorded: labels,
+                assigned: vec![Some("post-a".into())],
+            };
+            assert_eq!(keys_custody_post(&scope), Err(missing_custody_post()));
+        }
         let scope = CustodyPermissionLabels {
-            recorded: vec!["post-b".into()],
+            recorded: vec!["post-a".into()],
             assigned: vec![Some("post-a".into())],
         };
-        assert_eq!(keys_custody_post(&scope), Err(missing_custody_post()));
+        assert_eq!(keys_custody_post(&scope), Ok("post-a"));
     }
 }
 
