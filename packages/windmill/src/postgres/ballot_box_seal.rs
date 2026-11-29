@@ -15,6 +15,7 @@
 use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, Utc};
 use deadpool_postgres::Transaction;
+use electoral_log::seal::SealRecordSignerKey;
 use serde::{Deserialize, Serialize};
 use std::str::FromStr;
 use strum_macros::{Display, EnumString};
@@ -38,7 +39,8 @@ pub enum BallotBoxSealStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClosedBySigner {
     pub name: String,
-    pub certificate_sha256: String,
+    #[serde(flatten)]
+    pub key: SealRecordSignerKey,
 }
 
 /// Who or what closed the election (`closed_by` jsonb):
@@ -881,16 +883,28 @@ mod tests {
             }
         );
         let signed = ClosedBy::Signed {
-            signers: Some(vec![ClosedBySigner {
-                name: "Chair".into(),
-                certificate_sha256: "ab".into(),
-            }]),
+            signers: Some(vec![
+                ClosedBySigner {
+                    name: "Chair".into(),
+                    key: SealRecordSignerKey::Certificate {
+                        certificate_sha256: "ab".into(),
+                    },
+                },
+                ClosedBySigner {
+                    name: "Member".into(),
+                    key: SealRecordSignerKey::ServerHeld {
+                        key_sha256: "cd".into(),
+                    },
+                },
+            ]),
             signing_code: Some("CODE".into()),
         };
-        assert_eq!(
-            serde_json::to_value(&signed).unwrap(),
-            json!({"kind": "signed", "signers": [{"name": "Chair", "certificate_sha256": "ab"}], "signing_code": "CODE"})
-        );
+        let stored = json!({"kind": "signed", "signers": [
+            {"name": "Chair", "certificate_sha256": "ab"},
+            {"name": "Member", "key_sha256": "cd"},
+        ], "signing_code": "CODE"});
+        assert_eq!(serde_json::to_value(&signed).unwrap(), stored);
+        assert_eq!(serde_json::from_value::<ClosedBy>(stored).unwrap(), signed);
     }
 
     #[test]

@@ -31,6 +31,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 use windmill::postgres::signing::SigningMemberKeyRow;
+use windmill::services::signing::actions::voting::SealRecord;
 use windmill::services::signing::approve::{
     approve_server_held, ApproveOutcome, ServerHeldInput, SigningServices,
 };
@@ -310,6 +311,68 @@ async fn server_held_signatures_fill_the_quorum_and_the_last_runs_the_action_onc
         w.approvals(next.id).await[0].member_key_id,
         maria_first.member_key_id
     );
+}
+
+#[tokio::test]
+async fn the_seal_record_names_each_server_held_key_that_closed_voting() {
+    let w = world("madrid-pe").await;
+    w.rule(ACTION, 2, RequesterSigning::NotAllowed, None).await;
+    let services = services(FakeVerifier::knowing(&[]), vec![executor()]);
+    let keys = FakeKeys::default();
+    let requester = caller("operator", &[], &[&w.label]);
+    let request = w.start(&requester, ACTION, subject(1), at(0)).await;
+    for (user, second) in [("maria", 1), ("jose", 2)] {
+        let member = w.signer(user, ACTION);
+        sign(
+            &w,
+            &services,
+            &keys,
+            &member,
+            request.id,
+            signed_in(10, at(second)),
+            at(second),
+        )
+        .await
+        .unwrap();
+    }
+
+    let approvals = w.approvals(request.id).await;
+    let record = SealRecord::new(
+        &w.request(request.id).await,
+        &approvals,
+        &json!({"channels": ["ONLINE"], "from": ["ONLINE=OPEN"]}),
+        at(3),
+    );
+    let record = serde_json::to_value(&record).unwrap();
+    let signatures = record["signatures"].as_array().unwrap();
+    let named: Vec<(&str, &Value)> = signatures
+        .iter()
+        .map(|signature| {
+            (
+                signature["username"].as_str().unwrap(),
+                &signature["key_sha256"],
+            )
+        })
+        .collect();
+    let key_of = |user: &str| {
+        json!(
+            approvals
+                .iter()
+                .find(|approval| approval.user_id == user)
+                .unwrap()
+                .spki_sha256
+        )
+    };
+    assert_eq!(
+        named,
+        [
+            ("maria-name", &key_of("maria")),
+            ("jose-name", &key_of("jose"))
+        ]
+    );
+    assert!(signatures
+        .iter()
+        .all(|signature| signature.get("certificate_sha256").is_none()));
 }
 
 #[tokio::test]

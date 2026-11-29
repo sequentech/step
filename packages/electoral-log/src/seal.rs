@@ -314,11 +314,22 @@ pub struct SealRecordBallots {
     pub counted: u64,
 }
 
+/// What a closing signer signed with, as the signing request stores it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum SealRecordSignerKey {
+    /// Their certificate's SHA-256.
+    Certificate { certificate_sha256: String },
+    /// Their server-held key, which has no certificate: the SHA-256 of its
+    /// SubjectPublicKeyInfo.
+    ServerHeld { key_sha256: String },
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct SealRecordSigner {
     pub name: String,
-    /// The signer's certificate SHA-256, as the signing request stores it.
-    pub certificate_sha256: String,
+    #[serde(flatten)]
+    pub key: SealRecordSignerKey,
 }
 
 /// The Close voting request that closed the election, when signatures did.
