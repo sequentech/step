@@ -5,15 +5,23 @@
 import React from "react"
 import {cleanup, fireEvent, render, screen, waitFor} from "@testing-library/react"
 import "@testing-library/jest-dom"
-import {blockingRefusals, TenantResetCard, type TenantResetPreview} from "./TenantResetCard"
+import {
+    blockingRefusals,
+    PENDING_RESET_KEY,
+    PENDING_RESET_MAX_AGE_MS,
+    readPendingReset,
+    TenantResetCard,
+    type TenantResetPreview,
+} from "./TenantResetCard"
 
 const TENANT = "11111111-1111-4111-8111-111111111111"
 const mockReset = jest.fn()
 const mockLoad = jest.fn()
 const mockRefetch = jest.fn()
 const mockRefetchTask = jest.fn()
-const mockReauthenticate = jest.fn()
+const mockReauthWithGold = jest.fn()
 let mockAuthorized = true
+let mockGold = true
 let mockPreview: TenantResetPreview
 type Task = {id: string; execution_status: string; annotations: unknown; logs: unknown}
 // null: nothing read yet; []: the task can't be found.
@@ -32,7 +40,6 @@ const preview = (over: Partial<TenantResetPreview> = {}): TenantResetPreview => 
     refusals: [],
     erase_ballots_phrase: "ERASE BALLOTS",
     slug: "acme",
-    fresh_login_required: false,
     ...over,
 })
 
@@ -60,13 +67,17 @@ jest.mock("react-i18next", () => ({
 jest.mock("@/providers/AuthContextProvider", () => ({
     AuthContext: require("react").createContext({
         isAuthorized: () => mockAuthorized,
-        reauthenticate: () => mockReauthenticate(),
+        isGoldUser: () => mockGold,
+        reauthWithGold: (url: string, forceFresh?: boolean) => mockReauthWithGold(url, forceFresh),
     }),
 }))
 
 beforeEach(() => {
     jest.clearAllMocks()
     mockAuthorized = true
+    mockGold = true
+    window.sessionStorage.clear()
+    mockReauthWithGold.mockResolvedValue(undefined)
     mockPreview = preview()
     mockTasks = null
     mockPreviewError = undefined
@@ -121,13 +132,94 @@ test("shows what the server refused and keeps the reset off", () => {
     expect(confirmButton()).toBeDisabled()
 })
 
-test("asks for a recent sign-in before a reset", () => {
-    mockPreview = preview({fresh_login_required: true})
+const pending = () => JSON.parse(window.sessionStorage.getItem(PENDING_RESET_KEY) ?? "null")
+const savePending = (over: Record<string, unknown> = {}) =>
+    window.sessionStorage.setItem(
+        PENDING_RESET_KEY,
+        JSON.stringify({
+            tenantId: TENANT,
+            confirmation: "acme",
+            phrase: "",
+            savedAt: Date.now(),
+            ...over,
+        })
+    )
+
+test("without fresh Gold, a confirmed reset waits while the admin verifies with Gold", async () => {
+    mockGold = false
+    openDialog()
+    expect(screen.getByTestId("tenant-reset-gold")).toHaveTextContent(
+        "configurationPackage.reset.gold"
+    )
+    type("tenant-reset-confirmation", "acme")
+    expect(confirmButton()).toHaveTextContent("configurationPackage.reset.confirmWithGold")
+    fireEvent.click(confirmButton())
+    await waitFor(() => expect(mockReauthWithGold).toHaveBeenCalledTimes(1))
+    const [url, forceFresh] = mockReauthWithGold.mock.calls[0]
+    expect(forceFresh).toBe(true)
+    expect(new URL(url).searchParams.get("tabId")).toBe("configuration-package")
+    expect(pending()).toMatchObject({tenantId: TENANT, confirmation: "acme", phrase: ""})
+    expect(mockReset).not.toHaveBeenCalled()
+})
+
+test("back from Gold, the confirmed reset is sent once and not kept", async () => {
+    savePending({phrase: "ERASE BALLOTS"})
+    mockPreview = preview({refusals: [{kind: "ballots", cast: 3, sealed: 0, overridable: true}]})
+    render(<TenantResetCard tenantId={TENANT} />)
+    await waitFor(() =>
+        expect(mockReset).toHaveBeenCalledWith({
+            variables: {
+                tenant_id: TENANT,
+                confirmation: "acme",
+                erase_ballots_confirmation: "ERASE BALLOTS",
+            },
+        })
+    )
+    expect(mockReset).toHaveBeenCalledTimes(1)
+    expect(window.sessionStorage.getItem(PENDING_RESET_KEY)).toBeNull()
+    expect(await screen.findByText("configurationPackage.reset.running")).toBeInTheDocument()
+})
+
+test("back without Gold, nothing is sent and the dialog says so", async () => {
+    mockGold = false
+    savePending()
+    render(<TenantResetCard tenantId={TENANT} />)
+    expect(await screen.findByTestId("tenant-reset-gold-incomplete")).toBeInTheDocument()
+    expect(mockReset).not.toHaveBeenCalled()
+    expect(window.sessionStorage.getItem(PENDING_RESET_KEY)).toBeNull()
+})
+
+test("back from Gold, a reset the server now refuses is not sent", async () => {
+    savePending()
+    mockPreview = preview({refusals: [{kind: "voting_open", election_event_id: "e1"}]})
+    render(<TenantResetCard tenantId={TENANT} />)
+    expect(await screen.findByTestId("tenant-reset-refusals")).toBeInTheDocument()
+    expect(mockReset).not.toHaveBeenCalled()
+})
+
+test("a waiting reset of another tenant, or an old one, is never sent", () => {
+    const now = Date.now()
+    savePending({tenantId: "22222222-2222-4222-8222-222222222222", savedAt: now})
+    expect(readPendingReset(TENANT, now)).toBeNull()
+    savePending({savedAt: now - PENDING_RESET_MAX_AGE_MS - 1})
+    expect(readPendingReset(TENANT, now)).toBeNull()
+    savePending({savedAt: now + 1})
+    expect(readPendingReset(TENANT, now)).toBeNull()
+    window.sessionStorage.setItem(PENDING_RESET_KEY, "{not json")
+    expect(readPendingReset(TENANT, now)).toBeNull()
+    savePending({savedAt: now})
+    expect(readPendingReset(TENANT, now)).toMatchObject({confirmation: "acme"})
+    render(<TenantResetCard tenantId="22222222-2222-4222-8222-222222222222" />)
+    expect(mockReset).not.toHaveBeenCalled()
+})
+
+test("with fresh Gold, the reset is sent without signing in again", async () => {
     openDialog()
     type("tenant-reset-confirmation", "acme")
-    expect(confirmButton()).toBeDisabled()
-    fireEvent.click(screen.getByRole("button", {name: "configurationPackage.reset.signIn"}))
-    expect(mockReauthenticate).toHaveBeenCalled()
+    expect(confirmButton()).toHaveTextContent("configurationPackage.reset.confirm")
+    fireEvent.click(confirmButton())
+    await waitFor(() => expect(mockReset).toHaveBeenCalledTimes(1))
+    expect(mockReauthWithGold).not.toHaveBeenCalled()
 })
 
 test("erases ballots only where allowed and after the phrase", async () => {

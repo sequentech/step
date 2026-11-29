@@ -97,8 +97,11 @@ const basqueTranslation: TranslationType = {
                 willDelete:
                     "Honek {{events}} hauteskunde-gertaera eta {{rows}} erregistro ezabatzen ditu, beren hautesle, boto-txartel, erregistro, fitxategi eta sarbide-domeinuekin. Ezin da desegin.",
                 keeps: "Gordetzen dira: maizterra bera, bere erregistroa, bere sinadura-konfigurazioa eta lehen konfigurazio-paketearen aurretik zituen langileen kontuak eta ezarpenak.",
-                freshLogin: "Hasi saioa berriro zure nortasuna berresteko berrezarri aurretik.",
-                signIn: "Hasi saioa berriro",
+                gold:
+                    "Berrezartzeko Gold bidez egiaztatu behar duzu: hasi saioa berriro, eta itzuli bezain laster hasiko da berrezartzea.",
+                goldIncomplete:
+                    "Gold egiaztapena ez da osatu, beraz ez da ezer berrezarri. Egiaztatu berriro Gold bidez berrezartzeko.",
+                confirmWithGold: "Egiaztatu Gold bidez eta berrezarri",
                 erasePhrase:
                     "Boto-txartelak eman edo zigilatu dira. Horiek ere ezabatzeko, idatzi {{phrase}}",
                 confirmLabel: "Idatzi {{slug}} berresteko",

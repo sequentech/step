@@ -98,9 +98,11 @@ const catalanTranslation: TranslationType = {
                 willDelete:
                     "S'eliminaran {{events}} esdeveniment(s) electoral(s) i {{rows}} registre(s), amb els seus votants, paperetes, registres, fitxers i dominis d'accés. No es pot desfer.",
                 keeps: "Es conserva: el mateix llogater, el seu registre, la seva configuració de signatura i els comptes de personal i ajustos que tenia abans del primer paquet de configuració.",
-                freshLogin:
-                    "Torneu a iniciar la sessió per confirmar la vostra identitat abans de restablir.",
-                signIn: "Tornar a iniciar la sessió",
+                gold:
+                    "Per restablir cal verificar amb Gold: torneu a iniciar la sessió i el restabliment comença tan bon punt torneu.",
+                goldIncomplete:
+                    "La verificació amb Gold no s'ha completat, de manera que no s'ha restablert res. Torneu a verificar amb Gold per restablir.",
+                confirmWithGold: "Verificar amb Gold i restablir",
                 erasePhrase:
                     "S'han emès o segellat paperetes. Per esborrar-les també, escriviu {{phrase}}",
                 confirmLabel: "Escriviu {{slug}} per confirmar",

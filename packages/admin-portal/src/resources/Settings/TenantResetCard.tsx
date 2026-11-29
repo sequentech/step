@@ -6,6 +6,10 @@
 // it was before its first configuration package, so the package and its
 // roster can be imported again. The server checks everything again; this
 // card only shows what it said and asks for the typed confirmation.
+//
+// A reset needs a Gold sign-in less than a minute old, as publishing does.
+// Without one, the confirmation waits in sessionStorage while the admin
+// verifies with Gold, and the reset is sent as soon as they are back.
 
 import React, {useContext, useEffect, useId, useState} from "react"
 import {useTranslation} from "react-i18next"
@@ -32,6 +36,60 @@ import {GET_PACKAGE_TASK} from "@/queries/ApplyConfigurationPackage"
 const ROLE = {headers: {"x-hasura-role": IPermissions.TENANT_RESET}}
 const POLL_INTERVAL_MS = 3000
 
+/** The Settings tab this card is on, so the Gold sign-in comes back to it. */
+export const CONFIGURATION_PACKAGE_TAB_ID = "configuration-package"
+/** Where a confirmed reset waits while the admin verifies with Gold. */
+export const PENDING_RESET_KEY = "tenant-reset-pending"
+/** A confirmation older than this is dropped instead of sent. */
+export const PENDING_RESET_MAX_AGE_MS = 5 * 60 * 1000
+
+export interface PendingReset {
+    tenantId: string
+    confirmation: string
+    phrase: string
+    savedAt: number
+}
+
+/** The tenant's confirmed reset waiting for Gold, if it is recent. */
+export const readPendingReset = (tenantId: string, now = Date.now()): PendingReset | null => {
+    let raw: string | null
+    try {
+        raw = window.sessionStorage.getItem(PENDING_RESET_KEY)
+    } catch {
+        return null
+    }
+    if (!raw) return null
+    try {
+        const pending = JSON.parse(raw) as Partial<PendingReset>
+        const age = now - (pending.savedAt ?? Number.NaN)
+        return pending.tenantId === tenantId &&
+            typeof pending.confirmation === "string" &&
+            typeof pending.phrase === "string" &&
+            age >= 0 &&
+            age <= PENDING_RESET_MAX_AGE_MS
+            ? (pending as PendingReset)
+            : null
+    } catch {
+        return null
+    }
+}
+
+const clearPendingReset = () => {
+    try {
+        window.sessionStorage.removeItem(PENDING_RESET_KEY)
+    } catch {
+        // Nothing waits when storage is unavailable.
+    }
+}
+
+/** This page on the configuration package tab, where Gold comes back to. */
+const goldReturnUrl = (): string => {
+    const url = new URL(window.location.href)
+    url.searchParams.delete("tabIndex")
+    url.searchParams.set("tabId", CONFIGURATION_PACKAGE_TAB_ID)
+    return url.toString()
+}
+
 export type Refusal =
     | {kind: "disabled"}
     | {kind: "super_admin_tenant"}
@@ -54,7 +112,6 @@ export interface TenantResetPreview {
     refusals: Refusal[]
     erase_ballots_phrase: string
     slug: string
-    fresh_login_required: boolean
 }
 
 /** Refusals that still stop a reset the admin confirmed. */
@@ -85,9 +142,14 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
     const {t} = useTranslation()
     const auth = useContext(AuthContext)
     const titleId = useId()
-    const [open, setOpen] = useState(false)
-    const [confirmation, setConfirmation] = useState("")
-    const [phrase, setPhrase] = useState("")
+    // A confirmed reset that went to verify with Gold reopens the dialog.
+    const [resumed] = useState(() => readPendingReset(tenantId))
+    const [open, setOpen] = useState(!!resumed)
+    const [confirmation, setConfirmation] = useState(resumed?.confirmation ?? "")
+    const [phrase, setPhrase] = useState(resumed?.phrase ?? "")
+    const [gold, setGold] = useState<"none" | "returned" | "incomplete">(
+        resumed ? "returned" : "none"
+    )
     const [phase, setPhase] = useState<Phase>("idle")
     const [taskId, setTaskId] = useState<string | null>(null)
     const [error, setError] = useState<string | null>(null)
@@ -120,6 +182,11 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
     useEffect(() => {
         loadPreview({variables: {tenant_id: tenantId}}).catch(() => undefined)
     }, [tenantId, loadPreview])
+
+    // It is sent once at most, and a reload never sends it again.
+    useEffect(() => {
+        if (resumed) clearPendingReset()
+    }, [resumed])
 
     // Errors show through `previewError`.
     const reloadPreview = () => {
@@ -158,7 +225,6 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
     const blocking = preview ? blockingRefusals(preview.refusals, eraseBallots) : []
     const canConfirm =
         !!preview &&
-        !preview.fresh_login_required &&
         blocking.length === 0 &&
         confirmation.trim() === preview.slug &&
         phase === "idle"
@@ -167,14 +233,14 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
         setConfirmation("")
         setPhrase("")
         setError(null)
+        setGold("none")
         setPhase("idle")
         setTaskId(null)
         setOpen(true)
         reloadPreview()
     }
 
-    const submit = async () => {
-        if (!canConfirm) return
+    const send = async () => {
         setPhase("submitting")
         setError(null)
         try {
@@ -195,6 +261,40 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
             reloadPreview()
         }
     }
+
+    const submit = async () => {
+        if (!canConfirm) return
+        setError(null)
+        if (auth.isGoldUser()) {
+            await send()
+            return
+        }
+        const pending: PendingReset = {
+            tenantId,
+            confirmation: confirmation.trim(),
+            phrase: eraseBallots ? phrase.trim() : "",
+            savedAt: Date.now(),
+        }
+        try {
+            window.sessionStorage.setItem(PENDING_RESET_KEY, JSON.stringify(pending))
+            await auth.reauthWithGold(goldReturnUrl(), true)
+        } catch (e) {
+            clearPendingReset()
+            setError(e instanceof Error ? e.message : String(e))
+        }
+    }
+
+    // Back from verifying with Gold: send the reset the admin confirmed, once
+    // the preview read after the sign-in still allows it.
+    useEffect(() => {
+        if (gold !== "returned" || !preview || loading) return
+        if (!auth.isGoldUser()) {
+            setGold("incomplete")
+            return
+        }
+        setGold("none")
+        if (canConfirm) void send()
+    }, [gold, preview, loading])
 
     const refusalText = (r: Refusal): string => {
         switch (r.kind) {
@@ -360,22 +460,13 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
                                     </Box>
                                 </Alert>
                             )}
-                            {preview.fresh_login_required && (
-                                <Alert
-                                    severity="info"
-                                    action={
-                                        auth.reauthenticate ? (
-                                            <Button
-                                                color="inherit"
-                                                size="small"
-                                                onClick={() => void auth.reauthenticate?.()}
-                                            >
-                                                {t("configurationPackage.reset.signIn")}
-                                            </Button>
-                                        ) : undefined
-                                    }
-                                >
-                                    {t("configurationPackage.reset.freshLogin")}
+                            {gold === "incomplete" ? (
+                                <Alert severity="warning" data-testid="tenant-reset-gold-incomplete">
+                                    {t("configurationPackage.reset.goldIncomplete")}
+                                </Alert>
+                            ) : (
+                                <Alert severity="info" data-testid="tenant-reset-gold">
+                                    {t("configurationPackage.reset.gold")}
                                 </Alert>
                             )}
                             {ballotRefusal?.overridable && (
@@ -427,7 +518,9 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
                             onClick={() => void submit()}
                             data-testid="tenant-reset-confirm"
                         >
-                            {t("configurationPackage.reset.confirm")}
+                            {auth.isGoldUser()
+                                ? t("configurationPackage.reset.confirm")
+                                : t("configurationPackage.reset.confirmWithGold")}
                         </Button>
                     )}
                 </DialogActions>

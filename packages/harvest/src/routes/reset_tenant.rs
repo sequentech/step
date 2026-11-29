@@ -6,12 +6,15 @@
 //! to what it was before its first configuration package, so the package
 //! and its roster can be imported again. See `windmill::services::tenant_reset`.
 
+use super::architect_signer_roster::is_tenant_portal_token;
 use crate::services::audit;
 use crate::services::authorization::authorize;
 use crate::services::tenant_activity::{TenantAction, TenantActivityRecorder};
+use chrono::{DateTime, Local};
 use rocket::http::Status;
 use rocket::serde::json::Json;
-use sequent_core::services::jwt::JwtClaims;
+use sequent_core::services::date::ISO8601;
+use sequent_core::services::jwt::{has_gold_permission_at, JwtClaims};
 use sequent_core::types::hasura::core::TasksExecution;
 use sequent_core::types::permissions::Permissions;
 use serde::{Deserialize, Serialize};
@@ -27,9 +30,6 @@ use windmill::services::tenant_reset::{
 use windmill::tasks::reset_tenant::reset_tenant_t;
 use windmill::types::tasks::ETasksExecution;
 
-/// How recent the admin's sign-in must be to reset.
-const FRESH_AUTH_SECONDS: i64 = 300;
-
 #[derive(Deserialize, Debug)]
 pub struct TenantResetPreviewInput {
     tenant_id: String,
@@ -41,8 +41,6 @@ pub struct TenantResetPreviewOutput {
     preview: Preview,
     /// What the admin types to confirm.
     slug: String,
-    /// The admin must sign in again before resetting.
-    fresh_login_required: bool,
 }
 
 #[derive(Deserialize, Debug)]
@@ -67,14 +65,22 @@ fn internal(error: impl std::fmt::Display) -> RouteError {
     (Status::InternalServerError, error.to_string())
 }
 
-fn is_fresh_login(claims: &JwtClaims, now: i64) -> bool {
-    signed_in_recently(claims.auth_time, now)
-}
-
-fn signed_in_recently(auth_time: Option<i64>, now: i64) -> bool {
-    auth_time
-        .and_then(|authenticated| now.checked_sub(authenticated))
-        .is_some_and(|age| (0..=FRESH_AUTH_SECONDS).contains(&age))
+/// A reset needs a Gold sign-in made in this tenant's Admin Portal less
+/// than a minute ago (`has_gold_permission`), as publishing does.
+/// - The portal check refuses the Gold that `api-key-client` tokens get by
+///   default from a client secret and a password, so no script can reset a
+///   tenant without an interactive step-up.
+/// - The sign-in time must be in the token: without it
+///   `has_gold_permission` measures from the token's issue time, which a
+///   refreshed token always has fresh.
+fn is_fresh_gold_portal_sign_in(
+    claims: &JwtClaims,
+    tenant_id: &str,
+    now: DateTime<Local>,
+) -> bool {
+    claims.auth_time.is_some()
+        && is_tenant_portal_token(claims, tenant_id)
+        && has_gold_permission_at(claims, now)
 }
 
 /// The admin resets their own tenant only.
@@ -148,14 +154,7 @@ pub async fn tenant_reset_preview(
     let tenant_id = own_tenant(&claims, &body.tenant_id)?;
     let slug = tenant_slug(&tenant_id).await?;
     let preview = tenant_reset::preview(&tenant_id).await.map_err(internal)?;
-    Ok(Json(TenantResetPreviewOutput {
-        preview,
-        slug,
-        fresh_login_required: !is_fresh_login(
-            &claims,
-            chrono::Utc::now().timestamp(),
-        ),
-    }))
+    Ok(Json(TenantResetPreviewOutput { preview, slug }))
 }
 
 #[instrument(skip(claims, activity))]
@@ -172,10 +171,11 @@ pub async fn reset_tenant_f(
         json!({"tenant_id": input.tenant_id}),
     );
     let tenant_id = own_tenant(&claims, &input.tenant_id)?;
-    if !is_fresh_login(&claims, chrono::Utc::now().timestamp()) {
+    if !is_fresh_gold_portal_sign_in(&claims, &tenant_id, ISO8601::now()) {
         return Err((
             Status::Forbidden,
-            "Sign in again before resetting the tenant".to_string(),
+            "Verify with Gold in the Admin Portal before resetting the tenant"
+                .to_string(),
         ));
     }
     let slug = tenant_slug(&tenant_id).await?;
@@ -289,22 +289,93 @@ mod tests {
     }
 
     #[test]
-    fn the_claims_sign_in_time_decides_a_fresh_login() {
-        let mut claims = reset_admin(CALLER_TENANT_ID);
-        assert!(!is_fresh_login(&claims, 1_000));
-        claims.auth_time = Some(1_000);
-        assert!(is_fresh_login(&claims, 1_000));
+    fn internal_errors_keep_their_message() {
         assert_eq!(
             internal("boom"),
             (Status::InternalServerError, "boom".to_string())
         );
     }
 
+    const SIGNED_IN_AT: i64 = 1_800_000_000;
+
+    fn at(seconds: i64) -> DateTime<Local> {
+        DateTime::<chrono::Utc>::from_timestamp(seconds, 0)
+            .unwrap()
+            .with_timezone(&Local)
+    }
+
+    /// A Gold sign-in in the caller tenant's Admin Portal at `SIGNED_IN_AT`.
+    fn gold_portal_admin() -> JwtClaims {
+        let mut claims = reset_admin(CALLER_TENANT_ID);
+        claims.acr = "gold".to_string();
+        claims.auth_time = Some(SIGNED_IN_AT);
+        claims.iat = SIGNED_IN_AT;
+        claims.iss =
+            format!("https://keycloak.test/realms/tenant-{CALLER_TENANT_ID}");
+        claims
+    }
+
+    fn passes(claims: &JwtClaims, seconds_after_sign_in: i64) -> bool {
+        is_fresh_gold_portal_sign_in(
+            claims,
+            CALLER_TENANT_ID,
+            at(SIGNED_IN_AT + seconds_after_sign_in),
+        )
+    }
+
     #[test]
-    fn a_reset_needs_a_recent_sign_in() {
-        assert!(signed_in_recently(Some(1_000), 1_000 + FRESH_AUTH_SECONDS));
-        assert!(!signed_in_recently(Some(1_000), 1_001 + FRESH_AUTH_SECONDS));
-        assert!(!signed_in_recently(Some(1_000), 999));
-        assert!(!signed_in_recently(None, 1_000));
+    fn a_fresh_gold_sign_in_in_the_admin_portal_resets() {
+        let claims = gold_portal_admin();
+        assert!(passes(&claims, 0));
+        assert!(passes(&claims, 59));
+        let mut mfa = gold_portal_admin();
+        mfa.acr = "gold-mfa".to_string();
+        assert!(passes(&mfa, 30));
+    }
+
+    #[test]
+    fn a_gold_sign_in_older_than_a_minute_does_not_reset() {
+        assert!(!passes(&gold_portal_admin(), 60));
+        assert!(!passes(&gold_portal_admin(), 301));
+    }
+
+    #[test]
+    fn a_silver_sign_in_does_not_reset_however_recent() {
+        let mut claims = gold_portal_admin();
+        claims.acr = "silver".to_string();
+        assert!(!passes(&claims, 0));
+        claims.acr = "1".to_string();
+        assert!(!passes(&claims, 0));
+    }
+
+    #[test]
+    fn gold_from_another_client_does_not_reset() {
+        // api-key-client tokens are Gold by default, from a secret and a password.
+        let mut claims = gold_portal_admin();
+        claims.azp = "api-key-client".to_string();
+        assert!(!passes(&claims, 0));
+        claims.azp = "cli-account-admin".to_string();
+        assert!(!passes(&claims, 0));
+    }
+
+    #[test]
+    fn gold_from_another_realm_does_not_reset() {
+        let mut claims = gold_portal_admin();
+        claims.iss =
+            format!("https://keycloak.test/realms/tenant-{OTHER_TENANT_ID}");
+        assert!(!passes(&claims, 0));
+        claims.iss = format!(
+            "https://keycloak.test/realms/tenant-{CALLER_TENANT_ID}-event-{OTHER_TENANT_ID}"
+        );
+        assert!(!passes(&claims, 0));
+    }
+
+    #[test]
+    fn a_token_without_its_sign_in_time_does_not_reset() {
+        // Without auth_time, has_gold_permission would measure from iat,
+        // which a refreshed token always has fresh.
+        let mut claims = gold_portal_admin();
+        claims.auth_time = None;
+        assert!(!passes(&claims, 0));
     }
 }
