@@ -254,14 +254,16 @@ mod tests {
         }
     }
 
-    fn trustee_header(
+    fn bearer_header(
         event: &crate::route_services::rows::Event,
+        role: Permissions,
+        trustee: &str,
     ) -> rocket::http::Header<'static> {
         let mut claims =
             crate::test_claims::Claims::new(&event.tenant_id, "trustee-user")
-                .roles([Permissions::TRUSTEE_CEREMONY])
+                .roles([role])
                 .build();
-        claims.trustee = Some("alice".into());
+        claims.trustee = Some(trustee.into());
         rocket::http::Header::new(
             "Authorization",
             format!(
@@ -273,9 +275,21 @@ mod tests {
         )
     }
 
-    async fn custody_post<'c>(
-        client: &'c rocket::local::asynchronous::Client,
+    fn trustee_header(
         event: &crate::route_services::rows::Event,
+    ) -> rocket::http::Header<'static> {
+        bearer_header(event, Permissions::TRUSTEE_CEREMONY, "alice")
+    }
+
+    fn runner_header(
+        event: &crate::route_services::rows::Event,
+    ) -> rocket::http::Header<'static> {
+        bearer_header(event, Permissions::TRUSTEE_KEYS_REGISTER, "carol")
+    }
+
+    async fn post_with(
+        client: &rocket::local::asynchronous::Client,
+        header: rocket::http::Header<'static>,
         path: &str,
         body: &serde_json::Value,
     ) -> (Status, serde_json::Value) {
@@ -283,12 +297,21 @@ mod tests {
             client
                 .post(path)
                 .header(rocket::http::ContentType::JSON)
-                .header(trustee_header(event))
+                .header(header)
                 .body(body.to_string())
                 .dispatch()
                 .await,
         )
         .await
+    }
+
+    async fn custody_post(
+        client: &rocket::local::asynchronous::Client,
+        event: &crate::route_services::rows::Event,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> (Status, serde_json::Value) {
+        post_with(client, trustee_header(event), path, body).await
     }
 
     #[rocket::async_test]
@@ -398,9 +421,62 @@ mod tests {
         assert!(request
             .verifies(ready["custody_proof_json"].as_str().unwrap())
             .unwrap());
+        let sealed = json!({"election_event_id": event.election_event_id, "keys_ceremony_id": keys_id, "sealed_trustee_keys_json": "{}"});
+        let (status, error) = custody_post(
+            &client,
+            &event,
+            "/trustee/request-server-custody",
+            &sealed,
+        )
+        .await;
+        assert_eq!(status, Status::BadRequest);
+        assert_eq!(error["extensions"]["code"], "trustee-keys-wrong-file");
         let row = services.hasura.get().await.unwrap().query_one("SELECT execution_status,status FROM sequent_backend.keys_ceremony WHERE id=$1", &[&keys_id]).await.unwrap();
         assert_eq!(row.get::<_, String>(0), "IN_PROGRESS");
         assert_eq!(row.get::<_, Value>(1), initial_status);
+    }
+
+    #[rocket::async_test]
+    async fn a_runner_registers_its_sealed_keys_until_a_running_ceremony_uses_them(
+    ) {
+        use crate::route_services::{rows, Services};
+        use protocol_board::TrusteeSecrets;
+        use serde_json::json;
+        use uuid::Uuid;
+
+        let services = Services::on_test_database().await;
+        let client = services.client().await;
+        let event = rows::event(&services.hasura).await;
+        let tenant = Uuid::parse_str(&event.tenant_id).unwrap();
+        let event_id = Uuid::parse_str(&event.election_event_id).unwrap();
+        let public = TrusteeSecrets::generate().public_keys().unwrap();
+        let mut body = json!({
+            "signing_public_key": public.signing_public_key,
+            "share_encryption_public_key": public.share_encryption_public_key,
+            "keys_custody": "HSM_SEALED",
+        });
+        let path = "/trustee/register-keys";
+        assert_eq!(
+            post_with(&client, runner_header(&event), path, &body).await,
+            (Status::Ok, json!({"status": "REGISTERED"}))
+        );
+        let row = services.hasura.get().await.unwrap().query_one("SELECT id,public_key,share_encryption_public_key FROM sequent_backend.trustee WHERE tenant_id=$1 AND name='carol'", &[&tenant]).await.unwrap();
+        assert_eq!(row.get::<_, String>(1), public.signing_public_key);
+        assert_eq!(row.get::<_, String>(2), public.share_encryption_public_key);
+        let carol: Uuid = row.get(0);
+        rows::execute(&services.hasura, "INSERT INTO sequent_backend.keys_ceremony(id,tenant_id,election_event_id,trustee_ids,threshold,status,execution_status) VALUES ($1,$2,$3,$4,2,$5,'IN_PROGRESS')", &[&Uuid::new_v4(),&tenant,&event_id,&vec![carol, Uuid::new_v4()],&json!({"logs": [], "trustees": []})]).await;
+        assert_eq!(
+            post_with(&client, runner_header(&event), path, &body).await,
+            (Status::Ok, json!({"status": "TRUSTEE_KEYS_IN_USE"}))
+        );
+        body["keys_custody"] = json!("SELF_HELD");
+        let (status, error) =
+            post_with(&client, runner_header(&event), path, &body).await;
+        assert_eq!(status, Status::BadRequest);
+        assert_eq!(
+            error["extensions"]["code"],
+            "trustee-keys-custody-mismatch"
+        );
     }
 
     #[rocket::async_test]
@@ -436,6 +512,15 @@ mod tests {
         ] {
             responses.push(custody_post(&client, &event, path, &body).await);
         }
+        responses.push(
+            post_with(
+                &client,
+                runner_header(&event),
+                "/trustee/register-keys",
+                &json!({"signing_public_key":"signing","share_encryption_public_key":"encryption","keys_custody":"HSM_SEALED"}),
+            )
+            .await,
+        );
         for (status, body) in responses {
             assert_eq!(status, Status::InternalServerError);
             assert_eq!(
