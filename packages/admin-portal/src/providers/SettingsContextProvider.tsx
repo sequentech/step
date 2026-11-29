@@ -14,6 +14,8 @@ export interface GlobalSettings {
     WBRAID_BOARD_URL?: string
     HASURA_URL: string
     APP_VERSION: string
+    /** The installed release to show (e.g. v11.0.0-rc.33); APP_VERSION stays the compatibility line. */
+    APP_RELEASE?: string
     APP_HASH: string
     DEFAULT_EMAIL_SUBJECT: {[langCode: string]: string}
     DEFAULT_EMAIL_HTML_BODY: {[langCode: string]: string}
@@ -97,6 +99,13 @@ const defaultSettingsValues: SettingsContextValues = {
         CUSTOM_URLS_DOMAIN_NAME: "google.com",
     },
 }
+
+/** The version the header shows: the installed release when the deployment states one. */
+export const displayedAppVersion = (
+    settings: Pick<GlobalSettings, "APP_VERSION" | "APP_RELEASE">
+): string =>
+    (typeof settings.APP_RELEASE === "string" && settings.APP_RELEASE.trim()) ||
+    settings.APP_VERSION
 
 export const SettingsContext = createContext<SettingsContextValues>(defaultSettingsValues)
 

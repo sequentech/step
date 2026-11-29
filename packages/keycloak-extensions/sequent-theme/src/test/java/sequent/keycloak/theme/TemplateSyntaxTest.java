@@ -799,6 +799,40 @@ class TemplateSyntaxTest {
   }
 
   @Test
+  void systemVersionShowsTheInstalledReleaseBeforeTheCompatibilityVersion() throws IOException {
+    // meta#15409: sign-in pages show the installed release (APP_RELEASE), not the base line.
+    Properties properties = new Properties();
+    try (Reader reader =
+        Files.newBufferedReader(
+            THEME_ROOT.resolve("sequent.admin-portal/login/theme.properties"))) {
+      properties.load(reader);
+    }
+    String version = properties.getProperty("systemVersion");
+    String hash = properties.getProperty("systemHash");
+    for (String release : List.of("v11.0.0-rc.33", "v12.1.0")) {
+      Map<String, String> env = Map.of("env.APP_RELEASE", release, "env.APP_VERSION", "v11.0.0");
+      assertEquals(release, StringPropertyReplacer.replaceProperties(version, env::get));
+      assertEquals("", StringPropertyReplacer.replaceProperties(hash, env::get));
+    }
+    Map<String, String> base = Map.of("env.APP_VERSION", "v11.0.0", "env.APP_HASH", "abc123");
+    assertEquals("v11.0.0", StringPropertyReplacer.replaceProperties(version, base::get));
+    assertEquals("abc123", StringPropertyReplacer.replaceProperties(hash, base::get));
+  }
+
+  @Test
+  void electionEventLoginShowsTheReleaseApartFromTheHash()
+      throws IOException, TemplateException {
+    Map<String, Object> model = baseModel();
+    model.put("properties", Map.of("systemVersion", "v11.0.0-rc.33", "systemHash", "abc123"));
+    for (String portal : List.of("sequent.admin-portal", "sequent.voting-portal")) {
+      String html = renderLogin(portal, model);
+      assertTrue(html.contains("<span class=\"value\">v11.0.0-rc.33</span>"), portal);
+      assertTrue(html.contains("<span class=\"value\">abc123</span>"), portal);
+      assertTrue(html.contains("version-hash"), portal);
+    }
+  }
+
+  @Test
   void loginHeaderHidesBuildInfoThatIsMissing() throws IOException, TemplateException {
     Map<String, Object> model = baseModel();
     model.put("properties", Map.of("systemVersion", "", "systemHash", ""));
