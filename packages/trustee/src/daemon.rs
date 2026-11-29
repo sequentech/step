@@ -615,6 +615,36 @@ impl SealedRunner {
         }
     }
 
+    /// Settle the answers the platform has not acknowledged whose actions
+    /// it no longer lists: it recorded them, or the actions ended. Each is
+    /// settled as its acknowledgement would have: a seal's rotates the
+    /// identity, and an answer for good is not given again. A failed seal's
+    /// is dropped, to be attempted afresh if its action is listed again.
+    fn settle_unlisted(
+        &mut self,
+        keyring: &mut KeyRing,
+        listed: &BTreeSet<String>,
+    ) {
+        let unlisted: Vec<String> = self
+            .unacknowledged
+            .keys()
+            .filter(|id| !listed.contains(*id))
+            .cloned()
+            .collect();
+        for id in unlisted {
+            let Some(answer) = self.unacknowledged.remove(&id) else {
+                continue;
+            };
+            info!(action = %id, "the platform no longer lists an action whose answer it did not acknowledge: the answer is settled");
+            if let Some(sealed) = &answer.sealed {
+                self.rotate_after_seal(keyring, sealed);
+            }
+            if answer.then == Acknowledged::Done {
+                self.acknowledged.insert(id);
+            }
+        }
+    }
+
     /// End the holds whose tally session had a board listed and has none
     /// listed any more, and the holds that are due.
     fn follow_holds(
@@ -806,7 +836,8 @@ pub(crate) async fn run_sealed<S: SealedSessions, H: TrusteeKeysService>(
 
 /// One cycle of a runner whose keys are sealed to the HSM: report the halts
 /// the platform has not recorded, register the current identity until it is
-/// taken, answer the actions, follow the list (with the sealed boards only
+/// taken, answer the actions, settle the unacknowledged answers whose
+/// actions are no longer listed, follow the list (with the sealed boards only
 /// when the answer has them), end the holds that are over, drop the retired
 /// identities, close the sessions over keys no longer held, and advance the
 /// rest. A failed update ends the cycle with nothing answered, opened or
@@ -849,6 +880,8 @@ async fn poll_once_sealed<S: SealedSessions, H: TrusteeKeysService>(
             return;
         }
     };
+    let listed: BTreeSet<String> =
+        actions.iter().map(|action| action.id.clone()).collect();
     // Each action, and the member's token it may carry, is dropped as soon
     // as it is answered.
     for action in actions {
@@ -856,6 +889,7 @@ async fn poll_once_sealed<S: SealedSessions, H: TrusteeKeysService>(
             .act(platform, sessions.keyring_mut(), hsm, action, now)
             .await;
     }
+    runner.settle_unlisted(sessions.keyring_mut(), &listed);
     match &sealed_boards {
         Some(sealed) => sessions.reconcile_sealed(&boards, sealed).await,
         None => sessions.reconcile(&boards).await,
@@ -1796,6 +1830,53 @@ mod sealed_tests {
         // The session over the dropped identity closed before the sessions
         // advanced.
         assert!(sessions.open_when_advanced.is_empty());
+    }
+
+    /// A seal whose acknowledgement was lost is settled once the platform
+    /// stops listing it: the identity rotates, and the seal is neither sent
+    /// again nor attempted again.
+    #[tokio::test]
+    async fn a_seal_whose_acknowledgement_was_lost_rotates_once_the_platform_stops_listing_it(
+    ) {
+        let mut sessions = FakeSessions::default();
+        let mut runner = registered(&mut sessions);
+        let old = runner.current.clone();
+        let sealing = updates(
+            &[(DKG, None)],
+            vec![seal_action("seal", request(&old, None))],
+            Some(&[]),
+        );
+        let stored = updates(&[(DKG, None)], Vec::new(), Some(&[DKG]));
+        let taken = registration("REGISTERED");
+        let (mut client, server) = platform(vec![
+            (200, TOKEN),
+            (200, &sealing),
+            // The platform stores the sealed file, but its answer is lost.
+            (503, "temporarily unavailable"),
+            (200, &stored),
+            (200, &taken),
+            (200, &sealing),
+        ]);
+        let hsm = FakeHsm::sealing(Ok(sealed_file()));
+
+        cycle(&mut client, &mut sessions, &hsm, &mut runner).await;
+        assert_eq!(runner.current, old, "not rotated before it is settled");
+        cycle(&mut client, &mut sessions, &hsm, &mut runner).await;
+        let new = runner.current.clone();
+        assert_ne!(new, old);
+        assert_eq!(runner.registration, RegistrationState::Pending);
+        assert!(sessions.keyring.by_public_keys(&old).is_some());
+        // Listed again, the settled seal is not answered again.
+        cycle(&mut client, &mut sessions, &hsm, &mut runner).await;
+
+        let calls = server.join().unwrap();
+        assert_eq!(calls.len(), 6, "the lost answer is not sent again");
+        assert_eq!(
+            graphql_body(&calls[4])["variables"]["registration"]
+                ["signing_public_key"],
+            new.signing_public_key
+        );
+        assert_eq!(hsm.seals.borrow().len(), 1, "one seal");
     }
 
     #[tokio::test]
