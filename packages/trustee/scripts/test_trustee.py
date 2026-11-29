@@ -4,6 +4,7 @@
 """How trustee.sh, the trustee image's command, starts the runner."""
 
 import json
+import os
 import shlex
 import stat
 import subprocess
@@ -16,6 +17,8 @@ from pathlib import Path
 SCRIPT = Path(__file__).with_name("trustee.sh")
 IMAGE_HOME = "/opt/trustee"
 SYSTEM_PATH = "/usr/bin:/bin"
+# Not 077, so a trustee's umask 077 can only come from the script.
+STARTING_UMASK = 0o022
 # What bash itself exports to the programs it runs.
 SHELL_VARIABLES = {"OLDPWD", "PWD", "SHLVL", "_"}
 B4_URL = "http://board.fixture.invalid/b4"
@@ -63,6 +66,8 @@ class Start:
     returncode: int
     stderr: str
     home: Path
+    # The variables the script was given.
+    environment: dict[str, str]
     # How the stub trustee was run, or None when it was not.
     trustee: dict | None
 
@@ -80,22 +85,19 @@ class TrusteeScriptTest(unittest.TestCase):
         keys.chmod(0o400)
         return keys
 
-    def start(self, variables: dict[str, str | None]) -> Start:
-        """Runs trustee.sh with only these variables, None meaning unset.
+    def run_script(self, source: str, variables: dict[str, str | None]) -> Start:
+        """Runs this script with only these variables, None meaning unset.
 
         The script hard-codes the image's /opt/trustee, so it runs as a copy
-        with that directory moved to a new one. A trustee it starts runs from
-        there, with umask 077 and exactly the variables given.
+        with that directory moved to a new one. It starts under umask 022,
+        whatever the caller's.
         """
         directory = self.directory()
         home = directory / "home"
         home.mkdir()
         script = directory / SCRIPT.name
         script.write_text(
-            SCRIPT.read_text(encoding="utf-8").replace(
-                IMAGE_HOME, shlex.quote(str(home))
-            ),
-            encoding="utf-8",
+            source.replace(IMAGE_HOME, shlex.quote(str(home))), encoding="utf-8"
         )
         script.chmod(0o700)
         stubs = directory / "bin"
@@ -117,19 +119,30 @@ class TrusteeScriptTest(unittest.TestCase):
             text=True,
             timeout=30,
             check=False,
+            umask=STARTING_UMASK,
         )
         trustee = None
         if record.exists():
             trustee = json.loads(record.read_text(encoding="utf-8"))
-            self.assertEqual(trustee["cwd"], str(home))
-            self.assertEqual(trustee["umask"], 0o077)
+        return Start(result.returncode, result.stderr, home, environment, trustee)
+
+    def start(self, variables: dict[str, str | None]) -> Start:
+        """Runs trustee.sh with only these variables, None meaning unset.
+
+        A trustee it starts runs from the moved image directory, with umask
+        077 and exactly the variables given.
+        """
+        start = self.run_script(SCRIPT.read_text(encoding="utf-8"), variables)
+        if start.trustee is not None:
+            self.assertEqual(start.trustee["cwd"], str(start.home))
+            self.assertEqual(start.trustee["umask"], 0o077)
             passed = {
                 name: value
-                for name, value in trustee["env"].items()
+                for name, value in start.trustee["env"].items()
                 if name not in SHELL_VARIABLES
             }
-            self.assertEqual(passed, environment)
-        return Start(result.returncode, result.stderr, home, trustee)
+            self.assertEqual(passed, start.environment)
+        return start
 
     def assertStarted(self, start: Start, *keys_file: str) -> None:
         self.assertEqual(start.returncode, 0, start.stderr)
@@ -213,6 +226,21 @@ class TrusteeScriptTest(unittest.TestCase):
                 with self.subTest(runner=runner, b4_url=b4_url):
                     start = self.start({**variables, "B4_URL": b4_url})
                     self.assertRefused(start, NO_B4_URL)
+
+    def test_umask_checks_need_the_scripts_umask(self):
+        """A script without umask 077 fails the umask checks, even under umask 077."""
+        source = SCRIPT.read_text(encoding="utf-8")
+        without_umask = source.replace("umask 077\n", "")
+        self.assertNotEqual(without_umask, source)
+        caller_umask = os.umask(0o077)
+        self.addCleanup(os.umask, caller_umask)
+        start = self.run_script(
+            without_umask, {**SELF_HELD_RUNNER, "TRUSTEE_CONFIG": KEYS}
+        )
+        self.assertIsNotNone(start.trustee, start.stderr)
+        self.assertNotEqual(start.trustee["umask"], 0o077)
+        keys = start.home / "trustee.toml"
+        self.assertNotEqual(stat.S_IMODE(keys.stat().st_mode), 0o600)
 
 
 if __name__ == "__main__":
