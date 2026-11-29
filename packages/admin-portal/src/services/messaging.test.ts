@@ -11,6 +11,7 @@ import {
     EMessagingProvider,
     EOutOfWindowPolicy,
     EProviderApproval,
+    EProviderEndpoint,
     EReadinessBlocker,
     EReadinessPolicy,
     ERecipientKind,
@@ -1187,6 +1188,21 @@ describe("check identity (R5-09)", () => {
         expect(checkIsFor(check, accountIdentity(sender("2")))).toBe(true)
         expect(checkIsFor(check, accountIdentity(sender("3")))).toBe(false)
         expect(checkIsFor(readyCheck([]), accountIdentity(sender("3")))).toBe(true)
+    })
+
+    it("matches fake checks only to the fake endpoint and keeps legacy checks for real", () => {
+        const fakeSender = {
+            ...sender("2"),
+            provider_endpoint: EProviderEndpoint.FAKE_PROVIDER,
+        }
+        const real = accountIdentity(sender("2"))
+        const fake = accountIdentity(fakeSender)
+        const legacy = readyCheck([])
+        expect(fake.ids).toEqual({...real.ids, provider_endpoint: "FAKE_PROVIDER"})
+        expect(checkIsFor(legacy, real)).toBe(true)
+        expect(checkIsFor(legacy, fake)).toBe(false)
+        expect(checkIsFor({...legacy, details: {identity: fake}}, real)).toBe(false)
+        expect(checkIsFor({...legacy, details: {identity: fake}}, fake)).toBe(true)
     })
 
     it("makes an account whose check was of another number ready for nothing", () => {

@@ -7,7 +7,7 @@
 //! the provider said. Nothing here ever tries another channel: a message
 //! that can't go out on its channel gets one FAILED row with its reason.
 
-use super::accounts::{not_ready_reason, runtime_account, send_readiness};
+use super::accounts::{not_ready_reason, runtime_account, send_readiness_with};
 use super::audit::{AttemptOutcome, MessageKind, ENVIRONMENT_PROVIDER};
 use super::config::get_event_messaging_config;
 use super::keys::{tenant_key, TenantKey};
@@ -26,7 +26,7 @@ use deadpool_postgres::Client as DbClient;
 use deadpool_postgres::Transaction;
 use messaging::attempts::{decide, next_retry_at, AttemptRecord, Dispatch};
 use messaging::destination::Destination;
-use messaging::providers::{self, Endpoints};
+use messaging::providers::{self, Endpoints, ProviderPolicy, SimulationKey};
 use messaging::rate_limit::BucketShare;
 use messaging::sender::{
     preflight, ChannelSender, FailureKind, OutboundMessage, ProviderFailure, SendOutcome,
@@ -361,12 +361,23 @@ impl Dispatcher {
 
     pub async fn global() -> Result<&'static Dispatcher> {
         DISPATCHER
-            .get_or_try_init(|| async { Dispatcher::new(Endpoints::from_env()) })
+            .get_or_try_init(|| async {
+                let mut endpoints = Endpoints::from_env()?;
+                if endpoints.policy == ProviderPolicy::FAKE_ONLY {
+                    let master = crate::services::vault::get_master_secret().await?;
+                    endpoints.simulation_key = Some(SimulationKey::new(master.as_slice())?);
+                }
+                Dispatcher::new(endpoints)
+            })
             .await
     }
 
     pub fn http(&self) -> &reqwest::Client {
         &self.http
+    }
+
+    pub(super) fn configured_endpoints() -> Option<&'static Endpoints> {
+        DISPATCHER.get().map(|dispatcher| &dispatcher.endpoints)
     }
 }
 
@@ -1130,6 +1141,9 @@ pub async fn deliver_within(
                         };
                         (sender, last)
                     }
+                    None if dispatcher.endpoints.policy == ProviderPolicy::FAKE_ONLY => {
+                        return Err(providers::PROVIDER_CANNOT_BE_SIMULATED.to_string());
+                    }
                     None if matches!(channel, MessageChannel::EMAIL | MessageChannel::SMS) => {
                         (Box::new(EnvironmentSender { channel }), None)
                     }
@@ -1163,7 +1177,7 @@ pub async fn deliver_within(
         // (no account) are outside it.
         let blocker = match (&prepared, &account, policy.readiness) {
             (Ok(_), Some(account), ReadinessGate::CHECKED) => {
-                send_readiness(account, delivery.purpose).err()
+                send_readiness_with(account, delivery.purpose, &dispatcher.endpoints).err()
             }
             _ => None,
         };
@@ -1378,6 +1392,7 @@ mod tests {
         );
         // Viber's entered templates have no buttons.
         let viber = AccountSender::VIBER_INFOBIP {
+            provider_endpoint: Default::default(),
             base_url: "https://x.api.infobip.com".to_string(),
             sender: "COMELEC".to_string(),
             approved_templates: BTreeMap::from([(

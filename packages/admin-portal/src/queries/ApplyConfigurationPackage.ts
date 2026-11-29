@@ -38,6 +38,7 @@ export const APPLY_MANAGED_CONFIGURATION_PACKAGE = gql`
         $requirements: jsonb
         $encryptedPayloadSha256: String
         $previewTaskId: uuid!
+        $keepMessagingProviders: [String!]
     ) {
         apply_configuration_package(
             tenant_id: $tenantId
@@ -46,6 +47,7 @@ export const APPLY_MANAGED_CONFIGURATION_PACKAGE = gql`
             requirements: $requirements
             encrypted_payload_sha256: $encryptedPayloadSha256
             preview_task_id: $previewTaskId
+            keep_messaging_providers: $keepMessagingProviders
         ) {
             task_execution {
                 id

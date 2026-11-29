@@ -469,4 +469,49 @@ async fn delivered_keys_install_once_for_the_uploader_and_keep_the_account_prist
             .unwrap(),
         replay,
     );
+
+    let mut proposed = serde_json::to_value(&replacement).unwrap();
+    proposed["accounts"][0]["sender"]["provider_endpoint"] = serde_json::json!("FAKE_PROVIDER");
+    proposed["accounts"][0]["sender"]["region"] = serde_json::json!("eu-west-1");
+    proposed["accounts"][0]["name"] = serde_json::json!("Renamed synthetic email");
+    let proposed = parse(&serde_json::to_vec(&proposed).unwrap()).unwrap();
+    let proposed_sha = "dc".repeat(32);
+    let reference = "package:email".to_owned();
+    let keep = std::collections::BTreeSet::from([reference.clone()]);
+    let preview =
+        portable_registry::plan_with_credentials(&tx, tenant, &proposed_sha, &proposed, &keep)
+            .await
+            .unwrap();
+    assert_eq!(preview.provider_confirmations(), keep);
+    assert_eq!(preview.bindings[&reference].action, RegistryAction::Replace);
+    assert!(portable_registry::apply(
+        &tx,
+        tenant,
+        &proposed_sha,
+        &proposed,
+        &preview,
+        None,
+        &Default::default(),
+    )
+    .await
+    .unwrap()
+    .provider_confirmations()
+    .is_empty());
+    let retained = list_messaging_accounts(&tx, &tenant).await.unwrap();
+    assert_eq!(retained[0].name, "Renamed synthetic email");
+    assert_eq!(retained[0].sender, account.sender);
+    assert_eq!(retained[0].credentials, account.credentials);
+    assert_eq!(
+        read_secret(
+            &tx,
+            &tenant_text,
+            None,
+            &credential_secret_key(&account.id, CredentialName::AWS_SECRET_ACCESS_KEY),
+        )
+        .await
+        .unwrap()
+        .as_deref(),
+        Some(entry.aws_secret_access_key.as_str()),
+    );
+    tx.rollback().await.unwrap();
 }

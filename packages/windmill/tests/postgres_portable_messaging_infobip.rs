@@ -247,9 +247,8 @@ async fn delivered_infobip_keys_are_installed_and_their_accounts_arrive_checked(
     // account. It stays as its package declared it, ready to send, and the
     // check says it couldn't run.
     let offline = messaging::providers::Endpoints {
-        meta_graph: None,
         infobip: Some("http://127.0.0.1:9".to_string()),
-        aws: None,
+        ..Default::default()
     };
     let tx = client.transaction().await.unwrap();
     // The account delivered without its key can't send anyway: a check

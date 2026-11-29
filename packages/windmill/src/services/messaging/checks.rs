@@ -147,6 +147,7 @@ pub fn round_robin(due: Vec<DueAccount>) -> Vec<DueAccount> {
 pub async fn due_accounts(
     tx: &Transaction<'_>,
     now: DateTime<Utc>,
+    endpoints: &messaging::providers::Endpoints,
 ) -> anyhow::Result<Vec<DueAccount>> {
     let rows = tx
         .query(
@@ -176,7 +177,12 @@ pub async fn due_accounts(
             warn!(account = %id, "account status unreadable, checked as never checked: {error:#}");
             AccountCheck::default()
         });
-        if let Some(reason) = check_due(provider, &sender.identity(), &status, now) {
+        if let Some(reason) = check_due(
+            provider,
+            &super::accounts::check_identity(&sender, endpoints),
+            &status,
+            now,
+        ) {
             due.push(DueAccount {
                 tenant_id: row.try_get("tenant_id")?,
                 id,
@@ -201,7 +207,7 @@ pub async fn check_due_accounts(
 ) -> anyhow::Result<usize> {
     let started = Instant::now();
     let tx = client.transaction().await?;
-    let due = due_accounts(&tx, Utc::now()).await?;
+    let due = due_accounts(&tx, Utc::now(), &dispatcher.endpoints).await?;
     tx.commit().await?;
     let total = due.len();
     let mut checked = 0;
@@ -308,6 +314,7 @@ mod tests {
 
     fn sns(sender_id: &str) -> AccountSender {
         AccountSender::AWS_SNS {
+            provider_endpoint: Default::default(),
             sender_id: Some(sender_id.to_string()),
             origination_number: None,
             region: None,

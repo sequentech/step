@@ -37,6 +37,7 @@ pub struct PackageMessaging {
     digest: String,
     definitions: PortableMessagingAccounts,
     confirmed: Option<String>,
+    confirmed_providers: BTreeSet<String>,
     /// The protected staging document whose vault entry holds any
     /// credentials (AWS key pairs, Infobip API keys) delivered with this
     /// package. Set by the server, never the package.
@@ -111,6 +112,7 @@ impl PackageMessaging {
             digest,
             definitions,
             confirmed,
+            confirmed_providers: BTreeSet::new(),
             staged_document,
             actor,
             declared,
@@ -119,11 +121,17 @@ impl PackageMessaging {
         }
     }
 
+    pub(crate) fn with_confirmed_providers(mut self, references: BTreeSet<String>) -> Self {
+        self.confirmed_providers = references;
+        self
+    }
+
     /// A create or replacement which commits keys requires its verified
     /// sidecar. Reusing an exactly installed pair does not.
     fn needs_credentials(&self, plan: &PortableRegistryPlan) -> bool {
         self.definitions.accounts.iter().any(|definition| {
             definition.credential_commitment.is_some()
+                && !plan.keep_provider.contains(&definition.reference_key())
                 && plan
                     .bindings
                     .get(&definition.reference_key())
@@ -139,13 +147,22 @@ impl PackageMessaging {
         tx: &Transaction<'_>,
         plan: &PortableRegistryPlan,
     ) -> Result<Option<package_credentials::StagedCredentials>> {
+        self.load_credentials(tx, self.needs_credentials(plan))
+            .await
+    }
+
+    async fn load_credentials(
+        &self,
+        tx: &Transaction<'_>,
+        needs: bool,
+    ) -> Result<Option<package_credentials::StagedCredentials>> {
         package_credentials::load(
             tx,
             &self.tenant,
             &self.digest,
             self.staged_document.as_ref(),
             &self.definitions,
-            self.needs_credentials(plan),
+            needs,
             self.actor.as_deref(),
         )
         .await
@@ -170,18 +187,57 @@ impl PackageMessaging {
             )
             .await;
         }
-        let plan =
-            portable_registry::plan(tx, self.tenant, &self.digest, &self.definitions).await?;
+        use sequent_core::types::messaging::ProviderEndpoint;
+        for definition in &self.definitions.accounts {
+            let sender = definition.account_sender();
+            if sender.provider_endpoint() == Some(ProviderEndpoint::FAKE_PROVIDER) {
+                crate::services::messaging::dispatch::Dispatcher::global()
+                    .await?
+                    .endpoints
+                    .fake_address_for(&sender)?;
+            }
+        }
+        let staged = self.load_credentials(tx, false).await?;
+        let unavailable = self
+            .definitions
+            .accounts
+            .iter()
+            .filter(|definition| definition.credential_commitment.is_some())
+            .map(|definition| definition.reference_key())
+            .filter(|reference| {
+                staged
+                    .as_ref()
+                    .and_then(|staged| staged.get(reference))
+                    .is_none()
+            })
+            .collect();
+        let plan = portable_registry::plan_with_credentials(
+            tx,
+            self.tenant,
+            &self.digest,
+            &self.definitions,
+            &unavailable,
+        )
+        .await?;
         if let Some(expected) = &self.confirmed {
             ensure!(
                 sha256_hex(&serde_json::to_vec(&plan)?) == *expected,
                 "{STALE}"
             );
+            ensure!(
+                plan.provider_confirmations() == self.confirmed_providers,
+                "{}",
+                crate::postgres::messaging::ENDPOINT_CREDENTIALS_REASON
+            );
         }
         let pinned = self.snapshot.get_or_init(|| plan.clone());
         ensure!(pinned == &plan, "{STALE}");
         // Preview refuses a missing or mismatched sidecar now, not at Apply.
-        self.credentials(tx, &plan).await?;
+        ensure!(
+            staged.is_some() || !self.needs_credentials(&plan),
+            "{}",
+            package_credentials::NOT_ACCEPTED
+        );
         Ok(plan)
     }
 
@@ -216,9 +272,16 @@ impl PackageMessaging {
                     "channel": provider.channel(),
                     "action": binding.action,
                 });
+                if plan.keep_provider.contains(&definition.reference_key())
+                    && binding.action != RegistryAction::Reuse
+                {
+                    row["keep_provider"] = json!(true);
+                }
                 // Only which kind of credential is delivered: never a value,
                 // ID or digest.
-                if definition.credential_commitment.is_some() {
+                if definition.credential_commitment.is_some()
+                    && !plan.keep_provider.contains(&definition.reference_key())
+                {
                     row["credentials"] = match definition.sender.delivered_credential() {
                         Some(DeliveredCredentialKind::API_KEY) => json!("API_KEY"),
                         _ => json!("AWS_STATIC_KEY_PAIR"),
@@ -513,6 +576,7 @@ mod tests {
                 identity: Some(sender.identity()),
                 public_label: None,
                 messenger_page: None,
+                routing_blocker: None,
                 callback_blockers: vec![ReadinessBlocker::CALLBACK_NOT_CONFIGURED],
             });
             let mut row = json!({"channel":channel,"account_id":id,"purposes":["OTP","NOTICE"]});
@@ -542,6 +606,7 @@ mod tests {
         let plan = PortableRegistryPlan {
             tenant_id: tenant,
             package_sha256: digest.clone(),
+            keep_provider: BTreeSet::new(),
             bindings: BTreeMap::from([(
                 "package:email".into(),
                 PortableRegistryBinding {
@@ -706,6 +771,7 @@ mod tests {
                 identity: Some(sender.identity()),
                 public_label: None,
                 messenger_page: None,
+                routing_blocker: None,
                 callback_blockers: vec![ReadinessBlocker::CALLBACK_NOT_CONFIGURED],
             });
             channels.push(row);

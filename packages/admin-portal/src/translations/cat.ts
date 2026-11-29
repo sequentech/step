@@ -6622,6 +6622,16 @@ const catalanTranslation: TranslationType = {
             },
         },
         messaging: {
+            providerChoice: {
+                accountsSimulated:
+                    "Els comptes marcats com a Proveïdor simulat envien missatges simulats.",
+                fake: "Proveïdor simulat",
+                useFake: "Fes servir el proveïdor simulat",
+                useReal: "Fes servir el proveïdor real",
+                forced: "Aquest desplegament simula tots els missatges",
+                switchNeedsCredentials: "El canvi requereix credencials",
+                keepCurrent: "Mantén el proveïdor actual",
+            },
             channel: {
                 EMAIL: "Correu electrònic",
                 SMS: "SMS",
@@ -6671,6 +6681,7 @@ const catalanTranslation: TranslationType = {
                 NEEDS_APPROVED_TEMPLATE: "Necessita una plantilla aprovada",
                 UNSUPPORTED_PROVIDER: "Proveïdor no compatible: substituïu aquest compte",
                 CALLBACK_NOT_CONFIGURED: "Adreça de retorn no configurada",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Aquest desplegament no té cap proveïdor simulat",
                 REPORT_CREDENTIALS_MISSING: "Credencials d'informes no generades",
             },
             readiness: {
@@ -6889,6 +6900,7 @@ const catalanTranslation: TranslationType = {
                 NOT_SUBSCRIBED: "L'aplicació no està subscrita a la pàgina",
                 NUMBER_STATUS_NOT_READ: "No s'ha pogut llegir l'estat del número",
                 CALLBACK_NOT_CONFIGURED: "Adreça de retorn no configurada",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Aquest desplegament no té cap proveïdor simulat",
                 UNSUPPORTED_PROVIDER: "Proveïdor no compatible: substituïu aquest compte",
                 CREDENTIALS_FOLLOW_ENDPOINT:
                     "Torneu a introduir les credencials per a la nova adreça",

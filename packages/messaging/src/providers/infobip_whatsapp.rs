@@ -229,6 +229,7 @@ mod tests {
             id: "wa-1".to_string(),
             channel: MessageChannel::WHATSAPP,
             sender: AccountSender::WHATSAPP_INFOBIP {
+                provider_endpoint: Default::default(),
                 base_url: format!("{base_url}/"),
                 sender_number: "+447796344125".to_string(),
                 display_name: Some("COMELEC".to_string()),
