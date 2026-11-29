@@ -2,6 +2,8 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
 # Real administration portal download/upload with owned native trustees and public verification.
+# --sealed runs the sealed trustee keys journey instead, on the sealed overlay
+# (.devcontainer/docker-compose-ci-sealed.yml); it needs STEP_E2E_HSM_SERVICE_BIN.
 set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$ROOT"
@@ -14,13 +16,21 @@ controller="$STEP_E2E_PROJECT-server-custody"
 controller_started=0
 backend_args=()
 build_ui=true
+journeys=test
 for argument in "$@"; do
     case "$argument" in
         --skip-images|--skip-build) backend_args+=("$argument") ;;
         --skip-ui-build) build_ui=false ;;
-        *) echo "Supported options: --skip-images --skip-build --skip-ui-build" >&2; exit 2 ;;
+        --sealed) journeys=sealed ;;
+        *) echo "Supported options: --skip-images --skip-build --skip-ui-build --sealed" >&2; exit 2 ;;
     esac
 done
+if [[ "$journeys" == sealed ]]; then
+    [[ -n "${STEP_E2E_HSM_SERVICE_BIN:-}" && -x "$STEP_E2E_HSM_SERVICE_BIN" ]] || {
+        echo '--sealed needs STEP_E2E_HSM_SERVICE_BIN, an hsm-service binary built from sequentech/beyond' >&2; exit 2;
+    }
+    export STEP_E2E_COMPOSE_OVERLAY=${STEP_E2E_COMPOSE_OVERLAY:-$ROOT/.devcontainer/docker-compose-ci-sealed.yml}
+fi
 # Hold the project claim through browser execution and cleanup.
 if ! python3 "$ROOT/scripts/e2e/project_lock.py" --check "$STEP_E2E_PROJECT"; then
     exec python3 "$ROOT/scripts/e2e/project_lock.py" "$STEP_E2E_PROJECT" "$ROOT/scripts/e2e/run-server-custody.sh" "$@"
@@ -85,4 +95,4 @@ done
 [[ "$ready" == 1 ]] || { $DOCKER logs "$controller"; exit 1; }
 "${compose[@]}" run --rm --no-deps \
     --env STEP_E2E_SERVER_CUSTODY_BROWSER_URL=http://server-custody:9230 \
-    driver test
+    driver "$journeys"
