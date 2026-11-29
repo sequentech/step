@@ -11,8 +11,8 @@ mod schema;
 use deadpool_postgres::Transaction;
 use sequent_core::election_config::portable_messaging::PortableMessagingAccounts;
 use sequent_core::types::messaging::{
-    AccountCheck, AccountLimits, EventMessagingConfig, MessageChannel, ProviderApproval,
-    ReadinessPolicy,
+    AccountCheck, AccountLimits, EventMessagingConfig, MessageChannel, MessagingProvider,
+    ProviderApproval, ReadinessPolicy,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -26,6 +26,7 @@ use windmill::services::messaging::{
         import_event_messaging_config, preflight_import_event_messaging_config, ImportOutcome,
         MessagingConfigPermission, ProviderReadiness,
     },
+    dispatch::account_for,
     portable_registry::{self, RegistryAction},
 };
 use windmill::services::task_audit;
@@ -258,6 +259,20 @@ async fn portable_registry_preview_apply_and_rebind_never_send_or_modify_existin
                     && account.status == AccountCheck::default()
             })
     }));
+    // The package names the account of each channel in the event's
+    // configuration, so email and SMS go through its AWS accounts, though
+    // neither is the tenant's default: never the deployment's own sender.
+    for (channel, provider) in [
+        (MessageChannel::EMAIL, MessagingProvider::AWS_SES),
+        (MessageChannel::SMS, MessagingProvider::AWS_SNS),
+    ] {
+        let account = account_for(&tx, &tenant, Some(&persisted), channel)
+            .await
+            .unwrap()
+            .expect("the package's account for the channel");
+        assert_eq!((account.channel, account.provider), (channel, provider));
+        assert!(before.iter().any(|imported| imported.id == account.id));
+    }
     // A repeated apply after a fresh preview reuses all five actual rows.
     let repeated = portable_registry::plan(&tx, tenant, SHA, &definitions)
         .await
