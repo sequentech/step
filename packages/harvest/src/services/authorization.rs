@@ -6,7 +6,7 @@ use deadpool_postgres::Transaction;
 use rocket::http::Status;
 use rocket::response::status::Unauthorized;
 use sequent_core::ballot::{VotingStatus, VotingStatusChannel};
-use sequent_core::services::jwt::JwtClaims;
+use sequent_core::services::jwt::{decode_permission_labels, JwtClaims};
 use sequent_core::types::ceremonies::TrusteeKeysCustody;
 use sequent_core::types::permissions::{Permissions, VoterPermissions};
 use std::collections::HashSet;
@@ -178,6 +178,21 @@ pub async fn authorize_shared_custody_ceremony_creation(
     )
 }
 
+fn member_belongs_to_custody_post(
+    claims: &JwtClaims,
+    post: &str,
+) -> Result<(), (Status, String)> {
+    let labels = decode_permission_labels(claims);
+    if !labels.is_empty() && labels.iter().all(|label| label == post) {
+        Ok(())
+    } else {
+        Err((
+            Status::Forbidden,
+            ELECTION_OUTSIDE_PERMISSION_LABELS.to_string(),
+        ))
+    }
+}
+
 async fn keys_custody_scope(
     tx: &Transaction<'_>,
     claims: &JwtClaims,
@@ -230,7 +245,10 @@ pub async fn authorize_keys_ceremony_permission_labels(
         return Ok(());
     };
     if custody_requires_post_labels() {
-        keys_custody_post(&scope)?;
+        return member_belongs_to_custody_post(
+            claims,
+            keys_custody_post(&scope)?,
+        );
     }
     let allowed = PermissionLabels::from_claims(claims);
     if scope
@@ -303,6 +321,31 @@ pub async fn authorize_tally_custody_permission_labels(
 #[cfg(test)]
 mod shared_trustee_custody_tests {
     use super::*;
+
+    #[test]
+    fn a_member_must_have_only_the_post_label_for_their_custody() {
+        let base =
+            crate::test_claims::Claims::new("fixture-tenant", "fixture-user");
+        for labels in [&[][..], &["post-b"][..], &["post-a", "post-b"][..]] {
+            assert!(member_belongs_to_custody_post(
+                &crate::test_claims::Claims::new(
+                    "fixture-tenant",
+                    "fixture-user"
+                )
+                .permission_labels(labels)
+                .build(),
+                "post-a"
+            )
+            .is_err());
+        }
+        assert_eq!(
+            member_belongs_to_custody_post(
+                &base.permission_labels(&["post-a"]).build(),
+                "post-a"
+            ),
+            Ok(())
+        );
+    }
 
     #[test]
     fn shared_custody_requires_one_assigned_post() {
@@ -546,7 +589,7 @@ mod permission_label_tests {
 
 #[cfg(test)]
 pub(crate) mod test_claims {
-    use sequent_core::services::jwt::JwtClaims;
+    use sequent_core::services::jwt::{decode_permission_labels, JwtClaims};
     use sequent_core::types::ceremonies::TrusteeKeysCustody;
 
     pub(crate) const CALLER_TENANT_ID: &str =
