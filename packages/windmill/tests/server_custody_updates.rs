@@ -10,13 +10,21 @@
 mod schema;
 
 use deadpool_postgres::Transaction;
-use protocol_board::{
-    generate_manager, Committee, CustodyRequest, DkgBoard, RawTrusteeRecord, TrusteeActionKind,
-    TrusteeActionOutcome, TrusteeActionResult, TrusteeSecrets,
+use protocol_board::sealed_keys::{
+    trustee_keys_key_id, SealedTrusteeKeys, SEALED_TRUSTEE_KEYS_FORMAT,
 };
-use sequent_core::services::jwt::JwtClaims;
+use protocol_board::{
+    generate_manager, Committee, CustodyRequest, DkgBoard, RawTrusteeRecord, TrusteeActionFailure,
+    TrusteeActionKind, TrusteeActionOutcome, TrusteeActionResult, TrusteeSecrets,
+};
+use sequent_core::services::jwt::{JwtClaims, StringOrVec};
+use sequent_core::types::permissions::Permissions;
+use sequent_core::types::trustee_keys::{
+    TRUSTEE_KEYS_AUDIENCE, TRUSTEE_KEYS_CUSTODY_ANNOTATION, TRUSTEE_KEYS_PORTAL_CLIENT,
+};
 use serde_json::{json, Value};
 use uuid::Uuid;
+use windmill::services::trustee_registration::TrusteeKeysError;
 use windmill::services::trustee_updates::{
     self, RetryPolicy, ServerCustodyInput, ServerCustodyReply,
 };
@@ -109,6 +117,59 @@ impl Fixture {
         }
     }
 
+    /// Alice's sealed keys file for the keys ceremony.
+    fn sealed_file(&self) -> SealedTrusteeKeys {
+        SealedTrusteeKeys {
+            format: SEALED_TRUSTEE_KEYS_FORMAT.into(),
+            tenant_id: self.tenant.to_string(),
+            election_event_id: self.event.to_string(),
+            trustee: "alice".into(),
+            keys_ceremony_id: self.keys.to_string(),
+            key_id: trustee_keys_key_id(&self.tenant.to_string(), "alice"),
+            key_version: 1,
+            sealed_at: "2026-11-29T00:00:00Z".into(),
+            sealed: "c2VhbGVk".into(),
+        }
+    }
+
+    /// A member's upload of alice's sealed keys file for the keys ceremony.
+    fn sealed_upload(&self, retry_policy: RetryPolicy) -> ServerCustodyInput {
+        ServerCustodyInput {
+            custody_request_json: None,
+            sealed_trustee_keys_json: Some(serde_json::to_string(&self.sealed_file()).unwrap()),
+            retry_policy,
+            ..self.input(None)
+        }
+    }
+
+    /// Alice's keys are sealed to the HSM, and she is at `status` in the
+    /// keys ceremony.
+    async fn seal_alice(&self, tx: &Transaction<'_>, status: &str) {
+        let annotations = json!({ TRUSTEE_KEYS_CUSTODY_ANNOTATION: "HSM_SEALED" });
+        tx.execute(
+            "UPDATE sequent_backend.trustee SET annotations=COALESCE(annotations,'{}'::jsonb) || $2 WHERE id=$1",
+            &[&self.trustee, &annotations],
+        )
+        .await
+        .unwrap();
+        tx.execute(
+            "UPDATE sequent_backend.keys_ceremony SET status=jsonb_set(jsonb_set(status,'{trustees,0,keys_custody}','\"HSM_SEALED\"'),'{trustees,0,status}',to_jsonb($2::text)) WHERE id=$1",
+            &[&self.keys, &status],
+        )
+        .await
+        .unwrap();
+    }
+
+    /// The claims of alice's member after a step-up signed in at `auth_time`.
+    fn stepped_up(&self, auth_time: i64) -> JwtClaims {
+        let mut claims = self.claims.clone();
+        claims.acr = Permissions::GOLD_MFA.to_string();
+        claims.auth_time = Some(auth_time);
+        claims.aud = Some(StringOrVec::Single(TRUSTEE_KEYS_AUDIENCE.into()));
+        claims.azp = TRUSTEE_KEYS_PORTAL_CLIENT.into();
+        claims
+    }
+
     async fn tally(&self, tx: &Transaction<'_>) -> Uuid {
         let tally = Uuid::new_v4();
         tx.execute("INSERT INTO sequent_backend.tally_session(id,tenant_id,election_event_id,keys_ceremony_id,threshold,execution_status) VALUES ($1,$2,$3,$4,2,'STARTED')", &[&tally,&self.tenant,&self.event,&self.keys]).await.unwrap();
@@ -134,6 +195,13 @@ impl Fixture {
             },
         }
     }
+}
+
+fn assert_refused<T: std::fmt::Debug>(result: anyhow::Result<T>, expected: TrusteeKeysError) {
+    assert_eq!(
+        result.unwrap_err().downcast_ref::<TrusteeKeysError>(),
+        Some(&expected)
+    );
 }
 
 #[tokio::test]
@@ -217,6 +285,63 @@ async fn server_proof_is_durable_idempotent_and_leaves_human_approval_pending() 
             .await
             .is_err()
     );
+    tx.rollback().await.unwrap();
+}
+
+/// Polling a sealed upload doesn't spend the member's sign-in again. Once an
+/// open spent it, a new open with it or with an older sign-in is refused, and
+/// a new sign-in opens.
+#[tokio::test]
+async fn a_step_up_sign_in_opens_sealed_keys_once() {
+    let mut db = schema::pool().await.get().await.unwrap();
+    let tx = db.transaction().await.unwrap();
+    let f = Fixture::new(&tx).await;
+    f.seal_alice(&tx, "CUSTODY_REQUEST_RETRIEVED").await;
+    let now = chrono::Local::now().timestamp();
+    let bearer = Some("member-token");
+    let upload = f.sealed_upload(RetryPolicy::RetryFailed);
+    for input in [&upload, &f.sealed_upload(RetryPolicy::Keep)] {
+        assert!(matches!(
+            trustee_updates::request_server_custody(&tx, &f.stepped_up(now), input, bearer)
+                .await
+                .unwrap(),
+            ServerCustodyReply::Pending
+        ));
+    }
+    let open = trustee_updates::event_updates(&tx, &f.claims)
+        .await
+        .unwrap()
+        .actions
+        .into_iter()
+        .find(|action| matches!(action.action, TrusteeActionKind::OpenTrusteeKeys { .. }))
+        .expect("pending open");
+    let TrusteeActionKind::OpenTrusteeKeys { request, .. } = open.action else {
+        panic!("wrong action kind")
+    };
+    let failed = TrusteeActionResult {
+        id: open.id,
+        request,
+        outcome: TrusteeActionOutcome::Failed {
+            detail: "unavailable".into(),
+            code: Some(TrusteeActionFailure::HsmUnavailable),
+        },
+    };
+    trustee_updates::submit_action_result(&tx, &f.claims, &failed)
+        .await
+        .unwrap();
+    for auth_time in [now, now - 1] {
+        assert_refused(
+            trustee_updates::request_server_custody(&tx, &f.stepped_up(auth_time), &upload, bearer)
+                .await,
+            TrusteeKeysError::StepUp,
+        );
+    }
+    assert!(matches!(
+        trustee_updates::request_server_custody(&tx, &f.stepped_up(now + 1), &upload, bearer)
+            .await
+            .unwrap(),
+        ServerCustodyReply::Pending
+    ));
     tx.rollback().await.unwrap();
 }
 

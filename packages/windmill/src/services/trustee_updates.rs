@@ -47,6 +47,9 @@ const SEAL_ACTION_PREFIX: &str = "seal:";
 const SEALED_KEYS_VAULT_PREFIX: &str = "trustee-sealed-keys:";
 /// The vault key of a pending open's member token and file, by action.
 const OPEN_VAULT_PREFIX: &str = "trustee-keys-open:";
+/// The trustee annotation that keeps, by member, the sign-in time of the last
+/// step-up an upload spent on an open.
+const SPENT_STEP_UP_PREFIX: &str = "trustee-keys:spent-step-up:";
 const IMPORTED_CEREMONY_ORIGINS: &str = "protocol:imported-ceremony-origins";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -273,6 +276,51 @@ fn sealed_marker_key(trustee_id: &str) -> String {
 
 fn seal_action_id(keys_ceremony_id: &str) -> String {
     format!("{SEAL_ACTION_PREFIX}{keys_ceremony_id}")
+}
+
+fn spent_step_up_key(member: &str) -> String {
+    format!("{SPENT_STEP_UP_PREFIX}{member}")
+}
+
+/// Whether a step-up signed in at `auth_time` may still open keys, when the
+/// last one spent was signed in at `spent`.
+fn unspent(spent: Option<i64>, auth_time: i64) -> bool {
+    spent.is_none_or(|spent| spent < auth_time)
+}
+
+/// Spend `member`'s step-up signed in at `auth_time` on one open, or refuse
+/// it as [`TrusteeKeysError::StepUp`]. The trustee's row stays locked until
+/// the transaction ends, so concurrent uploads can't spend the same sign-in.
+async fn spend_step_up(
+    tx: &Transaction<'_>,
+    tenant: &str,
+    trustee_id: &str,
+    member: &str,
+    auth_time: i64,
+) -> Result<()> {
+    let tenant = Uuid::parse_str(tenant)?;
+    let trustee_id = Uuid::parse_str(trustee_id)?;
+    let key = spent_step_up_key(member);
+    let row = tx
+        .query_opt(
+            "SELECT annotations->>($3::text) AS spent FROM sequent_backend.trustee WHERE tenant_id=$1 AND id=$2 FOR UPDATE",
+            &[&tenant, &trustee_id, &key],
+        )
+        .await?
+        .ok_or_else(|| anyhow!("No such trustee"))?;
+    let spent = row
+        .try_get::<_, Option<String>>("spent")?
+        .map(|spent| spent.parse::<i64>())
+        .transpose()
+        .context("Invalid spent step-up")?;
+    ensure!(unspent(spent, auth_time), TrusteeKeysError::StepUp);
+    let value = json!({ key: auth_time.to_string() });
+    tx.execute(
+        "UPDATE sequent_backend.trustee SET annotations=COALESCE(annotations,'{}'::jsonb) || $3 WHERE tenant_id=$1 AND id=$2",
+        &[&tenant, &trustee_id, &value],
+    )
+    .await?;
+    Ok(())
 }
 
 fn has_marker(annotations: &Option<Value>, key: &str) -> bool {
@@ -567,7 +615,8 @@ async fn save_annotation(
 /// Queue a proof, or return its result. This never advances the ceremony:
 /// the operator must submit the result through the existing approval gate.
 /// A sealed keys file also needs the member's step-up token, `bearer`, which
-/// the trustee's runner hands to the HSM service to open the keys.
+/// the trustee's runner hands to the HSM service to open the keys. Each
+/// step-up sign-in opens keys once: the upload that queues an open spends it.
 pub async fn request_server_custody(
     tx: &Transaction<'_>,
     claims: &JwtClaims,
@@ -598,13 +647,14 @@ pub async fn request_server_custody(
             );
             validate_sealed_file(&file, &trusted)?;
             trustee_keys_step_up_at(claims, Local::now()).map_err(|_| TrusteeKeysError::StepUp)?;
+            let auth_time = claims.auth_time.ok_or(TrusteeKeysError::StepUp)?;
             let token = bearer.ok_or(TrusteeKeysError::StepUp)?;
-            Some((file, token))
+            Some((file, token, auth_time))
         }
     };
     let file_sha256 = sealed
         .as_ref()
-        .map(|(file, _)| serde_json::to_string(file).map(|text| sha256_hex(&text)))
+        .map(|(file, _, _)| serde_json::to_string(file).map(|text| sha256_hex(&text)))
         .transpose()?;
     let now = Local::now().timestamp();
     if let Some(mut action) = readable_action(&annotations, &key) {
@@ -639,11 +689,10 @@ pub async fn request_server_custody(
         file_sha256,
         expires_at: None,
     };
-    if let Some((file, token)) = sealed {
+    if let Some((file, token, auth_time)) = sealed {
+        spend_step_up(tx, tenant, &trustee.id, &claims.sub, auth_time).await?;
         action.kind = StoredActionKind::OpenTrusteeKeys;
-        action.expires_at = claims
-            .auth_time
-            .map(|auth_time| auth_time + TRUSTEE_KEYS_MAX_AUTH_AGE_SECONDS);
+        action.expires_at = Some(auth_time + TRUSTEE_KEYS_MAX_AUTH_AGE_SECONDS);
         let entry = OpenEntry {
             token: token.to_string(),
             member: claims.sub.clone(),
@@ -1110,5 +1159,13 @@ mod tests {
         assert!(action.expired(1_000));
         action.expires_at = None;
         assert!(action.expired(0));
+    }
+
+    #[test]
+    fn a_step_up_opens_once_and_none_signed_in_before_the_last_spent_one() {
+        assert!(unspent(None, 1_000));
+        assert!(unspent(Some(999), 1_000));
+        assert!(!unspent(Some(1_000), 1_000));
+        assert!(!unspent(Some(1_001), 1_000));
     }
 }
