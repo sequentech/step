@@ -177,10 +177,14 @@ test.describe("voter list reconciliation operator", () => {
         expect(
             portal.graphql.callsTo("CreateExternalReconciliationImport").map((c) => c.variables)
         ).toEqual([{election_event_id: IDS.event, document_id: first.upload}])
-        expect(portal.graphql.callsTo("FetchDocument").map((c) => c.variables)).toEqual([
-            {electionEventId: IDS.event, documentId: first.diff},
-            {electionEventId: IDS.event, documentId: patchId},
-        ])
+        const [diffRead, ...patchReads] = portal.graphql.callsTo("FetchDocument")
+        expect(diffRead?.variables).toEqual({electionEventId: IDS.event, documentId: first.diff})
+        // DownloadDocument may refetch the patch URL after the document metadata arrives.
+        // The initial diff must come first and every later read must be for this same patch.
+        expect(patchReads.length).toBeGreaterThan(0)
+        for (const read of patchReads) {
+            expect(read.variables).toEqual({electionEventId: IDS.event, documentId: patchId})
+        }
         expect(portal.graphql.callsTo("ApplyExternalReconciliationChanges")).toHaveLength(0)
         expectRole(portal, "CreateExternalReconciliationImport", "admin-user")
     })
