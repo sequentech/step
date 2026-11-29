@@ -78,6 +78,13 @@ def election_event(voting_portal_url, tag):
     )
 
     _name(event["election_event"], f"Backend E2E {tag}")
+    # These journeys close only the ONLINE channel of elections that also
+    # enable kiosk and telephone, and run a tally inside the grace election's
+    # 15 minute grace period. Under the Seal at close default (#4445) a seal
+    # waits for every enabled channel to close and for the grace period to
+    # end, and the tally refuses until each box's seal is on the board. These
+    # journeys test the tally, not the seal, so the event says it doesn't seal.
+    event["election_event"]["presentation"]["ballot_box_seal_policy"] = "do-not-seal"
     grace = copy.deepcopy(main)
     grace["id"] = str(uuid.uuid4())
     elections = {"main": main, "grace": grace}
