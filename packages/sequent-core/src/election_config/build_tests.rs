@@ -1833,6 +1833,88 @@ fn the_permission_matrix_is_transposed_into_the_platform_shape() {
 }
 
 #[test]
+fn an_unticked_permission_is_not_granted() {
+    // The Architect's Roles screen writes FALSE for a role left unticked; a
+    // spreadsheet holds it as a boolean or as text.
+    let bundle = built(&with_sheet(
+        "Permissions",
+        vec![
+            vec![text("permission"), text("admin"), text("auditor")],
+            vec![text("election:read"), text("x"), Cell::Bool(false)],
+            vec![text("election:write"), text("x"), text("FALSE")],
+            vec![text("election:delete"), text("x"), text(" false ")],
+        ],
+    ));
+    let permissions = bundle.role_permissions.expect("a permissions table");
+    assert_eq!(
+        permissions.rows,
+        vec![
+            vec![
+                "admin".to_string(),
+                "election:read|election:write|election:delete".to_string()
+            ],
+            vec!["auditor".to_string(), String::new()],
+        ]
+    );
+}
+
+#[test]
+fn a_no_or_a_zero_is_unticked_too() {
+    let bundle = built(&with_sheet(
+        "Permissions",
+        vec![
+            vec![text("permission"), text("admin"), text("auditor")],
+            vec![text("election:read"), text("x"), text("no")],
+            vec![text("election:write"), text("x"), text(" NO ")],
+            vec![text("election:delete"), text("x"), text("No")],
+            vec![text("tally:read"), text("x"), text("0")],
+            vec![text("tally:start"), text("x"), text(" 0 ")],
+            vec![text("keys:read"), text("x"), Cell::Int(0)],
+            vec![text("logs:read"), text("x"), Cell::Float(0.0)],
+        ],
+    ));
+    let permissions = bundle.role_permissions.expect("a permissions table");
+    assert_eq!(
+        permissions.rows,
+        vec![
+            vec![
+                "admin".to_string(),
+                "election:read|election:write|election:delete|tally:read|\
+                 tally:start|keys:read|logs:read"
+                    .to_string()
+            ],
+            vec!["auditor".to_string(), String::new()],
+        ]
+    );
+}
+
+#[test]
+fn every_other_tick_still_grants_its_permission() {
+    let bundle = built(&with_sheet(
+        "Permissions",
+        vec![
+            vec![text("permission"), text("auditor")],
+            vec![text("election:read"), text("TRUE")],
+            vec![text("election:write"), Cell::Bool(true)],
+            vec![text("keys:read"), text("X")],
+            vec![text("tally:read"), text("yes")],
+            vec![text("tally:start"), Cell::Int(1)],
+            vec![text("logs:read"), text("\u{2713}")],
+        ],
+    ));
+    let permissions = bundle.role_permissions.expect("a permissions table");
+    assert_eq!(
+        permissions.rows,
+        vec![vec![
+            "auditor".to_string(),
+            "election:read|election:write|keys:read|tally:read|tally:start|\
+             logs:read"
+                .to_string()
+        ]]
+    );
+}
+
+#[test]
 fn a_permission_matrix_with_no_roles_says_what_it_expected() {
     let report = refused(&with_sheet(
         "Permissions",
