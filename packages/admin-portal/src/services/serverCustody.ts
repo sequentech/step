@@ -116,8 +116,9 @@ export interface ITrusteeKeysStepUp {
     /** Whether the member's token carries a step-up the platform still accepts,
      * that no earlier upload used. */
     isFresh: () => boolean
-    /** Marks the token's step-up as used, by the upload about to be sent. */
-    spend: () => void
+    /** Marks the token's step-up as used, by the upload about to be sent.
+     * Returns whether it was marked: an upload that cannot mark it is not sent. */
+    spend: () => boolean
     /** Saves the upload and leaves for the sign-in. */
     start: (text: string) => Promise<void>
 }
@@ -236,7 +237,9 @@ export async function resolveCustodyFile(
         : {custody_request_json: text}
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
         if (signal?.aborted) throw cancellation(signal)
-        if (sealed && attempt === 0) stepUp?.spend()
+        if (sealed && attempt === 0 && !stepUp?.spend()) {
+            throw new ServerCustodyError(EServerCustodyFailure.StepUpRequired)
+        }
         let reply: IServerCustodyReply
         try {
             reply = await abortable(

@@ -65,7 +65,7 @@ beforeEach(() => {
     window.sessionStorage.clear()
     mockRequest.mockReset()
     mockFresh.mockReset().mockReturnValue(false)
-    mockSpend.mockReset()
+    mockSpend.mockReset().mockReturnValue(true)
     mockReauth.mockReset().mockResolvedValue(undefined)
 })
 
@@ -232,6 +232,7 @@ describe("useServerCustodyProof", () => {
         mockFresh.mockImplementation(() => !spent)
         mockSpend.mockImplementation(() => {
             spent = true
+            return true
         })
         mockRequest.mockResolvedValue(ready)
         const {result} = render()
@@ -328,6 +329,42 @@ describe("useServerCustodyProof", () => {
             reason: EServerCustodyFailure.Cancelled,
         })
         expect(mockRequest).not.toHaveBeenCalled()
+    })
+
+    it("keeps a ceremony's saved upload for that ceremony only", async () => {
+        saveTrusteeKeysUpload(window.sessionStorage, keysScope, sealedFile, Date.now())
+        const {result, rerender} = render()
+        await waitFor(() => expect(result.current.savedUpload).toBe(sealedFile))
+        rerender({current: {...keysScope, keys_ceremony_id: "other"}})
+        expect(result.current.savedUpload).toBeNull()
+    })
+
+    it("signs in again only for an upload made for the ceremony on screen", async () => {
+        mockFresh.mockReturnValue(true)
+        mockRequest.mockResolvedValue(reply({status: "FAILED", code: "SIGN_IN_AGAIN"}))
+        const {result, rerender} = render()
+        await settle(() => result.current.resolve(sealedFile))
+        rerender({current: {...keysScope, keys_ceremony_id: "other"}})
+        let error: unknown
+        await act(async () => {
+            error = await result.current.signInAgain().catch((failure: unknown) => failure)
+        })
+        expect(error).toMatchObject({reason: EServerCustodyFailure.StepUpRequired})
+        expect(mockReauth).not.toHaveBeenCalled()
+        expect(window.sessionStorage.length).toBe(0)
+    })
+
+    it("keeps the saved upload when it refuses an upload for a ceremony the screen left", async () => {
+        const otherScope = {...keysScope, keys_ceremony_id: "other"}
+        const {result, rerender} = render()
+        const stale = result.current.resolve
+        saveTrusteeKeysUpload(window.sessionStorage, otherScope, sealedFile, Date.now())
+        rerender({current: otherScope})
+        await waitFor(() => expect(result.current.savedUpload).toBe(sealedFile))
+        expect(await settle(() => stale(custodyFile))).toMatchObject({
+            reason: EServerCustodyFailure.Cancelled,
+        })
+        expect(result.current.savedUpload).toBe(sealedFile)
     })
 
     it("lets a new upload replace one still waiting", async () => {

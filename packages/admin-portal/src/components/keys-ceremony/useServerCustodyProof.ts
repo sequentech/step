@@ -28,6 +28,12 @@ import {
     trusteeKeysUploadTarget,
 } from "@/services/trusteeKeysStepUp"
 
+/** An upload, with the scope it was made or saved for. */
+interface IScopedUpload {
+    scopeId: string
+    text: string
+}
+
 export const useServerCustodyProof = (scope: IServerCustodyScope) => {
     const {t} = useTranslation()
     const {hasFreshTrusteeKeysStepUp, spendTrusteeKeysStepUp, reauthForTrusteeKeys} =
@@ -37,8 +43,8 @@ export const useServerCustodyProof = (scope: IServerCustodyScope) => {
         {object: IServerCustodyInput}
     >(REQUEST_SERVER_CUSTODY)
     const [phase, setPhase] = useState(EServerCustodyPhase.Idle)
-    const [savedUpload, setSavedUpload] = useState<string | null>(null)
-    const lastUpload = useRef<string | null>(null)
+    const [savedUpload, setSavedUpload] = useState<IScopedUpload | null>(null)
+    const lastUpload = useRef<IScopedUpload | null>(null)
     const controller = useRef<AbortController | null>(null)
     const {election_event_id, keys_ceremony_id, tally_session_id} = scope
     const scopeId = `${election_event_id}:${keys_ceremony_id ?? ""}:${tally_session_id ?? ""}`
@@ -57,8 +63,8 @@ export const useServerCustodyProof = (scope: IServerCustodyScope) => {
             {election_event_id, keys_ceremony_id, tally_session_id},
             Date.now()
         )
-        if (upload !== null) setSavedUpload(upload)
-    }, [election_event_id, keys_ceremony_id, tally_session_id])
+        if (upload !== null) setSavedUpload({scopeId, text: upload})
+    }, [election_event_id, keys_ceremony_id, tally_session_id, scopeId])
 
     const signIn = useCallback(
         async (text: string) => {
@@ -84,11 +90,11 @@ export const useServerCustodyProof = (scope: IServerCustodyScope) => {
 
     const resolve = useCallback(
         async (text: string, origin = ETrusteeKeysUploadOrigin.Member) => {
-            setSavedUpload(null)
             if (activeScope.current !== scopeId) {
                 throw new ServerCustodyError(EServerCustodyFailure.Cancelled)
             }
-            lastUpload.current = text
+            setSavedUpload(null)
+            lastUpload.current = {scopeId, text}
             controller.current?.abort()
             const current = new AbortController()
             controller.current = current
@@ -170,11 +176,12 @@ export const useServerCustodyProof = (scope: IServerCustodyScope) => {
 
     /** Signs in again for the last upload, which then resumes on return. */
     const signInAgain = useCallback(async () => {
-        if (lastUpload.current === null) {
+        const last = lastUpload.current
+        if (last?.scopeId !== scopeId) {
             throw new ServerCustodyError(EServerCustodyFailure.StepUpRequired)
         }
         try {
-            await signIn(lastUpload.current)
+            await signIn(last.text)
         } catch (error) {
             const failure =
                 error instanceof ServerCustodyError
@@ -185,7 +192,12 @@ export const useServerCustodyProof = (scope: IServerCustodyScope) => {
             })
             throw failure
         }
-    }, [signIn, t])
+    }, [signIn, scopeId, t])
 
-    return {resolve, phase, savedUpload, signInAgain}
+    return {
+        resolve,
+        phase,
+        savedUpload: savedUpload?.scopeId === scopeId ? savedUpload.text : null,
+        signInAgain,
+    }
 }

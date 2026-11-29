@@ -103,8 +103,9 @@ export interface AuthContextValues {
      * trustee keys, and that no earlier upload used. */
     hasFreshTrusteeKeysStepUp: () => boolean
 
-    /** Marks the token's step-up as used, so that the next upload signs in again. */
-    spendTrusteeKeysStepUp: () => void
+    /** Marks the token's step-up as used, so that the next upload signs in
+     * again. Returns whether it was marked. */
+    spendTrusteeKeysStepUp: () => boolean
 
     /** Sign in again with password and authenticator, for opening trustee keys. */
     reauthForTrusteeKeys: (redirectUri: string) => Promise<void>
@@ -134,7 +135,7 @@ const defaultAuthContextValues: AuthContextValues = {
     isGoldUser: () => false,
     reauthWithGold: async () => {},
     hasFreshTrusteeKeysStepUp: () => false,
-    spendTrusteeKeysStepUp: () => {},
+    spendTrusteeKeysStepUp: () => false,
     reauthForTrusteeKeys: async () => {},
     initKeycloak: async (tenantId: string) => {
         return false
