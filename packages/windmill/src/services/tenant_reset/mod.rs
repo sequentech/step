@@ -14,13 +14,15 @@
 //!    annotations, since the next step deletes the rows that name it;
 //! 2. purge and restore: the tenant's rows are deleted and the baseline's
 //!    rows put back, in one transaction;
-//! 3. external cleanup: electoral-log databases, protocol boards, stored
-//!    files and election event realms; then the tenant realm is put back;
+//! 3. external cleanup: electoral-log databases, protocol boards and their
+//!    message bodies, stored files and election event realms; then the
+//!    tenant realm is put back;
 //! 4. finish: the audit entry, and the tenant is ACTIVE again.
 //!
 //! A reset that fails leaves the tenant RESETTING. It is never rolled back:
 //! running it again (every step is idempotent) finishes it.
 
+pub mod board_bodies;
 pub mod realm;
 
 use crate::postgres::tenant_reset::{
@@ -167,6 +169,9 @@ pub struct ResetSummary {
     pub election_events: usize,
     pub electoral_log_databases_dropped: usize,
     pub boards_deleted: usize,
+    /// Message bodies deleted from b4's bucket.
+    #[serde(default)]
+    pub board_bodies_deleted: usize,
     pub realms_deleted: Vec<String>,
     pub realm: RealmRestoreSummary,
     /// What the reset could not clean, for the admin to know.
@@ -585,7 +590,7 @@ async fn annotate_task(tx: &Transaction<'_>, task: &Uuid, key: &str, value: Valu
 }
 
 /// Deletes protocol boards and their messages from the board database. The
-/// message bodies kept in the board service's own bucket are not reached.
+/// bodies of large messages, in b4's bucket, go next (`board_bodies`).
 async fn delete_boards(names: &BTreeSet<String>) -> Result<usize> {
     if names.is_empty() {
         return Ok(0);
@@ -774,10 +779,18 @@ pub async fn run_reset(
     // 3. External cleanup.
     summary.electoral_log_databases_dropped = drop_electoral_logs(tenant_id, &manifest).await?;
     summary.boards_deleted = delete_boards(&manifest.board_names).await?;
-    if !manifest.board_names.is_empty() {
-        summary
-            .not_cleaned
-            .push("protocol board message bodies in the board service's bucket".into());
+    // After the rows, so b4 never serves a message without its body. The
+    // manifest keeps the boards' names for a retry.
+    match board_bodies::BodyStoreSettings::from_env()? {
+        Some(store) => {
+            summary.board_bodies_deleted =
+                board_bodies::delete_board_bodies(&store, &manifest.board_names).await?;
+        }
+        None if !manifest.board_names.is_empty() => summary.not_cleaned.push(format!(
+            "protocol board message bodies in the board service's bucket ({} is not set)",
+            board_bodies::BUCKET_ENV
+        )),
+        None => {}
     }
     delete_files(tenant_id, &manifest).await?;
     let keycloak = KeycloakAdminClient::pub_new().await?;

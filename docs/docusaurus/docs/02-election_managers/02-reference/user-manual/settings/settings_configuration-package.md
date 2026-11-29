@@ -122,3 +122,13 @@ harvest and windmill:
 |---|---|---|
 | `TENANT_RESET_ENABLED` | on | Set to `false` to turn resets off. While they are off, the pre-import state is not recorded either, so a tenant that gets its first package then can't be reset later. |
 | `TENANT_RESET_ALLOW_BALLOTS` | off | Set to `true` to let a reset erase cast or sealed ballots after the administrator types `ERASE BALLOTS`. |
+
+The bulletin board (b4) keeps the bodies of large messages in S3, under `<board>/messages/`.
+A reset deletes those of the tenant's boards when windmill is told where they are, with the
+values b4 itself uses:
+
+| Windmill variable | b4 variable | When unset |
+|---|---|---|
+| `WBRAID_B4_S3_BUCKET` | `S3_BUCKET_NAME` | The bodies are left in the bucket, and the reset's summary says so. |
+| `WBRAID_B4_S3_ENDPOINT_URL` | `AWS_ENDPOINT_URL` | AWS's own S3 endpoint. |
+| `WBRAID_B4_S3_ACCESS_KEY_ID`, `WBRAID_B4_S3_SECRET_ACCESS_KEY` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Windmill's own AWS credentials, which must be allowed to list and delete those keys. |
