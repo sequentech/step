@@ -694,7 +694,7 @@ pub async fn get_panel(
         .filter(|signer| signer.eligible_for(request.permission_label.as_deref()))
         .filter(
             |signer| match (request.action.is_trustee(), &trustee_name) {
-                (true, Some(trustee)) => signer.username == *trustee,
+                (true, Some(trustee)) => signer.trustee.as_ref() == Some(trustee),
                 _ => true,
             },
         )
