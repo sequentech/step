@@ -125,19 +125,22 @@ fn in_production() -> Reply {
 /// The dispatcher reads it once per process: only in an isolated test,
 /// before the first request.
 async fn page_found() -> TestServer {
+    let server = TestServer::start(page_check_replies()).await;
+    set_test_simulator(&server.base_url);
+    server
+}
+
+fn page_check_replies() -> Vec<Reply> {
     // The Page, then `debug_token`: a replacing token must be able to send
     // (R5-11).
-    let server = TestServer::start(vec![
+    vec![
         Reply::Json(200, json!({"id": "page-1", "name": "Elections"})),
         Reply::Json(
             200,
             json!({"data": {"is_valid": true, "expires_at": 0,
                             "scopes": ["pages_messaging"]}}),
         ),
-    ])
-    .await;
-    set_test_simulator(&server.base_url);
-    server
+    ]
 }
 
 /// The loopback provider, as the deployment's AWS endpoint. The dispatcher
@@ -2275,10 +2278,21 @@ async fn changes_whose_commit_fails_are_not_reported_as_done() {
         http::Exchange::json("PUT", &realm, 204, json!({})),
     ]);
     std::env::set_var("KEYCLOAK_URL", &peer.url);
-    // Set before the first request: the dispatcher reads them once. The
-    // replaced token's check connects, so the save reaches its commit.
-    let _graph = page_found().await;
-    let _sns = sns_answering(vec![in_production()]).await;
+    // The deployment's one simulator answers the Page check and then SNS.
+    // The replacement token connects, so the save reaches its commit.
+    let mut replies = page_check_replies();
+    replies.extend([
+        Reply::Json(200, json!({"data": [{"id": "app-1"}]})),
+        Reply::Json(
+            200,
+            json!({"data": [{"get_started": {"payload": "GET_STARTED"}}]}),
+        ),
+        Reply::Json(200, json!({"data": []})),
+        Reply::Json(200, json!({"id": "page-1"})),
+        in_production(),
+    ]);
+    let simulator = TestServer::start(replies).await;
+    set_test_simulator(&simulator.base_url);
     let client = services.client().await;
     let (id, _) = meta_account(&client, &event).await;
     let texts = texts_account(&client, &event).await;
@@ -2340,6 +2354,12 @@ async fn changes_whose_commit_fails_are_not_reported_as_done() {
     assert_eq!(stored_config(&services, &event).await, None);
     // The realm had already taken the publication when the commit failed.
     assert_eq!(peer.finish().len(), 3);
+    assert!(simulator
+        .requests()
+        .last()
+        .unwrap()
+        .path
+        .starts_with("/aws"));
 }
 
 #[rocket::async_test]
