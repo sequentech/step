@@ -1371,6 +1371,8 @@ pub struct CallbackStatusOutput {
     accounts: Vec<AccountCallbackStatus>,
     fake_provider_available: bool,
     provider_policy: String,
+    /// Channels simulated whatever their accounts' choice.
+    simulated_channels: Vec<MessageChannel>,
 }
 
 /// For the event tab, Logs and Settings (`messaging-config-read` or
@@ -1403,6 +1405,11 @@ pub async fn messaging_callback_status(
     Ok(Json(CallbackStatusOutput {
         fake_provider_available: endpoints.fake_provider.is_some(),
         provider_policy: endpoints.policy.to_string(),
+        simulated_channels: endpoints
+            .simulated_channels
+            .iter()
+            .copied()
+            .collect(),
         accounts: accounts
             .iter()
             .map(|account| {

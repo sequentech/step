@@ -401,6 +401,11 @@ characters. A sealed runner refuses `TRUSTEE_PASSWORD`, `TRUSTEE_PASSWORD_FILE`,
 `TRUSTEE_OTP_FILE`, `TRUSTEE_CONFIG_PATH` and `--trustee-config`, and writes no
 keys file.
 
+The trustee image's command starts a sealed runner with
+`trustee start --b4-url "$B4_URL"`, and no keys file. It does so for any
+`TRUSTEE_KEYS_CUSTODY` but `SELF_HELD`; `trustee start` then refuses a value it
+does not know.
+
 The runner's client has a service account with the trustee's `trustee` and
 `tenant-id` claims and the `trustee-ceremony` and `trustee-keys-register`
 roles. The HSM service's policy lists each runner's certificate as a

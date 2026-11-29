@@ -12,6 +12,7 @@ import {
     EOutOfWindowPolicy,
     EProviderApproval,
     EProviderEndpoint,
+    EProviderPolicy,
     EReadinessBlocker,
     EReadinessPolicy,
     ERecipientKind,
@@ -37,6 +38,7 @@ import {
     withCallbackStatus,
     channelStatisticsKey,
     deliverySummary,
+    deploymentSimulates,
     emptyEventMessagingConfig,
     enabledChannels,
     hasWebhook,
@@ -54,6 +56,7 @@ import {
     supportsOutOfWindow,
     templateFor,
     typedCredentials,
+    usesFakeProvider,
     validateEventMessagingConfig,
 } from "./messaging"
 
@@ -1203,6 +1206,35 @@ describe("check identity (R5-09)", () => {
         expect(checkIsFor(legacy, fake)).toBe(false)
         expect(checkIsFor({...legacy, details: {identity: fake}}, real)).toBe(false)
         expect(checkIsFor({...legacy, details: {identity: fake}}, fake)).toBe(true)
+    })
+
+    it("checks a simulated channel's account for the fake endpoint, and the others for theirs", () => {
+        const simulating = {
+            fake_provider_available: true,
+            provider_policy: EProviderPolicy.ANY,
+            simulated_channels: [EMessageChannel.WHATSAPP, EMessageChannel.VIBER],
+        }
+        const email = {provider: EMessagingProvider.AWS_SES as const, from_address: "a@example.org"}
+        expect(usesFakeProvider(sender("2"), simulating)).toBe(true)
+        expect(accountIdentity(sender("2"), simulating).ids.provider_endpoint).toBe("FAKE_PROVIDER")
+        expect(usesFakeProvider(email, simulating)).toBe(false)
+        expect(deploymentSimulates(EMessagingProvider.AWS_SES, simulating)).toBe(false)
+        expect(deploymentSimulates(EMessagingProvider.VIBER_INFOBIP, simulating)).toBe(true)
+        expect(
+            deploymentSimulates(EMessagingProvider.AWS_SES, {
+                ...simulating,
+                provider_policy: EProviderPolicy.FAKE_ONLY,
+            })
+        ).toBe(true)
+        const older = {fake_provider_available: true, provider_policy: EProviderPolicy.ANY}
+        expect(deploymentSimulates(EMessagingProvider.WHATSAPP_CLOUD_API, older)).toBe(false)
+        expect(
+            deploymentSimulates(EMessagingProvider.WHATSAPP_CLOUD_API, {
+                ...older,
+                simulated_channels: null,
+            })
+        ).toBe(false)
+        expect(deploymentSimulates(EMessagingProvider.WHATSAPP_CLOUD_API, null)).toBe(false)
     })
 
     it("makes an account whose check was of another number ready for nothing", () => {

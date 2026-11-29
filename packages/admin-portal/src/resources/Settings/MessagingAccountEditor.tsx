@@ -40,7 +40,6 @@ import {
     EMessagingProvider,
     EProviderApproval,
     EProviderEndpoint,
-    EProviderPolicy,
     EViberContentMode,
     IMessagingAccount,
     IMessagingProviderDeployment,
@@ -49,6 +48,7 @@ import {
 } from "@/types/messaging"
 import {
     accountApproval,
+    deploymentSimulates,
     hasWebhook,
     isMetaProvider,
     isUnsupportedProvider,
@@ -855,7 +855,7 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
     const unsupported = isUnsupportedProvider(values.provider)
     const disabled = !canWrite || saving || unsupported
     const providerDeployment = deployment ?? account?.provider_deployment
-    const forcedFake = providerDeployment?.provider_policy === EProviderPolicy.FAKE_ONLY
+    const forcedFake = deploymentSimulates(values.provider, providerDeployment)
     const supportsFake = providerCanUseFake(values.provider)
     const fake = account
         ? usesFakeProvider(account.sender, providerDeployment)

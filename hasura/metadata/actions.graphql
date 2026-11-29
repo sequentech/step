@@ -3290,6 +3290,7 @@ type MessagingCallbackStatusOutput {
     accounts: [MessagingAccountCallbackStatus!]!
     fake_provider_available: Boolean!
     provider_policy: String!
+    simulated_channels: [String!]
 }
 
 type MessagingFakeProviderMessagesOutput {

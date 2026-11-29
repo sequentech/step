@@ -65,6 +65,8 @@ export enum EProviderPolicy {
 export interface IMessagingProviderDeployment {
     fake_provider_available: boolean
     provider_policy: EProviderPolicy
+    /** Channels simulated whatever their accounts' choice. */
+    simulated_channels?: EMessageChannel[] | null
 }
 
 /** Providers that were removed: their accounts still load, to be replaced. */
