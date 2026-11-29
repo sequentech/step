@@ -246,23 +246,28 @@ async function authenticatorCode(name: string, key: string): Promise<string> {
 
 /** The step-up the portal sends the member to: password, then the code. */
 async function stepUp(page: Page, input: Input, key: string) {
+  const beat = () => page.waitForTimeout(input.record ? 1500 : 0);
   await page.waitForURL((url) => url.origin !== portal.origin, {
     timeout: 60000,
   });
   const password = page.locator('input[name="password"]');
   await password.waitFor({ timeout: 30000 });
+  await beat();
   const username = page.locator('input[name="username"]');
   if ((await username.count()) > 0 && (await username.isEditable())) {
     await username.fill(input.name);
   }
   await password.fill(input.password);
+  await beat();
   await page
     .locator('button[type="submit"], input[type="submit"]')
     .first()
     .click();
   const otp = page.locator('input[name="otp"]');
   await otp.waitFor({ timeout: 30000 });
+  await beat();
   await otp.fill(await authenticatorCode(input.name, key));
+  await beat();
   await page
     .locator('button[type="submit"], input[type="submit"]')
     .first()
@@ -335,12 +340,20 @@ async function sealedKeyCustody(input: Input) {
     mimeType: "application/json",
     buffer: file,
   });
+  await page.waitForURL((url) => url.origin !== portal.origin, {
+    timeout: 60000,
+  });
   mark("step-up");
   await stepUp(page, input, key);
   const reply = await (await confirmed).json();
   expect(reply.errors).toBeUndefined();
   expect(Object.values(reply.data)[0]).toMatchObject({ is_valid: true });
   mark("confirmed");
+  const verified = page.getByText("Trustee custody confirmed successfully.", {
+    exact: true,
+  });
+  await verified.scrollIntoViewIfNeeded();
+  await expect(verified).toBeVisible();
   await beat();
   await page.screenshot({
     path: resolve(output, `${input.name}-sealed-key-custody.png`),
