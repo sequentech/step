@@ -80,11 +80,11 @@ const frenchTranslation: TranslationType = {
             reset: {
                 title: "Zone de danger",
                 explain:
-                    "La réinitialisation ramène ce locataire à son état d’avant le premier paquet de configuration : ses événements électoraux, électeurs, paramètres importés, comptes du personnel et les fichiers qu’ils utilisent sont supprimés, afin de pouvoir importer à nouveau le paquet et sa liste de signataires. Le journal propre du locataire et la trace de cette réinitialisation sont conservés.",
+                    "La réinitialisation ramène ce locataire à son point de départ, enregistré à sa création : tout ce qui a été fait depuis est annulé. Ses événements électoraux, électeurs, paramètres importés, les comptes du personnel ajoutés depuis et les fichiers qu’ils utilisent sont supprimés, pour pouvoir le configurer à nouveau, à la main ou avec un paquet de configuration. Le journal propre du locataire et la trace de cette réinitialisation sont conservés.",
                 unfinished:
                     "Une réinitialisation de ce locataire ne s’est pas terminée. Le locataire n’accepte aucune modification tant qu’elle n’est pas terminée : relancez-la pour la terminer.",
                 noBaselineHint:
-                    "La réinitialisation est disponible pour les locataires qui n’avaient aucun événement électoral lors du téléversement de leur premier paquet de configuration, après l’introduction de cette fonction.",
+                    "La réinitialisation est disponible pour les locataires dont le point de départ a été enregistré : ceux créés après l’introduction des réinitialisations, et les plus anciens qui n’avaient pas encore changé à ce moment-là.",
                 open: "Réinitialiser le locataire…",
                 finish: "Terminer la réinitialisation…",
                 dialogTitle: "Réinitialiser le locataire",
@@ -92,7 +92,7 @@ const frenchTranslation: TranslationType = {
                 running:
                     "Réinitialisation du locataire. Cela peut prendre quelques minutes ; gardez cette fenêtre ouverte pour voir le résultat.",
                 succeeded:
-                    "Le locataire a été réinitialisé. Vous pouvez importer à nouveau le paquet de configuration et sa liste de signataires.",
+                    "Le locataire a été ramené à son point de départ. Vous pouvez le configurer à nouveau ou importer un paquet de configuration.",
                 failed: "La réinitialisation ne s’est pas terminée. Le locataire reste verrouillé jusqu’à ce qu’une réinitialisation se termine : relancez-la.",
                 previewFailed: "Impossible de lire ce qu’une réinitialisation supprimerait.",
                 retry: "Réessayer",
@@ -101,7 +101,7 @@ const frenchTranslation: TranslationType = {
                 checkAgain: "Vérifier à nouveau",
                 willDelete:
                     "Cela supprime {{events}} événement(s) électoral(aux) et {{rows}} enregistrement(s), avec leurs électeurs, bulletins, journaux, fichiers et domaines de connexion. C’est irréversible.",
-                keeps: "Conservés : le locataire lui-même, son journal, sa configuration de signature et les comptes du personnel et paramètres qu’il avait avant son premier paquet de configuration.",
+                keeps: "Conservés : le locataire lui-même, son journal, sa configuration de signature et les comptes du personnel et paramètres qu’il avait à sa création.",
                 freshLogin:
                     "Reconnectez-vous pour confirmer votre identité avant de réinitialiser.",
                 signIn: "Se reconnecter",
@@ -117,8 +117,9 @@ const frenchTranslation: TranslationType = {
                     super_admin_tenant:
                         "Le locataire d’administration ne peut pas être réinitialisé tant que d’autres locataires existent.",
                     no_baseline:
-                        "L’état antérieur à l’import de ce locataire n’a pas été enregistré : son premier paquet de configuration a été importé avant l’existence des réinitialisations, ou il avait déjà un événement électoral à ce moment-là.",
-                    nothing_to_reset: "Rien n’a encore été importé dans ce locataire.",
+                        "Ce locataire n’a pas de point de départ enregistré : il a importé un paquet de configuration ou reçu un événement électoral avant l’existence des réinitialisations, donc son état de départ est inconnu.",
+                    nothing_to_reset:
+                        "Le point de départ de ce locataire n’est pas encore enregistré ; il le sera au prochain démarrage des services. Rien n’a changé depuis la création du locataire.",
                     task_running: "Attendez la fin de la tâche en cours : {{name}}.",
                     voting_open: "Le vote est ouvert dans {{event}}. Fermez-le d’abord.",
                     locked_down: "{{event}} est verrouillé.",

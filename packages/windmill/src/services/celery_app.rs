@@ -85,6 +85,7 @@ use crate::tasks::purge_staged_credentials::purge_staged_credentials;
 use crate::tasks::purge_vote_privacy::purge_vote_privacy;
 use crate::tasks::recompute_schedule_instants::recompute_schedule_instants;
 use crate::tasks::reconcile_messages::reconcile_messages;
+use crate::tasks::record_tenant_starting_points::record_tenant_starting_points;
 use crate::tasks::recount_messaging_voters::{
     recount_messaging_voters, recount_messaging_voters_due,
 };
@@ -384,6 +385,7 @@ pub async fn generate_celery_app() -> Result<Arc<Celery>> {
             post_signing_log_outbox,
             post_audit_log_outbox,
             migrate_tenant_logs,
+            record_tenant_starting_points,
             migrate_vote_privacy_realms,
             expire_signing_requests,
             sweep_signing_executions,
@@ -491,6 +493,7 @@ pub async fn generate_celery_app() -> Result<Arc<Celery>> {
             post_signing_log_outbox::NAME => Queue::ElectoralLogBeat.queue_name(),
             post_audit_log_outbox::NAME => Queue::ElectoralLogBeat.queue_name(),
             migrate_tenant_logs::NAME => Queue::Short.queue_name(),
+            record_tenant_starting_points::NAME => Queue::Short.queue_name(),
             migrate_vote_privacy_realms::NAME => Queue::Short.queue_name(),
             expire_signing_requests::NAME => Queue::Beat.queue_name(),
             sweep_signing_executions::NAME => Queue::Beat.queue_name(),

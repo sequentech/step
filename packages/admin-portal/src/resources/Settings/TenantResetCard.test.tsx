@@ -111,14 +111,24 @@ test("resets only after the tenant's identifier is typed", async () => {
     expect(await screen.findByText("configurationPackage.reset.running")).toBeInTheDocument()
 })
 
-test("shows what the server refused and keeps the reset off", () => {
+test("a refused reset shows only why, with nothing to confirm", () => {
     mockPreview = preview({refusals: [{kind: "voting_open", election_event_id: "e1"}]})
     openDialog()
     expect(screen.getByTestId("tenant-reset-refusals")).toHaveTextContent(
         "configurationPackage.reset.refusal.voting_open"
     )
-    type("tenant-reset-confirmation", "acme")
-    expect(confirmButton()).toBeDisabled()
+    expect(screen.queryByText("configurationPackage.reset.willDelete")).not.toBeInTheDocument()
+    expect(screen.queryByTestId("tenant-reset-confirmation")).not.toBeInTheDocument()
+    expect(screen.queryByTestId("tenant-reset-confirm")).not.toBeInTheDocument()
+})
+
+test("a tenant without a starting point is told why", () => {
+    mockPreview = preview({has_baseline: false, refusals: [{kind: "no_baseline"}]})
+    openDialog()
+    expect(screen.getByTestId("tenant-reset-refusals")).toHaveTextContent(
+        "configurationPackage.reset.refusal.no_baseline"
+    )
+    expect(screen.queryByTestId("tenant-reset-confirm")).not.toBeInTheDocument()
 })
 
 test("asks for a recent sign-in before a reset", () => {

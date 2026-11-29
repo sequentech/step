@@ -76,11 +76,11 @@ const tagalogTranslation: TranslationType = {
             reset: {
                 title: "Mapanganib na bahagi",
                 explain:
-                    "Ibinabalik ng reset ang tenant na ito sa dati nitong kalagayan bago ang unang configuration package nito: binubura ang mga election event, botante, na-import na setting, staff account at mga file na ginagamit nila, para muling ma-import ang package at ang roster nito. Pinapanatili ang sariling log ng tenant at ang tala ng reset na ito.",
+                    "Ibinabalik ng reset ang tenant na ito sa panimulang punto nito, na na-save nang gawin ang tenant: binabawi ang lahat ng ginawa mula noon. Binubura ang mga election event, botante, na-import na setting, ang mga staff account na idinagdag mula noon at ang mga file na ginagamit nila, para maisaayos muli ang tenant, nang mano-mano o gamit ang configuration package. Pinapanatili ang sariling log ng tenant at ang tala ng reset na ito.",
                 unfinished:
                     "Hindi natapos ang isang reset ng tenant na ito. Hindi tumatanggap ng pagbabago ang tenant hangga't hindi ito natatapos: patakbuhin muli ang reset para tapusin ito.",
                 noBaselineHint:
-                    "Magagamit ang reset para sa mga tenant na walang election event nang i-upload ang unang configuration package, pagkatapos maidagdag ang feature na ito.",
+                    "Magagamit ang reset sa mga tenant na may na-save na panimulang punto: mga ginawa pagkatapos ipakilala ang reset, at mga mas luma na hindi pa nababago noon.",
                 open: "I-reset ang tenant…",
                 finish: "Tapusin ang reset…",
                 dialogTitle: "I-reset ang tenant",
@@ -88,7 +88,7 @@ const tagalogTranslation: TranslationType = {
                 running:
                     "Nire-reset ang tenant. Maaaring tumagal ito nang ilang minuto; panatilihing bukas ang window na ito para makita ang resulta.",
                 succeeded:
-                    "Na-reset ang tenant. Maaari mo nang i-import muli ang configuration package at ang roster nito.",
+                    "Naibalik ang tenant sa panimulang punto nito. Maaari mo itong isaayos muli o mag-import ng configuration package.",
                 failed: "Hindi natapos ang reset. Mananatiling naka-lock ang tenant hanggang may matapos na reset: patakbuhin itong muli.",
                 previewFailed: "Hindi mabasa kung ano ang buburahin ng reset.",
                 retry: "Subukan muli",
@@ -97,7 +97,7 @@ const tagalogTranslation: TranslationType = {
                 checkAgain: "Suriin muli",
                 willDelete:
                     "Buburahin nito ang {{events}} election event at {{rows}} naka-imbak na record, kasama ang kanilang mga botante, balota, log, file at sign-in realm. Hindi na ito maibabalik.",
-                keeps: "Pinapanatili: ang tenant mismo, ang sarili nitong log, ang signing setup nito at ang mga staff account at setting na mayroon ito bago ang unang configuration package.",
+                keeps: "Pinapanatili: ang tenant mismo, ang log nito, ang signing setup nito at ang mga staff account at setting na mayroon ito nang gawin.",
                 freshLogin: "Mag-sign in muli para kumpirmahing ikaw ito bago mag-reset.",
                 signIn: "Mag-sign in muli",
                 erasePhrase:
@@ -112,8 +112,9 @@ const tagalogTranslation: TranslationType = {
                     super_admin_tenant:
                         "Hindi mare-reset ang administration tenant habang may iba pang tenant.",
                     no_baseline:
-                        "Walang naitalang kalagayan bago ang import para sa tenant na ito: na-import ang unang configuration package bago pa nagkaroon ng reset, o mayroon na itong election event noon.",
-                    nothing_to_reset: "Wala pang na-import sa tenant na ito.",
+                        "Walang na-save na panimulang punto ang tenant na ito: nag-import ito ng configuration package o nagkaroon ng election event bago umiral ang reset, kaya hindi alam kung paano ito nagsimula.",
+                    nothing_to_reset:
+                        "Hindi pa na-save ang panimulang punto ng tenant na ito; ise-save ito sa susunod na pagsisimula ng mga serbisyo. Walang nagbago mula nang gawin ang tenant.",
                     task_running: "Hintaying matapos ang tumatakbong task: {{name}}.",
                     voting_open: "Bukas ang botohan sa {{event}}. Isara muna ito.",
                     locked_down: "Naka-lock down ang {{event}}.",

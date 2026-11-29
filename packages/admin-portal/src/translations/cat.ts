@@ -76,11 +76,11 @@ const catalanTranslation: TranslationType = {
             reset: {
                 title: "Zona de perill",
                 explain:
-                    "Restablir torna aquest llogater a com era abans del seu primer paquet de configuració: se n'eliminen els esdeveniments electorals, votants, ajustos importats, comptes de personal i els fitxers que fan servir, perquè es puguin tornar a importar el paquet i la seva llista de signants. Es conserven el registre propi del llogater i la constància d'aquest restabliment.",
+                    "Restablir torna aquest llogater al seu punt de partida, desat en crear-lo: es desfà tot el que s'ha fet des d'aleshores. S'eliminen els seus esdeveniments electorals, votants, ajustos importats, els comptes de personal afegits des d'aleshores i els fitxers que fan servir, perquè es pugui configurar de nou, a mà o amb un paquet de configuració. Es conserven el registre propi del llogater i el registre d'aquest restabliment.",
                 unfinished:
                     "Un restabliment d'aquest llogater no va acabar. El llogater no admet canvis fins que acabi: torneu-lo a executar per acabar-lo.",
                 noBaselineHint:
-                    "El restabliment està disponible per als llogaters que no tenien cap esdeveniment electoral quan es va pujar el seu primer paquet de configuració, després d'introduir aquesta funció.",
+                    "Restablir està disponible per als llogaters amb el punt de partida desat: els creats després d'introduir els restabliments i els anteriors que encara no havien canviat aleshores.",
                 open: "Restablir llogater…",
                 finish: "Acabar el restabliment…",
                 dialogTitle: "Restablir el llogater",
@@ -88,7 +88,7 @@ const catalanTranslation: TranslationType = {
                 running:
                     "Restablint el llogater. Pot trigar uns minuts; manteniu aquesta finestra oberta per veure'n el resultat.",
                 succeeded:
-                    "El llogater s'ha restablert. Podeu tornar a importar el paquet de configuració i la seva llista de signants.",
+                    "El llogater s'ha restablert al seu punt de partida. Podeu configurar-lo de nou o importar un paquet de configuració.",
                 failed: "El restabliment no va acabar. El llogater continua bloquejat fins que n'acabi un: torneu-lo a executar.",
                 previewFailed: "No s'ha pogut llegir què esborraria un restabliment.",
                 retry: "Torna-ho a provar",
@@ -97,7 +97,7 @@ const catalanTranslation: TranslationType = {
                 checkAgain: "Torna a comprovar",
                 willDelete:
                     "S'eliminaran {{events}} esdeveniment(s) electoral(s) i {{rows}} registre(s), amb els seus votants, paperetes, registres, fitxers i dominis d'accés. No es pot desfer.",
-                keeps: "Es conserva: el mateix llogater, el seu registre, la seva configuració de signatura i els comptes de personal i ajustos que tenia abans del primer paquet de configuració.",
+                keeps: "Es conserven: el llogater mateix, el seu registre, la seva configuració de signatura i els comptes de personal i ajustos que tenia en crear-se.",
                 freshLogin:
                     "Torneu a iniciar la sessió per confirmar la vostra identitat abans de restablir.",
                 signIn: "Tornar a iniciar la sessió",
@@ -113,8 +113,9 @@ const catalanTranslation: TranslationType = {
                     super_admin_tenant:
                         "El llogater d'administració no es pot restablir mentre hi hagi altres llogaters.",
                     no_baseline:
-                        "No es va registrar l'estat previ a la importació d'aquest llogater: el seu primer paquet de configuració es va importar abans que existissin els restabliments, o ja tenia aleshores un esdeveniment electoral.",
-                    nothing_to_reset: "Encara no s'ha importat res en aquest llogater.",
+                        "Aquest llogater no té cap punt de partida desat: va importar un paquet de configuració o va tenir un esdeveniment electoral abans que existissin els restabliments, així que no se sap com va començar.",
+                    nothing_to_reset:
+                        "El punt de partida d'aquest llogater encara no s'ha desat; es desa la propera vegada que arrenquin els serveis. No ha canviat res des que es va crear el llogater.",
                     task_running: "Espereu que acabi la tasca en curs: {{name}}.",
                     voting_open: "La votació és oberta a {{event}}. Tanqueu-la primer.",
                     locked_down: "{{event}} està bloquejat.",

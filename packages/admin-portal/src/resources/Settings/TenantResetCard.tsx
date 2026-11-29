@@ -2,9 +2,9 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Settings → Configuration package → Danger zone: returns the tenant to what
-// it was before its first configuration package, so the package and its
-// roster can be imported again. The server checks everything again; this
+// Settings → Configuration package → Danger zone: returns the tenant to its
+// starting point, saved when it was created, so it can be set up again.
+// When the server refuses, the dialog shows only why. The server checks everything again; this
 // card only shows what it said and asks for the typed confirmation.
 
 import React, {useContext, useEffect, useId, useState} from "react"
@@ -156,6 +156,8 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
     )
     const eraseBallots = !!preview && phrase.trim() === preview.erase_ballots_phrase
     const blocking = preview ? blockingRefusals(preview.refusals, eraseBallots) : []
+    // What stops a reset whatever the admin types: then only that is shown.
+    const refused = preview ? blockingRefusals(preview.refusals, true) : []
     const canConfirm =
         !!preview &&
         !preview.fresh_login_required &&
@@ -329,6 +331,14 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
                                 </Box>
                             )}
                         </Alert>
+                    ) : refused.length > 0 ? (
+                        <Alert severity="error" data-testid="tenant-reset-refusals">
+                            <Box component="ul" sx={{m: 0, pl: 2}}>
+                                {refused.map((r, i) => (
+                                    <li key={i}>{refusalText(r)}</li>
+                                ))}
+                            </Box>
+                        </Alert>
                     ) : (
                         <Stack spacing={1.5}>
                             <Typography variant="body2">
@@ -419,7 +429,7 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
                             ? t("configurationPackage.reset.close")
                             : t("configurationPackage.reset.cancel")}
                     </Button>
-                    {(phase === "idle" || phase === "submitting") && (
+                    {(phase === "idle" || phase === "submitting") && refused.length === 0 && (
                         <Button
                             color="error"
                             variant="contained"

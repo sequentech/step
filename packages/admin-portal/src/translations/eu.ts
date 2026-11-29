@@ -75,11 +75,11 @@ const basqueTranslation: TranslationType = {
             reset: {
                 title: "Arrisku-eremua",
                 explain:
-                    "Berrezartzeak maizter hau bere lehen konfigurazio-paketearen aurreko egoerara itzultzen du: bere hauteskunde-gertaerak, hautesleak, inportatutako ezarpenak, langileen kontuak eta erabiltzen dituzten fitxategiak ezabatzen dira, paketea eta bere sinatzaile-zerrenda berriro inportatu ahal izateko. Maizterraren erregistroa eta berrezarpen honen arrastoa gordetzen dira.",
+                    "Berrezartzeak maizter hau bere abiapuntura itzultzen du, sortzean gordea: ordutik egindako guztia desegiten da. Bere hauteskunde-gertaerak, hautesleak, inportatutako ezarpenak, ordutik gehitutako langile-kontuak eta erabiltzen dituzten fitxategiak ezabatzen dira, berriro konfiguratu ahal izateko, eskuz edo konfigurazio-pakete batekin. Maizterraren erregistroa eta berrezarpen honen erregistroa gordetzen dira.",
                 unfinished:
                     "Maizter honen berrezarpen batek ez zuen amaitu. Maizterrak ez du aldaketarik onartzen amaitu arte: exekutatu berriro amaitzeko.",
                 noBaselineHint:
-                    "Berrezarpena eskuragarri dago lehen konfigurazio-paketea igo zutenean hauteskunde-gertaerarik ez zuten maizterrentzat, funtzio hau sartu ondoren.",
+                    "Berrezartzea abiapuntua gordeta duten maizterrentzat dago eskuragarri: berrezarpenak sartu ondoren sortutakoak eta ordurako aldatu gabe zeuden lehenagokoak.",
                 open: "Berrezarri maizterra…",
                 finish: "Amaitu berrezarpena…",
                 dialogTitle: "Berrezarri maizterra",
@@ -87,7 +87,7 @@ const basqueTranslation: TranslationType = {
                 running:
                     "Maizterra berrezartzen. Minutu batzuk iraun ditzake; mantendu leiho hau irekita emaitza ikusteko.",
                 succeeded:
-                    "Maizterra berrezarri da. Konfigurazio-paketea eta bere sinatzaile-zerrenda berriro inporta ditzakezu.",
+                    "Maizterra bere abiapuntura berrezarri da. Berriro konfigura dezakezu edo konfigurazio-pakete bat inportatu.",
                 failed: "Berrezarpenak ez du amaitu. Maizterra blokeatuta geratzen da berrezarpen batek amaitu arte: exekutatu berriro.",
                 previewFailed: "Ezin izan da irakurri berrezarpen batek zer ezabatuko lukeen.",
                 retry: "Saiatu berriro",
@@ -96,7 +96,7 @@ const basqueTranslation: TranslationType = {
                 checkAgain: "Egiaztatu berriro",
                 willDelete:
                     "Honek {{events}} hauteskunde-gertaera eta {{rows}} erregistro ezabatzen ditu, beren hautesle, boto-txartel, erregistro, fitxategi eta sarbide-domeinuekin. Ezin da desegin.",
-                keeps: "Gordetzen dira: maizterra bera, bere erregistroa, bere sinadura-konfigurazioa eta lehen konfigurazio-paketearen aurretik zituen langileen kontuak eta ezarpenak.",
+                keeps: "Gordetzen dira: maizterra bera, bere erregistroa, sinadura-konfigurazioa eta sortzean zituen langile-kontuak eta ezarpenak.",
                 freshLogin: "Hasi saioa berriro zure nortasuna berresteko berrezarri aurretik.",
                 signIn: "Hasi saioa berriro",
                 erasePhrase:
@@ -111,8 +111,9 @@ const basqueTranslation: TranslationType = {
                     super_admin_tenant:
                         "Administrazio-maizterra ezin da berrezarri beste maizter batzuk dauden bitartean.",
                     no_baseline:
-                        "Ez zen maizter honen inportazio aurreko egoera erregistratu: lehen konfigurazio-paketea berrezarpenak egon aurretik inportatu zen, edo ordurako hauteskunde-gertaera bat zuen.",
-                    nothing_to_reset: "Oraindik ez da ezer inportatu maizter honetan.",
+                        "Maizter honek ez du abiapunturik gordeta: konfigurazio-pakete bat inportatu zuen edo hauteskunde-gertaera bat izan zuen berrezarpenak egon aurretik, beraz ez da ezagutzen nola hasi zen.",
+                    nothing_to_reset:
+                        "Maizter honen abiapuntua ez da oraindik gorde; zerbitzuak hurrengo aldiz abiaraztean gordetzen da. Ez da ezer aldatu maizterra sortu zenetik.",
                     task_running: "Itxaron martxan dagoen zereginak amaitu arte: {{name}}.",
                     voting_open: "Bozketa irekita dago {{event}} gertaeran. Itxi lehenik.",
                     locked_down: "{{event}} blokeatuta dago.",

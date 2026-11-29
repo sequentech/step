@@ -13,6 +13,7 @@ enum EResetStory {
     READY = "READY",
     BALLOTS = "BALLOTS",
     UNFINISHED = "UNFINISHED",
+    REFUSED = "REFUSED",
 }
 
 interface Scenario {
@@ -42,6 +43,12 @@ const PREVIEWS: Record<EResetStory, TenantResetPreview> = {
         refusals: [{kind: "ballots", cast: 12, sealed: 0, overridable: true}],
     }),
     [EResetStory.UNFINISHED]: preview({resetting: true}),
+    [EResetStory.REFUSED]: preview({
+        has_baseline: false,
+        election_events: [],
+        rows: {},
+        refusals: [{kind: "no_baseline"}],
+    }),
 }
 
 const meta = {
@@ -110,5 +117,18 @@ export const Unfinished: Story = {
         const canvas = within(canvasElement)
         await expect(await canvas.findByTestId("tenant-reset-unfinished")).toBeVisible()
         await expect(canvas.getByRole("button", {name: "Finish the reset…"})).toBeVisible()
+    },
+}
+
+export const Refused: Story = {
+    parameters: {widgets: ["TenantResetCardFor"]},
+    args: {preview: EResetStory.REFUSED},
+    play: async ({canvasElement}) => {
+        const dialog = await openDialog(canvasElement, "Reset tenant…")
+        const reason = await dialog.findByTestId("tenant-reset-refusals")
+        await waitFor(() => expect(reason).toBeVisible())
+        await expect(reason).toHaveTextContent(/no saved starting point/)
+        await expect(dialog.queryByRole("textbox")).toBeNull()
+        await expect(dialog.queryByRole("button", {name: "Reset tenant"})).toBeNull()
     },
 }

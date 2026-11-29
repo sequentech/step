@@ -11,8 +11,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 **Settings** > **Configuration package** imports a complete delivery exported by Election
 Architect into the tenant: its configuration and settings, messaging accounts, roles,
 administrator accounts, trustees and the election event with its census. The same page can
-reset the tenant to what it was before its first package, so that the package and its roster
-can be imported again.
+reset the tenant to its starting point, saved when it was created, so that the package and its
+roster can be imported again.
 
 ## Importing a package
 
@@ -48,9 +48,10 @@ again, reset the tenant first.
 
 ## Resetting the tenant
 
-The **Danger zone** card at the bottom of the page resets the tenant to what it was before its
-first configuration package. It is meant for rehearsals and corrections: after a reset, the
-package and its roster can be imported again from the start.
+The **Danger zone** card at the bottom of the page resets the tenant to its starting point:
+what it was when it was created. Everything done since is undone, whether it came from a
+configuration package or was made by hand. It is meant for rehearsals and corrections: after a
+reset, the tenant can be set up again from the start.
 
 The card is shown only to administrators with the `tenant-reset` permission. The tenant's
 administrator group has it by default. Importing a package never removes it from a group that
@@ -58,16 +59,18 @@ has it, so the administrator who imported a package can always reset it.
 
 ### What a reset deletes and keeps
 
-The platform records the tenant's state when its first configuration package is uploaded (or,
-at the latest, when it is first applied). A reset returns the tenant to that recorded state.
+The platform records the tenant's starting point when the tenant is created. Tenants created
+before resets existed get theirs when the platform's services next start, if they have no
+election event and no configuration package yet; failing that, when their first package is
+uploaded or applied. A reset returns the tenant to that recorded state.
 
 It deletes:
 
 - the tenant's election events, with their elections, areas, candidates, voters, ballots,
   results, logs, files and voter sign-in realms;
-- the settings, roles, administrator accounts, trustees and messaging accounts the package
-  brought, returning the tenant's settings and its staff accounts, groups and roles to what
-  they were before the first package;
+- the settings, roles, administrator accounts, trustees and messaging accounts added since,
+  by a package or by hand, returning the tenant's settings and its staff accounts, groups and
+  roles to what they were when it was created;
 - the package history, the staged uploads and the signer roster activated on this page, so
   they can be imported again.
 
@@ -88,8 +91,8 @@ and expire on their own schedule.
 2. If your last sign-in is more than 5 minutes old, select **Sign in again** and reopen the
    dialog.
 3. Type the tenant's slug to confirm, and select **Reset tenant**.
-4. Keep the window open to follow the reset. When it finishes, the page says the package and
-   its roster can be imported again.
+4. Keep the window open to follow the reset. When it finishes, the page says the tenant can
+   be set up again or a package imported.
 
 While a reset is running, the tenant takes no changes: no ballots, no imports and no other
 edits. If a reset fails, the tenant stays locked and the card says that a reset did not finish.
@@ -97,14 +100,14 @@ Select **Finish the reset…** to run it again; it picks up what the earlier att
 
 ### When a reset is refused
 
-The dialog lists every reason that applies:
+When a reset can't run, the dialog shows only the reasons, each one that applies:
 
 | Reason | What to do |
 |---|---|
 | Resets are turned off in this deployment. | Ask the operator. |
 | The administration tenant can't be reset while other tenants exist. | The tenant that holds the administrators of other tenants can only be reset when it is the only tenant. |
-| No pre-import state was recorded for this tenant. | The first package was imported before resets existed, or the tenant already had an election event when its first package was uploaded. Such a tenant can't be reset. |
-| Nothing was imported into this tenant yet. | There is nothing to reset. |
+| This tenant has no saved starting point. | It imported a package or got an election event before resets existed, so what it started as is unknown. Such a tenant can't be reset. |
+| This tenant's starting point isn't saved yet. | Nothing has changed since the tenant was created. The starting point is saved when the services next start. |
 | Wait for the running task to finish. | Another task of the tenant is running. Try again when it ends. |
 | Voting is open in an election event. | Close voting first. |
 | An election event is locked down. | A locked-down event can't be reset. |
@@ -118,5 +121,5 @@ harvest and windmill:
 
 | Variable | Default | Effect |
 |---|---|---|
-| `TENANT_RESET_ENABLED` | on | Set to `false` to turn resets off. While they are off, the pre-import state is not recorded either, so a tenant that gets its first package then can't be reset later. |
+| `TENANT_RESET_ENABLED` | on | Set to `false` to turn resets off. While they are off, starting points are not recorded either, so a tenant created or changed then may not be resettable later. |
 | `TENANT_RESET_ALLOW_BALLOTS` | off | Set to `true` to let a reset erase cast or sealed ballots after the administrator types `ERASE BALLOTS`. |

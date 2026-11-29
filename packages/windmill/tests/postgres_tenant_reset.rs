@@ -433,6 +433,47 @@ async fn a_reset_returns_to_the_baseline() {
 }
 
 #[tokio::test]
+async fn a_reset_undoes_what_was_made_by_hand() {
+    let pool = schema::pool().await;
+    let mut client = pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+
+    // Its starting point is recorded when the tenant is created.
+    let target = tenant(&tx, "by-hand").await;
+    seed(&tx, target).await;
+    take_baseline(&tx, target).await;
+    let created = snapshot(&tx, target).await;
+
+    // Set up by hand, no configuration package.
+    tx.execute(
+        "INSERT INTO sequent_backend.election_event (id, tenant_id, encryption_protocol) VALUES ($1, $2, 'RSA')",
+        &[&Uuid::new_v4(), &target],
+    )
+    .await
+    .unwrap();
+    tx.execute(
+        "UPDATE sequent_backend.tenant SET settings = coalesce(settings, '{}') || '{\"changed\": true}' WHERE id = $1",
+        &[&target],
+    )
+    .await
+    .unwrap();
+    assert_ne!(snapshot(&tx, target).await, created);
+
+    reset(&tx, target, None).await;
+    assert_eq!(snapshot(&tx, target).await, created);
+    assert_eq!(
+        count(
+            &tx,
+            "SELECT count(*) FROM sequent_backend.tenant WHERE id = $1 AND NOT coalesce(settings ? 'changed', false)",
+            target
+        )
+        .await,
+        1,
+        "the tenant's own settings went back too"
+    );
+}
+
+#[tokio::test]
 async fn a_resetting_tenant_takes_no_new_rows_but_its_reset() {
     let pool = schema::pool().await;
     let mut client = pool.get().await.unwrap();
@@ -747,25 +788,55 @@ async fn a_preview_says_why_a_reset_is_refused() {
     let mut client = pool.get().await.unwrap();
     let tx = client.transaction().await.unwrap();
 
-    // Nothing imported yet: no baseline is needed.
+    // Unchanged since it was created, its starting point not yet recorded.
     let fresh = tenant(&tx, "preview-fresh").await;
     let preview = preview_in(&tx, &fresh.to_string(), 0).await.unwrap();
     assert!(!preview.has_baseline && preview.baseline_captured_at.is_none());
     assert_eq!(preview.refusals, vec![Refusal::NothingToReset]);
 
-    // Imported before resets existed: what it was before is unknown.
+    // Imported before starting points existed: what it started as is unknown.
     let old = tenant(&tx, "preview-old").await;
     import(&tx, old).await;
     let preview = preview_in(&tx, &old.to_string(), 0).await.unwrap();
     assert_eq!(preview.refusals, vec![Refusal::NoBaseline]);
 
+    // The same for an election event made by hand, with no package.
+    let by_hand = tenant(&tx, "preview-by-hand").await;
+    tx.execute(
+        "INSERT INTO sequent_backend.election_event (id, tenant_id, encryption_protocol) VALUES ($1, $2, 'RSA')",
+        &[&Uuid::new_v4(), &by_hand],
+    )
+    .await
+    .unwrap();
+    let preview = preview_in(&tx, &by_hand.to_string(), 0).await.unwrap();
+    assert_eq!(preview.refusals, vec![Refusal::NoBaseline]);
+
+    // With its starting point a tenant always resets, even when nothing changed.
     let tenant = tenant(&tx, "preview").await;
     let id = tenant.to_string();
     seed(&tx, tenant).await;
     take_baseline(&tx, tenant).await;
     let preview = preview_in(&tx, &id, 0).await.unwrap();
     assert!(preview.has_baseline && preview.baseline_captured_at.is_some());
-    assert_eq!(preview.refusals, vec![Refusal::NothingToReset]);
+    assert_eq!(preview.refusals, vec![]);
+
+    // Nor does it need a package: events made by hand are undone too.
+    let manual = Uuid::new_v4();
+    tx.execute(
+        "INSERT INTO sequent_backend.election_event (id, tenant_id, encryption_protocol) VALUES ($1, $2, 'RSA')",
+        &[&manual, &tenant],
+    )
+    .await
+    .unwrap();
+    let preview = preview_in(&tx, &id, 0).await.unwrap();
+    assert_eq!(preview.refusals, vec![]);
+    assert_eq!(preview.election_events.len(), 1);
+    tx.execute(
+        "DELETE FROM sequent_backend.election_event WHERE id = $1",
+        &[&manual],
+    )
+    .await
+    .unwrap();
 
     let event = import(&tx, tenant).await;
     let preview = preview_in(&tx, &id, 0).await.unwrap();

@@ -83,11 +83,11 @@ const englishTranslation = {
             reset: {
                 title: "Danger zone",
                 explain:
-                    "Reset returns this tenant to what it was before its first configuration package: its election events, voters, imported settings, staff accounts and the files they use are deleted, so the package and its roster can be imported again. The tenant's own log and the record of this reset are kept.",
+                    "Reset returns this tenant to its starting point, saved when the tenant was created: everything done since is undone. Its election events, voters, imported settings, the staff accounts added since and the files they use are deleted, so the tenant can be set up again, by hand or with a configuration package. The tenant's own log and the record of this reset are kept.",
                 unfinished:
                     "A reset of this tenant did not finish. The tenant takes no changes until it does: run the reset again to finish it.",
                 noBaselineHint:
-                    "Reset is available for tenants that had no election event when their first configuration package was uploaded, after resets were introduced.",
+                    "Reset is available for tenants whose starting point was saved: tenants created after resets were introduced, and older tenants that hadn't changed yet then.",
                 open: "Reset tenant…",
                 finish: "Finish the reset…",
                 dialogTitle: "Reset the tenant",
@@ -95,7 +95,7 @@ const englishTranslation = {
                 running:
                     "Resetting the tenant. This can take a few minutes; keep this window open to see the result.",
                 succeeded:
-                    "The tenant was reset. You can import the configuration package and its roster again.",
+                    "The tenant was reset to its starting point. You can set it up again or import a configuration package.",
                 failed: "The reset did not finish. The tenant stays locked until a reset finishes: run it again.",
                 previewFailed: "Could not read what a reset would delete.",
                 retry: "Try again",
@@ -104,7 +104,7 @@ const englishTranslation = {
                 checkAgain: "Check again",
                 willDelete:
                     "This deletes {{events}} election event(s) and {{rows}} stored record(s), with their voters, ballots, logs, files and sign-in realms. It cannot be undone.",
-                keeps: "Kept: the tenant itself, its own log, its signing setup and the staff accounts and settings it had before its first configuration package.",
+                keeps: "Kept: the tenant itself, its own log, its signing setup and the staff accounts and settings it had when it was created.",
                 freshLogin: "Sign in again to confirm it is you before resetting.",
                 signIn: "Sign in again",
                 erasePhrase: "Ballots were cast or sealed. To erase them too, type {{phrase}}",
@@ -118,8 +118,9 @@ const englishTranslation = {
                     super_admin_tenant:
                         "The administration tenant can't be reset while other tenants exist.",
                     no_baseline:
-                        "No pre-import state was recorded for this tenant: its first configuration package was imported before resets existed, or it already had an election event then.",
-                    nothing_to_reset: "Nothing was imported into this tenant yet.",
+                        "This tenant has no saved starting point: it imported a configuration package or got an election event before resets existed, so what it started as is unknown.",
+                    nothing_to_reset:
+                        "This tenant's starting point isn't saved yet; it is saved when the services next start. Nothing has changed since the tenant was created.",
                     task_running: "Wait for the running task to finish: {{name}}.",
                     voting_open: "Voting is open in {{event}}. Close it first.",
                     locked_down: "{{event}} is locked down.",

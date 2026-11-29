@@ -79,11 +79,11 @@ const dutchTranslation: TranslationType = {
             reset: {
                 title: "Gevarenzone",
                 explain:
-                    "Terugzetten brengt deze tenant terug naar hoe hij was vóór het eerste configuratiepakket: de verkiezingsevenementen, kiezers, geïmporteerde instellingen, medewerkersaccounts en de bestanden die zij gebruiken worden verwijderd, zodat het pakket en de ondertekenaarslijst opnieuw kunnen worden geïmporteerd. Het eigen logboek van de tenant en de vastlegging van deze terugzetting blijven bewaard.",
+                    "Resetten zet deze tenant terug naar zijn beginpunt, opgeslagen bij het aanmaken: alles wat sindsdien is gedaan wordt ongedaan gemaakt. De verkiezingsgebeurtenissen, kiezers, geïmporteerde instellingen, de sindsdien toegevoegde personeelsaccounts en de bestanden die ze gebruiken worden verwijderd, zodat de tenant opnieuw kan worden ingericht, met de hand of met een configuratiepakket. Het eigen logboek van de tenant en de registratie van deze reset blijven bewaard.",
                 unfinished:
                     "Een terugzetting van deze tenant is niet voltooid. De tenant accepteert geen wijzigingen totdat die voltooid is: voer de terugzetting opnieuw uit om haar te voltooien.",
                 noBaselineHint:
-                    "Terugzetten is beschikbaar voor tenants die geen verkiezingsevenement hadden toen hun eerste configuratiepakket werd geüpload, nadat deze functie is ingevoerd.",
+                    "Resetten is beschikbaar voor tenants waarvan het beginpunt is opgeslagen: tenants die zijn aangemaakt nadat resets zijn ingevoerd, en oudere tenants die toen nog niet waren gewijzigd.",
                 open: "Tenant terugzetten…",
                 finish: "Terugzetting voltooien…",
                 dialogTitle: "De tenant terugzetten",
@@ -91,7 +91,7 @@ const dutchTranslation: TranslationType = {
                 running:
                     "De tenant wordt teruggezet. Dit kan enkele minuten duren; houd dit venster open om het resultaat te zien.",
                 succeeded:
-                    "De tenant is teruggezet. U kunt het configuratiepakket en de ondertekenaarslijst opnieuw importeren.",
+                    "De tenant is teruggezet naar zijn beginpunt. U kunt hem opnieuw inrichten of een configuratiepakket importeren.",
                 failed: "De terugzetting is niet voltooid. De tenant blijft vergrendeld totdat een terugzetting voltooid is: voer haar opnieuw uit.",
                 previewFailed: "Kon niet lezen wat terugzetten zou verwijderen.",
                 retry: "Opnieuw proberen",
@@ -100,7 +100,7 @@ const dutchTranslation: TranslationType = {
                 checkAgain: "Opnieuw controleren",
                 willDelete:
                     "Dit verwijdert {{events}} verkiezingsevenement(en) en {{rows}} opgeslagen record(s), met hun kiezers, stembiljetten, logboeken, bestanden en aanmeldrealms. Dit kan niet ongedaan worden gemaakt.",
-                keeps: "Bewaard: de tenant zelf, het eigen logboek, de ondertekeningsinstellingen en de medewerkersaccounts en instellingen van vóór het eerste configuratiepakket.",
+                keeps: "Bewaard: de tenant zelf, zijn logboek, zijn ondertekeningsinstellingen en de personeelsaccounts en instellingen die hij bij het aanmaken had.",
                 freshLogin:
                     "Meld u opnieuw aan om te bevestigen dat u het bent voordat u terugzet.",
                 signIn: "Opnieuw aanmelden",
@@ -116,8 +116,9 @@ const dutchTranslation: TranslationType = {
                     super_admin_tenant:
                         "De beheertenant kan niet worden teruggezet zolang er andere tenants zijn.",
                     no_baseline:
-                        "Voor deze tenant is geen toestand van vóór de import vastgelegd: het eerste configuratiepakket is geïmporteerd voordat terugzetten bestond, of de tenant had toen al een verkiezingsevenement.",
-                    nothing_to_reset: "Er is nog niets in deze tenant geïmporteerd.",
+                        "Deze tenant heeft geen opgeslagen beginpunt: hij importeerde een configuratiepakket of kreeg een verkiezingsgebeurtenis voordat resets bestonden, dus hoe hij begon is onbekend.",
+                    nothing_to_reset:
+                        "Het beginpunt van deze tenant is nog niet opgeslagen; dat gebeurt bij de volgende start van de services. Er is niets veranderd sinds de tenant is aangemaakt.",
                     task_running: "Wacht tot de lopende taak klaar is: {{name}}.",
                     voting_open: "De stemming is open in {{event}}. Sluit die eerst.",
                     locked_down: "{{event}} is vergrendeld.",

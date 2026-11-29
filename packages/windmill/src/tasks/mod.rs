@@ -69,6 +69,7 @@ pub mod purge_staged_credentials;
 pub mod purge_vote_privacy;
 pub mod recompute_schedule_instants;
 pub mod reconcile_messages;
+pub mod record_tenant_starting_points;
 pub mod recount_messaging_voters;
 pub mod refresh_monitoring_snapshot;
 pub mod refresh_staff_crls;

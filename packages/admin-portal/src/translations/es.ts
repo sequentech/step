@@ -90,11 +90,11 @@ const spanishTranslation: TranslationType = {
             reset: {
                 title: "Zona de peligro",
                 explain:
-                    "Restablecer devuelve este inquilino a como estaba antes de su primer paquete de configuración: se eliminan sus eventos electorales, votantes, ajustes importados, cuentas de personal y los archivos que usan, para poder importar de nuevo el paquete y su lista de firmantes. Se conservan el registro propio del inquilino y la constancia de este restablecimiento.",
+                    "Restablecer devuelve este inquilino a su punto de partida, guardado al crearlo: se deshace todo lo hecho desde entonces. Se eliminan sus eventos electorales, votantes, ajustes importados, las cuentas de personal añadidas desde entonces y los archivos que usan, para poder configurarlo de nuevo, a mano o con un paquete de configuración. Se conservan el registro propio del inquilino y el registro de este restablecimiento.",
                 unfinished:
                     "Un restablecimiento de este inquilino no terminó. El inquilino no admite cambios hasta que termine: vuelva a ejecutarlo para terminarlo.",
                 noBaselineHint:
-                    "El restablecimiento está disponible para inquilinos que no tenían ningún evento electoral cuando se subió su primer paquete de configuración, después de introducir esta función.",
+                    "Restablecer está disponible para los inquilinos cuyo punto de partida se guardó: los creados después de introducir los restablecimientos y los anteriores que aún no habían cambiado entonces.",
                 open: "Restablecer inquilino…",
                 finish: "Terminar el restablecimiento…",
                 dialogTitle: "Restablecer el inquilino",
@@ -102,7 +102,7 @@ const spanishTranslation: TranslationType = {
                 running:
                     "Restableciendo el inquilino. Puede tardar unos minutos; mantenga esta ventana abierta para ver el resultado.",
                 succeeded:
-                    "El inquilino se ha restablecido. Puede volver a importar el paquete de configuración y su lista de firmantes.",
+                    "El inquilino se ha restablecido a su punto de partida. Puede configurarlo de nuevo o importar un paquete de configuración.",
                 failed: "El restablecimiento no terminó. El inquilino sigue bloqueado hasta que termine uno: vuelva a ejecutarlo.",
                 previewFailed: "No se pudo leer qué borraría un restablecimiento.",
                 retry: "Reintentar",
@@ -111,7 +111,7 @@ const spanishTranslation: TranslationType = {
                 checkAgain: "Comprobar de nuevo",
                 willDelete:
                     "Se eliminarán {{events}} evento(s) electoral(es) y {{rows}} registro(s), con sus votantes, papeletas, registros, archivos y dominios de acceso. No se puede deshacer.",
-                keeps: "Se conserva: el propio inquilino, su registro, su configuración de firma y las cuentas de personal y ajustes que tenía antes de su primer paquete de configuración.",
+                keeps: "Se conservan: el propio inquilino, su registro, su configuración de firma y las cuentas de personal y ajustes que tenía al crearse.",
                 freshLogin:
                     "Vuelva a iniciar sesión para confirmar su identidad antes de restablecer.",
                 signIn: "Volver a iniciar sesión",
@@ -127,8 +127,9 @@ const spanishTranslation: TranslationType = {
                     super_admin_tenant:
                         "El inquilino de administración no se puede restablecer mientras existan otros inquilinos.",
                     no_baseline:
-                        "No se registró el estado previo a la importación de este inquilino: su primer paquete de configuración se importó antes de que existieran los restablecimientos, o ya tenía entonces un evento electoral.",
-                    nothing_to_reset: "Todavía no se ha importado nada en este inquilino.",
+                        "Este inquilino no tiene un punto de partida guardado: importó un paquete de configuración o tuvo un evento electoral antes de existir los restablecimientos, así que no se sabe cómo empezó.",
+                    nothing_to_reset:
+                        "El punto de partida de este inquilino aún no se ha guardado; se guarda la próxima vez que arranquen los servicios. Nada ha cambiado desde que se creó el inquilino.",
                     task_running: "Espere a que termine la tarea en curso: {{name}}.",
                     voting_open: "La votación está abierta en {{event}}. Ciérrela primero.",
                     locked_down: "{{event}} está bloqueado.",

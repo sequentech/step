@@ -82,11 +82,12 @@ pub enum Refusal {
     /// The super-admin tenant while other tenants exist: its realm holds
     /// the admins of every other tenant.
     SuperAdminTenant,
-    /// The tenant has no baseline: its first package was imported before
-    /// resets existed, or while it had an election event, which a baseline
-    /// can't hold. What it was before is unknown.
+    /// The tenant has no starting point (baseline) and has changed since
+    /// it was created: it imported a package or made an election event
+    /// before starting points existed. What it started as is unknown.
     NoBaseline,
-    /// Nothing was imported since the baseline.
+    /// The tenant has no starting point yet, and nothing changed since it
+    /// was created: beat records one when it starts.
     NothingToReset,
     /// Another task of the tenant is running.
     TaskRunning { task_id: String, name: String },
@@ -257,8 +258,8 @@ async fn settle_ballot_activity(tenant_id: &str) -> Result<()> {
 }
 
 /// Why the tenant can't be reset, with `cast` ballots counted elsewhere.
-/// `retry` is a reset finishing an earlier one, which finds nothing
-/// imported: the earlier one deleted it. `keep_task` is the reset's own
+/// With a starting point it always can be, whatever was done since: an
+/// import, events made by hand, or nothing. `keep_task` is the reset's own
 /// task, set only when claiming: then the checks also take the locks that
 /// keep a new tenant and an Apply out until the claim commits.
 async fn refusals(
@@ -267,7 +268,6 @@ async fn refusals(
     cast: u64,
     options: &ResetOptions,
     keep_task: Option<&Uuid>,
-    retry: bool,
 ) -> Result<(Vec<Refusal>, u64)> {
     let tenant = Uuid::parse_str(tenant_id)?;
     let claiming = keep_task.is_some();
@@ -281,16 +281,16 @@ async fn refusals(
         refused.push(Refusal::SuperAdminTenant);
     }
     if !has_baseline(tx, tenant_id).await? {
-        refused.push(if has_imported(tx, tenant_id).await? {
+        // A tenant untouched since its creation gets its starting point
+        // when beat starts or before its first package; one that has
+        // changed since can't: what it started as is unknown.
+        let changed =
+            has_imported(tx, tenant_id).await? || !tenant_events(tx, &tenant).await?.is_empty();
+        refused.push(if changed {
             Refusal::NoBaseline
         } else {
             Refusal::NothingToReset
         });
-    } else if !retry
-        && !has_imported(tx, tenant_id).await?
-        && tenant_events(tx, &tenant).await?.is_empty()
-    {
-        refused.push(Refusal::NothingToReset);
     }
 
     for row in tx
@@ -390,15 +390,7 @@ pub async fn preview(tenant_id: &str) -> Result<Preview> {
 pub async fn preview_in(tx: &Transaction<'_>, tenant_id: &str, cast: u64) -> Result<Preview> {
     let tenant = Uuid::parse_str(tenant_id)?;
     let resetting = lifecycle_state(tx, tenant_id).await? == LifecycleState::Resetting;
-    let (refused, sealed) = refusals(
-        tx,
-        tenant_id,
-        cast,
-        &ResetOptions::default(),
-        None,
-        resetting,
-    )
-    .await?;
+    let (refused, sealed) = refusals(tx, tenant_id, cast, &ResetOptions::default(), None).await?;
     let captured_at: Option<String> = tx
         .query_opt(
             "SELECT captured_at::text FROM sequent_backend.tenant_reset_baseline WHERE tenant_id = $1",
@@ -434,9 +426,11 @@ async fn baseline_possible(tx: &Transaction<'_>, tenant_id: &str) -> Result<bool
         && tenant_events(tx, &tenant).await?.is_empty())
 }
 
-/// Records the baseline if the tenant has none and has imported nothing:
-/// called when a configuration package is uploaded and when one is applied.
-/// Returns whether it recorded one.
+/// Records the baseline, the tenant's starting point, if the tenant has
+/// none, has imported nothing and has no election event: called when a
+/// tenant is created, for every tenant when beat starts, and when a
+/// configuration package is uploaded or applied. Returns whether it
+/// recorded one.
 #[instrument(err)]
 pub async fn ensure_baseline(tenant_id: &str, task_id: Option<&str>) -> Result<bool> {
     {
@@ -460,6 +454,45 @@ pub async fn ensure_baseline(tenant_id: &str, task_id: Option<&str>) -> Result<b
         info!("Recorded the reset baseline of tenant {tenant_id}");
     }
     Ok(saved)
+}
+
+/// Records the starting point of every tenant that has none and is still
+/// as it was created: those made before starting points existed, or whose
+/// recording failed when they were created. The super-admin tenant is
+/// skipped, as it can't be reset. Every tenant is tried; the error names
+/// those that failed.
+#[instrument(err)]
+pub async fn record_starting_points() -> Result<Vec<String>> {
+    let tenant_ids = {
+        let mut client = hasura_client().await?;
+        let tx = client.build_transaction().read_only(true).start().await?;
+        let ids = crate::postgres::tenant::get_tenant_ids(&tx).await?;
+        tx.commit().await?;
+        ids
+    };
+    let mut recorded = vec![];
+    let mut failed = vec![];
+    for tenant_id in tenant_ids {
+        if is_super_admin_tenant(&tenant_id) {
+            continue;
+        }
+        match ensure_baseline(&tenant_id, None).await {
+            Ok(true) => recorded.push(tenant_id),
+            Ok(false) => {}
+            Err(err) => {
+                warn!(tenant_id, "Starting point not recorded: {err:?}");
+                failed.push(tenant_id);
+            }
+        }
+    }
+    if failed.is_empty() {
+        Ok(recorded)
+    } else {
+        Err(anyhow!(
+            "Starting points not recorded for the tenants: {}",
+            failed.join(", ")
+        ))
+    }
 }
 
 /// The final step of `ensure_baseline`, with the realm already captured: the
@@ -704,7 +737,7 @@ pub async fn run_reset(
         let mut client = hasura_client().await?;
         let tx = client.transaction().await?;
         let retry = lock_tenant(&tx, tenant_id).await? == LifecycleState::Resetting;
-        let (refused, _) = refusals(&tx, tenant_id, cast, options, Some(&task_id), retry).await?;
+        let (refused, _) = refusals(&tx, tenant_id, cast, options, Some(&task_id)).await?;
         if !refused.is_empty() {
             tx.rollback().await?;
             return Err(anyhow!(

@@ -42,6 +42,7 @@ use windmill::tasks::recompute_schedule_instants::{
     recompute_schedule_instants, RECOMPUTE_INTERVAL_SECONDS,
 };
 use windmill::tasks::reconcile_messages::reconcile_messages;
+use windmill::tasks::record_tenant_starting_points::record_tenant_starting_points;
 use windmill::tasks::recount_messaging_voters::{
     recount_messaging_voters_due, RECOUNT_PASS_INTERVAL_SECONDS,
 };
@@ -272,6 +273,7 @@ async fn main() -> Result<()> {
             post_signing_log_outbox::NAME => Queue::ElectoralLogBeat.queue_name(),
             post_audit_log_outbox::NAME => Queue::ElectoralLogBeat.queue_name(),
             migrate_tenant_logs::NAME => Queue::Short.queue_name(),
+            record_tenant_starting_points::NAME => Queue::Short.queue_name(),
             migrate_vote_privacy_realms::NAME => Queue::Short.queue_name(),
             expire_signing_requests::NAME => Queue::Beat.queue_name(),
             sweep_signing_executions::NAME => Queue::Beat.queue_name(),
@@ -308,6 +310,7 @@ async fn main() -> Result<()> {
     // Tenants made before the tenant log get their log, its key and the
     // realm settings that feed it, once whenever beat starts (EMS-AUDIT).
     beat.schedule_task(migrate_tenant_logs::new(), RunOnce);
+    beat.schedule_task(record_tenant_starting_points::new(), RunOnce);
     // Existing event realms retain their audit settings and custom listeners;
     // remove the built-in process logger that emits raw network metadata.
     beat.schedule_task(migrate_vote_privacy_realms::new(), RunOnce);

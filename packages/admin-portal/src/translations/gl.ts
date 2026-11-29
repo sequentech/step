@@ -76,11 +76,11 @@ const galegoTranslation: TranslationType = {
             reset: {
                 title: "Zona de perigo",
                 explain:
-                    "Restablecer devolve este inquilino a como estaba antes do seu primeiro paquete de configuración: elimínanse os seus eventos electorais, votantes, axustes importados, contas de persoal e os ficheiros que usan, para poder importar de novo o paquete e a súa lista de asinantes. Consérvanse o rexistro propio do inquilino e a constancia deste restablecemento.",
+                    "Restablecer devolve este inquilino ao seu punto de partida, gardado ao crealo: desfaise todo o feito desde entón. Elimínanse os seus eventos electorais, votantes, axustes importados, as contas de persoal engadidas desde entón e os ficheiros que usan, para poder configuralo de novo, a man ou cun paquete de configuración. Consérvanse o rexistro propio do inquilino e o rexistro deste restablecemento.",
                 unfinished:
                     "Un restablecemento deste inquilino non rematou. O inquilino non admite cambios ata que remate: execútao de novo para rematalo.",
                 noBaselineHint:
-                    "O restablecemento está dispoñible para inquilinos que non tiñan ningún evento electoral cando se subiu o seu primeiro paquete de configuración, despois de introducir esta función.",
+                    "Restablecer está dispoñible para os inquilinos co punto de partida gardado: os creados despois de introducir os restablecementos e os anteriores que aínda non cambiaran entón.",
                 open: "Restablecer inquilino…",
                 finish: "Rematar o restablecemento…",
                 dialogTitle: "Restablecer o inquilino",
@@ -88,7 +88,7 @@ const galegoTranslation: TranslationType = {
                 running:
                     "Restablecendo o inquilino. Pode tardar uns minutos; mantén esta xanela aberta para ver o resultado.",
                 succeeded:
-                    "O inquilino restableceuse. Podes importar de novo o paquete de configuración e a súa lista de asinantes.",
+                    "O inquilino restableceuse ao seu punto de partida. Pode configuralo de novo ou importar un paquete de configuración.",
                 failed: "O restablecemento non rematou. O inquilino segue bloqueado ata que remate un: execútao de novo.",
                 previewFailed: "Non se puido ler que borraría un restablecemento.",
                 retry: "Tentar de novo",
@@ -97,7 +97,7 @@ const galegoTranslation: TranslationType = {
                 checkAgain: "Comprobar de novo",
                 willDelete:
                     "Eliminaranse {{events}} evento(s) electoral(is) e {{rows}} rexistro(s), cos seus votantes, papeletas, rexistros, ficheiros e dominios de acceso. Non se pode desfacer.",
-                keeps: "Consérvase: o propio inquilino, o seu rexistro, a súa configuración de sinatura e as contas de persoal e axustes que tiña antes do seu primeiro paquete de configuración.",
+                keeps: "Consérvanse: o propio inquilino, o seu rexistro, a súa configuración de sinatura e as contas de persoal e axustes que tiña ao crearse.",
                 freshLogin:
                     "Inicia sesión de novo para confirmar a túa identidade antes de restablecer.",
                 signIn: "Iniciar sesión de novo",
@@ -113,8 +113,9 @@ const galegoTranslation: TranslationType = {
                     super_admin_tenant:
                         "O inquilino de administración non se pode restablecer mentres existan outros inquilinos.",
                     no_baseline:
-                        "Non se rexistrou o estado previo á importación deste inquilino: o seu primeiro paquete de configuración importouse antes de que existisen os restablecementos, ou xa tiña entón un evento electoral.",
-                    nothing_to_reset: "Aínda non se importou nada neste inquilino.",
+                        "Este inquilino non ten un punto de partida gardado: importou un paquete de configuración ou tivo un evento electoral antes de existiren os restablecementos, así que non se sabe como comezou.",
+                    nothing_to_reset:
+                        "O punto de partida deste inquilino aínda non se gardou; gárdase a próxima vez que arrinquen os servizos. Nada cambiou desde que se creou o inquilino.",
                     task_running: "Agarda a que remate a tarefa en curso: {{name}}.",
                     voting_open: "A votación está aberta en {{event}}. Péchaa primeiro.",
                     locked_down: "{{event}} está bloqueado.",

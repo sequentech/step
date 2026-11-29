@@ -16,6 +16,7 @@ use crate::services::import::import_election_event::remove_keycloak_realm_secret
 use crate::services::jwks::upsert_realm_jwks;
 use crate::services::keycloak::read_realm_config_from_s3;
 use crate::services::tasks_execution::{update_complete, update_fail};
+use crate::services::tenant_reset;
 use crate::tasks::audit_log_outbox::kick_audit_log_outbox;
 use crate::types::error::Result;
 use ::keycloak::types::RealmRepresentation;
@@ -137,6 +138,17 @@ pub async fn process_insert_tenant(
         .await
         .map_err(|err| format!("Error committing hasura transaction: {err}"))?;
     kick_audit_log_outbox();
+
+    // The tenant's starting point, what a reset returns it to. Without it the
+    // tenant still works; beat records it when it next starts.
+    if tenant_reset::enabled() {
+        if let Err(err) = tenant_reset::ensure_baseline(&tenant_id, None).await {
+            event!(
+                Level::WARN,
+                "The starting point of tenant {tenant_id} was not recorded: {err:?}"
+            );
+        }
+    }
 
     Ok(())
 }
