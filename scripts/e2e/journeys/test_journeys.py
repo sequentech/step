@@ -3231,7 +3231,7 @@ class BackendJourneys(unittest.TestCase):
     def journey_sealed_trustee_keys(self):
         """Runners keep no keys file: they seal each keys ceremony's keys
         through the hsm-service, and each member restores the sealed file
-        with a fresh step-up for the custody check."""
+        with a fresh step-up for the custody check and again for a tally."""
         self.assertEqual(ENV.get("STEP_E2E_TRUSTEE_KEYS_CUSTODY"), "HSM_SEALED")
         self.requires("journey 1")
         names = list(bootstrap.TRUSTEES)
@@ -3351,6 +3351,7 @@ class BackendJourneys(unittest.TestCase):
         self.allow_custody_browser(browser_url)
         # STEP_E2E_SERVER_CUSTODY_VIDEO names the member whose browser is recorded.
         filmed = ENV.get("STEP_E2E_SERVER_CUSTODY_VIDEO")
+        authenticators = {name: self.enroll_authenticator(name) for name in names}
         for name in names:
             result = self.custody_browser_call(
                 browser_url,
@@ -3358,7 +3359,7 @@ class BackendJourneys(unittest.TestCase):
                 name,
                 event_id,
                 ceremony_id,
-                extra={"authenticatorKey": self.enroll_authenticator(name), "record": name == filmed},
+                extra={"authenticatorKey": authenticators[name], "record": name == filmed},
             )
             self.assertEqual(json.loads(result["file"]), json.loads(files[name]))
             if name == filmed:
@@ -3373,3 +3374,112 @@ class BackendJourneys(unittest.TestCase):
         done = wait_until("both custody checks", checked, timeout=120)
         self.assertEqual(done["execution_status"], "SUCCESS")
         self.passed("sealed keys checked")
+
+        voters = fixtures.census(self.tag + "-sealed", {"A": 1})
+        path = self.cli.directory / "sealed-voters.csv"
+        fixtures.write_census(path, voters, {"A": f"e2e-main-{self.tag}-sealed"})
+        self.step(
+            "import-voters",
+            "--election-event-id",
+            event_id,
+            "--file-path",
+            str(path),
+            "--is-local",
+        )
+        self.step("publish", "--election-event-id", event_id)
+        self.step(
+            "update-event-voting-status",
+            "--election-event-id",
+            event_id,
+            "--voting-status",
+            "OPEN",
+            "--voting-channel",
+            "ONLINE",
+        )
+        portal = Portal(event_id, self.cli)
+        token = portal.login(voters[0].username)
+        (ballot_file,) = portal.status(token)["get_ballot_files_urls"]["files"]
+        style, _ = portal.ballot_style(ballot_file)
+        self.assertEqual(style["public_key"]["public_key"], ready["status"]["public_key"])
+        _, errors = portal.cast(token, portal.encrypt(style, "Alice"))
+        self.assertIsNone(errors)
+        self.step(
+            "update-event-voting-status",
+            "--election-event-id",
+            event_id,
+            "--voting-status",
+            "CLOSED",
+            "--voting-channel",
+            "ONLINE",
+        )
+        tally_id = StepCli.last_id(
+            self.step(
+                "start-tally",
+                "--election-event-id",
+                event_id,
+                "--tally-type",
+                "ELECTORAL_RESULTS",
+            )
+        )
+        # The same sealed file opens the keys again for the tally, after
+        # another step-up.
+        for name in names:
+            result = self.custody_browser_call(
+                browser_url,
+                "/sealed-tally-custody",
+                name,
+                event_id,
+                ceremony_id,
+                tally_id,
+                extra={"authenticatorKey": authenticators[name]},
+            )
+            self.assertEqual(json.loads(result["file"]), json.loads(files[name]))
+        self.step(
+            "update-tally",
+            "--election-event-id",
+            event_id,
+            "--tally-id",
+            tally_id,
+            "--status",
+            "IN_PROGRESS",
+        )
+
+        def tallied():
+            (row,) = self.admin.query(
+                "query ($id: uuid!) { sequent_backend_tally_session(where: {id: {_eq: $id}}) { execution_status } }",
+                {"id": tally_id},
+            )["sequent_backend_tally_session"]
+            if row["execution_status"] in ("FAILED", "CANCELLED"):
+                row["executions"] = self.admin.query(
+                    "query($tally: uuid!) { sequent_backend_tally_session_execution(where: {tally_session_id: {_eq: $tally}}, order_by: {created_at: desc}, limit: 1) { status } }",
+                    {"tally": tally_id},
+                )["sequent_backend_tally_session_execution"]
+            self.assertNotIn(row["execution_status"], ("FAILED", "CANCELLED"), row)
+            return row["execution_status"] == "SUCCESS"
+
+        wait_until("the tally with the sealed keys", tallied, timeout=900)
+        contest = style["contests"][0]
+        counted = self.admin.query(
+            """query ($event: uuid!, $contest: uuid!) {
+              sequent_backend_results_contest(where: {election_event_id: {_eq: $event}, contest_id: {_eq: $contest}}) { total_votes total_valid_votes }
+              sequent_backend_results_contest_candidate(where: {election_event_id: {_eq: $event}, contest_id: {_eq: $contest}}) { candidate_id cast_votes }
+            }""",
+            {"event": event_id, "contest": contest["id"]},
+        )
+        self.assertEqual(
+            counted["sequent_backend_results_contest"],
+            [{"total_votes": 1, "total_valid_votes": 1}],
+        )
+        alice = next(
+            c["id"] for c in contest["candidates"] if candidate_name(c) == "Alice"
+        )
+        self.assertEqual(
+            [
+                r["cast_votes"]
+                for r in counted["sequent_backend_results_contest_candidate"]
+                if r["candidate_id"] == alice
+            ],
+            [1],
+        )
+        self.assertEqual(Http().get(browser_url + "/health").json()["failures"], [])
+        self.passed("sealed keys tallied")

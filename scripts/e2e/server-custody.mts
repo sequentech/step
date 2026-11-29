@@ -416,6 +416,56 @@ async function tallyCustody(input: Input, recover = false) {
   return { file: client.file.toString(), proof, filename: client.filename };
 }
 
+/** A member signs in again at tally time and uploads the sealed keys file
+ * saved at the keys ceremony, which asks for a fresh step-up first. */
+async function sealedTallyCustody(input: Input) {
+  const key = input.authenticatorKey;
+  if (!key) throw new Error("The member's authenticator key is missing");
+  const filename = `sealed-trustee-keys-${input.name}-${input.ceremonyId}.json`;
+  const file = await readFile(resolve(output, filename));
+  const { context, page } = await open(input);
+  await page.getByRole("tab", { name: "Tally", exact: true }).click();
+  await page.getByLabel("Add Tally Key", { exact: true }).click();
+  await expect(
+    page.getByText(/upload the sealed keys file instead/),
+  ).toBeVisible();
+  const authorized = page.waitForResponse(
+    (response) =>
+      response.url().includes("/v1/graphql") &&
+      response.request().method() === "POST" &&
+      response.request().postDataJSON()?.operationName ===
+        "AuthorizeTallyCustody",
+    { timeout: 120000 },
+  );
+  await page.locator('input[type="file"]').setInputFiles({
+    name: filename,
+    mimeType: "application/json",
+    buffer: file,
+  });
+  await stepUp(page, input, key);
+  const recorded = await authorized;
+  const reply = await recorded.json();
+  expect(reply.errors).toBeUndefined();
+  expect(Object.values(reply.data)[0]).toMatchObject({ is_valid: true });
+  const { custodyProofJson: proof } = recorded.request().postDataJSON()
+    .variables as { custodyProofJson: string };
+  expect(JSON.parse(proof).request).toMatchObject({
+    trustee_name: input.name,
+    election_event_id: input.eventId,
+    keys_ceremony_id: input.ceremonyId,
+    tally_session_id: input.tallyId,
+  });
+  await expect(
+    page.getByText("Trustee custody confirmed successfully.", { exact: true }),
+  ).toBeVisible();
+  await page.screenshot({
+    path: resolve(output, `${input.name}-sealed-tally-custody.png`),
+    fullPage: true,
+  });
+  await context.close();
+  return { file: file.toString(), proof, filename };
+}
+
 const server = createServer(async (request, response) => {
   try {
     if (request.method === "GET" && request.url === "/health") {
@@ -445,7 +495,9 @@ const server = createServer(async (request, response) => {
               ? await tallyCustody(input, true)
               : request.url === "/tally-custody"
                 ? await tallyCustody(input)
-                : null;
+                : request.url === "/sealed-tally-custody"
+                  ? await sealedTallyCustody(input)
+                  : null;
     if (!result) throw new Error("Unknown controller action");
     response
       .writeHead(200, { "Content-Type": "application/json" })
