@@ -1037,35 +1037,31 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
                 </Box>
             )}
 
-            <TextField
-                id={nameId}
-                label={t("messagingAccounts.field.name")}
-                value={values.name}
-                disabled={disabled}
-                required
-                error={!!errors.name}
-                helperText={errorText("name")}
-                onChange={(event) => setValues({...values, name: event.target.value})}
-                fullWidth
-                slotProps={
-                    fake
-                        ? {
-                              input: {
-                                  endAdornment: (
-                                      <InputAdornment position="end">
-                                          <FakeProviderBadge id={fakeProviderId} />
-                                      </InputAdornment>
-                                  ),
-                              },
-                              htmlInput: {
-                                  "aria-describedby": errors.name
-                                      ? `${nameId}-helper-text ${fakeProviderId}`
-                                      : fakeProviderId,
-                              },
-                          }
-                        : undefined
-                }
-            />
+            <Box sx={{display: "flex", flexWrap: "wrap", alignItems: "flex-start", gap: 1}}>
+                <TextField
+                    id={nameId}
+                    label={t("messagingAccounts.field.name")}
+                    value={values.name}
+                    disabled={disabled}
+                    required
+                    error={!!errors.name}
+                    helperText={errorText("name")}
+                    onChange={(event) => setValues({...values, name: event.target.value})}
+                    sx={{flex: "1 1 10rem"}}
+                    slotProps={
+                        fake
+                            ? {
+                                  htmlInput: {
+                                      "aria-describedby": errors.name
+                                          ? `${nameId}-helper-text ${fakeProviderId}`
+                                          : fakeProviderId,
+                                  },
+                              }
+                            : undefined
+                    }
+                />
+                {fake && <FakeProviderBadge id={fakeProviderId} sx={{mt: 2, flexShrink: 0}} />}
+            </Box>
             {forcedFake && <Alert severity="warning">{t("messaging.providerChoice.forced")}</Alert>}
             {fake && providerDeployment && !providerDeployment.fake_provider_available && (
                 <Alert severity="warning">

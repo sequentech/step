@@ -180,7 +180,9 @@ it("shows forced simulation and disables the real-provider button", () => {
     const name = screen.getByRole("textbox", {name: "messagingAccounts.field.name"})
     expect(name).toHaveAccessibleDescription("messaging.providerChoice.fake")
     expect(
-        within(name.closest(".MuiInputBase-root")!).getByText("messaging.providerChoice.fake")
+        within(name.closest(".MuiFormControl-root")!.parentElement!).getByText(
+            "messaging.providerChoice.fake"
+        )
     ).toBeVisible()
     expect(screen.getByRole("button", {name: "messaging.providerChoice.useReal"})).toBeDisabled()
 })
