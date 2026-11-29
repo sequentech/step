@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
+import {StrictMode, useEffect, useState} from "react"
 import {act, renderHook, waitFor} from "@testing-library/react"
 import {IPermissions} from "@/types/keycloak"
 import {
@@ -15,6 +16,7 @@ import {useServerCustodyProof} from "./useServerCustodyProof"
 
 const mockRequest = jest.fn()
 const mockFresh = jest.fn()
+const mockSpend = jest.fn()
 const mockReauth = jest.fn()
 
 jest.mock("@apollo/client", () => ({
@@ -30,6 +32,7 @@ jest.mock("react-i18next", () => ({
 jest.mock("@/providers/AuthContextProvider", () => ({
     AuthContext: require("react").createContext({
         hasFreshTrusteeKeysStepUp: () => mockFresh(),
+        spendTrusteeKeysStepUp: () => mockSpend(),
         reauthForTrusteeKeys: (redirectUri: string) => mockReauth(redirectUri),
     }),
 }))
@@ -62,6 +65,7 @@ beforeEach(() => {
     window.sessionStorage.clear()
     mockRequest.mockReset()
     mockFresh.mockReset().mockReturnValue(false)
+    mockSpend.mockReset()
     mockReauth.mockReset().mockResolvedValue(undefined)
 })
 
@@ -186,6 +190,56 @@ describe("useServerCustodyProof", () => {
             sealed_trustee_keys_json: sealedFile,
             retry_policy: "RETRY_FAILED",
         })
+        expect(mockSpend).toHaveBeenCalledTimes(1)
+    })
+
+    it("resumes the saved upload once while StrictMode runs the effects twice", async () => {
+        saveTrusteeKeysUpload(window.sessionStorage, keysScope, sealedFile, Date.now())
+        mockFresh.mockReturnValue(true)
+        mockRequest.mockResolvedValue(ready)
+        const {result} = renderHook(
+            () => {
+                const {savedUpload, resolve} = useServerCustodyProof(keysScope)
+                const [outcome, setOutcome] = useState<unknown>(null)
+                useEffect(() => {
+                    if (!savedUpload) return
+                    resolve(savedUpload, ETrusteeKeysUploadOrigin.Resumed).then(
+                        setOutcome,
+                        setOutcome
+                    )
+                }, [savedUpload])
+                return outcome
+            },
+            {wrapper: StrictMode}
+        )
+        await waitFor(() => expect(result.current).toBe("signed proof"))
+        expect(mockRequest).toHaveBeenCalledTimes(1)
+        expect(mockSpend).toHaveBeenCalledTimes(1)
+    })
+
+    it("spends the step-up on a sealed upload and not on a custody file", async () => {
+        mockFresh.mockReturnValue(true)
+        mockRequest.mockResolvedValue(ready)
+        const {result} = render()
+        expect(await settle(() => result.current.resolve(custodyFile))).toBe("signed proof")
+        expect(mockSpend).not.toHaveBeenCalled()
+        expect(await settle(() => result.current.resolve(sealedFile))).toBe("signed proof")
+        expect(mockSpend).toHaveBeenCalledTimes(1)
+    })
+
+    it("sends the next sealed upload to sign in again once one used the step-up", async () => {
+        let spent = false
+        mockFresh.mockImplementation(() => !spent)
+        mockSpend.mockImplementation(() => {
+            spent = true
+        })
+        mockRequest.mockResolvedValue(ready)
+        const {result} = render()
+        expect(await settle(() => result.current.resolve(sealedFile))).toBe("signed proof")
+        const error = await settle(() => result.current.resolve(sealedFile))
+        expect(error).toMatchObject({reason: EServerCustodyFailure.StepUpRedirect})
+        expect(mockReauth).toHaveBeenCalledWith("http://localhost/?tabId=keys")
+        expect(mockRequest).toHaveBeenCalledTimes(1)
     })
 
     it("asks the member rather than leaving again when a resumed upload lacks the step-up", async () => {

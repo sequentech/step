@@ -30,7 +30,8 @@ import {
 
 export const useServerCustodyProof = (scope: IServerCustodyScope) => {
     const {t} = useTranslation()
-    const {hasFreshTrusteeKeysStepUp, reauthForTrusteeKeys} = useContext(AuthContext)
+    const {hasFreshTrusteeKeysStepUp, spendTrusteeKeysStepUp, reauthForTrusteeKeys} =
+        useContext(AuthContext)
     const [request] = useMutation<
         {request_server_custody: IServerCustodyReply},
         {object: IServerCustodyInput}
@@ -99,6 +100,7 @@ export const useServerCustodyProof = (scope: IServerCustodyScope) => {
             const stepUp: ITrusteeKeysStepUp = {
                 origin,
                 isFresh: hasFreshTrusteeKeysStepUp,
+                spend: spendTrusteeKeysStepUp,
                 start: signIn,
             }
             try {
@@ -160,6 +162,7 @@ export const useServerCustodyProof = (scope: IServerCustodyScope) => {
             tally_session_id,
             scopeId,
             hasFreshTrusteeKeysStepUp,
+            spendTrusteeKeysStepUp,
             signIn,
             t,
         ]

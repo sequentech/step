@@ -151,13 +151,13 @@ portal stops offering the download once custody is confirmed or the ceremony
 has moved on, and without the file the trustee cannot take part in a tally. The
 second copy stands in for the first if it is lost or damaged.
 
-Every upload of the sealed keys file needs a recent sign-in with password and
-authenticator: the portal asks for one unless you signed in that way in the
-last few minutes. At each manual tally, upload one of the copies instead of a
-custody file, and sign in again the same way. After a custody check, the trustee
-server forgets the opened keys at once; for a tally, it holds them in its memory
-only while the tally runs. If the trustee server does not respond, check that
-it is running and upload the file again.
+Every upload of the sealed keys file needs its own sign-in with password and
+authenticator, so the portal asks for one each time, even if you signed in that
+way a few minutes earlier. At each manual tally, upload one of the copies
+instead of a custody file, and sign in again the same way. After a custody
+check, the trustee server forgets the opened keys at once; for a tally, it holds
+them in its memory only while the tally runs. If the trustee server does not
+respond, check that it is running and upload the file again.
 
 ### If the portal refuses a file
 

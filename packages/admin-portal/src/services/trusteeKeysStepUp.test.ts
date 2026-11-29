@@ -5,10 +5,13 @@ import {
     ETrusteeKeysUploadScreen,
     forgetTrusteeKeysUpload,
     isFreshTrusteeKeysStepUp,
+    saveSpentTrusteeKeysStepUp,
     saveTrusteeKeysUpload,
     savedTrusteeKeysUploadTarget,
+    spentTrusteeKeysStepUp,
     takeTrusteeKeysUpload,
     TRUSTEE_KEYS_AUDIENCE,
+    TRUSTEE_KEYS_SPENT_STEP_UP_KEY,
     TRUSTEE_KEYS_UPLOAD_KEY_PREFIX,
     TRUSTEE_KEYS_UPLOAD_MAX_AGE_MS,
     trusteeKeysReturnUri,
@@ -65,7 +68,7 @@ describe("isFreshTrusteeKeysStepUp", () => {
         ["the oldest step-up the portal still uses", {...stepUp, auth_time: NOW_SECONDS - 240}],
         ["a clock up to 30 s ahead", {...stepUp, auth_time: NOW_SECONDS + 30}],
     ])("accepts %s", (_, claims) => {
-        expect(isFreshTrusteeKeysStepUp(claims, NOW_SECONDS)).toBe(true)
+        expect(isFreshTrusteeKeysStepUp(claims, NOW_SECONDS, null)).toBe(true)
     })
 
     it.each([
@@ -80,7 +83,16 @@ describe("isFreshTrusteeKeysStepUp", () => {
         ["a token for other clients only", {...stepUp, aud: ["admin-portal"]}],
         ["a token without an audience", {...stepUp, aud: undefined}],
     ])("refuses %s", (_, claims) => {
-        expect(isFreshTrusteeKeysStepUp(claims, NOW_SECONDS)).toBe(false)
+        expect(isFreshTrusteeKeysStepUp(claims, NOW_SECONDS, null)).toBe(false)
+    })
+
+    it("refuses the step-up an earlier upload used, also in a refreshed token", () => {
+        expect(isFreshTrusteeKeysStepUp(stepUp, NOW_SECONDS, stepUp.auth_time)).toBe(false)
+        expect(isFreshTrusteeKeysStepUp(stepUp, NOW_SECONDS + 60, stepUp.auth_time)).toBe(false)
+    })
+
+    it("accepts a sign-in made after the step-up an earlier upload used", () => {
+        expect(isFreshTrusteeKeysStepUp(stepUp, NOW_SECONDS, stepUp.auth_time - 30)).toBe(true)
     })
 })
 
@@ -272,6 +284,70 @@ describe("savedTrusteeKeysUploadTarget", () => {
             throw new Error("SecurityError")
         }
         expect(savedTrusteeKeysUploadTarget(storage, screen, "event", NOW_MS)).toBeNull()
+    })
+})
+
+describe("the step-up an upload used", () => {
+    it("is kept by its sign-in time until the next upload's replaces it", () => {
+        const storage = new MemoryStorage()
+        expect(spentTrusteeKeysStepUp(storage)).toBeNull()
+        saveSpentTrusteeKeysStepUp(storage, NOW_SECONDS - 100)
+        expect(spentTrusteeKeysStepUp(storage)).toBe(NOW_SECONDS - 100)
+        saveSpentTrusteeKeysStepUp(storage, NOW_SECONDS)
+        expect(spentTrusteeKeysStepUp(storage)).toBe(NOW_SECONDS)
+        expect(storage.length).toBe(1)
+    })
+
+    it("sends the next upload to sign in again, and that sign-in is fresh", () => {
+        const storage = new MemoryStorage()
+        saveSpentTrusteeKeysStepUp(storage, stepUp.auth_time)
+        expect(isFreshTrusteeKeysStepUp(stepUp, NOW_SECONDS, spentTrusteeKeysStepUp(storage))).toBe(
+            false
+        )
+        const signedInAgain = {...stepUp, auth_time: NOW_SECONDS}
+        expect(
+            isFreshTrusteeKeysStepUp(signedInAgain, NOW_SECONDS, spentTrusteeKeysStepUp(storage))
+        ).toBe(true)
+    })
+
+    it("is not an upload to resume", () => {
+        const storage = new MemoryStorage()
+        saveSpentTrusteeKeysStepUp(storage, NOW_SECONDS)
+        expect(
+            savedTrusteeKeysUploadTarget(storage, ETrusteeKeysUploadScreen.Check, "event", NOW_MS)
+        ).toBeNull()
+        expect(takeTrusteeKeysUpload(storage, keysScope, NOW_MS)).toBeNull()
+        expect(spentTrusteeKeysStepUp(storage)).toBe(NOW_SECONDS)
+    })
+
+    it.each([
+        ["that is not JSON", "{not json"],
+        ["that is JSON null", "null"],
+        ["that is not a number", JSON.stringify(String(NOW_SECONDS))],
+    ])("is unknown when the stored value is one %s", (_, stored) => {
+        const storage = new MemoryStorage()
+        storage.setItem(TRUSTEE_KEYS_SPENT_STEP_UP_KEY, stored)
+        expect(spentTrusteeKeysStepUp(storage)).toBeNull()
+    })
+
+    it("is unknown without storage, or when storage cannot be read", () => {
+        const storage = new MemoryStorage()
+        storage.getItem = () => {
+            throw new Error("SecurityError")
+        }
+        expect(spentTrusteeKeysStepUp(undefined)).toBeNull()
+        expect(spentTrusteeKeysStepUp(storage)).toBeNull()
+    })
+
+    it("saves nothing without storage or a sign-in time, or when storage fails", () => {
+        const storage = new MemoryStorage()
+        expect(() => saveSpentTrusteeKeysStepUp(undefined, NOW_SECONDS)).not.toThrow()
+        saveSpentTrusteeKeysStepUp(storage, undefined)
+        expect(storage.length).toBe(0)
+        storage.setItem = () => {
+            throw new Error("QuotaExceededError")
+        }
+        expect(() => saveSpentTrusteeKeysStepUp(storage, NOW_SECONDS)).not.toThrow()
     })
 })
 

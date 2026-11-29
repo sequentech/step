@@ -47,6 +47,7 @@ const noPause = async () => undefined
 const stepUp = (origin: ETrusteeKeysUploadOrigin, fresh: boolean) => ({
     origin,
     isFresh: jest.fn(() => fresh),
+    spend: jest.fn(),
     start: jest.fn(async (_text: string) => undefined),
 })
 
@@ -157,6 +158,7 @@ test("sealed keys without a fresh step-up send the member to sign in with the fi
         resolveCustodyFile(sealedFile, keysScope, request, noPause, 2, undefined, member)
     ).rejects.toMatchObject({reason: EServerCustodyFailure.StepUpRedirect})
     expect(member.start).toHaveBeenCalledWith(sealedFile)
+    expect(member.spend).not.toHaveBeenCalled()
     expect(request).not.toHaveBeenCalled()
 })
 
@@ -167,6 +169,56 @@ test("an upload resumed after a sign-in asks the member instead of leaving again
         resolveCustodyFile(sealedFile, keysScope, request, noPause, 2, undefined, resumed)
     ).rejects.toMatchObject({reason: EServerCustodyFailure.StepUpRequired})
     expect(resumed.start).not.toHaveBeenCalled()
+    expect(resumed.spend).not.toHaveBeenCalled()
+    expect(request).not.toHaveBeenCalled()
+})
+
+test("an upload resumed after the new sign-in is opened with it", async () => {
+    const request = jest
+        .fn()
+        .mockResolvedValue({status: "READY", custody_proof_json: "opened keys proof"})
+    const resumed = stepUp(ETrusteeKeysUploadOrigin.Resumed, true)
+    expect(
+        await resolveCustodyFile(sealedFile, keysScope, request, noPause, 2, undefined, resumed)
+    ).toBe("opened keys proof")
+    expect(resumed.spend).toHaveBeenCalledTimes(1)
+    expect(resumed.start).not.toHaveBeenCalled()
+})
+
+test("a sealed upload spends its step-up once, just before its first request", async () => {
+    const request = jest
+        .fn()
+        .mockResolvedValueOnce({status: "PENDING"})
+        .mockResolvedValueOnce({status: "READY", custody_proof_json: "opened keys proof"})
+    const member = stepUp(ETrusteeKeysUploadOrigin.Member, true)
+    expect(
+        await resolveCustodyFile(sealedFile, keysScope, request, noPause, 2, undefined, member)
+    ).toBe("opened keys proof")
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(member.spend).toHaveBeenCalledTimes(1)
+    expect(member.spend.mock.invocationCallOrder[0]).toBeLessThan(
+        request.mock.invocationCallOrder[0]
+    )
+})
+
+test("a custody file leaves the step-up for the next sealed upload", async () => {
+    const request = jest.fn().mockResolvedValue({status: "READY", custody_proof_json: "proof"})
+    const member = stepUp(ETrusteeKeysUploadOrigin.Member, true)
+    expect(await resolveCustodyFile(file, scope, request, noPause, 2, undefined, member)).toBe(
+        "proof"
+    )
+    expect(member.spend).not.toHaveBeenCalled()
+})
+
+test("a sealed upload cancelled before its request spends nothing", async () => {
+    const controller = new AbortController()
+    controller.abort()
+    const request = jest.fn()
+    const member = stepUp(ETrusteeKeysUploadOrigin.Member, true)
+    await expect(
+        resolveCustodyFile(sealedFile, keysScope, request, noPause, 2, controller.signal, member)
+    ).rejects.toMatchObject({reason: EServerCustodyFailure.Cancelled})
+    expect(member.spend).not.toHaveBeenCalled()
     expect(request).not.toHaveBeenCalled()
 })
 
@@ -186,6 +238,7 @@ test("the platform refusing the step-up sends the member to sign in once", async
         resolveCustodyFile(sealedFile, keysScope, request, noPause, 2, undefined, member)
     ).rejects.toMatchObject({reason: EServerCustodyFailure.StepUpRedirect})
     expect(member.start).toHaveBeenCalledWith(sealedFile)
+    expect(member.spend).toHaveBeenCalledTimes(1)
 
     const resumed = stepUp(ETrusteeKeysUploadOrigin.Resumed, true)
     await expect(

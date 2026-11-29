@@ -7,7 +7,13 @@ import Keycloak, {KeycloakConfig, KeycloakInitOptions} from "keycloak-js"
 import {createContext, useEffect, useState} from "react"
 import {isNull, isString, sleep} from "@sequentech/ui-core"
 import {IPermissions} from "@/types/keycloak"
-import {isFreshTrusteeKeysStepUp, TRUSTEE_KEYS_CLIENT_SCOPE} from "@/services/trusteeKeysStepUp"
+import {
+    isFreshTrusteeKeysStepUp,
+    saveSpentTrusteeKeysStepUp,
+    spentTrusteeKeysStepUp,
+    TRUSTEE_KEYS_CLIENT_SCOPE,
+    trusteeKeysUploadStorage,
+} from "@/services/trusteeKeysStepUp"
 import {SettingsContext} from "./SettingsContextProvider"
 import {ExecutionResult} from "graphql"
 import {GetAllTenantsQuery} from "@/gql/graphql"
@@ -93,8 +99,12 @@ export interface AuthContextValues {
 
     reauthWithGold: (redirectUri: string, forceFresh?: boolean) => Promise<void>
 
-    /** Whether the token carries a step-up the platform accepts for opening trustee keys. */
+    /** Whether the token carries a step-up the platform accepts for opening
+     * trustee keys, and that no earlier upload used. */
     hasFreshTrusteeKeysStepUp: () => boolean
+
+    /** Marks the token's step-up as used, so that the next upload signs in again. */
+    spendTrusteeKeysStepUp: () => void
 
     /** Sign in again with password and authenticator, for opening trustee keys. */
     reauthForTrusteeKeys: (redirectUri: string) => Promise<void>
@@ -124,6 +134,7 @@ const defaultAuthContextValues: AuthContextValues = {
     isGoldUser: () => false,
     reauthWithGold: async () => {},
     hasFreshTrusteeKeysStepUp: () => false,
+    spendTrusteeKeysStepUp: () => {},
     reauthForTrusteeKeys: async () => {},
     initKeycloak: async (tenantId: string) => {
         return false
@@ -381,8 +392,12 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
     const hasFreshTrusteeKeysStepUp = () =>
         isFreshTrusteeKeysStepUp(
             keycloak?.tokenParsed,
-            Math.floor(Date.now() / 1000) - (keycloak?.timeSkew ?? 0)
+            Math.floor(Date.now() / 1000) - (keycloak?.timeSkew ?? 0),
+            spentTrusteeKeysStepUp(trusteeKeysUploadStorage())
         )
+
+    const spendTrusteeKeysStepUp = () =>
+        saveSpentTrusteeKeysStepUp(trusteeKeysUploadStorage(), keycloak?.tokenParsed?.auth_time)
 
     const reauthForTrusteeKeys = async (redirectUri: string): Promise<void> => {
         if (!keycloak?.authenticated || new URL(redirectUri).origin !== window.location.origin) {
@@ -666,6 +681,7 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
                 isGoldUser,
                 reauthWithGold,
                 hasFreshTrusteeKeysStepUp,
+                spendTrusteeKeysStepUp,
                 reauthForTrusteeKeys,
                 reauthenticate,
                 initKeycloak,

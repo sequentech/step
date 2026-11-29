@@ -113,8 +113,11 @@ export enum ETrusteeKeysUploadOrigin {
 /** How a sealed upload gets the member's fresh sign-in. */
 export interface ITrusteeKeysStepUp {
     origin: ETrusteeKeysUploadOrigin
-    /** Whether the member's token carries a step-up the platform still accepts. */
+    /** Whether the member's token carries a step-up the platform still accepts,
+     * that no earlier upload used. */
     isFresh: () => boolean
+    /** Marks the token's step-up as used, by the upload about to be sent. */
+    spend: () => void
     /** Saves the upload and leaves for the sign-in. */
     start: (text: string) => Promise<void>
 }
@@ -213,7 +216,7 @@ async function stepUpFor(text: string, stepUp?: ITrusteeKeysStepUp): Promise<nev
 /** An offline proof is submitted as before. A saved custody file
  * requests a fresh proof from the server without supplying its tally scope.
  * Sealed trustee keys are opened by the platform, which needs a fresh
- * step-up of the member's sign-in first. */
+ * step-up of the member's sign-in first, one for each upload. */
 export async function resolveCustodyFile(
     text: string,
     scope: IServerCustodyScope,
@@ -233,6 +236,7 @@ export async function resolveCustodyFile(
         : {custody_request_json: text}
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
         if (signal?.aborted) throw cancellation(signal)
+        if (sealed && attempt === 0) stepUp?.spend()
         let reply: IServerCustodyReply
         try {
             reply = await abortable(

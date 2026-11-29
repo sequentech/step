@@ -14,6 +14,8 @@ export const TRUSTEE_KEYS_STEP_UP_MAX_AGE_SECONDS = 240
 /** How far ahead of the platform's clock a step-up may seem to be. */
 export const TRUSTEE_KEYS_STEP_UP_MAX_SKEW_SECONDS = 30
 export const TRUSTEE_KEYS_UPLOAD_KEY_PREFIX = "sequent:trustee-keys-upload:"
+/** Where the sign-in time of the step-up the last sealed upload used is kept. */
+export const TRUSTEE_KEYS_SPENT_STEP_UP_KEY = "sequent:trustee-keys-step-up-spent"
 /** A saved upload older than this is discarded rather than submitted. */
 export const TRUSTEE_KEYS_UPLOAD_MAX_AGE_MS = 10 * 60 * 1000
 /** The election event tabs a sign-in returns to, selected by `tabId`. */
@@ -29,14 +31,18 @@ export interface ITrusteeKeysStepUpClaims {
 }
 
 /** Whether the member signed in again recently enough, with password and
- * authenticator, for the platform to open their trustee keys. `nowSeconds` is
- * the server's time, as the token's issue time shows it. */
+ * authenticator, for the platform to open their trustee keys, and no upload
+ * used that sign-in yet. `nowSeconds` is the server's time, as the token's
+ * issue time shows it; `spentAuthTime` is the sign-in time of the step-up the
+ * last upload used. */
 export function isFreshTrusteeKeysStepUp(
     claims: ITrusteeKeysStepUpClaims | undefined,
-    nowSeconds: number
+    nowSeconds: number,
+    spentAuthTime: number | null
 ): boolean {
     if (claims?.acr !== IPermissions.GOLD_MFA_PERMISSION) return false
     if (typeof claims.auth_time !== "number") return false
+    if (claims.auth_time === spentAuthTime) return false
     const age = nowSeconds - claims.auth_time
     if (age > TRUSTEE_KEYS_STEP_UP_MAX_AGE_SECONDS) return false
     if (age < -TRUSTEE_KEYS_STEP_UP_MAX_SKEW_SECONDS) return false
@@ -169,6 +175,32 @@ export function forgetTrusteeKeysUpload(
     const target = trusteeKeysUploadTarget(scope)
     if (!storage || !target) return
     guarded(() => storage.removeItem(uploadKey(target)), undefined)
+}
+
+/** The sign-in time of the step-up the last sealed upload used, if known. */
+export function spentTrusteeKeysStepUp(
+    storage: TrusteeKeysUploadStorage | undefined
+): number | null {
+    if (!storage) return null
+    return guarded(() => {
+        const stored = storage.getItem(TRUSTEE_KEYS_SPENT_STEP_UP_KEY)
+        const authTime: unknown = stored === null ? null : JSON.parse(stored)
+        return typeof authTime === "number" ? authTime : null
+    }, null)
+}
+
+/** Each sealed upload takes its own step-up: once one used the step-up signed
+ * in at `authTime`, the next one asks for a new sign-in. A refreshed token
+ * keeps its sign-in time, so it does not count as a new step-up. */
+export function saveSpentTrusteeKeysStepUp(
+    storage: TrusteeKeysUploadStorage | undefined,
+    authTime: number | undefined
+): void {
+    if (!storage || typeof authTime !== "number") return
+    guarded(
+        () => storage.setItem(TRUSTEE_KEYS_SPENT_STEP_UP_KEY, JSON.stringify(authTime)),
+        undefined
+    )
 }
 
 /** The keys ceremony or tally of the election event whose upload on `screen`
