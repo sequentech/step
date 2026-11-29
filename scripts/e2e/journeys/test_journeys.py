@@ -406,8 +406,9 @@ class BackendJourneys(unittest.TestCase):
     def enroll_authenticator(self, name):
         """Give member `name` an authenticator app keyed for this run only.
 
-        The realm offers no authenticator set-up, and the sealed keys step-up
-        asks for its code. Returns the key the browser computes codes from.
+        The custody step-up asks for the password alone (gold-mfa at gold's
+        level, #4457), and the browser checks it asks for no code even from a
+        member who has an authenticator.
         """
         key = secrets.token_hex(10)
         user = self.keycloak.user(TENANT_REALM, name)
@@ -431,7 +432,6 @@ class BackendJourneys(unittest.TestCase):
         self.keycloak.admin(
             "PUT", f"{TENANT_REALM}/users/{user['id']}", updated, expect=(204,)
         )
-        return key
 
     def allow_custody_browser(self, browser_url):
         """Let the server-custody controller's portal origin sign in."""
@@ -3351,7 +3351,8 @@ class BackendJourneys(unittest.TestCase):
         self.allow_custody_browser(browser_url)
         # STEP_E2E_SERVER_CUSTODY_VIDEO names the member whose browser is recorded.
         filmed = ENV.get("STEP_E2E_SERVER_CUSTODY_VIDEO")
-        authenticators = {name: self.enroll_authenticator(name) for name in names}
+        for name in names:
+            self.enroll_authenticator(name)
         for name in names:
             result = self.custody_browser_call(
                 browser_url,
@@ -3359,7 +3360,7 @@ class BackendJourneys(unittest.TestCase):
                 name,
                 event_id,
                 ceremony_id,
-                extra={"authenticatorKey": authenticators[name], "record": name == filmed},
+                extra={"record": name == filmed},
             )
             self.assertEqual(json.loads(result["file"]), json.loads(files[name]))
             if name == filmed:
@@ -3431,7 +3432,6 @@ class BackendJourneys(unittest.TestCase):
                 event_id,
                 ceremony_id,
                 tally_id,
-                extra={"authenticatorKey": authenticators[name]},
             )
             self.assertEqual(json.loads(result["file"]), json.loads(files[name]))
         self.step(
