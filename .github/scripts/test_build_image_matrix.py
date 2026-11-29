@@ -62,7 +62,7 @@ class BuildImageMatrixTests(unittest.TestCase):
                 self.assertTrue((ROOT / dockerfile).is_file())
 
     def test_root_ecr_marks_only_images_with_a_root_account_repository(self):
-        # Repositories in gitops iac/live/prod-root/aws/ca-central-1/ecr. A push
+        # Repositories in gitops iac/live/prod-root/aws/eu-west-1/ecr. A push
         # to a repository that doesn't exist fails the image's build.
         result = self.select("all")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -70,7 +70,9 @@ class BuildImageMatrixTests(unittest.TestCase):
         self.assertEqual(
             {row["service"] for row in rows if row.get("root_ecr")},
             {"keycloak", "voting-portal", "admin-portal", "ballot-verifier",
-             "results-portal", "harvest", "windmill", "hasura", "loadtesting"},
+             "results-portal", "harvest", "windmill", "hasura", "loadtesting",
+             "monitoring-renderer", "messaging-webhooks", "b4v6", "trustee",
+             "election-architect", "delivery-orchestrator"},
         )
 
     def test_only_release_pushes_to_the_root_account(self):
