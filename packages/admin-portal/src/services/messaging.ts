@@ -66,12 +66,24 @@ export const isUnsupportedProvider = (provider: EMessagingProvider): boolean =>
 export const providerCanUseFake = (provider: EMessagingProvider): boolean =>
     provider !== EMessagingProvider.SMTP && !isUnsupportedProvider(provider)
 
+/** Whether the deployment simulates `provider`'s messages whatever the account's choice. */
+export const deploymentSimulates = (
+    provider: EMessagingProvider,
+    deployment?: IMessagingProviderDeployment | null
+): boolean => {
+    const channel = providerChannel(provider)
+    return (
+        deployment?.provider_policy === EProviderPolicy.FAKE_ONLY ||
+        (channel !== null && !!deployment?.simulated_channels?.includes(channel))
+    )
+}
+
 export const usesFakeProvider = (
     sender: IAccountSender,
     deployment?: IMessagingProviderDeployment | null
 ): boolean =>
     providerCanUseFake(sender.provider) &&
-    (deployment?.provider_policy === EProviderPolicy.FAKE_ONLY ||
+    (deploymentSimulates(sender.provider, deployment) ||
         ("provider_endpoint" in sender &&
             sender.provider_endpoint === EProviderEndpoint.FAKE_PROVIDER))
 

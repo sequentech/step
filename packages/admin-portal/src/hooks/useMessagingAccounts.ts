@@ -74,6 +74,7 @@ export const useMessagingAccounts = (
             callbackData && {
                 fake_provider_available: callbackData.fake_provider_available,
                 provider_policy: callbackData.provider_policy,
+                simulated_channels: callbackData.simulated_channels,
             },
         [callbackData]
     )

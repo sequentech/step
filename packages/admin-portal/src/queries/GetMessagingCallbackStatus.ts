@@ -13,6 +13,7 @@ export const GET_MESSAGING_CALLBACK_STATUS = gql`
         messaging_callback_status {
             fake_provider_available
             provider_policy
+            simulated_channels
             accounts {
                 account_id
                 blockers
