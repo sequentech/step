@@ -2874,6 +2874,14 @@ type Mutation {
 }
 
 type Mutation {
+    signingApproveServerHeld(request_id: uuid!): SigningApproveOutput!
+}
+
+type Query {
+    signingServerHeldSigning: SigningServerHeldSigningOutput!
+}
+
+type Mutation {
     signingOpenFailure(
         request_id: uuid!
         file_name: String!
@@ -2943,6 +2951,10 @@ type SigningApproveOutput {
 
 type SigningRequestIdOutput {
     request_id: uuid!
+}
+
+type SigningServerHeldSigningOutput {
+    availability: String!
 }
 
 type SigningExportOutput {

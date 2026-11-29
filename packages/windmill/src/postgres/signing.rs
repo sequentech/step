@@ -728,6 +728,9 @@ pub struct SigningApprovalRow {
     pub spki_sha256: String,
     pub initialize_direct_proof: Option<InitializeDirectProofMetadata>,
     pub action_direct_proof: Option<DirectActionProofMetadata>,
+    /// The member's server-held key that signed, for a signature with no
+    /// certificate ([`SigningMemberKeyRow`]).
+    pub member_key_id: Option<Uuid>,
     pub holder_sha256: Option<String>,
     pub algorithm: SignatureAlgorithm,
     pub payload_signature: Vec<u8>,
@@ -741,6 +744,11 @@ pub struct SigningApprovalRow {
 impl SigningApprovalRow {
     pub fn is_direct_demo(&self) -> bool {
         self.initialize_direct_proof.is_some() || self.action_direct_proof.is_some()
+    }
+
+    /// Whether a member's server-held key signed, with no certificate.
+    pub fn is_server_held(&self) -> bool {
+        self.member_key_id.is_some()
     }
 }
 
@@ -770,6 +778,11 @@ impl TryFrom<Row> for SigningApprovalRow {
         } else {
             None
         };
+        let member_key_id = if row.columns().iter().any(|c| c.name() == "member_key_id") {
+            row.try_get("member_key_id")?
+        } else {
+            None
+        };
         let approval = SigningApprovalRow {
             id: row.try_get("id")?,
             tenant_id: row.try_get("tenant_id")?,
@@ -786,6 +799,7 @@ impl TryFrom<Row> for SigningApprovalRow {
             spki_sha256: row.try_get("spki_sha256")?,
             initialize_direct_proof,
             action_direct_proof,
+            member_key_id,
             holder_sha256: row.try_get("holder_sha256")?,
             algorithm: text_enum(&row, "algorithm")?,
             payload_signature: row.try_get("payload_signature")?,
@@ -803,12 +817,12 @@ impl TryFrom<Row> for SigningApprovalRow {
             approval.holder_sha256.is_some(),
             approval.revocation_status.is_some(),
         ];
+        let certificateless = approval.is_direct_demo() || approval.is_server_held();
         anyhow::ensure!(
             !(approval.initialize_direct_proof.is_some() && approval.action_direct_proof.is_some())
-                && has_cert
-                    .iter()
-                    .all(|present| *present != approval.is_direct_demo())
-                && (!approval.is_direct_demo()
+                && !(approval.is_direct_demo() && approval.is_server_held())
+                && has_cert.iter().all(|present| *present != certificateless)
+                && (!certificateless
                     || (approval.document_signature.is_none() && approval.pdf_cms.is_none())),
             "Invalid mixed signing approval evidence"
         );
@@ -836,6 +850,149 @@ pub struct NewSigningApproval {
     pub document_signature: Option<Vec<u8>>,
     pub pdf_cms: Option<Vec<u8>>,
     pub revocation_status: RevocationStatus,
+}
+
+/// A signature by a member's server-held key: the key stands in for a
+/// certificate, so the approval has none.
+#[derive(Debug, Clone)]
+pub struct NewServerHeldApproval {
+    pub tenant_id: Uuid,
+    pub election_event_id: Uuid,
+    pub request_id: Uuid,
+    pub user_id: String,
+    pub username: String,
+    pub display_name: Option<String>,
+    pub auth_time: Option<DateTime<Utc>>,
+    pub member_key_id: Uuid,
+    pub spki_sha256: String,
+    /// DER ECDSA P-256 with SHA-256 of the request's canonical payload.
+    pub payload_signature: Vec<u8>,
+}
+
+/// Records a server-held key's signature, or `None` when the request
+/// already has one of the same account or key. A conflict leaves the
+/// transaction usable.
+#[instrument(skip_all, fields(request_id = %approval.request_id), err)]
+pub async fn insert_server_held_approval(
+    hasura_transaction: &Transaction<'_>,
+    approval: &NewServerHeldApproval,
+) -> Result<Option<SigningApprovalRow>> {
+    hasura_transaction
+        .query_opt(
+            "INSERT INTO sequent_backend.signing_approval
+                 (tenant_id, election_event_id, request_id, user_id, username, display_name,
+                  auth_time, member_key_id, spki_sha256, algorithm, payload_signature)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+             ON CONFLICT DO NOTHING
+             RETURNING *",
+            &[
+                &approval.tenant_id,
+                &approval.election_event_id,
+                &approval.request_id,
+                &approval.user_id,
+                &approval.username,
+                &approval.display_name,
+                &approval.auth_time,
+                &approval.member_key_id,
+                &approval.spki_sha256,
+                &SignatureAlgorithm::EcdsaP256Sha256.to_string(),
+                &approval.payload_signature,
+            ],
+        )
+        .await
+        .context("Error inserting the server-held signature")?
+        .map(SigningApprovalRow::try_from)
+        .transpose()
+}
+
+/// A member's signing key, as the signing service handed it out.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SigningMemberKeyRow {
+    pub id: Uuid,
+    pub tenant_id: Uuid,
+    pub user_id: String,
+    /// Uncompressed SEC1 P-256 point.
+    pub public_point: Vec<u8>,
+    /// Hex SHA-256 of the key's DER SubjectPublicKeyInfo.
+    pub spki_sha256: String,
+    pub wrapped_key: Vec<u8>,
+    pub created_at: DateTime<Utc>,
+}
+
+impl std::fmt::Debug for SigningMemberKeyRow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SigningMemberKeyRow")
+            .field("id", &self.id)
+            .field("user_id", &self.user_id)
+            .field("spki_sha256", &self.spki_sha256)
+            .finish_non_exhaustive()
+    }
+}
+
+impl TryFrom<Row> for SigningMemberKeyRow {
+    type Error = anyhow::Error;
+
+    fn try_from(row: Row) -> Result<Self> {
+        Ok(SigningMemberKeyRow {
+            id: row.try_get("id")?,
+            tenant_id: row.try_get("tenant_id")?,
+            user_id: row.try_get("user_id")?,
+            public_point: row.try_get("public_point")?,
+            spki_sha256: row.try_get("spki_sha256")?,
+            wrapped_key: row.try_get("wrapped_key")?,
+            created_at: row.try_get("created_at")?,
+        })
+    }
+}
+
+/// The member's signing key in the tenant, if they have one.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn get_signing_member_key(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: Uuid,
+    user_id: &str,
+) -> Result<Option<SigningMemberKeyRow>> {
+    hasura_transaction
+        .query_opt(
+            "SELECT * FROM sequent_backend.signing_member_key
+             WHERE tenant_id = $1 AND user_id = $2",
+            &[&tenant_id, &user_id],
+        )
+        .await
+        .context("Error reading the member's signing key")?
+        .map(SigningMemberKeyRow::try_from)
+        .transpose()
+}
+
+/// Keeps a member's new signing key. `None` when they already have one.
+#[instrument(skip(hasura_transaction, public_point, wrapped_key), err)]
+pub async fn insert_signing_member_key(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: Uuid,
+    user_id: &str,
+    public_point: &[u8],
+    spki_sha256: &str,
+    wrapped_key: &[u8],
+) -> Result<Option<SigningMemberKeyRow>> {
+    hasura_transaction
+        .query_opt(
+            "INSERT INTO sequent_backend.signing_member_key
+                 (tenant_id, user_id, public_point, spki_sha256, wrapped_key)
+             VALUES ($1, $2, $3, $4, $5)
+             ON CONFLICT (tenant_id, user_id) DO NOTHING
+             RETURNING *",
+            &[
+                &tenant_id,
+                &user_id,
+                &public_point,
+                &spki_sha256,
+                &wrapped_key,
+            ],
+        )
+        .await
+        .context("Error keeping the member's signing key")?
+        .map(SigningMemberKeyRow::try_from)
+        .transpose()
 }
 
 /// Why an approval was not recorded: the request already has an approval
