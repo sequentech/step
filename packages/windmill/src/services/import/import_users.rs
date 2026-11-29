@@ -1429,12 +1429,19 @@ mod tests {
             INTERNAL_USER_ID_COL_NAME,
         ];
         let tenant = insert_query_in(&columns, ImportRealm::Tenant);
-        assert_eq!(tenant.matches("INTO user_required_action").count(), 1, "{tenant}");
+        assert_eq!(
+            tenant.matches("INTO user_required_action").count(),
+            1,
+            "{tenant}"
+        );
         assert!(
             tenant.contains("INTO user_required_action (user_id, required_action)"),
             "{tenant}"
         );
-        assert!(tenant.contains(&format!("rap.realm_id = '{REALM_ID}'")), "{tenant}");
+        assert!(
+            tenant.contains(&format!("rap.realm_id = '{REALM_ID}'")),
+            "{tenant}"
+        );
         assert!(tenant.contains("rap.alias = 'CONFIGURE_TOTP'"), "{tenant}");
         assert!(tenant.contains("AND rap.enabled"), "{tenant}");
         assert!(tenant.contains("FROM new_user nu"), "{tenant}");
