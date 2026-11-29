@@ -1,7 +1,7 @@
 /** @jest-environment jsdom */
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
-import {renderHook} from "@testing-library/react"
+import {act, renderHook} from "@testing-library/react"
 import {ballotBoxSealPolicyOf, useBallotBoxesReadiness} from "./useBallotBoxesReadiness"
 import {EBallotBoxesReadiness} from "@/services/tallyEligibility"
 
@@ -71,4 +71,34 @@ it("summarizes the seals of each election", () => {
     const {result} = renderHook(() => useBallotBoxesReadiness("event", ["e1", "e2"], SEALING))
     expect(result.current?.e1.readiness).toBe(EBallotBoxesReadiness.READY)
     expect(result.current?.e2.readiness).toBe(EBallotBoxesReadiness.PUBLISHING)
+})
+
+it("turns a pending box overdue once its grace deadline passes", () => {
+    jest.useFakeTimers({now: new Date("2026-11-29T10:00:00Z")})
+    try {
+        mockReply = {
+            data: {
+                sequent_backend_ballot_box_seal: [
+                    {
+                        election_id: "e1",
+                        area_id: "a",
+                        status: "pending",
+                        grace_deadline: "2026-11-29T10:00:20Z",
+                    },
+                ],
+            },
+        }
+        const {result, unmount} = renderHook(() =>
+            useBallotBoxesReadiness("event", ["e1"], SEALING)
+        )
+        expect(result.current?.e1.readiness).toBe(EBallotBoxesReadiness.SEALING)
+        act(() => {
+            jest.advanceTimersByTime(30_000)
+        })
+        expect(result.current?.e1.readiness).toBe(EBallotBoxesReadiness.OVERDUE)
+        unmount()
+        expect(jest.getTimerCount()).toBe(0)
+    } finally {
+        jest.useRealTimers()
+    }
 })
