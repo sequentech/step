@@ -875,6 +875,7 @@ mod sealed_tests {
         OpenedTrusteeKeys, SEALED_TRUSTEE_KEYS_FORMAT,
     };
     use protocol_board::trustee_sessions::{B4Boards, SessionStores};
+    use protocol_board::TrusteeReportKind;
     use serde_json::{json, Value};
 
     use super::*;
@@ -884,7 +885,7 @@ mod sealed_tests {
     const NAME: &str = "trustee1";
     const ACKNOWLEDGED: &str =
         r#"{"data":{"submit_trustee_action_result":{"accepted":true}}}"#;
-    const RECORDED: &str =
+    const REPORTED: &str =
         r#"{"data":{"report_trustee_board":{"accepted":true}}}"#;
     /// Not a real token: a recognisable text to look for.
     const MEMBER_TOKEN: &str = "MemberTokenValue81c4";
@@ -963,6 +964,8 @@ mod sealed_tests {
     #[derive(Default)]
     struct FakeSessions {
         keyring: KeyRing,
+        /// The halts the platform has not recorded.
+        reports: Vec<TrusteeReport>,
         reconciled: Vec<Reconciled>,
         advanced: usize,
         /// The sessions a test opened, by board, with the identity each takes
@@ -977,10 +980,12 @@ mod sealed_tests {
     #[async_trait(?Send)]
     impl SealedSessions for FakeSessions {
         fn pending_reports(&self) -> Vec<TrusteeReport> {
-            Vec::new()
+            self.reports.clone()
         }
 
-        fn settle(&mut self, _board: &BoardName) {}
+        fn settle(&mut self, board: &BoardName) {
+            self.reports.retain(|report| report.board != *board);
+        }
 
         fn keyring_mut(&mut self) -> &mut KeyRing {
             &mut self.keyring
@@ -1850,28 +1855,66 @@ mod sealed_tests {
     }
 
     #[tokio::test]
-    async fn a_failed_update_ends_the_cycle_and_the_next_one_goes_on() {
+    async fn a_halt_is_reported_until_the_platform_records_it() {
         let mut sessions = FakeSessions::default();
-        let mut runner =
-            SealedRunner::start(NAME.into(), MAX_HOLD, &mut sessions.keyring)
-                .unwrap();
-        let taken = registration("REGISTERED");
+        let mut runner = registered(&mut sessions);
+        sessions.reports.push(TrusteeReport {
+            board: board(DKG),
+            kind: TrusteeReportKind::HALTED,
+            detail: "rewritten board".into(),
+        });
         let quiet = updates(&[(DKG, None)], Vec::new(), Some(&[]));
         let (mut client, server) = platform(vec![
             (200, TOKEN),
-            (200, &taken),
-            (503, "unavailable"),
+            // The report fails: the cycle goes on.
+            (500, "the platform failed"),
+            (200, &quiet),
+            // Reported again, and recorded.
+            (200, REPORTED),
+            (200, &quiet),
+            // Nothing left to report.
             (200, &quiet),
         ]);
         let hsm = FakeHsm::default();
 
         cycle(&mut client, &mut sessions, &hsm, &mut runner).await;
-        assert_eq!(runner.registration, RegistrationState::Registered);
+        assert_eq!(sessions.reports.len(), 1, "not settled by a failure");
+        for _ in 0..2 {
+            cycle(&mut client, &mut sessions, &hsm, &mut runner).await;
+        }
+
+        let calls = server.join().unwrap();
+        assert_eq!(calls.len(), 6, "a recorded halt is not reported again");
+        let report = graphql_body(&calls[1]);
+        assert!(report["query"]
+            .as_str()
+            .unwrap()
+            .contains("report_trustee_board"));
+        assert_eq!(report["variables"]["report"]["board"], DKG);
+        assert_eq!(report, graphql_body(&calls[3]));
+        assert!(sessions.reports.is_empty());
+        assert_eq!(sessions.advanced, 3);
+    }
+
+    #[tokio::test]
+    async fn failed_updates_end_the_cycle_with_nothing_followed_or_advanced() {
+        let mut sessions = FakeSessions::default();
+        let mut runner = registered(&mut sessions);
+        let quiet = updates(&[(DKG, None)], Vec::new(), Some(&[]));
+        let (mut client, server) = platform(vec![
+            (200, TOKEN),
+            (503, "unavailable"),
+            // The next cycle goes on.
+            (200, &quiet),
+        ]);
+        let hsm = FakeHsm::default();
+
+        cycle(&mut client, &mut sessions, &hsm, &mut runner).await;
         assert!(sessions.reconciled.is_empty());
         assert_eq!(sessions.advanced, 0);
         cycle(&mut client, &mut sessions, &hsm, &mut runner).await;
 
-        assert_eq!(server.join().unwrap().len(), 4, "registered once");
+        assert_eq!(server.join().unwrap().len(), 3, "not registered again");
         assert_eq!(
             sessions.reconciled,
             vec![Reconciled::WithSealed(vec![board(DKG)], Vec::new())]
@@ -1880,33 +1923,37 @@ mod sealed_tests {
     }
 
     #[tokio::test]
-    async fn a_refused_or_failed_registration_is_tried_again_on_the_next_cycle()
-    {
+    async fn a_refused_or_failed_registration_is_tried_again_while_the_cycle_goes_on(
+    ) {
         let mut sessions = FakeSessions::default();
         let mut runner =
             SealedRunner::start(NAME.into(), MAX_HOLD, &mut sessions.keyring)
                 .unwrap();
         let quiet = updates(&[(DKG, None)], Vec::new(), Some(&[]));
-        let refused = registration("TRUSTEE_CUSTODY_CONFLICT");
+        let refused = registration("TRUSTEE_NOT_FOUND");
         let taken = registration("REGISTERED");
         let (mut client, server) = platform(vec![
             (200, TOKEN),
             (200, &refused),
             (200, &quiet),
-            (500, "the platform failed"),
+            (503, "unavailable"),
             (200, &quiet),
             (200, &taken),
-            (200, &quiet),
             (200, &quiet),
         ]);
         let hsm = FakeHsm::default();
 
-        for _ in 0..4 {
+        for expected in [
+            RegistrationState::Pending,
+            RegistrationState::Pending,
+            RegistrationState::Registered,
+        ] {
             cycle(&mut client, &mut sessions, &hsm, &mut runner).await;
+            assert_eq!(runner.registration, expected);
         }
 
         let calls = server.join().unwrap();
-        assert_eq!(calls.len(), 8);
+        assert_eq!(calls.len(), 7);
         for index in [1, 3, 5] {
             assert_eq!(
                 graphql_body(&calls[index])["variables"]["registration"]
@@ -1914,8 +1961,7 @@ mod sealed_tests {
                 runner.current.signing_public_key
             );
         }
-        assert_eq!(runner.registration, RegistrationState::Registered);
-        assert_eq!(sessions.advanced, 4);
+        assert_eq!(sessions.advanced, 3);
     }
 
     #[tokio::test]
@@ -1955,7 +2001,7 @@ mod sealed_tests {
     }
 
     #[tokio::test]
-    async fn a_sealed_file_of_another_request_fails_the_seal_until_it_is_attempted_again(
+    async fn a_sealed_file_that_is_not_the_requests_fails_the_seal_and_keeps_the_identity(
     ) {
         let mut sessions = FakeSessions::default();
         let mut runner = registered(&mut sessions);
@@ -1967,24 +2013,25 @@ mod sealed_tests {
         );
         let (mut client, server) =
             platform(vec![(200, TOKEN), (200, &answer), (200, ACKNOWLEDGED)]);
-        let mut another_ceremony = sealed_file();
-        another_ceremony.keys_ceremony_id = "another-ceremony".into();
-        let hsm = FakeHsm::sealing(Ok(another_ceremony));
+        let mut another_ceremonys = sealed_file();
+        another_ceremonys.keys_ceremony_id = "another-ceremony".into();
+        let hsm = FakeHsm::sealing(Ok(another_ceremonys));
 
         cycle(&mut client, &mut sessions, &hsm, &mut runner).await;
 
-        let result = result(&server.join().unwrap()[2]);
-        assert_eq!(result["status"], "FAILED");
-        assert_eq!(result["code"], "HSM_UNAVAILABLE");
+        let calls = server.join().unwrap();
+        let sent = result(&calls[2]);
+        assert_eq!(sent["status"], "FAILED");
+        assert_eq!(sent["code"], "HSM_UNAVAILABLE");
         assert!(
-            result["detail"]
+            sent["detail"]
                 .as_str()
                 .unwrap()
-                .contains("a sealed file that is not this request's"),
-            "{result}"
+                .contains("not this request's"),
+            "{sent}"
         );
-        assert!(result.get("sealed_trustee_keys_json").is_none());
-        assert_eq!(runner.current, current);
+        assert!(sent.get("sealed_trustee_keys_json").is_none());
+        assert_eq!(runner.current, current, "no new identity follows");
         assert_eq!(runner.registration, RegistrationState::Registered);
         assert_eq!(
             runner.seal_again.get("seal"),
@@ -2211,23 +2258,68 @@ mod sealed_tests {
         assert!(runner.held.is_empty());
     }
 
-    /// The runner's own sessions: a board that halts is reported on each
-    /// cycle, whether or not the answer has the sealed boards, until the
-    /// platform records it.
-    #[tokio::test]
-    async fn a_halt_is_reported_on_each_cycle_until_the_platform_records_it() {
-        let directory = tempfile::tempdir().unwrap();
-        // A store that cannot be opened halts its board.
-        std::fs::create_dir(directory.path().join(format!("{DKG}.sqlite")))
-            .unwrap();
-        let mut sessions = SessionSet::with_keyring(
+    /// The sessions a runner really drives, with their stores in `directory`.
+    fn own_sessions(directory: &tempfile::TempDir) -> SessionSet<B4Boards> {
+        SessionSet::with_keyring(
             NAME.into(),
             KeyRing::default(),
             B4Boards::new(
                 "http://127.0.0.1:1".into(),
                 SessionStores::new(directory.path().to_path_buf()).unwrap(),
             ),
-        );
+        )
+    }
+
+    #[tokio::test]
+    async fn the_cycle_drives_the_runners_own_sessions() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut sessions = own_sessions(&directory);
+        let mut runner =
+            SealedRunner::start(NAME.into(), MAX_HOLD, sessions.keyring_mut())
+                .unwrap();
+        let taken = registration("REGISTERED");
+        let with = updates(&[], Vec::new(), Some(&[]));
+        let without = updates(&[], Vec::new(), None);
+        let (mut client, server) = platform(vec![
+            (200, TOKEN),
+            (200, &taken),
+            (200, &with),
+            (200, &without),
+        ]);
+        let hsm = FakeHsm::default();
+
+        for _ in 0..2 {
+            poll_once_sealed(
+                &mut client,
+                &mut sessions,
+                &hsm,
+                &mut runner,
+                NOW,
+            )
+            .await;
+        }
+
+        assert_eq!(server.join().unwrap().len(), 4);
+        assert_eq!(runner.registration, RegistrationState::Registered);
+        assert!(sessions
+            .keyring_mut()
+            .by_public_keys(&runner.current)
+            .is_some());
+        assert!(sessions.pending_reports().is_empty());
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+    }
+
+    /// The runner's own sessions: a board that halts is reported on each
+    /// cycle, whether or not the answer has the sealed boards, until the
+    /// platform records it.
+    #[tokio::test]
+    async fn the_runners_own_sessions_report_a_halt_on_each_cycle_until_the_platform_records_it(
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        // A store that cannot be opened halts its board.
+        std::fs::create_dir(directory.path().join(format!("{DKG}.sqlite")))
+            .unwrap();
+        let mut sessions = own_sessions(&directory);
         let mut runner =
             SealedRunner::start(NAME.into(), MAX_HOLD, sessions.keyring_mut())
                 .unwrap();
@@ -2240,7 +2332,7 @@ mod sealed_tests {
             (200, &listed),
             (500, "the platform failed"),
             (200, &without_sealed),
-            (200, RECORDED),
+            (200, REPORTED),
             (200, &ended),
             (200, &ended),
         ]);
@@ -2274,6 +2366,43 @@ mod sealed_tests {
             .keyring_mut()
             .by_public_keys(&runner.current)
             .is_some());
+    }
+
+    #[tokio::test]
+    async fn the_loop_registers_and_asks_for_updates_before_its_first_pause() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut sessions = own_sessions(&directory);
+        let runner =
+            SealedRunner::start(NAME.into(), MAX_HOLD, sessions.keyring_mut())
+                .unwrap();
+        let taken = registration("REGISTERED");
+        let quiet = updates(&[], Vec::new(), Some(&[]));
+        let (client, server) =
+            platform(vec![(200, TOKEN), (200, &taken), (200, &quiet)]);
+        let served =
+            tokio::task::spawn_blocking(move || server.join().unwrap());
+
+        let running = run_sealed(client, sessions, FakeHsm::default(), runner);
+        tokio::pin!(running);
+        let calls = tokio::select! {
+            ended = &mut running => panic!("the loop ended: {ended:?}"),
+            calls = served => calls.unwrap(),
+        };
+        // The rest of the first cycle; the pause after it is longer.
+        let paused =
+            tokio::time::timeout(Duration::from_millis(200), &mut running)
+                .await;
+
+        assert!(paused.is_err(), "the loop ended: {paused:?}");
+        assert_eq!(calls.len(), 3);
+        for (call, query) in
+            [(1, "register_trustee_keys"), (2, "trustee_event_updates")]
+        {
+            assert!(graphql_body(&calls[call])["query"]
+                .as_str()
+                .unwrap()
+                .contains(query));
+        }
     }
 
     /// Everything the log is written to.
