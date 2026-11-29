@@ -26,7 +26,10 @@ const FIRST_ID: &str = "00000000-0000-0000-0000-000000000001";
 
 /// These tests are not about the seal: an event that doesn't choose a seal
 /// policy here doesn't seal.
-fn election_event(mut presentation: Value, bulletin_board_reference: Option<Value>) -> ElectionEvent {
+fn election_event(
+    mut presentation: Value,
+    bulletin_board_reference: Option<Value>,
+) -> ElectionEvent {
     if let Some(fields) = presentation.as_object_mut() {
         fields
             .entry("ballot_box_seal_policy")

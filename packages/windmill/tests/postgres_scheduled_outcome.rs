@@ -1193,6 +1193,7 @@ async fn an_event_wide_close_is_decided_at_each_post_it_applies_to() {
 #[tokio::test]
 async fn a_scheduled_close_cancels_only_what_it_makes_moot() {
     let w = world("moot-requests").await;
+    w.do_not_seal().await;
     set_policy(&w, RUN_AS_SYSTEM).await;
     require(&w, SigningAction::OpenVoting, 1).await;
     require(&w, SigningAction::CloseVoting, 2).await;
@@ -1771,6 +1772,7 @@ async fn non_canonical_own_rows_dont_take_posts_out_of_an_event_wide_check() {
 #[tokio::test]
 async fn a_signed_transition_with_nothing_to_change_still_runs_only_once() {
     let w = world("nothing-then-replay").await;
+    w.do_not_seal().await;
     require(&w, SigningAction::CloseVoting, 2).await;
     require(&w, SigningAction::ApproveConfiguration, 2).await;
     let closes = add_row(&w, CLOSES, Some(w.post), "2028-05-08T19:00").await;
@@ -1792,6 +1794,7 @@ async fn a_signed_transition_with_nothing_to_change_still_runs_only_once() {
 async fn a_signed_close_closes_at_its_time_whatever_happens_to_the_row() {
     for change in ["edit", "stop", "archive", "delete"] {
         let w = world(change).await;
+        w.do_not_seal().await;
         require(&w, SigningAction::CloseVoting, 2).await;
         require(&w, SigningAction::ApproveConfiguration, 2).await;
         set_post_status(&w, json!({"voting_status": "OPEN"})).await;
