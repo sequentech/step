@@ -229,7 +229,7 @@ async fn same_saved_file_requests_fresh_proofs_for_each_tally_and_cancelled_work
     let second = f.tally(&tx).await;
     for tally in [first, second] {
         assert!(matches!(
-            trustee_updates::request_server_custody(&tx, &f.claims, &f.input(Some(tally), None))
+            trustee_updates::request_server_custody(&tx, &f.claims, &f.input(Some(tally)), None)
                 .await
                 .unwrap(),
             ServerCustodyReply::Pending
@@ -274,7 +274,7 @@ async fn same_saved_file_requests_fresh_proofs_for_each_tally_and_cancelled_work
             .is_err()
     );
     assert!(
-        trustee_updates::request_server_custody(&tx, &f.claims, &f.input(Some(second), None))
+        trustee_updates::request_server_custody(&tx, &f.claims, &f.input(Some(second)), None)
             .await
             .is_err()
     );
