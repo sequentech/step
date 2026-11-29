@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-import React, {useMemo, useState} from "react"
+import React, {useId, useMemo, useState} from "react"
 import {useMutation, useQuery} from "@apollo/client"
 import {useNotify} from "react-admin"
 import {useTranslation} from "react-i18next"
@@ -9,7 +9,6 @@ import {
     Alert,
     Box,
     Button,
-    Chip,
     Dialog,
     DialogActions,
     DialogContent,
@@ -30,6 +29,7 @@ import AddIcon from "@mui/icons-material/Add"
 import ContentCopyIcon from "@mui/icons-material/ContentCopy"
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline"
 import {ChannelLabel} from "@sequentech/ui-essentials"
+import {FakeProviderBadge} from "@/components/FakeProviderBadge"
 import {IPermissions} from "@/types/keycloak"
 import {
     ECredentialsCheck,
@@ -54,6 +54,7 @@ import {
     isUnsupportedProvider,
     providerCanUseFake,
     typedCredentials,
+    usesFakeProvider,
     usesInfobipReports,
 } from "@/services/messaging"
 import {
@@ -826,6 +827,8 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
     onClose,
 }) => {
     const {t} = useTranslation()
+    const nameId = useId()
+    const fakeProviderId = `${nameId}-fake-provider`
     const notify = useNotify()
     const [values, setValues] = useState<IAccountFormValues>(() =>
         account
@@ -851,17 +854,20 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
     // A removed provider's account can only be replaced: nothing is edited or saved.
     const unsupported = isUnsupportedProvider(values.provider)
     const disabled = !canWrite || saving || unsupported
-    const forcedFake = deployment?.provider_policy === EProviderPolicy.FAKE_ONLY
+    const providerDeployment = deployment ?? account?.provider_deployment
+    const forcedFake = providerDeployment?.provider_policy === EProviderPolicy.FAKE_ONLY
     const supportsFake = providerCanUseFake(values.provider)
-    const fake =
-        supportsFake && (forcedFake || values.providerEndpoint === EProviderEndpoint.FAKE_PROVIDER)
+    const fake = account
+        ? usesFakeProvider(account.sender, providerDeployment)
+        : supportsFake &&
+          (forcedFake || values.providerEndpoint === EProviderEndpoint.FAKE_PROVIDER)
     const selectEndpoint = (providerEndpoint: EProviderEndpoint) => {
         setValues((current) => ({...current, providerEndpoint, credentials: {}}))
         setRefusal(null)
         setCheckRefused(false)
     }
     const providerActions =
-        supportsFake && deployment?.fake_provider_available ? (
+        supportsFake && providerDeployment?.fake_provider_available ? (
             <Box sx={{display: "flex", flexWrap: "wrap", gap: 1}}>
                 <Button
                     variant="outlined"
@@ -1032,6 +1038,7 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
             )}
 
             <TextField
+                id={nameId}
                 label={t("messagingAccounts.field.name")}
                 value={values.name}
                 disabled={disabled}
@@ -1040,14 +1047,27 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
                 helperText={errorText("name")}
                 onChange={(event) => setValues({...values, name: event.target.value})}
                 fullWidth
+                slotProps={
+                    fake
+                        ? {
+                              input: {
+                                  endAdornment: (
+                                      <InputAdornment position="end">
+                                          <FakeProviderBadge id={fakeProviderId} />
+                                      </InputAdornment>
+                                  ),
+                              },
+                              htmlInput: {
+                                  "aria-describedby": errors.name
+                                      ? `${nameId}-helper-text ${fakeProviderId}`
+                                      : fakeProviderId,
+                              },
+                          }
+                        : undefined
+                }
             />
-            {forcedFake && <Alert severity="info">{t("messaging.providerChoice.forced")}</Alert>}
-            {fake && (
-                <Box>
-                    <Chip size="small" label={t("messaging.providerChoice.fake")} />
-                </Box>
-            )}
-            {fake && deployment && !deployment.fake_provider_available && (
+            {forcedFake && <Alert severity="warning">{t("messaging.providerChoice.forced")}</Alert>}
+            {fake && providerDeployment && !providerDeployment.fake_provider_available && (
                 <Alert severity="warning">
                     {t("messaging.blocker.FAKE_PROVIDER_NOT_CONFIGURED")}
                 </Alert>

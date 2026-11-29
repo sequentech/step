@@ -6608,6 +6608,8 @@ const tagalogTranslation: TranslationType = {
         },
         messaging: {
             providerChoice: {
+                accountsSimulated:
+                    "Ang mga account na may label na Simuladong provider ay nagpapadala ng mga simuladong mensahe.",
                 fake: "Simuladong provider",
                 useFake: "Gamitin ang simuladong provider",
                 useReal: "Gamitin ang tunay na provider",

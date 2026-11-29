@@ -3,12 +3,13 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 import React from "react"
-import {fireEvent, render, screen, waitFor} from "@testing-library/react"
+import {fireEvent, render, screen, waitFor, within} from "@testing-library/react"
 import "@testing-library/jest-dom"
 import {
     EMessageChannel,
     EMessagingProvider,
     EProviderApproval,
+    EProviderEndpoint,
     EProviderPolicy,
     EReadinessPolicy,
     IAccountCheck,
@@ -176,8 +177,31 @@ it("shows forced simulation and disables the real-provider button", () => {
         provider_policy: EProviderPolicy.FAKE_ONLY,
     })
     expect(screen.getByText("messaging.providerChoice.forced")).toBeInTheDocument()
-    expect(screen.getByText("messaging.providerChoice.fake")).toBeInTheDocument()
+    const name = screen.getByRole("textbox", {name: "messagingAccounts.field.name"})
+    expect(name).toHaveAccessibleDescription("messaging.providerChoice.fake")
+    expect(
+        within(name.closest(".MuiInputBase-root")!).getByText("messaging.providerChoice.fake")
+    ).toBeVisible()
     expect(screen.getByRole("button", {name: "messaging.providerChoice.useReal"})).toBeDisabled()
+})
+
+it("keeps the saved fake route visible next to the name while editing an unsaved switch", () => {
+    renderEditor(
+        viber({
+            sender: {
+                provider: EMessagingProvider.VIBER_INFOBIP,
+                base_url: "https://x.api.infobip.com",
+                sender: "Staff Association",
+                provider_endpoint: EProviderEndpoint.FAKE_PROVIDER,
+            },
+        }),
+        true,
+        {fake_provider_available: true, provider_policy: EProviderPolicy.ANY}
+    )
+    const name = screen.getByRole("textbox", {name: "messagingAccounts.field.name"})
+    expect(name).toHaveAccessibleDescription("messaging.providerChoice.fake")
+    fireEvent.click(screen.getByRole("button", {name: "messaging.providerChoice.useReal"}))
+    expect(name).toHaveAccessibleDescription("messaging.providerChoice.fake")
 })
 
 it("hides provider choices when this deployment has no fake provider", () => {
@@ -187,6 +211,7 @@ it("hides provider choices when this deployment has no fake provider", () => {
     })
     expect(screen.queryByRole("button", {name: "messaging.providerChoice.useFake"})).toBeNull()
     expect(screen.queryByRole("button", {name: "messaging.providerChoice.useReal"})).toBeNull()
+    expect(screen.queryByText("messaging.providerChoice.fake")).toBeNull()
 })
 
 it("shows the full callback URL the backend gives, and Messenger's own description", () => {

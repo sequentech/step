@@ -7031,6 +7031,7 @@ const englishTranslation = {
         },
         messaging: {
             providerChoice: {
+                accountsSimulated: "Accounts marked Fake provider send simulated messages.",
                 fake: "Fake provider",
                 useFake: "Use the fake provider",
                 useReal: "Use the real provider",

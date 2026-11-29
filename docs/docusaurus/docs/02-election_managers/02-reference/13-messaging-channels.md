@@ -819,11 +819,13 @@ has a simulator. Step keeps the real address, and changing the choice requires
 the credentials for the selected destination again. Check the connection
 before sending. A previous check applies only to the destination it tested.
 
-Accounts that use the simulator show **Fake provider** in Settings, in the
-account editor, and beside the election's channel. Messages from those
-accounts are simulated, including on production deployments. A deployment
-configured to simulate every Step message shows a banner and disables the
-real-provider button.
+Accounts that use the simulator show a **Fake provider** badge beside their
+name in Settings and in the edit drawer. The drawer shows the saved provider
+while a change is pending. The badge also identifies simulated routes in the
+election's channels and message previews. Messages from those accounts are
+simulated, including on production deployments. A deployment configured to
+simulate every Step message shows a warning and disables the real-provider
+button.
 
 ## Sent messages
 

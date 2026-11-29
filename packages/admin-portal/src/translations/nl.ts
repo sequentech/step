@@ -6543,6 +6543,8 @@ const dutchTranslation: TranslationType = {
         },
         messaging: {
             providerChoice: {
+                accountsSimulated:
+                    "Accounts met het label Simulatieprovider versturen gesimuleerde berichten.",
                 fake: "Simulatieprovider",
                 useFake: "Gebruik de simulatieprovider",
                 useReal: "Gebruik de echte provider",

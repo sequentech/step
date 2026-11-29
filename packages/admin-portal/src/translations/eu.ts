@@ -6502,6 +6502,8 @@ const basqueTranslation: TranslationType = {
         },
         messaging: {
             providerChoice: {
+                accountsSimulated:
+                    "Hornitzaile simulatua etiketa duten kontuek simulatutako mezuak bidaltzen dituzte.",
                 fake: "Hornitzaile simulatua",
                 useFake: "Erabili hornitzaile simulatua",
                 useReal: "Erabili benetako hornitzailea",

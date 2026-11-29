@@ -6523,6 +6523,8 @@ const catalanTranslation: TranslationType = {
         },
         messaging: {
             providerChoice: {
+                accountsSimulated:
+                    "Els comptes marcats com a Proveïdor simulat envien missatges simulats.",
                 fake: "Proveïdor simulat",
                 useFake: "Fes servir el proveïdor simulat",
                 useReal: "Fes servir el proveïdor real",

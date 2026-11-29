@@ -6564,6 +6564,8 @@ const frenchTranslation: TranslationType = {
         },
         messaging: {
             providerChoice: {
+                accountsSimulated:
+                    "Les comptes marqués Fournisseur simulé envoient des messages simulés.",
                 fake: "Fournisseur simulé",
                 useFake: "Utiliser le fournisseur simulé",
                 useReal: "Utiliser le fournisseur réel",

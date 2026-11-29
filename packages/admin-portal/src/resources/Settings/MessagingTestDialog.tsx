@@ -26,7 +26,8 @@ import {
     IMessagingAccount,
     MESSAGE_PURPOSES,
 } from "@/types/messaging"
-import {recipientKind} from "@/services/messaging"
+import {FakeProviderBadge} from "@/components/FakeProviderBadge"
+import {recipientKind, usesFakeProvider} from "@/services/messaging"
 import {TEST_MESSAGING_ACCOUNT} from "@/queries/TestMessagingAccount"
 
 interface ITestMessagingAccountResult {
@@ -126,8 +127,14 @@ export const MessagingTestDialog: React.FC<IMessagingTestDialogProps> = ({
             maxWidth="sm"
             aria-labelledby="messaging-test-title"
         >
-            <DialogTitle id="messaging-test-title">
+            <DialogTitle
+                id="messaging-test-title"
+                sx={{display: "flex", alignItems: "center", flexWrap: "wrap", gap: 1}}
+            >
                 {t("messagingAccounts.test.title", {name: account.name})}
+                {usesFakeProvider(account.sender, account.provider_deployment) && (
+                    <FakeProviderBadge />
+                )}
             </DialogTitle>
             <DialogContent sx={{display: "flex", flexDirection: "column", gap: 2, paddingTop: 1}}>
                 <Typography variant="body2" color="text.secondary">

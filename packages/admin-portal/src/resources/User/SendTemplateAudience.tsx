@@ -17,6 +17,7 @@ import {roleContext, useMessagingReadRole} from "@/hooks/useMessagingReadRole"
 import {RECOUNT_POLL_MS, useRecountMessagingVoters} from "@/hooks/useMessagingVoterCounts"
 import {ERecountOutcome} from "@/queries/GetMessagingVoterCounts"
 import {MessagingVoterCountStatus} from "@/components/MessagingVoterCountStatus"
+import {FakeProviderBadge} from "@/components/FakeProviderBadge"
 import {useFormatCount} from "@/services/messagingFormat"
 import {EMessageChannel} from "@/types/messaging"
 
@@ -28,7 +29,8 @@ export interface SendTemplateAudienceProps {
     /** The event's notice channels, shown with their sender until the counts arrive. */
     channels: EMessageChannel[]
     /** Who sends `channel`'s notices, as the configuration says. */
-    sendsFrom: (channel: EMessageChannel) => string
+    sendsFrom: (channel: EMessageChannel) => React.ReactNode
+    fakeAccountIds?: ReadonlySet<string>
     onPreview?: (preview: IAudiencePreview | undefined) => void
 }
 
@@ -49,6 +51,7 @@ export const SendTemplateAudience: React.FC<SendTemplateAudienceProps> = ({
     voterIds,
     channels,
     sendsFrom,
+    fakeAccountIds,
     onPreview,
 }) => {
     const {t} = useTranslation()
@@ -147,6 +150,11 @@ export const SendTemplateAudience: React.FC<SendTemplateAudienceProps> = ({
                                   </TableCell>
                                   <TableCell>
                                       {sender(row)}
+                                      {row.sends_from === ESendsFrom.ACCOUNT &&
+                                          row.account_id &&
+                                          fakeAccountIds?.has(row.account_id) && (
+                                              <FakeProviderBadge sx={{ml: 1}} />
+                                          )}
                                       {row.channel &&
                                       (row.sends_from === ESendsFrom.NONE ||
                                           row.sends_from === ESendsFrom.ACCOUNT_MISSING) ? (

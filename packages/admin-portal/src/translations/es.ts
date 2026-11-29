@@ -6941,6 +6941,8 @@ const spanishTranslation: TranslationType = {
         },
         messaging: {
             providerChoice: {
+                accountsSimulated:
+                    "Las cuentas marcadas como Proveedor simulado envían mensajes simulados.",
                 fake: "Proveedor simulado",
                 useFake: "Usar el proveedor simulado",
                 useReal: "Usar el proveedor real",

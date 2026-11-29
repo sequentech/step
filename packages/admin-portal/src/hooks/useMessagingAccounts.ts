@@ -65,6 +65,7 @@ export const useMessagingAccounts = (
         {
             skip: !options.callbackStatus || options.skip || !tenantId || !role,
             context: roleContext(role),
+            fetchPolicy: "cache-and-network",
         }
     )
     const callbackData = callbacks?.messaging_callback_status

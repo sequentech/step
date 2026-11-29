@@ -6486,6 +6486,8 @@ const galegoTranslation: TranslationType = {
         },
         messaging: {
             providerChoice: {
+                accountsSimulated:
+                    "As contas marcadas como Provedor simulado envían mensaxes simuladas.",
                 fake: "Provedor simulado",
                 useFake: "Usar o provedor simulado",
                 useReal: "Usar o provedor real",

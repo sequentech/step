@@ -31,7 +31,8 @@ import {
     templateApprovalRows,
     templatePurpose,
 } from "@/services/templateApproval"
-import {accountCapabilities, defaultTemplateButtons} from "@/services/messaging"
+import {FakeProviderBadge} from "@/components/FakeProviderBadge"
+import {accountCapabilities, defaultTemplateButtons, usesFakeProvider} from "@/services/messaging"
 import {
     EMessageChannel,
     EMessagePurpose,
@@ -107,7 +108,7 @@ const ApprovalStatus: React.FC<{channel: InstantMessageChannel}> = ({channel}) =
     const [tenantId] = useTenantStore()
     const type = useWatch({name: "type"}) as string | undefined
     const purpose = templatePurpose(type)
-    const {accounts, loading, canRead} = useMessagingAccounts()
+    const {accounts, loading, canRead} = useMessagingAccounts({callbackStatus: true})
     const {data: tenant} = useGetOne("sequent_backend_tenant", {id: tenantId ?? ""})
     const channelAccounts = useMemo(
         () => accounts.filter((account) => account.channel === channel),
@@ -154,6 +155,11 @@ const ApprovalStatus: React.FC<{channel: InstantMessageChannel}> = ({channel}) =
                     </MenuItem>
                 ))}
             </TextField>
+            {usesFakeProvider(account.sender, account.provider_deployment) && (
+                <Box>
+                    <FakeProviderBadge />
+                </Box>
+            )}
             {sendsText ? (
                 <Alert severity="info">{t("messaging.templates.sendsWrittenText")}</Alert>
             ) : (

@@ -58,6 +58,7 @@ import {IVoterCounts} from "@/queries/GetMessagingVoterCounts"
 import {useMessagingVoterCounts} from "@/hooks/useMessagingVoterCounts"
 import {useFormatCount} from "@/services/messagingFormat"
 import {MessagingVoterCountStatus} from "@/components/MessagingVoterCountStatus"
+import {FakeProviderBadge} from "@/components/FakeProviderBadge"
 import {IPermissions} from "@/types/keycloak"
 import {
     EDeliveryFeedback,
@@ -287,13 +288,7 @@ export const MessagingChannels: React.FC<MessagingChannelsProps> = ({
                                     usesFakeProvider(
                                         account.sender,
                                         account.provider_deployment
-                                    ) && (
-                                        <Chip
-                                            sx={{mt: 1}}
-                                            size="small"
-                                            label={t("messaging.providerChoice.fake")}
-                                        />
-                                    )}
+                                    ) && <FakeProviderBadge sx={{mt: 1}} />}
                                 {entry?.out_of_window === EOutOfWindowPolicy.UTILITY_MESSAGES ? (
                                     <Typography
                                         variant="caption"
