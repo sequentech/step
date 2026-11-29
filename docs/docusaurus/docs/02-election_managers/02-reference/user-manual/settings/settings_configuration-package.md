@@ -74,7 +74,8 @@ It deletes:
 It keeps:
 
 - the tenant itself, with its name and slug;
-- the tenant log, which gets an entry for the reset;
+- the tenant log, which gets an entry for the reset (the administration tenant's log gets one
+  too, so the deployment's operators see every reset);
 - the signing setup provisioned by the operator of the deployment;
 - your own account and access.
 

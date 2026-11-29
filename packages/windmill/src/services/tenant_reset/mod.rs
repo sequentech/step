@@ -235,10 +235,23 @@ async fn cast_ballots(tenant_id: &str) -> Result<u64> {
 /// holds the admins of every other tenant.
 pub fn is_super_admin_tenant(tenant_id: &str) -> bool {
     let tenant = Uuid::parse_str(tenant_id).ok();
+    super_admin_tenant().is_some_and(|id| Some(id) == tenant)
+}
+
+/// The deployment's super-admin tenant (`SUPER_ADMIN_TENANT_ID`).
+fn super_admin_tenant() -> Option<Uuid> {
     std::env::var("SUPER_ADMIN_TENANT_ID")
         .ok()
         .and_then(|id| Uuid::parse_str(&id).ok())
-        .is_some_and(|id| Some(id) == tenant)
+}
+
+/// The logs a reset of `tenant_id` is recorded in: the tenant's own, and the
+/// super-admin tenant's, where the deployment's operators see every reset.
+pub fn reset_log_tenants(tenant_id: &str, super_admin: Option<Uuid>) -> Result<Vec<Uuid>> {
+    let tenant = Uuid::parse_str(tenant_id).context("Invalid tenant id")?;
+    let mut tenants = vec![tenant];
+    tenants.extend(super_admin.filter(|id| *id != tenant));
+    Ok(tenants)
 }
 
 /// Waits until no vote of the tenant can still be on its way into a
@@ -828,23 +841,28 @@ pub async fn run_reset(
     let tx = client.transaction().await?;
     // The tenant is still RESETTING: the audit entry needs the reset's leave.
     allow_tenant_reset(&tx, tenant_id).await?;
-    let change = task_audit::change(
-        actor,
-        task_audit::target(tenant_id, None)?,
-        AuditObject::new(task_audit::TENANT, tenant_id, None),
-        AdminAction::Reset,
-    )
-    .with_extra(json!({
+    let extra = json!({
         "task_id": task.id,
         "election_events": manifest.election_event_ids,
         "rows_deleted": summary.rows_deleted,
         "rows_restored": summary.rows_restored,
         "realms_deleted": summary.realms_deleted,
         "users_deleted": summary.realm.users_deleted,
+        "board_bodies_deleted": summary.board_bodies_deleted,
+        "custom_urls": summary.custom_urls,
         "erase_ballots": options.erase_ballots,
         "cast_ballots": cast,
-    }));
-    stage(&tx, &change).await?;
+    });
+    for log_tenant in reset_log_tenants(tenant_id, super_admin_tenant())? {
+        let change = task_audit::change(
+            actor.clone(),
+            task_audit::target(&log_tenant.to_string(), None)?,
+            AuditObject::new(task_audit::TENANT, tenant_id, None),
+            AdminAction::Reset,
+        )
+        .with_extra(extra.clone());
+        stage(&tx, &change).await?;
+    }
     annotate_task(
         &tx,
         &task_id,
@@ -894,6 +912,24 @@ async fn finished_summary(task: &Uuid) -> Result<Option<ResetSummary>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reset_is_recorded_in_its_tenants_log_and_the_super_admins() {
+        let tenant = "4f1c6b38-9f5e-4a59-8d3b-2a7f0c1e5d61";
+        let super_admin = Uuid::parse_str("b7e2d915-3c4a-4e8f-9a61-5d0f2c8b7e43").unwrap();
+        let tenant_uuid = Uuid::parse_str(tenant).unwrap();
+        assert_eq!(
+            reset_log_tenants(tenant, Some(super_admin)).unwrap(),
+            [tenant_uuid, super_admin]
+        );
+        // The super-admin tenant's own reset is recorded once.
+        assert_eq!(
+            reset_log_tenants(&super_admin.to_string(), Some(super_admin)).unwrap(),
+            [super_admin]
+        );
+        assert_eq!(reset_log_tenants(tenant, None).unwrap(), [tenant_uuid]);
+        assert!(reset_log_tenants("not-a-tenant", None).is_err());
+    }
 
     #[test]
     fn manifests_merge_to_the_earliest_import() {
