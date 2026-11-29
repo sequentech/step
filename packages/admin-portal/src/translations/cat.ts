@@ -3284,7 +3284,7 @@ const catalanTranslation: TranslationType = {
                 sealedTwo:
                     "Desa dues còpies del teu <strong>fitxer de custòdia</strong> en llocs segurs diferents.",
                 sealedThree:
-                    "<strong>Carrega’l</strong> de nou i torna a iniciar sessió amb la contrasenya i el codi de l’autenticador; el teu servidor custodi obre les claus i crea una prova de custòdia signada. Completa qualsevol signatura d’aprovació necessària.",
+                    "<strong>Carrega’l</strong> de nou i torna a iniciar sessió amb la contrasenya; el teu servidor custodi obre les claus i crea una prova de custòdia signada. Completa qualsevol signatura d’aprovació necessària.",
             },
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
@@ -3314,10 +3314,9 @@ const catalanTranslation: TranslationType = {
                     "La teva custòdia ja està confirmada. Aquesta confirmació addicional és opcional.",
             },
             serverCustody: {
-                stepUpRedirect:
-                    "Et portem a iniciar sessió de nou amb la contrasenya i l’autenticador…",
+                stepUpRedirect: "Et portem a iniciar sessió de nou amb la contrasenya…",
                 stepUpRequired:
-                    "Torna a iniciar sessió amb la contrasenya i l’autenticador per obrir el teu fitxer de custòdia.",
+                    "Torna a iniciar sessió amb la contrasenya per obrir el teu fitxer de custòdia.",
                 signInAgain:
                     "El teu inici de sessió ja no permet obrir el teu fitxer de custòdia. Torna a iniciar sessió per continuar.",
                 signInAgainButton: "Torna a iniciar sessió",
@@ -3336,11 +3335,11 @@ const catalanTranslation: TranslationType = {
                 sealedKeysPending:
                     "El teu fitxer de custòdia encara s’està preparant. Torna-ho a provar d’aquí a un minut.",
                 sealedDownloadInstructions:
-                    "Aquest fitxer de custòdia conté les claus del teu custodi, xifrades per l’HSM de la plataforma. No serveix sense aquest HSM i sense el teu inici de sessió amb contrasenya i autenticador. Desa’n dues còpies en llocs segurs diferents; sense ell, el teu custodi no podrà participar en un recompte.",
+                    "Aquest fitxer de custòdia conté les claus del teu custodi, xifrades per l’HSM de la plataforma. No serveix sense aquest HSM i sense el teu inici de sessió amb contrasenya. Desa’n dues còpies en llocs segurs diferents; sense ell, el teu custodi no podrà participar en un recompte.",
                 sealedUploadInstructions:
-                    "Carrega el fitxer de custòdia desat. Tornaràs a iniciar sessió amb la contrasenya i l’autenticador; després la plataforma l’obrirà i confirmarà la custòdia.",
+                    "Carrega el fitxer de custòdia desat. Tornaràs a iniciar sessió amb la contrasenya; després la plataforma l’obrirà i confirmarà la custòdia.",
                 sealedTallyInstructions:
-                    "Carrega el fitxer de custòdia desat durant la cerimònia de claus. Tornaràs a iniciar sessió amb la contrasenya i l’autenticador; després la plataforma l’obrirà per a aquest recompte.",
+                    "Carrega el fitxer de custòdia desat durant la cerimònia de claus. Tornaràs a iniciar sessió amb la contrasenya; després la plataforma l’obrirà per a aquest recompte.",
                 recoveryInstructions:
                     "Si heu importat aquest esdeveniment electoral o heu perdut el fitxer desat, descarregueu aquí el fitxer de custòdia actual. Deseu-lo i després carregueu-lo a continuació.",
                 fileFormat: "Format admès: JSON",

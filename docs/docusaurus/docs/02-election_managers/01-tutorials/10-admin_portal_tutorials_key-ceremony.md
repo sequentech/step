@@ -125,9 +125,7 @@ the trustee's custody file. The trustee's members, the people whose accounts car
 name in their `trustee` attribute, keep that file and upload it each time the
 trustee takes part: to confirm custody, and to authorize each manual tally. The
 file opens only through the platform's HSM, after a member signs in again with
-their password and authenticator code. Each member needs an authenticator
-registered on their account before their first upload, since that sign-in
-doesn't set one up.
+their password.
 
 A member of the trustee signs in to the administration portal, selects the
 ceremony's key action, and completes these steps:
@@ -138,10 +136,10 @@ ceremony's key action, and completes these steps:
 2. Save two copies in separate safe places. Check **First copy saved** and
    **Second copy saved**, then choose **Confirm Saved Copies and Continue**.
 3. At **Confirm Trustee Custody**, upload one of the copies.
-4. When the portal takes you to sign in again, enter your password, then the
-   code from your authenticator. The portal keeps the file meanwhile: it brings
-   you back to this step and continues the upload, so you don't choose the file
-   again. If signing in takes more than ten minutes, upload the file again.
+4. When the portal takes you to sign in again, enter your password. The portal
+   keeps the file meanwhile: it brings you back to this step and continues the
+   upload, so you don't choose the file again. If signing in takes more than ten
+   minutes, upload the file again.
 5. Wait while the trustee server opens the keys and creates the custody proof,
    then complete any required approval signature.
 
@@ -150,10 +148,10 @@ portal stops offering the download once custody is confirmed or the ceremony
 has moved on, and without the file the trustee cannot take part in a tally. The
 second copy stands in for the first if it is lost or damaged.
 
-Every upload of the custody file needs its own sign-in with password and
-authenticator, so the portal asks for one each time, even if you signed in that
-way a few minutes earlier. At each manual tally, upload one of the copies and
-sign in again the same way. After a custody
+Every upload of the custody file needs its own sign-in with your password, so
+the portal asks for it each time, even if you entered it a few minutes earlier.
+At each manual tally, upload one of the copies and sign in again the same way.
+After a custody
 check, the trustee server forgets the opened keys at once; for a tally, it holds
 them in its memory only while the tally runs. If the trustee server does not
 respond, check that it is running and upload the file again.
@@ -161,9 +159,9 @@ respond, check that it is running and upload the file again.
 ### If the portal refuses a file
 
 - Sign-in required (`trustee-keys-step-up-required`): "Sign in again with your
-  password and authenticator to open your custody file." The platform
-  did not receive a recent sign-in with both. Choose **Sign in again** and
-  complete both steps; the upload continues when you return.
+  password to open your custody file." The platform did not receive a recent
+  sign-in with your password. Choose **Sign in again** and enter your password;
+  the upload continues when you return.
 - Wrong file (`trustee-keys-wrong-file`): "This is not your trustee's custody
   file for this key ceremony." The file was made for another trustee, election
   event or key ceremony. Upload the copy whose name has your trustee and this key

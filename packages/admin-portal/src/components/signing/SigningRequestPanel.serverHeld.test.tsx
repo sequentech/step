@@ -177,7 +177,7 @@ it("signs an action without a document with the server-held key, spending the si
     expect(spent).toBeLessThan(signed)
 })
 
-it("signs in again with password and authenticator first, keeping the signature to resume", async () => {
+it("signs in again first, keeping the signature to resume", async () => {
     const {api, auth} = setup({fresh: false})
     await openDialog()
     await signInDialog()

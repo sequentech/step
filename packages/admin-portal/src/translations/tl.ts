@@ -3293,7 +3293,7 @@ const tagalogTranslation: TranslationType = {
                 sealedTwo:
                     "Mag-ingat ng dalawang kopya ng iyong <strong>file ng kustodiya</strong> sa magkaibang ligtas na lugar.",
                 sealedThree:
-                    "<strong>I-upload</strong> ulit ang file at mag-sign in muli gamit ang iyong password at ang code ng iyong authenticator; bubuksan ng iyong trustee server ang mga susi at gagawa ito ng nilagdaang patunay ng kustodiya. Kumpletuhin ang anumang kinakailangang lagda ng pag-apruba.",
+                    "<strong>I-upload</strong> ulit ang file at mag-sign in muli gamit ang iyong password; bubuksan ng iyong trustee server ang mga susi at gagawa ito ng nilagdaang patunay ng kustodiya. Kumpletuhin ang anumang kinakailangang lagda ng pag-apruba.",
             },
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
@@ -3324,10 +3324,9 @@ const tagalogTranslation: TranslationType = {
                     "Nakumpirma na ang iyong kustodiya. Opsyonal ang karagdagang pagkumpirmang ito.",
             },
             serverCustody: {
-                stepUpRedirect:
-                    "Dinadala ka para mag-sign in muli gamit ang iyong password at authenticator…",
+                stepUpRedirect: "Dinadala ka para mag-sign in muli gamit ang iyong password…",
                 stepUpRequired:
-                    "Mag-sign in muli gamit ang iyong password at authenticator upang mabuksan ang iyong file ng kustodiya.",
+                    "Mag-sign in muli gamit ang iyong password upang mabuksan ang iyong file ng kustodiya.",
                 signInAgain:
                     "Hindi na sapat ang iyong pag-sign in para mabuksan ang iyong file ng kustodiya. Mag-sign in muli upang magpatuloy.",
                 signInAgainButton: "Mag-sign in muli",
@@ -3346,11 +3345,11 @@ const tagalogTranslation: TranslationType = {
                 sealedKeysPending:
                     "Inihahanda pa ang iyong file ng kustodiya. Subukan muli pagkalipas ng isang minuto.",
                 sealedDownloadInstructions:
-                    "Nasa file ng kustodiya na ito ang mga susi ng iyong trustee, na naka-encrypt gamit ang HSM ng platform. Wala itong silbi kung wala ang HSM na iyon at ang iyong pag-sign in gamit ang password at authenticator. Mag-ingat ng dalawang kopya sa magkaibang ligtas na lugar; kung wala ito, hindi makakasali ang iyong trustee sa pagbibilang.",
+                    "Nasa file ng kustodiya na ito ang mga susi ng iyong trustee, na naka-encrypt gamit ang HSM ng platform. Wala itong silbi kung wala ang HSM na iyon at ang iyong pag-sign in gamit ang password. Mag-ingat ng dalawang kopya sa magkaibang ligtas na lugar; kung wala ito, hindi makakasali ang iyong trustee sa pagbibilang.",
                 sealedUploadInstructions:
-                    "I-upload ang iyong na-save na file ng kustodiya. Magsa-sign in ka muli gamit ang iyong password at authenticator; pagkatapos ay bubuksan ito ng platform at kukumpirmahin ang iyong kustodiya.",
+                    "I-upload ang iyong na-save na file ng kustodiya. Magsa-sign in ka muli gamit ang iyong password; pagkatapos ay bubuksan ito ng platform at kukumpirmahin ang iyong kustodiya.",
                 sealedTallyInstructions:
-                    "I-upload ang file ng kustodiya na itinago noong key ceremony. Magsa-sign in ka muli gamit ang iyong password at authenticator; pagkatapos ay bubuksan ito ng platform para sa pagbibilang na ito.",
+                    "I-upload ang file ng kustodiya na itinago noong key ceremony. Magsa-sign in ka muli gamit ang iyong password; pagkatapos ay bubuksan ito ng platform para sa pagbibilang na ito.",
                 recoveryInstructions:
                     "Kung na-import mo ang kaganapang ito sa halalan o nawala ang na-save na file, i-download dito ang kasalukuyang file ng kustodiya. I-save ito, pagkatapos ay i-upload sa ibaba.",
                 fileFormat: "Sinusuportahang format: JSON",
@@ -5466,11 +5465,11 @@ const tagalogTranslation: TranslationType = {
                 },
             },
             serverHeld: {
-                note: "Pipirma ang server gamit ang signing key na iniingatan nito para sa iyo. Bago ito pumirma, mag-sign in ka ulit gamit ang iyong password at authenticator code.",
+                note: "Pipirma ang server gamit ang signing key na iniingatan nito para sa iyo. Bago ito pumirma, mag-sign in ka ulit gamit ang iyong password.",
                 signingIn: "Nagsa-sign in…",
                 signedWithKey: "Gamit ang iyong signing key na nasa server",
                 freshLogin:
-                    "Kailangan ng server ng mas bagong sign-in gamit ang iyong password at authenticator code. Pumirma ulit para mag-sign in muli.",
+                    "Kailangan ng server ng mas bagong sign-in gamit ang iyong password. Pumirma ulit para mag-sign in muli.",
                 forbidden:
                     "Hindi pumipirma ang server na ito gamit ang mga key na nasa server. Isara ang request at buksan itong muli.",
                 signInError: "Hindi masimulan ang sign-in. Subukang muli.",

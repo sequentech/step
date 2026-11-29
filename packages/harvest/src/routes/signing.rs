@@ -20,7 +20,7 @@
 //! | --- | --- |
 //! | `/signing-requests/get` | the requester, `sign-<action>` or `signing-requests-read` (Post by labels) |
 //! | `/signing-requests/approve` | `sign-<action>` (Post by labels) |
-//! | `/signing-requests/approve-server-held` | `sign-<action>` (Post by labels), signed in with password and authenticator within five minutes |
+//! | `/signing-requests/approve-server-held` | `sign-<action>` (Post by labels), signed in again at `gold-mfa` within five minutes |
 //! | `/signing-requests/server-held-signing` | signed in to the tenant |
 //! | `/signing-requests/pdf-prepare` | `sign-<action>` (Post by labels) |
 //! | `/signing-requests/open-failures` | `sign-<action>` (Post by labels) |

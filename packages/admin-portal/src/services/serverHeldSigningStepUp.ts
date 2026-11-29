@@ -46,9 +46,9 @@ export function serverHeldSigningStorage(): ServerHeldSigningStorage | undefined
     return guarded<ServerHeldSigningStorage | undefined>(() => window.sessionStorage, undefined)
 }
 
-/** Whether the member signed in again, with password and authenticator,
- * recently enough to sign with their server-held key, and no signature used
- * that sign-in yet. */
+/** Whether the member signed in again at the gold-mfa level recently enough
+ * to sign with their server-held key, and no signature used that sign-in
+ * yet. */
 export function isFreshServerHeldSigningStepUp(
     claims: ITrusteeKeysStepUpClaims | undefined,
     nowSeconds: number,

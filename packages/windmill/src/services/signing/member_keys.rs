@@ -8,8 +8,8 @@
 //! when the platform asks, and the platform checks every signature against
 //! the member's point before it uses it.
 //!
-//! A member signs with their key only right after signing in with their
-//! password and authenticator ([`MemberLogin`]).
+//! A member signs with their key only right after a `gold-mfa` step-up
+//! sign-in ([`MemberLogin`]).
 
 use super::server_keys::{ServerKey, P256_POINT_BYTES};
 use super::{SigningError, SigningResult};
@@ -109,7 +109,7 @@ pub struct MemberLogin {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Display)]
 #[strum(serialize_all = "kebab-case")]
 pub enum LoginRefusal {
-    /// Not signed in with password and authenticator.
+    /// Not signed in again at `gold-mfa`.
     NotMultiFactor,
     /// Signed in too long ago, or at a time still to come.
     Stale,
@@ -125,7 +125,7 @@ impl MemberLogin {
         }
     }
 
-    /// Whether the member signed in with password and authenticator at most
+    /// Whether the member signed in again at `gold-mfa` at most
     /// [`MEMBER_LOGIN_MAX_AGE_SECONDS`] before `now`.
     pub fn check(&self, now: DateTime<Utc>) -> Result<(), LoginRefusal> {
         if self.acr != Permissions::GOLD_MFA.to_string() {
@@ -512,7 +512,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_recent_sign_in_with_an_authenticator_signs() {
+    fn only_a_recent_gold_mfa_sign_in_signs() {
         let now = Utc::now();
         let gold = Permissions::GOLD_MFA.to_string();
         for age in [

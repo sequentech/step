@@ -113,7 +113,7 @@ export interface AuthContextValues {
      * again. Returns whether it was marked. */
     spendTrusteeKeysStepUp: () => boolean
 
-    /** Sign in again with password and authenticator, for opening trustee keys. */
+    /** Sign in again with the password (gold-mfa), for opening trustee keys. */
     reauthForTrusteeKeys: (redirectUri: string) => Promise<void>
 
     /** Whether the token carries a step-up recent enough for signing with the
@@ -124,7 +124,7 @@ export interface AuthContextValues {
      * again. Returns whether it was marked. */
     spendServerHeldSigningStepUp: () => boolean
 
-    /** Sign in again with password and authenticator, for a server-held signature. */
+    /** Sign in again with the password (gold-mfa), for a server-held signature. */
     reauthForServerHeldSigning: (redirectUri: string) => Promise<void>
 
     /** Require a new authentication in the existing tenant realm. */
