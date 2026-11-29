@@ -52,6 +52,21 @@ export enum EMessagingProvider {
     CONSOLE = "CONSOLE",
 }
 
+export enum EProviderEndpoint {
+    PROVIDER = "PROVIDER",
+    FAKE_PROVIDER = "FAKE_PROVIDER",
+}
+
+export enum EProviderPolicy {
+    ANY = "ANY",
+    FAKE_ONLY = "FAKE_ONLY",
+}
+
+export interface IMessagingProviderDeployment {
+    fake_provider_available: boolean
+    provider_policy: EProviderPolicy
+}
+
 /** Providers that were removed: their accounts still load, to be replaced. */
 export const UNSUPPORTED_PROVIDERS: EMessagingProvider[] = [
     EMessagingProvider.HTTP_API,
@@ -133,6 +148,7 @@ export enum EApprovalSource {
 
 export enum EReadinessBlocker {
     UNSUPPORTED_PROVIDER = "UNSUPPORTED_PROVIDER",
+    FAKE_PROVIDER_NOT_CONFIGURED = "FAKE_PROVIDER_NOT_CONFIGURED",
     /**
      * The account's last check was of another identity (an earlier number,
      * Page or sender): nothing it said counts until it is checked again.
@@ -327,6 +343,7 @@ export type IViberApprovedTemplates = Partial<Record<EMessagePurpose, Record<str
 export type IAccountSender =
     | {
           provider: EMessagingProvider.AWS_SES
+          provider_endpoint?: EProviderEndpoint
           from_address: string
           from_name?: string | null
           region?: string | null
@@ -340,12 +357,14 @@ export type IAccountSender =
       }
     | {
           provider: EMessagingProvider.AWS_SNS
+          provider_endpoint?: EProviderEndpoint
           sender_id?: string | null
           origination_number?: string | null
           region?: string | null
       }
     | {
           provider: EMessagingProvider.WHATSAPP_CLOUD_API
+          provider_endpoint?: EProviderEndpoint
           business_account_id: string
           phone_number_id: string
           display_phone_number: string
@@ -355,6 +374,7 @@ export type IAccountSender =
       }
     | {
           provider: EMessagingProvider.MESSENGER_SEND_API
+          provider_endpoint?: EProviderEndpoint
           page_id: string
           page_name?: string | null
           page_username?: string | null
@@ -363,6 +383,7 @@ export type IAccountSender =
       }
     | {
           provider: EMessagingProvider.VIBER_INFOBIP
+          provider_endpoint?: EProviderEndpoint
           base_url: string
           sender: string
           approved_templates?: IViberApprovedTemplates
@@ -371,6 +392,7 @@ export type IAccountSender =
       }
     | {
           provider: EMessagingProvider.WHATSAPP_INFOBIP
+          provider_endpoint?: EProviderEndpoint
           base_url: string
           /** International format without `+`, such as `447796344125`. */
           sender_number: string
@@ -395,6 +417,7 @@ export interface IMessagingAccount {
     provider: EMessagingProvider
     name: string
     sender: IAccountSender
+    provider_deployment?: IMessagingProviderDeployment
     credentials?: ICredentialRecords | null
     limits?: IAccountLimits | null
     provider_approval?: EProviderApproval | null
@@ -511,6 +534,7 @@ export interface IAccountSummary {
     /** The account's identity now: `check` counts only if it is of it. */
     identity?: IAccountIdentity | null
     check: IAccountCheck
+    routing_blocker?: EReadinessBlocker
     public_label?: string | null
     messenger_page?: IMessengerPage | null
 }

@@ -35,6 +35,7 @@ import {Tabs} from "@/components/Tabs"
 import {useNavigate, useLocation} from "react-router-dom"
 import {useAliasRenderer} from "@/hooks/useAliasRenderer"
 import {LOGS_TAB_ID} from "@/components/logs/messagingLogFilters"
+import {KEYS_TAB_ID, TALLY_TAB_ID} from "@/services/trusteeKeysStepUp"
 import {showMessagingTab} from "./messagingTabAccess"
 import {LockdownBanner} from "./LockdownBanner"
 import {ElectionEventDataTab} from "./ElectionEventDataTab"
@@ -455,6 +456,7 @@ export const ElectionEventTabs: React.FC = () => {
         // Keys
         if (showKeys) {
             result.push({
+                id: KEYS_TAB_ID,
                 label: t("electionEventScreen.tabs.keys"),
                 component: KeysTab,
                 props: {showKeysList},
@@ -479,7 +481,7 @@ export const ElectionEventTabs: React.FC = () => {
         // Tally
         if (showTally) {
             result.push({
-                id: "tally",
+                id: TALLY_TAB_ID,
                 label: t("electionEventScreen.tabs.tally"),
                 component: TallyTab,
                 action: () => setTallyId(null),
@@ -614,6 +616,19 @@ export const ElectionEventTabs: React.FC = () => {
             setSelectedTab(publishTabIndex)
         }
     }, [location.search, publishTabIndex])
+
+    const keysTabIndex = tabs.findIndex((tab) => tab.id === KEYS_TAB_ID)
+    const tallyTabIndex = tabs.findIndex((tab) => tab.id === TALLY_TAB_ID)
+
+    // The trustee keys sign-in returns with `tabId=keys` or `tabId=tally`, where the upload resumes.
+    useEffect(() => {
+        const tabId = new URLSearchParams(location.search).get("tabId")
+        if (tabId === KEYS_TAB_ID && keysTabIndex >= 0) {
+            setSelectedTab(keysTabIndex)
+        } else if (tabId === TALLY_TAB_ID && tallyTabIndex >= 0) {
+            setSelectedTab(tallyTabIndex)
+        }
+    }, [location.search, keysTabIndex, tallyTabIndex])
 
     useEffect(() => {
         const searchParams = new URLSearchParams(location.search)

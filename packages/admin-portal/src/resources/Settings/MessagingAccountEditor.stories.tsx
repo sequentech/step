@@ -7,7 +7,13 @@ import {expect, fn, userEvent, waitFor, within} from "storybook/test"
 import {AdminStoryProvider, graphqlBoundary} from "@/__stories__/AdminStoryProvider"
 import type {WidgetMeta} from "@/__stories__/widgetStory"
 import {IPermissions} from "@/types/keycloak"
-import {EMessagingProvider, EProviderApproval, IMessagingAccount} from "@/types/messaging"
+import {
+    EMessagingProvider,
+    EProviderApproval,
+    EProviderEndpoint,
+    EProviderPolicy,
+    IMessagingAccount,
+} from "@/types/messaging"
 import {MessagingAccountEditor} from "./MessagingAccountEditor"
 import {
     INFOBIP_WHATSAPP_ACCOUNT_ID,
@@ -27,6 +33,7 @@ enum EStoryAccount {
     NEW = "NEW",
     WHATSAPP = "WHATSAPP",
     VIBER = "VIBER",
+    VIBER_FAKE = "VIBER_FAKE",
     /** WhatsApp through Infobip. */
     INFOBIP_WHATSAPP = "INFOBIP_WHATSAPP",
     MESSENGER = "MESSENGER",
@@ -117,12 +124,14 @@ interface Scenario {
     account: EStoryAccount
     canWrite: boolean
     mutationsFail: boolean
+    providerPolicy?: EProviderPolicy
 }
 
 const ACCOUNTS: Record<EStoryAccount, () => IMessagingAccount | undefined> = {
     [EStoryAccount.NEW]: () => undefined,
     [EStoryAccount.WHATSAPP]: whatsappAccount,
     [EStoryAccount.VIBER]: viberAccount,
+    [EStoryAccount.VIBER_FAKE]: () => viberAccount(EProviderEndpoint.FAKE_PROVIDER),
     [EStoryAccount.INFOBIP_WHATSAPP]: infobipWhatsAppAccount,
     [EStoryAccount.MESSENGER]: messengerAccount,
     [EStoryAccount.UNSUPPORTED]: partnerAccount,
@@ -182,6 +191,12 @@ const meta = {
                 key={args.account}
                 account={ACCOUNTS[args.account]()}
                 canWrite={args.canWrite}
+                deployment={
+                    args.providerPolicy && {
+                        provider_policy: args.providerPolicy,
+                        fake_provider_available: true,
+                    }
+                }
                 onChanged={onChanged}
                 onCreated={onCreated}
                 onClose={onClose}
@@ -191,6 +206,32 @@ const meta = {
 } satisfies WidgetMeta<Scenario>
 export default meta
 type Story = StoryObj<Scenario>
+
+export const SavedFakeProvider: Story = {
+    args: {account: EStoryAccount.VIBER_FAKE, providerPolicy: EProviderPolicy.ANY},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        const name = canvas.getByRole("textbox", {name: "Account name"})
+        await expect(name).toHaveAccessibleDescription("Fake provider")
+        await expect(canvas.getByText("Fake provider", {exact: true})).toBeVisible()
+        await userEvent.click(canvas.getByRole("button", {name: "Use the real provider"}))
+        await expect(name).toHaveAccessibleDescription("Fake provider")
+        await expect(canvas.getByText("Fake provider", {exact: true})).toBeVisible()
+    },
+}
+
+export const ForcedFakeProvider: Story = {
+    args: {account: EStoryAccount.VIBER, providerPolicy: EProviderPolicy.FAKE_ONLY},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await expect(canvas.getByText("This deployment simulates every message")).toBeVisible()
+        await expect(canvas.getByText("Fake provider", {exact: true})).toBeVisible()
+        await expect(
+            canvas.getByRole("textbox", {name: "Account name"})
+        ).toHaveAccessibleDescription("Fake provider")
+        await expect(canvas.getByRole("button", {name: "Use the real provider"})).toBeDisabled()
+    },
+}
 
 export const WhatsApp: Story = {
     play: async ({canvasElement}) => {

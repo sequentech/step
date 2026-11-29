@@ -137,6 +137,10 @@ impl KeysCeremonies for PgKeysCeremonyStore<'_> {
 }
 
 impl KeysCeremonyTrustees for PgKeysCeremonyStore<'_> {
+    async fn lock_trustee_registration_shared(&self, tenant_id: &str) -> Result<()> {
+        trustee::lock_trustee_registration_shared(self.transaction, tenant_id).await
+    }
+
     async fn trustees_by_name(&self, tenant_id: &str, names: &[String]) -> Result<Vec<Trustee>> {
         trustee::get_trustees_by_name(self.transaction, tenant_id, &names.to_vec()).await
     }

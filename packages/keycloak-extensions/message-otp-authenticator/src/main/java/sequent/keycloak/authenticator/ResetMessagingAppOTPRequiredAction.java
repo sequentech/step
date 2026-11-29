@@ -445,6 +445,17 @@ public class ResetMessagingAppOTPRequiredAction extends BaseResetMessageOTPRequi
       String channelLabel =
           Utils.formatLoginMessage(session, realm, user, newChannel.labelKey(), List.of());
       List<String> parameters = List.of(organization, channelLabel);
+      Utils.TemplatedEmail contactChanged =
+          new Utils.TemplatedEmail(
+              CONTACT_CHANGED_SUBJECT_KEY,
+              List.of(organization),
+              CONTACT_CHANGED_EMAIL_FTL,
+              () -> {
+                Map<String, Object> body = new HashMap<>();
+                body.put("organization", organization);
+                body.put("channel", channelLabel);
+                return body;
+              });
       Utils.NoticeOutcome outcome =
           Utils.sendNotice(
               session,
@@ -458,7 +469,8 @@ public class ResetMessagingAppOTPRequiredAction extends BaseResetMessageOTPRequi
               () -> parameters,
               context,
               // Keycloak already saved the new channel: harvest must use the old one.
-              MessageRecipient.PREVIOUS_CHANNEL);
+              MessageRecipient.PREVIOUS_CHANNEL,
+              contactChanged);
       if (outcome.keycloak().isPresent()) {
         Utils.KeycloakNotice notice = outcome.keycloak().get();
         SmsSenderProvider sms = session.getProvider(SmsSenderProvider.class);

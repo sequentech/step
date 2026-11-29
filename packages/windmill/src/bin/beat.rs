@@ -99,6 +99,9 @@ struct CeleryOpt {
 async fn main() -> Result<()> {
     dotenv().ok();
     init_log(true);
+    // Beat schedules the tasks. Only the processes that send and check
+    // accounts need the vault key for simulator credentials.
+    messaging::providers::Endpoints::from_env()?;
     set_is_app_active(false);
     setup_probe(AppName::BEAT).await;
     let slug = std::env::var("ENV_SLUG").with_context(|| "missing env var ENV_SLUG")?;

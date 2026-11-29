@@ -28,8 +28,7 @@ use crate::postgres::tasks_execution::get_task_by_id;
 use crate::postgres::tenant::get_tenant_by_id;
 use crate::postgres::tenant::{lock_tenant, update_tenant_configuration};
 use crate::postgres::trustee::{get_all_trustees, insert_trustee};
-use crate::services::audit_log::AdminAction;
-use crate::services::audit_log::AuditActor;
+use crate::services::audit_log::{self, AdminAction, AuditActor, AuditOrigin};
 use crate::services::database::get_hasura_pool;
 use crate::services::database::get_keycloak_pool;
 use crate::services::documents::upload_and_return_document;
@@ -1210,6 +1209,7 @@ impl PackageTarget for PlatformTarget {
                         &trustee.name,
                         &trustee.signing_public_key,
                         &trustee.share_encryption_public_key,
+                        None,
                     )
                     .await?;
                     registered.push(json!({"name": trustee.name, "id": id}));
@@ -1226,6 +1226,14 @@ impl PackageTarget for PlatformTarget {
                 let plan = self.require_portable_messaging().await?;
                 let mut db: DbClient = get_hasura_pool().await.get().await?;
                 let tx = db.transaction().await?;
+                let actor = self.context.audit_actor.clone().unwrap_or_default();
+                audit_log::act_for_tenant(
+                    &tx,
+                    &actor,
+                    AuditOrigin::Windmill,
+                    &self.context.tenant_id,
+                )
+                .await?;
                 let (changes, installed) = plan
                     .install(&tx)
                     .await
@@ -1304,6 +1312,8 @@ impl PackageTarget for PlatformTarget {
 fn portable_blocker(error: &anyhow::Error) -> String {
     let msg = error.to_string();
     if msg == super::configuration_package_messaging::STALE
+        || msg == messaging::providers::FAKE_PROVIDER_NOT_CONFIGURED
+        || msg == crate::postgres::messaging::ENDPOINT_CREDENTIALS_REASON
         || msg.starts_with("The signed event ")
         || msg.starts_with("portable messaging requires ")
         || msg.starts_with("The destination messaging ")
@@ -1322,6 +1332,16 @@ fn portable_blocker(error: &anyhow::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn provider_switch_errors_are_visible_in_package_review() {
+        for reason in [
+            messaging::providers::FAKE_PROVIDER_NOT_CONFIGURED,
+            crate::postgres::messaging::ENDPOINT_CREDENTIALS_REASON,
+        ] {
+            assert_eq!(portable_blocker(&anyhow!(reason)), reason);
+        }
+    }
 
     #[test]
     fn the_event_id_is_stable_per_tenant_and_package_and_a_valid_v4() {

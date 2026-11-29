@@ -12,7 +12,9 @@ use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use deadpool_postgres::{Manager, Pool};
 use openssl::x509::X509;
 use rocket::{serde::json::Json, State};
-use sequent_core::services::jwt::{decode_permission_labels, JwtClaims};
+use sequent_core::services::jwt::{
+    decode_permission_labels, is_gold_level, JwtClaims,
+};
 use sequent_core::types::permissions::Permissions;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -220,7 +222,7 @@ fn officer(
             .hasura_claims
             .allowed_roles
             .contains(&Permissions::SIGNING_CERTIFICATES_REGISTER.to_string())
-        || claims.acr != Permissions::GOLD.to_string()
+        || !is_gold_level(&claims.acr)
         || auth > now
         || now >= auth + ChronoDuration::seconds(60)
         || claims.exp <= now.timestamp()
@@ -422,7 +424,7 @@ fn recovery_gold(
     now: DateTime<Utc>,
 ) -> bool {
     let now = now.timestamp();
-    claims.acr == Permissions::GOLD.to_string()
+    is_gold_level(&claims.acr)
         && claims.auth_time.is_some_and(|auth| {
             after.timestamp() < auth
                 && now.saturating_sub(60) < auth

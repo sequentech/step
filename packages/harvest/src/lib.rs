@@ -71,7 +71,15 @@ pub async fn rocket() -> rocket::Rocket<rocket::Build> {
     dotenv().ok();
     init_log_with_filter(true, services::request_logging::enabled);
 
+    let dispatcher = windmill::services::messaging::dispatch::Dispatcher::global()
+        .await
+        .expect("Verify messaging provider configuration before starting Harvest");
+
     let services = HarvestServices::production();
+    routes::fake_provider::warn_if_unmounted(
+        services.messaging_fake_provider_routes,
+        dispatcher.endpoints.fake_provider.as_deref(),
+    );
     let policy =
         services.databases.hasura().await.get().await.expect(
             "The shared operational signing database must be available",
@@ -214,6 +222,8 @@ fn build_application_with(
                 routes::insert_election_event::import_election_event_f,
                 routes::delete_election_event::delete_election_event_f,
                 routes::delete_tenant::delete_tenant_f,
+                routes::reset_tenant::tenant_reset_preview,
+                routes::reset_tenant::reset_tenant_f,
                 routes::import_tenant_config::import_tenant_config_route,
                 routes::apply_configuration_package::apply_configuration_package_route,
                 routes::export_tenant_config::export_tenant_config_route,
@@ -281,6 +291,7 @@ fn build_application_with(
                 routes::trustee_boards::list_trustee_boards,
                 routes::trustee_updates::trustee_event_updates,
                 routes::trustee_updates::request_server_custody,
+                routes::trustee_updates::register_trustee_keys,
                 routes::trustee_updates::submit_trustee_action_result,
                 routes::trustee_boards::report_trustee_board,
                 routes::b4::board_messages,

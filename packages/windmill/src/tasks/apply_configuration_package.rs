@@ -9,6 +9,7 @@
 use crate::postgres::configuration_packages;
 use crate::postgres::document::get_document;
 use crate::postgres::tasks_execution::{get_task_by_id_with_transaction, get_tasks_by_annotation};
+use crate::postgres::tenant_reset::ApplicationClaim;
 use crate::services::audit_log::AuditActor;
 use crate::services::browser_package_policy::{admit_with_policy, BrowserPolicy};
 use crate::services::database::get_hasura_pool;
@@ -66,6 +67,8 @@ pub struct ApplyConfigurationPackageBody {
     /// What the operator previewed. Required for portal-managed Apply.
     #[serde(default)]
     pub preview_task_id: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub keep_messaging_providers: BTreeSet<String>,
     /// Present for password-encrypted delivery; only these exact authenticated,
     /// signed inner bytes may be previewed or applied.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -539,20 +542,31 @@ async fn execute(
     // that fails before it is held leaves the task row to its owner.
     let mut claim_db: DbClient = get_hasura_pool().await.get().await.map_err(unclaimed)?;
     let claim = claim_db.transaction().await.map_err(unclaimed)?;
-    let claimed: bool = claim
-        .query_one(
-            "SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))",
-            &[&configuration_packages::application_lock_key(
-                &body.tenant_id,
-            )],
-        )
+    match crate::postgres::tenant_reset::claim_application(&claim, &body.tenant_id)
         .await
         .map_err(unclaimed)?
-        .get(0);
-    if !claimed {
-        return Err(unclaimed(anyhow!(
-            "another configuration package application on this tenant is running; wait for it to finish"
-        )));
+    {
+        ApplicationClaim::Claimed => {}
+        ApplicationClaim::Busy => {
+            return Err(unclaimed(anyhow!(
+                "another configuration package application on this tenant is running; wait for it to finish"
+            )));
+        }
+        // Queued behind a reset's claim: the reset deletes what this would
+        // read and change.
+        ApplicationClaim::Resetting => {
+            return Err(anyhow!(
+                "the tenant is being reset; apply the package again once the reset has finished"
+            ));
+        }
+    }
+    // What a reset returns the tenant to, if its upload did not record it:
+    // without it, this import could never be undone. Only on Apply: a
+    // Preview changes nothing, and a later setting change must be kept.
+    if body.mode == ApplyMode::Apply && crate::services::tenant_reset::enabled() {
+        crate::services::tenant_reset::ensure_baseline(&body.tenant_id, Some(&task_execution.id))
+            .await
+            .context("recording the tenant's reset baseline")?;
     }
     let task_execution =
         get_task_by_id_with_transaction(&claim, &body.tenant_id, &task_execution.id)
@@ -833,19 +847,22 @@ async fn execute(
                         })
                         .unwrap_or_default(),
                 );
-            Ok::<_, anyhow::Error>(std::sync::Arc::new(PackageMessaging::new(
-                sequent_core::services::uuid_validation::parse_uuid_v4(&body.tenant_id)?,
-                package_sha256.clone(),
-                definitions,
-                confirmed_messaging,
-                staged_document,
-                // Harvest sets this from the verified JWT (audit::actor), never
-                // from the request body: staged credentials need their uploader.
-                body.audit_actor
-                    .as_ref()
-                    .and_then(|actor| actor.user_id.clone()),
-                &declared,
-            )))
+            Ok::<_, anyhow::Error>(std::sync::Arc::new(
+                PackageMessaging::new(
+                    sequent_core::services::uuid_validation::parse_uuid_v4(&body.tenant_id)?,
+                    package_sha256.clone(),
+                    definitions,
+                    confirmed_messaging,
+                    staged_document,
+                    // Harvest sets this from the verified JWT (audit::actor), never
+                    // from the request body: staged credentials need their uploader.
+                    body.audit_actor
+                        .as_ref()
+                        .and_then(|actor| actor.user_id.clone()),
+                    &declared,
+                )
+                .with_confirmed_providers(body.keep_messaging_providers.clone()),
+            ))
         })
         .transpose()?;
     transaction.commit().await?;
@@ -1597,7 +1614,7 @@ mod tests {
         assert_eq!(fail_delivery(&tx, task, &busy).await.unwrap(), 1);
         assert_eq!(found[0].tenant_id, tenant.to_string());
 
-        let id = insert_trustee(&tx, &tenant.to_string(), "t1", "c2lnbg==", "c2hhcmU=")
+        let id = insert_trustee(&tx, &tenant.to_string(), "t1", "c2lnbg==", "c2hhcmU=", None)
             .await
             .unwrap();
         let trustees = get_all_trustees(&tx, &tenant.to_string()).await.unwrap();

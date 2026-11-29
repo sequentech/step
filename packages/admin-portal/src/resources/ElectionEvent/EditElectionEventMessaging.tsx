@@ -58,6 +58,7 @@ import {IVoterCounts} from "@/queries/GetMessagingVoterCounts"
 import {useMessagingVoterCounts} from "@/hooks/useMessagingVoterCounts"
 import {useFormatCount} from "@/services/messagingFormat"
 import {MessagingVoterCountStatus} from "@/components/MessagingVoterCountStatus"
+import {FakeProviderBadge} from "@/components/FakeProviderBadge"
 import {IPermissions} from "@/types/keycloak"
 import {
     EDeliveryFeedback,
@@ -80,6 +81,8 @@ import {
     accountCapabilities,
     accountDeliveryFeedback,
     accountIdentity,
+    accountRoutingBlocker,
+    usesFakeProvider,
     accountSummary,
     defaultTemplateButtons,
     deliverySummary,
@@ -281,6 +284,11 @@ export const MessagingChannels: React.FC<MessagingChannelsProps> = ({
                                 ) : (
                                     <Helper>{t("messagingEvent.noAccount")}</Helper>
                                 )}
+                                {account &&
+                                    usesFakeProvider(
+                                        account.sender,
+                                        account.provider_deployment
+                                    ) && <FakeProviderBadge sx={{mt: 1}} />}
                                 {entry?.out_of_window === EOutOfWindowPolicy.UTILITY_MESSAGES ? (
                                     <Typography
                                         variant="caption"
@@ -297,17 +305,23 @@ export const MessagingChannels: React.FC<MessagingChannelsProps> = ({
                             </TableCell>
                             {MESSAGE_PURPOSES.map((purpose) => {
                                 const enabled = entry?.purposes.includes(purpose) ?? false
-                                const blockers = account
-                                    ? purposeReadiness(
-                                          account.provider,
-                                          capabilities,
-                                          account.provider_approval,
-                                          account.status,
-                                          purpose,
-                                          null,
-                                          accountIdentity(account.sender)
-                                      ).blockers
-                                    : []
+                                const routing = account && accountRoutingBlocker(account)
+                                const blockers = routing
+                                    ? [routing]
+                                    : account
+                                      ? purposeReadiness(
+                                            account.provider,
+                                            capabilities,
+                                            account.provider_approval,
+                                            account.status,
+                                            purpose,
+                                            null,
+                                            accountIdentity(
+                                                account.sender,
+                                                account.provider_deployment
+                                            )
+                                        ).blockers
+                                      : []
                                 const blocked = !account || blockers.length > 0
                                 return (
                                     <TableCell key={purpose} sx={{verticalAlign: "top"}}>

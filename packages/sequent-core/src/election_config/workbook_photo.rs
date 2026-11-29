@@ -221,11 +221,11 @@ impl Budget {
 
 /// The same source candidate can appear in several election/contest contexts.
 /// The plan indexes files by name, so each context needs a stable unique name.
+/// Use 128 bits of the candidate digest: older receivers use the ZIP basename
+/// (which also contains the document UUID) twice in their temporary filename.
 fn photo_name(external_id: &str) -> String {
-    format!(
-        "candidate-photo-{}.png",
-        hex::encode(Sha256::digest(external_id.trim().as_bytes()))
-    )
+    let digest = Sha256::digest(external_id.trim().as_bytes());
+    format!("candidate-photo-{}.png", hex::encode(&digest[..16]))
 }
 
 fn canonical_png(

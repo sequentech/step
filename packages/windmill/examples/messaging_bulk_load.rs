@@ -6,8 +6,8 @@
 //! voters: notices to synthetic recipients through one account, sent by
 //! windmill's own dispatch path (the ledger, the shared bucket above the
 //! OTP reserve, the provider adapter), from concurrent workers. Point the
-//! deployment's endpoint variable (`MESSAGING_META_GRAPH_URL` or
-//! `MESSAGING_INFOBIP_URL`) at the loopback provider first.
+//! deployment's `MESSAGING_FAKE_PROVIDER_URL` at the loopback provider first
+//! and use an account that selects the fake provider.
 //!
 //! ```text
 //! cargo run -p windmill --example messaging_bulk_load -- \

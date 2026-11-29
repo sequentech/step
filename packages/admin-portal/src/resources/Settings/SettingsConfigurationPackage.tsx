@@ -17,10 +17,12 @@ import {
     Alert,
     Box,
     Button,
+    Checkbox,
     Dialog,
     DialogActions,
     DialogContent,
     DialogTitle,
+    FormControlLabel,
     Chip,
     Paper,
     Stack,
@@ -54,6 +56,7 @@ import {
 import ElectionHeader from "@/components/ElectionHeader"
 import {ImportScreen} from "@/components/election-event/import-data/ImportScreen"
 import {ArchitectApprovalPolicy} from "./ArchitectApprovalPolicy"
+import {TenantResetCard} from "./TenantResetCard"
 import {
     ArchitectSignerRoster,
     RosterStatus,
@@ -114,6 +117,7 @@ import {
     readRefusedPreview,
     changeLines,
     hasPortableReplacement,
+    keepProviderReferences,
     rememberSubmission,
     safeText,
     sectionsToChange,
@@ -183,7 +187,15 @@ const SettingsConfigurationPackageForScope: React.FC<{
     const [legacySetupTenant, setLegacySetupTenant] = useState<string | null>(null)
     const legacySetupId = useId()
     const [confirming, setConfirming] = useState(false)
+    const [confirmedProviders, setConfirmedProviders] = useState<string[]>([])
     const [previewed, setPreviewed] = useState<PreviewedPackage | null>(null)
+    const requiredProviderKeeps = keepProviderReferences(
+        previewed?.view.sections.find((section) => section.section === "messaging-accounts")
+            ?.preview?.changes
+    )
+    const providerChoicesConfirmed = requiredProviderKeeps.every((reference) =>
+        confirmedProviders.includes(reference)
+    )
     const [error, setError] = useState<string | null>(null)
     const [submitting, setSubmitting] = useState(false)
     const [tab, setTab] = useState<HubTab>("overview")
@@ -437,7 +449,8 @@ const SettingsConfigurationPackageForScope: React.FC<{
         if (
             mode === "apply" &&
             (!mayApply(forPreview, forTenant, document, requirements, sha) ||
-                !matchesTrust(roster.status, forPreview))
+                !matchesTrust(roster.status, forPreview) ||
+                !providerChoicesConfirmed)
         )
             return
         packageRequest.current = true
@@ -489,6 +502,9 @@ const SettingsConfigurationPackageForScope: React.FC<{
                           documentId: document,
                           requirements: submittedRequirements,
                           previewTaskId,
+                          ...(requiredProviderKeeps.length
+                              ? {keepMessagingProviders: requiredProviderKeeps}
+                              : {}),
                           ...(encryptedPayloadSha256 ? {encryptedPayloadSha256} : {}),
                       },
                   })
@@ -557,6 +573,18 @@ const SettingsConfigurationPackageForScope: React.FC<{
         stopPolling()
         setSubmitted(null)
         setPreviewed(null)
+    }
+
+    // A reset deletes the staged package and the task it followed: preview
+    // again before applying.
+    const afterReset = () => {
+        stopFollowing()
+        setDocumentId(null)
+        setExpectedSha(null)
+        setTypedDocumentId("")
+        setConfirming(false)
+        setError(null)
+        refreshHistory()
     }
 
     // Other requirements are not what was previewed.
@@ -1548,7 +1576,10 @@ const SettingsConfigurationPackageForScope: React.FC<{
                                 "&&.Mui-disabled": disabledButtonStyle,
                             }}
                             data-testid="package-apply"
-                            onClick={() => setConfirming(true)}
+                            onClick={() => {
+                                setConfirmedProviders([])
+                                setConfirming(true)
+                            }}
                         >
                             {t("configurationPackage.hub.actions.reviewAndApply")}
                         </Button>
@@ -1863,6 +1894,28 @@ const SettingsConfigurationPackageForScope: React.FC<{
                         </Box>
                     )}
                     {previewed && <ProposedChanges view={previewed.view} />}
+                    {requiredProviderKeeps.map((reference) => (
+                        <Box key={reference} sx={{mt: 1}}>
+                            <Typography variant="body2">
+                                {t("messaging.providerChoice.switchNeedsCredentials")} · {reference}
+                            </Typography>
+                            <FormControlLabel
+                                label={`${t("messaging.providerChoice.keepCurrent")} · ${reference}`}
+                                control={
+                                    <Checkbox
+                                        checked={confirmedProviders.includes(reference)}
+                                        onChange={(_, checked) =>
+                                            setConfirmedProviders((current) =>
+                                                checked
+                                                    ? [...current, reference]
+                                                    : current.filter((value) => value !== reference)
+                                            )
+                                        }
+                                    />
+                                }
+                            />
+                        </Box>
+                    ))}
                 </DialogContent>
                 <DialogActions>
                     <Button
@@ -1877,7 +1930,7 @@ const SettingsConfigurationPackageForScope: React.FC<{
                         color="warning"
                         variant="contained"
                         data-testid="package-apply-confirm"
-                        disabled={!canApply}
+                        disabled={!canApply || !providerChoicesConfirmed}
                         onClick={() => {
                             setConfirming(false)
                             if (documentId && canApply) {
@@ -1894,6 +1947,8 @@ const SettingsConfigurationPackageForScope: React.FC<{
                     </Button>
                 </DialogActions>
             </Dialog>
+
+            <TenantResetCard tenantId={tenantId} onReset={afterReset} />
         </Box>
     )
 }
@@ -1903,6 +1958,11 @@ const PortableReplacementWarning: React.FC<{changes: unknown}> = ({changes}) => 
     return hasPortableReplacement(changes) ? (
         <Alert severity="warning" sx={{my: 1}}>
             {t("configurationPackage.messagingReplaceWarning")}
+            {keepProviderReferences(changes).map((reference) => (
+                <div key={reference}>
+                    {t("messaging.providerChoice.switchNeedsCredentials")} · {reference}
+                </div>
+            ))}
         </Alert>
     ) : null
 }

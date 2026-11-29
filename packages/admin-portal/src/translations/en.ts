@@ -80,6 +80,55 @@ const englishTranslation = {
             },
         },
         configurationPackage: {
+            reset: {
+                title: "Danger zone",
+                explain:
+                    "Reset returns this tenant to what it was before its first configuration package: its election events, voters, imported settings, staff accounts and the files they use are deleted, so the package and its roster can be imported again. The tenant's own log and the record of this reset are kept.",
+                unfinished:
+                    "A reset of this tenant did not finish. The tenant takes no changes until it does: run the reset again to finish it.",
+                noBaselineHint:
+                    "Reset is available for tenants that had no election event when their first configuration package was uploaded, after resets were introduced.",
+                open: "Reset tenant…",
+                finish: "Finish the reset…",
+                dialogTitle: "Reset the tenant",
+                loading: "Checking what a reset would delete…",
+                running:
+                    "Resetting the tenant. This can take a few minutes; keep this window open to see the result.",
+                succeeded:
+                    "The tenant was reset. You can import the configuration package and its roster again.",
+                failed: "The reset did not finish. The tenant stays locked until a reset finishes: run it again.",
+                previewFailed: "Could not read what a reset would delete.",
+                retry: "Try again",
+                unknown:
+                    "The reset's progress can't be read, so whether it finished is unknown. Check again, or close and reopen this page.",
+                checkAgain: "Check again",
+                willDelete:
+                    "This deletes {{events}} election event(s) and {{rows}} stored record(s), with their voters, ballots, logs, files and sign-in realms. It cannot be undone.",
+                keeps: "Kept: the tenant itself, its own log, its signing setup and the staff accounts and settings it had before its first configuration package.",
+                freshLogin: "Sign in again to confirm it is you before resetting.",
+                signIn: "Sign in again",
+                erasePhrase: "Ballots were cast or sealed. To erase them too, type {{phrase}}",
+                confirmLabel: "Type {{slug}} to confirm",
+                confirm: "Reset tenant",
+                cancel: "Cancel",
+                close: "Close",
+                noTask: "The server did not return the reset task.",
+                refusal: {
+                    disabled: "Resets are turned off in this deployment.",
+                    super_admin_tenant:
+                        "The administration tenant can't be reset while other tenants exist.",
+                    no_baseline:
+                        "No pre-import state was recorded for this tenant: its first configuration package was imported before resets existed, or it already had an election event then.",
+                    nothing_to_reset: "Nothing was imported into this tenant yet.",
+                    task_running: "Wait for the running task to finish: {{name}}.",
+                    voting_open: "Voting is open in {{event}}. Close it first.",
+                    locked_down: "{{event}} is locked down.",
+                    ballots:
+                        "Ballots were cast ({{cast}}) or sealed ({{sealed}}). This deployment doesn't allow erasing them.",
+                    ballots_overridable:
+                        "Ballots were cast ({{cast}}) or sealed ({{sealed}}). Type the phrase below to erase them too.",
+                },
+            },
             sectionResults: "Section results",
             hub: {
                 recovery: {
@@ -2988,6 +3037,7 @@ const englishTranslation = {
                 "tenant-read": "Read Tenant",
                 "tenant-write": "Edit Tenant",
                 "tenant-delete": "Delete Tenant",
+                "tenant-reset": "Reset the tenant to before its first configuration package",
                 "election-event-create": "Create Election Event",
                 "election-event-read": "Read Election Event",
                 "election-event-write": "Edit Election Event",
@@ -3702,6 +3752,31 @@ const englishTranslation = {
         },
         keysGeneration: {
             serverCustody: {
+                stepUpRedirect: "Taking you to sign in again with your password and authenticator…",
+                stepUpRequired:
+                    "Sign in again with your password and authenticator to open your custody file.",
+                signInAgain:
+                    "Your sign-in no longer allows opening your custody file. Sign in again to continue.",
+                signInAgainButton: "Sign in again",
+                fileRefused:
+                    "The HSM refused to open this file for you. Check that it is your trustee's custody file.",
+                fileDamaged:
+                    "This custody file is damaged or was not made for your trustee's keys. Upload one of your saved copies.",
+                keysNotHeld:
+                    "Your trustee server does not hold the keys this step needs. Ask an operator to check it.",
+                hsmUnavailable:
+                    "The HSM could not open your custody file right now. Try again in a few minutes.",
+                wrongFile: "This is not your trustee's custody file for this key ceremony.",
+                custodyMismatch:
+                    "This file does not match how your trustee keeps its keys. Upload the custody file you downloaded in the key ceremony.",
+                sealedKeysPending:
+                    "Your custody file is still being prepared. Try again in a minute.",
+                sealedDownloadInstructions:
+                    "This custody file holds your trustee's keys, encrypted by the platform's HSM. It is useless without that HSM and your sign-in with password and authenticator. Keep two copies in separate safe places; without it your trustee cannot take part in a tally.",
+                sealedUploadInstructions:
+                    "Upload your saved custody file. You will sign in again with your password and authenticator, then the platform opens it and confirms your custody.",
+                sealedTallyInstructions:
+                    "Upload the custody file saved during the key ceremony. You will sign in again with your password and authenticator, then the platform opens it for this tally.",
                 recoveryInstructions:
                     "If you imported this election event or lost the saved file, download its current custody file here. Save it, then upload it below.",
                 fileFormat: "Supported format: JSON",
@@ -3798,8 +3873,16 @@ const englishTranslation = {
                 one: "<strong>Download</strong> the custody file.",
                 two: "Keep copies of your <strong>custody file</strong>. Trustee recovery backups are managed separately.",
                 three: "<strong>Upload</strong> the saved custody file. Your server or browser trustee creates a signed custody proof; complete any required approval signature.",
+                sealedTwo:
+                    "Keep two copies of your <strong>custody file</strong> in separate safe places.",
+                sealedThree:
+                    "<strong>Upload</strong> it back and sign in again with your password and authenticator code; your trustee server opens the keys and creates a signed custody proof. Complete any required approval signature.",
             },
             downloadStep: {
+                sealing:
+                    "Your custody file is being prepared. The download starts as soon as it is ready…",
+                sealingTimeout:
+                    "Your custody file is not ready yet. Try the download again in a few minutes.",
                 title: "Download Custody File",
                 subtitle: "Save this custody file for custody confirmation and future tallies:",
                 downloadButton: "Download Custody File",
@@ -3810,6 +3893,8 @@ const englishTranslation = {
                 unavailable:
                     "The custody file is no longer available because the ceremony has moved on.",
                 confirmdDialog: {
+                    sealedDescription:
+                        "Keep two copies of the custody file in separate safe places. Without it, your trustee cannot take part in a tally.",
                     ok: "Confirm Saved Copies and Continue",
                     cancel: "Go Back",
                     title: "Save Your Custody File",
@@ -3827,6 +3912,7 @@ const englishTranslation = {
                 reconfirmDescription:
                     "Your custody is already confirmed. This additional confirmation is optional.",
                 subtitle: "Upload your saved custody file or a signed custody proof:",
+                sealedSubtitle: "Upload your saved custody file:",
                 errorUploading: "Invalid signed custody proof, please try again",
                 errorEmptyFile: "File empty or not found",
                 verified: "Trustee custody confirmed successfully.",
@@ -7030,6 +7116,15 @@ const englishTranslation = {
             },
         },
         messaging: {
+            providerChoice: {
+                accountsSimulated: "Accounts marked Fake provider send simulated messages.",
+                fake: "Fake provider",
+                useFake: "Use the fake provider",
+                useReal: "Use the real provider",
+                forced: "This deployment simulates every message",
+                switchNeedsCredentials: "Switch needs credentials",
+                keepCurrent: "Keep the current provider",
+            },
             channel: {
                 EMAIL: "Email",
                 SMS: "SMS",
@@ -7079,6 +7174,7 @@ const englishTranslation = {
                 NEEDS_APPROVED_TEMPLATE: "Needs approved template",
                 UNSUPPORTED_PROVIDER: "Unsupported provider: replace this account",
                 CALLBACK_NOT_CONFIGURED: "Callback address not configured",
+                FAKE_PROVIDER_NOT_CONFIGURED: "This deployment has no fake provider",
                 REPORT_CREDENTIALS_MISSING: "Report credentials not generated",
             },
             readiness: {
@@ -7295,6 +7391,7 @@ const englishTranslation = {
                 NOT_SUBSCRIBED: "The app is not subscribed to the Page",
                 NUMBER_STATUS_NOT_READ: "The number's status couldn't be read",
                 CALLBACK_NOT_CONFIGURED: "Callback address not configured",
+                FAKE_PROVIDER_NOT_CONFIGURED: "This deployment has no fake provider",
                 UNSUPPORTED_PROVIDER: "Unsupported provider: replace this account",
                 CREDENTIALS_FOLLOW_ENDPOINT: "Enter the credentials again for the new address",
                 NO_CONTACT_CHANNEL: "No contact channel",

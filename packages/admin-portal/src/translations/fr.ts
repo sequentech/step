@@ -75,7 +75,60 @@ const frenchTranslation: TranslationType = {
                 "no-tenant": "Le fichier doit indiquer son tenant (tenant_id).",
             },
         },
-        configurationPackage: englishTranslation.translations.configurationPackage,
+        configurationPackage: {
+            ...englishTranslation.translations.configurationPackage,
+            reset: {
+                title: "Zone de danger",
+                explain:
+                    "La réinitialisation ramène ce locataire à son état d’avant le premier paquet de configuration : ses événements électoraux, électeurs, paramètres importés, comptes du personnel et les fichiers qu’ils utilisent sont supprimés, afin de pouvoir importer à nouveau le paquet et sa liste de signataires. Le journal propre du locataire et la trace de cette réinitialisation sont conservés.",
+                unfinished:
+                    "Une réinitialisation de ce locataire ne s’est pas terminée. Le locataire n’accepte aucune modification tant qu’elle n’est pas terminée : relancez-la pour la terminer.",
+                noBaselineHint:
+                    "La réinitialisation est disponible pour les locataires qui n’avaient aucun événement électoral lors du téléversement de leur premier paquet de configuration, après l’introduction de cette fonction.",
+                open: "Réinitialiser le locataire…",
+                finish: "Terminer la réinitialisation…",
+                dialogTitle: "Réinitialiser le locataire",
+                loading: "Vérification de ce qu’une réinitialisation supprimerait…",
+                running:
+                    "Réinitialisation du locataire. Cela peut prendre quelques minutes ; gardez cette fenêtre ouverte pour voir le résultat.",
+                succeeded:
+                    "Le locataire a été réinitialisé. Vous pouvez importer à nouveau le paquet de configuration et sa liste de signataires.",
+                failed: "La réinitialisation ne s’est pas terminée. Le locataire reste verrouillé jusqu’à ce qu’une réinitialisation se termine : relancez-la.",
+                previewFailed: "Impossible de lire ce qu’une réinitialisation supprimerait.",
+                retry: "Réessayer",
+                unknown:
+                    "La progression de la réinitialisation est illisible : on ne sait pas si elle s’est terminée. Vérifiez à nouveau, ou fermez puis rouvrez cette page.",
+                checkAgain: "Vérifier à nouveau",
+                willDelete:
+                    "Cela supprime {{events}} événement(s) électoral(aux) et {{rows}} enregistrement(s), avec leurs électeurs, bulletins, journaux, fichiers et domaines de connexion. C’est irréversible.",
+                keeps: "Conservés : le locataire lui-même, son journal, sa configuration de signature et les comptes du personnel et paramètres qu’il avait avant son premier paquet de configuration.",
+                freshLogin:
+                    "Reconnectez-vous pour confirmer votre identité avant de réinitialiser.",
+                signIn: "Se reconnecter",
+                erasePhrase:
+                    "Des bulletins ont été déposés ou scellés. Pour les effacer aussi, saisissez {{phrase}}",
+                confirmLabel: "Saisissez {{slug}} pour confirmer",
+                confirm: "Réinitialiser le locataire",
+                cancel: "Annuler",
+                close: "Fermer",
+                noTask: "Le serveur n’a pas renvoyé la tâche de réinitialisation.",
+                refusal: {
+                    disabled: "Les réinitialisations sont désactivées dans ce déploiement.",
+                    super_admin_tenant:
+                        "Le locataire d’administration ne peut pas être réinitialisé tant que d’autres locataires existent.",
+                    no_baseline:
+                        "L’état antérieur à l’import de ce locataire n’a pas été enregistré : son premier paquet de configuration a été importé avant l’existence des réinitialisations, ou il avait déjà un événement électoral à ce moment-là.",
+                    nothing_to_reset: "Rien n’a encore été importé dans ce locataire.",
+                    task_running: "Attendez la fin de la tâche en cours : {{name}}.",
+                    voting_open: "Le vote est ouvert dans {{event}}. Fermez-le d’abord.",
+                    locked_down: "{{event}} est verrouillé.",
+                    ballots:
+                        "Des bulletins ont été déposés ({{cast}}) ou scellés ({{sealed}}). Ce déploiement ne permet pas de les effacer.",
+                    ballots_overridable:
+                        "Des bulletins ont été déposés ({{cast}}) ou scellés ({{sealed}}). Saisissez la phrase ci-dessous pour les effacer aussi.",
+                },
+            },
+        },
         ballotPrivacy: englishTranslation.translations.ballotPrivacy,
         readiness: {
             close: "Fermer",
@@ -2500,6 +2553,8 @@ const frenchTranslation: TranslationType = {
                 "tenant-read": "Lire Locataire",
                 "tenant-write": "Éditer Locataire",
                 "tenant-delete": "Supprimer un locataire",
+                "tenant-reset":
+                    "Réinitialiser le locataire à son état d’avant le premier paquet de configuration",
                 "election-event-create": "Créer Événement Électoral",
                 "election-event-read": "Lire Événement Électoral",
                 "election-event-write": "Éditer Événement Électoral",
@@ -3234,12 +3289,29 @@ const frenchTranslation: TranslationType = {
         },
         keysGeneration: {
             ...englishTranslation.translations.keysGeneration,
+            startStep: {
+                ...englishTranslation.translations.keysGeneration.startStep,
+                one: "<strong>Téléchargez</strong> le fichier de garde.",
+                sealedTwo:
+                    "Conservez deux copies de votre <strong>fichier de garde</strong> dans des lieux sûrs distincts.",
+                sealedThree:
+                    "<strong>Importez-le</strong> de nouveau et reconnectez-vous avec votre mot de passe et le code de votre authentificateur ; votre serveur dépositaire ouvre les clés et crée une preuve de garde signée. Effectuez toute signature d’approbation requise.",
+            },
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
+                subtitle:
+                    "Conservez ce fichier de garde pour confirmer la garde et pour les dépouillements futurs :",
+                downloaded: "Fichier de garde téléchargé.",
+                sealing:
+                    "Votre fichier de garde est en préparation. Le téléchargement commencera dès qu’il sera prêt…",
+                sealingTimeout:
+                    "Votre fichier de garde n’est pas encore prêt. Réessayez le téléchargement dans quelques minutes.",
                 title: "Télécharger le fichier de garde",
                 downloadButton: "Télécharger le fichier de garde",
                 confirmdDialog: {
                     ...englishTranslation.translations.keysGeneration.downloadStep.confirmdDialog,
+                    sealedDescription:
+                        "Conservez deux copies du fichier de garde dans des lieux sûrs distincts. Sans lui, votre dépositaire ne peut pas participer à un dépouillement.",
                     title: "Enregistrer votre fichier de garde",
                 },
             },
@@ -3247,12 +3319,40 @@ const frenchTranslation: TranslationType = {
                 ...englishTranslation.translations.keysGeneration.checkStep,
                 subtitle:
                     "Importez votre fichier de garde enregistré ou une preuve de garde signée :",
+                sealedSubtitle: "Importez votre fichier de garde enregistré :",
                 required: "Confirmation de garde requise",
                 reconfirmButton: "Confirmer à nouveau la garde (facultatif)",
                 reconfirmDescription:
                     "Votre garde est déjà confirmée. Cette confirmation supplémentaire est facultative.",
             },
             serverCustody: {
+                stepUpRedirect:
+                    "Redirection vers une nouvelle connexion avec votre mot de passe et votre authentificateur…",
+                stepUpRequired:
+                    "Reconnectez-vous avec votre mot de passe et votre authentificateur pour ouvrir votre fichier de garde.",
+                signInAgain:
+                    "Votre connexion ne permet plus d’ouvrir votre fichier de garde. Reconnectez-vous pour continuer.",
+                signInAgainButton: "Se reconnecter",
+                fileRefused:
+                    "Le HSM a refusé d’ouvrir ce fichier pour vous. Vérifiez qu’il s’agit du fichier de garde de votre dépositaire.",
+                fileDamaged:
+                    "Ce fichier de garde est endommagé ou n’a pas été créé pour les clés de votre dépositaire. Importez l’une de vos copies.",
+                keysNotHeld:
+                    "Votre serveur dépositaire ne détient pas les clés nécessaires à cette étape. Demandez à un opérateur de le vérifier.",
+                hsmUnavailable:
+                    "Le HSM n’a pas pu ouvrir votre fichier de garde pour le moment. Réessayez dans quelques minutes.",
+                wrongFile:
+                    "Ce n’est pas le fichier de garde de votre dépositaire pour cette cérémonie des clés.",
+                custodyMismatch:
+                    "Ce fichier ne correspond pas à la façon dont votre dépositaire garde ses clés. Importez le fichier de garde téléchargé lors de la cérémonie des clés.",
+                sealedKeysPending:
+                    "Votre fichier de garde est encore en préparation. Réessayez dans une minute.",
+                sealedDownloadInstructions:
+                    "Ce fichier de garde contient les clés de votre dépositaire, chiffrées par le HSM de la plateforme. Il est inutilisable sans ce HSM et sans votre connexion avec mot de passe et authentificateur. Conservez deux copies dans des lieux sûrs distincts ; sans lui, votre dépositaire ne peut pas participer à un dépouillement.",
+                sealedUploadInstructions:
+                    "Importez votre fichier de garde enregistré. Vous vous reconnecterez avec votre mot de passe et votre authentificateur, puis la plateforme l’ouvrira et confirmera votre garde.",
+                sealedTallyInstructions:
+                    "Importez le fichier de garde conservé lors de la cérémonie des clés. Vous vous reconnecterez avec votre mot de passe et votre authentificateur, puis la plateforme l’ouvrira pour ce dépouillement.",
                 recoveryInstructions:
                     "Si vous avez importé cet événement électoral ou perdu le fichier enregistré, téléchargez ici son fichier de garde actuel. Enregistrez-le, puis téléversez-le ci-dessous.",
                 fileFormat: "Format accepté : JSON",
@@ -6563,6 +6663,16 @@ const frenchTranslation: TranslationType = {
             },
         },
         messaging: {
+            providerChoice: {
+                accountsSimulated:
+                    "Les comptes marqués Fournisseur simulé envoient des messages simulés.",
+                fake: "Fournisseur simulé",
+                useFake: "Utiliser le fournisseur simulé",
+                useReal: "Utiliser le fournisseur réel",
+                forced: "Ce déploiement simule tous les messages",
+                switchNeedsCredentials: "Le changement exige des identifiants",
+                keepCurrent: "Conserver le fournisseur actuel",
+            },
             channel: {
                 EMAIL: "E-mail",
                 SMS: "SMS",
@@ -6612,6 +6722,7 @@ const frenchTranslation: TranslationType = {
                 NEEDS_APPROVED_TEMPLATE: "Nécessite un modèle approuvé",
                 UNSUPPORTED_PROVIDER: "Fournisseur non pris en charge : remplacez ce compte",
                 CALLBACK_NOT_CONFIGURED: "Adresse de rappel non configurée",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Ce déploiement n’a pas de fournisseur simulé",
                 REPORT_CREDENTIALS_MISSING: "Identifiants des rapports non générés",
             },
             readiness: {
@@ -6831,6 +6942,7 @@ const frenchTranslation: TranslationType = {
                 NOT_SUBSCRIBED: "L'application n'est pas abonnée à la page",
                 NUMBER_STATUS_NOT_READ: "L'état du numéro n'a pas pu être lu",
                 CALLBACK_NOT_CONFIGURED: "Adresse de rappel non configurée",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Ce déploiement n’a pas de fournisseur simulé",
                 UNSUPPORTED_PROVIDER: "Fournisseur non pris en charge : remplacez ce compte",
                 CREDENTIALS_FOLLOW_ENDPOINT:
                     "Saisissez à nouveau les identifiants pour la nouvelle adresse",

@@ -38,24 +38,20 @@ It answers `42` as plain text when the key and token match an account.
 
 ## Fake provider routes
 
-On the development stack nothing reaches a real voter: harvest answers as
-the providers. It mounts `/fake-provider/*` routes only when
-`MESSAGING_FAKE_PROVIDER_ROUTES=ENABLED` (`DISABLED` by default; an
-unknown value is `DISABLED` and logged). That is all the variable does:
-nothing else reads it, and nothing in the backend, Keycloak or the Admin
-Portal branches on it. Real deployments leave it unset. The senders reach
-the routes only because the development `.env` points the endpoint
-variables at them, as it could point them at any provider:
+The development stack uses Harvest's simulator for Step messages. Harvest
+mounts its internal `/fake-provider/*` routes when
+`MESSAGING_FAKE_PROVIDER_ROUTES=ENABLED`. The dev Compose configuration
+passes the simulator URL and the policy to Harvest, Windmill and beat.
 
 ```sh
 MESSAGING_FAKE_PROVIDER_ROUTES=ENABLED
-MESSAGING_META_GRAPH_URL=http://harvest:${HARVEST_PORT}/fake-provider/meta
-MESSAGING_INFOBIP_URL=http://harvest:${HARVEST_PORT}/fake-provider/infobip
-MESSAGING_AWS_ENDPOINT_URL=http://harvest:${HARVEST_PORT}/fake-provider/aws
+MESSAGING_FAKE_PROVIDER_URL=http://harvest:${HARVEST_PORT}/fake-provider
+MESSAGING_PROVIDERS=FAKE_ONLY
 ```
 
-The development compose file passes the switch to harvest, and the
-endpoint variables to harvest, windmill and beat.
+Dev scenarios explicitly choose `FAKE_PROVIDER` on their synthetic accounts.
+Set `MESSAGING_PROVIDERS=ANY` to exercise mixed routing with a real test
+account and a simulator account.
 
 | Provider | Send | Checks (answered as connected and ready) |
 |---|---|---|

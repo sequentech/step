@@ -17,6 +17,7 @@ fn account(id: u128, channel: MessageChannel, name: &str, is_default: bool) -> M
         provider: MessagingProvider::AWS_SNS,
         name: name.to_string(),
         sender: AccountSender::AWS_SNS {
+            provider_endpoint: Default::default(),
             sender_id: None,
             origination_number: None,
             region: None,

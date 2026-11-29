@@ -115,7 +115,13 @@ pub fn account_summary_with(
         provider_approval: account.provider_approval,
         readiness: account.readiness,
         check: account.status.clone(),
-        identity: Some(account.sender.identity()),
+        identity: Some(
+            super::dispatch::Dispatcher::configured_endpoints()
+                .map(|endpoints| super::accounts::check_identity(&account.sender, endpoints))
+                .unwrap_or_else(|| account.sender.identity()),
+        ),
+        routing_blocker: super::dispatch::Dispatcher::configured_endpoints()
+            .and_then(|endpoints| super::accounts::routing_blocker(&account.sender, endpoints)),
         public_label: account.sender.public_label(),
         messenger_page: account.sender.messenger_page(),
         callback_blockers: vec![],
@@ -764,6 +770,7 @@ mod tests {
             identity: None,
             public_label: None,
             messenger_page: None,
+            routing_blocker: None,
             callback_blockers: vec![],
         }
     }
@@ -817,12 +824,14 @@ mod tests {
         use crate::postgres::messaging::{endpoint_change_refusal, ENDPOINT_CREDENTIALS_REASON};
         use sequent_core::types::messaging::{AccountSender, CredentialName};
         let viber = |base_url: &str| AccountSender::VIBER_INFOBIP {
+            provider_endpoint: Default::default(),
             base_url: base_url.to_string(),
             sender: "Elections".to_string(),
             content_mode: Default::default(),
             approved_templates: Default::default(),
         };
         let whatsapp = |api_base_url: Option<&str>| AccountSender::WHATSAPP_CLOUD_API {
+            provider_endpoint: Default::default(),
             business_account_id: "waba".to_string(),
             phone_number_id: "pn".to_string(),
             display_phone_number: "+63".to_string(),
@@ -852,6 +861,42 @@ mod tests {
                 "{current:?} -> {next:?}"
             );
         }
+    }
+
+    #[test]
+    fn switching_an_aws_account_requires_both_keys_even_when_the_region_is_unchanged() {
+        use crate::postgres::messaging::{endpoint_change_refusal, ENDPOINT_CREDENTIALS_REASON};
+        use sequent_core::types::messaging::{AccountSender, CredentialName};
+
+        let real: AccountSender = serde_json::from_value(json!({
+            "provider": "AWS_SNS", "sender_id": "Elections", "region": "us-east-1"
+        }))
+        .unwrap();
+        let fake: AccountSender = serde_json::from_value(json!({
+            "provider": "AWS_SNS", "sender_id": "Elections", "region": "us-east-1",
+            "provider_endpoint": "FAKE_PROVIDER"
+        }))
+        .unwrap();
+        let id_only = BTreeSet::from([CredentialName::AWS_ACCESS_KEY_ID]);
+        let pair = BTreeSet::from([
+            CredentialName::AWS_ACCESS_KEY_ID,
+            CredentialName::AWS_SECRET_ACCESS_KEY,
+        ]);
+        for (current, next) in [(&real, &fake), (&fake, &real)] {
+            assert_eq!(
+                endpoint_change_refusal(current, next, &BTreeSet::new()),
+                Some(ENDPOINT_CREDENTIALS_REASON)
+            );
+            assert_eq!(
+                endpoint_change_refusal(current, next, &id_only),
+                Some(ENDPOINT_CREDENTIALS_REASON)
+            );
+            assert_eq!(endpoint_change_refusal(current, next, &pair), None);
+        }
+        assert_eq!(
+            endpoint_change_refusal(&real, &real, &BTreeSet::new()),
+            None
+        );
     }
 
     #[test]

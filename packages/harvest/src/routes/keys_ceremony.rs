@@ -39,6 +39,7 @@ use windmill::services::signing::custody_proofs::{
 };
 use windmill::services::signing::guard::SigningRequestSummary;
 use windmill::services::signing::SigningCaller;
+use windmill::services::trustee_registration::TrusteeKeysError;
 use windmill::tasks::audit_log_outbox::kick_audit_log_outbox;
 use windmill::tasks::signing_log_outbox::kick_signing_log_outbox;
 
@@ -286,6 +287,14 @@ fn custody_request_download_error(
         .is_some()
     {
         custody_request_download_unavailable()
+    } else if error.downcast_ref::<TrusteeKeysError>()
+        == Some(&TrusteeKeysError::SealedKeysPending)
+    {
+        ErrorResponse::new(
+            Status::Conflict,
+            &error.to_string(),
+            ErrorCode::SealedKeysPending,
+        )
     } else {
         error!(
             election_event_id = %election_event_id,

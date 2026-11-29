@@ -185,6 +185,9 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 async fn async_main(opt: CeleryOpt) -> Result<()> {
     init_log(true);
+    if matches!(&opt, CeleryOpt::Consume { .. }) {
+        crate::services::messaging::dispatch::Dispatcher::global().await?;
+    }
     let demo = std::env::var_os("OPERATIONAL_SIGNING_DEMO_WORKER").is_some();
     if demo {
         #[cfg(not(feature = "operational-signing-demo-fixture"))]
