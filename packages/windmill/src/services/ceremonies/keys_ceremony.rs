@@ -22,6 +22,7 @@ use crate::postgres::trustee;
 use crate::services::ceremonies::serialize_logs::*;
 use crate::services::election_event_board::get_election_event_board;
 use crate::services::trustee_registration::TrusteeKeysError;
+use crate::services::trustee_updates::{ceremony_custody, sealed_keys_file};
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
 use protocol_board::{generate_manager, initial_trustees, Committee, DkgBoard, RawTrusteeRecord};
@@ -67,7 +68,8 @@ pub async fn custody_request(
     })
 }
 
-/// Download the public challenge for the native trustee tool.
+/// Download the public challenge for the native trustee tool or, for a
+/// trustee whose keys are sealed, the sealed keys file its runner made.
 #[instrument(skip(transaction, claims), err)]
 pub async fn get_custody_request(
     transaction: &Transaction<'_>,
@@ -90,15 +92,31 @@ pub async fn get_custody_request(
     )
     .await?;
     let status = validate_custody_request_download(&ceremony, &name)?;
-    let request = custody_request(
-        transaction,
-        &tenant_id,
-        &election_event_id,
-        &name,
-        &ceremony,
-        None,
-    )
-    .await?;
+    let file = match ceremony_custody(&ceremony, &name)? {
+        TrusteeKeysCustody::SELF_HELD => serde_json::to_string_pretty(
+            &custody_request(
+                transaction,
+                &tenant_id,
+                &election_event_id,
+                &name,
+                &ceremony,
+                None,
+            )
+            .await?,
+        )?,
+        TrusteeKeysCustody::HSM_SEALED => {
+            let trustee = trustee::get_trustee_by_name(transaction, &tenant_id, &name).await?;
+            sealed_keys_file(
+                transaction,
+                &tenant_id,
+                &election_event_id,
+                &keys_ceremony_id,
+                &trustee.id,
+            )
+            .await?
+            .ok_or(TrusteeKeysError::SealedKeysPending)?
+        }
+    };
     let next = with_custody_request_retrieved(
         &status,
         &name,
@@ -113,7 +131,7 @@ pub async fn get_custody_request(
         &ceremony.execution_status()?.to_string(),
     )
     .await?;
-    Ok(serde_json::to_string_pretty(&request)?)
+    Ok(file)
 }
 
 /// Check a scoped native custody proof without recording a status change.

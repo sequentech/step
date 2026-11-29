@@ -7,13 +7,12 @@
 //! with the authorization of one of the trustee's members.
 //!
 //! The service is reached over mutual TLS: the runner presents its client
-//! certificate and trusts only the CA it is given. Each action makes one
-//! call, and a failed call is reported, not repeated: an open whose answer
-//! was lost may already have used the member's token. Answers are never
-//! quoted, since an open's answer holds the keys.
-
-// Until the sealed start (S-4 step f) uses it.
-#![allow(dead_code)]
+//! certificate and trusts only the CA it is given. Each attempt at an action
+//! makes one call, and a failed call is reported, never retried within the
+//! attempt. An open is attempted once: one whose answer was lost may already
+//! have used the member's token. A seal that failed is attempted again later,
+//! as its action is answered again. Answers are never quoted, since an open's
+//! answer holds the keys.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -60,7 +59,8 @@ impl HsmFailure {
     }
 }
 
-/// The HSM service's two calls. An action makes one of them, once.
+/// The HSM service's two calls. Each attempt at an action makes one of them,
+/// once.
 #[async_trait(?Send)]
 pub(crate) trait TrusteeKeysService {
     /// Seal the keys `request` carries.

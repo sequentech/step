@@ -53,6 +53,24 @@ pub enum TrusteeKeysError {
     AutomatedCeremony,
 }
 
+/// What a registration that took the runner's keys answers.
+pub const TRUSTEE_KEYS_REGISTERED: &str = "REGISTERED";
+
+impl TrusteeKeysError {
+    /// The status a registration refused for this reason answers with.
+    pub fn registration_status(self) -> Option<&'static str> {
+        match self {
+            Self::KeysInUse => Some("TRUSTEE_KEYS_IN_USE"),
+            Self::CustodyConflict => Some("TRUSTEE_CUSTODY_CONFLICT"),
+            Self::StepUp
+            | Self::WrongFile
+            | Self::CustodyMismatch
+            | Self::SealedKeysPending
+            | Self::AutomatedCeremony => None,
+        }
+    }
+}
+
 /// What a runner registers: the public keys of its identity, and who holds
 /// the secret ones.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

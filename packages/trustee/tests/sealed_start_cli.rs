@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! `trustee start` for a trustee whose keys are sealed to the HSM. This
-//! runner reads such a start's settings and does not run it yet: it stops
-//! before it logs in or reaches any service.
+//! `trustee start` for a trustee whose keys are sealed to the HSM: what it
+//! refuses before it logs in or reaches any service.
 
 use std::process::{Command, Output};
 
@@ -43,13 +42,13 @@ fn refusal(output: &Output) -> String {
     error
 }
 
+/// The files of the TLS with the HSM service are read first: without them
+/// the runner makes no request at all.
 #[test]
-fn a_sealed_start_with_every_setting_stops_before_it_runs() {
+fn a_sealed_start_stops_at_an_hsm_ca_file_it_cannot_read() {
     let error = refusal(&start(|_| {}));
     assert!(
-        error.contains(
-            "this runner does not yet run with keys sealed to the HSM"
-        ),
+        error.contains("cannot read the HSM service's CA file"),
         "{error}"
     );
 }

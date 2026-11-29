@@ -27,14 +27,18 @@ use std::env;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use anyhow::{anyhow, bail, Context as _, Result};
+use anyhow::{anyhow, Context as _, Result};
 use clap::{Parser, Subcommand};
 use tracing::info;
 use tracing_subscriber::EnvFilter;
 
-use crate::config::{Config, StartConfig};
+use crate::config::{Config, SealedConfig, StartConfig};
+use crate::daemon::SealedRunner;
+use crate::hsm::HsmClient;
+use crate::login::Login;
 use crate::platform::PlatformClient;
 use protocol_board::trustee_sessions::{B4Boards, SessionSet, SessionStores};
+use protocol_board::KeyRing;
 
 /// The variable the log level is read from, as by the platform's services.
 const LOG_LEVEL: &str = "LOG_LEVEL";
@@ -148,21 +152,57 @@ fn main() -> Result<()> {
             trustee_config,
         } => {
             init_logging()?;
-            let config = match StartConfig::read(b4_url, trustee_config)? {
-                StartConfig::SelfHeld(config) => config,
-                // The sealed start comes with S-4 step f.
-                StartConfig::HsmSealed(_) => {
-                    bail!("this runner does not yet run with keys sealed to the HSM")
-                }
-            };
+            let config = StartConfig::read(b4_url, trustee_config)?;
             // braid's transport and persistence futures are not `Send`.
-            tokio::runtime::Builder::new_current_thread()
+            let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
-                .context("building the runtime")?
-                .block_on(start(config))
+                .context("building the runtime")?;
+            match config {
+                StartConfig::SelfHeld(config) => {
+                    runtime.block_on(start(config))
+                }
+                StartConfig::HsmSealed(config) => {
+                    runtime.block_on(start_sealed(config))
+                }
+            }
         }
     }
+}
+
+/// A runner whose keys are sealed to the HSM: no keys file, and a ring with
+/// one fresh identity, registered on the first cycles.
+async fn start_sealed(config: SealedConfig) -> Result<()> {
+    let hsm = HsmClient::new(&config.hsm)?;
+    let store_directory = env::current_dir()
+        .context("reading the working directory")?
+        .join(STORE_DIRECTORY);
+    info!(
+        trustee = %config.trustee_name,
+        board_service = %config.b4_url,
+        platform = %config.platform_url,
+        hsm_service = %config.hsm.url,
+        "keys sealed to the HSM; session stores in {}",
+        store_directory.display()
+    );
+    let platform = PlatformClient::with_login(
+        &config.platform_url,
+        Login::ClientCredentials(config.service_account),
+    )?;
+    let boards =
+        B4Boards::new(config.b4_url, SessionStores::new(store_directory)?)
+            .with_headers(Arc::new(platform.board_headers()));
+    let mut sessions = SessionSet::with_keyring(
+        config.trustee_name.clone(),
+        KeyRing::default(),
+        boards,
+    );
+    let runner = SealedRunner::start(
+        config.trustee_name,
+        config.max_hold,
+        sessions.keyring_mut(),
+    )?;
+    daemon::run_sealed(platform, sessions, hsm, runner).await
 }
 
 async fn start(config: Config) -> Result<()> {

@@ -87,7 +87,6 @@ impl StartConfig {
 
 /// A trustee whose keys are sealed to the HSM: it keeps no keys file, and
 /// logs in as its client's service account.
-#[allow(dead_code)] // Read by the sealed start (S-4 step f).
 pub(crate) struct SealedConfig {
     /// The board service.
     pub(crate) b4_url: String,
@@ -532,6 +531,12 @@ mod tests {
             "https://login.site.test#unsafe",
         ] {
             assert!(validate_native_keycloak_url(value).is_err());
+        }
+        for value in ["login.site.test", "https://login.site.test:99999"] {
+            assert_eq!(
+                validate_native_keycloak_url(value).unwrap_err().to_string(),
+                "invalid native trustee Keycloak URL"
+            );
         }
     }
 

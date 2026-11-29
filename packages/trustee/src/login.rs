@@ -63,7 +63,6 @@ pub(crate) enum Login {
     Password(Credentials),
     /// As its client's service account, with Keycloak's client credentials
     /// grant.
-    #[allow(dead_code)] // Until the sealed start (S-4 step f) logs in so.
     ClientCredentials(ServiceAccount),
 }
 
@@ -333,6 +332,12 @@ mod otp_tests {
                 .to_string()
                 .contains(invalid));
         }
+        assert_eq!(
+            read_otp(&tmp.path().join("absent"))
+                .unwrap_err()
+                .to_string(),
+            "cannot read the private trustee OTP file"
+        );
     }
 }
 

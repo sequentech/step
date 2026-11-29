@@ -3752,6 +3752,31 @@ const englishTranslation = {
         },
         keysGeneration: {
             serverCustody: {
+                stepUpRedirect: "Taking you to sign in again with your password and authenticator…",
+                stepUpRequired:
+                    "Sign in again with your password and authenticator to open your custody file.",
+                signInAgain:
+                    "Your sign-in no longer allows opening your custody file. Sign in again to continue.",
+                signInAgainButton: "Sign in again",
+                fileRefused:
+                    "The HSM refused to open this file for you. Check that it is your trustee's custody file.",
+                fileDamaged:
+                    "This custody file is damaged or was not made for your trustee's keys. Upload one of your saved copies.",
+                keysNotHeld:
+                    "Your trustee server does not hold the keys this step needs. Ask an operator to check it.",
+                hsmUnavailable:
+                    "The HSM could not open your custody file right now. Try again in a few minutes.",
+                wrongFile: "This is not your trustee's custody file for this key ceremony.",
+                custodyMismatch:
+                    "This file does not match how your trustee keeps its keys. Upload the custody file you downloaded in the key ceremony.",
+                sealedKeysPending:
+                    "Your custody file is still being prepared. Try again in a minute.",
+                sealedDownloadInstructions:
+                    "This custody file holds your trustee's keys, encrypted by the platform's HSM. It is useless without that HSM and your sign-in with password and authenticator. Keep two copies in separate safe places; without it your trustee cannot take part in a tally.",
+                sealedUploadInstructions:
+                    "Upload your saved custody file. You will sign in again with your password and authenticator, then the platform opens it and confirms your custody.",
+                sealedTallyInstructions:
+                    "Upload the custody file saved during the key ceremony. You will sign in again with your password and authenticator, then the platform opens it for this tally.",
                 recoveryInstructions:
                     "If you imported this election event or lost the saved file, download its current custody file here. Save it, then upload it below.",
                 fileFormat: "Supported format: JSON",
@@ -3848,8 +3873,16 @@ const englishTranslation = {
                 one: "<strong>Download</strong> the custody file.",
                 two: "Keep copies of your <strong>custody file</strong>. Trustee recovery backups are managed separately.",
                 three: "<strong>Upload</strong> the saved custody file. Your server or browser trustee creates a signed custody proof; complete any required approval signature.",
+                sealedTwo:
+                    "Keep two copies of your <strong>custody file</strong> in separate safe places.",
+                sealedThree:
+                    "<strong>Upload</strong> it back and sign in again with your password and authenticator code; your trustee server opens the keys and creates a signed custody proof. Complete any required approval signature.",
             },
             downloadStep: {
+                sealing:
+                    "Your custody file is being prepared. The download starts as soon as it is ready…",
+                sealingTimeout:
+                    "Your custody file is not ready yet. Try the download again in a few minutes.",
                 title: "Download Custody File",
                 subtitle: "Save this custody file for custody confirmation and future tallies:",
                 downloadButton: "Download Custody File",
@@ -3860,6 +3893,8 @@ const englishTranslation = {
                 unavailable:
                     "The custody file is no longer available because the ceremony has moved on.",
                 confirmdDialog: {
+                    sealedDescription:
+                        "Keep two copies of the custody file in separate safe places. Without it, your trustee cannot take part in a tally.",
                     ok: "Confirm Saved Copies and Continue",
                     cancel: "Go Back",
                     title: "Save Your Custody File",
@@ -3877,6 +3912,7 @@ const englishTranslation = {
                 reconfirmDescription:
                     "Your custody is already confirmed. This additional confirmation is optional.",
                 subtitle: "Upload your saved custody file or a signed custody proof:",
+                sealedSubtitle: "Upload your saved custody file:",
                 errorUploading: "Invalid signed custody proof, please try again",
                 errorEmptyFile: "File empty or not found",
                 verified: "Trustee custody confirmed successfully.",

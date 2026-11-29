@@ -3289,12 +3289,29 @@ const frenchTranslation: TranslationType = {
         },
         keysGeneration: {
             ...englishTranslation.translations.keysGeneration,
+            startStep: {
+                ...englishTranslation.translations.keysGeneration.startStep,
+                one: "<strong>Téléchargez</strong> le fichier de garde.",
+                sealedTwo:
+                    "Conservez deux copies de votre <strong>fichier de garde</strong> dans des lieux sûrs distincts.",
+                sealedThree:
+                    "<strong>Importez-le</strong> de nouveau et reconnectez-vous avec votre mot de passe et le code de votre authentificateur ; votre serveur dépositaire ouvre les clés et crée une preuve de garde signée. Effectuez toute signature d’approbation requise.",
+            },
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
+                subtitle:
+                    "Conservez ce fichier de garde pour confirmer la garde et pour les dépouillements futurs :",
+                downloaded: "Fichier de garde téléchargé.",
+                sealing:
+                    "Votre fichier de garde est en préparation. Le téléchargement commencera dès qu’il sera prêt…",
+                sealingTimeout:
+                    "Votre fichier de garde n’est pas encore prêt. Réessayez le téléchargement dans quelques minutes.",
                 title: "Télécharger le fichier de garde",
                 downloadButton: "Télécharger le fichier de garde",
                 confirmdDialog: {
                     ...englishTranslation.translations.keysGeneration.downloadStep.confirmdDialog,
+                    sealedDescription:
+                        "Conservez deux copies du fichier de garde dans des lieux sûrs distincts. Sans lui, votre dépositaire ne peut pas participer à un dépouillement.",
                     title: "Enregistrer votre fichier de garde",
                 },
             },
@@ -3302,12 +3319,40 @@ const frenchTranslation: TranslationType = {
                 ...englishTranslation.translations.keysGeneration.checkStep,
                 subtitle:
                     "Importez votre fichier de garde enregistré ou une preuve de garde signée :",
+                sealedSubtitle: "Importez votre fichier de garde enregistré :",
                 required: "Confirmation de garde requise",
                 reconfirmButton: "Confirmer à nouveau la garde (facultatif)",
                 reconfirmDescription:
                     "Votre garde est déjà confirmée. Cette confirmation supplémentaire est facultative.",
             },
             serverCustody: {
+                stepUpRedirect:
+                    "Redirection vers une nouvelle connexion avec votre mot de passe et votre authentificateur…",
+                stepUpRequired:
+                    "Reconnectez-vous avec votre mot de passe et votre authentificateur pour ouvrir votre fichier de garde.",
+                signInAgain:
+                    "Votre connexion ne permet plus d’ouvrir votre fichier de garde. Reconnectez-vous pour continuer.",
+                signInAgainButton: "Se reconnecter",
+                fileRefused:
+                    "Le HSM a refusé d’ouvrir ce fichier pour vous. Vérifiez qu’il s’agit du fichier de garde de votre dépositaire.",
+                fileDamaged:
+                    "Ce fichier de garde est endommagé ou n’a pas été créé pour les clés de votre dépositaire. Importez l’une de vos copies.",
+                keysNotHeld:
+                    "Votre serveur dépositaire ne détient pas les clés nécessaires à cette étape. Demandez à un opérateur de le vérifier.",
+                hsmUnavailable:
+                    "Le HSM n’a pas pu ouvrir votre fichier de garde pour le moment. Réessayez dans quelques minutes.",
+                wrongFile:
+                    "Ce n’est pas le fichier de garde de votre dépositaire pour cette cérémonie des clés.",
+                custodyMismatch:
+                    "Ce fichier ne correspond pas à la façon dont votre dépositaire garde ses clés. Importez le fichier de garde téléchargé lors de la cérémonie des clés.",
+                sealedKeysPending:
+                    "Votre fichier de garde est encore en préparation. Réessayez dans une minute.",
+                sealedDownloadInstructions:
+                    "Ce fichier de garde contient les clés de votre dépositaire, chiffrées par le HSM de la plateforme. Il est inutilisable sans ce HSM et sans votre connexion avec mot de passe et authentificateur. Conservez deux copies dans des lieux sûrs distincts ; sans lui, votre dépositaire ne peut pas participer à un dépouillement.",
+                sealedUploadInstructions:
+                    "Importez votre fichier de garde enregistré. Vous vous reconnecterez avec votre mot de passe et votre authentificateur, puis la plateforme l’ouvrira et confirmera votre garde.",
+                sealedTallyInstructions:
+                    "Importez le fichier de garde conservé lors de la cérémonie des clés. Vous vous reconnecterez avec votre mot de passe et votre authentificateur, puis la plateforme l’ouvrira pour ce dépouillement.",
                 recoveryInstructions:
                     "Si vous avez importé cet événement électoral ou perdu le fichier enregistré, téléchargez ici son fichier de garde actuel. Enregistrez-le, puis téléversez-le ci-dessous.",
                 fileFormat: "Format accepté : JSON",

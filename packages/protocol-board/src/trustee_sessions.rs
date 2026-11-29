@@ -264,6 +264,28 @@ impl<A: BoardAccess> SessionSet<A> {
         });
     }
 
+    /// Close the sessions whose identity the ring no longer has, as a
+    /// reconcile does once the ring has changed, without a list to follow.
+    /// Their stores stay, and their boards are opened again on the next
+    /// reconcile with what the ring then holds.
+    pub fn close_unheld(&mut self) {
+        let keyring = &self.keyring;
+        self.entries.retain(|name, entry| match entry {
+            BoardEntry::Open { identity, .. } => {
+                let held = keyring.by_public_keys(identity).is_some();
+                if !held {
+                    info!(
+                        board = %name,
+                        "its keys are no longer held: session closed, \
+                         store kept"
+                    );
+                }
+                held
+            }
+            _ => true,
+        });
+    }
+
     /// Follow a list the platform answered: open the listed boards that have
     /// no session yet, and close the sessions of the boards it no longer
     /// lists, whose ceremonies the platform has ended. Halted entries ignore
@@ -294,21 +316,7 @@ impl<A: BoardAccess> SessionSet<A> {
     ) {
         let generation = self.keyring.generation();
         if generation != self.generation {
-            let keyring = &self.keyring;
-            self.entries.retain(|name, entry| match entry {
-                BoardEntry::Open { identity, .. } => {
-                    let held = keyring.by_public_keys(identity).is_some();
-                    if !held {
-                        info!(
-                            board = %name,
-                            "its keys are no longer held: session closed, \
-                             store kept"
-                        );
-                    }
-                    held
-                }
-                _ => true,
-            });
+            self.close_unheld();
             self.generation = generation;
         }
         self.entries.retain(|name, entry| {

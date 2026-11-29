@@ -283,6 +283,7 @@ fn build_application_with(
                 routes::trustee_boards::list_trustee_boards,
                 routes::trustee_updates::trustee_event_updates,
                 routes::trustee_updates::request_server_custody,
+                routes::trustee_updates::register_trustee_keys,
                 routes::trustee_updates::submit_trustee_action_result,
                 routes::trustee_boards::report_trustee_board,
                 routes::b4::board_messages,

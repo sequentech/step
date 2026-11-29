@@ -249,6 +249,20 @@ actions:
       permissions:
           - role: trustee-ceremony
       comment: Record an authenticated trustee's halt report
+    - name: register_trustee_keys
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/trustee/register-keys
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input.registration}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: trustee-ceremony
+      comment: Register the public keys of a sealed trustee runner's identity
     - name: get_ballot_files_urls
       definition:
           type: query
@@ -3506,6 +3520,7 @@ custom_types:
         - name: TallyVerificationBoardsOutput
         - name: TallyVerificationTranscript
         - name: TrusteeReportOutput
+        - name: TrusteeKeysRegistrationOutput
         - name: MonitoringSnapshot
         - name: MonitoringDashboardSummary
         - name: MonitoringPresetName

@@ -23,6 +23,19 @@ import {WizardStyles} from "@/components/styles/WizardStyles"
 import {CheckStep} from "./CheckStep"
 import {EElectionEventCeremoniesPolicy} from "@sequentech/ui-core"
 import {canTrusteeProceedToDownload} from "./trusteeWizardState"
+import {
+    ETrusteeKeysUploadScreen,
+    savedTrusteeKeysUploadTarget,
+    trusteeKeysUploadStorage,
+} from "@/services/trusteeKeysStepUp"
+
+const hasSavedCheckUpload = (ceremony: Sequent_Backend_Keys_Ceremony): boolean =>
+    savedTrusteeKeysUploadTarget(
+        trusteeKeysUploadStorage(),
+        ETrusteeKeysUploadScreen.Check,
+        ceremony.election_event_id,
+        Date.now()
+    ) === ceremony.id
 
 export const isTrusteeParticipating = (
     ceremony: Sequent_Backend_Keys_Ceremony,
@@ -76,7 +89,6 @@ export const TrusteeWizard: React.FC<TrusteeWizardProps> = ({
 }) => {
     const {t} = useTranslation()
     const authContext = useContext(AuthContext)
-    const [reconfirmingCustody, setReconfirmingCustody] = useState(false)
     const trusteeParticipating =
         currentCeremony && isTrusteeParticipating(currentCeremony, authContext)
     const trusteeCheckedKeys = hasTrusteeCheckedKeys(currentCeremony, authContext)
@@ -96,8 +108,24 @@ export const TrusteeWizard: React.FC<TrusteeWizardProps> = ({
         trusteeStatus,
         isAutomaticCeremony,
     })
+    // An upload saved before the member signed in again resumes on the Check
+    // step, while the trustee's status stays as it was when they left.
+    const [resumeFrom] = useState(() =>
+        hasSavedCheckUpload(currentCeremony) ? {trusteeStatus} : null
+    )
+    const resumesUpload =
+        !!resumeFrom &&
+        resumeFrom.trusteeStatus === trusteeStatus &&
+        !ceremonyTerminal &&
+        (canReconfirmCustody || (!!trusteeParticipating && keysGenerated && !trusteeCheckedKeys))
+    const [reconfirmingCustody, setReconfirmingCustody] = useState(
+        resumesUpload && canReconfirmCustody
+    )
 
     const calculateCurrentStep: () => WizardStep = () => {
+        if (resumesUpload) {
+            return WizardStep.Check
+        }
         if (ceremonyTerminal) {
             return WizardStep.Status
         }
@@ -120,7 +148,10 @@ export const TrusteeWizard: React.FC<TrusteeWizardProps> = ({
     const [currentStep, setCurrentStep] = useState<WizardStep>(calculateCurrentStep())
 
     useEffect(() => {
-        if (ceremonyTerminal || canReconfirmCustody) {
+        if (resumesUpload) {
+            setReconfirmingCustody(canReconfirmCustody)
+            setCurrentStep(WizardStep.Check)
+        } else if (ceremonyTerminal || canReconfirmCustody) {
             setCurrentStep(WizardStep.Status)
         } else if (!trusteeCheckedKeys && trusteeParticipating && keysGenerated) {
             setCurrentStep(WizardStep.Start)
@@ -130,6 +161,7 @@ export const TrusteeWizard: React.FC<TrusteeWizardProps> = ({
             setCurrentStep(WizardStep.Status)
         }
     }, [
+        resumesUpload,
         ceremonyTerminal,
         canReconfirmCustody,
         trusteeCheckedKeys,
@@ -175,7 +207,11 @@ export const TrusteeWizard: React.FC<TrusteeWizardProps> = ({
             />
 
             {currentStep === WizardStep.Start && (
-                <StartStep goNext={() => setCurrentStep(WizardStep.Download)} goBack={goBack} />
+                <StartStep
+                    currentCeremony={currentCeremony}
+                    goNext={() => setCurrentStep(WizardStep.Download)}
+                    goBack={goBack}
+                />
             )}
             {currentStep === WizardStep.Download && (
                 <DownloadStep

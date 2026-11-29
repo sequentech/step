@@ -16,6 +16,7 @@ type Mutation {
     ): PluginsRouteOutput!
     request_server_custody(object: jsonb!): jsonb!
     submit_trustee_action_result(result: jsonb!): TrusteeReportOutput!
+    register_trustee_keys(registration: jsonb!): TrusteeKeysRegistrationOutput!
 }
 
 type Query {
@@ -73,6 +74,10 @@ type TallyVerificationTranscript {
 
 type TrusteeReportOutput {
     accepted: Boolean!
+}
+
+type TrusteeKeysRegistrationOutput {
+    status: String!
 }
 
 type Query {

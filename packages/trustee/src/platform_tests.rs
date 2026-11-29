@@ -28,21 +28,24 @@ pub(crate) fn platform(
     answers: Vec<(u16, &str)>,
 ) -> (PlatformClient, JoinHandle<Vec<Request>>) {
     let (url, server) = serve(answers);
-    let client = PlatformClient::new(
-        &format!("{url}/v1/graphql"),
-        Credentials {
-            keycloak_url: url,
-            realm: "tenant-fixture".into(),
-            client_id: "api-key-client".into(),
-            client_secret: None,
-            otp_file: None,
-            keycloak_ca_file: None,
-            username: "trustee1".into(),
-            password: "fixture-password".into(),
-        },
-    )
-    .unwrap();
+    let client =
+        PlatformClient::new(&format!("{url}/v1/graphql"), password_login(url))
+            .unwrap();
     (client, server)
+}
+
+/// The fixture trustee's password login, to the Keycloak at `url`.
+fn password_login(url: String) -> Credentials {
+    Credentials {
+        keycloak_url: url,
+        realm: "tenant-fixture".into(),
+        client_id: "api-key-client".into(),
+        client_secret: None,
+        otp_file: None,
+        keycloak_ca_file: None,
+        username: "trustee1".into(),
+        password: "fixture-password".into(),
+    }
 }
 
 /// A platform whose client logs in as its client's service account.
@@ -549,4 +552,118 @@ async fn a_service_account_whose_grant_is_refused_is_named_without_its_secret()
     assert!(error.contains("HTTP 401"), "{error}");
     assert!(!error.contains("fixture-client-secret"), "{error}");
     assert_eq!(server.join().unwrap().len(), 1);
+}
+
+/// A password login that is refused, answered with no token or not answered
+/// says which realm and user could not log in, and nothing of the password
+/// or of Keycloak's answer.
+#[tokio::test]
+async fn a_failed_password_login_names_its_realm_and_user_without_what_it_sent_or_got(
+) {
+    const NAMED: &str = "logging in to realm tenant-fixture as trustee1";
+    for (answer, expected) in [
+        (
+            (
+                401,
+                r#"{"error":"invalid_grant","error_description":"Invalid user credentials"}"#,
+            ),
+            "Keycloak token request returned HTTP 401",
+        ),
+        (
+            (200, "<html>down for maintenance</html>"),
+            "Keycloak returned an invalid token response",
+        ),
+    ] {
+        let (mut client, server) = platform(vec![answer]);
+        let error = format!("{:#}", client.list().await.unwrap_err());
+        assert!(error.contains(&format!("{NAMED}: {expected}")), "{error}");
+        assert!(!error.contains("fixture-password"), "{error}");
+        assert!(!error.contains(answer.1), "{error}");
+        assert_eq!(server.join().unwrap().len(), 1);
+    }
+
+    let closed = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", closed.local_addr().unwrap());
+    drop(closed);
+    let mut client =
+        PlatformClient::new(&format!("{url}/v1/graphql"), password_login(url))
+            .unwrap();
+    let error = format!("{:#}", client.list().await.unwrap_err());
+    assert!(
+        error.contains(&format!("{NAMED}: Keycloak token request failed")),
+        "{error}"
+    );
+}
+
+fn registration_answer(status: &str) -> String {
+    json!({"data": {"register_trustee_keys": {"status": status}}}).to_string()
+}
+
+#[tokio::test]
+async fn a_registration_sends_both_public_keys_as_sealed_and_reads_its_answer()
+{
+    let keys = protocol_board::TrusteeSecrets::generate()
+        .public_keys()
+        .unwrap();
+    for (status, expected) in [
+        ("REGISTERED", Registration::Registered),
+        ("TRUSTEE_KEYS_IN_USE", Registration::InUse),
+        (
+            "TRUSTEE_CUSTODY_CONFLICT",
+            Registration::Refused("TRUSTEE_CUSTODY_CONFLICT".into()),
+        ),
+    ] {
+        let answer = registration_answer(status);
+        let (mut client, server) = platform(vec![(200, TOKEN), (200, &answer)]);
+        assert_eq!(client.register_keys(&keys).await.unwrap(), expected);
+        let requests = server.join().unwrap();
+        let body = graphql_body(&requests[1]);
+        assert!(body["query"]
+            .as_str()
+            .unwrap()
+            .starts_with("mutation RegisterTrusteeKeys"));
+        assert_eq!(
+            body["variables"]["registration"],
+            json!({
+                "signing_public_key": keys.signing_public_key,
+                "share_encryption_public_key": keys.share_encryption_public_key,
+                "keys_custody": "HSM_SEALED",
+            })
+        );
+    }
+
+    // No answer is an error, not a registration.
+    let (mut client, server) = platform(vec![
+        (200, TOKEN),
+        (200, r#"{"data":{"register_trustee_keys":null}}"#),
+    ]);
+    assert!(client.register_keys(&keys).await.is_err());
+    server.join().unwrap();
+}
+
+#[tokio::test]
+async fn sealed_updates_read_the_sealed_boards_and_never_fall_back_to_the_board_list(
+) {
+    let (mut client, server) = platform(vec![
+        (200, TOKEN),
+        (
+            200,
+            r#"{"data":{"trustee_event_updates":{"boards":[],"actions":[],"sealed_boards":[]}}}"#,
+        ),
+        (
+            200,
+            r#"{"data":{"trustee_event_updates":{"boards":[],"actions":[]}}}"#,
+        ),
+    ]);
+    assert_eq!(
+        client.sealed_updates().await.unwrap().sealed_boards,
+        Some(Vec::new())
+    );
+    assert_eq!(client.sealed_updates().await.unwrap().sealed_boards, None);
+    server.join().unwrap();
+
+    let absent = r#"{"errors":[{"message":"Cannot query field \"trustee_event_updates\" on type \"query_root\"."}]}"#;
+    let (mut client, server) = platform(vec![(200, TOKEN), (200, absent)]);
+    assert!(client.sealed_updates().await.is_err());
+    assert_eq!(server.join().unwrap().len(), 2);
 }

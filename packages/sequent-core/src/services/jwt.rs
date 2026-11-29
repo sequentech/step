@@ -166,10 +166,15 @@ pub fn has_gold_permission_at(
     let freshness_limit = now - Duration::seconds(60);
     let is_fresh = auth_time_local > freshness_limit;
     warn!("is_fresh={is_fresh:?}, auth_time_local={auth_time_local:?}, freshness_limit={freshness_limit:?}");
-    let is_gold = [Permissions::GOLD, Permissions::GOLD_MFA]
+    is_fresh && is_gold_level(&claims.acr)
+}
+
+/// Whether a sign-in at `acr` is at least gold. The gold-mfa step-up, which
+/// also asks for an OTP, counts as gold.
+pub fn is_gold_level(acr: &str) -> bool {
+    [Permissions::GOLD, Permissions::GOLD_MFA]
         .iter()
-        .any(|level| claims.acr == level.to_string());
-    is_fresh && is_gold
+        .any(|level| acr == level.to_string())
 }
 
 /// Why a token is not a step-up for trustee keys.
@@ -260,6 +265,15 @@ mod tests {
     use serde::{Deserialize, Serialize};
     #[derive(Debug, Serialize, Deserialize)]
     struct Claims {}
+
+    #[test]
+    fn the_gold_mfa_step_up_counts_as_gold_and_nothing_weaker_does() {
+        assert!(is_gold_level("gold"));
+        assert!(is_gold_level("gold-mfa"));
+        for weaker in ["silver", "1", "", "Gold"] {
+            assert!(!is_gold_level(weaker), "{weaker}");
+        }
+    }
 
     #[test]
     fn test_jwt() {

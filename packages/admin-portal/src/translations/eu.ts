@@ -3249,24 +3249,69 @@ const basqueTranslation: TranslationType = {
         },
         keysGeneration: {
             ...englishTranslation.translations.keysGeneration,
+            startStep: {
+                ...englishTranslation.translations.keysGeneration.startStep,
+                one: "<strong>Deskargatu</strong> zaintza-fitxategia.",
+                sealedTwo:
+                    "Gorde zure <strong>zaintza-fitxategiaren</strong> bi kopia leku seguru desberdinetan.",
+                sealedThree:
+                    "<strong>Kargatu</strong> berriro fitxategia eta hasi saioa berriz pasahitzarekin eta autentifikatzailearen kodearekin; zure zaindariaren zerbitzariak gakoak irekitzen ditu eta sinatutako zaintza-froga sortzen du. Egin eskatzen den onarpen-sinadura, halakorik bada.",
+            },
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
+                subtitle:
+                    "Gorde zaintza-fitxategi hau zaintza berresteko eta etorkizuneko zenbaketetarako:",
+                downloaded: "Zaintza-fitxategia ondo deskargatu da.",
+                sealing:
+                    "Zure zaintza-fitxategia prestatzen ari dira. Deskarga prest dagoenean hasiko da…",
+                sealingTimeout:
+                    "Zure zaintza-fitxategia ez dago prest oraindik. Saiatu berriro deskargatzen minutu batzuk barru.",
                 title: "Deskargatu zaintza-fitxategia",
                 downloadButton: "Deskargatu zaintza-fitxategia",
                 confirmdDialog: {
                     ...englishTranslation.translations.keysGeneration.downloadStep.confirmdDialog,
+                    sealedDescription:
+                        "Gorde zaintza-fitxategiaren bi kopia leku seguru desberdinetan. Hura gabe, zure zaindariak ezin izango du zenbaketa batean parte hartu.",
                     title: "Gorde zaintza-fitxategia",
                 },
             },
             checkStep: {
                 ...englishTranslation.translations.keysGeneration.checkStep,
                 subtitle: "Igo gordetako zaintza-fitxategia edo sinatutako zaintza-froga:",
+                sealedSubtitle: "Igo gordetako zaintza-fitxategia:",
                 required: "Zaintza berretsi behar da",
                 reconfirmButton: "Zaintza berriro berretsi (aukerakoa)",
                 reconfirmDescription:
                     "Zure zaintza dagoeneko berretsita dago. Berrespen gehigarri hau aukerakoa da.",
             },
             serverCustody: {
+                stepUpRedirect:
+                    "Saioa berriro hastera zaramatzagu, pasahitzarekin eta autentifikatzailearekin…",
+                stepUpRequired:
+                    "Hasi saioa berriro pasahitzarekin eta autentifikatzailearekin, zure zaintza-fitxategia irekitzeko.",
+                signInAgain:
+                    "Zure saioak ez du jada zure zaintza-fitxategia irekitzen uzten. Hasi saioa berriro jarraitzeko.",
+                signInAgainButton: "Hasi saioa berriro",
+                fileRefused:
+                    "HSMak uko egin dio fitxategi hau zuretzat irekitzeari. Egiaztatu zure zaindariaren zaintza-fitxategia dela.",
+                fileDamaged:
+                    "Zaintza-fitxategi hau hondatuta dago edo ez da zure zaindariaren gakoetarako sortu. Kargatu gordetako kopietako bat.",
+                keysNotHeld:
+                    "Zure zaindariaren zerbitzariak ez ditu urrats honek behar dituen gakoak. Eskatu operadore bati egiaztatzeko.",
+                hsmUnavailable:
+                    "HSMak ezin izan du orain zure zaintza-fitxategia ireki. Saiatu berriro minutu batzuk barru.",
+                wrongFile:
+                    "Hau ez da zure zaindariaren zaintza-fitxategia gakoen zeremonia honetarako.",
+                custodyMismatch:
+                    "Fitxategi hau ez dator bat zure zaindariak gakoak gordetzeko duen moduarekin. Kargatu gakoen zeremonian deskargatutako zaintza-fitxategia.",
+                sealedKeysPending:
+                    "Zure zaintza-fitxategia prestatzen ari dira oraindik. Saiatu berriro minutu bat barru.",
+                sealedDownloadInstructions:
+                    "Zaintza-fitxategi honek zure zaindariaren gakoak ditu, plataformaren HSMak zifratuta. Ez du balio HSM hori gabe eta pasahitzarekin eta autentifikatzailearekin hasitako zure saioa gabe. Gorde bi kopia leku seguru desberdinetan; hura gabe zure zaindariak ezin izango du zenbaketa batean parte hartu.",
+                sealedUploadInstructions:
+                    "Kargatu gordetako zaintza-fitxategia. Saioa berriro hasiko duzu pasahitzarekin eta autentifikatzailearekin; ondoren plataformak fitxategia irekiko du eta zure zaintza berretsiko du.",
+                sealedTallyInstructions:
+                    "Kargatu gakoen zeremonian gordetako zaintza-fitxategia. Saioa berriro hasiko duzu pasahitzarekin eta autentifikatzailearekin; ondoren plataformak fitxategia irekiko du zenbaketa honetarako.",
                 recoveryInstructions:
                     "Hauteskunde-ekitaldi hau inportatu baduzu edo gordetako fitxategia galdu baduzu, deskargatu hemen egungo zaintza-fitxategia. Gorde eta gero igo behean.",
                 fileFormat: "Onartutako formatua: JSON",

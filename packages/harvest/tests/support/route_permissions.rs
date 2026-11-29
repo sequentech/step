@@ -420,6 +420,7 @@ fn cases() -> Vec<Case> {
         // Board membership is read from the database before b4 is contacted.
         case!(Admin, "/b4/boards/<board>/messages/initiate", {"size": 1}, [TRUSTEE_CEREMONY], BACKEND, UNAUTHORIZED),
         case!(Admin, "/b4/boards/<board>/messages/<id>/confirm", {"data": null, "version": "fixture-version"}, [TRUSTEE_CEREMONY], BACKEND, UNAUTHORIZED),
+        case!(Admin, "/trustee/register-keys", {"signing_public_key": "fixture-signing-key", "share_encryption_public_key": "fixture-share-key", "keys_custody": "HSM_SEALED"}, [TRUSTEE_KEYS_REGISTER], BACKEND, UNAUTHORIZED_JSON),
         case!(Admin, "/trustee/request-server-custody", {"election_event_id": EVENT_ID, "keys_ceremony_id": "test-ceremony", "tally_session_id": "test-session", "custody_request_json": "{}"}, [TRUSTEE_CEREMONY], BACKEND, UNAUTHORIZED_JSON),
         case!(Voter, "/get-voter-cast-votes", {"election_event_id": EVENT_ID}, [CAST_VOTE], BACKEND, FORBIDDEN),
         // Looking ballots up by their ID first reads the checks period.
