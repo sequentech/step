@@ -1917,8 +1917,7 @@ const englishTranslation = {
                     "Voting closed at {{closed}}. The ballot boxes are sealed when the grace period ends, at {{deadline}}.",
                 sealed: "Voting closed at {{closed}}. The ballot boxes are sealed: no ballot can be added, changed or deleted.",
                 failed: "Voting closed at {{closed}}. A ballot box could not be sealed: it stays locked, and the incident is in the logs.",
-                closedBySignatures:
-                    "Closed by the signatures of {{names}}, signing code {{code}}.",
+                closedBySignatures: "Closed by the signatures of {{names}}, signing code {{code}}.",
                 closedByUser: "Closed by {{username}}.",
                 closedBySchedule: "Closed by the scheduled close of polls.",
                 column: {
