@@ -103,7 +103,8 @@ impl Fixture {
             election_event_id: self.event.to_string(),
             keys_ceremony_id: tally.is_none().then(|| self.keys.to_string()),
             tally_session_id: tally.map(|id| id.to_string()),
-            custody_request_json: serde_json::to_string(&self.request).unwrap(),
+            custody_request_json: Some(serde_json::to_string(&self.request).unwrap()),
+            sealed_trustee_keys_json: None,
             retry_policy: RetryPolicy::Keep,
         }
     }
@@ -147,13 +148,13 @@ async fn server_proof_is_durable_idempotent_and_leaves_human_approval_pending() 
         .is_empty());
     let input = f.input(None);
     assert!(matches!(
-        trustee_updates::request_server_custody(&tx, &f.claims, &input)
+        trustee_updates::request_server_custody(&tx, &f.claims, &input, None)
             .await
             .unwrap(),
         ServerCustodyReply::Pending
     ));
     let result = f.pending(&tx, None).await;
-    trustee_updates::request_server_custody(&tx, &f.claims, &input)
+    trustee_updates::request_server_custody(&tx, &f.claims, &input, None)
         .await
         .unwrap();
     assert_eq!(f.pending(&tx, None).await.id, result.id);
@@ -190,7 +191,7 @@ async fn server_proof_is_durable_idempotent_and_leaves_human_approval_pending() 
         .unwrap()
         .actions
         .is_empty());
-    let reply = trustee_updates::request_server_custody(&tx, &f.claims, &input)
+    let reply = trustee_updates::request_server_custody(&tx, &f.claims, &input, None)
         .await
         .unwrap();
     let ServerCustodyReply::Ready { custody_proof_json } = reply else {
@@ -228,7 +229,7 @@ async fn same_saved_file_requests_fresh_proofs_for_each_tally_and_cancelled_work
     let second = f.tally(&tx).await;
     for tally in [first, second] {
         assert!(matches!(
-            trustee_updates::request_server_custody(&tx, &f.claims, &f.input(Some(tally)))
+            trustee_updates::request_server_custody(&tx, &f.claims, &f.input(Some(tally), None))
                 .await
                 .unwrap(),
             ServerCustodyReply::Pending
@@ -273,7 +274,7 @@ async fn same_saved_file_requests_fresh_proofs_for_each_tally_and_cancelled_work
             .is_err()
     );
     assert!(
-        trustee_updates::request_server_custody(&tx, &f.claims, &f.input(Some(second)))
+        trustee_updates::request_server_custody(&tx, &f.claims, &f.input(Some(second), None))
             .await
             .is_err()
     );
@@ -286,7 +287,7 @@ async fn failed_work_retries_with_a_new_id_and_rejects_the_old_result() {
     let tx = db.transaction().await.unwrap();
     let f = Fixture::new(&tx).await;
     let mut input = f.input(None);
-    trustee_updates::request_server_custody(&tx, &f.claims, &input)
+    trustee_updates::request_server_custody(&tx, &f.claims, &input, None)
         .await
         .unwrap();
     let mut failure = f.pending(&tx, None).await;
@@ -298,14 +299,14 @@ async fn failed_work_retries_with_a_new_id_and_rejects_the_old_result() {
         .await
         .unwrap();
     assert!(matches!(
-        trustee_updates::request_server_custody(&tx, &f.claims, &input)
+        trustee_updates::request_server_custody(&tx, &f.claims, &input, None)
             .await
             .unwrap(),
         ServerCustodyReply::Failed { .. }
     ));
     input.retry_policy = RetryPolicy::RetryFailed;
     assert!(matches!(
-        trustee_updates::request_server_custody(&tx, &f.claims, &input)
+        trustee_updates::request_server_custody(&tx, &f.claims, &input, None)
             .await
             .unwrap(),
         ServerCustodyReply::Pending
@@ -318,9 +319,9 @@ async fn failed_work_retries_with_a_new_id_and_rejects_the_old_result() {
     );
     let mut wrong_file = f.request.clone();
     wrong_file.trustee_name = "bob".into();
-    input.custody_request_json = serde_json::to_string(&wrong_file).unwrap();
+    input.custody_request_json = Some(serde_json::to_string(&wrong_file).unwrap());
     assert!(
-        trustee_updates::request_server_custody(&tx, &f.claims, &input)
+        trustee_updates::request_server_custody(&tx, &f.claims, &input, None)
             .await
             .is_err()
     );
@@ -348,7 +349,7 @@ async fn a_valid_current_file_can_replace_stale_work_after_an_event_import() {
         .actions
         .is_empty());
     assert!(matches!(
-        trustee_updates::request_server_custody(&tx, &f.claims, &f.input(None))
+        trustee_updates::request_server_custody(&tx, &f.claims, &f.input(None), None)
             .await
             .unwrap(),
         ServerCustodyReply::Pending
@@ -379,7 +380,7 @@ async fn malformed_stored_work_does_not_stop_board_discovery_and_can_be_requeued
         .iter()
         .any(|board| board.name.as_str() == format!("dkg_{}", f.keys.simple())));
     assert!(matches!(
-        trustee_updates::request_server_custody(&tx, &f.claims, &f.input(None))
+        trustee_updates::request_server_custody(&tx, &f.claims, &f.input(None), None)
             .await
             .unwrap(),
         ServerCustodyReply::Pending
@@ -583,9 +584,9 @@ async fn imported_ceremony_accepts_the_original_saved_file_and_signs_only_curren
     .await
     .unwrap();
     let mut input = f.input(Some(tally));
-    input.custody_request_json = serde_json::to_string(&original).unwrap();
+    input.custody_request_json = Some(serde_json::to_string(&original).unwrap());
     assert!(matches!(
-        trustee_updates::request_server_custody(&tx, &f.claims, &input)
+        trustee_updates::request_server_custody(&tx, &f.claims, &input, None)
             .await
             .unwrap(),
         ServerCustodyReply::Pending
@@ -617,8 +618,8 @@ async fn imported_ceremony_accepts_the_original_saved_file_and_signs_only_curren
     ] {
         let mut wrong = serde_json::to_value(&original).unwrap();
         wrong[field] = json!("wrong");
-        input.custody_request_json = wrong.to_string();
-        let error = trustee_updates::request_server_custody(&tx, &f.claims, &input)
+        input.custody_request_json = Some(wrong.to_string());
+        let error = trustee_updates::request_server_custody(&tx, &f.claims, &input, None)
             .await
             .unwrap_err();
         assert!(
@@ -627,9 +628,9 @@ async fn imported_ceremony_accepts_the_original_saved_file_and_signs_only_curren
         );
     }
     tx.execute("UPDATE sequent_backend.keys_ceremony SET annotations=$2 WHERE id=$1", &[&f.keys, &json!({"protocol:imported-ceremony-origins": {"configuration_hash": "wrong", "scopes": provenance["scopes"]}})]).await.unwrap();
-    input.custody_request_json = serde_json::to_string(&original).unwrap();
+    input.custody_request_json = Some(serde_json::to_string(&original).unwrap());
     assert!(
-        trustee_updates::request_server_custody(&tx, &f.claims, &input)
+        trustee_updates::request_server_custody(&tx, &f.claims, &input, None)
             .await
             .is_err()
     );
@@ -644,7 +645,7 @@ async fn imported_ceremony_accepts_the_original_saved_file_and_signs_only_curren
     .await
     .unwrap();
     assert!(
-        trustee_updates::request_server_custody(&tx, &f.claims, &input)
+        trustee_updates::request_server_custody(&tx, &f.claims, &input, None)
             .await
             .unwrap_err()
             .to_string()

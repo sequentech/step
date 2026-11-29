@@ -9,8 +9,12 @@ use crate::services::dependencies::HarvestServices;
 use crate::types::error_response::{ErrorCode, ErrorResponse, JsonError};
 use protocol_board::{TrusteeActionResult, TrusteeEventUpdates};
 use rocket::{http::Status, serde::json::Json, State};
+use sequent_core::services::connection::BearerToken;
 use sequent_core::{services::jwt::JwtClaims, types::permissions::Permissions};
 use serde::Serialize;
+use windmill::services::trustee_registration::{
+    self, TrusteeKeysError, TrusteeKeysRegistration, TRUSTEE_KEYS_REGISTERED,
+};
 use windmill::services::trustee_updates::{
     self, ServerCustodyInput, ServerCustodyReply,
 };
@@ -51,14 +55,26 @@ pub async fn trustee_event_updates(
     Ok(Json(updates))
 }
 
-/// An authenticated file upload requests work, never a ceremony completion.
-#[post("/trustee/request-server-custody", format = "json", data = "<body>")]
-pub async fn request_server_custody(
-    body: Json<ServerCustodyInput>,
+#[derive(Serialize)]
+pub struct TrusteeKeysRegistrationReply {
+    status: String,
+}
+
+/// A trustee runner whose keys are sealed registers the public keys of the
+/// identity new keys ceremonies take.
+#[post("/trustee/register-keys", format = "json", data = "<body>")]
+pub async fn register_trustee_keys(
+    body: Json<TrusteeKeysRegistration>,
     claims: JwtClaims,
     services: &State<HarvestServices>,
-) -> Result<Json<ServerCustodyReply>, JsonError> {
-    authorization(&claims)?;
+) -> Result<Json<TrusteeKeysRegistrationReply>, JsonError> {
+    authorize(
+        &claims,
+        true,
+        Some(claims.hasura_claims.tenant_id.clone()),
+        vec![Permissions::TRUSTEE_KEYS_REGISTER],
+    )
+    .map_err(refusal)?;
     let mut db = services
         .databases
         .hasura()
@@ -67,20 +83,65 @@ pub async fn request_server_custody(
         .await
         .map_err(internal)?;
     let tx = db.transaction().await.map_err(internal)?;
-    audit::act_for(&tx, &claims).await.map_err(refusal)?;
+    let status = match trustee_registration::register_trustee_keys(
+        &tx,
+        &claims,
+        body.into_inner(),
+    )
+    .await
+    {
+        Ok(_) => {
+            tx.commit().await.map_err(internal)?;
+            TRUSTEE_KEYS_REGISTERED
+        }
+        Err(error) => error
+            .downcast_ref::<TrusteeKeysError>()
+            .and_then(|error| error.registration_status())
+            .ok_or_else(|| refused(error))?,
+    };
+    Ok(Json(TrusteeKeysRegistrationReply {
+        status: status.to_string(),
+    }))
+}
+
+/// An authenticated file upload requests work, never a ceremony completion.
+/// A sealed keys file also passes the member's step-up token on to the
+/// trustee's runner.
+#[post("/trustee/request-server-custody", format = "json", data = "<body>")]
+pub async fn request_server_custody(
+    body: Json<ServerCustodyInput>,
+    bearer: BearerToken,
+    services: &State<HarvestServices>,
+) -> Result<Json<ServerCustodyReply>, JsonError> {
+    let claims = &bearer.claims;
+    authorization(claims)?;
+    let mut db = services
+        .databases
+        .hasura()
+        .await
+        .get()
+        .await
+        .map_err(internal)?;
+    let tx = db.transaction().await.map_err(internal)?;
+    audit::act_for(&tx, claims).await.map_err(refusal)?;
     if let Some(id) = &body.tally_session_id {
         authorize_tally_session_permission_labels(
             &tx,
-            &claims,
+            claims,
             &body.election_event_id,
             id,
         )
         .await
         .map_err(refusal)?;
     }
-    let reply = trustee_updates::request_server_custody(&tx, &claims, &body)
-        .await
-        .map_err(refused)?;
+    let token = body
+        .sealed_trustee_keys_json
+        .as_ref()
+        .map(|_| bearer.token());
+    let reply =
+        trustee_updates::request_server_custody(&tx, claims, &body, token)
+            .await
+            .map_err(refused)?;
     tx.commit().await.map_err(internal)?;
     kick_audit_log_outbox();
     Ok(Json(reply))
@@ -129,12 +190,19 @@ fn internal(error: impl std::fmt::Display) -> JsonError {
         ErrorCode::InternalServerError,
     )
 }
-fn refused(error: impl std::fmt::Display) -> JsonError {
-    ErrorResponse::new(
-        Status::BadRequest,
-        &error.to_string(),
-        ErrorCode::InvalidTrusteeAction,
-    )
+fn refused(error: anyhow::Error) -> JsonError {
+    let code = match error.downcast_ref::<TrusteeKeysError>() {
+        Some(TrusteeKeysError::StepUp) => ErrorCode::TrusteeKeysStepUpRequired,
+        Some(TrusteeKeysError::WrongFile) => ErrorCode::TrusteeKeysWrongFile,
+        Some(TrusteeKeysError::CustodyMismatch) => {
+            ErrorCode::TrusteeKeysCustodyMismatch
+        }
+        Some(TrusteeKeysError::SealedKeysPending) => {
+            ErrorCode::SealedKeysPending
+        }
+        _ => ErrorCode::InvalidTrusteeAction,
+    };
+    ErrorResponse::new(Status::BadRequest, &error.to_string(), code)
 }
 
 #[cfg(test)]
@@ -143,9 +211,9 @@ mod tests {
 
     #[get("/refusal")]
     fn refusal_route() -> JsonError {
-        refused(
-            "The ceremony file does not match this trustee and key ceremony",
-        )
+        refused(anyhow::anyhow!(
+            "The ceremony file does not match this trustee and key ceremony"
+        ))
     }
 
     #[rocket::async_test]
