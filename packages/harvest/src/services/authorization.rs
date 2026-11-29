@@ -7,6 +7,7 @@ use rocket::http::Status;
 use rocket::response::status::Unauthorized;
 use sequent_core::ballot::{VotingStatus, VotingStatusChannel};
 use sequent_core::services::jwt::JwtClaims;
+use sequent_core::types::ceremonies::TrusteeKeysCustody;
 use sequent_core::types::permissions::{Permissions, VoterPermissions};
 use std::collections::HashSet;
 use std::env;
@@ -14,7 +15,12 @@ use tracing::{error, info, instrument};
 use windmill::postgres::election::{
     get_elections_permission_labels, ElectionPermissionLabel,
 };
+use windmill::postgres::keys_ceremony::get_custody_permission_labels;
 use windmill::postgres::tally_session::get_tally_session_by_id_if_exist;
+use windmill::postgres::trustee::{get_trustees_by_name, trustee_custody};
+use windmill::services::trustee_updates::{
+    is_sealed_runner, TrusteeRunnerRequired,
+};
 
 pub use sequent_core::services::authorization::*;
 
@@ -109,6 +115,82 @@ pub async fn authorize_election_permission_labels(
         &PermissionLabels::from_claims(claims),
         &elections,
     )
+}
+
+/// The trustee name identifies the runner, not the Post of the member using
+/// it. Check the ceremony's election labels before showing its custody file,
+/// queuing its check, or recording a member's approval.
+#[instrument(skip(tx, claims))]
+pub async fn authorize_keys_ceremony_permission_labels(
+    tx: &Transaction<'_>,
+    claims: &JwtClaims,
+    election_event_id: &str,
+    keys_ceremony_id: &str,
+) -> Result<(), (Status, String)> {
+    let required = get_custody_permission_labels(
+        tx,
+        &claims.hasura_claims.tenant_id,
+        election_event_id,
+        keys_ceremony_id,
+    )
+    .await
+    .map_err(|error| {
+        tracing::error!(%error, "Failed to read keys ceremony permissions");
+        (
+            Status::InternalServerError,
+            "Could not check the keys ceremony's permission labels".to_string(),
+        )
+    })?;
+    let allowed = PermissionLabels::from_claims(claims);
+    if required
+        .iter()
+        .flatten()
+        .all(|label| allowed.allows(Some(label)))
+    {
+        Ok(())
+    } else {
+        Err((
+            Status::Forbidden,
+            ELECTION_OUTSIDE_PERMISSION_LABELS.to_string(),
+        ))
+    }
+}
+
+/// Sealed trustees' human members use the custody routes; only their
+/// server runners may see assigned protocol work, post to boards or report
+/// a board result. Preserve existing browser and self-held trustee behavior.
+pub async fn authorize_sealed_trustee_runner(
+    tx: &Transaction<'_>,
+    claims: &JwtClaims,
+) -> Result<(), (Status, String)> {
+    let Some(name) = claims.trustee.as_deref() else {
+        return Ok(());
+    };
+    if is_sealed_runner(claims, name) {
+        return Ok(());
+    }
+    let unavailable = |error: anyhow::Error| {
+        tracing::error!(%error, "Failed to read trustee custody mode");
+        (
+            Status::InternalServerError,
+            "Could not check trustee custody mode".to_owned(),
+        )
+    };
+    let trustees = get_trustees_by_name(
+        tx,
+        &claims.hasura_claims.tenant_id,
+        &vec![name.to_owned()],
+    )
+    .await
+    .map_err(unavailable)?;
+    if let Some(trustee) = trustees.first() {
+        if trustee_custody(trustee).map_err(unavailable)?
+            == TrusteeKeysCustody::HSM_SEALED
+        {
+            return Err((Status::Forbidden, TrusteeRunnerRequired.to_string()));
+        }
+    }
+    Ok(())
 }
 
 /// Refuses unless the caller's permission labels allow every election of the
@@ -291,6 +373,7 @@ mod permission_label_tests {
 #[cfg(test)]
 pub(crate) mod test_claims {
     use sequent_core::services::jwt::JwtClaims;
+    use sequent_core::types::ceremonies::TrusteeKeysCustody;
 
     pub(crate) const CALLER_TENANT_ID: &str =
         "4f1c6b38-9f5e-4a59-8d3b-2a7f0c1e5d61";

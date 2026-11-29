@@ -139,6 +139,42 @@ pub async fn get_keys_ceremony_by_id(
     .await
 }
 
+/// The authorization labels captured at creation, plus the current labels
+/// of elections assigned to this ceremony. The live labels also cover old
+/// ceremonies that have no stored labels. A missing ceremony is handled by
+/// the route's normal not-found path.
+#[instrument(err, skip_all)]
+pub async fn get_custody_permission_labels(
+    tx: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    keys_ceremony_id: &str,
+) -> Result<Option<Vec<String>>> {
+    let row = tx
+        .query_opt(
+            r#"
+            SELECT COALESCE(k.permission_label, ARRAY[]::text[]) || ARRAY(
+                SELECT DISTINCT e.permission_label
+                FROM sequent_backend.election e
+                WHERE e.tenant_id = k.tenant_id
+                  AND e.election_event_id = k.election_event_id
+                  AND e.keys_ceremony_id = k.id
+                  AND e.permission_label IS NOT NULL
+            ) AS labels
+            FROM sequent_backend.keys_ceremony k
+            WHERE k.tenant_id = $1 AND k.election_event_id = $2 AND k.id = $3
+            "#,
+            &[
+                &parse_uuid_v4(tenant_id)?,
+                &parse_uuid_v4(election_event_id)?,
+                &parse_uuid_v4(keys_ceremony_id)?,
+            ],
+        )
+        .await?;
+    row.map(|row| row.try_get("labels").map_err(anyhow::Error::from))
+        .transpose()
+}
+
 /// Reads the keys ceremony and locks its row until the transaction ends, so
 /// that a status derived from what was read cannot overwrite a concurrent
 /// update of the same ceremony.

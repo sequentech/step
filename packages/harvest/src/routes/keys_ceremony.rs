@@ -5,7 +5,8 @@
 use crate::services::access::authorize_any;
 use crate::services::audit;
 use crate::services::authorization::{
-    authorize, authorize_tally_session_permission_labels,
+    authorize, authorize_keys_ceremony_permission_labels,
+    authorize_tally_session_permission_labels,
 };
 use crate::services::dependencies::HarvestServices;
 use crate::services::signing_gate::Guarded;
@@ -136,6 +137,14 @@ pub async fn confirm_key_custody(
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
     audit::act_for(&hasura_transaction, &claims).await?;
 
+    authorize_keys_ceremony_permission_labels(
+        &hasura_transaction,
+        &claims,
+        &input.election_event_id,
+        &input.keys_ceremony_id,
+    )
+    .await?;
+
     let outcome = take_custody_proof_step(
         &hasura_transaction,
         &SigningCaller::from_claims(&claims),
@@ -230,6 +239,26 @@ pub async fn custody_proof_signature_status(
         .transaction()
         .await
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+    match kind {
+        CustodyProofKind::Confirm => {
+            authorize_keys_ceremony_permission_labels(
+                &hasura_transaction,
+                &claims,
+                &input.election_event_id,
+                target_id,
+            )
+            .await?;
+        }
+        CustodyProofKind::Contribute => {
+            authorize_tally_session_permission_labels(
+                &hasura_transaction,
+                &claims,
+                &input.election_event_id,
+                target_id,
+            )
+            .await?;
+        }
+    }
     let status =
         windmill::services::signing::custody_proofs::custody_proof_signature_status(
             &hasura_transaction,
@@ -311,6 +340,7 @@ fn custody_request_download_error(
 pub async fn get_custody_request(
     body: Json<GetCustodyRequestInput>,
     claims: JwtClaims,
+    services: &State<HarvestServices>,
 ) -> Result<Json<GetCustodyRequestOutput>, JsonError> {
     authorize(
         &claims,
@@ -330,7 +360,9 @@ pub async fn get_custody_request(
     let input = body.into_inner();
     let tenant_id = claims.hasura_claims.tenant_id.clone();
 
-    let mut hasura_db_client: DbClient = get_hasura_pool()
+    let mut hasura_db_client: DbClient = services
+        .databases
+        .hasura()
         .await
         .get()
         .await
@@ -350,7 +382,7 @@ pub async fn get_custody_request(
         .await
         .map_err(audit::json_error)?;
 
-    if let Some(tally_id) = &input.tally_session_id {
+    let permission_check = if let Some(tally_id) = &input.tally_session_id {
         authorize_tally_session_permission_labels(
             &hasura_transaction,
             &claims,
@@ -358,10 +390,18 @@ pub async fn get_custody_request(
             tally_id,
         )
         .await
-        .map_err(|(status, message)| {
-            ErrorResponse::new(status, &message, ErrorCode::Unauthorized)
-        })?;
-    }
+    } else {
+        authorize_keys_ceremony_permission_labels(
+            &hasura_transaction,
+            &claims,
+            &input.election_event_id,
+            &input.keys_ceremony_id,
+        )
+        .await
+    };
+    permission_check.map_err(|(status, message)| {
+        ErrorResponse::new(status, &message, ErrorCode::Unauthorized)
+    })?;
 
     let custody_request_json =
         if let Some(tally_id) = &input.tally_session_id {
