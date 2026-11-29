@@ -383,18 +383,21 @@ keys of each keys ceremony are sealed under the trustee's own AES-256 data key,
 which stays in the HSM service (`hsm-service`), and the platform stores only the
 sealed file. The default, `SELF_HELD`, is the runner described above.
 
-| Variable                                                                    | Purpose                                                                  |
-| --------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `TRUSTEE_KEYS_CUSTODY`                                                      | `HSM_SEALED`, or `SELF_HELD` (the default)                               |
-| `TRUSTEE_KEYCLOAK_URL`                                                      | Keycloak over HTTPS; `TRUSTEE_KEYCLOAK_CA_FILE` adds a private CA        |
-| `TRUSTEE_KEYCLOAK_CLIENT_ID`                                                | The runner's own confidential client, signed in with client credentials |
-| `TRUSTEE_KEYCLOAK_CLIENT_SECRET` or `TRUSTEE_KEYCLOAK_CLIENT_SECRET_FILE`   | That client's secret                                                     |
-| `TRUSTEE_HSM_URL`                                                           | The HSM service, over HTTPS                                              |
-| `TRUSTEE_HSM_CA_FILE`, `TRUSTEE_HSM_CLIENT_CERT_FILE`, `TRUSTEE_HSM_CLIENT_KEY_FILE` | The service's CA, and the runner's mTLS client certificate and key |
-| `TRUSTEE_KEYS_MAX_HOLD_SECONDS`                                             | How long keys opened for a tally are held; 86400 by default              |
+| Variable                                                                  | Purpose                                                                             |
+| ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `TRUSTEE_KEYS_CUSTODY`                                                    | `HSM_SEALED`, or `SELF_HELD` (the default)                                          |
+| `TRUSTEE_KEYCLOAK_URL`                                                    | Keycloak over HTTPS; if `TRUSTEE_KEYCLOAK_CA_FILE` is set, only its CAs are trusted |
+| `TRUSTEE_KEYCLOAK_CLIENT_ID`                                              | The runner's own confidential client, signed in with client credentials             |
+| `TRUSTEE_KEYCLOAK_CLIENT_SECRET` or `TRUSTEE_KEYCLOAK_CLIENT_SECRET_FILE` | That client's secret                                                                |
+| `TRUSTEE_HSM_URL`                                                         | The HSM service's HTTPS origin, without a path                                      |
+| `TRUSTEE_HSM_CA_FILE`                                                     | The only CAs trusted for the HSM service                                            |
+| `TRUSTEE_HSM_CLIENT_CERT_FILE`                                            | The runner's mTLS client certificate                                                |
+| `TRUSTEE_HSM_CLIENT_KEY_FILE`                                             | The runner's mTLS client key                                                        |
+| `TRUSTEE_KEYS_MAX_HOLD_SECONDS`                                           | How long keys opened for a tally are held; 86400 by default                         |
 
 `TRUSTEE_NAME`, `TRUSTEE_KEYCLOAK_REALM`, `TRUSTEE_PLATFORM_URL` and `B4_URL` are
-set as above. A sealed runner refuses `TRUSTEE_PASSWORD`, `TRUSTEE_PASSWORD_FILE`,
+set as above; the name must be 1 to 64 bytes, without `/`, `#`, `*` or control
+characters. A sealed runner refuses `TRUSTEE_PASSWORD`, `TRUSTEE_PASSWORD_FILE`,
 `TRUSTEE_OTP_FILE`, `TRUSTEE_CONFIG_PATH` and `--trustee-config`, and writes no
 keys file.
 
@@ -406,43 +409,61 @@ Keycloak realm as the members' token issuer.
 
 1. **Registration.** At start the runner makes a fresh identity and registers
    its public keys with `register_trustee_keys`, forwarded to
-   `POST /trustee/register-keys`. A name without a trustee row is added, with
-   its keys sealed. A sealed trustee's keys are replaced, unless a running keys
-   ceremony uses the earlier ones before they are sealed (`TRUSTEE_KEYS_IN_USE`,
-   asked again later). A trustee that holds its own keys is converted, unless a
-   keys ceremony that has not failed or been cancelled lists it
-   (`TRUSTEE_CUSTODY_CONFLICT`).
+   `POST /trustee/register-keys`. A new name becomes a sealed trustee. A sealed
+   trustee's keys are replaced, unless a keys ceremony that is started or in
+   progress lists it and has not sealed its keys yet (`TRUSTEE_KEYS_IN_USE`; the
+   runner registers again on each cycle). A trustee that holds its own keys
+   becomes a sealed one, unless a keys ceremony that has not failed or been
+   cancelled lists it (`TRUSTEE_CUSTODY_CONFLICT`).
 2. **Seal.** A keys ceremony with a sealed trustee runs manually. Once the
    runner has its keys for the ceremony, Windmill queues a `SEAL_TRUSTEE_KEYS`
    action. The runner has the HSM service seal them and answers with the sealed
    file, which Windmill keeps in the vault and marks on the ceremony as
    `trustee:sealed-keys:<trustee UUID>`. The runner then registers its next
-   identity and forgets the sealed keys.
+   identity and forgets the keys it sealed. A runner that restarts before it
+   has sealed a ceremony's keys loses them: its board halts with
+   `TRUSTEE_KEYS_LOST`, the ceremony fails with `TRUSTEE_HALTED`, and a new keys
+   ceremony is needed.
 3. **Download.** For a sealed trustee, `get_custody_request` returns the sealed
    file instead of the custody file, or `sealed-keys-pending` until it is
-   sealed. A member downloads it and keeps a copy.
+   sealed. The file is JSON in the `sequent-trustee-keys-v1` format: the
+   tenant, election event, trustee and keys ceremony it was sealed for, the
+   trustee's data key (`key_id`, `trustee-keys/<tenant>/<trustee>`, and
+   `key_version`), `sealed_at`, and the sealed keys in `sealed`. A member
+   downloads it and keeps two copies, as the
+   [key ceremony tutorial](../../02-election_managers/01-tutorials/10-admin_portal_tutorials_key-ceremony.md#sealed-keys)
+   describes.
 4. **Upload.** `request_server_custody` takes the file as
    `sealed_trustee_keys_json`, for a custody check or a tally, and needs a step-up
    sign-in of the member: password, then authenticator (`acr` `gold-mfa`), in
    the Admin Portal's client, with the `trustee-keys` scope's
    `sequent-trustee-keys` audience, at most five minutes old. Without one it
    refuses with `trustee-keys-step-up-required` and the portal has the member
-   sign in again. Other refusals are `trustee-keys-wrong-file` and
-   `trustee-keys-custody-mismatch`. Windmill hands the member's token to the
-   runner in an `OPEN_TRUSTEE_KEYS` action, which expires with the step-up.
+   sign in again. A file sealed for another tenant, election event, trustee or
+   keys ceremony is refused with `trustee-keys-wrong-file`, and a sealed file
+   for a trustee that holds its own keys, or a custody file for a sealed one,
+   with `trustee-keys-custody-mismatch`. Windmill hands the member's token to
+   the runner in an `OPEN_TRUSTEE_KEYS` action, which expires with the step-up.
 5. **Open.** The runner checks that the request, the file and the token name
    the same tenant, election event, keys ceremony and trustee, and asks the HSM
    service to open the file; the service checks the member's token again. A
    custody check attests and forgets the keys at once. A tally holds them for
-   its tally session, until its boards are done or the hold time is over.
+   its tally session, until its boards are done or the hold time is over. The
+   runner reports a failed open as `SIGN_IN_AGAIN`, `FILE_REFUSED`,
+   `FILE_DAMAGED`, `KEYS_NOT_HELD` or `HSM_UNAVAILABLE`, and the portal tells
+   the member what to do.
 
-The opened keys live in the runner's memory while it uses them. The member's
-token and the keys are never logged or written to disk.
+The runner holds opened keys only in its memory. It does not log them or the
+member's token, and does not write either to disk.
 
 In development, `scripts/e2e/run-server-custody.sh --sealed` runs two sealed
 runners against the HSM service on SoftHSM; set `STEP_E2E_HSM_SERVICE_BIN` to an
 `hsm-service` binary. It registers the runners, runs a keys ceremony, downloads
-both sealed files and refuses an upload without a step-up.
+both sealed files and refuses an upload without a step-up. Then a member of
+each trustee uploads the trustee's file in the Admin Portal with a fresh
+sign-in, and both trustees confirm custody, which completes the ceremony.
+`STEP_E2E_SERVER_CUSTODY_VIDEO=<trustee>` records the browser of that trustee's
+member.
 
 ## Election event archives
 
