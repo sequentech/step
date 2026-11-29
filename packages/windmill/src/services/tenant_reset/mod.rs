@@ -15,8 +15,8 @@
 //! 2. purge and restore: the tenant's rows are deleted and the baseline's
 //!    rows put back, in one transaction;
 //! 3. external cleanup: electoral-log databases, protocol boards and their
-//!    message bodies, stored files and election event realms; then the
-//!    tenant realm is put back;
+//!    message bodies, stored files, custom URLs in Cloudflare and election
+//!    event realms; then the tenant realm is put back;
 //! 4. finish: the audit entry, and the tenant is ACTIVE again.
 //!
 //! A reset that fails leaves the tenant RESETTING. It is never rolled back:
@@ -32,6 +32,7 @@ use crate::postgres::tenant_reset::{
     try_application_lock, Baseline, LifecycleState, TableCounts,
 };
 use crate::services::audit_log::{stage, AdminAction, AuditActor, AuditObject};
+use crate::services::custom_url::{delete_tenant_custom_urls, CustomUrlCleanup};
 use crate::services::database::get_hasura_pool;
 use crate::services::delete_election_event::{
     delete_election_event_related_documents, delete_keycloak_realm,
@@ -172,6 +173,9 @@ pub struct ResetSummary {
     /// Message bodies deleted from b4's bucket.
     #[serde(default)]
     pub board_bodies_deleted: usize,
+    /// The election events' custom URLs removed from Cloudflare.
+    #[serde(default)]
+    pub custom_urls: CustomUrlCleanup,
     pub realms_deleted: Vec<String>,
     pub realm: RealmRestoreSummary,
     /// What the reset could not clean, for the admin to know.
@@ -793,6 +797,8 @@ pub async fn run_reset(
         None => {}
     }
     delete_files(tenant_id, &manifest).await?;
+    summary.custom_urls =
+        delete_tenant_custom_urls(tenant_id, &manifest.election_event_ids).await?;
     let keycloak = KeycloakAdminClient::pub_new().await?;
     let mut realms: BTreeSet<String> = event_realms(&keycloak, tenant_id)
         .await?
