@@ -138,6 +138,7 @@ pub(crate) trait SealedSessions {
     fn pending_reports(&self) -> Vec<TrusteeReport>;
     fn settle(&mut self, board: &BoardName);
     fn keyring_mut(&mut self) -> &mut KeyRing;
+    fn close_unheld(&mut self);
     async fn reconcile(&mut self, list: &[TrusteeBoard]);
     async fn reconcile_sealed(
         &mut self,
@@ -159,6 +160,10 @@ impl<A: BoardAccess> SealedSessions for SessionSet<A> {
 
     fn keyring_mut(&mut self) -> &mut KeyRing {
         SessionSet::keyring_mut(self)
+    }
+
+    fn close_unheld(&mut self) {
+        SessionSet::close_unheld(self);
     }
 
     async fn reconcile(&mut self, list: &[TrusteeBoard]) {
@@ -631,6 +636,11 @@ impl SealedRunner {
                 true
             }
         });
+        self.end_due_holds(keyring, now);
+    }
+
+    /// End the holds that are due.
+    fn end_due_holds(&mut self, keyring: &mut KeyRing, now: u64) {
         for board in keyring.drop_expired(now) {
             self.held.remove(&board);
             info!(board = %board, "the hold of its opened keys ended");
@@ -797,7 +807,8 @@ pub(crate) async fn run_sealed<S: SealedSessions, H: TrusteeKeysService>(
 /// taken, answer the actions, follow the list (with the sealed boards only
 /// when the answer has them), end the holds that are over, drop the retired
 /// identities, and advance the sessions. A failed update ends the cycle
-/// with nothing answered, opened, closed or advanced.
+/// with nothing answered, opened or advanced, once the holds that are due
+/// have ended and the sessions over their keys have closed.
 async fn poll_once_sealed<S: SealedSessions, H: TrusteeKeysService>(
     platform: &mut PlatformClient,
     sessions: &mut S,
@@ -827,6 +838,10 @@ async fn poll_once_sealed<S: SealedSessions, H: TrusteeKeysService>(
         Ok(updates) => updates,
         Err(err) => {
             error!("fetching this trustee's event updates: {err:#}");
+            // Opened keys are not held past their deadline while the
+            // platform cannot be reached.
+            runner.end_due_holds(sessions.keyring_mut(), now);
+            sessions.close_unheld();
             return;
         }
     };
@@ -950,6 +965,9 @@ mod sealed_tests {
         keyring: KeyRing,
         reconciled: Vec<Reconciled>,
         advanced: usize,
+        /// The sessions a test opened, by board, with the identity each takes
+        /// part with.
+        open: BTreeMap<BoardName, TrusteePublicKeys>,
     }
 
     fn names(list: &[TrusteeBoard]) -> Vec<BoardName> {
@@ -966,6 +984,13 @@ mod sealed_tests {
 
         fn keyring_mut(&mut self) -> &mut KeyRing {
             &mut self.keyring
+        }
+
+        fn close_unheld(&mut self) {
+            let keyring = &self.keyring;
+            self.open.retain(|_, identity| {
+                keyring.by_public_keys(identity).is_some()
+            });
         }
 
         async fn reconcile(&mut self, list: &[TrusteeBoard]) {
@@ -2066,6 +2091,69 @@ mod sealed_tests {
         assert!(sessions.keyring.by_public_keys(&keys).is_none());
         assert!(runner.held.is_empty());
         server.join().unwrap();
+    }
+
+    /// A hold that is due while the platform cannot be reached: the cycle
+    /// whose update fails still drops the opened keys from the ring and
+    /// closes the sessions over them, and leaves the rest as it is.
+    #[tokio::test]
+    async fn a_cycle_whose_update_fails_still_ends_the_holds_that_are_due() {
+        let mut sessions = FakeSessions::default();
+        let mut runner = registered(&mut sessions);
+        let sealed = TrusteeSecrets::generate();
+        let keys = sealed.public_keys().unwrap();
+        let open = open_action(
+            "tally",
+            request(&keys, Some("tally")),
+            sealed_file(),
+            tally_purpose(),
+            Some(TALLY),
+        );
+        let first = updates(
+            &[(DKG, None), (OTHER_DKG, None), (TALLY, Some(DKG))],
+            vec![open],
+            Some(&[DKG]),
+        );
+        let (mut client, server) = platform(vec![
+            (200, TOKEN),
+            (200, &first),
+            (200, ACKNOWLEDGED),
+            (503, "unavailable"),
+            (503, "unavailable"),
+        ]);
+        let hsm = FakeHsm::opening(Ok(opened_keys(&sealed)));
+        let due = NOW + MAX_HOLD.as_secs();
+
+        poll_once_sealed(&mut client, &mut sessions, &hsm, &mut runner, NOW)
+            .await;
+        sessions.open.insert(board(TALLY), keys.clone());
+        sessions
+            .open
+            .insert(board(OTHER_DKG), runner.current.clone());
+        poll_once_sealed(
+            &mut client,
+            &mut sessions,
+            &hsm,
+            &mut runner,
+            due - 1,
+        )
+        .await;
+        assert!(sessions.keyring.holds(&board(TALLY)));
+        assert_eq!(sessions.open.len(), 2);
+        poll_once_sealed(&mut client, &mut sessions, &hsm, &mut runner, due)
+            .await;
+
+        assert!(!sessions.keyring.holds(&board(TALLY)));
+        assert!(sessions.keyring.by_public_keys(&keys).is_none());
+        assert!(runner.held.is_empty());
+        assert_eq!(
+            sessions.open,
+            BTreeMap::from([(board(OTHER_DKG), runner.current.clone())])
+        );
+        assert!(sessions.keyring.by_public_keys(&runner.current).is_some());
+        assert_eq!(sessions.reconciled.len(), 1);
+        assert_eq!(sessions.advanced, 1);
+        assert_eq!(server.join().unwrap().len(), 5);
     }
 
     /// The ring keeps one identity per signing key: opened keys that pair

@@ -1284,6 +1284,34 @@ async fn a_hold_that_expires_locks_its_tally_board_again() {
     }
 }
 
+/// Without a list to follow, `close_unheld` closes the sessions over keys
+/// the ring no longer holds, and keeps the others and the stores; the next
+/// reconcile locks the board again.
+#[tokio::test]
+async fn close_unheld_closes_only_the_sessions_whose_keys_are_no_longer_held() {
+    let harness = Harness::new(3);
+    let (parent, board, mut sets) =
+        sealed_tally(&harness, &[payload(b"unreachable")]).await;
+    let list = [tally(&board, &parent)];
+    let set = &mut sets[0];
+    set.keyring_mut()
+        .hold(harness.members[0].secrets.clone(), board.clone(), 100)
+        .unwrap();
+    set.reconcile(&list).await;
+    set.close_unheld();
+    assert!(identity_on(set, &board).is_some());
+
+    assert_eq!(set.keyring_mut().drop_expired(100), vec![board.clone()]);
+    set.close_unheld();
+    assert!(!set.entries.contains_key(&board));
+    assert!(set.pending_reports().is_empty());
+    for store in [&board, &parent] {
+        assert!(harness.members[0].store_file(store).exists());
+    }
+    set.reconcile(&list).await;
+    assert!(is_locked(set, &board));
+}
+
 /// `forget` closes the sessions of one identity, and the others go on; an
 /// identity that is dropped once its keys are sealed leaves its DKG board
 /// sealed.
