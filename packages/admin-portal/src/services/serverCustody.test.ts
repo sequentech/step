@@ -47,7 +47,7 @@ const noPause = async () => undefined
 const stepUp = (origin: ETrusteeKeysUploadOrigin, fresh: boolean) => ({
     origin,
     isFresh: jest.fn(() => fresh),
-    spend: jest.fn(),
+    spend: jest.fn(() => true),
     start: jest.fn(async (_text: string) => undefined),
 })
 
@@ -199,6 +199,17 @@ test("a sealed upload spends its step-up once, just before its first request", a
     expect(member.spend.mock.invocationCallOrder[0]).toBeLessThan(
         request.mock.invocationCallOrder[0]
     )
+})
+
+test("a sealed upload is not sent when its step-up cannot be marked as used", async () => {
+    const request = jest.fn()
+    const member = stepUp(ETrusteeKeysUploadOrigin.Member, true)
+    member.spend.mockReturnValue(false)
+    await expect(
+        resolveCustodyFile(sealedFile, keysScope, request, noPause, 2, undefined, member)
+    ).rejects.toMatchObject({reason: EServerCustodyFailure.StepUpRequired})
+    expect(member.start).not.toHaveBeenCalled()
+    expect(request).not.toHaveBeenCalled()
 })
 
 test("a custody file leaves the step-up for the next sealed upload", async () => {

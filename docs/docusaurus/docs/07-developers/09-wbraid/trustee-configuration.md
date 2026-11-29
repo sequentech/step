@@ -439,11 +439,14 @@ Keycloak realm as the members' token issuer.
    the Admin Portal's client, with the `trustee-keys` scope's
    `sequent-trustee-keys` audience, at most five minutes old. Without one it
    refuses with `trustee-keys-step-up-required` and the portal has the member
-   sign in again. A file sealed for another tenant, election event, trustee or
-   keys ceremony is refused with `trustee-keys-wrong-file`, and a sealed file
-   for a trustee that holds its own keys, or a custody file for a sealed one,
-   with `trustee-keys-custody-mismatch`. Windmill hands the member's token to
-   the runner in an `OPEN_TRUSTEE_KEYS` action, which expires with the step-up.
+   sign in again. Each step-up sign-in serves one upload that opens the keys:
+   that upload spends it, and the next one needs a new sign-in, while polling
+   the same upload spends nothing. A file sealed for another tenant, election
+   event, trustee or keys ceremony is refused with `trustee-keys-wrong-file`,
+   and a sealed file for a trustee that holds its own keys, or a custody file
+   for a sealed one, with `trustee-keys-custody-mismatch`. Windmill hands the
+   member's token to the runner in an `OPEN_TRUSTEE_KEYS` action, which
+   expires with the step-up.
 5. **Open.** The runner checks that the request, the file and the token name
    the same tenant, election event, keys ceremony and trustee, and asks the HSM
    service to open the file; the service checks the member's token again. A
@@ -509,6 +512,14 @@ Proofs from the original event or another tally are rejected. The tally screen
 has no custody-file download; trustees must bring their saved file. For copies
 imported before source scopes were preserved, reimport the original event archive
 to use the original custody files.
+
+This does not reach sealed trustees (`HSM_SEALED`). A sealed file opens only
+for the tenant, election event, trustee and keys ceremony it was sealed for,
+and an import neither copies the vault's sealed files nor seals the keys again.
+In a copied event, such a trustee's download stays `sealed-keys-pending`, and
+an upload of the original sealed file is refused with `trustee-keys-wrong-file`.
+A copied event whose keys ceremony has sealed trustees needs a new keys
+ceremony before it can be tallied.
 
 An event archive does not include native trustee private identities or their
 local runner state. An imported parent board reuses the trustee's original local

@@ -10,6 +10,7 @@ import {
     IKeysCeremonyExecutionStatus as EStatus,
     IKeysCeremonyTrusteeStatus as TStatus,
 } from "@/services/KeyCeremony"
+import {saveTrusteeKeysUpload} from "@/services/trusteeKeysStepUp"
 import {CeremonyStepProps} from "./CeremonyStep"
 import {ConfigureStepProps} from "./StartStep"
 import {TrusteeWizard, WizardStep} from "./TrusteeWizard"
@@ -185,6 +186,44 @@ describe("native key generation readiness", () => {
             )
             expect(lastSelectedStep()).toBe(WizardStep.Not_Generated)
             expect(lastCeremonyStepProps().isNextDisabled).toBe(true)
+        }
+    )
+})
+
+describe("TrusteeWizard back from the sign-in a custody upload needed", () => {
+    const withSavedUpload = (executionStatus: EStatus) => {
+        const ceremony = {
+            ...buildCeremony(executionStatus, [
+                {name: TRUSTEE_NAME, status: TStatus.CUSTODY_CONFIRMED},
+            ]),
+            election_event_id: electionEvent.id,
+        } as Sequent_Backend_Keys_Ceremony
+        saveTrusteeKeysUpload(
+            window.sessionStorage,
+            {election_event_id: electionEvent.id, keys_ceremony_id: CEREMONY_ID},
+            "custody file",
+            Date.now()
+        )
+        return ceremony
+    }
+
+    afterEach(() => window.sessionStorage.clear())
+
+    it.each([EStatus.IN_PROGRESS, EStatus.SUCCESS])(
+        "resumes the custody reconfirmation of a %s ceremony",
+        (executionStatus) => {
+            renderWizard(withSavedUpload(executionStatus))
+            expect(lastSelectedStep()).toBe(WizardStep.Check)
+            expect(screen.getByTestId("check-step")).not.toBeNull()
+        }
+    )
+
+    it.each([EStatus.CANCELLED, EStatus.FAILED])(
+        "shows the status of a %s ceremony",
+        (executionStatus) => {
+            renderWizard(withSavedUpload(executionStatus))
+            expect(lastSelectedStep()).toBe(WizardStep.Status)
+            expect(screen.queryByTestId("check-step")).toBeNull()
         }
     )
 })

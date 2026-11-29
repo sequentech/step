@@ -191,16 +191,17 @@ export function spentTrusteeKeysStepUp(
 
 /** Each sealed upload takes its own step-up: once one used the step-up signed
  * in at `authTime`, the next one asks for a new sign-in. A refreshed token
- * keeps its sign-in time, so it does not count as a new step-up. */
+ * keeps its sign-in time, so it does not count as a new step-up. Returns
+ * whether it was saved. */
 export function saveSpentTrusteeKeysStepUp(
     storage: TrusteeKeysUploadStorage | undefined,
     authTime: number | undefined
-): void {
-    if (!storage || typeof authTime !== "number") return
-    guarded(
-        () => storage.setItem(TRUSTEE_KEYS_SPENT_STEP_UP_KEY, JSON.stringify(authTime)),
-        undefined
-    )
+): boolean {
+    if (!storage || typeof authTime !== "number") return false
+    return guarded(() => {
+        storage.setItem(TRUSTEE_KEYS_SPENT_STEP_UP_KEY, JSON.stringify(authTime))
+        return true
+    }, false)
 }
 
 /** The keys ceremony or tally of the election event whose upload on `screen`

@@ -27,7 +27,16 @@ pub(crate) struct Request {
 pub(crate) fn platform(
     answers: Vec<(u16, &str)>,
 ) -> (PlatformClient, JoinHandle<Vec<Request>>) {
-    let (url, server) = serve(answers);
+    platform_with(answers, |_| {})
+}
+
+/// [`platform`], whose server calls `before_answer` with the index of each
+/// request it gets, from 0, before it answers that request.
+pub(crate) fn platform_with(
+    answers: Vec<(u16, &str)>,
+    before_answer: impl FnMut(usize) + Send + 'static,
+) -> (PlatformClient, JoinHandle<Vec<Request>>) {
+    let (url, server) = serve_with(answers, before_answer);
     let client =
         PlatformClient::new(&format!("{url}/v1/graphql"), password_login(url))
             .unwrap();
@@ -72,6 +81,15 @@ fn platform_as_service_account(
 pub(crate) fn serve(
     answers: Vec<(u16, &str)>,
 ) -> (String, JoinHandle<Vec<Request>>) {
+    serve_with(answers, |_| {})
+}
+
+/// [`serve`], calling `before_answer` with the index of each request, from 0,
+/// before it answers that request.
+fn serve_with(
+    answers: Vec<(u16, &str)>,
+    mut before_answer: impl FnMut(usize) + Send + 'static,
+) -> (String, JoinHandle<Vec<Request>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -81,7 +99,7 @@ pub(crate) fn serve(
         .collect();
     let server = thread::spawn(move || {
         let mut requests = Vec::new();
-        for (status, body) in answers {
+        for (index, (status, body)) in answers.into_iter().enumerate() {
             let deadline = Instant::now() + Duration::from_secs(5);
             let (mut stream, _) = loop {
                 match listener.accept() {
@@ -132,6 +150,7 @@ pub(crate) fn serve(
                 headers,
                 body: request_body,
             });
+            before_answer(index);
             write!(stream, "HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
         }
         requests

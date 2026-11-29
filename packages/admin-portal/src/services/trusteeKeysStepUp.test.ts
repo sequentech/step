@@ -339,15 +339,16 @@ describe("the step-up an upload used", () => {
         expect(spentTrusteeKeysStepUp(storage)).toBeNull()
     })
 
-    it("saves nothing without storage or a sign-in time, or when storage fails", () => {
+    it("says whether it was saved: not without storage or a sign-in time, or when storage fails", () => {
         const storage = new MemoryStorage()
-        expect(() => saveSpentTrusteeKeysStepUp(undefined, NOW_SECONDS)).not.toThrow()
-        saveSpentTrusteeKeysStepUp(storage, undefined)
+        expect(saveSpentTrusteeKeysStepUp(undefined, NOW_SECONDS)).toBe(false)
+        expect(saveSpentTrusteeKeysStepUp(storage, undefined)).toBe(false)
         expect(storage.length).toBe(0)
+        expect(saveSpentTrusteeKeysStepUp(storage, NOW_SECONDS)).toBe(true)
         storage.setItem = () => {
             throw new Error("QuotaExceededError")
         }
-        expect(() => saveSpentTrusteeKeysStepUp(storage, NOW_SECONDS)).not.toThrow()
+        expect(saveSpentTrusteeKeysStepUp(storage, NOW_SECONDS + 1)).toBe(false)
     })
 })
 

@@ -156,6 +156,7 @@ export const DownloadStep: React.FC<DownloadStepProps> = ({
                     keysCeremonyId: currentCeremony.id,
                 },
             })
+            if (!active.current) return
             setDownloading(false)
             if (errors) {
                 downloadFailed({graphQLErrors: errors}, attempt)

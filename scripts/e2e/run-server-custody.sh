@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Real administration portal download/upload with owned native trustees and public verification.
 # --sealed runs the sealed trustee keys journey instead, on the sealed overlay
-# (.devcontainer/docker-compose-ci-sealed.yml); it needs STEP_E2E_HSM_SERVICE_BIN.
+# (.devcontainer/docker-compose-ci-sealed.yml); it needs STEP_E2E_HSM_SERVICE_BIN,
+# absolute or relative to the checkout.
 # STEP_E2E_SERVER_CUSTODY_VIDEO=<trustee> records that member's browser into <output>/video.
 set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -30,6 +31,9 @@ if [[ "$journeys" == sealed ]]; then
     [[ -n "${STEP_E2E_HSM_SERVICE_BIN:-}" && -x "$STEP_E2E_HSM_SERVICE_BIN" ]] || {
         echo '--sealed needs STEP_E2E_HSM_SERVICE_BIN, an hsm-service binary built from sequentech/beyond' >&2; exit 2;
     }
+    # Compose resolves a relative bind source from .devcontainer, not from here.
+    STEP_E2E_HSM_SERVICE_BIN=$(realpath "$STEP_E2E_HSM_SERVICE_BIN")
+    export STEP_E2E_HSM_SERVICE_BIN
     export STEP_E2E_COMPOSE_OVERLAY=${STEP_E2E_COMPOSE_OVERLAY:-$ROOT/.devcontainer/docker-compose-ci-sealed.yml}
 fi
 # Hold the project claim through browser execution and cleanup.

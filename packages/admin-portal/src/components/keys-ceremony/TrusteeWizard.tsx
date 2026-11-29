@@ -116,7 +116,6 @@ export const TrusteeWizard: React.FC<TrusteeWizardProps> = ({
     const resumesUpload =
         !!resumeFrom &&
         resumeFrom.trusteeStatus === trusteeStatus &&
-        !ceremonyTerminal &&
         (canReconfirmCustody || (!!trusteeParticipating && keysGenerated && !trusteeCheckedKeys))
     const [reconfirmingCustody, setReconfirmingCustody] = useState(
         resumesUpload && canReconfirmCustody
