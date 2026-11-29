@@ -3289,6 +3289,14 @@ const frenchTranslation: TranslationType = {
         },
         keysGeneration: {
             ...englishTranslation.translations.keysGeneration,
+            startStep: {
+                ...englishTranslation.translations.keysGeneration.startStep,
+                sealedOne: "<strong>Téléchargez</strong> le fichier de clés scellées.",
+                sealedTwo:
+                    "Conservez deux copies du <strong>fichier de clés scellées</strong> dans des lieux sûrs distincts.",
+                sealedThree:
+                    "<strong>Importez-le</strong> de nouveau et reconnectez-vous avec votre mot de passe et le code de votre authentificateur ; votre serveur dépositaire ouvre les clés et crée une preuve de garde signée. Effectuez toute signature d’approbation requise.",
+            },
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
                 sealedTitle: "Télécharger le fichier de clés scellées",

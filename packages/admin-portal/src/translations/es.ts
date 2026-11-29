@@ -3651,6 +3651,14 @@ const spanishTranslation: TranslationType = {
         },
         keysGeneration: {
             ...englishTranslation.translations.keysGeneration,
+            startStep: {
+                ...englishTranslation.translations.keysGeneration.startStep,
+                sealedOne: "<strong>Descarga</strong> el archivo de claves selladas.",
+                sealedTwo:
+                    "Guarda dos copias del <strong>archivo de claves selladas</strong> en lugares seguros distintos.",
+                sealedThree:
+                    "<strong>Vuelve a cargarlo</strong> e inicia sesión de nuevo con tu contraseña y el código de tu autenticador; tu servidor custodio abre las claves y crea una prueba de custodia firmada. Completa cualquier firma de aprobación requerida.",
+            },
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
                 sealedTitle: "Descargar archivo de claves selladas",

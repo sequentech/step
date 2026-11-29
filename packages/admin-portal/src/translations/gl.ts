@@ -3259,6 +3259,14 @@ const galegoTranslation: TranslationType = {
         },
         keysGeneration: {
             ...englishTranslation.translations.keysGeneration,
+            startStep: {
+                ...englishTranslation.translations.keysGeneration.startStep,
+                sealedOne: "<strong>Descarga</strong> o ficheiro de claves seladas.",
+                sealedTwo:
+                    "Garda dúas copias do <strong>ficheiro de claves seladas</strong> en lugares seguros distintos.",
+                sealedThree:
+                    "<strong>Volve cargalo</strong> e inicia sesión de novo co teu contrasinal e o código do teu autenticador; o teu servidor custodio abre as claves e crea unha proba de custodia asinada. Completa calquera sinatura de aprobación requirida.",
+            },
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
                 sealedTitle: "Descargar ficheiro de claves seladas",

@@ -3873,6 +3873,11 @@ const englishTranslation = {
                 one: "<strong>Download</strong> the custody file.",
                 two: "Keep copies of your <strong>custody file</strong>. Trustee recovery backups are managed separately.",
                 three: "<strong>Upload</strong> the saved custody file. Your server or browser trustee creates a signed custody proof; complete any required approval signature.",
+                sealedOne: "<strong>Download</strong> the sealed keys file.",
+                sealedTwo:
+                    "Keep two copies of the <strong>sealed keys file</strong> in separate safe places.",
+                sealedThree:
+                    "<strong>Upload</strong> it back and sign in again with your password and authenticator code; your trustee server opens the keys and creates a signed custody proof. Complete any required approval signature.",
             },
             downloadStep: {
                 sealedTitle: "Download Sealed Keys File",

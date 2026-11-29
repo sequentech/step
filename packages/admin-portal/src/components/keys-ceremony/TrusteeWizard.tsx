@@ -207,7 +207,11 @@ export const TrusteeWizard: React.FC<TrusteeWizardProps> = ({
             />
 
             {currentStep === WizardStep.Start && (
-                <StartStep goNext={() => setCurrentStep(WizardStep.Download)} goBack={goBack} />
+                <StartStep
+                    currentCeremony={currentCeremony}
+                    goNext={() => setCurrentStep(WizardStep.Download)}
+                    goBack={goBack}
+                />
             )}
             {currentStep === WizardStep.Download && (
                 <DownloadStep

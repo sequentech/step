@@ -3249,6 +3249,14 @@ const basqueTranslation: TranslationType = {
         },
         keysGeneration: {
             ...englishTranslation.translations.keysGeneration,
+            startStep: {
+                ...englishTranslation.translations.keysGeneration.startStep,
+                sealedOne: "<strong>Deskargatu</strong> gako zigilatuen fitxategia.",
+                sealedTwo:
+                    "Gorde <strong>gako zigilatuen fitxategiaren</strong> bi kopia leku seguru desberdinetan.",
+                sealedThree:
+                    "<strong>Kargatu</strong> berriro fitxategia eta hasi saioa berriz pasahitzarekin eta autentifikatzailearen kodearekin; zure zaindariaren zerbitzariak gakoak irekitzen ditu eta sinatutako zaintza-froga sortzen du. Egin eskatzen den onarpen-sinadura, halakorik bada.",
+            },
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
                 sealedTitle: "Deskargatu gako zigilatuen fitxategia",

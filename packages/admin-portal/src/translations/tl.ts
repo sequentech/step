@@ -3286,6 +3286,14 @@ const tagalogTranslation: TranslationType = {
         },
         keysGeneration: {
             ...englishTranslation.translations.keysGeneration,
+            startStep: {
+                ...englishTranslation.translations.keysGeneration.startStep,
+                sealedOne: "<strong>I-download</strong> ang file ng mga nakaselyong susi.",
+                sealedTwo:
+                    "Mag-ingat ng dalawang kopya ng <strong>file ng mga nakaselyong susi</strong> sa magkaibang ligtas na lugar.",
+                sealedThree:
+                    "<strong>I-upload</strong> ulit ang file at mag-sign in muli gamit ang iyong password at ang code ng iyong authenticator; bubuksan ng iyong trustee server ang mga susi at gagawa ito ng nilagdaang patunay ng kustodiya. Kumpletuhin ang anumang kinakailangang lagda ng pag-apruba.",
+            },
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
                 sealedTitle: "I-download ang file ng mga nakaselyong susi",

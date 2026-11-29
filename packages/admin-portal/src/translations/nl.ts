@@ -3270,6 +3270,14 @@ const dutchTranslation: TranslationType = {
         },
         keysGeneration: {
             ...englishTranslation.translations.keysGeneration,
+            startStep: {
+                ...englishTranslation.translations.keysGeneration.startStep,
+                sealedOne: "<strong>Download</strong> het bestand met verzegelde sleutels.",
+                sealedTwo:
+                    "Bewaar twee kopieën van het <strong>bestand met verzegelde sleutels</strong> op verschillende veilige plaatsen.",
+                sealedThree:
+                    "<strong>Upload</strong> het bestand weer en meld u opnieuw aan met uw wachtwoord en de code van uw authenticator; uw trusteeserver opent de sleutels en maakt een ondertekend bewijs van bewaring. Voltooi een eventueel vereiste goedkeuringshandtekening.",
+            },
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
                 sealedTitle: "Bestand met verzegelde sleutels downloaden",

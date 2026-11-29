@@ -11,6 +11,7 @@ import {
     IKeysCeremonyTrusteeStatus as TStatus,
 } from "@/services/KeyCeremony"
 import {CeremonyStepProps} from "./CeremonyStep"
+import {ConfigureStepProps} from "./StartStep"
 import {TrusteeWizard, WizardStep} from "./TrusteeWizard"
 
 interface BreadCrumbStepsProps {
@@ -22,6 +23,9 @@ const CEREMONY_ID = "ceremony-1"
 
 const mockBreadCrumbSteps = jest.fn((props: BreadCrumbStepsProps): null => null)
 const mockCeremonyStep = jest.fn((props: CeremonyStepProps): null => null)
+const mockStartStep = jest.fn((props: ConfigureStepProps) =>
+    React.createElement("div", {"data-testid": "start-step"})
+)
 
 jest.mock("react-i18next", () => ({
     useTranslation: () => ({t: (key: string) => key}),
@@ -53,7 +57,7 @@ jest.mock("./CeremonyStep", () => ({
     CeremonyStep: (props: CeremonyStepProps) => mockCeremonyStep(props),
 }))
 jest.mock("./StartStep", () => ({
-    StartStep: () => require("react").createElement("div", {"data-testid": "start-step"}),
+    StartStep: (props: ConfigureStepProps) => mockStartStep(props),
 }))
 jest.mock("./DownloadStep", () => ({
     DownloadStep: () => require("react").createElement("div", {"data-testid": "download-step"}),
@@ -106,6 +110,7 @@ const lastSelectedStep = (): number | undefined => mockBreadCrumbSteps.mock.last
 beforeEach(() => {
     mockBreadCrumbSteps.mockClear()
     mockCeremonyStep.mockClear()
+    mockStartStep.mockClear()
 })
 
 afterEach(cleanup)
@@ -145,14 +150,14 @@ describe("TrusteeWizard terminal routing", () => {
     })
 
     it("sends a participating trustee with generated keys to the start step", () => {
-        renderWizard(
-            buildCeremony(EStatus.IN_PROGRESS, [
-                {name: TRUSTEE_NAME, status: TStatus.CUSTODY_REQUEST_RETRIEVED},
-            ])
-        )
+        const currentCeremony = buildCeremony(EStatus.IN_PROGRESS, [
+            {name: TRUSTEE_NAME, status: TStatus.CUSTODY_REQUEST_RETRIEVED},
+        ])
+        renderWizard(currentCeremony)
 
         expect(lastSelectedStep()).toBe(WizardStep.Start)
         expect(screen.getByTestId("start-step")).not.toBeNull()
+        expect(mockStartStep.mock.lastCall?.[0].currentCeremony).toBe(currentCeremony)
         expect(mockCeremonyStep).not.toHaveBeenCalled()
     })
 })

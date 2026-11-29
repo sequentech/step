@@ -8,15 +8,19 @@ import ArrowBackIosIcon from "@mui/icons-material/ArrowBackIos"
 import {Trans, useTranslation} from "react-i18next"
 import {AuthContext} from "@/providers/AuthContextProvider"
 import {WizardStyles} from "@/components/styles/WizardStyles"
+import {Sequent_Backend_Keys_Ceremony} from "@/gql/graphql"
+import {isTrusteeKeysSealed} from "@/services/KeyCeremony"
 
 export interface ConfigureStepProps {
+    currentCeremony: Sequent_Backend_Keys_Ceremony
     goNext: () => void
     goBack: () => void
 }
 
-export const StartStep: React.FC<ConfigureStepProps> = ({goNext, goBack}) => {
+export const StartStep: React.FC<ConfigureStepProps> = ({currentCeremony, goNext, goBack}) => {
     const {t} = useTranslation()
     const authContext = useContext(AuthContext)
+    const keysSealed = isTrusteeKeysSealed(currentCeremony.status, authContext.trustee)
     return (
         <>
             <WizardStyles.ContentBox>
@@ -33,13 +37,31 @@ export const StartStep: React.FC<ConfigureStepProps> = ({goNext, goBack}) => {
                         </p>
                         <WizardStyles.OrderedList>
                             <WizardStyles.ListItem>
-                                <Trans i18nKey="keysGeneration.startStep.one"></Trans>
+                                <Trans
+                                    i18nKey={
+                                        keysSealed
+                                            ? "keysGeneration.startStep.sealedOne"
+                                            : "keysGeneration.startStep.one"
+                                    }
+                                ></Trans>
                             </WizardStyles.ListItem>
                             <WizardStyles.ListItem>
-                                <Trans i18nKey="keysGeneration.startStep.two"></Trans>
+                                <Trans
+                                    i18nKey={
+                                        keysSealed
+                                            ? "keysGeneration.startStep.sealedTwo"
+                                            : "keysGeneration.startStep.two"
+                                    }
+                                ></Trans>
                             </WizardStyles.ListItem>
                             <WizardStyles.ListItem>
-                                <Trans i18nKey="keysGeneration.startStep.three"></Trans>
+                                <Trans
+                                    i18nKey={
+                                        keysSealed
+                                            ? "keysGeneration.startStep.sealedThree"
+                                            : "keysGeneration.startStep.three"
+                                    }
+                                ></Trans>
                             </WizardStyles.ListItem>
                         </WizardStyles.OrderedList>
                     </Typography>

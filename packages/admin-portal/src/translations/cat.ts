@@ -3277,6 +3277,14 @@ const catalanTranslation: TranslationType = {
         },
         keysGeneration: {
             ...englishTranslation.translations.keysGeneration,
+            startStep: {
+                ...englishTranslation.translations.keysGeneration.startStep,
+                sealedOne: "<strong>Descarrega</strong> el fitxer de claus segellades.",
+                sealedTwo:
+                    "Desa dues còpies del <strong>fitxer de claus segellades</strong> en llocs segurs diferents.",
+                sealedThree:
+                    "<strong>Carrega’l</strong> de nou i torna a iniciar sessió amb la contrasenya i el codi de l’autenticador; el teu servidor custodi obre les claus i crea una prova de custòdia signada. Completa qualsevol signatura d’aprovació necessària.",
+            },
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
                 sealedTitle: "Descarregar fitxer de claus segellades",
