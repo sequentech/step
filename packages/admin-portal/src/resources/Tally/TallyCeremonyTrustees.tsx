@@ -1,7 +1,14 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-import {ServerCustodyError} from "@/services/serverCustody"
+import {
+    EServerCustodyFailure,
+    EServerCustodyPhase,
+    ETrusteeKeysUploadOrigin,
+    isSilentFailure,
+    offersStepUp,
+    ServerCustodyError,
+} from "@/services/serverCustody"
 import {useServerCustodyProof} from "@/components/keys-ceremony/useServerCustodyProof"
 import {IPermissions} from "@/types/keycloak"
 import React, {useCallback, useContext, useEffect, useMemo, useState} from "react"
@@ -76,6 +83,7 @@ export const TallyCeremonyTrustees: React.FC = () => {
     const [verified, setVerified] = useState<boolean>(false)
     const [uploading, setUploading] = useState<boolean>(false)
     const [errors, setErrors] = useState<String | null>(null)
+    const [failure, setFailure] = useState<EServerCustodyFailure | null>(null)
     const {globalSettings} = useContext(SettingsContext)
     const [isTallyCompleted, setIsTallyCompleted] = useState<boolean>(false)
     const {data} = useGetOne<Sequent_Backend_Tally_Session>(
@@ -234,10 +242,57 @@ export const TallyCeremonyTrustees: React.FC = () => {
         ),
     })
 
-    const uploadCustodyProof = async (files: FileList | null) => {
+    const showFailure = (exception: unknown) => {
+        setUploading(false)
+        setFailure(exception instanceof ServerCustodyError ? exception.reason : null)
+        setErrors(
+            exception instanceof ServerCustodyError
+                ? exception.message
+                : t("keysGeneration.checkStep.errorUploading", {error: String(exception)})
+        )
+    }
+    const submitCustodyFile = async (fileContent: string, origin: ETrusteeKeysUploadOrigin) => {
+        try {
+            setUploading(true)
+            const checked = await custodyProofSigning.check(
+                await serverCustody.resolve(fileContent, origin)
+            )
+            setUploading(false)
+            if (checked === CustodyProofCheck.Invalid) {
+                setErrors(t("keysGeneration.checkStep.errorUploading", {error: "empty"}))
+            } else if (checked === CustodyProofCheck.Verified) {
+                setVerified(true)
+            }
+        } catch (exception) {
+            if (isSilentFailure(exception)) return
+            showFailure(exception)
+        }
+    }
+    const resetUpload = () => {
         setErrors(null)
+        setFailure(null)
         setVerified(false)
         setUploading(false)
+    }
+    // The upload saved before the member signed in again continues on return,
+    // once the tally still takes the trustee's keys.
+    useEffect(() => {
+        if (!serverCustody.savedUpload || page !== WizardSteps.Start) return
+        resetUpload()
+        void submitCustodyFile(serverCustody.savedUpload, ETrusteeKeysUploadOrigin.Resumed)
+    }, [serverCustody.savedUpload, page])
+    const signInAgain = async () => {
+        resetUpload()
+        setUploading(true)
+        try {
+            await serverCustody.signInAgain()
+        } catch (exception) {
+            showFailure(exception)
+        }
+    }
+
+    const uploadCustodyProof = async (files: FileList | null) => {
+        resetUpload()
         if (!files || files.length === 0) {
             setErrors(t("keysGeneration.checkStep.noFileSelected"))
             return
@@ -251,31 +306,18 @@ export const TallyCeremonyTrustees: React.FC = () => {
                 fileReader.readAsText(file)
             })
         }
+        let fileContent: string
         try {
-            const fileContent = await readFileContent(firstFile)
-            if (fileContent == null) {
-                setErrors(t("keysGeneration.checkStep.noFileSelected"))
-                return
-            }
-            setUploading(true)
-            const checked = await custodyProofSigning.check(
-                await serverCustody.resolve(fileContent)
-            )
-            setUploading(false)
-            if (checked === CustodyProofCheck.Invalid) {
-                setErrors(t("keysGeneration.checkStep.errorUploading", {error: "empty"}))
-            } else if (checked === CustodyProofCheck.Verified) {
-                setVerified(true)
-            }
+            fileContent = await readFileContent(firstFile)
         } catch (exception) {
-            if (exception instanceof ServerCustodyError && exception.reason === "cancelled") return
-            setUploading(false)
-            setErrors(
-                exception instanceof ServerCustodyError
-                    ? exception.message
-                    : t("keysGeneration.checkStep.errorUploading", {error: String(exception)})
-            )
+            showFailure(exception)
+            return
         }
+        if (fileContent == null) {
+            setErrors(t("keysGeneration.checkStep.noFileSelected"))
+            return
+        }
+        await submitCustodyFile(fileContent, ETrusteeKeysUploadOrigin.Member)
     }
 
     return (
@@ -338,7 +380,8 @@ export const TallyCeremonyTrustees: React.FC = () => {
                                 ) : null}
 
                                 <Alert severity="info" sx={{mb: 2}}>
-                                    {t("keysGeneration.serverCustody.tallyInstructions")}
+                                    {t("keysGeneration.serverCustody.tallyInstructions")}{" "}
+                                    {t("keysGeneration.serverCustody.sealedTallyNote")}
                                 </Alert>
                                 <DropFile
                                     handleFiles={uploadCustodyProof}
@@ -352,9 +395,21 @@ export const TallyCeremonyTrustees: React.FC = () => {
                                             {errors}
                                         </WizardStyles.ErrorMessage>
                                     ) : null}
-                                    {serverCustody.waiting && !errors ? (
+                                    {errors && offersStepUp(failure) ? (
+                                        <Button variant="outlined" onClick={signInAgain}>
+                                            {t("keysGeneration.serverCustody.signInAgainButton")}
+                                        </Button>
+                                    ) : null}
+                                    {serverCustody.phase === EServerCustodyPhase.Waiting &&
+                                    !errors ? (
                                         <Typography role="status">
                                             {t("keysGeneration.serverCustody.waiting")}
+                                        </Typography>
+                                    ) : null}
+                                    {serverCustody.phase === EServerCustodyPhase.SigningIn &&
+                                    !errors ? (
+                                        <Typography role="status">
+                                            {t("keysGeneration.serverCustody.stepUpRedirect")}
                                         </Typography>
                                     ) : null}
                                     {custodyProofSigning.waiting && !errors ? (

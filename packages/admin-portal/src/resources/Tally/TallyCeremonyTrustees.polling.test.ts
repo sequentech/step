@@ -83,7 +83,12 @@ jest.mock("@/components/keys-ceremony/useCustodyProofSigning", () => ({
     useCustodyProofSigning: () => ({check: jest.fn(), waiting: false}),
 }))
 jest.mock("@/components/keys-ceremony/useServerCustodyProof", () => ({
-    useServerCustodyProof: () => ({resolve: jest.fn(), waiting: false}),
+    useServerCustodyProof: () => ({
+        resolve: jest.fn(),
+        phase: "IDLE",
+        savedUpload: null,
+        signInAgain: jest.fn(),
+    }),
 }))
 jest.mock(
     "@sequentech/ui-essentials",
