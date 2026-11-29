@@ -532,6 +532,12 @@ mod tests {
         ] {
             assert!(validate_native_keycloak_url(value).is_err());
         }
+        for value in ["login.site.test", "https://login.site.test:99999"] {
+            assert_eq!(
+                validate_native_keycloak_url(value).unwrap_err().to_string(),
+                "invalid native trustee Keycloak URL"
+            );
+        }
     }
 
     const SEALED_CASE: &str = "TRUSTEE_TEST_SEALED_CONFIG_CASE";

@@ -332,6 +332,12 @@ mod otp_tests {
                 .to_string()
                 .contains(invalid));
         }
+        assert_eq!(
+            read_otp(&tmp.path().join("absent"))
+                .unwrap_err()
+                .to_string(),
+            "cannot read the private trustee OTP file"
+        );
     }
 }
 

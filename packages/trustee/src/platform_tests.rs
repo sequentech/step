@@ -28,21 +28,24 @@ pub(crate) fn platform(
     answers: Vec<(u16, &str)>,
 ) -> (PlatformClient, JoinHandle<Vec<Request>>) {
     let (url, server) = serve(answers);
-    let client = PlatformClient::new(
-        &format!("{url}/v1/graphql"),
-        Credentials {
-            keycloak_url: url,
-            realm: "tenant-fixture".into(),
-            client_id: "api-key-client".into(),
-            client_secret: None,
-            otp_file: None,
-            keycloak_ca_file: None,
-            username: "trustee1".into(),
-            password: "fixture-password".into(),
-        },
-    )
-    .unwrap();
+    let client =
+        PlatformClient::new(&format!("{url}/v1/graphql"), password_login(url))
+            .unwrap();
     (client, server)
+}
+
+/// The fixture trustee's password login, to the Keycloak at `url`.
+fn password_login(url: String) -> Credentials {
+    Credentials {
+        keycloak_url: url,
+        realm: "tenant-fixture".into(),
+        client_id: "api-key-client".into(),
+        client_secret: None,
+        otp_file: None,
+        keycloak_ca_file: None,
+        username: "trustee1".into(),
+        password: "fixture-password".into(),
+    }
 }
 
 /// A platform whose client logs in as its client's service account.
@@ -549,6 +552,47 @@ async fn a_service_account_whose_grant_is_refused_is_named_without_its_secret()
     assert!(error.contains("HTTP 401"), "{error}");
     assert!(!error.contains("fixture-client-secret"), "{error}");
     assert_eq!(server.join().unwrap().len(), 1);
+}
+
+/// A password login that is refused, answered with no token or not answered
+/// says which realm and user could not log in, and nothing of the password
+/// or of Keycloak's answer.
+#[tokio::test]
+async fn a_failed_password_login_names_its_realm_and_user_without_what_it_sent_or_got(
+) {
+    const NAMED: &str = "logging in to realm tenant-fixture as trustee1";
+    for (answer, expected) in [
+        (
+            (
+                401,
+                r#"{"error":"invalid_grant","error_description":"Invalid user credentials"}"#,
+            ),
+            "Keycloak token request returned HTTP 401",
+        ),
+        (
+            (200, "<html>down for maintenance</html>"),
+            "Keycloak returned an invalid token response",
+        ),
+    ] {
+        let (mut client, server) = platform(vec![answer]);
+        let error = format!("{:#}", client.list().await.unwrap_err());
+        assert!(error.contains(&format!("{NAMED}: {expected}")), "{error}");
+        assert!(!error.contains("fixture-password"), "{error}");
+        assert!(!error.contains(answer.1), "{error}");
+        assert_eq!(server.join().unwrap().len(), 1);
+    }
+
+    let closed = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", closed.local_addr().unwrap());
+    drop(closed);
+    let mut client =
+        PlatformClient::new(&format!("{url}/v1/graphql"), password_login(url))
+            .unwrap();
+    let error = format!("{:#}", client.list().await.unwrap_err());
+    assert!(
+        error.contains(&format!("{NAMED}: Keycloak token request failed")),
+        "{error}"
+    );
 }
 
 fn registration_answer(status: &str) -> String {
