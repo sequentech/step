@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Wbraid trustee configuration | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4433/docs/developers/wbraid/trustee-configuration"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Wbraid trustee configuration | Sequent Online Voting"><meta data-rh="true" name="description" content="--&gt;"><meta data-rh="true" property="og:description" content="--&gt;"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4433/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4433/docs/developers/wbraid/trustee-configuration"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4433/docs/developers/wbraid/trustee-configuration" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4433/docs/developers/wbraid/trustee-configuration" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Wbraid trustees","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4433/docs/developers/wbraid/trustee-configuration"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4433/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4433/assets/js/runtime~main.148db9ad.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4433/assets/js/runtime~main.f5502533.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4433/assets/js/main.bae4a364.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -273,9 +273,10 @@ identifier. A copied platform row&#x27;s UUID is not a cryptographic trust ancho
 keys of each keys ceremony are sealed under the trustee&#x27;s own AES-256 data key,
 which stays in the HSM service (<code>hsm-service</code>), and the platform stores only the
 sealed file. The default, <code>SELF_HELD</code>, is the runner described above.</p>
-<table><thead><tr><th>Variable</th><th>Purpose</th></tr></thead><tbody><tr><td><code>TRUSTEE_KEYS_CUSTODY</code></td><td><code>HSM_SEALED</code>, or <code>SELF_HELD</code> (the default)</td></tr><tr><td><code>TRUSTEE_KEYCLOAK_URL</code></td><td>Keycloak over HTTPS; <code>TRUSTEE_KEYCLOAK_CA_FILE</code> adds a private CA</td></tr><tr><td><code>TRUSTEE_KEYCLOAK_CLIENT_ID</code></td><td>The runner&#x27;s own confidential client, signed in with client credentials</td></tr><tr><td><code>TRUSTEE_KEYCLOAK_CLIENT_SECRET</code> or <code>TRUSTEE_KEYCLOAK_CLIENT_SECRET_FILE</code></td><td>That client&#x27;s secret</td></tr><tr><td><code>TRUSTEE_HSM_URL</code></td><td>The HSM service, over HTTPS</td></tr><tr><td><code>TRUSTEE_HSM_CA_FILE</code>, <code>TRUSTEE_HSM_CLIENT_CERT_FILE</code>, <code>TRUSTEE_HSM_CLIENT_KEY_FILE</code></td><td>The service&#x27;s CA, and the runner&#x27;s mTLS client certificate and key</td></tr><tr><td><code>TRUSTEE_KEYS_MAX_HOLD_SECONDS</code></td><td>How long keys opened for a tally are held; 86400 by default</td></tr></tbody></table>
+<table><thead><tr><th>Variable</th><th>Purpose</th></tr></thead><tbody><tr><td><code>TRUSTEE_KEYS_CUSTODY</code></td><td><code>HSM_SEALED</code>, or <code>SELF_HELD</code> (the default)</td></tr><tr><td><code>TRUSTEE_KEYCLOAK_URL</code></td><td>Keycloak over HTTPS; if <code>TRUSTEE_KEYCLOAK_CA_FILE</code> is set, only its CAs are trusted</td></tr><tr><td><code>TRUSTEE_KEYCLOAK_CLIENT_ID</code></td><td>The runner&#x27;s own confidential client, signed in with client credentials</td></tr><tr><td><code>TRUSTEE_KEYCLOAK_CLIENT_SECRET</code> or <code>TRUSTEE_KEYCLOAK_CLIENT_SECRET_FILE</code></td><td>That client&#x27;s secret</td></tr><tr><td><code>TRUSTEE_HSM_URL</code></td><td>The HSM service&#x27;s HTTPS origin, without a path</td></tr><tr><td><code>TRUSTEE_HSM_CA_FILE</code></td><td>The only CAs trusted for the HSM service</td></tr><tr><td><code>TRUSTEE_HSM_CLIENT_CERT_FILE</code></td><td>The runner&#x27;s mTLS client certificate</td></tr><tr><td><code>TRUSTEE_HSM_CLIENT_KEY_FILE</code></td><td>The runner&#x27;s mTLS client key</td></tr><tr><td><code>TRUSTEE_KEYS_MAX_HOLD_SECONDS</code></td><td>How long keys opened for a tally are held; 86400 by default</td></tr></tbody></table>
 <p><code>TRUSTEE_NAME</code>, <code>TRUSTEE_KEYCLOAK_REALM</code>, <code>TRUSTEE_PLATFORM_URL</code> and <code>B4_URL</code> are
-set as above. A sealed runner refuses <code>TRUSTEE_PASSWORD</code>, <code>TRUSTEE_PASSWORD_FILE</code>,
+set as above; the name must be 1 to 64 bytes, without <code>/</code>, <code>#</code>, <code>*</code> or control
+characters. A sealed runner refuses <code>TRUSTEE_PASSWORD</code>, <code>TRUSTEE_PASSWORD_FILE</code>,
 <code>TRUSTEE_OTP_FILE</code>, <code>TRUSTEE_CONFIG_PATH</code> and <code>--trustee-config</code>, and writes no
 keys file.</p>
 <p>The runner&#x27;s client has a service account with the trustee&#x27;s <code>trustee</code> and
@@ -286,42 +287,60 @@ Keycloak realm as the members&#x27; token issuer.</p>
 <ol>
 <li class=""><strong>Registration.</strong> At start the runner makes a fresh identity and registers
 its public keys with <code>register_trustee_keys</code>, forwarded to
-<code>POST /trustee/register-keys</code>. A name without a trustee row is added, with
-its keys sealed. A sealed trustee&#x27;s keys are replaced, unless a running keys
-ceremony uses the earlier ones before they are sealed (<code>TRUSTEE_KEYS_IN_USE</code>,
-asked again later). A trustee that holds its own keys is converted, unless a
-keys ceremony that has not failed or been cancelled lists it
-(<code>TRUSTEE_CUSTODY_CONFLICT</code>).</li>
+<code>POST /trustee/register-keys</code>. A new name becomes a sealed trustee. A sealed
+trustee&#x27;s keys are replaced, unless a keys ceremony that is started or in
+progress lists it and has not sealed its keys yet (<code>TRUSTEE_KEYS_IN_USE</code>; the
+runner registers again on each cycle). A trustee that holds its own keys
+becomes a sealed one, unless a keys ceremony that has not failed or been
+cancelled lists it (<code>TRUSTEE_CUSTODY_CONFLICT</code>).</li>
 <li class=""><strong>Seal.</strong> A keys ceremony with a sealed trustee runs manually. Once the
 runner has its keys for the ceremony, Windmill queues a <code>SEAL_TRUSTEE_KEYS</code>
 action. The runner has the HSM service seal them and answers with the sealed
 file, which Windmill keeps in the vault and marks on the ceremony as
 <code>trustee:sealed-keys:&lt;trustee UUID&gt;</code>. The runner then registers its next
-identity and forgets the sealed keys.</li>
+identity and forgets the keys it sealed. A runner that restarts before it
+has sealed a ceremony&#x27;s keys loses them: its board halts with
+<code>TRUSTEE_KEYS_LOST</code>, the ceremony fails with <code>TRUSTEE_HALTED</code>, and a new keys
+ceremony is needed.</li>
 <li class=""><strong>Download.</strong> For a sealed trustee, <code>get_custody_request</code> returns the sealed
 file instead of the custody file, or <code>sealed-keys-pending</code> until it is
-sealed. A member downloads it and keeps a copy.</li>
+sealed. The file is JSON in the <code>sequent-trustee-keys-v1</code> format: the
+tenant, election event, trustee and keys ceremony it was sealed for, the
+trustee&#x27;s data key (<code>key_id</code>, <code>trustee-keys/&lt;tenant&gt;/&lt;trustee&gt;</code>, and
+<code>key_version</code>), <code>sealed_at</code>, and the sealed keys in <code>sealed</code>. A member
+downloads it and keeps two copies, as the
+<a class="" href="/docusaurus/pr-preview/pr-4433/docs/election_managers/tutorials/admin_portal_tutorials_key-ceremony#sealed-keys">key ceremony tutorial</a>
+describes.</li>
 <li class=""><strong>Upload.</strong> <code>request_server_custody</code> takes the file as
 <code>sealed_trustee_keys_json</code>, for a custody check or a tally, and needs a step-up
 sign-in of the member: password, then authenticator (<code>acr</code> <code>gold-mfa</code>), in
 the Admin Portal&#x27;s client, with the <code>trustee-keys</code> scope&#x27;s
 <code>sequent-trustee-keys</code> audience, at most five minutes old. Without one it
 refuses with <code>trustee-keys-step-up-required</code> and the portal has the member
-sign in again. Other refusals are <code>trustee-keys-wrong-file</code> and
-<code>trustee-keys-custody-mismatch</code>. Windmill hands the member&#x27;s token to the
-runner in an <code>OPEN_TRUSTEE_KEYS</code> action, which expires with the step-up.</li>
+sign in again. A file sealed for another tenant, election event, trustee or
+keys ceremony is refused with <code>trustee-keys-wrong-file</code>, and a sealed file
+for a trustee that holds its own keys, or a custody file for a sealed one,
+with <code>trustee-keys-custody-mismatch</code>. Windmill hands the member&#x27;s token to
+the runner in an <code>OPEN_TRUSTEE_KEYS</code> action, which expires with the step-up.</li>
 <li class=""><strong>Open.</strong> The runner checks that the request, the file and the token name
 the same tenant, election event, keys ceremony and trustee, and asks the HSM
 service to open the file; the service checks the member&#x27;s token again. A
 custody check attests and forgets the keys at once. A tally holds them for
-its tally session, until its boards are done or the hold time is over.</li>
+its tally session, until its boards are done or the hold time is over. The
+runner reports a failed open as <code>SIGN_IN_AGAIN</code>, <code>FILE_REFUSED</code>,
+<code>FILE_DAMAGED</code>, <code>KEYS_NOT_HELD</code> or <code>HSM_UNAVAILABLE</code>, and the portal tells
+the member what to do.</li>
 </ol>
-<p>The opened keys live in the runner&#x27;s memory while it uses them. The member&#x27;s
-token and the keys are never logged or written to disk.</p>
+<p>The runner holds opened keys only in its memory. It does not log them or the
+member&#x27;s token, and does not write either to disk.</p>
 <p>In development, <code>scripts/e2e/run-server-custody.sh --sealed</code> runs two sealed
 runners against the HSM service on SoftHSM; set <code>STEP_E2E_HSM_SERVICE_BIN</code> to an
 <code>hsm-service</code> binary. It registers the runners, runs a keys ceremony, downloads
-both sealed files and refuses an upload without a step-up.</p>
+both sealed files and refuses an upload without a step-up. Then a member of
+each trustee uploads the trustee&#x27;s file in the Admin Portal with a fresh
+sign-in, and both trustees confirm custody, which completes the ceremony.
+<code>STEP_E2E_SERVER_CUSTODY_VIDEO=&lt;trustee&gt;</code> records the browser of that trustee&#x27;s
+member.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="election-event-archives">Election event archives<a href="#election-event-archives" class="hash-link" aria-label="Direct link to Election event archives" title="Direct link to Election event archives" translate="no">​</a></h2>
 <p>The protocol recovery described here applies to wbraid archives. Pre-wbraid
 bulletin-board CSVs contain artifacts from the earlier protocol and cannot be
