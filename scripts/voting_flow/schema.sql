@@ -77,6 +77,19 @@ CREATE TABLE sequent_backend.lifecycle_fired (
     ))
 );
 
+-- The cast check reads a ballot box's seal deadline when its event seals at
+-- close, the default (VOTE-FREEZE): the columns of that point read. The full
+-- table, its guards and permanence live in the backend migrations.
+CREATE TABLE sequent_backend.ballot_box_seal (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id uuid NOT NULL,
+    election_event_id uuid NOT NULL,
+    election_id uuid NOT NULL,
+    area_id uuid NOT NULL,
+    grace_deadline timestamptz NOT NULL,
+    UNIQUE (tenant_id, election_event_id, election_id, area_id)
+);
+
 -- These unsigned timing fixtures use the default optional closing rule.
 -- Production authorization (including both-copy signature policies) is
 -- exercised with the complete migrations in the backend regression suite.
