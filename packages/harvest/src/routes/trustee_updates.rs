@@ -3,7 +3,8 @@
 
 use crate::services::audit;
 use crate::services::authorization::{
-    authorize, authorize_tally_session_permission_labels,
+    authorize, authorize_keys_ceremony_permission_labels,
+    authorize_tally_custody_permission_labels,
 };
 use crate::services::dependencies::HarvestServices;
 use crate::types::error_response::{ErrorCode, ErrorResponse, JsonError};
@@ -16,7 +17,7 @@ use windmill::services::trustee_registration::{
     self, TrusteeKeysError, TrusteeKeysRegistration, TRUSTEE_KEYS_REGISTERED,
 };
 use windmill::services::trustee_updates::{
-    self, ServerCustodyInput, ServerCustodyReply,
+    self, ServerCustodyInput, ServerCustodyReply, TrusteeRunnerRequired,
 };
 use windmill::tasks::audit_log_outbox::kick_audit_log_outbox;
 
@@ -125,7 +126,16 @@ pub async fn request_server_custody(
     let tx = db.transaction().await.map_err(internal)?;
     audit::act_for(&tx, claims).await.map_err(refusal)?;
     if let Some(id) = &body.tally_session_id {
-        authorize_tally_session_permission_labels(
+        authorize_tally_custody_permission_labels(
+            &tx,
+            claims,
+            &body.election_event_id,
+            id,
+        )
+        .await
+        .map_err(refusal)?;
+    } else if let Some(id) = &body.keys_ceremony_id {
+        authorize_keys_ceremony_permission_labels(
             &tx,
             claims,
             &body.election_event_id,
@@ -191,6 +201,13 @@ fn internal(error: impl std::fmt::Display) -> JsonError {
     )
 }
 fn refused(error: anyhow::Error) -> JsonError {
+    if error.is::<TrusteeRunnerRequired>() {
+        return ErrorResponse::new(
+            Status::Forbidden,
+            &error.to_string(),
+            ErrorCode::Unauthorized,
+        );
+    }
     let code = match error.downcast_ref::<TrusteeKeysError>() {
         Some(TrusteeKeysError::StepUp) => ErrorCode::TrusteeKeysStepUpRequired,
         Some(TrusteeKeysError::WrongFile) => ErrorCode::TrusteeKeysWrongFile,
@@ -434,6 +451,190 @@ mod tests {
         let row = services.hasura.get().await.unwrap().query_one("SELECT execution_status,status FROM sequent_backend.keys_ceremony WHERE id=$1", &[&keys_id]).await.unwrap();
         assert_eq!(row.get::<_, String>(0), "IN_PROGRESS");
         assert_eq!(row.get::<_, Value>(1), initial_status);
+    }
+
+    #[rocket::async_test]
+    async fn a_shared_trustee_does_not_grant_custody_in_another_post() {
+        use crate::route_services::{rows, Services};
+        use serde_json::json;
+        use uuid::Uuid;
+
+        let services = Services::on_test_database().await;
+        let client = services.client().await;
+        let event = rows::event(&services.hasura).await;
+        let tenant = Uuid::parse_str(&event.tenant_id).unwrap();
+        let event_id = Uuid::parse_str(&event.election_event_id).unwrap();
+        let keys = Uuid::new_v4();
+        let election = Uuid::new_v4();
+        let tally = Uuid::new_v4();
+        let west = "fixture-post-west".to_string();
+        let east = "fixture-post-east".to_string();
+        rows::execute(&services.hasura,
+            "INSERT INTO sequent_backend.keys_ceremony(id,tenant_id,election_event_id,trustee_ids,threshold,permission_label) VALUES ($1,$2,$3,$4,2,$5)",
+            &[&keys, &tenant, &event_id, &Vec::<Uuid>::new(), &Some(vec![west.clone()])],
+        ).await;
+        rows::execute(&services.hasura,
+            "INSERT INTO sequent_backend.election(id,tenant_id,election_event_id,keys_ceremony_id,permission_label) VALUES ($1,$2,$3,$4,$5)",
+            &[&election, &tenant, &event_id, &keys, &east],
+        ).await;
+        rows::execute(&services.hasura,
+            "INSERT INTO sequent_backend.tally_session(id,tenant_id,election_event_id,keys_ceremony_id,election_ids,threshold) VALUES ($1,$2,$3,$4,$5,2)",
+            &[&tally, &tenant, &event_id, &keys, &vec![election]],
+        ).await;
+
+        let label_claims = |labels: &[&str]| {
+            let mut claims = crate::test_claims::Claims::new(
+                &event.tenant_id,
+                "same-trustee-member",
+            )
+            .roles([Permissions::TRUSTEE_CEREMONY])
+            .permission_labels(labels)
+            .build();
+            claims.trustee = Some("trustee1".into());
+            claims
+        };
+        let header = |claims: &JwtClaims| {
+            rocket::http::Header::new(
+                "Authorization",
+                format!(
+                    "Bearer {}",
+                    crate::test_claims::signing::token(
+                        &serde_json::to_value(claims).unwrap()
+                    )
+                ),
+            )
+        };
+        let keys_input = json!({"election_event_id": event.election_event_id, "keys_ceremony_id": keys});
+        let with_file = json!({"election_event_id": event.election_event_id, "keys_ceremony_id": keys, "sealed_trustee_keys_json": "{}"});
+        let confirmation = json!({"election_event_id": event.election_event_id, "keys_ceremony_id": keys, "custody_proof_json": "{}"});
+        let tally_input = json!({"election_event_id": event.election_event_id, "tally_session_id": tally});
+        // One missing label still refuses: the member must cover every election
+        // in a shared ceremony. Both stored and currently assigned labels count.
+        for labels in [&[west.as_str()][..], &[east.as_str()][..]] {
+            let claims = label_claims(labels);
+            for (path, body) in [
+                ("/get-custody-request", &keys_input),
+                ("/trustee/request-server-custody", &with_file),
+                ("/confirm-key-custody", &confirmation),
+                ("/custody-proof-signature-status", &keys_input),
+            ] {
+                let response = client
+                    .post(path)
+                    .header(rocket::http::ContentType::JSON)
+                    .header(header(&claims))
+                    .body(body.to_string())
+                    .dispatch()
+                    .await;
+                assert_eq!(
+                    response.status(),
+                    Status::Forbidden,
+                    "{path}: {labels:?}"
+                );
+            }
+        }
+        let response = client
+            .post("/custody-proof-signature-status")
+            .header(rocket::http::ContentType::JSON)
+            .header(header(&label_claims(&[west.as_str()])))
+            .body(tally_input.to_string())
+            .dispatch()
+            .await;
+        assert_eq!(response.status(), Status::Forbidden);
+
+        let mut db = services.hasura.get().await.unwrap();
+        let tx = db.transaction().await.unwrap();
+        authorize_keys_ceremony_permission_labels(
+            &tx,
+            &label_claims(&[west.as_str(), east.as_str()]),
+            &event.election_event_id,
+            &keys.to_string(),
+        )
+        .await
+        .unwrap();
+    }
+
+    #[rocket::async_test]
+    async fn human_members_cannot_use_sealed_trustee_runner_routes() {
+        use crate::route_services::{rows, Services};
+        use protocol_board::BoardName;
+        use sequent_core::types::trustee_keys::TRUSTEE_KEYS_CUSTODY_ANNOTATION;
+        use serde_json::json;
+        use uuid::Uuid;
+
+        let services = Services::on_test_database().await;
+        let client = services.client().await;
+        let event = rows::event(&services.hasura).await;
+        let annotations =
+            json!({TRUSTEE_KEYS_CUSTODY_ANNOTATION: "HSM_SEALED"});
+        rows::execute(
+            &services.hasura,
+            "INSERT INTO sequent_backend.trustee(id,tenant_id,name,annotations) VALUES ($1,$2,'alice',$3)",
+            &[&Uuid::new_v4(), &Uuid::parse_str(&event.tenant_id).unwrap(), &annotations],
+        ).await;
+        let board = BoardName::for_dkg(&Uuid::new_v4());
+        let (status, updates) = crate::route_services::json(
+            client
+                .get("/trustee/event-updates")
+                .header(trustee_header(&event))
+                .dispatch()
+                .await,
+        )
+        .await;
+        assert_eq!(status, Status::Ok);
+        assert_eq!(updates["actions"], json!([]));
+        assert_eq!(updates["boards"], json!([]));
+        assert_eq!(
+            client
+                .get("/trustee/boards")
+                .header(trustee_header(&event))
+                .dispatch()
+                .await
+                .status(),
+            Status::Forbidden,
+        );
+        for (path, body) in [
+            (
+                "/trustee/boards/report".to_owned(),
+                json!({"board": board.as_str(), "kind": "HALTED", "detail": "test"}),
+            ),
+            (format!("/b4/boards/{board}/messages/initiate"), json!({})),
+        ] {
+            let response = client
+                .post(path.as_str())
+                .header(rocket::http::ContentType::JSON)
+                .header(trustee_header(&event))
+                .body(body.to_string())
+                .dispatch()
+                .await;
+            assert_eq!(response.status(), Status::Forbidden, "{path}");
+        }
+        let mut runner =
+            crate::test_claims::Claims::new(&event.tenant_id, "runner")
+                .roles([
+                    Permissions::TRUSTEE_CEREMONY,
+                    Permissions::TRUSTEE_KEYS_REGISTER,
+                ])
+                .azp("trustee-runner-alice")
+                .build();
+        runner.trustee = Some("alice".into());
+        let header = rocket::http::Header::new(
+            "Authorization",
+            format!(
+                "Bearer {}",
+                crate::test_claims::signing::token(
+                    &serde_json::to_value(runner).unwrap()
+                ),
+            ),
+        );
+        assert_eq!(
+            client
+                .get("/trustee/boards")
+                .header(header)
+                .dispatch()
+                .await
+                .status(),
+            Status::Ok
+        );
     }
 
     #[rocket::async_test]

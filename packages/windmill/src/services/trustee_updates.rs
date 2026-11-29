@@ -19,6 +19,7 @@ use sequent_core::types::ceremonies::{
     KeysCeremonyExecutionStatus, TrusteeKeysCustody, TrusteeStatus,
 };
 use sequent_core::types::hasura::core::KeysCeremony;
+use sequent_core::types::permissions::Permissions;
 use sequent_core::types::trustee_keys::{
     TRUSTEE_KEYS_MAX_AUTH_AGE_SECONDS, TRUSTEE_SEALED_KEYS_MARKER_PREFIX,
 };
@@ -816,6 +817,21 @@ async fn open_action(
     }))
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("This sealed custody action requires the trustee's machine account")]
+pub struct TrusteeRunnerRequired;
+
+/// The deployed HSM runner has a dedicated confidential client and the
+/// sealed-key registration role. A member can carry the same trustee
+/// claim, but never receives the runner's copy of a member's token.
+pub fn is_sealed_runner(claims: &JwtClaims, trustee: &str) -> bool {
+    claims.azp == format!("trustee-runner-{trustee}")
+        && claims
+            .hasura_claims
+            .allowed_roles
+            .contains(&Permissions::TRUSTEE_KEYS_REGISTER.to_string())
+}
+
 /// Snapshot discovery plus pending work. Actions are replayed until their
 /// result is acknowledged. A result and a human approval are separate steps.
 /// A trustee whose keys are sealed is also asked to seal the keys of each
@@ -830,6 +846,15 @@ pub async fn event_updates(
         .as_deref()
         .ok_or_else(|| anyhow!("The token carries no trustee claim"))?;
     let trustee = trustee::get_trustee_by_name(tx, tenant, name).await?;
+    let sealed_runner = is_sealed_runner(claims, name);
+    let sealed = trustee::trustee_custody(&trustee)? == TrusteeKeysCustody::HSM_SEALED;
+    if sealed && !sealed_runner {
+        return Ok(TrusteeEventUpdates {
+            boards: vec![],
+            actions: vec![],
+            sealed_boards: None,
+        });
+    }
     let key = action_key(&trustee.id);
     let now = Local::now().timestamp();
     let rows = tx.query("SELECT election_event_id, id, annotations, 'KEYS' AS kind FROM sequent_backend.keys_ceremony WHERE tenant_id=$1 AND annotations ? $2 AND execution_status IN ('IN_PROGRESS','SUCCESS') UNION ALL SELECT election_event_id, id, annotations, 'TALLY' AS kind FROM sequent_backend.tally_session WHERE tenant_id=$1 AND annotations ? $2 AND execution_status IN ('STARTED','CONNECTED') ORDER BY election_event_id,id",
@@ -862,7 +887,7 @@ pub async fn event_updates(
             StoredActionKind::CustodyProof => {
                 TrusteeActionKind::CreateCustodyProof { request: trusted }
             }
-            StoredActionKind::OpenTrusteeKeys => {
+            StoredActionKind::OpenTrusteeKeys if sealed_runner => {
                 match open_action(tx, tenant, &event, &action).await {
                     Ok(Some(open)) => open,
                     Ok(None) => continue,
@@ -872,13 +897,14 @@ pub async fn event_updates(
                     }
                 }
             }
+            StoredActionKind::OpenTrusteeKeys => continue,
         };
         actions.push(TrusteeAction {
             id: action.id,
             action: kind,
         });
     }
-    let sealed_boards = if trustee::trustee_custody(&trustee)? == TrusteeKeysCustody::HSM_SEALED {
+    let sealed_boards = if sealed {
         let mut sealed = Vec::new();
         for ceremony in
             keys_ceremony::get_keys_ceremonies_of_trustee(tx, tenant, &trustee.id).await?
@@ -998,7 +1024,9 @@ pub async fn submit_action_result(
                     .ok_or_else(|| anyhow!("The token carries no trustee claim"))?,
         "The result belongs to another trustee or tenant"
     );
+    let sealed_runner = is_sealed_runner(claims, &result.request.trustee_name);
     if result.id.starts_with(SEAL_ACTION_PREFIX) {
+        ensure!(sealed_runner, TrusteeRunnerRequired);
         return submit_seal_result(tx, claims, result).await;
     }
     let event = &result.request.election_event_id;
@@ -1012,6 +1040,9 @@ pub async fn submit_action_result(
     let key = action_key(&trustee.id);
     let mut action =
         stored(&annotations, &key)?.ok_or_else(|| anyhow!("No requested trustee action"))?;
+    if action.kind == StoredActionKind::OpenTrusteeKeys {
+        ensure!(sealed_runner, TrusteeRunnerRequired);
+    }
     validate_result(&action, &trusted, result)?;
     action.outcome = Some(result.outcome.clone());
     if action.kind == StoredActionKind::OpenTrusteeKeys {

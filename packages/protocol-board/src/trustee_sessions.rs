@@ -714,16 +714,17 @@ mod header_tests {
         let url = format!("http://{}/b4/", listener.local_addr().unwrap());
         let (polled, waiting) = mpsc::sync_channel(1);
         let server = thread::spawn(move || {
-            // The client cannot know the URL yet. Confirm the empty
-            // queue before signalling readiness, independent of scheduling.
+            // The client cannot know the URL yet. Feed that first empty poll
+            // through the real retry path, even if the client connects quickly.
+            let mut accepted = listener.accept();
             assert_eq!(
-                listener.accept().unwrap_err().kind(),
+                accepted.as_ref().unwrap_err().kind(),
                 std::io::ErrorKind::WouldBlock
             );
             polled.send(()).unwrap();
             let deadline = Instant::now() + Duration::from_secs(5);
             let (mut stream, _) = loop {
-                match listener.accept() {
+                match accepted {
                     Ok(connection) => break connection,
                     Err(error)
                         if error.kind() == std::io::ErrorKind::WouldBlock =>
@@ -733,6 +734,7 @@ mod header_tests {
                     }
                     Err(error) => panic!("accept failed: {error}"),
                 }
+                accepted = listener.accept();
             };
             stream.set_nonblocking(false).unwrap();
             stream
