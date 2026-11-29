@@ -4574,6 +4574,53 @@ fn the_admin_portal_imports_survive_a_round_trip_through_the_wizard() {
     );
 }
 
+/// The Roles screen saves the matrix with `TRUE` and `FALSE` as text, and the
+/// plan carries those cells to the build as they are.
+#[test]
+fn a_permission_unticked_on_the_roles_screen_is_not_granted() {
+    let mut plan = sound();
+    plan.platform = vec![serde_json::from_value(serde_json::json!({
+        "name": "Permissions",
+        "key": "permissions",
+        "headers": ["permission", "observer", "manager"],
+        "rows": [
+            {
+                "sheet": "Permissions",
+                "number": 2,
+                "cells": [
+                    ["permission", "election-read"],
+                    ["observer", "TRUE"],
+                    ["manager", "TRUE"]
+                ]
+            },
+            {
+                "sheet": "Permissions",
+                "number": 3,
+                "cells": [
+                    ["permission", "election-write"],
+                    ["observer", "FALSE"],
+                    ["manager", "TRUE"]
+                ]
+            }
+        ]
+    }))
+    .expect("the sheet as the Roles screen saves it")];
+
+    let permissions = compiled(&plan)
+        .role_permissions
+        .expect("a permissions table");
+    assert_eq!(
+        permissions.rows,
+        vec![
+            vec!["observer".to_string(), "election-read".to_string()],
+            vec![
+                "manager".to_string(),
+                "election-read|election-write".to_string()
+            ],
+        ]
+    );
+}
+
 /// A plan with none of them builds exactly what it built before.
 ///
 /// The guard that this is additive: the field exists for every plan, and a plan the
