@@ -71,6 +71,8 @@ const meta = {
         graphql = graphqlBoundary(
             {
                 ...monitoringHandlers({list: args.monitoring}),
+                // The failed seals banner (#4445): no ballot box failed to seal.
+                GetFailedBallotBoxSeals: () => ({data: {sequent_backend_ballot_box_seal: []}}),
                 GetElectionEventStats: () => ({
                     data: {
                         stats: {
