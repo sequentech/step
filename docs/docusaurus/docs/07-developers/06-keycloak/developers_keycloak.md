@@ -296,11 +296,13 @@ localization overrides. It does not expose the realm attribute map. Standard
 username/password login, the username-first page (`login-username.ftl`, with
 identity-provider buttons) and the custom message OTP page render in React.
 Their header keeps the native language selector and the inherited theme's
-`systemVersion`/`systemHash` values (`APP_VERSION`/`APP_HASH`), with server-resolved
-labels. The build information wraps on narrow screens. A Keycloak without
-`APP_VERSION` or `APP_HASH` in its environment resolves the property to an empty
-value (`${env.APP_VERSION:}`) and the header leaves that line out; it never shows
-an unresolved `${...}` reference.
+`systemVersion`/`systemHash` values, with server-resolved labels. `systemVersion`
+is the installed release (`APP_RELEASE`, e.g. `v11.0.0-rc.33`, which deployments
+set from the installed release's metadata), falling back to `APP_VERSION`;
+`systemHash` stays `APP_HASH`, on its own line. The build information wraps on
+narrow screens. A Keycloak without these variables in its environment resolves
+the property to an empty value (`${env.APP_RELEASE,env.APP_VERSION:}`) and the
+header leaves that line out; it never shows an unresolved `${...}` reference.
 The registration form (`register.ftl`) and the pages that end an enrollment
 (`registration-finish.ftl`, `registration-manual-finish.ftl`,
 `registration-rejected-finish.ftl` and `message-finish.ftl`) render in React

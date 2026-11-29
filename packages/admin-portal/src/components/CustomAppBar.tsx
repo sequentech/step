@@ -12,7 +12,7 @@ import {
     setCookie,
     USER_LANGUAGE_COOKIE_NAME,
 } from "@sequentech/ui-core"
-import {SettingsContext} from "@/providers/SettingsContextProvider"
+import {SettingsContext, displayedAppVersion} from "@/providers/SettingsContextProvider"
 import {TenantContext} from "@/providers/TenantContextProvider"
 import {Sequent_Backend_Tenant} from "@/gql/graphql"
 import SequentLogo from "@sequentech/ui-essentials/public/Sequent_logo.svg"
@@ -90,7 +90,7 @@ export const CustomAppBar: React.FC = () => {
             }}
         >
             <Header
-                appVersion={{main: globalSettings.APP_VERSION}}
+                appVersion={{main: displayedAppVersion(globalSettings)}}
                 appHash={{main: globalSettings.APP_HASH}}
                 userProfile={{
                     firstName: authContext.firstName,

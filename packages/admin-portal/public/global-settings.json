@@ -6,6 +6,7 @@
     "HASURA_URL": "http://localhost:8080/v1/graphql",
     "IVR_EMULATOR_BASE_URL": "http://localhost:9002/public/ivr_emulator_wasm",
     "APP_VERSION": "dev",
+    "APP_RELEASE": "",
     "APP_HASH": "dev",
     "DEFAULT_EMAIL_SUBJECT": {
         "en": "Participate in {{election_event.name}}"
