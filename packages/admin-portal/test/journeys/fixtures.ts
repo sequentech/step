@@ -249,6 +249,11 @@ export const test = base.extend<
             },
         }))
         graphql.on("election_events_tree", () => ({data: {sequent_backend_election_event: []}}))
+        // Server-held signing keys (#4450) are not configured unless a journey says so:
+        // members sign with their certificates.
+        graphql.on("SigningServerHeldSigning", () => ({
+            data: {signingServerHeldSigning: {availability: "not-configured"}},
+        }))
         graphql.on("sequent_backend_election_event", () => ({
             data: {
                 sequent_backend_election_event: [],
