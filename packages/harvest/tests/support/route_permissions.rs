@@ -613,6 +613,13 @@ fn cases() -> Vec<Case> {
         case!(UuidTenant, "/signing-reports/requests", {"election_event_id": UUID_EVENT_ID}, [SIGNING_REQUESTS_READ], BACKEND, FORBIDDEN_JSON),
         case!(UuidTenant, "/signing-reports/requests", {"election_event_id": UUID_EVENT_ID}, [SIGN_GENERATE_ELECTION_RETURNS], BACKEND, FORBIDDEN_JSON),
         case!(UuidTenant, "/signing-requests/pdf-prepare", {"request_id": ELECTION_ID, "chain_pem": [PEM]}, [], BACKEND),
+        // Any signed-in member of the tenant asks whether server-held keys
+        // sign here; this server has no member key service.
+        case!(UuidTenant, "/signing-requests/server-held-signing", {}, [], Reply::Json(Status::Ok)),
+        // Without a member key service a server-held approval is refused
+        // before any backend; with one, the request's own sign permission
+        // and the member's recent step-up are checked once it is read.
+        case!(UuidTenant, "/signing-requests/approve-server-held", {"request_id": ELECTION_ID}, [], FORBIDDEN_JSON),
     ]
 }
 
