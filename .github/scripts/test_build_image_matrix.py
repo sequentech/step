@@ -88,7 +88,9 @@ class BuildImageMatrixTests(unittest.TestCase):
                 self.assertEqual(job["uses"], "./.github/workflows/reusable_build_push.yml")
                 self.assertEqual(job["with"].get("push_root", False), name == "release.yml")
 
-    def test_root_ecr_uses_ireland_for_ovcs_and_canada_otherwise(self):
+    def test_pushes_go_to_the_primary_registries_only(self):
+        # One primary per registry (meta#14855); replication or a remote
+        # repository copies to every other region.
         workflow = yaml.safe_load(
             (ROOT / ".github/workflows/reusable_build_push.yml").read_text()
         )
@@ -98,7 +100,7 @@ class BuildImageMatrixTests(unittest.TestCase):
         credentials = steps["Configure AWS credentials (root account)"]
         self.assertEqual(
             credentials["with"]["aws-region"],
-            "${{ github.ref_name == 'ovcs' && 'eu-west-1' || 'ca-central-1' }}",
+            "eu-west-1",
         )
         login = steps["Login to Amazon ECR (root account)"]
         self.assertEqual(login["id"], "root-ecr")
@@ -113,8 +115,28 @@ class BuildImageMatrixTests(unittest.TestCase):
         self.assertEqual(
             push["env"]["ECR_REGISTRY"], "${{ vars.AWS_ECR_REGISTRY_GLOBALDOT }}"
         )
-        self.assertIn("europe-west4-docker.pkg.dev", push["run"])
-        self.assertIn("us-east1-docker.pkg.dev", push["run"])
+        self.assertEqual(
+            steps["Configure AWS credentials"]["with"]["aws-region"], "eu-west-1"
+        )
+        self.assertIn(
+            "europe-docker.pkg.dev/sequent-production/sequent/", push["run"]
+        )
+        self.assertIn(
+            "europe-west4-docker.pkg.dev/sequentech-dev/sequent/", push["run"]
+        )
+        for copy in ("us-east1-docker.pkg.dev", "us-docker.pkg.dev",
+                     "europe-west1-docker.pkg.dev", "ca-central-1", "ca-west-1",
+                     "us-east-1"):
+            self.assertNotIn(copy, push["run"])
+        registries = {
+            step["with"]["registry"]
+            for step in steps.values()
+            if step.get("uses", "").startswith("docker/login-action")
+        }
+        self.assertEqual(
+            registries,
+            {"docker.io", "europe-docker.pkg.dev", "europe-west4-docker.pkg.dev"},
+        )
 
     def test_architect_scope_excludes_delivery(self):
         result = self.select("architect")
