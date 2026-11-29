@@ -1840,6 +1840,7 @@ mod sealed_tests {
         run: impl std::future::Future<Output = T>,
     ) -> (T, String) {
         use tracing::instrument::WithSubscriber as _;
+        use tracing::{subscriber::NoSubscriber, Dispatch};
 
         let logs = Captured::default();
         let writer = logs.clone();
@@ -1849,6 +1850,11 @@ mod sealed_tests {
             .with_span_events(tracing_subscriber::fmt::format::FmtSpan::NEW)
             .with_writer(move || writer.clone())
             .finish();
+        // While a single dispatcher is alive, tracing asks only the default of
+        // the thread that first reaches a callsite whether to log it: a
+        // callsite another test's thread reaches first while this one listens
+        // would be cached as never logged. A second one makes it ask both.
+        let _second = Dispatch::new(NoSubscriber::new());
         let output = async {
             // A callsite another test's thread reached first, with no
             // subscriber listening, may have been cached as never logged: ask
