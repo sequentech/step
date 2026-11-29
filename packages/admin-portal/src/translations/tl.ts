@@ -1411,7 +1411,7 @@ const tagalogTranslation: TranslationType = {
                 sealed: "Nagsara ang botohan noong {{closed}}. Naka-seal na ang mga ballot box: wala nang balotang maidadagdag, mababago o mabubura.",
                 failed: "Nagsara ang botohan noong {{closed}}. May ballot box na hindi na-seal: nananatili itong naka-lock, at nasa logs ang insidente.",
                 closedBySignatures:
-                    "Isinara nina {{names}} gamit ang kanilang mga certificate, signing code {{code}}.",
+                    "Isinara sa pamamagitan ng mga lagda nina {{names}}, signing code {{code}}.",
                 closedByUser: "Isinara ni {{username}}.",
                 closedBySchedule: "Isinara ng nakatakdang pagsasara ng botohan.",
                 column: {

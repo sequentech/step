@@ -112,7 +112,7 @@ export const Sealed: Story = {
         ).toBeVisible()
         await expect(
             canvas.getByText(
-                "Closed by Maria L. Santos and Jose R. Dela Cruz with their certificates, signing code 5D90-A3F7."
+                "Closed by the signatures of Maria L. Santos and Jose R. Dela Cruz, signing code 5D90-A3F7."
             )
         ).toBeVisible()
         const spain = within(await rowOf(canvasElement, "Spain"))

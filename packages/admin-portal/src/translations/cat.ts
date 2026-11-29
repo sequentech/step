@@ -1400,7 +1400,7 @@ const catalanTranslation: TranslationType = {
                 sealed: "La votació s'ha tancat a les {{closed}}. Les urnes estan segellades: no es pot afegir, canviar ni esborrar cap papereta.",
                 failed: "La votació s'ha tancat a les {{closed}}. Una urna no s'ha pogut segellar: continua bloquejada i la incidència consta als registres.",
                 closedBySignatures:
-                    "Tancada per {{names}} amb els seus certificats, codi de signatura {{code}}.",
+                    "Tancada amb les signatures de {{names}}, codi de signatura {{code}}.",
                 closedByUser: "Tancada per {{username}}.",
                 closedBySchedule: "Tancada pel tancament programat de la votació.",
                 column: {
