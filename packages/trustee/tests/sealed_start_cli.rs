@@ -46,7 +46,11 @@ fn refusal(output: &Output) -> String {
 /// the runner makes no request at all.
 #[test]
 fn a_sealed_start_stops_at_an_hsm_ca_file_it_cannot_read() {
-    let error = refusal(&start(|_| {}));
+    let directory = tempfile::tempdir().unwrap();
+    let missing = directory.path().join("hsm-ca.pem");
+    let error = refusal(&start(|command| {
+        command.env("TRUSTEE_HSM_CA_FILE", &missing);
+    }));
     assert!(
         error.contains("cannot read the HSM service's CA file"),
         "{error}"

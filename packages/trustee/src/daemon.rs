@@ -34,7 +34,8 @@ use protocol_board::{
 /// The pause between two cycles.
 const CYCLE_PAUSE: Duration = Duration::from_secs(1);
 
-/// The shortest wait before a seal that failed is attempted again.
+/// The shortest wait between the platform's acknowledgement of a seal that
+/// failed and the seal's next attempt.
 const SEAL_RETRY_PAUSE: Duration = Duration::from_secs(60);
 
 /// Run cycles until SIGTERM or SIGINT, which end the loop between two cycles.
@@ -207,10 +208,10 @@ enum Acknowledged {
     /// The action is answered for good.
     Done,
     /// A seal that failed: the action is answered again, with a new call to
-    /// the HSM service, once [`SEAL_RETRY_PAUSE`] is over. Losing a seal
-    /// loses the ceremony's keys for this trustee, a seal uses no member's
-    /// sign-in, and the platform keeps the first sealed file, so repeating it
-    /// is safe.
+    /// the HSM service, once [`SEAL_RETRY_PAUSE`] has passed since the
+    /// acknowledgement. Losing a seal loses the ceremony's keys for this
+    /// trustee, a seal uses no member's sign-in, and the platform keeps the
+    /// first sealed file, so repeating it is safe.
     SealAgain,
 }
 
@@ -313,28 +314,29 @@ impl SealedRunner {
     /// answer the platform hasn't acknowledged is sent again as it was,
     /// without a second call to the HSM service. An acknowledged action is
     /// not answered again, except a seal that failed, which is attempted
-    /// again, with a new call, once [`SEAL_RETRY_PAUSE`] is over. An open is
-    /// never attempted twice.
+    /// again, with a new call, once [`SEAL_RETRY_PAUSE`] has passed since the
+    /// platform acknowledged the failure. An open is never attempted twice.
+    /// `now` gives the time, in seconds since the Unix epoch.
     async fn act<H: TrusteeKeysService>(
         &mut self,
         platform: &mut PlatformClient,
         keyring: &mut KeyRing,
         hsm: &H,
         action: TrusteeAction,
-        now: u64,
+        now: &dyn Fn() -> u64,
     ) {
         let TrusteeAction { id, action } = action;
         if self.acknowledged.contains(&id) {
             return;
         }
-        if self.seal_again.get(&id).is_some_and(|due| now < *due) {
+        if self.seal_again.get(&id).is_some_and(|due| now() < *due) {
             return;
         }
         let answer = match self.unacknowledged.remove(&id) {
             Some(answer) => answer,
             None => {
                 self.seal_again.remove(&id);
-                match self.answer(keyring, hsm, &id, action, now).await {
+                match self.answer(keyring, hsm, &id, action, now()).await {
                     Some(answer) => answer,
                     None => return,
                 }
@@ -352,7 +354,7 @@ impl SealedRunner {
                     Acknowledged::SealAgain => {
                         info!(action = %id, "the seal failed: it is attempted again in a minute");
                         let due =
-                            now.saturating_add(SEAL_RETRY_PAUSE.as_secs());
+                            now().saturating_add(SEAL_RETRY_PAUSE.as_secs());
                         self.seal_again.insert(id, due);
                     }
                 }
@@ -785,7 +787,7 @@ pub(crate) async fn run_sealed<S: SealedSessions, H: TrusteeKeysService>(
             &mut sessions,
             &hsm,
             &mut runner,
-            unix_now(),
+            &unix_now,
         )
         .await;
         tokio::select! {
@@ -806,15 +808,17 @@ pub(crate) async fn run_sealed<S: SealedSessions, H: TrusteeKeysService>(
 /// the platform has not recorded, register the current identity until it is
 /// taken, answer the actions, follow the list (with the sealed boards only
 /// when the answer has them), end the holds that are over, drop the retired
-/// identities, and advance the sessions. A failed update ends the cycle
-/// with nothing answered, opened or advanced, once the holds that are due
-/// have ended and the sessions over their keys have closed.
+/// identities, close the sessions over keys no longer held, and advance the
+/// rest. A failed update ends the cycle with nothing answered, opened or
+/// advanced, once the holds that are due have ended and the sessions over
+/// their keys have closed. `now` gives the time, in seconds since the Unix
+/// epoch, and is read each time the cycle needs it.
 async fn poll_once_sealed<S: SealedSessions, H: TrusteeKeysService>(
     platform: &mut PlatformClient,
     sessions: &mut S,
     hsm: &H,
     runner: &mut SealedRunner,
-    now: u64,
+    now: &dyn Fn() -> u64,
 ) {
     for report in sessions.pending_reports() {
         match platform.report(&report).await {
@@ -840,7 +844,7 @@ async fn poll_once_sealed<S: SealedSessions, H: TrusteeKeysService>(
             error!("fetching this trustee's event updates: {err:#}");
             // Opened keys are not held past their deadline while the
             // platform cannot be reached.
-            runner.end_due_holds(sessions.keyring_mut(), now);
+            runner.end_due_holds(sessions.keyring_mut(), now());
             sessions.close_unheld();
             return;
         }
@@ -856,8 +860,9 @@ async fn poll_once_sealed<S: SealedSessions, H: TrusteeKeysService>(
         Some(sealed) => sessions.reconcile_sealed(&boards, sealed).await,
         None => sessions.reconcile(&boards).await,
     }
-    runner.follow_holds(sessions.keyring_mut(), &boards, now);
+    runner.follow_holds(sessions.keyring_mut(), &boards, now());
     runner.retire(sessions.keyring_mut(), &boards, sealed_boards.as_deref());
+    sessions.close_unheld();
     sessions.advance().await;
 }
 
@@ -869,6 +874,7 @@ mod sealed_tests {
 
     use std::cell::RefCell;
     use std::io;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, Mutex};
 
     use protocol_board::sealed_keys::{
@@ -880,7 +886,9 @@ mod sealed_tests {
 
     use super::*;
     use crate::hsm::HsmFailure;
-    use crate::platform::tests::{graphql_body, platform, Request, TOKEN};
+    use crate::platform::tests::{
+        graphql_body, platform, platform_with, Request, TOKEN,
+    };
 
     const NAME: &str = "trustee1";
     const ACKNOWLEDGED: &str =
@@ -971,6 +979,8 @@ mod sealed_tests {
         /// The sessions a test opened, by board, with the identity each takes
         /// part with.
         open: BTreeMap<BoardName, TrusteePublicKeys>,
+        /// The boards of the sessions open when the sessions last advanced.
+        open_when_advanced: Vec<BoardName>,
     }
 
     fn names(list: &[TrusteeBoard]) -> Vec<BoardName> {
@@ -1013,6 +1023,7 @@ mod sealed_tests {
 
         async fn advance(&mut self) {
             self.advanced += 1;
+            self.open_when_advanced = self.open.keys().cloned().collect();
         }
     }
 
@@ -1159,7 +1170,18 @@ mod sealed_tests {
         hsm: &FakeHsm,
         runner: &mut SealedRunner,
     ) {
-        poll_once_sealed(client, sessions, hsm, runner, NOW).await;
+        cycle_at(client, sessions, hsm, runner, NOW).await;
+    }
+
+    /// A cycle whose time is `now` throughout.
+    async fn cycle_at<S: SealedSessions>(
+        client: &mut PlatformClient,
+        sessions: &mut S,
+        hsm: &FakeHsm,
+        runner: &mut SealedRunner,
+        now: u64,
+    ) {
+        poll_once_sealed(client, sessions, hsm, runner, &|| now).await;
     }
 
     #[tokio::test]
@@ -1331,15 +1353,12 @@ mod sealed_tests {
             (200, &later),
         ]);
         let hsm = FakeHsm::opening(Ok(opened_keys(&sealed)));
-        poll_once_sealed(&mut client, &mut sessions, &hsm, &mut runner, NOW)
-            .await;
+        cycle_at(&mut client, &mut sessions, &hsm, &mut runner, NOW).await;
         let almost = NOW + MAX_HOLD.as_secs() - 1;
-        poll_once_sealed(&mut client, &mut sessions, &hsm, &mut runner, almost)
-            .await;
+        cycle_at(&mut client, &mut sessions, &hsm, &mut runner, almost).await;
         assert!(sessions.keyring.holds(&board(TALLY)));
         let due = NOW + MAX_HOLD.as_secs();
-        poll_once_sealed(&mut client, &mut sessions, &hsm, &mut runner, due)
-            .await;
+        cycle_at(&mut client, &mut sessions, &hsm, &mut runner, due).await;
         assert!(!sessions.keyring.holds(&board(TALLY)));
         assert!(sessions.keyring.by_public_keys(&keys).is_none());
         assert!(runner.held.is_empty());
@@ -1584,11 +1603,10 @@ mod sealed_tests {
         )));
         let retry = SEAL_RETRY_PAUSE.as_secs();
 
-        poll_once_sealed(&mut client, &mut sessions, &hsm, &mut runner, NOW)
-            .await;
+        cycle_at(&mut client, &mut sessions, &hsm, &mut runner, NOW).await;
         assert_eq!(hsm.seals.borrow().len(), 1);
         assert_eq!(runner.current, current);
-        poll_once_sealed(
+        cycle_at(
             &mut client,
             &mut sessions,
             &hsm,
@@ -1598,21 +1616,15 @@ mod sealed_tests {
         .await;
         assert_eq!(hsm.seals.borrow().len(), 1, "not within the minute");
         *hsm.sealed.borrow_mut() = Some(Ok(sealed_file()));
-        poll_once_sealed(
-            &mut client,
-            &mut sessions,
-            &hsm,
-            &mut runner,
-            NOW + retry,
-        )
-        .await;
+        cycle_at(&mut client, &mut sessions, &hsm, &mut runner, NOW + retry)
+            .await;
         assert_eq!(hsm.seals.borrow().len(), 2, "attempted again");
         // The success rotates the identity as a first success does.
         assert_ne!(runner.current, current);
         assert_eq!(runner.registration, RegistrationState::Pending);
         assert!(sessions.keyring.by_public_keys(&current).is_some());
         assert!(sessions.keyring.by_public_keys(&runner.current).is_some());
-        poll_once_sealed(
+        cycle_at(
             &mut client,
             &mut sessions,
             &hsm,
@@ -1650,14 +1662,7 @@ mod sealed_tests {
         )));
 
         for now in [NOW, NOW + SEAL_RETRY_PAUSE.as_secs(), NOW + 86_400] {
-            poll_once_sealed(
-                &mut client,
-                &mut sessions,
-                &hsm,
-                &mut runner,
-                now,
-            )
-            .await;
+            cycle_at(&mut client, &mut sessions, &hsm, &mut runner, now).await;
         }
 
         let calls = server.join().unwrap();
@@ -1767,6 +1772,7 @@ mod sealed_tests {
         cycle(&mut client, &mut sessions, &hsm, &mut runner).await;
         let new = runner.current.clone();
         assert_ne!(new, old);
+        sessions.open.insert(board(DKG), old.clone());
         for expected_old_held in [true, true, true, false] {
             cycle(&mut client, &mut sessions, &hsm, &mut runner).await;
             assert_eq!(
@@ -1787,6 +1793,9 @@ mod sealed_tests {
         }
         assert_eq!(runner.registration, RegistrationState::Registered);
         assert!(runner.retiring.is_empty());
+        // The session over the dropped identity closed before the sessions
+        // advanced.
+        assert!(sessions.open_when_advanced.is_empty());
     }
 
     #[tokio::test]
@@ -2120,19 +2129,11 @@ mod sealed_tests {
         let due = NOW + MAX_HOLD.as_secs();
 
         for now in [NOW, due - 1] {
-            poll_once_sealed(
-                &mut client,
-                &mut sessions,
-                &hsm,
-                &mut runner,
-                now,
-            )
-            .await;
+            cycle_at(&mut client, &mut sessions, &hsm, &mut runner, now).await;
             assert!(sessions.keyring.holds(&board(TALLY)));
             assert_eq!(runner.held.get(&board(TALLY)), Some(&false));
         }
-        poll_once_sealed(&mut client, &mut sessions, &hsm, &mut runner, due)
-            .await;
+        cycle_at(&mut client, &mut sessions, &hsm, &mut runner, due).await;
 
         assert!(!sessions.keyring.holds(&board(TALLY)));
         assert!(sessions.keyring.by_public_keys(&keys).is_none());
@@ -2171,24 +2172,15 @@ mod sealed_tests {
         let hsm = FakeHsm::opening(Ok(opened_keys(&sealed)));
         let due = NOW + MAX_HOLD.as_secs();
 
-        poll_once_sealed(&mut client, &mut sessions, &hsm, &mut runner, NOW)
-            .await;
+        cycle_at(&mut client, &mut sessions, &hsm, &mut runner, NOW).await;
         sessions.open.insert(board(TALLY), keys.clone());
         sessions
             .open
             .insert(board(OTHER_DKG), runner.current.clone());
-        poll_once_sealed(
-            &mut client,
-            &mut sessions,
-            &hsm,
-            &mut runner,
-            due - 1,
-        )
-        .await;
+        cycle_at(&mut client, &mut sessions, &hsm, &mut runner, due - 1).await;
         assert!(sessions.keyring.holds(&board(TALLY)));
         assert_eq!(sessions.open.len(), 2);
-        poll_once_sealed(&mut client, &mut sessions, &hsm, &mut runner, due)
-            .await;
+        cycle_at(&mut client, &mut sessions, &hsm, &mut runner, due).await;
 
         assert!(!sessions.keyring.holds(&board(TALLY)));
         assert!(sessions.keyring.by_public_keys(&keys).is_none());
@@ -2201,6 +2193,177 @@ mod sealed_tests {
         assert_eq!(sessions.reconciled.len(), 1);
         assert_eq!(sessions.advanced, 1);
         assert_eq!(server.join().unwrap().len(), 5);
+    }
+
+    /// A clock the test and the fake platform move, and the cycle reads.
+    fn shared_clock(start: u64) -> Arc<AtomicU64> {
+        Arc::new(AtomicU64::new(start))
+    }
+
+    /// The pause before a failed seal is attempted again starts when the
+    /// platform acknowledges the failure, not when the cycle began.
+    #[tokio::test]
+    async fn a_failed_seals_pause_starts_when_the_platform_acknowledges_the_failure(
+    ) {
+        let mut sessions = FakeSessions::default();
+        let mut runner = registered(&mut sessions);
+        let current = runner.current.clone();
+        let answer = updates(
+            &[(DKG, None)],
+            vec![seal_action("seal", request(&current, None))],
+            Some(&[]),
+        );
+        let acknowledged_at = NOW + 30;
+        let clock = shared_clock(NOW);
+        let moved = Arc::clone(&clock);
+        let (mut client, server) = platform_with(
+            vec![
+                (200, TOKEN),
+                (200, &answer),
+                (200, ACKNOWLEDGED),
+                (200, &answer),
+            ],
+            // The failed result is acknowledged 30 seconds into the cycle.
+            move |request| {
+                if request == 2 {
+                    moved.store(acknowledged_at, Ordering::SeqCst);
+                }
+            },
+        );
+        let hsm = FakeHsm::sealing(Err(failure(
+            TrusteeActionFailure::HsmUnavailable,
+            "The HSM service answered 503 (device): busy",
+        )));
+        let now = || clock.load(Ordering::SeqCst);
+        let retry = SEAL_RETRY_PAUSE.as_secs();
+
+        poll_once_sealed(&mut client, &mut sessions, &hsm, &mut runner, &now)
+            .await;
+        assert_eq!(
+            runner.seal_again.get("seal"),
+            Some(&(acknowledged_at + retry))
+        );
+        clock.store(NOW + retry, Ordering::SeqCst);
+        poll_once_sealed(&mut client, &mut sessions, &hsm, &mut runner, &now)
+            .await;
+
+        assert_eq!(
+            hsm.seals.borrow().len(),
+            1,
+            "not attempted again within a minute of the acknowledgement"
+        );
+        assert_eq!(server.join().unwrap().len(), 4);
+    }
+
+    /// A hold whose deadline passes while the update is on its way ends in
+    /// that cycle, whether the update fails or answers.
+    #[tokio::test]
+    async fn a_hold_due_by_the_time_the_update_returns_ends_in_that_cycle() {
+        let sealed = TrusteeSecrets::generate();
+        let keys = sealed.public_keys().unwrap();
+        let listed = [(DKG, None), (TALLY, Some(DKG))];
+        let first = updates(
+            &listed,
+            vec![open_action(
+                "tally",
+                request(&keys, Some("tally")),
+                sealed_file(),
+                tally_purpose(),
+                Some(TALLY),
+            )],
+            Some(&[DKG]),
+        );
+        let later = updates(&listed, Vec::new(), Some(&[DKG]));
+        let due = NOW + MAX_HOLD.as_secs();
+        for (case, update) in
+            [("fails", (503, "unavailable")), ("answers", (200, &*later))]
+        {
+            let mut sessions = FakeSessions::default();
+            let mut runner = registered(&mut sessions);
+            let clock = shared_clock(NOW);
+            let moved = Arc::clone(&clock);
+            let (mut client, server) = platform_with(
+                vec![(200, TOKEN), (200, &first), (200, ACKNOWLEDGED), update],
+                // The second cycle's update returns once the hold is due.
+                move |request| {
+                    if request == 3 {
+                        moved.store(due, Ordering::SeqCst);
+                    }
+                },
+            );
+            let hsm = FakeHsm::opening(Ok(opened_keys(&sealed)));
+            let now = || clock.load(Ordering::SeqCst);
+
+            poll_once_sealed(
+                &mut client,
+                &mut sessions,
+                &hsm,
+                &mut runner,
+                &now,
+            )
+            .await;
+            sessions.open.insert(board(TALLY), keys.clone());
+            clock.store(due - 1, Ordering::SeqCst);
+            poll_once_sealed(
+                &mut client,
+                &mut sessions,
+                &hsm,
+                &mut runner,
+                &now,
+            )
+            .await;
+
+            assert!(!sessions.keyring.holds(&board(TALLY)), "{case}");
+            assert!(sessions.keyring.by_public_keys(&keys).is_none(), "{case}");
+            assert!(runner.held.is_empty(), "{case}");
+            assert!(sessions.open.is_empty(), "{case}");
+            assert_eq!(server.join().unwrap().len(), 4, "{case}");
+        }
+    }
+
+    /// A hold that ends in a cycle whose update answers closes the session
+    /// over its keys before the sessions advance; a session over keys still
+    /// held stays.
+    #[tokio::test]
+    async fn a_session_over_keys_whose_hold_ended_closes_before_the_sessions_advance(
+    ) {
+        let mut sessions = FakeSessions::default();
+        let mut runner = registered(&mut sessions);
+        let sealed = TrusteeSecrets::generate();
+        let keys = sealed.public_keys().unwrap();
+        let listed = [(DKG, None), (OTHER_DKG, None), (TALLY, Some(DKG))];
+        let first = updates(
+            &listed,
+            vec![open_action(
+                "tally",
+                request(&keys, Some("tally")),
+                sealed_file(),
+                tally_purpose(),
+                Some(TALLY),
+            )],
+            Some(&[DKG]),
+        );
+        let later = updates(&listed, Vec::new(), Some(&[DKG]));
+        let (mut client, server) = platform(vec![
+            (200, TOKEN),
+            (200, &first),
+            (200, ACKNOWLEDGED),
+            (200, &later),
+        ]);
+        let hsm = FakeHsm::opening(Ok(opened_keys(&sealed)));
+        let due = NOW + MAX_HOLD.as_secs();
+
+        cycle_at(&mut client, &mut sessions, &hsm, &mut runner, NOW).await;
+        sessions.open.insert(board(TALLY), keys.clone());
+        sessions
+            .open
+            .insert(board(OTHER_DKG), runner.current.clone());
+        cycle_at(&mut client, &mut sessions, &hsm, &mut runner, due).await;
+
+        assert!(!sessions.keyring.holds(&board(TALLY)));
+        assert_eq!(sessions.open_when_advanced, vec![board(OTHER_DKG)]);
+        assert_eq!(sessions.advanced, 2);
+        server.join().unwrap();
     }
 
     /// The ring keeps one identity per signing key: opened keys that pair
@@ -2289,14 +2452,7 @@ mod sealed_tests {
         let hsm = FakeHsm::default();
 
         for _ in 0..2 {
-            poll_once_sealed(
-                &mut client,
-                &mut sessions,
-                &hsm,
-                &mut runner,
-                NOW,
-            )
-            .await;
+            cycle_at(&mut client, &mut sessions, &hsm, &mut runner, NOW).await;
         }
 
         assert_eq!(server.join().unwrap().len(), 4);
@@ -2339,14 +2495,7 @@ mod sealed_tests {
         let hsm = FakeHsm::default();
 
         for _ in 0..4 {
-            poll_once_sealed(
-                &mut client,
-                &mut sessions,
-                &hsm,
-                &mut runner,
-                NOW,
-            )
-            .await;
+            cycle_at(&mut client, &mut sessions, &hsm, &mut runner, NOW).await;
         }
 
         let calls = server.join().unwrap();
