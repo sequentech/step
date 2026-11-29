@@ -255,6 +255,14 @@ export const test = base.extend<
                 sequent_backend_election_event_aggregate: {aggregate: {count: 0}},
             },
         }))
+        // Ballot box seals (#4445): events seal at close unless their presentation
+        // says otherwise, so dashboards, menus and tallies read the seals. By
+        // default no box is sealed and none failed; a journey that needs seals
+        // answers them itself (publishedBallotBoxes).
+        graphql.on("GetBallotBoxSeals", () => ({data: {sequent_backend_ballot_box_seal: []}}))
+        graphql.on("GetEventBallotBoxSeals", () => ({data: {sequent_backend_ballot_box_seal: []}}))
+        graphql.on("GetFailedBallotBoxSeals", () => ({data: {sequent_backend_ballot_box_seal: []}}))
+        graphql.on("GetBallotBoxAreas", () => ({data: {sequent_backend_ballot_style: []}}))
         // Validate at request time so advancing the clock does not retroactively expire prior reads.
         const handleGraphQL = graphql.handle.bind(graphql)
         graphql.handle = async (request) => {
@@ -301,4 +309,61 @@ export const test = base.extend<
         }
     },
 })
+/** A ballot box of an election, by its area. */
+export interface BallotBox {
+    electionId: string
+    areaId: string
+    areaName: string
+}
+
+/**
+ * Every given ballot box is sealed and its seal published on the bulletin
+ * board, as after a Seal at close event's close: tallies may start (#4445).
+ */
+export function publishedBallotBoxes(portal: AdminPortal, eventId: string, boxes: BallotBox[]) {
+    const at = new Date(portal.now).toISOString()
+    portal.graphql.on("GetBallotBoxSeals", ({variables}) => {
+        const electionIds = (variables.electionIds as string[] | undefined) ?? []
+        return {
+            data: {
+                sequent_backend_ballot_box_seal: boxes
+                    .filter(
+                        (box) =>
+                            variables.electionEventId === eventId &&
+                            electionIds.includes(box.electionId)
+                    )
+                    .map((box, index) => ({
+                        id: `5ea10000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+                        election_id: box.electionId,
+                        area_id: box.areaId,
+                        area: {id: box.areaId, name: box.areaName},
+                        area_name: box.areaName,
+                        status: "published",
+                        closed_at: at,
+                        grace_deadline: at,
+                        closed_by: {kind: "scheduled"},
+                        sealed_at: at,
+                        ballots_in_box: 0,
+                        ballots_counted: 0,
+                        seal_hash: "0".repeat(128),
+                        failure_reason: null,
+                        public_document_id: null,
+                        public_path: null,
+                        published_at: at,
+                        last_attempt_at: at,
+                        waiting_reason: null,
+                    })),
+            },
+        }
+    })
+    portal.graphql.on("GetEventBallotBoxSeals", ({variables}) => ({
+        data: {
+            sequent_backend_ballot_box_seal:
+                variables.electionEventId === eventId && boxes.length
+                    ? [{id: "5ea10000-0000-4000-8000-000000000001"}]
+                    : [],
+        },
+    }))
+}
+
 export {expect}
