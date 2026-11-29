@@ -26,6 +26,7 @@ use sequent_core::types::trustee_keys::{
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::sync::Once;
 use uuid::Uuid;
 use windmill::services::ceremonies::keys_ceremony::get_custody_request;
 use windmill::services::trustee_registration::TrusteeKeysError;
@@ -43,8 +44,16 @@ struct Fixture {
     claims: JwtClaims,
 }
 
+/// The vault keeps the sealed files and the opens' tokens, encrypted with the
+/// deployment's master secret.
+fn master_secret() {
+    static SET: Once = Once::new();
+    SET.call_once(|| std::env::set_var("MASTER_SECRET", "5a".repeat(32)));
+}
+
 impl Fixture {
     async fn new(tx: &Transaction<'_>) -> Self {
+        master_secret();
         let tenant = Uuid::new_v4();
         let event = Uuid::new_v4();
         let keys = Uuid::new_v4();
