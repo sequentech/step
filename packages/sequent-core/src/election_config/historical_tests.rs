@@ -6070,3 +6070,63 @@ fn postqual_source_name_requires_an_exact_unique_source_and_post_pair() {
     });
     assert!(adapt(&sql, &wrong, &selected_postqual(&sql, &wrong)).is_err());
 }
+
+#[test]
+fn postqual_locations_keep_hyphenated_jurisdictions_and_reject_disagreeing_posts(
+) {
+    assert_eq!(
+        location("EAST-ISLAND - POST PCG", "POST PCG").0,
+        "East-Island/Post PCG"
+    );
+    assert_eq!(
+        location("EAST-ISLAND", "POST PCG").0,
+        "East-Island/Post PCG"
+    );
+    assert_eq!(
+        location("EAST-ISLAND-POST PCG", "POST PCG").0,
+        "East-Island/Post PCG"
+    );
+    let (sql, base, _) = postqual_location_fixture();
+    let wrong = changed_workbook(&base, |s| {
+        set(
+            &mut sheet_mut(s, "areas").rows[0],
+            "name",
+            json!("MAINLAND - SOUTH PCG"),
+        )
+    });
+    refused_code(
+        &sql,
+        &wrong,
+        &selected_postqual(&sql, &wrong),
+        Code::ConflictingColumns,
+    );
+}
+
+#[test]
+fn historical_location_options_reject_malformed_validators_without_replacing_the_rest(
+) {
+    let (sql, base, mut realm) = postqual_location_fixture();
+    let slot = &mut realm["components"]
+        ["org.keycloak.userprofile.UserProfileProvider"][0]["config"]
+        ["kc.user.profile.config"][0];
+    let mut profile: Value =
+        serde_json::from_str(slot.as_str().unwrap()).unwrap();
+    profile["attributes"][0]["validations"]["options"] =
+        json!("not an options validator");
+    *slot = json!(profile.to_string());
+    let adapted = adapt(&sql, &base, &selected_postqual(&sql, &base)).unwrap();
+    let options = BuildOptions {
+        base_export: Some(json!({"keycloak_event_realm":realm})),
+        ..Default::default()
+    };
+    let errors = build(
+        &adapted.workbook,
+        &TemplateSet::builtin().unwrap(),
+        &options,
+        &Sources::default(),
+    )
+    .err()
+    .expect("malformed restrictions must not become a usable package");
+    assert!(errors.problems.iter().any(|p| p.code == Code::InvalidValue
+        && p.message.contains("options validator")));
+}

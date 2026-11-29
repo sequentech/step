@@ -7,6 +7,8 @@ use super::sheet::Origin;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 
+pub const PROFILE: &str = "legacy-seat-v1";
+
 /// Title-case one word the way Python's `str.title()` does: the first letter after
 /// any non-letter is upper-cased, the rest lower-cased.
 fn title_word(word: &str) -> String {
@@ -69,6 +71,10 @@ fn place_word(word: &str) -> String {
 
 /// A place as a voter reads it: `ABU DHABI` is `Abu Dhabi`, every word title-cased
 /// the way [`format_embassy`] does all but a post's last one.
+#[cfg(all(
+    feature = "election_config_xlsx",
+    feature = "election_config_archive"
+))]
 pub(super) fn format_place(value: &str) -> String {
     value
         .split_whitespace()
@@ -81,7 +87,18 @@ pub(super) fn format_place(value: &str) -> String {
 pub(super) fn location(name: &str, post: &str) -> (String, String) {
     let embassy = format_embassy(post);
     let full = format_embassy(name);
-    let country = full.split('-').next().unwrap_or("").trim();
+    // A hyphen inside a jurisdiction is not the country/Post separator.
+    // The older compact form (COUNTRY-POST) is recognized only if the
+    // suffix really is the assigned post.
+    let country = full
+        .split_once(" - ")
+        .map(|(country, _)| country)
+        .or_else(|| {
+            let (country, last) = full.rsplit_once('-')?;
+            (format_embassy(last) == embassy).then_some(country)
+        })
+        .unwrap_or(&full)
+        .trim();
     (format!("{country}/{embassy}"), embassy)
 }
 
@@ -100,7 +117,7 @@ pub(super) fn sync(
     else {
         return Ok(());
     };
-    if source["profile"] != "legacy-seat-v1"
+    if source["profile"] != PROFILE
         || source["sourceSchema"] != "post-qualification"
     {
         return Ok(());
@@ -150,6 +167,12 @@ pub(super) fn sync(
         .ok_or_else(|| {
             invalid("the event realm user profile has no attributes array")
         })?;
+    if !attributes
+        .iter()
+        .any(|a| matches!(a["name"].as_str(), Some("country" | "embassy")))
+    {
+        return Ok(());
+    }
     let mut countries = BTreeSet::new();
     let mut posts = BTreeSet::new();
     for area in areas.as_array().into_iter().flatten() {

@@ -10,6 +10,13 @@
 //! ([`SourceSchema`]). The workbook may be a full one, for one dump, or a
 //! defaults workbook without an `Elections` sheet, whose elections and areas are
 //! derived from the SQL so that one workbook serves any dump.
+//!
+//! In a full PostQualification workbook, `Elections.election_post` selects the
+//! exact SQL polling place. An area may use `Areas.source_name` for the raw
+//! historical lookup (barangay, or municipality when the barangay is the post)
+//! and `description` for that exact polling place. Its `name` can then be the
+//! reviewed jurisdiction or `JURISDICTION - POST`, independently of the SQL
+//! spelling. Without `source_name` the legacy name-based join is unchanged.
 
 use super::{
     problem::{Code, Problem, Report},
@@ -32,7 +39,7 @@ mod sql_columns;
 pub use schema::SourceSchema;
 pub(crate) use sql_columns::SqlColumnCredentials;
 
-pub const PROFILE: &str = "legacy-seat-v1";
+pub use super::historical_locations::PROFILE;
 /// The default language of the built-in event and election templates, used for
 /// a row whose workbook sets none.
 const TEMPLATE_LANGUAGE: &str = "en";
@@ -1044,7 +1051,7 @@ fn workbook_index(
 #[derive(Default)]
 struct FullAreaIndex {
     named: BTreeMap<String, usize>,
-    qualified: BTreeMap<(String, String), usize>,
+    qualified: BTreeMap<String, BTreeMap<String, usize>>,
 }
 impl FullAreaIndex {
     fn new(rows: &[Row], schema: SourceSchema) -> Result<Self, Problem> {
@@ -1055,15 +1062,27 @@ impl FullAreaIndex {
             let (duplicate, column) = if qualified {
                 let origin = r.origin(Some("source_name"));
                 if schema != SourceSchema::PostQualification {
-                    return Err(Problem::error(Code::InvalidValue,origin.to_string(),
-                        "source_name is only defined for a full post-qualification workbook").at(&origin));
+                    return Err(Problem::error(
+                        Code::InvalidValue,
+                        origin.to_string(),
+                        "source_name requires a full post-qualification workbook",
+                    ).at(&origin));
+                }
+                let post = text(r, "description")?;
+                if let Some((_, label)) = name.split_once(" - ") {
+                    if format_embassy(label) != format_embassy(&post) {
+                        let origin = r.origin(Some("name"));
+                        return Err(Problem::error(
+                            Code::ConflictingColumns, origin.to_string(),
+                            "the post in the area display name differs from description",
+                        ).at(&origin));
+                    }
                 }
                 (
                     out.qualified
-                        .insert(
-                            (text(r, "source_name")?, text(r, "description")?),
-                            i,
-                        )
+                        .entry(text(r, "source_name")?)
+                        .or_default()
+                        .insert(post, i)
                         .is_some(),
                     "source_name",
                 )
@@ -1087,9 +1106,15 @@ impl FullAreaIndex {
         source: &str,
         post: &str,
     ) -> Result<Option<usize>, Problem> {
-        match (self.qualified.get(&(source.to_owned(),post.to_owned())),self.named.get(source)) {
-            (Some(_),Some(_))=>Err(Problem::error(Code::ConflictingColumns,"sheet Areas column source_name","both a qualified source_name/post and a legacy name match this precinct")),
-            (a,b)=>Ok(a.or(b).copied()),
+        let qualified =
+            self.qualified.get(source).and_then(|posts| posts.get(post));
+        match (qualified, self.named.get(source)) {
+            (Some(_), Some(_)) => Err(Problem::error(
+                Code::ConflictingColumns,
+                "sheet Areas column source_name",
+                "a qualified source_name/post and a legacy name both match this precinct",
+            )),
+            (a,b) => Ok(a.or(b).copied()),
         }
     }
 }
@@ -2031,8 +2056,12 @@ fn map(
             if arows[index].get("source_name").is_some()
                 && automatic != Some(index)
             {
-                return Err(Problem::error(Code::ConflictingColumns, "historical decisions areaMappings",
-                    "explicit area mapping disagrees with the workbook source_name and post").into());
+                return Err(Problem::error(
+                    Code::ConflictingColumns,
+                    "historical decisions areaMappings",
+                    "explicit area mapping disagrees with source_name and post",
+                )
+                .into());
             }
             arows[index].clone()
         } else {
