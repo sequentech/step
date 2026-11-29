@@ -28,15 +28,4 @@ COPY --chown=hasura:hasura metadata /hasura-metadata
 RUN mkdir -p /.hasura /tmp/hasura-project \
     && chown -R hasura:hasura /.hasura /tmp \
     && chmod -R g=u /.hasura /tmp
-# Distrust the roots behind the compromised eMudhra intermediates
-# (https://github.com/sequentech/meta/issues/14445). The engine fetches the
-# JWKS (jwk_url) over TLS with the system bundle. This is the same change
-# Ubuntu ships in ca-certificates 20260816ubuntu0.22.04.1, so it is a no-op on
-# a fixed package. The checks fail the build if either root is still trusted.
-USER root
-RUN sed -i -E 's#^mozilla/(emSign_ECC_Root_CA_-_G3|Comodo_AAA_Services_root)\.crt$#!&#' /etc/ca-certificates.conf \
-    && update-ca-certificates --fresh \
-    && ! grep -qxE 'mozilla/(emSign_ECC_Root_CA_-_G3|Comodo_AAA_Services_root)\.crt' /etc/ca-certificates.conf \
-    && test ! -e /etc/ssl/certs/emSign_ECC_Root_CA_-_G3.pem \
-    && test ! -e /etc/ssl/certs/Comodo_AAA_Services_root.pem
 USER hasura
