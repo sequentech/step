@@ -1,6 +1,11 @@
 table:
     name: electoral_log_checkpoint
     schema: sequent_backend
+configuration:
+    column_config:
+        log_uid:
+            comment: 'Identity of the Trellis log: the event''s board, or a sealed log it continues after an import.'
+    comment: Signed checkpoints of election event electoral logs, kept outside the electoral-log database. The application only inserts rows.
 select_permissions:
     - comment: ""
       permission:
