@@ -600,7 +600,7 @@ mod tests {
             (format!("/b4/boards/{board}/messages/initiate"), json!({})),
         ] {
             let response = client
-                .post(&path)
+                .post(path.as_str())
                 .header(rocket::http::ContentType::JSON)
                 .header(trustee_header(&event))
                 .body(body.to_string())

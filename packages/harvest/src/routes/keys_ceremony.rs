@@ -336,7 +336,7 @@ fn custody_request_download_error(
 }
 
 // The trustee custody action
-#[instrument(skip(claims))]
+#[instrument(skip(claims, services))]
 #[post("/get-custody-request", format = "json", data = "<body>")]
 pub async fn get_custody_request(
     body: Json<GetCustodyRequestInput>,
