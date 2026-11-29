@@ -18,6 +18,7 @@ use crate::ports::tally_ceremony::BallotBoxSealState;
 use crate::postgres::ballot_box_seal::{get_for_box, list_for_elections, BallotBoxSealStatus};
 use crate::postgres::tally_session_contest::get_tally_session_contests;
 use crate::services::ballot_box_seal::publish::sha256_hex;
+use crate::services::ballot_box_seal::seal_policy;
 use crate::services::ceremonies::tally_validation::{
     validate_sealed_boxes_tallied, ExpectedBallotBox,
 };
@@ -55,7 +56,6 @@ use voting_crypto::RecordDeserialize;
 use voting_crypto::RistrettoCtx;
 
 /// The event presentation key of the ballot box seal policy.
-const BALLOT_BOX_SEAL_POLICY_KEY: &str = "ballot_box_seal_policy";
 /// Prefix of the delivery id of a `TallyBallotBoxVerified` entry.
 const VERIFIED_DELIVERY_PREFIX: &str = "tally-box-verified";
 /// Prefix of the delivery id of a `TallyBallotBoxRejected` entry.
@@ -65,21 +65,13 @@ const SEAL_PRESENCE_READ_LIMIT: i64 = 1;
 const BOARD_RETRIES: usize = 5;
 const BOARD_INITIAL_BACKOFF: Duration = Duration::from_millis(100);
 
-/// The event's ballot box seal policy: `SEAL_AT_CLOSE` only when the
-/// presentation sets it, `DO_NOT_SEAL` otherwise. It reads the one field, the
-/// same one the policy-lock trigger compares, so another presentation field
-/// that does not parse can't turn the seal check off.
+/// The event's ballot box seal policy, as [`seal_policy`] reads it:
+/// `DO_NOT_SEAL` only when the presentation sets it, `SEAL_AT_CLOSE`
+/// otherwise. It reads the one field, the same one the policy-lock trigger
+/// compares, so another presentation field that does not parse can't turn
+/// the seal check off.
 pub fn event_ballot_box_seal_policy(election_event: &ElectionEvent) -> BallotBoxSealPolicy {
-    match election_event
-        .presentation
-        .as_ref()
-        .and_then(|presentation| presentation.get(BALLOT_BOX_SEAL_POLICY_KEY))
-        .cloned()
-        .map(serde_json::from_value::<BallotBoxSealPolicy>)
-    {
-        Some(Ok(BallotBoxSealPolicy::SEAL_AT_CLOSE)) => BallotBoxSealPolicy::SEAL_AT_CLOSE,
-        _ => BallotBoxSealPolicy::DO_NOT_SEAL,
-    }
+    seal_policy(election_event)
 }
 
 /// The event's electoral-log database and board: where the seals and the

@@ -714,6 +714,59 @@ pub async fn list_open_work_ids(
     rows.into_iter().map(|row| Ok(row.try_get(0)?)).collect()
 }
 
+/// One seal id per event whose seals are all `published` and that has no
+/// document named `database_record_name` yet: the events whose ballot
+/// database the dispatcher seals, through one of their boxes. At most
+/// `limit`, in random order.
+#[instrument(skip(transaction), err)]
+pub async fn list_database_seal_work_ids(
+    transaction: &Transaction<'_>,
+    database_record_name: &str,
+    limit: i64,
+) -> Result<Vec<Uuid>> {
+    let rows = transaction
+        .query(
+            "SELECT id FROM (
+                 SELECT DISTINCT ON (s.tenant_id, s.election_event_id) s.id
+                 FROM sequent_backend.ballot_box_seal s
+                 WHERE NOT EXISTS (
+                     SELECT 1 FROM sequent_backend.ballot_box_seal o
+                     WHERE o.tenant_id = s.tenant_id
+                       AND o.election_event_id = s.election_event_id
+                       AND o.status <> 'published'
+                 )
+                 AND NOT EXISTS (
+                     SELECT 1 FROM sequent_backend.document d
+                     WHERE d.tenant_id = s.tenant_id
+                       AND d.election_event_id = s.election_event_id
+                       AND d.name = $1
+                 )
+                 ORDER BY s.tenant_id, s.election_event_id, s.id
+             ) events ORDER BY random() LIMIT $2",
+            &[&database_record_name, &limit],
+        )
+        .await
+        .context("Error listing the ballot databases to seal")?;
+    rows.into_iter().map(|row| Ok(row.try_get(0)?)).collect()
+}
+
+/// The tenant and election event of a seal.
+#[instrument(skip(transaction), err)]
+pub async fn get_event_of(
+    transaction: &Transaction<'_>,
+    id: &Uuid,
+) -> Result<Option<(Uuid, Uuid)>> {
+    let row = transaction
+        .query_opt(
+            "SELECT tenant_id, election_event_id FROM sequent_backend.ballot_box_seal WHERE id = $1",
+            &[id],
+        )
+        .await
+        .context("Error reading the event of the ballot box seal")?;
+    row.map(|row| Ok((row.try_get(0)?, row.try_get(1)?)))
+        .transpose()
+}
+
 /// The `pending` seals created since `since` that the sealer hasn't tried
 /// yet, with their deadlines: what a close schedules at their deadline.
 #[instrument(skip(transaction), err)]

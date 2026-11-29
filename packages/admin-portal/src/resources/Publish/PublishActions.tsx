@@ -35,7 +35,6 @@ import {EPublishActions} from "@/types/publishActions"
 import {VotingStatusChannel} from "@/gql/graphql"
 import {Sequent_Backend_Election} from "@/gql/graphql"
 import {
-    EBallotBoxSealPolicy,
     EGracePeriodPolicy,
     EInitializeReportPolicy,
     EVotingPeriodEnd,
@@ -62,6 +61,7 @@ import {
     sealProgress,
     stopSealOutcome,
 } from "@/services/sealOnStop"
+import {isSealAtClose} from "@/services/ballotBoxSealPolicy"
 import {useSealReadRole} from "@/hooks/useSealReadRole"
 import {useQuery} from "@apollo/client"
 import {GET_BALLOT_BOX_SEALS} from "@/queries/GetBallotBoxSeals"
@@ -266,8 +266,7 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
         }
     }
 
-    const sealsAtClose =
-        eventPresentation?.ballot_box_seal_policy === EBallotBoxSealPolicy.SEAL_AT_CLOSE
+    const sealsAtClose = isSealAtClose(eventPresentation)
 
     // The event's elections, for what an event-wide Start or Stop does to each.
     const {data: eventElections} = useGetList<Sequent_Backend_Election>(

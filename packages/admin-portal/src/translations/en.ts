@@ -1609,6 +1609,7 @@ const englishTranslation = {
                 PseudonymResolved: "Pseudonym resolved",
                 ForensicRead: "Forensic read",
                 CastVoteSealKeyPublished: "Cast ballot encryption key published",
+                BallotDatabaseSealed: "Ballot database sealed",
             },
             signingActivity: {
                 row: {

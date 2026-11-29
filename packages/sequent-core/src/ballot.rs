@@ -1419,14 +1419,9 @@ impl ElectionEventPresentation {
         self.file_integrity_policy.unwrap_or_default()
     }
 
-    /// `SEAL_AT_CLOSE` only when set; unset means `DO_NOT_SEAL`.
+    /// `DO_NOT_SEAL` only when set; unset means `SEAL_AT_CLOSE`.
     pub fn ballot_box_seal_policy(&self) -> BallotBoxSealPolicy {
-        match self.ballot_box_seal_policy {
-            Some(BallotBoxSealPolicy::SEAL_AT_CLOSE) => {
-                BallotBoxSealPolicy::SEAL_AT_CLOSE
-            }
-            _ => BallotBoxSealPolicy::DO_NOT_SEAL,
-        }
+        self.ballot_box_seal_policy.unwrap_or_default()
     }
 
     /// `PUBLIC` only when set; unset means `RESTRICTED`.
@@ -2600,6 +2595,7 @@ pub enum LockedDown {
 /// Whether each ballot box (an election's area) is sealed when voting
 /// closes: a signed hash of its ballots goes to the electoral log, its
 /// ballots can no longer change and voting cannot open again (VOTE-FREEZE).
+/// Sealing is the default; only an explicit `DO_NOT_SEAL` turns it off.
 /// Locked once voting has opened.
 #[allow(non_camel_case_types)]
 #[derive(
@@ -2618,10 +2614,10 @@ pub enum LockedDown {
     JsonSchema,
 )]
 pub enum BallotBoxSealPolicy {
-    #[default]
     #[strum(serialize = "do-not-seal")]
     #[serde(rename = "do-not-seal")]
     DO_NOT_SEAL,
+    #[default]
     #[strum(serialize = "seal-at-close")]
     #[serde(rename = "seal-at-close")]
     SEAL_AT_CLOSE,
@@ -4146,10 +4142,10 @@ mod ballot_box_seal_policy_tests {
     use super::*;
 
     #[test]
-    fn the_default_is_do_not_seal() {
+    fn the_default_is_seal_at_close() {
         assert_eq!(
             BallotBoxSealPolicy::default(),
-            BallotBoxSealPolicy::DO_NOT_SEAL
+            BallotBoxSealPolicy::SEAL_AT_CLOSE
         );
     }
 
@@ -4184,18 +4180,18 @@ mod ballot_box_seal_policy_tests {
     }
 
     #[test]
-    fn the_accessor_seals_only_when_set_to_seal_at_close() {
+    fn the_accessor_seals_unless_set_to_do_not_seal() {
         let missing = presentation(serde_json::json!({}));
         assert_eq!(missing.ballot_box_seal_policy, None);
         assert_eq!(
             missing.ballot_box_seal_policy(),
-            BallotBoxSealPolicy::DO_NOT_SEAL
+            BallotBoxSealPolicy::SEAL_AT_CLOSE
         );
         let null =
             presentation(serde_json::json!({"ballot_box_seal_policy": null}));
         assert_eq!(
             null.ballot_box_seal_policy(),
-            BallotBoxSealPolicy::DO_NOT_SEAL
+            BallotBoxSealPolicy::SEAL_AT_CLOSE
         );
         let off = presentation(
             serde_json::json!({"ballot_box_seal_policy": "do-not-seal"}),
