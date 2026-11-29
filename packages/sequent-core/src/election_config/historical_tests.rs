@@ -4842,6 +4842,12 @@ fn candidate_supplements_survive_historical_conversion_and_build() {
     assert_eq!(file.file_name, photo.file_name);
     assert!(file.file_name.starts_with("candidate-photo-"));
     assert!(file.file_name.ends_with(".png"));
+    // The rc.29 importer uses the image member's basename as both a temp
+    // prefix and suffix and inserts 12 random bytes between them.
+    let entry = file.entry_name();
+    let basename = entry.strip_prefix("images/").unwrap();
+    assert_eq!(basename.len(), 98);
+    assert!(2 * basename.len() + 12 <= 255);
     assert_eq!(
         candidate["image_document_id"].as_str(),
         Some(file.document_id.as_str())
