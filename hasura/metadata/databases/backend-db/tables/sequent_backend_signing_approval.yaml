@@ -260,6 +260,7 @@ select_permissions:
               - document_signature
               - pdf_cms
               - revocation_status
+              - member_key_id
               - signed_at
               - created_at
           filter:
