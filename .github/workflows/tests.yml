@@ -182,6 +182,10 @@ jobs:
           "$RUNNER_TEMP/cli-python/bin/python" -m unittest discover -s packages/windmill/external-bin/janitor/scripts -p 'test_voter_keys.py'
           "$RUNNER_TEMP/cli-python/bin/python" -m unittest discover -s packages/voting-load -p 'test_capture.py' -k PreflightTests
 
+      - name: Check the trustee image's start script
+        if: matrix.service == 'trustee'
+        run: python3 packages/trustee/scripts/test_trustee.py -v
+
       - name: Run tests
         env:
           RUST_BACKTRACE: "full"
