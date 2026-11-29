@@ -363,7 +363,7 @@ impl Dispatcher {
         DISPATCHER
             .get_or_try_init(|| async {
                 let mut endpoints = Endpoints::from_env()?;
-                if endpoints.policy == ProviderPolicy::FAKE_ONLY {
+                if endpoints.simulates_any() {
                     let master = crate::services::vault::get_master_secret().await?;
                     endpoints.simulation_key = Some(SimulationKey::new(master.as_slice())?);
                 }
@@ -1141,7 +1141,9 @@ pub async fn deliver_within(
                         };
                         (sender, last)
                     }
-                    None if dispatcher.endpoints.policy == ProviderPolicy::FAKE_ONLY => {
+                    None if dispatcher.endpoints.policy_for(Some(channel))
+                        == ProviderPolicy::FAKE_ONLY =>
+                    {
                         return Err(providers::PROVIDER_CANNOT_BE_SIMULATED.to_string());
                     }
                     None if matches!(channel, MessageChannel::EMAIL | MessageChannel::SMS) => {

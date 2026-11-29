@@ -62,6 +62,11 @@ backend becomes reachable.
   simulator. It needs a fake provider URL and replaces the outbound
   credentials of real accounts with simulator credentials derived from
   the deployment's vault key.
+- `MESSAGING_SIMULATED_CHANNELS` lists channels, comma separated, whose
+  messages always use the simulator, as `FAKE_ONLY` does for every channel.
+  For example `WHATSAPP,VIBER,MESSENGER` keeps email and SMS on their
+  accounts' selected providers. Set the same value on all three services; it
+  needs a fake provider URL.
 - `MESSAGING_FAKE_PROVIDER_ROUTES=ENABLED` mounts Harvest's internal
   simulator. An external simulator URL can be used with the routes disabled.
   See [Fake provider routes](03-messaging-development.md#fake-provider-routes).
