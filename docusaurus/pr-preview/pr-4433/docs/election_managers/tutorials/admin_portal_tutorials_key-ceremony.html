@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Key Ceremony | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4433/docs/election_managers/tutorials/admin_portal_tutorials_key-ceremony"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Key Ceremony | Sequent Online Voting"><meta data-rh="true" name="description" content="--&gt;"><meta data-rh="true" property="og:description" content="--&gt;"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4433/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4433/docs/election_managers/tutorials/admin_portal_tutorials_key-ceremony"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4433/docs/election_managers/tutorials/admin_portal_tutorials_key-ceremony" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4433/docs/election_managers/tutorials/admin_portal_tutorials_key-ceremony" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Key Ceremony","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4433/docs/election_managers/tutorials/admin_portal_tutorials_key-ceremony"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4433/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4433/assets/js/runtime~main.8f586cef.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4433/assets/js/runtime~main.defcbfd2.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4433/assets/js/main.bae4a364.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -91,15 +91,15 @@ public request, then upload the result to the ceremony wizard.
 Keep private backups of both the keys and browser
 sessions. See <a class="" href="/docusaurus/pr-preview/pr-4433/docs/developers/wbraid/trustee-configuration#browser-trustees">browser trustee setup</a>
 for key registration, browser storage recovery, and tally restore instructions.</p>
-<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="sealed-keys">Sealed keys<a href="#sealed-keys" class="hash-link" aria-label="Direct link to Sealed keys" title="Direct link to Sealed keys" translate="no">​</a></h2>
-<p>A trustee server can have its keys sealed by the platform&#x27;s HSM instead of
-keeping a keys file (custody <code>HSM_SEALED</code>). Such a server registers its own
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="custody-files-opened-by-the-hsm">Custody files opened by the HSM<a href="#custody-files-opened-by-the-hsm" class="hash-link" aria-label="Direct link to Custody files opened by the HSM" title="Direct link to Custody files opened by the HSM" translate="no">​</a></h2>
+<p>A trustee server can leave its keys to the platform&#x27;s HSM instead of keeping a
+keys file (custody <code>HSM_SEALED</code>). Such a server registers its own
 public keys when it starts, and a key ceremony that includes it must be manual.
-See <a class="" href="/docusaurus/pr-preview/pr-4433/docs/developers/wbraid/trustee-configuration#sealed-keys">sealed keys</a>
+See <a class="" href="/docusaurus/pr-preview/pr-4433/docs/developers/wbraid/trustee-configuration#sealed-keys">the HSM custody setup</a>
 for the server&#x27;s setup.</p>
-<p>Once the trustee server has generated its keys for the ceremony, the HSM seals
-them under that trustee&#x27;s own data key, and the portal offers them as a sealed
-keys file. The trustee&#x27;s members, the people whose accounts carry the trustee&#x27;s
+<p>Once the trustee server has generated its keys for the ceremony, the HSM
+encrypts them under that trustee&#x27;s own data key, and the portal offers them as
+the trustee&#x27;s custody file. The trustee&#x27;s members, the people whose accounts carry the trustee&#x27;s
 name in their <code>trustee</code> attribute, keep that file and upload it each time the
 trustee takes part: to confirm custody, and to authorize each manual tally. The
 file opens only through the platform&#x27;s HSM, after a member signs in again with
@@ -109,10 +109,9 @@ doesn&#x27;t set one up.</p>
 <p>A member of the trustee signs in to the administration portal, selects the
 ceremony&#x27;s key action, and completes these steps:</p>
 <ol>
-<li class="">Choose <strong>Download Sealed Keys File</strong>. The file is saved as
-<code>sealed-trustee-keys-&lt;trustee&gt;-&lt;key ceremony ID&gt;.json</code>. If the trustee server
-is still sealing the keys, the portal says so and starts the download as soon
-as they are ready.</li>
+<li class="">Choose <strong>Download Custody File</strong>. The file is saved as
+<code>&lt;trustee&gt;-custody-&lt;key ceremony ID&gt;.json</code>. If the file is still being
+prepared, the portal says so and starts the download as soon as it is ready.</li>
 <li class="">Save two copies in separate safe places. Check <strong>First copy saved</strong> and
 <strong>Second copy saved</strong>, then choose <strong>Confirm Saved Copies and Continue</strong>.</li>
 <li class="">At <strong>Confirm Trustee Custody</strong>, upload one of the copies.</li>
@@ -127,50 +126,50 @@ then complete any required approval signature.</li>
 portal stops offering the download once custody is confirmed or the ceremony
 has moved on, and without the file the trustee cannot take part in a tally. The
 second copy stands in for the first if it is lost or damaged.</p>
-<p>Every upload of the sealed keys file needs a recent sign-in with password and
-authenticator: the portal asks for one unless you signed in that way in the
-last few minutes. At each manual tally, upload one of the copies instead of a
-custody file, and sign in again the same way. After a custody check, the trustee
-server forgets the opened keys at once; for a tally, it holds them in its memory
-only while the tally runs. If the trustee server does not respond, check that
-it is running and upload the file again.</p>
+<p>Every upload of the custody file needs its own sign-in with password and
+authenticator, so the portal asks for one each time, even if you signed in that
+way a few minutes earlier. At each manual tally, upload one of the copies and
+sign in again the same way. After a custody
+check, the trustee server forgets the opened keys at once; for a tally, it holds
+them in its memory only while the tally runs. If the trustee server does not
+respond, check that it is running and upload the file again.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="if-the-portal-refuses-a-file">If the portal refuses a file<a href="#if-the-portal-refuses-a-file" class="hash-link" aria-label="Direct link to If the portal refuses a file" title="Direct link to If the portal refuses a file" translate="no">​</a></h3>
 <ul>
 <li class="">Sign-in required (<code>trustee-keys-step-up-required</code>): &quot;Sign in again with your
-password and authenticator to open your trustee&#x27;s sealed keys.&quot; The platform
+password and authenticator to open your custody file.&quot; The platform
 did not receive a recent sign-in with both. Choose <strong>Sign in again</strong> and
 complete both steps; the upload continues when you return.</li>
-<li class="">Wrong file (<code>trustee-keys-wrong-file</code>): &quot;This is not your trustee&#x27;s sealed keys
-file for this key ceremony.&quot; The file was sealed for another trustee, election
+<li class="">Wrong file (<code>trustee-keys-wrong-file</code>): &quot;This is not your trustee&#x27;s custody
+file for this key ceremony.&quot; The file was made for another trustee, election
 event or key ceremony. Upload the copy whose name has your trustee and this key
 ceremony&#x27;s ID.</li>
 <li class="">Custody mismatch (<code>trustee-keys-custody-mismatch</code>): &quot;This file does not match
-how your trustee keeps its keys.&quot; A custody file was uploaded for a trustee
-whose keys are sealed, or a sealed keys file for a trustee that keeps its own
-keys. Upload the file you downloaded in this trustee&#x27;s key ceremony.</li>
-<li class="">Keys not sealed yet (<code>sealed-keys-pending</code>): the trustee server has not sealed
-the keys yet. At the download the portal says &quot;Your trustee&#x27;s keys are being
-sealed&quot; and tries again on its own for about two minutes. If it then says
-&quot;Your trustee&#x27;s keys are not sealed yet&quot;, try the download again in a few
+how your trustee keeps its keys.&quot; The custody file of a trustee that keeps its
+own keys was uploaded for a trustee whose keys the HSM keeps, or the other way
+round. Upload the custody file you downloaded in this trustee&#x27;s key ceremony.</li>
+<li class="">File not ready yet (<code>sealed-keys-pending</code>): the HSM does not have the
+trustee&#x27;s keys yet. At the download the portal says &quot;Your custody file is
+being prepared&quot; and tries again on its own for about two minutes. If it then
+says &quot;Your custody file is not ready yet&quot;, try the download again in a few
 minutes. If that keeps happening, ask the trustee server&#x27;s operator to check
 that it is running.</li>
 </ul>
 <p>The trustee server can also fail to open the file after the upload:</p>
 <ul>
-<li class="">&quot;Your sign-in no longer allows opening your trustee&#x27;s keys&quot;: the sign-in
+<li class="">&quot;Your sign-in no longer allows opening your custody file&quot;: the sign-in
 expired before the server opened the keys. Choose <strong>Sign in again</strong>.</li>
 <li class="">&quot;The HSM refused to open this file for you&quot;: check that it is your own
-trustee&#x27;s file for this key ceremony, and that you signed in with your own
+trustee&#x27;s custody file for this key ceremony, and that you signed in with your own
 account.</li>
-<li class="">&quot;This file is damaged or is not the one your keys were sealed in&quot;: upload one
-of your saved copies, the other one if this copy is damaged.</li>
+<li class="">&quot;This custody file is damaged or was not made for your trustee&#x27;s keys&quot;: upload
+one of your saved copies, the other one if this copy is damaged.</li>
 <li class="">&quot;Your trustee server does not hold the keys this step needs&quot;: ask the trustee
 server&#x27;s operator to check it.</li>
-<li class="">&quot;The HSM could not open your trustee&#x27;s keys right now&quot;: try again in a few
+<li class="">&quot;The HSM could not open your custody file right now&quot;: try again in a few
 minutes.</li>
 </ul>
-<p>A trustee server that restarts before it has sealed its keys loses them. The
+<p>A trustee server that restarts before the HSM has its keys loses them. The
 ceremony then fails with a reason that names <code>TRUSTEE_KEYS_LOST</code>, and a new key
-ceremony is needed.</p></div><footer class="theme-doc-footer docusaurus-mt-lg"><div class="row margin-top--sm theme-doc-footer-edit-meta-row"><div class="col noPrint_WFHX"><a href="https://github.com/sequentech/step/edit/main/docs/docusaurus/docs/02-election_managers/01-tutorials/10-admin_portal_tutorials_key-ceremony.md" target="_blank" rel="noopener noreferrer" class="theme-edit-this-page"><svg fill="currentColor" height="20" width="20" viewBox="0 0 40 40" class="iconEdit_Z9Sw" aria-hidden="true"><g><path d="m34.5 11.7l-3 3.1-6.3-6.3 3.1-3q0.5-0.5 1.2-0.5t1.1 0.5l3.9 3.9q0.5 0.4 0.5 1.1t-0.5 1.2z m-29.5 17.1l18.4-18.5 6.3 6.3-18.4 18.4h-6.3v-6.2z"></path></g></svg>Edit this page</a></div><div class="col lastUpdated_JAkA"></div></div></footer></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/docusaurus/pr-preview/pr-4433/docs/election_managers/tutorials/admin_portal_tutorials_election-localization"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">Election Localization</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/docusaurus/pr-preview/pr-4433/docs/election_managers/tutorials/admin_portal_tutorials_initialization-ceremony"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Initialization Ceremony (runbook)</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#prepare-trustees" class="table-of-contents__link toc-highlight">Prepare trustees</a></li><li><a href="#start-a-manual-ceremony" class="table-of-contents__link toc-highlight">Start a manual ceremony</a></li><li><a href="#confirm-local-custody" class="table-of-contents__link toc-highlight">Confirm local custody</a></li><li><a href="#sealed-keys" class="table-of-contents__link toc-highlight">Sealed keys</a><ul><li><a href="#if-the-portal-refuses-a-file" class="table-of-contents__link toc-highlight">If the portal refuses a file</a></li></ul></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="footer__bottom text--center"><div class="footer__copyright">Copyright © 2026 Sequent</div></div></div></footer></div>
+ceremony is needed.</p></div><footer class="theme-doc-footer docusaurus-mt-lg"><div class="row margin-top--sm theme-doc-footer-edit-meta-row"><div class="col noPrint_WFHX"><a href="https://github.com/sequentech/step/edit/main/docs/docusaurus/docs/02-election_managers/01-tutorials/10-admin_portal_tutorials_key-ceremony.md" target="_blank" rel="noopener noreferrer" class="theme-edit-this-page"><svg fill="currentColor" height="20" width="20" viewBox="0 0 40 40" class="iconEdit_Z9Sw" aria-hidden="true"><g><path d="m34.5 11.7l-3 3.1-6.3-6.3 3.1-3q0.5-0.5 1.2-0.5t1.1 0.5l3.9 3.9q0.5 0.4 0.5 1.1t-0.5 1.2z m-29.5 17.1l18.4-18.5 6.3 6.3-18.4 18.4h-6.3v-6.2z"></path></g></svg>Edit this page</a></div><div class="col lastUpdated_JAkA"></div></div></footer></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/docusaurus/pr-preview/pr-4433/docs/election_managers/tutorials/admin_portal_tutorials_election-localization"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">Election Localization</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/docusaurus/pr-preview/pr-4433/docs/election_managers/tutorials/admin_portal_tutorials_initialization-ceremony"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Initialization Ceremony (runbook)</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#prepare-trustees" class="table-of-contents__link toc-highlight">Prepare trustees</a></li><li><a href="#start-a-manual-ceremony" class="table-of-contents__link toc-highlight">Start a manual ceremony</a></li><li><a href="#confirm-local-custody" class="table-of-contents__link toc-highlight">Confirm local custody</a></li><li><a href="#custody-files-opened-by-the-hsm" class="table-of-contents__link toc-highlight">Custody files opened by the HSM</a><ul><li><a href="#if-the-portal-refuses-a-file" class="table-of-contents__link toc-highlight">If the portal refuses a file</a></li></ul></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="footer__bottom text--center"><div class="footer__copyright">Copyright © 2026 Sequent</div></div></div></footer></div>
 </body>
 </html>
