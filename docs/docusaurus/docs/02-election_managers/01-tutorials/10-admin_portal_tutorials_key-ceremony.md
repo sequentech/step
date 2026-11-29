@@ -125,7 +125,9 @@ keys file. The trustee's members, the people whose accounts carry the trustee's
 name in their `trustee` attribute, keep that file and upload it each time the
 trustee takes part: to confirm custody, and to authorize each manual tally. The
 file opens only through the platform's HSM, after a member signs in again with
-their password and authenticator code.
+their password and authenticator code. Each member needs an authenticator
+registered on their account before their first upload, since that sign-in
+doesn't set one up.
 
 A member of the trustee signs in to the administration portal, selects the
 ceremony's key action, and completes these steps:
