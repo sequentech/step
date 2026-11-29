@@ -182,6 +182,9 @@ pub mod render;
     feature = "election_config_archive"
 ))]
 pub mod historical;
+
+#[cfg(feature = "election_config_templates")]
+mod historical_locations;
 pub mod report;
 pub mod schema;
 pub mod sheet;

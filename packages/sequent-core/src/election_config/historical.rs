@@ -1038,6 +1038,61 @@ fn workbook_index(
     }
     Ok(index)
 }
+/// A historical full workbook can state a display name independently of SQL.
+/// The post is part of that lookup: the same raw area can serve two posts.
+/// Without a source_name the original, exact name-only contract still applies.
+#[derive(Default)]
+struct FullAreaIndex {
+    named: BTreeMap<String, usize>,
+    qualified: BTreeMap<(String, String), usize>,
+}
+impl FullAreaIndex {
+    fn new(rows: &[Row], schema: SourceSchema) -> Result<Self, Problem> {
+        let mut out = Self::default();
+        for (i, r) in rows.iter().enumerate() {
+            let name = text(r, "name")?;
+            let qualified = r.get("source_name").is_some();
+            let (duplicate, column) = if qualified {
+                let origin = r.origin(Some("source_name"));
+                if schema != SourceSchema::PostQualification {
+                    return Err(Problem::error(Code::InvalidValue,origin.to_string(),
+                        "source_name is only defined for a full post-qualification workbook").at(&origin));
+                }
+                (
+                    out.qualified
+                        .insert(
+                            (text(r, "source_name")?, text(r, "description")?),
+                            i,
+                        )
+                        .is_some(),
+                    "source_name",
+                )
+            } else {
+                (out.named.insert(name, i).is_some(), "name")
+            };
+            if duplicate {
+                let origin = r.origin(Some(column));
+                return Err(Problem::error(
+                    Code::DuplicateId,
+                    origin.to_string(),
+                    "workbook area lookup value is duplicated",
+                )
+                .at(&origin));
+            }
+        }
+        Ok(out)
+    }
+    fn lookup(
+        &self,
+        source: &str,
+        post: &str,
+    ) -> Result<Option<usize>, Problem> {
+        match (self.qualified.get(&(source.to_owned(),post.to_owned())),self.named.get(source)) {
+            (Some(_),Some(_))=>Err(Problem::error(Code::ConflictingColumns,"sheet Areas column source_name","both a qualified source_name/post and a legacy name match this precinct")),
+            (a,b)=>Ok(a.or(b).copied()),
+        }
+    }
+}
 fn historical_annotations(
     row: &mut Row,
     columns: &[(&str, &str)],
@@ -1708,8 +1763,8 @@ fn map(
         .count();
     let arows = workbook.rows("areas");
     let ai = match derived {
-        Some(_) => BTreeMap::new(),
-        None => workbook_index(arows, "name")?,
+        Some(_) => FullAreaIndex::default(),
+        None => FullAreaIndex::new(arows, summary.source_schema)?,
     };
     summary.area_workbook_rows = arows.iter().map(|r| r.number).collect();
     summary.precincts = (0..populations.table.rows.len())
@@ -1739,10 +1794,10 @@ fn map(
                     .get(&pop)
                     .map(|&i| vec![arows[i].number])
                     .unwrap_or_default(),
-                None => arows
-                    .iter()
-                    .filter(|r| r.text("name") == Some(&name))
-                    .map(|r| r.number)
+                None => ai
+                    .lookup(&name, &centers.text(center, "POLLING_PLACE")?)?
+                    .map(|i| arows[i].number)
+                    .into_iter()
                     .collect(),
             };
             Ok(PrecinctSummary {
@@ -1961,8 +2016,9 @@ fn map(
             summary.excluded_precinct_rows += 1;
             continue;
         };
+        let automatic = ai.lookup(&area_name, &post)?;
         if !area_associations.contains_key(&pop)
-            && !ai.contains_key(&area_name)
+            && automatic.is_none()
             && options.precinct_coverage == PostCoverage::WorkbookPostsOnly
         {
             if let Some(key) = &precinct_key {
@@ -1972,10 +2028,24 @@ fn map(
             continue;
         }
         let mut area = if let Some(&index) = area_associations.get(&pop) {
+            if arows[index].get("source_name").is_some()
+                && automatic != Some(index)
+            {
+                return Err(Problem::error(Code::ConflictingColumns, "historical decisions areaMappings",
+                    "explicit area mapping disagrees with the workbook source_name and post").into());
+            }
             arows[index].clone()
         } else {
-            sheet_row(arows, &ai, &area_name, "Areas", "name")?.clone()
+            let index = automatic.ok_or_else(|| {
+                Problem::error(
+                    Code::DanglingReference,
+                    "sheet Areas column name",
+                    "source value has no supplemental workbook match",
+                )
+            })?;
+            arows[index].clone()
         };
+        area.cells.retain(|(column, _)| column != "source_name");
         // Names are workbook lookup keys only. Stable ids come from source codes.
         let area_id =
             format!("barangay:{}", barangays.text(bgy, "ID_BARANGAY")?);
@@ -2502,90 +2572,16 @@ struct VoterArea {
     embassy: String,
 }
 
-/// Title-case one word the way Python's `str.title()` does: the first letter after
-/// any non-letter is upper-cased, the rest lower-cased.
-fn title_word(word: &str) -> String {
-    let mut out = String::with_capacity(word.len());
-    let mut prev_alpha = false;
-    for c in word.chars() {
-        if c.is_alphabetic() {
-            if prev_alpha {
-                out.extend(c.to_lowercase());
-            } else {
-                out.extend(c.to_uppercase());
-            }
-            prev_alpha = true;
-        } else {
-            out.push(c);
-            prev_alpha = false;
-        }
-    }
-    out
-}
-
-/// Format a country/embassy label exactly as the janitor's `get_embassy` does, so a
-/// derived voter attribute matches the registration option list built from the same
-/// areas: drop parenthetical segments, title-case every word, upper-case the last
-/// word when it is at most three characters, and keep `D.C./DC/SAR/ROC` upper-cased.
-fn format_embassy(value: &str) -> String {
-    let mut without_parens = String::with_capacity(value.len());
-    let mut depth = 0u32;
-    for c in value.chars() {
-        match c {
-            '(' => depth += 1,
-            ')' if depth > 0 => depth -= 1,
-            _ if depth == 0 => without_parens.push(c),
-            _ => {}
-        }
-    }
-    let words: Vec<&str> = without_parens.split_whitespace().collect();
-    let Some((last, head)) = words.split_last() else {
-        return String::new();
-    };
-    let mut out: Vec<String> = head.iter().map(|w| place_word(w)).collect();
-    out.push(if last.chars().count() <= 3 {
-        last.to_uppercase()
-    } else {
-        title_word(last)
-    });
-    out.join(" ")
-}
-
-/// Words a place name keeps in capitals.
-const SPECIAL: [&str; 4] = ["D.C.", "DC", "SAR", "ROC"];
-
-fn place_word(word: &str) -> String {
-    if SPECIAL.contains(&word.to_uppercase().as_str()) {
-        word.to_uppercase()
-    } else {
-        title_word(word)
-    }
-}
-
-/// A place as a voter reads it: `ABU DHABI` is `Abu Dhabi`, every word title-cased
-/// the way [`format_embassy`] does all but a post's last one.
-fn format_place(value: &str) -> String {
-    value
-        .split_whitespace()
-        .map(place_word)
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
+use super::historical_locations::{format_embassy, format_place, location};
 /// Derive the canonical `(country, embassy)` attribute values from a resolved area
 /// row, matching the registration option lists (`gen_keycloak_context`): the embassy
 /// is `format_embassy(area.description)` and the country is
 /// `format_embassy(area.name)` up to a dash, joined to the embassy with `/`.
 fn voter_location(area: &Row) -> (String, String) {
-    let embassy = format_embassy(
-        area.get("description")
-            .and_then(Value::as_str)
-            .unwrap_or(""),
-    );
-    let country_head =
-        format_embassy(area.get("name").and_then(Value::as_str).unwrap_or(""));
-    let country_head = country_head.split('-').next().unwrap_or("").trim();
-    (format!("{country_head}/{embassy}"), embassy)
+    location(
+        area.text("name").unwrap_or(""),
+        area.text("description").unwrap_or(""),
+    )
 }
 
 type VoterLocation = (String, String, String);
