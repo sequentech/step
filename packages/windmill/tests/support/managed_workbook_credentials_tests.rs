@@ -244,8 +244,65 @@ const NEW: &str = "sbei-bangkok-1";
 const OLD: &str = "sbei-bangkok-2";
 const NEW_PW: &str = "Synthetic-workbook-only!42";
 const OLD_PW: &str = "Synthetic-existing-only!84";
+const ASSIGNED: &str = "trustee3";
 
 fn signed_fixture(algorithm: DesignDigestAlgorithm) -> (Vec<u8>, BrowserPolicy) {
+    signed_fixture_assigning(algorithm, &default_demo_login_roster(), ASSIGNED)
+}
+
+/// A package from an Architect whose installed roster is `approved`, with
+/// NEW acting for `assigned`.
+fn signed_fixture_assigning(
+    algorithm: DesignDigestAlgorithm,
+    approved: &[DemoLoginPrincipal],
+    assigned: &str,
+) -> (Vec<u8>, BrowserPolicy) {
+    let admins: Vec<[&str; 7]> = [NEW, OLD, "trustee1"]
+        .into_iter()
+        .map(|username| {
+            let principal = approved.iter().find(|p| p.username == username).unwrap();
+            let trustee = if username == NEW {
+                assigned
+            } else {
+                principal.trustee.as_deref().unwrap_or("")
+            };
+            [
+                username,
+                &principal.group_name,
+                principal.email.as_deref().unwrap_or(""),
+                trustee,
+                "Synthetic",
+                "Workbook",
+                NEW_PW,
+            ]
+        })
+        .collect();
+    signed_workbook(
+        algorithm,
+        approved,
+        &admins,
+        &[&["name", "password"], &["trustee1", NEW_PW]],
+    )
+}
+
+const ADMIN_HEADER: [&str; 6] = [
+    "username",
+    "group_name",
+    "email",
+    "trustee",
+    "first_name",
+    "last_name",
+];
+
+/// A package from an Architect whose installed roster is `approved`, for a
+/// workbook whose AdminUsers rows are `admins` (`ADMIN_HEADER`, then a
+/// password) and whose Trustees sheet is `trustees`, header included.
+fn signed_workbook(
+    algorithm: DesignDigestAlgorithm,
+    approved: &[DemoLoginPrincipal],
+    admins: &[[&str; 7]],
+    trustees: &[&[&str]],
+) -> (Vec<u8>, BrowserPolicy) {
     let world = world();
     let pinned = world.pinned(1);
     let policy = BrowserPolicy::ManagedOnly(
@@ -264,41 +321,11 @@ fn signed_fixture(algorithm: DesignDigestAlgorithm) -> (Vec<u8>, BrowserPolicy) 
         xlsx::read_xlsx,
         xlsx_write::write_xlsx,
     };
-    let approved = default_demo_login_roster();
-    let header = [
-        "username",
-        "group_name",
-        "email",
-        "trustee",
-        "first_name",
-        "last_name",
-    ];
-    let mut grid: Vec<Vec<Cell>> = vec![header
-        .into_iter()
-        .chain(["password"])
-        .map(Cell::text)
-        .collect()];
-    for username in [NEW, OLD, "trustee1"] {
-        let principal = approved.iter().find(|p| p.username == username).unwrap();
-        grid.push(
-            [
-                username,
-                &principal.group_name,
-                principal.email.as_deref().unwrap_or(""),
-                principal.trustee.as_deref().unwrap_or(""),
-                "Synthetic",
-                "Workbook",
-                NEW_PW,
-            ]
-            .into_iter()
-            .map(Cell::text)
-            .collect(),
-        );
-    }
-    let trustees = [
-        vec![Cell::text("name"), Cell::text("password")],
-        vec![Cell::text("trustee1"), Cell::text(NEW_PW)],
-    ];
+    let cells = |row: &[&str]| -> Vec<Cell> { row.iter().map(|v| Cell::text(*v)).collect() };
+    let grid: Vec<Vec<Cell>> = std::iter::once(cells(&[&ADMIN_HEADER[..], &["password"]].concat()))
+        .chain(admins.iter().map(|row| cells(row)))
+        .collect();
+    let trustees: Vec<Vec<Cell>> = trustees.iter().map(|row| cells(row)).collect();
     let raw = write_xlsx(
         &Workbook::new(vec![
             Sheet::from_grid("AdminUsers", &grid).unwrap(),
@@ -307,7 +334,7 @@ fn signed_fixture(algorithm: DesignDigestAlgorithm) -> (Vec<u8>, BrowserPolicy) 
         .unwrap(),
     )
     .unwrap();
-    let extracted = extract_demo_workbook(&raw, TENANT, &approved).unwrap();
+    let extracted = extract_demo_workbook(&raw, TENANT, approved).unwrap();
     let sanitized = read_xlsx(&extracted.workbook).unwrap();
     for sheet in sanitized.sheets() {
         assert!(!sheet
@@ -325,9 +352,9 @@ fn signed_fixture(algorithm: DesignDigestAlgorithm) -> (Vec<u8>, BrowserPolicy) 
         .find(|sheet| sheet.name == "AdminUsers")
         .unwrap();
     let mut csv = csv::Writer::from_writer(Vec::new());
-    csv.write_record(header).unwrap();
+    csv.write_record(ADMIN_HEADER).unwrap();
     for row in &roster.rows {
-        csv.write_record(header.map(|key| row.text(key).unwrap_or("")))
+        csv.write_record(ADMIN_HEADER.map(|key| row.text(key).unwrap_or("")))
             .unwrap();
     }
     let verifiers = serde_json::to_vec(&extracted.manifest.unwrap()).unwrap();
@@ -417,6 +444,207 @@ fn browser_workbook_admission_requires_verified_v2_design_on_exact_active_manage
         panic!("fixture was not signed")
     };
     assert!(!verified_for_tenant(&legacy, &policy, TENANT));
+}
+
+#[test]
+fn browser_workbook_sbei_member_acts_only_for_a_trustee_of_the_receiver_roster() {
+    use crate::services::import::configuration_package_sections::read_admin_rows;
+    use sequent_core::election_config::demo_credentials::DemoLoginTrusteeAssignment;
+    use sequent_core::election_config::package_contract::ADMIN_USERS_MEMBER;
+    const OUTSIDE: &str = "sbei-manila-1";
+    let mut wider = default_demo_login_roster();
+    wider.extend([
+        DemoLoginPrincipal {
+            username: "trustee7".into(),
+            email: None,
+            group_name: "trustee".into(),
+            trustee: Some("trustee7".into()),
+            trustee_assignment: DemoLoginTrusteeAssignment::Fixed,
+        },
+        DemoLoginPrincipal {
+            username: OUTSIDE.into(),
+            email: None,
+            group_name: "sbei".into(),
+            trustee: None,
+            trustee_assignment: DemoLoginTrusteeAssignment::RosterTrustee,
+        },
+    ]);
+    let permitted = ImportUsersPrivileges {
+        group_assignment: GroupAssignmentPolicy::AnyGroup,
+        ..Default::default()
+    };
+    let member = |username, trustee| {
+        [
+            username,
+            "sbei",
+            "",
+            trustee,
+            "Synthetic",
+            "Workbook",
+            NEW_PW,
+        ]
+    };
+    let outside = signed_workbook(
+        DesignDigestAlgorithm::V2,
+        &wider,
+        &[member(NEW, ASSIGNED), member(OUTSIDE, "trustee1")],
+        &[],
+    );
+    for ((bytes, policy), admitted) in [
+        (
+            signed_fixture_assigning(DesignDigestAlgorithm::V2, &wider, ASSIGNED),
+            true,
+        ),
+        (
+            signed_fixture_assigning(DesignDigestAlgorithm::V2, &wider, "trustee7"),
+            false,
+        ),
+        (outside, false),
+    ] {
+        let Admission::Verified(proof) =
+            admit_with_policy(&bytes, None, TENANT, vec![], chrono::Utc::now(), &policy).unwrap()
+        else {
+            panic!("fixture was not signed")
+        };
+        let mut members = proof.members.clone();
+        let admission = VerifiedDemoLoginAdmission::take_member(
+            &mut members,
+            Some(&proof),
+            TENANT,
+            &policy,
+            permitted,
+        );
+        if !admitted {
+            let refused = admission.unwrap_err().to_string();
+            assert!(refused.contains("approved roster"), "{refused}");
+            assert!(!refused.contains(NEW_PW));
+            assert_eq!(members.len(), proof.members.len());
+            continue;
+        }
+        let admission = admission
+            .unwrap()
+            .expect("receiver must admit the signed verifier member");
+        let roster = members
+            .iter()
+            .find(|member| member.name == ADMIN_USERS_MEMBER)
+            .unwrap();
+        let rows = read_admin_rows(&roster.bytes).unwrap();
+        admission.verify_roster(&rows).unwrap();
+        let new = rows.iter().find(|row| row.username == NEW).unwrap();
+        assert_eq!(
+            demo_account(TENANT, new).attributes.unwrap()["trustee"],
+            [ASSIGNED]
+        );
+        let mut reassigned = rows.clone();
+        for row in &mut reassigned {
+            if row.username == NEW {
+                row.fields.insert("trustee".into(), "trustee4".into());
+            }
+        }
+        assert!(admission.verify_roster(&reassigned).is_err());
+    }
+}
+
+/// Each roster trustee and the two members, from different Posts, who act
+/// for it.
+const MEMBERS_BY_TRUSTEE: [(&str, [&str; 2]); 6] = [
+    ("trustee1", ["sbei-bangkok-1", "sbei-tokyo-1"]),
+    ("trustee2", ["sbei-bangkok-2", "sbei-tokyo-2"]),
+    ("trustee3", ["sbei-bangkok-3", "sbei-tokyo-3"]),
+    ("trustee4", ["sbei-dhaka-1", "sbei-abudhabi-1"]),
+    ("trustee5", ["sbei-dhaka-2", "sbei-abudhabi-2"]),
+    ("trustee6", ["sbei-dhaka-3", "sbei-abudhabi-3"]),
+];
+
+#[test]
+fn browser_workbook_seeds_two_members_from_different_posts_for_each_trustee() {
+    use crate::services::import::configuration_package_sections::{
+        admin_detail_problems, read_admin_rows,
+    };
+    use sequent_core::election_config::package_contract::ADMIN_USERS_MEMBER;
+    let mut admins: Vec<[&str; 7]> = MEMBERS_BY_TRUSTEE
+        .into_iter()
+        .flat_map(|(trustee, members)| {
+            members.map(|member| [member, "sbei", "", trustee, "Synthetic", "Member", NEW_PW])
+        })
+        .collect();
+    admins.push(["admin", "admin", "", "", "Synthetic", "Administrator", ""]);
+    let records: Vec<[String; 2]> = MEMBERS_BY_TRUSTEE
+        .into_iter()
+        .map(|(trustee, _)| {
+            [
+                trustee.to_owned(),
+                format!("{trustee}@demo.example.invalid"),
+            ]
+        })
+        .collect();
+    let trustees: Vec<[&str; 2]> = records
+        .iter()
+        .map(|[name, email]| [name.as_str(), email.as_str()])
+        .collect();
+    let trustees: Vec<&[&str]> = std::iter::once(&["name", "email"][..])
+        .chain(trustees.iter().map(|row| &row[..]))
+        .collect();
+    let (bytes, policy) = signed_workbook(
+        DesignDigestAlgorithm::V2,
+        &default_demo_login_roster(),
+        &admins,
+        &trustees,
+    );
+    let Admission::Verified(proof) =
+        admit_with_policy(&bytes, None, TENANT, vec![], chrono::Utc::now(), &policy).unwrap()
+    else {
+        panic!("fixture was not signed")
+    };
+    let permitted = ImportUsersPrivileges {
+        group_assignment: GroupAssignmentPolicy::AnyGroup,
+        ..Default::default()
+    };
+    let mut members = proof.members.clone();
+    let admission = VerifiedDemoLoginAdmission::take_member(
+        &mut members,
+        Some(&proof),
+        TENANT,
+        &policy,
+        permitted,
+    )
+    .unwrap()
+    .expect("receiver must admit the signed verifier member");
+    let roster = members
+        .iter()
+        .find(|member| member.name == ADMIN_USERS_MEMBER)
+        .unwrap();
+    let rows = read_admin_rows(&roster.bytes).unwrap();
+    admission.verify_roster(&rows).unwrap();
+
+    let mut seeded = admission.new_usernames(&BTreeMap::new());
+    seeded.sort_unstable();
+    let mut expected: Vec<String> = MEMBERS_BY_TRUSTEE
+        .into_iter()
+        .flat_map(|(_, members)| members.map(str::to_owned))
+        .collect();
+    expected.sort_unstable();
+    assert_eq!(seeded, expected);
+    for (trustee, members) in MEMBERS_BY_TRUSTEE {
+        for member in members {
+            let row = rows.iter().find(|row| row.username == member).unwrap();
+            assert_eq!(
+                demo_account(TENANT, row).attributes.unwrap()["trustee"],
+                [trustee]
+            );
+        }
+    }
+
+    let mut registered: BTreeSet<String> = records.into_iter().map(|[name, _]| name).collect();
+    assert!(
+        admin_detail_problems(&rows, &BTreeMap::new(), &registered, &permitted, true).is_empty()
+    );
+    registered.remove("trustee6");
+    let problems = admin_detail_problems(&rows, &BTreeMap::new(), &registered, &permitted, true);
+    assert_eq!(problems.len(), 2, "{problems:?}");
+    for (problem, member) in problems.iter().zip(["sbei-dhaka-3", "sbei-abudhabi-3"]) {
+        assert!(problem.contains(member) && problem.contains("unregistered trustee"));
+    }
 }
 
 // Run alone against a disposable loopback fixture realm, with OLD precreated.

@@ -27,21 +27,25 @@ struct InstalledPolicy {
     accounts: Vec<DemoLoginPrincipal>,
 }
 
+const NO_INSTALLED_POLICY: &str = "no valid installed workbook login policy for this tenant";
+
+fn installed_policy(value: &str, tenant_id: &str) -> Result<InstalledPolicy> {
+    serde_json::from_str::<InstalledPolicy>(value)
+        .ok()
+        .filter(|policy| {
+            policy.tenant_id == tenant_id && verify_demo_login_roster(&policy.accounts).is_ok()
+        })
+        .ok_or_else(|| anyhow!(NO_INSTALLED_POLICY))
+}
+
 fn receiver_policy(tenant_id: &str) -> Result<InstalledPolicy> {
     match std::env::var("SEQUENT_DEMO_LOGIN_RECEIVER_POLICY") {
         Err(std::env::VarError::NotPresent) => Ok(InstalledPolicy {
             tenant_id: tenant_id.to_owned(),
             accounts: default_demo_login_roster(),
         }),
-        Ok(value) if value.len() <= 64 * 1024 => serde_json::from_str::<InstalledPolicy>(&value)
-            .ok()
-            .filter(|policy| {
-                policy.tenant_id == tenant_id && verify_demo_login_roster(&policy.accounts).is_ok()
-            })
-            .ok_or_else(|| anyhow!("no valid installed workbook login policy for this tenant")),
-        _ => Err(anyhow!(
-            "no valid installed workbook login policy for this tenant"
-        )),
+        Ok(value) if value.len() <= 64 * 1024 => installed_policy(&value, tenant_id),
+        _ => Err(anyhow!(NO_INSTALLED_POLICY)),
     }
 }
 
@@ -58,6 +62,32 @@ fn field<'a>(row: &'a AdminRow, key: &str) -> Option<&'a str> {
         .get(key)
         .filter(|value| !value.is_empty())
         .map(String::as_str)
+}
+
+/// A new demo account as its roster row names it. `verify_roster` has bound
+/// that row, trustee included, to the account's signed verifier.
+fn demo_account(tenant: &str, row: &AdminRow) -> User {
+    let mut attrs = HashMap::from([(TENANT_ID_ATTR_NAME.to_owned(), vec![tenant.to_owned()])]);
+    for key in [
+        "permission_labels",
+        "trustee",
+        "title",
+        "sequent.read-only.mobile-number",
+    ] {
+        if let Some(v) = field(row, key) {
+            attrs.insert(key.to_owned(), v.split('|').map(str::to_owned).collect());
+        }
+    }
+    User {
+        username: Some(row.username.clone()),
+        email: field(row, "email").map(str::to_owned),
+        first_name: field(row, "first_name").map(str::to_owned),
+        last_name: field(row, "last_name").map(str::to_owned),
+        email_verified: Some(field(row, "email_verified") != Some("false")),
+        enabled: Some(field(row, "enabled") != Some("false")),
+        attributes: Some(attrs),
+        ..Default::default()
+    }
 }
 
 /// A browser delivery carries no certificate tenant binding. Its independent
@@ -241,28 +271,7 @@ impl VerifiedDemoLoginAdmission {
                 .iter()
                 .find(|r| r.username == a.username)
                 .ok_or_else(|| anyhow!("signed demo user is absent from roster"))?;
-            let mut attrs =
-                HashMap::from([(TENANT_ID_ATTR_NAME.to_owned(), vec![tenant.to_owned()])]);
-            for key in [
-                "permission_labels",
-                "trustee",
-                "title",
-                "sequent.read-only.mobile-number",
-            ] {
-                if let Some(v) = field(r, key) {
-                    attrs.insert(key.to_owned(), v.split('|').map(str::to_owned).collect());
-                }
-            }
-            let user = User {
-                username: Some(r.username.clone()),
-                email: field(r, "email").map(str::to_owned),
-                first_name: field(r, "first_name").map(str::to_owned),
-                last_name: field(r, "last_name").map(str::to_owned),
-                email_verified: Some(field(r, "email_verified") != Some("false")),
-                enabled: Some(field(r, "enabled") != Some("false")),
-                attributes: Some(attrs),
-                ..Default::default()
-            };
+            let user = demo_account(tenant, r);
             // Only POST new identity. A conflict is never retried as an update.
             client
                 .create_user_with_demo_password_verifier(realm, &user, &r.group, a)
@@ -290,6 +299,72 @@ impl VerifiedDemoLoginAdmission {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sbei_verifiers(tenant: &str, trustee: &str) -> DemoLoginVerifiers {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        serde_json::from_value(serde_json::json!({
+            "format":"sequent.demo-login-verifiers/1","tenantId":tenant,
+            "accounts":[{"username":"sbei-bangkok-1","email":null,"groupName":"sbei","trustee":trustee,
+                "iterations":600000,"salt":STANDARD.encode([1u8; 16]),"verifier":STANDARD.encode([2u8; 32])}]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn installed_policies_written_before_assignments_keep_sbei_members_without_a_trustee() {
+        const TENANT: &str = "00000000-0000-4000-8000-00000000000b";
+        let policy = |sbei: &serde_json::Value| {
+            serde_json::json!({"tenantId":TENANT,"accounts":[
+                {"username":"trustee3","email":null,"groupName":"trustee","trustee":"trustee3"},
+                sbei,
+            ]})
+            .to_string()
+        };
+        let sbei = serde_json::json!({"username":"sbei-bangkok-1","email":null,"groupName":"sbei","trustee":null});
+        let assigned = sbei_verifiers(TENANT, "trustee3");
+        let before = installed_policy(&policy(&sbei), TENANT).unwrap();
+        assert!(verify_demo_login_verifiers(&assigned, TENANT, &before.accounts).is_err());
+
+        let mut assigning = sbei.clone();
+        assigning["trusteeAssignment"] = "roster-trustee".into();
+        let after = installed_policy(&policy(&assigning), TENANT).unwrap();
+        assert!(verify_demo_login_verifiers(&assigned, TENANT, &after.accounts).is_ok());
+        let unlisted = sbei_verifiers(TENANT, "trustee4");
+        assert!(verify_demo_login_verifiers(&unlisted, TENANT, &after.accounts).is_err());
+
+        let other_tenant = "00000000-0000-4000-8000-00000000000c";
+        assert!(installed_policy(&policy(&assigning), other_tenant).is_err());
+        let mut unknown = sbei;
+        unknown["assignment"] = "roster-trustee".into();
+        assert!(installed_policy(&policy(&unknown), TENANT).is_err());
+    }
+
+    #[test]
+    fn a_new_sbei_account_gets_the_trustee_its_roster_row_names() {
+        let row = AdminRow {
+            username: "sbei-bangkok-1".into(),
+            group: "sbei".into(),
+            fields: BTreeMap::from([
+                ("email".into(), String::new()),
+                ("first_name".into(), "Synthetic".into()),
+                ("trustee".into(), "trustee3".into()),
+            ]),
+        };
+        let user = demo_account("synthetic-tenant", &row);
+        assert_eq!(user.username.as_deref(), Some("sbei-bangkok-1"));
+        assert_eq!(user.email, None);
+        assert_eq!(user.first_name.as_deref(), Some("Synthetic"));
+        assert_eq!(
+            user.attributes,
+            Some(HashMap::from([
+                (
+                    TENANT_ID_ATTR_NAME.to_owned(),
+                    vec!["synthetic-tenant".to_owned()]
+                ),
+                ("trustee".to_owned(), vec!["trustee3".to_owned()]),
+            ]))
+        );
+    }
 
     #[test]
     fn unsigned_even_with_named_member_has_no_credential_admission() {
