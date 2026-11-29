@@ -4,6 +4,7 @@
 # Real administration portal download/upload with owned native trustees and public verification.
 # --sealed runs the sealed trustee keys journey instead, on the sealed overlay
 # (.devcontainer/docker-compose-ci-sealed.yml); it needs STEP_E2E_HSM_SERVICE_BIN.
+# STEP_E2E_SERVER_CUSTODY_VIDEO=<trustee> records that member's browser into <output>/video.
 set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$ROOT"
@@ -95,4 +96,5 @@ done
 [[ "$ready" == 1 ]] || { $DOCKER logs "$controller"; exit 1; }
 "${compose[@]}" run --rm --no-deps \
     --env STEP_E2E_SERVER_CUSTODY_BROWSER_URL=http://server-custody:9230 \
+    --env STEP_E2E_SERVER_CUSTODY_VIDEO="${STEP_E2E_SERVER_CUSTODY_VIDEO:-}" \
     driver "$journeys"

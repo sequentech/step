@@ -3349,6 +3349,8 @@ class BackendJourneys(unittest.TestCase):
         if not browser_url:
             return
         self.allow_custody_browser(browser_url)
+        # STEP_E2E_SERVER_CUSTODY_VIDEO names the member whose browser is recorded.
+        filmed = ENV.get("STEP_E2E_SERVER_CUSTODY_VIDEO")
         for name in names:
             result = self.custody_browser_call(
                 browser_url,
@@ -3356,7 +3358,7 @@ class BackendJourneys(unittest.TestCase):
                 name,
                 event_id,
                 ceremony_id,
-                extra={"authenticatorKey": self.enroll_authenticator(name)},
+                extra={"authenticatorKey": self.enroll_authenticator(name), "record": name == filmed},
             )
             self.assertEqual(json.loads(result["file"]), json.loads(files[name]))
 
