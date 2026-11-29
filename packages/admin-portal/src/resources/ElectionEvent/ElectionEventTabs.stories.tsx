@@ -301,7 +301,6 @@ const meta = {
                                           "configuration",
                                           "certified_voters",
                                           "official_zero",
-                                          "publication",
                                           "tested_finished",
                                       ].map((kind) => ({
                                           kind,
@@ -953,7 +952,9 @@ const runLockedDownReadiness =
         await userEvent.click(await canvas.findByRole("button", {name: i18n.t("readiness.action")}))
         const dialog = within(await within(document.body).findByRole("dialog"))
         expect(dialog.getByRole("button", {name: i18n.t("readiness.run")})).toBeDisabled()
-        await userEvent.click(dialog.getByRole("combobox"))
+        const testedEvent = dialog.getByRole("combobox", {name: i18n.t("readiness.testedEvent")})
+        await waitFor(() => expect(testedEvent).toBeEnabled())
+        await userEvent.click(testedEvent)
         await userEvent.click(
             await within(document.body).findByRole("option", {name: /Archived FTL/})
         )
@@ -965,11 +966,11 @@ const runLockedDownReadiness =
             "configuration",
             "certified_voters",
             "official_zero",
-            "publication",
             "tested_finished",
         ]) {
             expect(dialog.getByText(i18n.t(`logsScreen.readiness.checks.${kind}`))).toBeVisible()
         }
+        expect(dialog.queryByText(i18n.t("logsScreen.readiness.checks.publication"))).toBeNull()
         expect(graphql.calls.filter(({name}) => name === "ReadinessCheck")).toEqual([
             {
                 name: "ReadinessCheck",

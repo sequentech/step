@@ -116,8 +116,10 @@ async fn viber_account_with(
         .await
         .unwrap();
     let sender = AccountSender::VIBER_INFOBIP {
+        provider_endpoint: Default::default(),
         base_url: base_url.to_string(),
         sender: "Elections".to_string(),
+        content_mode: Default::default(),
         approved_templates: BTreeMap::from([(
             MessagePurpose::NOTICE,
             BTreeMap::from([("en".to_string(), "tpl-notice".to_string())]),
@@ -808,6 +810,7 @@ async fn messenger_link_with(
         .await
         .unwrap();
     let sender = AccountSender::MESSENGER_SEND_API {
+        provider_endpoint: Default::default(),
         page_id: "page-1".to_string(),
         page_name: Some("Elections".to_string()),
         page_username: Some("elections".to_string()),

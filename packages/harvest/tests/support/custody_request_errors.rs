@@ -34,6 +34,17 @@ fn other_custody_request_failures_have_a_generic_internal_response() {
     assert_eq!(response.1.extensions.code, "InternalServerError");
 }
 #[test]
+fn a_download_before_the_keys_are_sealed_is_a_conflict_the_portal_reads() {
+    let response = custody_request_download_error(
+        TrusteeKeysError::SealedKeysPending.into(),
+        "event-1",
+        "ceremony-1",
+    );
+    assert_eq!(response.0, Status::Conflict);
+    assert_eq!(response.1.extensions.code, "sealed-keys-pending");
+}
+
+#[test]
 fn custody_confirmation_accepts_public_proof_json() {
     let input: super::ConfirmKeyCustodyInput =
         serde_json::from_value(serde_json::json!({

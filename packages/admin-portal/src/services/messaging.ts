@@ -14,9 +14,15 @@ import {
     EMessagingProvider,
     EOutOfWindowPolicy,
     EProviderApproval,
+    EProviderEndpoint,
+    EProviderPolicy,
     EReadinessBlocker,
     ERecipientKind,
     EVENT_MESSAGING_CONFIG_VERSION,
+    EViberContentMode,
+    ETemplateButtonType,
+    ITemplateButton,
+    TEMPLATE_BUTTON_CODE,
     GENERATED_CREDENTIALS,
     IAccountCallbackStatus,
     IAccountCheck,
@@ -27,11 +33,14 @@ import {
     IEventMessagingConfig,
     IChannelMessageStats,
     IMessagingAccount,
+    IMessagingProviderDeployment,
     IMessagingConfigError,
     IProviderCapabilities,
     IPublicMessagingChannels,
     IPurposeReadiness,
     ITemplateBinding,
+    KEYCLOAK_NOTICE_MESSAGE_KEYS,
+    KEYCLOAK_OTP_MESSAGE_KEYS,
     MESSAGE_CHANNELS,
     MESSAGE_PURPOSES,
     UNSUPPORTED_PROVIDERS,
@@ -54,6 +63,35 @@ export const recipientKind = (channel: EMessageChannel): ERecipientKind => {
 export const isUnsupportedProvider = (provider: EMessagingProvider): boolean =>
     UNSUPPORTED_PROVIDERS.includes(provider)
 
+export const providerCanUseFake = (provider: EMessagingProvider): boolean =>
+    provider !== EMessagingProvider.SMTP && !isUnsupportedProvider(provider)
+
+export const usesFakeProvider = (
+    sender: IAccountSender,
+    deployment?: IMessagingProviderDeployment | null
+): boolean =>
+    providerCanUseFake(sender.provider) &&
+    (deployment?.provider_policy === EProviderPolicy.FAKE_ONLY ||
+        ("provider_endpoint" in sender &&
+            sender.provider_endpoint === EProviderEndpoint.FAKE_PROVIDER))
+
+export const accountRoutingBlocker = (
+    account: IMessagingAccount
+): EReadinessBlocker | undefined => {
+    const deployment = account.provider_deployment
+    if (!deployment) return undefined
+    if (
+        deployment.provider_policy === EProviderPolicy.FAKE_ONLY &&
+        !providerCanUseFake(account.provider)
+    ) {
+        return EReadinessBlocker.UNSUPPORTED_PROVIDER
+    }
+    if (usesFakeProvider(account.sender, deployment) && !deployment.fake_provider_available) {
+        return EReadinessBlocker.FAKE_PROVIDER_NOT_CONFIGURED
+    }
+    return undefined
+}
+
 /** The channel a provider sends on; `null` for an unsupported provider. */
 export const providerChannel = (provider: EMessagingProvider): EMessageChannel | null => {
     switch (provider) {
@@ -68,6 +106,8 @@ export const providerChannel = (provider: EMessagingProvider): EMessageChannel |
             return EMessageChannel.MESSENGER
         case EMessagingProvider.VIBER_INFOBIP:
             return EMessageChannel.VIBER
+        case EMessagingProvider.WHATSAPP_INFOBIP:
+            return EMessageChannel.WHATSAPP
         case EMessagingProvider.HTTP_API:
         case EMessagingProvider.CONSOLE:
             return null
@@ -116,12 +156,33 @@ export const providerCapabilities = (
             return {...base, conversation_window_hours: 24}
         case EMessagingProvider.VIBER_INFOBIP:
             return {...base, template_required_for: [...both], reconciliation: true}
+        case EMessagingProvider.WHATSAPP_INFOBIP:
+            // Meta's rules through Infobip, which has no message lookup and
+            // registers the sender itself.
+            return {...base, template_required_for: [...both], conversation_window_hours: 24}
     }
 }
 
 /**
+ * The buttons a template is sent with when its binding or message sets none
+ * (`MessagingProvider::default_template_buttons`): WhatsApp through Infobip
+ * sends a code's template with the code's button, then a quick reply.
+ */
+export const defaultTemplateButtons = (
+    provider: EMessagingProvider,
+    purpose: EMessagePurpose
+): ITemplateButton[] =>
+    provider === EMessagingProvider.WHATSAPP_INFOBIP && purpose === EMessagePurpose.OTP
+        ? [
+              {type: ETemplateButtonType.URL, parameter: TEMPLATE_BUTTON_CODE},
+              {type: ETemplateButtonType.QUICK_REPLY, parameter: "NA"},
+          ]
+        : []
+
+/**
  * What an account can do on `channel`. SES reports deliveries only when a
  * notification topic is set; without one, delivery is unavailable, never 0.
+ * A free-text Viber account needs no template.
  */
 export const senderCapabilities = (
     sender: IAccountSender,
@@ -134,6 +195,13 @@ export const senderCapabilities = (
         sender.notification_topic_arn?.trim()
     ) {
         return {...capabilities, delivery_feedback: EDeliveryFeedback.PROVIDER_RECEIPTS}
+    }
+    if (
+        capabilities &&
+        sender.provider === EMessagingProvider.VIBER_INFOBIP &&
+        sender.content_mode === EViberContentMode.FREE_TEXT
+    ) {
+        return {...capabilities, template_required_for: []}
     }
     return capabilities
 }
@@ -161,7 +229,10 @@ export const accountApproval = (
  * labels, API versions and templates are not part of it. Keep in step with
  * the Rust function; `messaging.test.ts` holds the same cases.
  */
-export const accountIdentity = (sender: IAccountSender): IAccountIdentity => {
+export const accountIdentity = (
+    sender: IAccountSender,
+    deployment?: IMessagingProviderDeployment | null
+): IAccountIdentity => {
     const fields: Array<[string, string | null | undefined]> = (() => {
         switch (sender.provider) {
             case EMessagingProvider.AWS_SES:
@@ -192,6 +263,11 @@ export const accountIdentity = (sender: IAccountSender): IAccountIdentity => {
                     ["base_url", sender.base_url?.replace(/\/+$/, "")],
                     ["sender", sender.sender],
                 ]
+            case EMessagingProvider.WHATSAPP_INFOBIP:
+                return [
+                    ["base_url", sender.base_url?.replace(/\/+$/, "")],
+                    ["sender_number", sender.sender_number?.trim().replace(/^\+/, "")],
+                ]
             default:
                 return []
         }
@@ -200,6 +276,9 @@ export const accountIdentity = (sender: IAccountSender): IAccountIdentity => {
     for (const [name, value] of fields) {
         const trimmed = value?.trim()
         if (trimmed) ids[name] = trimmed
+    }
+    if (usesFakeProvider(sender, deployment)) {
+        ids.provider_endpoint = EProviderEndpoint.FAKE_PROVIDER
     }
     return {provider: sender.provider, ids}
 }
@@ -216,14 +295,14 @@ const sameIdentity = (a: IAccountIdentity, b: IAccountIdentity): boolean => {
 /**
  * Whether a check describes an account whose identity is `current`
  * (`AccountCheck::is_for`). A check that doesn't name its identity was
- * stored before identities were recorded and counts.
+ * stored before identities were recorded and counts for the real provider.
  */
 export const checkIsFor = (
     check: IAccountCheck | null | undefined,
     current: IAccountIdentity
 ): boolean => {
     const checked = check?.details?.identity
-    return !checked || sameIdentity(checked, current)
+    return checked ? sameIdentity(checked, current) : !current.ids.provider_endpoint
 }
 
 /**
@@ -231,7 +310,8 @@ export const checkIsFor = (
  * number, Page or sender): it sends nothing until checked as it is now.
  */
 export const checkedForAnotherIdentity = (account: IMessagingAccount): boolean =>
-    !!account.status?.checked_at && !checkIsFor(account.status, accountIdentity(account.sender))
+    !!account.status?.checked_at &&
+    !checkIsFor(account.status, accountIdentity(account.sender, account.provider_deployment))
 
 /**
  * Readiness of `purpose` for `language` (any language when null) on an account
@@ -308,22 +388,26 @@ export const callbackConfigured = (check: IAccountCheck | null | undefined): boo
 /** Puts each account's callback status on its check, as the screens read it. */
 export const withCallbackStatus = (
     accounts: IMessagingAccount[],
-    statuses: IAccountCallbackStatus[] | null | undefined
+    statuses: IAccountCallbackStatus[] | null | undefined,
+    deployment?: IMessagingProviderDeployment
 ): IMessagingAccount[] => {
-    if (!statuses) return accounts
-    const byAccount = new Map(statuses.map((status) => [status.account_id, status]))
+    if (!statuses && !deployment) return accounts
+    const byAccount = new Map(statuses?.map((status) => [status.account_id, status]))
     return accounts.map((account) => {
         const status = byAccount.get(account.id)
-        return status && account.status
-            ? {
-                  ...account,
-                  status: {
-                      ...account.status,
-                      callback_blockers: status.blockers,
-                      callback_reasons: status.reasons,
-                  },
-              }
-            : account
+        return {
+            ...account,
+            ...(deployment ? {provider_deployment: deployment} : {}),
+            ...(status && account.status
+                ? {
+                      status: {
+                          ...account.status,
+                          callback_blockers: status.blockers,
+                          callback_reasons: status.reasons,
+                      },
+                  }
+                : {}),
+        }
     })
 }
 
@@ -351,6 +435,7 @@ export const requiredCredentials = (provider: EMessagingProvider): ECredentialNa
         case EMessagingProvider.MESSENGER_SEND_API:
             return [ECredentialName.ACCESS_TOKEN]
         case EMessagingProvider.VIBER_INFOBIP:
+        case EMessagingProvider.WHATSAPP_INFOBIP:
             return [ECredentialName.API_KEY]
         case EMessagingProvider.SMTP:
             return [ECredentialName.SMTP_PASSWORD]
@@ -377,6 +462,7 @@ export const acceptedCredentials = (provider: EMessagingProvider): ECredentialNa
                 ECredentialName.VERIFY_TOKEN,
             ]
         case EMessagingProvider.VIBER_INFOBIP:
+        case EMessagingProvider.WHATSAPP_INFOBIP:
             return [
                 ECredentialName.API_KEY,
                 ECredentialName.REPORT_USERNAME,
@@ -402,8 +488,13 @@ export const isMetaProvider = (provider: EMessagingProvider): boolean =>
  */
 export const hasWebhook = (provider: EMessagingProvider): boolean =>
     isMetaProvider(provider) ||
-    provider === EMessagingProvider.VIBER_INFOBIP ||
+    usesInfobipReports(provider) ||
     provider === EMessagingProvider.AWS_SES
+
+/** Whether reports come through an Infobip subscription with generated Basic auth. */
+export const usesInfobipReports = (provider: EMessagingProvider): boolean =>
+    provider === EMessagingProvider.VIBER_INFOBIP ||
+    provider === EMessagingProvider.WHATSAPP_INFOBIP
 
 export const channelStatisticsKey = (channel: EMessageChannel): string => {
     switch (channel) {
@@ -434,6 +525,10 @@ export const accountSenderLabel = (sender: IAccountSender): string | null => {
             return sender.page_name || sender.page_id
         case EMessagingProvider.VIBER_INFOBIP:
             return sender.sender
+        case EMessagingProvider.WHATSAPP_INFOBIP:
+            return (
+                sender.display_name?.trim() || `+${sender.sender_number.trim().replace(/^\+/, "")}`
+            )
         case EMessagingProvider.HTTP_API:
         case EMessagingProvider.CONSOLE:
             return null
@@ -448,7 +543,8 @@ export const accountSummary = (account: IMessagingAccount): IAccountSummary => (
     provider: account.provider,
     capabilities: accountCapabilities(account),
     provider_approval: account.provider_approval ?? EProviderApproval.PENDING,
-    identity: accountIdentity(account.sender),
+    identity: accountIdentity(account.sender, account.provider_deployment),
+    routing_blocker: accountRoutingBlocker(account),
     check: account.status ?? {connected: false, production_access: false},
     public_label: accountSenderLabel(account.sender),
     messenger_page:
@@ -503,6 +599,49 @@ export const templateFor = (
         null
     )
 }
+
+/** A channel that sends only approved templates, and the sign-in pages' messages it has none for. */
+export interface IMissingTemplates {
+    channel: EMessageChannel
+    /** Keycloak message keys, as `template_key`. */
+    keys: string[]
+}
+
+/**
+ * On each channel that sends a purpose it offers only as approved templates,
+ * the messages of the sign-in pages (codes, links and their notices) with no
+ * template to send: no binding for the message or default for its purpose
+ * and, for Viber, none among the account's own approved templates. Voters on
+ * that channel never get them. Notices sent from the Admin Portal name their
+ * own template, so they aren't counted.
+ */
+export const missingTemplates = (
+    config: IEventMessagingConfig,
+    accounts: IMessagingAccount[]
+): IMissingTemplates[] =>
+    config.channels.flatMap((entry) => {
+        const account = accounts.find((candidate) => candidate.id === entry.account_id)
+        const required = account ? (accountCapabilities(account)?.template_required_for ?? []) : []
+        const own =
+            account?.sender.provider === EMessagingProvider.VIBER_INFOBIP
+                ? (account.sender.approved_templates ?? {})
+                : {}
+        const keys = (
+            [
+                [EMessagePurpose.OTP, KEYCLOAK_OTP_MESSAGE_KEYS],
+                [EMessagePurpose.NOTICE, KEYCLOAK_NOTICE_MESSAGE_KEYS],
+            ] as Array<[EMessagePurpose, string[]]>
+        ).flatMap(([purpose, messageKeys]) =>
+            entry.purposes.includes(purpose) &&
+            required.includes(purpose) &&
+            Object.keys(own[purpose] ?? {}).length === 0
+                ? messageKeys.filter(
+                      (key) => !templateFor(config, entry.channel, purpose, key, null)
+                  )
+                : []
+        )
+        return keys.length ? [{channel: entry.channel, keys}] : []
+    })
 
 export const emptyEventMessagingConfig = (): IEventMessagingConfig => ({
     version: EVENT_MESSAGING_CONFIG_VERSION,
@@ -628,12 +767,25 @@ export const validateEventMessagingConfig = (
                 null,
                 account.identity
             )
-            if (readiness.blockers.length) {
+            const blockers = account.routing_blocker
+                ? [account.routing_blocker, ...readiness.blockers]
+                : readiness.blockers
+            if (blockers.length) {
                 errors.push({
                     kind: "PURPOSE_NOT_READY",
                     channel,
                     purpose,
-                    blockers: readiness.blockers,
+                    blockers,
+                })
+            }
+        }
+        for (const binding of channelConfig.templates) {
+            if ((binding.buttons ?? []).some((button) => !button.parameter.trim())) {
+                errors.push({
+                    kind: "TEMPLATE_BUTTON_WITHOUT_VALUE",
+                    channel,
+                    purpose: binding.purpose,
+                    language: binding.language,
                 })
             }
         }

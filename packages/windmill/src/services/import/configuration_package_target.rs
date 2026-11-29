@@ -10,7 +10,7 @@
 use super::configuration_package_apply::{
     PackageTarget, SectionPreview, SectionSubmission, TaskState,
 };
-use super::configuration_package_messaging::{explain, pending_note, PackageMessaging};
+use super::configuration_package_messaging::{explain, preview_note, PackageMessaging};
 use super::configuration_package_sections::{
     absent_admin_rows, admin_changes, admin_column_problems, admin_detail_problems,
     admin_permission_label_updates, admin_profile_updates, event_changes, merged_tenant,
@@ -28,8 +28,7 @@ use crate::postgres::tasks_execution::get_task_by_id;
 use crate::postgres::tenant::get_tenant_by_id;
 use crate::postgres::tenant::{lock_tenant, update_tenant_configuration};
 use crate::postgres::trustee::{get_all_trustees, insert_trustee};
-use crate::services::audit_log::AdminAction;
-use crate::services::audit_log::AuditActor;
+use crate::services::audit_log::{self, AdminAction, AuditActor, AuditOrigin};
 use crate::services::database::get_hasura_pool;
 use crate::services::database::get_keycloak_pool;
 use crate::services::documents::upload_and_return_document;
@@ -148,13 +147,16 @@ impl PlatformTarget {
     }
 
     async fn require_portable_messaging(&self) -> Result<&PackageMessaging> {
-        const DENIED: &str =
-            "portable messaging requires a currently authorized tenant messaging administrator";
-        let plan = self
-            .context
+        self.require_portable_messaging_permissions().await?;
+        self.context
             .package_messaging
             .as_deref()
-            .ok_or_else(|| anyhow!("{DENIED}"))?;
+            .context("missing verified portable messaging accounts")
+    }
+
+    pub(crate) async fn require_portable_messaging_permissions(&self) -> Result<()> {
+        const DENIED: &str =
+            "portable messaging requires a currently authorized tenant messaging administrator";
         if self.context.verified.is_none()
             || self.context.event_import.messaging_config_permission
                 != crate::services::messaging::config::MessagingConfigPermission::PERMITTED
@@ -169,8 +171,7 @@ impl PlatformTarget {
             ],
             DENIED,
         )
-        .await?;
-        Ok(plan)
+        .await
     }
 
     async fn require_live_permissions(
@@ -642,6 +643,26 @@ impl PlatformTarget {
                 }
                 Ok(preview)
             }
+            Section::MessageTemplates => {
+                use super::configuration_package_templates as templates;
+                let wanted = match sequent_core::election_config::package_templates::read(
+                    &one(files, "message templates")?.bytes,
+                ) {
+                    Ok(wanted) => wanted,
+                    Err(problem) => {
+                        return Ok(SectionPreview {
+                            needs_apply: false,
+                            changes: json!([]),
+                            blockers: vec![problem],
+                        })
+                    }
+                };
+                let tenant = uuid::Uuid::parse_str(&self.context.tenant_id)?;
+                let mut db: DbClient = get_hasura_pool().await.get().await?;
+                let transaction = db.transaction().await?;
+                let stored = templates::stored(&transaction, &tenant, &wanted).await?;
+                Ok(templates::preview(&wanted, &stored))
+            }
             Section::Trustees => {
                 let wanted: Vec<TrusteePublic> =
                     serde_json::from_slice(&one(files, "trustees")?.bytes)
@@ -656,17 +677,7 @@ impl PlatformTarget {
                     let plan = self.require_portable_messaging().await?;
                     let mut db: DbClient = get_hasura_pool().await.get().await?;
                     let tx = db.transaction().await?;
-                    let registry = plan.plan(&tx).await?;
-                    let changes = plan.changes(&registry)?;
-                    let needs_apply = registry
-                        .bindings
-                        .values()
-                        .any(|row| row.existing_fingerprint.is_none());
-                    Ok::<_, anyhow::Error>(SectionPreview {
-                        needs_apply,
-                        changes,
-                        blockers: vec![],
-                    })
+                    plan.preview_registry(&tx).await
                 }
                 .await;
                 Ok(result.unwrap_or_else(|error| SectionPreview {
@@ -726,7 +737,7 @@ impl PlatformTarget {
                                     Some(config) => {
                                         match portable.preview_event(&transaction, config, &replacement_map, &election_ids).await {
                                             Ok(preview) if !preview.pending.is_empty() => {
-                                                warnings.push(pending_note(&preview.pending));
+                                                warnings.push(preview_note(&preview.pending));
                                                 pending_messaging = preview.pending;
                                             }
                                             Ok(_) => {}
@@ -851,7 +862,9 @@ impl PackageTarget for PlatformTarget {
             Section::AdminAccounts => ETasksExecution::IMPORT_USERS,
             Section::ElectionEvent => ETasksExecution::IMPORT_ELECTION_EVENT,
             // One transaction in this process: nothing outlives the run.
-            Section::Trustees | Section::MessagingAccounts => return Ok(None),
+            Section::Trustees | Section::MessageTemplates | Section::MessagingAccounts => {
+                return Ok(None)
+            }
         };
         let task = post(
             &self.context.tenant_id,
@@ -1143,6 +1156,31 @@ impl PackageTarget for PlatformTarget {
                 .await;
                 self.terminal(&task, ran).await
             }
+            Section::MessageTemplates => {
+                let wanted = sequent_core::election_config::package_templates::read(
+                    &one(files, "message templates")?.bytes,
+                )
+                .map_err(|problem| anyhow!("{problem}"))?;
+                let tenant = uuid::Uuid::parse_str(&self.context.tenant_id)?;
+                let mut db: DbClient = get_hasura_pool().await.get().await?;
+                let tx = db.transaction().await?;
+                let changes =
+                    super::configuration_package_templates::apply(&tx, &tenant, &wanted).await?;
+                let audit = task_audit::tenant_config(
+                    self.context.audit_actor.clone(),
+                    &self.context.tenant_id,
+                    AdminAction::Import,
+                    json!({"section": "message-templates", "changes": changes}),
+                )?;
+                crate::services::audit_log::stage(&tx, &audit).await?;
+                // One transaction: every template or none.
+                tx.commit().await?;
+                crate::tasks::audit_log_outbox::kick_audit_log_outbox();
+                Ok(SectionSubmission {
+                    task_id: None,
+                    detail: json!({ "changes": changes }),
+                })
+            }
             Section::Trustees => {
                 let wanted: Vec<TrusteePublic> =
                     serde_json::from_slice(&one(files, "trustees")?.bytes)?;
@@ -1171,6 +1209,7 @@ impl PackageTarget for PlatformTarget {
                         &trustee.name,
                         &trustee.signing_public_key,
                         &trustee.share_encryption_public_key,
+                        None,
                     )
                     .await?;
                     registered.push(json!({"name": trustee.name, "id": id}));
@@ -1187,7 +1226,15 @@ impl PackageTarget for PlatformTarget {
                 let plan = self.require_portable_messaging().await?;
                 let mut db: DbClient = get_hasura_pool().await.get().await?;
                 let tx = db.transaction().await?;
-                let changes = plan
+                let actor = self.context.audit_actor.clone().unwrap_or_default();
+                audit_log::act_for_tenant(
+                    &tx,
+                    &actor,
+                    AuditOrigin::Windmill,
+                    &self.context.tenant_id,
+                )
+                .await?;
+                let (changes, installed) = plan
                     .install(&tx)
                     .await
                     .map_err(|error| anyhow!("{}", portable_blocker(&error)))?;
@@ -1202,7 +1249,7 @@ impl PackageTarget for PlatformTarget {
                 )?;
                 crate::services::audit_log::stage(&tx, &audit).await?;
                 tx.commit().await?;
-                plan.installed();
+                plan.installed(installed);
                 crate::tasks::audit_log_outbox::kick_audit_log_outbox();
                 Ok(SectionSubmission {
                     task_id: None,
@@ -1265,6 +1312,8 @@ impl PackageTarget for PlatformTarget {
 fn portable_blocker(error: &anyhow::Error) -> String {
     let msg = error.to_string();
     if msg == super::configuration_package_messaging::STALE
+        || msg == messaging::providers::FAKE_PROVIDER_NOT_CONFIGURED
+        || msg == crate::postgres::messaging::ENDPOINT_CREDENTIALS_REASON
         || msg.starts_with("The signed event ")
         || msg.starts_with("portable messaging requires ")
         || msg.starts_with("The destination messaging ")
@@ -1283,6 +1332,16 @@ fn portable_blocker(error: &anyhow::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn provider_switch_errors_are_visible_in_package_review() {
+        for reason in [
+            messaging::providers::FAKE_PROVIDER_NOT_CONFIGURED,
+            crate::postgres::messaging::ENDPOINT_CREDENTIALS_REASON,
+        ] {
+            assert_eq!(portable_blocker(&anyhow!(reason)), reason);
+        }
+    }
 
     #[test]
     fn the_event_id_is_stable_per_tenant_and_package_and_a_valid_v4() {

@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
+import {directHsmApprovalBuild} from "@/lib/signing/operationalApprovalPolicy"
+import {SettingsContext} from "@/providers/SettingsContextProvider"
+import {localOfficerSettings} from "@/lib/signing/localInitializeOfficerApi"
 import React, {
     useContext,
     useEffect,
@@ -32,6 +35,7 @@ import {Tabs} from "@/components/Tabs"
 import {useNavigate, useLocation} from "react-router-dom"
 import {useAliasRenderer} from "@/hooks/useAliasRenderer"
 import {LOGS_TAB_ID} from "@/components/logs/messagingLogFilters"
+import {KEYS_TAB_ID, TALLY_TAB_ID} from "@/services/trusteeKeysStepUp"
 import {showMessagingTab} from "./messagingTabAccess"
 import {LockdownBanner} from "./LockdownBanner"
 import {ElectionEventDataTab} from "./ElectionEventDataTab"
@@ -233,6 +237,7 @@ const ApprovalsTab: React.FC<{showList: string | undefined}> = ({showList}) => {
 export const ElectionEventTabs: React.FC = () => {
     const record = useRecordContext<Sequent_Backend_Election_Event>()
     const authContext = useContext(AuthContext)
+    const {globalSettings: localSettings} = useContext(SettingsContext)
     const dataMode = useElectionEventDataMode(record)
     const {t} = useTranslation()
     const location = useLocation()
@@ -284,12 +289,13 @@ export const ElectionEventTabs: React.FC = () => {
     }, [loadedChildren])
 
     // Clean URL on mount
+    const recordId = record?.id
     useEffect(() => {
-        if (record) {
+        if (recordId) {
             const basePath = location.pathname.split("/").slice(0, 3).join("/")
             navigate(basePath)
         }
-    }, [location.pathname, navigate, record])
+    }, [location.pathname, navigate, recordId])
 
     // Permission checks
     const isElectionEventLocked =
@@ -377,7 +383,7 @@ export const ElectionEventTabs: React.FC = () => {
         ) &&
         authContext.isAuthorized(true, authContext.tenantId, [
             IPermissions.SIGNING_RULES_READ,
-            IPermissions.SIGNING_CERTIFICATES_READ,
+            ...(directHsmApprovalBuild() ? [] : [IPermissions.SIGNING_CERTIFICATES_READ]),
             IPermissions.SIGNING_REQUESTS_READ,
         ])
     const showCAs =
@@ -450,6 +456,7 @@ export const ElectionEventTabs: React.FC = () => {
         // Keys
         if (showKeys) {
             result.push({
+                id: KEYS_TAB_ID,
                 label: t("electionEventScreen.tabs.keys"),
                 component: KeysTab,
                 props: {showKeysList},
@@ -460,6 +467,7 @@ export const ElectionEventTabs: React.FC = () => {
         // Signatures
         if (showSignatures) {
             result.push({
+                id: "signatures",
                 label: t("signing.tab.title"),
                 component: SignaturesTab,
             })
@@ -473,7 +481,7 @@ export const ElectionEventTabs: React.FC = () => {
         // Tally
         if (showTally) {
             result.push({
-                id: "tally",
+                id: TALLY_TAB_ID,
                 label: t("electionEventScreen.tabs.tally"),
                 component: TallyTab,
                 action: () => setTallyId(null),
@@ -574,6 +582,15 @@ export const ElectionEventTabs: React.FC = () => {
         clearPendingTallySheetImportId,
     ])
 
+    const localOfficerTabIndex = tabs.findIndex((tab) => tab.id === "signatures")
+    const localOfficerReturn =
+        new URLSearchParams(location.search).get("tabId") === "local-initialize-officer" &&
+        authContext.hasRole("signing-certificates-register") &&
+        Boolean(localOfficerSettings(window.location.origin, authContext.tenantId, localSettings))
+    useEffect(() => {
+        if (localOfficerReturn && localOfficerTabIndex >= 0) setSelectedTab(localOfficerTabIndex)
+    }, [localOfficerReturn, localOfficerTabIndex])
+
     const tallySheetImportsTabIndex = tabs.findIndex((tab) => tab.id === "tally-sheet-imports")
     const dataTabIndex = tabs.findIndex((tab) => tab.id === "data")
     useEffect(() => {
@@ -599,6 +616,19 @@ export const ElectionEventTabs: React.FC = () => {
             setSelectedTab(publishTabIndex)
         }
     }, [location.search, publishTabIndex])
+
+    const keysTabIndex = tabs.findIndex((tab) => tab.id === KEYS_TAB_ID)
+    const tallyTabIndex = tabs.findIndex((tab) => tab.id === TALLY_TAB_ID)
+
+    // The trustee keys sign-in returns with `tabId=keys` or `tabId=tally`, where the upload resumes.
+    useEffect(() => {
+        const tabId = new URLSearchParams(location.search).get("tabId")
+        if (tabId === KEYS_TAB_ID && keysTabIndex >= 0) {
+            setSelectedTab(keysTabIndex)
+        } else if (tabId === TALLY_TAB_ID && tallyTabIndex >= 0) {
+            setSelectedTab(tallyTabIndex)
+        }
+    }, [location.search, keysTabIndex, tallyTabIndex])
 
     useEffect(() => {
         const searchParams = new URLSearchParams(location.search)

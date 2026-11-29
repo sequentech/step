@@ -30,6 +30,10 @@ pub enum Permissions {
     TENANT_WRITE,
     #[strum(serialize = "tenant-delete")]
     TENANT_DELETE,
+    /// Return the tenant to what it was before its first configuration
+    /// package.
+    #[strum(serialize = "tenant-reset")]
+    TENANT_RESET,
     #[strum(serialize = "election-event-create")]
     ELECTION_EVENT_CREATE,
     #[strum(serialize = "election-event-read")]
@@ -116,6 +120,9 @@ pub enum Permissions {
     TALLY_READ,
     #[strum(serialize = "trustee-ceremony")]
     TRUSTEE_CEREMONY,
+    // register a trustee runner for keys sealed to the HSM
+    #[strum(serialize = "trustee-keys-register")]
+    TRUSTEE_KEYS_REGISTER,
     #[strum(serialize = "tally-start")]
     TALLY_START,
     #[strum(serialize = "tally-write")]
@@ -230,6 +237,9 @@ pub enum Permissions {
     CLOUDFLARE_WRITE,
     #[strum(serialize = "gold")]
     GOLD,
+    // gold with an OTP: the step-up sign-in that opens sealed trustee keys
+    #[strum(serialize = "gold-mfa")]
+    GOLD_MFA,
     #[strum(serialize = "silver")]
     SILVER,
     #[strum(serialize = "election-create")]
@@ -513,6 +523,8 @@ pub enum Permissions {
     SIGN_TRANSMIT_RESULTS,
     #[strum(serialize = "sign-approve-voter")]
     SIGN_APPROVE_VOTER,
+    #[strum(serialize = "sign-authorize-manual-verification")]
+    SIGN_AUTHORIZE_MANUAL_VERIFICATION,
     #[strum(serialize = "sign-approve-configuration")]
     SIGN_APPROVE_CONFIGURATION,
     #[strum(serialize = "sign-key-ceremony")]

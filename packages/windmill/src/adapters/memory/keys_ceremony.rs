@@ -44,6 +44,11 @@ pub struct KeysCeremonyTables {
     pub native_configurations: Vec<(String, String, String, Vec<u8>)>,
     pub locked: HashSet<String>,
     pub failing: HashSet<StoreCall>,
+    /// The tenants whose trustee registrations were locked, in order.
+    pub registration_locks: Vec<String>,
+    /// For each read of trustees by name, whether the tenant's trustee
+    /// registrations were locked then.
+    pub trustee_reads_locked: Vec<bool>,
 }
 
 /// The keys ceremony tables. There is no transaction: what a use case wrote
@@ -214,8 +219,18 @@ impl KeysCeremonies for MemoryKeysCeremonyStore {
 }
 
 impl KeysCeremonyTrustees for MemoryKeysCeremonyStore {
+    async fn lock_trustee_registration_shared(&self, tenant_id: &str) -> Result<()> {
+        self.tables().registration_locks.push(tenant_id.to_string());
+        Ok(())
+    }
+
     async fn trustees_by_name(&self, tenant_id: &str, names: &[String]) -> Result<Vec<Trustee>> {
-        let tables = self.tables_for(StoreCall::TrusteesByName)?;
+        let mut tables = self.tables_for(StoreCall::TrusteesByName)?;
+        let locked = tables
+            .registration_locks
+            .iter()
+            .any(|locked| locked == tenant_id);
+        tables.trustee_reads_locked.push(locked);
         Ok(tables
             .trustees
             .iter()

@@ -110,3 +110,95 @@ public request, then upload the result to the ceremony wizard.
 Keep private backups of both the keys and browser
 sessions. See [browser trustee setup](../../07-developers/09-wbraid/trustee-configuration.md#browser-trustees)
 for key registration, browser storage recovery, and tally restore instructions.
+
+## Custody files opened by the HSM
+
+A trustee server can leave its keys to the platform's HSM instead of keeping a
+keys file (custody `HSM_SEALED`). Such a server registers its own
+public keys when it starts, and a key ceremony that includes it must be manual.
+See [the HSM custody setup](../../07-developers/09-wbraid/trustee-configuration.md#sealed-keys)
+for the server's setup.
+
+Once the trustee server has generated its keys for the ceremony, the HSM
+encrypts them under that trustee's own data key, and the portal offers them as
+the trustee's custody file. The trustee's members, the people whose accounts carry the trustee's
+name in their `trustee` attribute, keep that file and upload it each time the
+trustee takes part: to confirm custody, and to authorize each manual tally. The
+file opens only through the platform's HSM, after a member signs in again with
+their password and authenticator code. Each member needs an authenticator
+registered on their account before their first upload, since that sign-in
+doesn't set one up.
+
+A member of the trustee signs in to the administration portal, selects the
+ceremony's key action, and completes these steps:
+
+1. Choose **Download Custody File**. The file is saved as
+   `<trustee>-custody-<key ceremony ID>.json`. If the file is still being
+   prepared, the portal says so and starts the download as soon as it is ready.
+2. Save two copies in separate safe places. Check **First copy saved** and
+   **Second copy saved**, then choose **Confirm Saved Copies and Continue**.
+3. At **Confirm Trustee Custody**, upload one of the copies.
+4. When the portal takes you to sign in again, enter your password, then the
+   code from your authenticator. The portal keeps the file meanwhile: it brings
+   you back to this step and continues the upload, so you don't choose the file
+   again. If signing in takes more than ten minutes, upload the file again.
+5. Wait while the trustee server opens the keys and creates the custody proof,
+   then complete any required approval signature.
+
+Keep both copies for as long as the election event may need a tally. The
+portal stops offering the download once custody is confirmed or the ceremony
+has moved on, and without the file the trustee cannot take part in a tally. The
+second copy stands in for the first if it is lost or damaged.
+
+Every upload of the custody file needs its own sign-in with password and
+authenticator, so the portal asks for one each time, even if you signed in that
+way a few minutes earlier. At each manual tally, upload one of the copies and
+sign in again the same way. After a custody
+check, the trustee server forgets the opened keys at once; for a tally, it holds
+them in its memory only while the tally runs. If the trustee server does not
+respond, check that it is running and upload the file again.
+
+### If the portal refuses a file
+
+- Sign-in required (`trustee-keys-step-up-required`): "Sign in again with your
+  password and authenticator to open your custody file." The platform
+  did not receive a recent sign-in with both. Choose **Sign in again** and
+  complete both steps; the upload continues when you return.
+- Wrong file (`trustee-keys-wrong-file`): "This is not your trustee's custody
+  file for this key ceremony." The file was made for another trustee, election
+  event or key ceremony. Upload the copy whose name has your trustee and this key
+  ceremony's ID.
+- Custody mismatch (`trustee-keys-custody-mismatch`): "This file does not match
+  how your trustee keeps its keys." The custody file of a trustee that keeps its
+  own keys was uploaded for a trustee whose keys the HSM keeps, or the other way
+  round. Upload the custody file you downloaded in this trustee's key ceremony.
+- File not ready yet (`sealed-keys-pending`): the HSM does not have the
+  trustee's keys yet. At the download the portal says "Your custody file is
+  being prepared" and tries again on its own for about two minutes. If it then
+  says "Your custody file is not ready yet", try the download again in a few
+  minutes. If that keeps happening, ask the trustee server's operator to check
+  that it is running.
+
+The trustee server can also fail to open the file after the upload:
+
+- "Your sign-in no longer allows opening your custody file": the sign-in
+  expired before the server opened the keys. Choose **Sign in again**.
+- "The HSM refused to open this file for you": check that it is your own
+  trustee's custody file for this key ceremony, and that you signed in with your own
+  account.
+- "This custody file is damaged or was not made for your trustee's keys": upload
+  one of your saved copies, the other one if this copy is damaged.
+- "Your trustee server does not hold the keys this step needs": ask the trustee
+  server's operator to check it.
+- "The HSM could not open your custody file right now": try again in a few
+  minutes.
+
+A trustee server that restarts before the HSM has its keys loses them. The
+ceremony then fails with a reason that names `TRUSTEE_KEYS_LOST`, and a new key
+ceremony is needed.
+
+A custody file opened by the HSM works only in the election event and key
+ceremony it was made for. An election event imported from an archive is a copy
+with new IDs, so the HSM cannot open the original event's custody files there:
+the portal refuses them as the wrong file, and offers no new ones. Before a
+copied event can be tallied, run a new key ceremony in it.

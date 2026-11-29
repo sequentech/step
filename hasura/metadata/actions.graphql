@@ -16,6 +16,7 @@ type Mutation {
     ): PluginsRouteOutput!
     request_server_custody(object: jsonb!): jsonb!
     submit_trustee_action_result(result: jsonb!): TrusteeReportOutput!
+    register_trustee_keys(registration: jsonb!): TrusteeKeysRegistrationOutput!
 }
 
 type Query {
@@ -36,8 +37,47 @@ type TrusteeBoardsOutput {
     boards: [TrusteeBoard!]!
 }
 
+type Query {
+    get_tally_public_verification_boards(
+        election_event_id: String!
+        tally_session_id: String!
+    ): TallyVerificationBoardsOutput!
+}
+
+type TallyVerificationBoard {
+    dkg_board: String!
+    tally_board: String!
+    batch: Int!
+    election_presentation: jsonb
+    contest_presentation: jsonb
+    area_name: String
+    configuration_message: String!
+    ballots_message: String!
+}
+
+type TallyVerificationBoardsOutput {
+    boards: [TallyVerificationBoard!]!
+}
+
+type Query {
+    get_tally_public_verification_transcript(
+        election_event_id: String!
+        tally_session_id: String!
+        tally_board: String!
+    ): TallyVerificationTranscript!
+}
+
+type TallyVerificationTranscript {
+    dkg_messages: [String!]!
+    tally_messages: [String!]!
+}
+
 type TrusteeReportOutput {
     accepted: Boolean!
+}
+
+type TrusteeKeysRegistrationOutput {
+    status: String!
 }
 
 type Query {
@@ -71,6 +111,7 @@ type Mutation {
     readiness_check(
         official_event_id: String!
         tested_event_id: String!
+        comparison: ReadinessComparison
     ): jsonb!
 }
 
@@ -294,6 +335,18 @@ type Mutation {
 
 type Mutation {
     delete_tenant(tenant_id: String!): DeleteTenant
+}
+
+type Query {
+    tenant_reset_preview(tenant_id: String!): jsonb!
+}
+
+type Mutation {
+    reset_tenant(
+        tenant_id: String!
+        confirmation: String!
+        erase_ballots_confirmation: String
+    ): jsonb!
 }
 
 type Mutation {
@@ -757,6 +810,7 @@ type Mutation {
 type Mutation {
     apply_configuration_package(
         encrypted_payload_sha256: String
+        keep_messaging_providers: [String!]
         preview_task_id: uuid
         tenant_id: String!
         document_id: String!
@@ -1087,6 +1141,17 @@ enum ReportEncryptionPolicy {
     configured_password
 }
 
+"""
+Absent or production is the strict check that alone can sign ReadinessVerified.
+The rehearsal modes are read-only comparisons and never write.
+"""
+enum ReadinessComparison {
+    production
+    rehearsal_ert_stl
+    rehearsal_official_ert
+    rehearsal_official_stl
+}
+
 enum OrderDirection {
     asc
     desc
@@ -1157,6 +1222,7 @@ input CreateElectionEventInput {
     annotations: jsonb
     tenant_id: String!
     name: String!
+    external_id: String
     description: String
     presentation: jsonb
     bulletin_board_reference: jsonb
@@ -1307,6 +1373,8 @@ input CreatePermissionInput {
 }
 
 input GetManualVerificationInput {
+    recover_request_id: String
+    initiation_id: String
     tenant_id: String!
     election_event_id: String!
     voter_id: String!
@@ -1427,6 +1495,7 @@ input CountUsersInput {
 }
 
 type GetManualVerificationOutput {
+    signing_request: jsonb
     document_id: String
     status: String
 }
@@ -3082,6 +3151,7 @@ type Mutation {
         provider_approval: String
         is_default: Boolean
         credentials: jsonb
+        credentials_check: String
     ): MessagingAccountOutput
 }
 
@@ -3218,6 +3288,8 @@ type MessagingAccountChangeImpactOutput {
 
 type MessagingCallbackStatusOutput {
     accounts: [MessagingAccountCallbackStatus!]!
+    fake_provider_available: Boolean!
+    provider_policy: String!
 }
 
 type MessagingFakeProviderMessagesOutput {

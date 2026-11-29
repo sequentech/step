@@ -81,6 +81,36 @@ pub async fn get_keys_ceremonies(
     Ok(keys_ceremonies)
 }
 
+/// The keys ceremonies of every election event of the tenant that list the
+/// trustee.
+#[instrument(err, skip_all)]
+pub async fn get_keys_ceremonies_of_trustee(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    trustee_id: &str,
+) -> Result<Vec<KeysCeremony>> {
+    let rows: Vec<Row> = hasura_transaction
+        .query(
+            r#"
+                SELECT
+                    *
+                FROM
+                    sequent_backend.keys_ceremony
+                WHERE
+                    tenant_id = $1 AND
+                    $2 = ANY(trustee_ids);
+            "#,
+            &[&parse_uuid_v4(tenant_id)?, &parse_uuid_v4(trustee_id)?],
+        )
+        .await?;
+    rows.into_iter()
+        .map(|row| -> Result<KeysCeremony> {
+            row.try_into()
+                .map(|res: KeysCeremonyWrapper| -> KeysCeremony { res.0 })
+        })
+        .collect()
+}
+
 const KEYS_CEREMONY_BY_ID_QUERY: &str = r#"
     SELECT
         *

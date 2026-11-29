@@ -38,29 +38,26 @@ It answers `42` as plain text when the key and token match an account.
 
 ## Fake provider routes
 
-On the development stack nothing reaches a real voter: harvest answers as
-the providers. It mounts `/fake-provider/*` routes only when
-`MESSAGING_FAKE_PROVIDER_ROUTES=ENABLED` (`DISABLED` by default; an
-unknown value is `DISABLED` and logged). That is all the variable does:
-nothing else reads it, and nothing in the backend, Keycloak or the Admin
-Portal branches on it. Real deployments leave it unset. The senders reach
-the routes only because the development `.env` points the endpoint
-variables at them, as it could point them at any provider:
+The development stack uses Harvest's simulator for Step messages. Harvest
+mounts its internal `/fake-provider/*` routes when
+`MESSAGING_FAKE_PROVIDER_ROUTES=ENABLED`. The dev Compose configuration
+passes the simulator URL and the policy to Harvest, Windmill and beat.
 
 ```sh
 MESSAGING_FAKE_PROVIDER_ROUTES=ENABLED
-MESSAGING_META_GRAPH_URL=http://harvest:${HARVEST_PORT}/fake-provider/meta
-MESSAGING_INFOBIP_URL=http://harvest:${HARVEST_PORT}/fake-provider/infobip
-MESSAGING_AWS_ENDPOINT_URL=http://harvest:${HARVEST_PORT}/fake-provider/aws
+MESSAGING_FAKE_PROVIDER_URL=http://harvest:${HARVEST_PORT}/fake-provider
+MESSAGING_PROVIDERS=FAKE_ONLY
 ```
 
-The development compose file passes the switch to harvest, and the
-endpoint variables to harvest, windmill and beat.
+Dev scenarios explicitly choose `FAKE_PROVIDER` on their synthetic accounts.
+Set `MESSAGING_PROVIDERS=ANY` to exercise mixed routing with a real test
+account and a simulator account.
 
 | Provider | Send | Checks (answered as connected and ready) |
 |---|---|---|
 | WhatsApp Cloud | `POST /fake-provider/meta/<version>/<phone_number_id>/messages` | `debug_token`, the number's fields (status, name status, quality, limit), `message_templates` |
-| Viber (Infobip) | `POST /fake-provider/infobip/viber/2/messages` | `GET /fake-provider/infobip/account/1/balance`; reconciliation reads `GET /fake-provider/infobip/viber/2/logs` |
+| WhatsApp (Infobip) | `POST /fake-provider/infobip/whatsapp/1/message/template` | `GET /fake-provider/infobip/whatsapp/2/senders/{sender}/templates` |
+| Viber (Infobip) | `POST /fake-provider/infobip/viber/2/messages` | `GET /fake-provider/infobip/viber/1/senders/{sender}/templates`; reconciliation reads `GET /fake-provider/infobip/viber/2/logs` |
 | Messenger | `POST /fake-provider/meta/<version>/<page_id>/messages` | `debug_token`, Page fields, `subscribed_apps`, `messenger_profile`, `message_templates` |
 | SMS (SNS) | `POST /fake-provider/aws/` (`Action=Publish`, XML answer) | `GetSMSSandboxAccountStatus` |
 | Email (SES v2) | `POST /fake-provider/aws/v2/email/outbound-emails` | `GET /fake-provider/aws/v2/email/account` |
@@ -95,7 +92,9 @@ for it to the webhook component, as the provider would:
   app secret (`X-Hub-Signature-256`) to
   `<MESSAGING_WEBHOOKS_PUBLIC_URL>/webhooks/meta/<key>`;
 - Viber: an Infobip report with the account's report Basic authentication
-  to `<MESSAGING_WEBHOOKS_PUBLIC_URL>/webhooks/viber/<key>`.
+  to `<MESSAGING_WEBHOOKS_PUBLIC_URL>/webhooks/viber/<key>`;
+- WhatsApp through Infobip: the same report to
+  `<MESSAGING_WEBHOOKS_PUBLIC_URL>/webhooks/infobip/<key>`.
 
 It then goes through `/messaging/callbacks`, verification and the ledger;
 the backend can't tell it came from the fake. SMS (SNS) and email (SES)

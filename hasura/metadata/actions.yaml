@@ -249,6 +249,20 @@ actions:
       permissions:
           - role: trustee-ceremony
       comment: Record an authenticated trustee's halt report
+    - name: register_trustee_keys
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/trustee/register-keys
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input.registration}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: trustee-ceremony
+      comment: Register the public keys of a sealed trustee runner's identity
     - name: get_ballot_files_urls
       definition:
           type: query
@@ -742,6 +756,35 @@ actions:
       permissions:
           - role: admin-user
       comment: delete_tenant
+    - name: tenant_reset_preview
+      definition:
+          kind: ""
+          type: query
+          handler: http://{{HARVEST_DOMAIN}}/tenant-reset-preview
+          forward_client_headers: true
+          timeout: 60
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: tenant-reset
+    - name: reset_tenant
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/reset-tenant
+          forward_client_headers: true
+          timeout: 60
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: tenant-reset
     - name: delete_permission
       definition:
           kind: synchronous
@@ -1328,6 +1371,36 @@ actions:
               version: 2
       permissions:
           - role: tally-results-read
+    - name: get_tally_public_verification_boards
+      definition:
+          type: query
+          handler: http://{{HARVEST_DOMAIN}}/tally-public-verification-boards
+          forward_client_headers: true
+          timeout: 120
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: tally-results-read
+      comment: A tally session's bulletin boards and the manager messages their public verification is anchored to
+    - name: get_tally_public_verification_transcript
+      definition:
+          type: query
+          handler: http://{{HARVEST_DOMAIN}}/tally-public-verification-transcript
+          forward_client_headers: true
+          timeout: 600
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: tally-results-read
+      comment: One tally board's public transcript, read from the board service by Harvest
     - name: export_tasks_execution
       definition:
           kind: synchronous
@@ -1668,6 +1741,7 @@ actions:
               version: 2
       permissions:
           - role: admin-user
+          - role: voter-manually-verify
     - name: get_permissions
       definition:
           kind: ""
@@ -2858,6 +2932,7 @@ actions:
           - role: sign-generate-reports
           - role: sign-transmit-results
           - role: sign-approve-voter
+          - role: sign-authorize-manual-verification
           - role: sign-approve-configuration
           - role: sign-key-ceremony
           - role: sign-tally-key
@@ -2955,6 +3030,7 @@ actions:
               version: 2
       permissions:
           - role: admin-user
+          - role: voter-manually-verify
           - role: sign-initialize-voting
           - role: sign-open-voting
           - role: sign-close-voting
@@ -2962,6 +3038,7 @@ actions:
           - role: sign-generate-reports
           - role: sign-transmit-results
           - role: sign-approve-voter
+          - role: sign-authorize-manual-verification
           - role: sign-approve-configuration
           - role: sign-key-ceremony
           - role: sign-tally-key
@@ -2987,6 +3064,7 @@ actions:
           - role: sign-generate-reports
           - role: sign-transmit-results
           - role: sign-approve-voter
+          - role: sign-authorize-manual-verification
           - role: sign-approve-configuration
           - role: sign-key-ceremony
           - role: sign-tally-key
@@ -3011,6 +3089,7 @@ actions:
           - role: sign-generate-reports
           - role: sign-transmit-results
           - role: sign-approve-voter
+          - role: sign-authorize-manual-verification
           - role: sign-approve-configuration
           - role: sign-key-ceremony
           - role: sign-tally-key
@@ -3028,6 +3107,7 @@ actions:
               version: 2
       permissions:
           - role: admin-user
+          - role: voter-manually-verify
           - role: sign-initialize-voting
           - role: sign-open-voting
           - role: sign-close-voting
@@ -3035,6 +3115,7 @@ actions:
           - role: sign-generate-reports
           - role: sign-transmit-results
           - role: sign-approve-voter
+          - role: sign-authorize-manual-verification
           - role: sign-approve-configuration
           - role: sign-key-ceremony
           - role: sign-tally-key
@@ -3060,6 +3141,7 @@ actions:
           - role: sign-generate-reports
           - role: sign-transmit-results
           - role: sign-approve-voter
+          - role: sign-authorize-manual-verification
           - role: sign-approve-configuration
           - role: sign-key-ceremony
           - role: sign-tally-key
@@ -3068,6 +3150,7 @@ actions:
           - role: report-read
           - role: miru-create
           - role: application-write
+          - role: voter-manually-verify
           - role: publish-write
           - role: trustee-ceremony
       comment: Cancel a waiting signing request
@@ -3138,6 +3221,7 @@ actions:
           - role: sign-generate-reports
           - role: sign-transmit-results
           - role: sign-approve-voter
+          - role: sign-authorize-manual-verification
           - role: sign-approve-configuration
           - role: sign-key-ceremony
           - role: sign-tally-key
@@ -3332,6 +3416,21 @@ custom_types:
               - description: null
                 is_deprecated: null
                 value: configured_password
+        - name: ReadinessComparison
+          description: Absent or production is the strict check that alone can sign ReadinessVerified. The rehearsal modes are read-only comparisons and never write.
+          values:
+              - description: null
+                is_deprecated: null
+                value: production
+              - description: null
+                is_deprecated: null
+                value: rehearsal_ert_stl
+              - description: null
+                is_deprecated: null
+                value: rehearsal_official_ert
+              - description: null
+                is_deprecated: null
+                value: rehearsal_official_stl
         - name: OrderDirection
           values:
               - description: null
@@ -3417,7 +3516,11 @@ custom_types:
         - name: BallotPrivacyPayload
         - name: TrusteeBoard
         - name: TrusteeBoardsOutput
+        - name: TallyVerificationBoard
+        - name: TallyVerificationBoardsOutput
+        - name: TallyVerificationTranscript
         - name: TrusteeReportOutput
+        - name: TrusteeKeysRegistrationOutput
         - name: MonitoringSnapshot
         - name: MonitoringDashboardSummary
         - name: MonitoringPresetName

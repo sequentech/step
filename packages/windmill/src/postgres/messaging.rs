@@ -119,28 +119,43 @@ pub fn account_endpoint(sender: &AccountSender) -> Option<&str> {
             .as_deref()
             .map(str::trim)
             .filter(|url| !url.is_empty()),
-        AccountSender::VIBER_INFOBIP { base_url, .. } => Some(base_url.trim()),
+        AccountSender::VIBER_INFOBIP { base_url, .. }
+        | AccountSender::WHATSAPP_INFOBIP { base_url, .. } => Some(base_url.trim()),
         AccountSender::SMTP { server_url, .. } => Some(server_url.trim()),
         _ => None,
     }
 }
 
-/// Whether moving an account from `current` to `next` sends its stored
-/// credentials somewhere new without them being entered again. Every
-/// credential the provider needs to send must be among `reentered`.
+/// Whether the account's provider choice or saved address changed.
+pub fn endpoint_changed(current: &AccountSender, next: &AccountSender) -> bool {
+    current.provider_endpoint() != next.provider_endpoint()
+        || account_endpoint(current).map(|url| url.trim_end_matches('/'))
+            != account_endpoint(next).map(|url| url.trim_end_matches('/'))
+}
+
+/// Whether the account moves to a new destination without the credentials
+/// it needs there. AWS switches require an explicit key pair.
 pub fn endpoint_change_refusal(
     current: &AccountSender,
     next: &AccountSender,
     reentered: &BTreeSet<CredentialName>,
 ) -> Option<&'static str> {
-    let changed = account_endpoint(current).map(|url| url.trim_end_matches('/'))
-        != account_endpoint(next).map(|url| url.trim_end_matches('/'));
-    let all_reentered = next
-        .provider()
-        .required_credentials()
+    if !endpoint_changed(current, next) {
+        return None;
+    }
+    let provider = next.provider();
+    let required = match provider {
+        MessagingProvider::AWS_SES | MessagingProvider::AWS_SNS
+            if current.provider_endpoint() != next.provider_endpoint() =>
+        {
+            provider.accepted_credentials()
+        }
+        _ => provider.required_credentials(),
+    };
+    required
         .iter()
-        .all(|name| reentered.contains(name));
-    (changed && !all_reentered).then_some(ENDPOINT_CREDENTIALS_REASON)
+        .any(|name| !reentered.contains(name))
+        .then_some(ENDPOINT_CREDENTIALS_REASON)
 }
 
 /// Whether moving an account from `current` to `next` changes who it
@@ -324,18 +339,14 @@ pub async fn update_messaging_account_reentering(
             ],
         )
         .await?;
-    // Page-scoped IDs verified on an unfinished link must never be paired
-    // with the replacement Page. The account lock is always taken before
-    // link locks (also by creation, binding and confirmation).
-    if current
-        .sender
-        .messenger_page()
-        .map(|page| page.page_id.trim().to_owned())
-        != settings
-            .sender
+    // Unfinished links belong to the Page and provider that started them.
+    // Creation, binding and confirmation also lock the account first.
+    let messenger_route = |sender: &AccountSender| {
+        sender
             .messenger_page()
-            .map(|page| page.page_id.trim().to_owned())
-    {
+            .map(|page| (page.page_id.trim().to_owned(), sender.provider_endpoint()))
+    };
+    if messenger_route(&current.sender) != messenger_route(&settings.sender) {
         tx.execute(
             "UPDATE sequent_backend.messenger_link
              SET state = 'EXPIRED', encrypted_payload = NULL, updated_at = now()
@@ -365,6 +376,15 @@ pub fn check_account_update(
     }
     if let Some(reason) = endpoint_change_refusal(&current.sender, &settings.sender, reentered) {
         return Err(anyhow!(reason));
+    }
+    // Meta can use its stored app secret during a candidate check.
+    if current.sender.provider_endpoint() != settings.sender.provider_endpoint()
+        && current
+            .credentials
+            .contains_key(&CredentialName::APP_SECRET)
+        && !reentered.contains(&CredentialName::APP_SECRET)
+    {
+        return Err(anyhow!(ENDPOINT_CREDENTIALS_REASON));
     }
     Ok(())
 }

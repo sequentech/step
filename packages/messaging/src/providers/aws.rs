@@ -6,7 +6,7 @@
 //! AWS role is used, as before.
 
 use super::{
-    check_failed_reason, Account, Endpoints, PROVIDER_TIMEOUT, PROVIDER_UNREACHABLE, SES_SANDBOX,
+    check_failed_reason, Account, PROVIDER_TIMEOUT, PROVIDER_UNREACHABLE, SES_SANDBOX,
     SES_SENDING_DISABLED, SMS_SANDBOX,
 };
 use crate::sender::{ChannelSender, FailureKind, OutboundMessage, ProviderFailure, SendOutcome};
@@ -21,7 +21,7 @@ use aws_sdk_sns::types::MessageAttributeValue;
 use chrono::Utc;
 use sequent_core::types::messaging::{
     AccountCheck, AccountSender, CredentialName, MessageChannel, MessagingProvider,
-    ProviderCapabilities,
+    ProviderCapabilities, ProviderEndpoint,
 };
 use std::collections::HashMap;
 
@@ -35,8 +35,8 @@ const THROTTLING_CODES: &[&str] = &[
 async fn sdk_config(
     account: &Account,
     region: Option<&String>,
-    endpoints: &Endpoints,
-) -> SdkConfig {
+    endpoint: Option<&str>,
+) -> Result<SdkConfig> {
     // Retries are decided from the ledger: an SDK retry after an ambiguous
     // server error could send twice.
     let mut loader = aws_config::defaults(BehaviorVersion::latest())
@@ -49,10 +49,21 @@ async fn sdk_config(
     if let Some(region) = region {
         loader = loader.region(Region::new(region.clone()));
     }
-    if let (Ok(id), Ok(secret)) = (
+    let credentials = (
         account.credential(CredentialName::AWS_ACCESS_KEY_ID),
         account.credential(CredentialName::AWS_SECRET_ACCESS_KEY),
-    ) {
+    );
+    if account.sender.provider_endpoint() == Some(ProviderEndpoint::FAKE_PROVIDER) {
+        credentials
+            .0
+            .as_ref()
+            .map_err(|_| anyhow!("The fake AWS provider needs an access key ID"))?;
+        credentials
+            .1
+            .as_ref()
+            .map_err(|_| anyhow!("The fake AWS provider needs a secret access key"))?;
+    }
+    if let (Ok(id), Ok(secret)) = credentials {
         loader = loader.credentials_provider(Credentials::new(
             id,
             secret,
@@ -61,10 +72,10 @@ async fn sdk_config(
             "messaging-account",
         ));
     }
-    if let Some(endpoint) = &endpoints.aws {
+    if let Some(endpoint) = endpoint {
         loader = loader.endpoint_url(endpoint);
     }
-    loader.load().await
+    Ok(loader.load().await)
 }
 
 /// Service errors are refusals unless they are throttling or a server
@@ -119,11 +130,12 @@ pub struct SnsSender {
 }
 
 impl SnsSender {
-    pub async fn new(account: &Account, endpoints: &Endpoints) -> Result<Self> {
+    pub async fn new(account: &Account, endpoint: Option<&str>) -> Result<Self> {
         let AccountSender::AWS_SNS {
             sender_id,
             origination_number,
             region,
+            ..
         } = &account.sender
         else {
             return Err(anyhow!("not an SNS account"));
@@ -150,7 +162,7 @@ impl SnsSender {
         }
         Ok(SnsSender {
             client: aws_sdk_sns::Client::new(
-                &sdk_config(account, region.as_ref(), endpoints).await,
+                &sdk_config(account, region.as_ref(), endpoint).await?,
             ),
             attributes,
         })
@@ -216,7 +228,7 @@ pub struct SesSender {
 }
 
 impl SesSender {
-    pub async fn new(account: &Account, endpoints: &Endpoints) -> Result<Self> {
+    pub async fn new(account: &Account, endpoint: Option<&str>) -> Result<Self> {
         let AccountSender::AWS_SES {
             from_address,
             from_name,
@@ -233,7 +245,7 @@ impl SesSender {
         Ok(SesSender {
             capabilities,
             client: aws_sdk_sesv2::Client::new(
-                &sdk_config(account, region.as_ref(), endpoints).await,
+                &sdk_config(account, region.as_ref(), endpoint).await?,
             ),
             from: match from_name {
                 Some(name) => format!("{name} <{from_address}>"),
@@ -379,17 +391,11 @@ mod tests {
                 code: None,
             },
             provider_template: None,
+            template_buttons: None,
             idempotency_key: "k".to_string(),
             expires_at: None,
             last_inbound_at: None,
             out_of_window: OutOfWindowPolicy::DISABLED,
-        }
-    }
-
-    fn endpoints(server: &TestServer) -> Endpoints {
-        Endpoints {
-            aws: Some(server.base_url.clone()),
-            ..Default::default()
         }
     }
 
@@ -409,11 +415,12 @@ mod tests {
         .await;
         let sns = SnsSender::new(
             &account(AccountSender::AWS_SNS {
+                provider_endpoint: Default::default(),
                 sender_id: Some("Elections".to_string()),
                 origination_number: None,
                 region: Some("eu-west-1".to_string()),
             }),
-            &endpoints(&server),
+            Some(&server.base_url),
         )
         .await
         .unwrap();
@@ -421,12 +428,13 @@ mod tests {
             .await;
         let ses = SesSender::new(
             &account(AccountSender::AWS_SES {
+                provider_endpoint: Default::default(),
                 from_address: "noreply@example.org".to_string(),
                 from_name: None,
                 region: Some("eu-west-1".to_string()),
                 notification_topic_arn: None,
             }),
-            &endpoints(&server),
+            Some(&server.base_url),
         )
         .await
         .unwrap();
@@ -460,12 +468,13 @@ mod tests {
         let server = TestServer::start(vec![Reply::Json(200, json!({"MessageId": "ses-1"}))]).await;
         let sender = SesSender::new(
             &account(AccountSender::AWS_SES {
+                provider_endpoint: Default::default(),
                 from_address: "noreply@comelec.example".to_string(),
                 from_name: Some("COMELEC".to_string()),
                 region: Some("eu-west-1".to_string()),
                 notification_topic_arn: None,
             }),
-            &endpoints(&server),
+            Some(&server.base_url),
         )
         .await
         .unwrap();
@@ -497,12 +506,13 @@ mod tests {
         .await;
         let sender = SesSender::new(
             &account(AccountSender::AWS_SES {
+                provider_endpoint: Default::default(),
                 from_address: "noreply@comelec.example".to_string(),
                 from_name: None,
                 region: Some("eu-west-1".to_string()),
                 notification_topic_arn: None,
             }),
-            &endpoints(&server),
+            Some(&server.base_url),
         )
         .await
         .unwrap();
@@ -530,11 +540,12 @@ mod tests {
         .await;
         let sender = SnsSender::new(
             &account(AccountSender::AWS_SNS {
+                provider_endpoint: Default::default(),
                 sender_id: Some("COMELEC".to_string()),
                 origination_number: None,
                 region: Some("eu-west-1".to_string()),
             }),
-            &endpoints(&server),
+            Some(&server.base_url),
         )
         .await
         .unwrap();

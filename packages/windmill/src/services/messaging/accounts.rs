@@ -9,25 +9,26 @@
 use super::keys::{credential_secret_key, tenant_key, TenantKey};
 use crate::postgres::messaging::{
     delete_messaging_account, empty_status, event_configs_using_account, get_messaging_account,
-    record_credentials_replaced, store_messaging_account_check, MessagingAccount,
+    lock_messaging_account, record_credentials_replaced, store_messaging_account_check,
+    MessagingAccount,
 };
-use crate::services::vault::{delete_secret, read_secret, replace_secret};
-use anyhow::{anyhow, Result};
+use crate::services::vault::{delete_secret, replace_secret};
+use anyhow::{anyhow, ensure, Result};
 use chrono::Utc;
 use deadpool_postgres::Transaction;
 use messaging::destination::Destination;
 use messaging::providers::{
-    self, meta_send_scope, Account, Endpoints, APP_SECRET_REFUSED, TOKEN_CANNOT_SEND,
-    TOKEN_INVALID, TOKEN_NOT_CHECKED,
+    self, meta_send_scope, Account, Endpoints, APP_SECRET_REFUSED, PROVIDER_UNREACHABLE,
+    TOKEN_CANNOT_SEND, TOKEN_INVALID, TOKEN_NOT_CHECKED,
 };
 use messaging::relay::{CallbackProvider, WEBHOOKS_PUBLIC_URL_ENV};
 use messaging::webhooks::NumberChange as NumberChangeSignal;
 use sequent_core::services::keycloak::get_event_realm;
 use sequent_core::types::keycloak::MESSENGER_PAGE_ATTR_NAME;
 use sequent_core::types::messaging::{
-    purpose_readiness, AccountCheck, AccountSender, CallbackStatus, CredentialName,
-    CredentialRecord, MessageChannel, MessagePurpose, MessagingProvider, NumberChange,
-    ProviderSupport, ReadinessBlocker, NUMBER_CHANGES_KEPT,
+    purpose_readiness, AccountCheck, AccountIdentity, AccountSender, CallbackStatus, CheckSource,
+    CredentialName, CredentialRecord, MessageChannel, MessagePurpose, MessagingProvider,
+    NumberChange, ProviderSupport, ReadinessBlocker, NUMBER_CHANGES_KEPT,
 };
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -116,16 +117,30 @@ pub fn send_readiness(
     account: &MessagingAccount,
     purpose: MessagePurpose,
 ) -> std::result::Result<(), ReadinessBlocker> {
+    send_readiness_with(account, purpose, &Endpoints::default())
+}
+
+pub(super) fn send_readiness_with(
+    account: &MessagingAccount,
+    purpose: MessagePurpose,
+    endpoints: &Endpoints,
+) -> std::result::Result<(), ReadinessBlocker> {
     if account.provider.support() == ProviderSupport::UNSUPPORTED {
         return Err(ReadinessBlocker::UNSUPPORTED_PROVIDER);
     }
     let Some(capabilities) = account.sender.capabilities(account.channel) else {
         return Err(ReadinessBlocker::UNSUPPORTED_PURPOSE);
     };
+    let endpoint = endpoints
+        .endpoint_for(&account.sender)
+        .map_err(|_| ReadinessBlocker::UNSUPPORTED_PROVIDER)?;
+    endpoints
+        .fake_address_for(&account.sender)
+        .map_err(|_| ReadinessBlocker::FAKE_PROVIDER_NOT_CONFIGURED)?;
     let readiness = purpose_readiness(
         &capabilities,
         account.provider_approval,
-        Some(&account.sender.identity()),
+        Some(&account.sender.identity_for_endpoint(endpoint)),
         &account.status,
         purpose,
         None,
@@ -136,9 +151,22 @@ pub fn send_readiness(
     }
 }
 
+pub(super) fn routing_blocker(
+    sender: &AccountSender,
+    endpoints: &Endpoints,
+) -> Option<ReadinessBlocker> {
+    if endpoints.endpoint_for(sender).is_err() {
+        return Some(ReadinessBlocker::UNSUPPORTED_PROVIDER);
+    }
+    endpoints
+        .fake_address_for(sender)
+        .err()
+        .map(|_| ReadinessBlocker::FAKE_PROVIDER_NOT_CONFIGURED)
+}
+
 /// What stops the account's callbacks from reaching Step, for a given
 /// public base URL: the callback address ([`callback_readiness_with`]) and,
-/// for Viber, the report credentials its Infobip subscription sends, read
+/// for Infobip, the report credentials its subscription sends, read
 /// from the vault's credential records. Receipts are unavailable while any
 /// is set; Messenger isn't ready for codes without the address.
 pub fn callback_blockers_with(
@@ -151,7 +179,11 @@ pub fn callback_blockers_with(
     {
         blockers.push(ReadinessBlocker::CALLBACK_NOT_CONFIGURED);
     }
-    if account.provider == MessagingProvider::VIBER_INFOBIP
+    // Infobip's report subscriptions send the report credentials.
+    if account
+        .provider
+        .accepted_credentials()
+        .contains(&CredentialName::REPORT_PASSWORD)
         && !(account
             .credentials
             .contains_key(&CredentialName::REPORT_USERNAME)
@@ -185,6 +217,7 @@ fn callback_provider(provider: MessagingProvider) -> Option<CallbackProvider> {
             Some(CallbackProvider::META)
         }
         MessagingProvider::VIBER_INFOBIP => Some(CallbackProvider::VIBER),
+        MessagingProvider::WHATSAPP_INFOBIP => Some(CallbackProvider::INFOBIP),
         MessagingProvider::AWS_SES => Some(CallbackProvider::AWS),
         MessagingProvider::AWS_SNS
         | MessagingProvider::SMTP
@@ -241,13 +274,40 @@ fn runtime_callback_url(account: &MessagingAccount) -> Option<String> {
 
 /// The account with its credentials decrypted, ready for an adapter.
 pub async fn runtime_account(tx: &Transaction<'_>, account: &MessagingAccount) -> Result<Account> {
-    let tenant = account.tenant_id.to_string();
+    use crate::services::vault::vault::decrypt_stored_secret_value;
+
+    // Under READ COMMITTED, reading the row and the secrets in separate
+    // statements can pair a stale sender with the new destination's keys.
+    let names: BTreeMap<_, _> = account
+        .provider
+        .accepted_credentials()
+        .into_iter()
+        .map(|name| (credential_secret_key(&account.id, name), name))
+        .collect();
+    let keys: Vec<_> = names.keys().map(String::as_str).collect();
+    let rows = tx
+        .query(
+            "SELECT account.sender, secret.key, secret.value
+         FROM sequent_backend.messaging_account account
+         LEFT JOIN sequent_backend.secret secret
+           ON secret.tenant_id = account.tenant_id AND secret.key = ANY($3)
+         WHERE account.tenant_id = $1 AND account.id = $2",
+            &[&account.tenant_id, &account.id, &keys],
+        )
+        .await?;
+    let sender = rows
+        .first()
+        .map(|row| -> Result<AccountSender> { Ok(serde_json::from_value(row.try_get("sender")?)?) })
+        .transpose()?;
+    ensure!(
+        sender.as_ref() == Some(&account.sender),
+        "The messaging account changed while loading its credentials"
+    );
     let mut credentials = BTreeMap::new();
-    for name in account.provider.accepted_credentials() {
-        if let Some(value) =
-            read_secret(tx, &tenant, None, &credential_secret_key(&account.id, name)).await?
-        {
-            credentials.insert(name, value);
+    for row in &rows {
+        if let Some(key) = row.try_get::<_, Option<&str>>("key")? {
+            let value: &[u8] = row.try_get("value")?;
+            credentials.insert(names[key], decrypt_stored_secret_value(value).await?);
         }
     }
     Ok(Account {
@@ -276,7 +336,7 @@ pub async fn replace_credentials(
     values: &BTreeMap<CredentialName, String>,
     generate_verify_token: bool,
 ) -> Result<Option<ReplacedCredentials>> {
-    let Some(account) = get_messaging_account(tx, tenant_id, account_id).await? else {
+    let Some(account) = lock_messaging_account(tx, tenant_id, account_id).await? else {
         return Ok(None);
     };
     let accepted = account.provider.accepted_credentials();
@@ -339,7 +399,7 @@ pub fn entered_credentials(
     Ok(entered)
 }
 
-/// Generates new report credentials for an Infobip Viber account: the Basic
+/// Generates new report credentials for an Infobip account: the Basic
 /// auth its report subscription sends. Returned once, to be shown once;
 /// only the vault keeps them. The previous ones stop working.
 pub async fn generate_report_credentials(
@@ -525,13 +585,20 @@ pub async fn replace_checked_credentials(
     } else {
         None
     };
+    let Some(current) = lock_messaging_account(tx, tenant_id, account_id).await? else {
+        return Ok(None);
+    };
+    ensure!(
+        current.sender == account.sender && current.credentials == account.credentials,
+        "The messaging account changed while checking its credentials. Try again."
+    );
     let Some(replaced) =
         replace_credentials(tx, tenant_id, account_id, values, generate_verify_token).await?
     else {
         return Ok(None);
     };
     if let Some(check) = &check {
-        store_candidate_check(tx, &account, check.clone()).await?;
+        store_candidate_check(tx, &account, check.clone(), endpoints).await?;
         info!(account = %account.id, "credentials replaced after a check that connected");
     }
     Ok(Some(CredentialsOutcome::Replaced(replaced, check)))
@@ -554,10 +621,17 @@ async fn run_check(account: &Account, endpoints: &Endpoints) -> AccountCheck {
             Err(error) => failed(error.to_string()),
         },
     };
-    check.details.identity = Some(account.sender.identity());
+    check.details.identity = Some(check_identity(&account.sender, endpoints));
     check.details.started_at = Some(started_at);
     check.details.attempted_at = None;
     check
+}
+
+pub(super) fn check_identity(sender: &AccountSender, endpoints: &Endpoints) -> AccountIdentity {
+    match endpoints.endpoint_for(sender) {
+        Ok(endpoint) => sender.identity_for_endpoint(endpoint),
+        Err(_) => sender.identity(),
+    }
 }
 
 /// A check's result as the account stores it, with what the check itself
@@ -587,7 +661,14 @@ pub async fn store_check(
     account: &MessagingAccount,
     check: AccountCheck,
 ) -> Result<Option<AccountCheck>> {
-    store(tx, account, check, Some(&account.credentials)).await
+    store(
+        tx,
+        account,
+        check,
+        Some(&account.credentials),
+        &Endpoints::default(),
+    )
+    .await
 }
 
 /// [`store_check`] for a check of credentials saved in the same
@@ -596,8 +677,9 @@ pub async fn store_candidate_check(
     tx: &Transaction<'_>,
     account: &MessagingAccount,
     check: AccountCheck,
+    endpoints: &Endpoints,
 ) -> Result<Option<AccountCheck>> {
-    store(tx, account, check, None).await
+    store(tx, account, check, None, endpoints).await
 }
 
 async fn store(
@@ -605,18 +687,18 @@ async fn store(
     account: &MessagingAccount,
     check: AccountCheck,
     credentials: Option<&BTreeMap<CredentialName, CredentialRecord>>,
+    endpoints: &Endpoints,
 ) -> Result<Option<AccountCheck>> {
     let mut check = with_account_details(account, check);
-    let checked = check
-        .details
-        .identity
-        .clone()
-        .unwrap_or_else(|| account.sender.identity());
+    if !check.is_for(&check_identity(&account.sender, endpoints)) {
+        warn!(account = %account.id, "check not stored: {CHECK_DROPPED_REASON}");
+        return Ok(None);
+    }
     let stored = store_messaging_account_check(
         tx,
         &account.tenant_id,
         &account.id,
-        &checked,
+        &account.sender.identity(),
         credentials,
         &check,
     )
@@ -636,19 +718,71 @@ async fn store(
 /// identity or other credentials while it was checked (R5-03).
 pub const CHECK_DROPPED_REASON: &str = "The account changed while it was checked: check it again";
 
-/// A check's result, and whether it was stored as the account's status.
+/// Whether typed credentials that replace stored ones are checked with the
+/// provider before they are saved.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum CredentialsCheck {
+    /// Saved only if the provider accepts them: otherwise the stored ones
+    /// stay in use ([`CANDIDATE_REFUSED_REASON`]).
+    #[default]
+    REQUIRED,
+    /// Saved without asking the provider: an administrator who saw the
+    /// check refuse them, or couldn't reach the provider (offline), saves
+    /// them anyway. The account's status stays as it was until it is
+    /// checked again.
+    SKIPPED,
+}
+
+/// Why a manual check stored nothing for an account its configuration
+/// package declared checked: the provider couldn't be reached.
+pub const PACKAGE_CHECK_KEPT_REASON: &str =
+    "The provider couldn't be reached: the account stays as its configuration package declared it";
+
+/// What became of a check's result.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckOutcome {
+    /// Stored as the account's status.
+    STORED,
+    /// Not stored: the account's identity or credentials changed while it
+    /// was checked, so the result describes what it no longer is (R5-03).
+    ACCOUNT_CHANGED,
+    /// Not stored: the provider couldn't be reached, and the account keeps
+    /// the check its configuration package declared. A deployment offline
+    /// until its sending window keeps its accounts ready meanwhile.
+    PROVIDER_UNREACHABLE,
+}
+
+/// A check's result, and what became of it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StoredCheck {
     pub check: AccountCheck,
-    /// `false`: the account's identity or credentials changed while it was
-    /// checked, so the result describes what it no longer is (R5-03).
-    pub stored: bool,
+    pub outcome: CheckOutcome,
+}
+
+/// Whether `check` leaves `account` as it is: the account is taken as
+/// checked from its configuration package, for the sender it has now, and
+/// the check couldn't reach the provider, so it says nothing about the
+/// account. Any answer from the provider is stored as usual.
+pub fn keeps_declared_check(account: &MessagingAccount, check: &AccountCheck) -> bool {
+    account.status.details.source == CheckSource::CONFIGURATION_PACKAGE
+        && account.status.is_for(
+            check
+                .details
+                .identity
+                .as_ref()
+                .unwrap_or(&account.sender.identity()),
+        )
+        && !check.connected
+        && check.reason.as_deref() == Some(PROVIDER_UNREACHABLE)
 }
 
 /// Checks the account with its provider and stores the result, unless the
-/// account changed while it was checked. The provider is called without a
-/// lock held: a save during the check isn't kept waiting, and the result
-/// is compared with the row when it is stored.
+/// account changed while it was checked, or the provider couldn't be
+/// reached for an account its configuration package declared checked. The
+/// provider is called without a lock held: a save during the check isn't
+/// kept waiting, and the result is compared with the row when it is stored.
 pub async fn check_account(
     tx: &Transaction<'_>,
     tenant_id: &Uuid,
@@ -660,15 +794,30 @@ pub async fn check_account(
     };
     let runtime = runtime_account(tx, &account).await?;
     let check = run_check(&runtime, endpoints).await;
+    if keeps_declared_check(&account, &check) {
+        info!(account = %account.id, "provider unreachable: the account keeps its package's check");
+        return Ok(Some(StoredCheck {
+            check,
+            outcome: CheckOutcome::PROVIDER_UNREACHABLE,
+        }));
+    }
     Ok(Some(
-        match store_check(tx, &account, check.clone()).await? {
+        match store(
+            tx,
+            &account,
+            check.clone(),
+            Some(&account.credentials),
+            endpoints,
+        )
+        .await?
+        {
             Some(check) => StoredCheck {
                 check,
-                stored: true,
+                outcome: CheckOutcome::STORED,
             },
             None => StoredCheck {
                 check,
-                stored: false,
+                outcome: CheckOutcome::ACCOUNT_CHANGED,
             },
         },
     ))
@@ -915,6 +1064,10 @@ mod tests {
                 CallbackProvider::META,
             ),
             (MessagingProvider::VIBER_INFOBIP, CallbackProvider::VIBER),
+            (
+                MessagingProvider::WHATSAPP_INFOBIP,
+                CallbackProvider::INFOBIP,
+            ),
             (MessagingProvider::AWS_SES, CallbackProvider::AWS),
         ] {
             let readiness = callback_readiness_with(Some(base), provider, KEY);
@@ -965,11 +1118,20 @@ mod tests {
         use sequent_core::types::messaging::{AccountSender, ProviderApproval, ReadinessPolicy};
         let sender = match provider {
             MessagingProvider::VIBER_INFOBIP => AccountSender::VIBER_INFOBIP {
+                provider_endpoint: Default::default(),
                 base_url: "https://a.api.infobip.com".to_string(),
                 sender: "Elections".to_string(),
+                content_mode: Default::default(),
                 approved_templates: Default::default(),
             },
+            MessagingProvider::WHATSAPP_INFOBIP => AccountSender::WHATSAPP_INFOBIP {
+                provider_endpoint: Default::default(),
+                base_url: "https://a.api.infobip.com".to_string(),
+                sender_number: "447796344125".to_string(),
+                display_name: None,
+            },
             _ => AccountSender::AWS_SNS {
+                provider_endpoint: Default::default(),
                 sender_id: None,
                 origination_number: None,
                 region: None,
@@ -1039,6 +1201,24 @@ mod tests {
                 ReadinessBlocker::CALLBACK_NOT_CONFIGURED,
                 ReadinessBlocker::REPORT_CREDENTIALS_MISSING
             ]
+        );
+        // WhatsApp through Infobip reports through the same subscription.
+        let whatsapp = |credentials: &[CredentialName]| {
+            stored(MessagingProvider::WHATSAPP_INFOBIP, credentials)
+        };
+        assert_eq!(
+            callback_blockers_with(base, &whatsapp(&[CredentialName::API_KEY])),
+            vec![ReadinessBlocker::REPORT_CREDENTIALS_MISSING]
+        );
+        assert_eq!(
+            callback_blockers_with(
+                base,
+                &whatsapp(&[
+                    CredentialName::REPORT_USERNAME,
+                    CredentialName::REPORT_PASSWORD
+                ])
+            ),
+            vec![]
         );
         // SMS through SNS sends no callbacks.
         assert_eq!(

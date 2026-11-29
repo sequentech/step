@@ -196,7 +196,11 @@ pub async fn delete_secret(
 }
 
 async fn decrypt_stored_secret(secret: &Secret) -> Result<String> {
-    let encrypted_data = voting_crypto::envelope::read_encrypted_value(&secret.value)
+    decrypt_stored_secret_value(&secret.value).await
+}
+
+pub(crate) async fn decrypt_stored_secret_value(value: &[u8]) -> Result<String> {
+    let encrypted_data = voting_crypto::envelope::read_encrypted_value(value)
         .context("Error deserializing encrypted data")?;
     let master_secret = get_master_secret().await?;
     let decrypted_bytes = decrypt(&master_secret, &encrypted_data)

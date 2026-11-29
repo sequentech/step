@@ -115,7 +115,7 @@ fn every_realm_grants_the_approval_matrix_to_its_administrators_only() {
 
 /// The permissions of Election Event > Signatures and of signing each
 /// protected action, with their realm role names.
-const SIGNING_PERMISSIONS: [(&str, Permissions); 21] = [
+const SIGNING_PERMISSIONS: [(&str, Permissions); 22] = [
     (
         "election-event-signatures-tab",
         Permissions::ELECTION_EVENT_SIGNATURES_TAB,
@@ -158,6 +158,10 @@ const SIGNING_PERMISSIONS: [(&str, Permissions); 21] = [
     ("sign-generate-reports", Permissions::SIGN_GENERATE_REPORTS),
     ("sign-transmit-results", Permissions::SIGN_TRANSMIT_RESULTS),
     ("sign-approve-voter", Permissions::SIGN_APPROVE_VOTER),
+    (
+        "sign-authorize-manual-verification",
+        Permissions::SIGN_AUTHORIZE_MANUAL_VERIFICATION,
+    ),
     (
         "sign-approve-configuration",
         Permissions::SIGN_APPROVE_CONFIGURATION,
@@ -543,6 +547,19 @@ fn realm_templates_declare_the_optional_signer_title() {
         ] {
             assert!(named(kept).is_some(), "{name}: lost {kept}");
         }
+    }
+}
+
+/// Registering a trustee runner for sealed keys, and the step-up sign-in
+/// level that opens them, have their realm names.
+#[test]
+fn trustee_keys_permissions_have_their_realm_names() {
+    for (name, permission) in [
+        ("trustee-keys-register", Permissions::TRUSTEE_KEYS_REGISTER),
+        ("gold-mfa", Permissions::GOLD_MFA),
+    ] {
+        assert_eq!(Permissions::from_str(name), Ok(permission.clone()));
+        assert_eq!(permission.to_string(), name);
     }
 }
 

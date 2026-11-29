@@ -7,6 +7,13 @@ import Keycloak, {KeycloakConfig, KeycloakInitOptions} from "keycloak-js"
 import {createContext, useEffect, useState} from "react"
 import {isNull, isString, sleep} from "@sequentech/ui-core"
 import {IPermissions} from "@/types/keycloak"
+import {
+    isFreshTrusteeKeysStepUp,
+    saveSpentTrusteeKeysStepUp,
+    spentTrusteeKeysStepUp,
+    TRUSTEE_KEYS_CLIENT_SCOPE,
+    trusteeKeysUploadStorage,
+} from "@/services/trusteeKeysStepUp"
 import {SettingsContext} from "./SettingsContextProvider"
 import {ExecutionResult} from "graphql"
 import {GetAllTenantsQuery} from "@/gql/graphql"
@@ -90,7 +97,18 @@ export interface AuthContextValues {
 
     isGoldUser: () => boolean
 
-    reauthWithGold: (redirectUri: string) => Promise<void>
+    reauthWithGold: (redirectUri: string, forceFresh?: boolean) => Promise<void>
+
+    /** Whether the token carries a step-up the platform accepts for opening
+     * trustee keys, and that no earlier upload used. */
+    hasFreshTrusteeKeysStepUp: () => boolean
+
+    /** Marks the token's step-up as used, so that the next upload signs in
+     * again. Returns whether it was marked. */
+    spendTrusteeKeysStepUp: () => boolean
+
+    /** Sign in again with password and authenticator, for opening trustee keys. */
+    reauthForTrusteeKeys: (redirectUri: string) => Promise<void>
 
     /** Require a new authentication in the existing tenant realm. */
     reauthenticate?: () => Promise<void>
@@ -116,6 +134,9 @@ const defaultAuthContextValues: AuthContextValues = {
     updateTokenAndPermissionLabels: () => {},
     isGoldUser: () => false,
     reauthWithGold: async () => {},
+    hasFreshTrusteeKeysStepUp: () => false,
+    spendTrusteeKeysStepUp: () => false,
+    reauthForTrusteeKeys: async () => {},
     initKeycloak: async (tenantId: string) => {
         return false
     },
@@ -342,7 +363,21 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
         return isGold && isFresh
     }
 
-    const reauthWithGold = async (redirectUri: string): Promise<void> => {
+    const reauthWithGold = async (redirectUri: string, forceFresh = false): Promise<void> => {
+        if (forceFresh) {
+            if (
+                !keycloak?.authenticated ||
+                new URL(redirectUri).origin !== window.location.origin
+            ) {
+                throw new Error("No authenticated same-origin return")
+            }
+            await keycloak.login({
+                acr: {essential: true, values: [IPermissions.GOLD_PERMISSION]},
+                prompt: "login",
+                redirectUri,
+            })
+            return
+        }
         try {
             await keycloak?.login({
                 acr: {essential: true, values: [IPermissions.GOLD_PERMISSION]},
@@ -351,6 +386,29 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
         } catch (error) {
             console.error("Re-authentication failed:", error)
         }
+    }
+
+    // The token's issue time is the server's clock, so a browser clock that is
+    // off does not send the member back to sign in again and again.
+    const hasFreshTrusteeKeysStepUp = () =>
+        isFreshTrusteeKeysStepUp(
+            keycloak?.tokenParsed,
+            Math.floor(Date.now() / 1000) - (keycloak?.timeSkew ?? 0),
+            spentTrusteeKeysStepUp(trusteeKeysUploadStorage())
+        )
+
+    const spendTrusteeKeysStepUp = () =>
+        saveSpentTrusteeKeysStepUp(trusteeKeysUploadStorage(), keycloak?.tokenParsed?.auth_time)
+
+    const reauthForTrusteeKeys = async (redirectUri: string): Promise<void> => {
+        if (!keycloak?.authenticated || new URL(redirectUri).origin !== window.location.origin) {
+            throw new Error("No authenticated same-origin return")
+        }
+        await keycloak.login({
+            acr: {essential: true, values: [IPermissions.GOLD_MFA_PERMISSION]},
+            scope: TRUSTEE_KEYS_CLIENT_SCOPE,
+            redirectUri,
+        })
     }
 
     const reauthenticate = async (): Promise<void> => {
@@ -623,6 +681,9 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
                 updateTokenAndPermissionLabels,
                 isGoldUser,
                 reauthWithGold,
+                hasFreshTrusteeKeysStepUp,
+                spendTrusteeKeysStepUp,
+                reauthForTrusteeKeys,
                 reauthenticate,
                 initKeycloak,
             }}

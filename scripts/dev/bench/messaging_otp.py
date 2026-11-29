@@ -7,9 +7,8 @@ Three processes besides this one, all built from the checkout:
 - the loopback provider (``messaging`` example ``loopback_provider``,
   test code): accepts every send after ``--provider-latency-ms``;
 - harvest (the ``harvest`` binary) on a free local port, with the stack's
-  environment and the account's provider endpoint variable
-  (``MESSAGING_META_GRAPH_URL`` or ``MESSAGING_INFOBIP_URL``) pointed at the
-  loopback provider;
+  environment and ``MESSAGING_FAKE_PROVIDER_URL`` pointed at the loopback
+  provider. Use an account that explicitly selects the fake provider;
 - the bulk send (``windmill`` example ``messaging_bulk_load``):
   ``--bulk-workers`` concurrent workers sending notices through windmill's
   dispatch path, on the same account and the same shared bucket.
@@ -65,13 +64,7 @@ from .results import CacheState, Sample, SampleRole, load_average, utc_now, writ
 
 SCENARIO = "messaging-otp"
 
-# Providers the loopback provider answers for, and the deployment variable
-# that sends the account's messages to it.
-ENDPOINT_VARIABLES = {
-    "WHATSAPP_CLOUD_API": "MESSAGING_META_GRAPH_URL",
-    "MESSENGER_SEND_API": "MESSAGING_META_GRAPH_URL",
-    "VIBER_INFOBIP": "MESSAGING_INFOBIP_URL",
-}
+LOOPBACK_PROVIDERS = {"WHATSAPP_CLOUD_API", "MESSENGER_SEND_API", "VIBER_INFOBIP"}
 # Codes go to synthetic numbers of a range no voter has.
 CODE_DESTINATION = "+63918{:07d}"
 CODE_LIFETIME = timedelta(minutes=5)
@@ -427,12 +420,17 @@ def run_messaging_otp(options: OtpOptions) -> Path:
     ]
     database = options.database
     rows = database.query(
-        "SELECT channel, provider, limits::text FROM sequent_backend.messaging_account "
+        "SELECT channel, provider, limits::text, COALESCE(sender->>'provider_endpoint', 'PROVIDER') "
+        "FROM sequent_backend.messaging_account "
         f"WHERE id = '{options.account_id}' AND tenant_id = '{options.tenant_id}'"
     )
     if not rows:
         raise ValueError("no such account in the tenant")
-    channel, provider, original_limits = rows[0]
+    channel, provider, original_limits, endpoint = rows[0]
+    if provider not in LOOPBACK_PROVIDERS:
+        raise ValueError(f"{provider}: the loopback provider can't answer for it")
+    if endpoint != "FAKE_PROVIDER":
+        raise ValueError("the benchmark needs an account that explicitly uses the fake provider")
     # The run changes the account's limits and restores them at the end;
     # a run killed hard can't, so the statement is printed first.
     restore_statement = (
@@ -441,9 +439,6 @@ def run_messaging_otp(options: OtpOptions) -> Path:
         + f"'::jsonb WHERE id = '{options.account_id}';"
     )
     print(f"to restore the account's limits by hand: {restore_statement}", flush=True)
-    variable = ENDPOINT_VARIABLES.get(provider)
-    if variable is None:
-        raise ValueError(f"{provider}: the loopback provider can't answer for it")
     environment = stack_environment(options.checkout)
     environment["CARGO_TARGET_DIR"] = str(target)
     run = start_run(
@@ -493,7 +488,8 @@ def run_messaging_otp(options: OtpOptions) -> Path:
         )
         processes.append(loopback)
         loopback.wait_for_line(lambda line: line.startswith("listening "), 30)
-        environment[variable] = f"http://127.0.0.1:{provider_port}"
+        environment["MESSAGING_FAKE_PROVIDER_URL"] = f"http://127.0.0.1:{provider_port}"
+        environment["MESSAGING_PROVIDERS"] = "ANY"
 
         harvest_port = free_port()
         harvest_environment = {

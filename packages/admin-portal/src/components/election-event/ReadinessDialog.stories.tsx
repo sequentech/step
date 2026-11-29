@@ -32,30 +32,26 @@ const report = (passed: boolean) => ({
     passed,
     checked_at: "2026-10-16T09:00:00Z",
     log_entry_id: passed ? "signed-readiness-entry" : null,
-    checks: [
-        "configuration",
-        "certified_voters",
-        "official_zero",
-        "publication",
-        "tested_finished",
-    ].map((kind) => ({
-        kind,
-        passed: passed || kind !== "certified_voters",
-        message: "Authoritative server check",
-        ...(passed || kind !== "certified_voters"
-            ? {}
-            : {
-                  findings: [
-                      {
-                          code: "registry_count_changed",
-                          event: "official",
-                          area: "Area A",
-                          values: {imported: "3", current: "4"},
-                          message: "The official event's registry has 4 voters in area Area A",
-                      },
-                  ],
-              }),
-    })),
+    checks: ["configuration", "certified_voters", "official_zero", "tested_finished"].map(
+        (kind) => ({
+            kind,
+            passed: passed || kind !== "certified_voters",
+            message: "Authoritative server check",
+            ...(passed || kind !== "certified_voters"
+                ? {}
+                : {
+                      findings: [
+                          {
+                              code: "registry_count_changed",
+                              event: "official",
+                              area: "Area A",
+                              values: {imported: "3", current: "4"},
+                              message: "The official event's registry has 4 voters in area Area A",
+                          },
+                      ],
+                  }),
+        })
+    ),
     evidence: {official: {event_id: EVENT_ID}, tested: {event_id: TESTED_ID}},
 })
 let boundary: ReturnType<typeof graphqlBoundary>
@@ -128,13 +124,15 @@ const text = (key: string) => i18n.t(`readiness.${key}`)
 async function open(canvasElement: HTMLElement) {
     await userEvent.click(within(canvasElement).getByRole("button", {name: text("action")}))
     const dialog = within(await within(document.body).findByRole("dialog", {name: text("title")}))
-    await waitFor(() => expect(dialog.getByRole("combobox")).toBeEnabled())
+    await waitFor(() =>
+        expect(dialog.getByRole("combobox", {name: text("testedEvent")})).toBeEnabled()
+    )
     expect(dialog.getByRole("button", {name: text("run")})).toBeDisabled()
     return dialog
 }
 async function run(canvasElement: HTMLElement) {
     const dialog = await open(canvasElement)
-    await userEvent.click(dialog.getByRole("combobox"))
+    await userEvent.click(dialog.getByRole("combobox", {name: text("testedEvent")}))
     const options = await within(document.body).findAllByRole("option")
     expect(options.map((option) => option.textContent?.split(" · ")[0])).toEqual([
         "Alpha rehearsal",
@@ -153,7 +151,7 @@ function expectChecklistAlignment(dialog: ReturnType<typeof within>) {
     const rows = within(list)
         .getAllByRole("listitem")
         .filter((row) => row.parentElement === list)
-    expect(rows).toHaveLength(5)
+    expect(rows).toHaveLength(4)
     for (const row of rows) {
         const pill = row.querySelector(".MuiChip-root") as HTMLElement
         const label = row.querySelector("p") as HTMLElement
@@ -168,7 +166,7 @@ export const Passed: Story = {
         await expect(await dialog.findByText(text("success"))).toBeVisible()
         await expect(dialog.getByText("signed-readiness-entry")).toBeVisible()
         expect(dialog.getByRole("button", {name: text("download")})).toBeEnabled()
-        expect(dialog.getAllByText(i18n.t("logsScreen.readiness.passed"))).toHaveLength(5)
+        expect(dialog.getAllByText(i18n.t("logsScreen.readiness.passed"))).toHaveLength(4)
         expectChecklistAlignment(dialog)
         expect(boundary.calls).toEqual([
             {
@@ -192,7 +190,7 @@ export const Failed: Story = {
         expect(dialog.getAllByText(i18n.t("logsScreen.readiness.failed"))).toHaveLength(1)
         expect(dialog.queryByText("signed-readiness-entry")).toBeNull()
         // The server's condition stays visible beside each translated label.
-        expect(dialog.getAllByText("Authoritative server check")).toHaveLength(5)
+        expect(dialog.getAllByText("Authoritative server check")).toHaveLength(4)
         expect(
             dialog.getByText(
                 i18n.t("readiness.findings.registry_count_changed", {
@@ -228,7 +226,10 @@ export const Pending: Story = {
     play: async ({canvasElement}) => {
         const dialog = await run(canvasElement)
         await expect(dialog.getByRole("status")).toBeVisible()
-        expect(dialog.getByRole("combobox")).toBeDisabled()
+        expect(dialog.getByRole("combobox", {name: text("testedEvent")})).toBeDisabled()
+        expect(
+            dialog.getByRole("combobox", {name: (name) => name.includes(text("rehearsal.label"))})
+        ).toHaveAttribute("aria-disabled", "true")
         expect(dialog.getByRole("button", {name: text("running")})).toBeDisabled()
         expect(dialog.getByRole("button", {name: text("close")})).toBeDisabled()
     },
@@ -247,7 +248,7 @@ export const NoOtherEvents: Story = {
     args: {eventList: "empty"},
     play: async ({canvasElement}) => {
         const dialog = await open(canvasElement)
-        await userEvent.click(dialog.getByRole("combobox"))
+        await userEvent.click(dialog.getByRole("combobox", {name: text("testedEvent")}))
         await expect(await within(document.body).findByText(text("noEvents"))).toBeVisible()
     },
 }

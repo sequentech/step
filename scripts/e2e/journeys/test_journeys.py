@@ -15,6 +15,7 @@ import io
 import hashlib
 import json
 import re
+import secrets
 import subprocess
 import unittest
 import uuid
@@ -97,7 +98,7 @@ class BackendJourneys(unittest.TestCase):
         boards = self.admin.query(
             """query ($event: uuid!) {
               sequent_backend_protocol_board(where: {election_event_id: {_eq: $event}}) {
-                id name parent_id manager_message tally_session_id
+                id name parent_id manager_message tally_session_id batch
               }
             }""",
             {"event": event_id},
@@ -112,8 +113,41 @@ class BackendJourneys(unittest.TestCase):
             self.assertTrue(message.startswith("\\x"))
             return base64.b64encode(bytes.fromhex(message[2:])).decode()
 
+        # The admin portal's verification reads its anchors through Harvest:
+        # every tally board of each session, with the stored messages.
+        published = {}
+        api = Hasura(token=self.admin_token(), role="tally-results-read")
+        for session in {child["tally_session_id"] for child in children}:
+            listed = api.query(
+                """query ($event: String!, $session: String!) {
+                  get_tally_public_verification_boards(
+                    election_event_id: $event, tally_session_id: $session
+                  ) {
+                    boards {
+                      dkg_board tally_board batch configuration_message ballots_message
+                    }
+                  }
+                }""",
+                {"event": event_id, "session": session},
+            )["get_tally_public_verification_boards"]["boards"]
+            batches = [board["batch"] for board in listed]
+            self.assertEqual(batches, sorted(batches))
+            published.update({board["tally_board"]: board for board in listed})
+        self.assertEqual(set(published), {child["name"] for child in children})
+
         for child in children:
             parent = parents[child["parent_id"]]
+            board = published[child["name"]]
+            self.assertEqual(
+                board,
+                {
+                    "dkg_board": parent["name"],
+                    "tally_board": child["name"],
+                    "batch": child["batch"],
+                    "configuration_message": encoded(parent["manager_message"]),
+                    "ballots_message": encoded(child["manager_message"]),
+                },
+            )
             anchors = {
                 "ballot_ciphertexts": [],
             }
@@ -124,14 +158,38 @@ class BackendJourneys(unittest.TestCase):
                     "boardUrl": B4_URL,
                     "dkgBoard": parent["name"],
                     "tallyBoard": child["name"],
-                    "configurationMessage": encoded(parent["manager_message"]),
-                    "ballotsMessage": encoded(child["manager_message"]),
+                    "configurationMessage": board["configuration_message"],
+                    "ballotsMessage": board["ballots_message"],
                     "anchors": anchors,
                 },
             )
             self.assertEqual(result.status, 200, result.text)
             result = result.json()
             self.assertEqual(result["report"]["status"], "verified", result["report"])
+            # The admin portal verifies the messages Harvest reads for it: the
+            # same ones the observer read from the board itself. A token per
+            # board: each browser verification above can take a while.
+            reader = Hasura(token=self.admin_token(), role="tally-results-read")
+            served = reader.query(
+                """query ($event: String!, $session: String!, $board: String!) {
+                  get_tally_public_verification_transcript(
+                    election_event_id: $event, tally_session_id: $session,
+                    tally_board: $board
+                  ) { dkg_messages tally_messages }
+                }""",
+                {
+                    "event": event_id,
+                    "session": child["tally_session_id"],
+                    "board": child["name"],
+                },
+            )["get_tally_public_verification_transcript"]
+            self.assertEqual(
+                served,
+                {
+                    "dkg_messages": result["transcript"]["dkg_messages"],
+                    "tally_messages": result["transcript"]["tally_messages"],
+                },
+            )
             self.assertEqual(
                 result["report"]["ballot_count"], len(result["report"]["plaintexts"])
             )
@@ -154,8 +212,8 @@ class BackendJourneys(unittest.TestCase):
                         "boardUrl": B4_URL,
                         "dkgBoard": parent["name"],
                         "tallyBoard": child["name"],
-                        "configurationMessage": encoded(parent["manager_message"]),
-                        "ballotsMessage": encoded(child["manager_message"]),
+                        "configurationMessage": board["configuration_message"],
+                        "ballotsMessage": board["ballots_message"],
                         "anchors": anchors,
                     },
                 )
@@ -297,6 +355,101 @@ class BackendJourneys(unittest.TestCase):
         else:
             self.state.rejected += 1
         return receipt, errors
+
+    def custody_browser_call(
+        self,
+        browser_url,
+        operation,
+        name,
+        event_id,
+        ceremony_id,
+        tally_id=None,
+        extra=None,
+    ):
+        """Run a server-custody controller operation as trustee member `name`."""
+        # Use the repository's synthetic OTP mode only during real UI login;
+        # restore the realm's actual configuration even on browser failure.
+        config = bootstrap.email_otp_config(self.keycloak)
+        original = config["config"].get("test-mode", "false")
+        config["config"]["test-mode"] = "true"
+        self.keycloak.admin(
+            "PUT",
+            f"{TENANT_REALM}/authentication/config/{config['id']}",
+            config,
+            expect=(204,),
+        )
+        try:
+            response = Http().post(
+                browser_url + operation,
+                json_body={
+                    "name": name,
+                    "password": ENV[f"{name.upper()}_PASSWORD"],
+                    "eventId": event_id,
+                    "ceremonyId": ceremony_id,
+                    "tallyId": tally_id,
+                    "otp": config["config"].get("test-mode-code", "123456"),
+                    **(extra or {}),
+                },
+                timeout=180,
+            )
+            self.assertEqual(response.status, 200, response.body.decode())
+            return response.json()
+        finally:
+            config["config"]["test-mode"] = original
+            self.keycloak.admin(
+                "PUT",
+                f"{TENANT_REALM}/authentication/config/{config['id']}",
+                config,
+                expect=(204,),
+            )
+
+    def enroll_authenticator(self, name):
+        """Give member `name` an authenticator app keyed for this run only.
+
+        The realm offers no authenticator set-up, and the sealed keys step-up
+        asks for its code. Returns the key the browser computes codes from.
+        """
+        key = secrets.token_hex(10)
+        user = self.keycloak.user(TENANT_REALM, name)
+        updated = copy.deepcopy(user)
+        updated["credentials"] = [
+            {
+                "type": "otp",
+                "userLabel": "e2e authenticator",
+                "secretData": json.dumps({"value": key}),
+                "credentialData": json.dumps(
+                    {
+                        "subType": "totp",
+                        "digits": 6,
+                        "counter": 0,
+                        "period": 30,
+                        "algorithm": "HmacSHA1",
+                    }
+                ),
+            }
+        ]
+        self.keycloak.admin(
+            "PUT", f"{TENANT_REALM}/users/{user['id']}", updated, expect=(204,)
+        )
+        return key
+
+    def allow_custody_browser(self, browser_url):
+        """Let the server-custody controller's portal origin sign in."""
+        health = Http().get(browser_url + "/health").json()
+        admin_origin = health["adminOrigin"]
+        clients = self.keycloak.admin(
+            "GET", f"{TENANT_REALM}/clients?clientId=admin-portal"
+        )
+        self.assertEqual(len(clients), 1)
+        client = clients[0]
+        client["redirectUris"] = [
+            *client.get("redirectUris", []),
+            admin_origin + "/*",
+        ]
+        client["webOrigins"] = [*client.get("webOrigins", []), admin_origin]
+        self.keycloak.admin(
+            "PUT", f"{TENANT_REALM}/clients/{client['id']}", client, expect=(204,)
+        )
 
     # Journeys
 
@@ -1727,57 +1880,12 @@ class BackendJourneys(unittest.TestCase):
         server_browser_url = ENV.get("STEP_E2E_SERVER_CUSTODY_BROWSER_URL")
 
         def server_browser_call(operation, name, tally_id=None):
-            # Use the repository's synthetic OTP mode only during real UI login;
-            # restore the realm's actual configuration even on browser failure.
-            config = bootstrap.email_otp_config(self.keycloak)
-            original = config["config"].get("test-mode", "false")
-            config["config"]["test-mode"] = "true"
-            self.keycloak.admin(
-                "PUT",
-                f"{TENANT_REALM}/authentication/config/{config['id']}",
-                config,
-                expect=(204,),
+            return self.custody_browser_call(
+                server_browser_url, operation, name, event_id, ceremony_id, tally_id
             )
-            try:
-                response = Http().post(
-                    server_browser_url + operation,
-                    json_body={
-                        "name": name,
-                        "password": ENV[f"{name.upper()}_PASSWORD"],
-                        "eventId": event_id,
-                        "ceremonyId": ceremony_id,
-                        "tallyId": tally_id,
-                        "otp": config["config"].get("test-mode-code", "123456"),
-                    },
-                    timeout=180,
-                )
-                self.assertEqual(response.status, 200, response.body.decode())
-                return response.json()
-            finally:
-                config["config"]["test-mode"] = original
-                self.keycloak.admin(
-                    "PUT",
-                    f"{TENANT_REALM}/authentication/config/{config['id']}",
-                    config,
-                    expect=(204,),
-                )
 
         if server_browser_url:
-            health = Http().get(server_browser_url + "/health").json()
-            admin_origin = health["adminOrigin"]
-            clients = self.keycloak.admin(
-                "GET", f"{TENANT_REALM}/clients?clientId=admin-portal"
-            )
-            self.assertEqual(len(clients), 1)
-            client = clients[0]
-            client["redirectUris"] = [
-                *client.get("redirectUris", []),
-                admin_origin + "/*",
-            ]
-            client["webOrigins"] = [*client.get("webOrigins", []), admin_origin]
-            self.keycloak.admin(
-                "PUT", f"{TENANT_REALM}/clients/{client['id']}", client, expect=(204,)
-            )
+            self.allow_custody_browser(server_browser_url)
 
         def browser_call(operation, **body):
             response = Http().post(browser_url + operation, json_body=body)
@@ -3116,3 +3224,262 @@ class BackendJourneys(unittest.TestCase):
         self.assertIn("ONE POST · VOTERS WHO VOTED: 2", text.upper())
         self.assertNotIn(voters_who_voted.POSTS[0].title.upper(), text.upper())
         self.passed("voters who voted")
+
+    # Run by `python3 -m scripts.e2e.journeys sealed`, on a stack with the
+    # sealed overlay (.devcontainer/docker-compose-ci-sealed.yml).
+
+    def journey_sealed_trustee_keys(self):
+        """Runners keep no keys file: they seal each keys ceremony's keys
+        through the hsm-service, and each member restores the sealed file
+        with a fresh step-up for the custody check and again for a tally."""
+        self.assertEqual(ENV.get("STEP_E2E_TRUSTEE_KEYS_CUSTODY"), "HSM_SEALED")
+        self.requires("journey 1")
+        names = list(bootstrap.TRUSTEES)
+
+        def sealed_trustees():
+            rows = self.admin.query(
+                """query ($tenant: uuid!, $names: [String!]!) {
+                  sequent_backend_trustee(where: {tenant_id: {_eq: $tenant}, name: {_in: $names}}) {
+                    id name annotations
+                  }
+                }""",
+                {"tenant": TENANT_ID, "names": names},
+            )["sequent_backend_trustee"]
+            sealed = {
+                row["name"]: row["id"]
+                for row in rows
+                if (row.get("annotations") or {}).get("keys_custody") == "HSM_SEALED"
+            }
+            return sealed if len(sealed) == len(names) else None
+
+        trustee_ids = wait_until(
+            "the runners' registrations of sealed keys", sealed_trustees, timeout=180
+        )
+
+        document = fixtures.election_event(
+            ENV["VOTING_PORTAL_URL"], self.tag + "-sealed"
+        )
+        document["election_event"]["presentation"].update(
+            ceremonies_policy="manual-ceremonies", batch_anonymity_policy="warn"
+        )
+        event_id = self.import_event(document, "sealed-custody")
+        ceremony_id = StepCli.last_id(
+            self.step(
+                "start-key-ceremony",
+                "--election-event-id",
+                event_id,
+                "--threshold",
+                "2",
+            )
+        )
+
+        def ceremony():
+            (row,) = self.admin.query(
+                "query ($id: uuid!) { sequent_backend_keys_ceremony(where: {id: {_eq: $id}}) { execution_status status annotations } }",
+                {"id": ceremony_id},
+            )["sequent_backend_keys_ceremony"]
+            self.assertNotIn(row["execution_status"], ("FAILED", "CANCELLED"), row)
+            return row
+
+        def sealed():
+            row = ceremony()
+            annotations = row.get("annotations") or {}
+            markers = [
+                annotations.get(f"trustee:sealed-keys:{trustee_ids[name]}")
+                for name in names
+            ]
+            return row if row["status"].get("public_key_hash") and all(markers) else None
+
+        ready = wait_until("the keys sealed by both runners", sealed, timeout=600)
+        self.assertEqual(
+            {t["name"]: t["keys_custody"] for t in ready["status"]["trustees"]},
+            {name: "HSM_SEALED" for name in names},
+        )
+
+        apis = {}
+        files = {}
+        for name in names:
+            token = self.keycloak.password_grant(
+                TENANT_REALM,
+                "api-key-client",
+                name,
+                ENV[f"{name.upper()}_PASSWORD"],
+                ENV["API_KEY_CLIENT_SECRET"],
+            )["access_token"]
+            apis[name] = Hasura(token=token, role="trustee-ceremony")
+            downloaded = apis[name].query(
+                """mutation ($event: String!, $ceremony: String!) {
+                  get_custody_request(object: {election_event_id: $event, keys_ceremony_id: $ceremony}) { custody_request_json }
+                }""",
+                {"event": event_id, "ceremony": ceremony_id},
+            )["get_custody_request"]["custody_request_json"]
+            file = json.loads(downloaded)
+            self.assertEqual(
+                {key: value for key, value in file.items() if key not in ("sealed", "sealed_at", "key_version", "key_id")},
+                {
+                    "format": "sequent-trustee-keys-v1",
+                    "tenant_id": TENANT_ID,
+                    "election_event_id": event_id,
+                    "trustee": name,
+                    "keys_ceremony_id": ceremony_id,
+                },
+            )
+            self.assertEqual(file["key_id"], f"trustee-keys/{TENANT_ID}/{name}")
+            # The file holds the keys only sealed: no private key in the clear.
+            self.assertNotIn("private", downloaded.lower())
+            files[name] = downloaded
+
+        # A member's ordinary sign-in can't open the keys: the upload needs a
+        # fresh step-up in the Admin Portal.
+        with self.assertRaisesRegex(GraphQLError, "sign in again"):
+            apis["trustee1"].query(
+                """mutation ($input: jsonb!) { request_server_custody(object: $input) }""",
+                {
+                    "input": {
+                        "election_event_id": event_id,
+                        "keys_ceremony_id": ceremony_id,
+                        "sealed_trustee_keys_json": files["trustee1"],
+                    }
+                },
+            )
+        (OUTPUT / "sealed-keys-files.json").write_text(json.dumps(files, indent=2))
+        self.passed("sealed keys sealed")
+
+        browser_url = ENV.get("STEP_E2E_SERVER_CUSTODY_BROWSER_URL")
+        if not browser_url:
+            return
+        self.allow_custody_browser(browser_url)
+        # STEP_E2E_SERVER_CUSTODY_VIDEO names the member whose browser is recorded.
+        filmed = ENV.get("STEP_E2E_SERVER_CUSTODY_VIDEO")
+        authenticators = {name: self.enroll_authenticator(name) for name in names}
+        for name in names:
+            result = self.custody_browser_call(
+                browser_url,
+                "/sealed-key-custody",
+                name,
+                event_id,
+                ceremony_id,
+                extra={"authenticatorKey": authenticators[name], "record": name == filmed},
+            )
+            self.assertEqual(json.loads(result["file"]), json.loads(files[name]))
+            if name == filmed:
+                video = {"video": result["video"], "marks": result["marks"]}
+                (OUTPUT / "sealed-custody-video.json").write_text(json.dumps(video, indent=2))
+
+        def checked():
+            row = ceremony()
+            statuses = {t["name"]: t["status"] for t in row["status"]["trustees"]}
+            return row if set(statuses.values()) == {"CUSTODY_CONFIRMED"} else None
+
+        done = wait_until("both custody checks", checked, timeout=120)
+        self.assertEqual(done["execution_status"], "SUCCESS")
+        self.passed("sealed keys checked")
+
+        voters = fixtures.census(self.tag + "-sealed", {"A": 1})
+        path = self.cli.directory / "sealed-voters.csv"
+        fixtures.write_census(path, voters, {"A": f"e2e-main-{self.tag}-sealed"})
+        self.step(
+            "import-voters",
+            "--election-event-id",
+            event_id,
+            "--file-path",
+            str(path),
+            "--is-local",
+        )
+        self.step("publish", "--election-event-id", event_id)
+        self.step(
+            "update-event-voting-status",
+            "--election-event-id",
+            event_id,
+            "--voting-status",
+            "OPEN",
+            "--voting-channel",
+            "ONLINE",
+        )
+        portal = Portal(event_id, self.cli)
+        token = portal.login(voters[0].username)
+        (ballot_file,) = portal.status(token)["get_ballot_files_urls"]["files"]
+        style, _ = portal.ballot_style(ballot_file)
+        self.assertEqual(style["public_key"]["public_key"], ready["status"]["public_key"])
+        _, errors = portal.cast(token, portal.encrypt(style, "Alice"))
+        self.assertIsNone(errors)
+        self.step(
+            "update-event-voting-status",
+            "--election-event-id",
+            event_id,
+            "--voting-status",
+            "CLOSED",
+            "--voting-channel",
+            "ONLINE",
+        )
+        tally_id = StepCli.last_id(
+            self.step(
+                "start-tally",
+                "--election-event-id",
+                event_id,
+                "--tally-type",
+                "ELECTORAL_RESULTS",
+            )
+        )
+        # The same sealed file opens the keys again for the tally, after
+        # another step-up.
+        for name in names:
+            result = self.custody_browser_call(
+                browser_url,
+                "/sealed-tally-custody",
+                name,
+                event_id,
+                ceremony_id,
+                tally_id,
+                extra={"authenticatorKey": authenticators[name]},
+            )
+            self.assertEqual(json.loads(result["file"]), json.loads(files[name]))
+        self.step(
+            "update-tally",
+            "--election-event-id",
+            event_id,
+            "--tally-id",
+            tally_id,
+            "--status",
+            "IN_PROGRESS",
+        )
+
+        def tallied():
+            (row,) = self.admin.query(
+                "query ($id: uuid!) { sequent_backend_tally_session(where: {id: {_eq: $id}}) { execution_status } }",
+                {"id": tally_id},
+            )["sequent_backend_tally_session"]
+            if row["execution_status"] in ("FAILED", "CANCELLED"):
+                row["executions"] = self.admin.query(
+                    "query($tally: uuid!) { sequent_backend_tally_session_execution(where: {tally_session_id: {_eq: $tally}}, order_by: {created_at: desc}, limit: 1) { status } }",
+                    {"tally": tally_id},
+                )["sequent_backend_tally_session_execution"]
+            self.assertNotIn(row["execution_status"], ("FAILED", "CANCELLED"), row)
+            return row["execution_status"] == "SUCCESS"
+
+        wait_until("the tally with the sealed keys", tallied, timeout=900)
+        contest = style["contests"][0]
+        counted = self.admin.query(
+            """query ($event: uuid!, $contest: uuid!) {
+              sequent_backend_results_contest(where: {election_event_id: {_eq: $event}, contest_id: {_eq: $contest}}) { total_votes total_valid_votes }
+              sequent_backend_results_contest_candidate(where: {election_event_id: {_eq: $event}, contest_id: {_eq: $contest}}) { candidate_id cast_votes }
+            }""",
+            {"event": event_id, "contest": contest["id"]},
+        )
+        self.assertEqual(
+            counted["sequent_backend_results_contest"],
+            [{"total_votes": 1, "total_valid_votes": 1}],
+        )
+        alice = next(
+            c["id"] for c in contest["candidates"] if candidate_name(c) == "Alice"
+        )
+        self.assertEqual(
+            [
+                r["cast_votes"]
+                for r in counted["sequent_backend_results_contest_candidate"]
+                if r["candidate_id"] == alice
+            ],
+            [1],
+        )
+        self.assertEqual(Http().get(browser_url + "/health").json()["failures"], [])
+        self.passed("sealed keys tallied")

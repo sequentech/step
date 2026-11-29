@@ -733,17 +733,26 @@ pub fn apply_profile(
         }
     }
 
-    serde_json::from_value(document).map_err(|error| {
-        one(Problem::error(
-            Code::InvalidValue,
-            "profile.defaults",
-            format!(
-                "applying this profile produced something that is not a plan, so \
-                 one of its defaults is the wrong shape for where it was put: \
-                 {error}"
-            ),
-        ))
-    })
+    let applied = super::architect::read_plan_value(document)
+        .map_err(|problem| {
+            if problem.id.as_deref() != Some("plan.unreadable") {
+                return one(problem);
+            }
+            one(Problem::error(
+                Code::InvalidValue,
+                "profile.defaults",
+                format!(
+                    "applying this profile produced something that is not a plan, so \
+                     one of its defaults is the wrong shape for where it was put: \
+                     {}", problem.message
+                ),
+            ))
+        })?
+        .plan;
+    plan.signing
+        .check_manual_rule_preserved(&applied.signing)
+        .map_err(one)?;
+    Ok(applied)
 }
 
 /// Start a new plan: the profile's seeds where the plan says nothing, then
@@ -933,6 +942,9 @@ fn shape_of_a_plan() -> Value {
     // the wizard offers it. A profile downloaded from the client profile builder
     // with that setting touched could not be loaded at all.
     plan.auth_preset = Some(String::new());
+    // And again for `max_receiver_reuse`, the same kind of field: filled, so a
+    // profile can lock or hide how many voters may share a contact.
+    plan.max_receiver_reuse = Some(1);
     // **The sixth.** `ivr` is an `Option` that serialises as `null`, which has no
     // keys to walk into, and its `flow` and `prompts` are empty collections — so a
     // shape built from defaults would make `ivr.phone_number` and every path under

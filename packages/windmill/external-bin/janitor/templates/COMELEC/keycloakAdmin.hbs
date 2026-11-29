@@ -144,6 +144,13 @@
         "attributes": {}
       },
       {
+        "name": "tenant-reset",
+        "description": "Reset the tenant to before its first configuration package",
+        "composite": false,
+        "clientRole": false,
+        "attributes": {}
+      },
+      {
         "id": "3d9f6c52-8a1b-4e7d-b2c4-6f0a9e1d7b35",
         "name": "approval-matrix-write",
         "description": "",
@@ -1793,6 +1800,15 @@
         "attributes": {}
       },
       {
+        "id": "a15ca9ce-e9e6-4b79-8dd6-bb4c84b2ae8f",
+        "name": "trustee-keys-register",
+        "description": "",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "9c67adb8-ae12-43ad-a3f4-2bc275fc888a",
+        "attributes": {}
+      },
+      {
         "id": "e83ea1a6-dd74-4e8c-91ce-44c601d86db3",
         "name": "trustee-read",
         "description": "",
@@ -2200,7 +2216,16 @@
       {
         "id": "ae185642-2645-44bf-aa8f-760f1aeb761b",
         "name": "sign-approve-voter",
-        "description": "Sign: approve a voter manually",
+        "description": "Sign: approve an enrollment application",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "9c67adb8-ae12-43ad-a3f4-2bc275fc888a",
+        "attributes": {}
+      },
+      {
+        "id": "0843453f-d335-5e54-ac40-47c511bafdda",
+        "name": "sign-authorize-manual-verification",
+        "description": "Sign: authorize manual identity verification",
         "composite": false,
         "clientRole": false,
         "containerId": "9c67adb8-ae12-43ad-a3f4-2bc275fc888a",
@@ -2691,6 +2716,7 @@
         "monitoring-configure",
         "approval-matrix-write",
         "readiness-check",
+        "tenant-reset",
         "messaging-account-read",
         "messaging-account-write",
         "messaging-config-write",
@@ -2864,6 +2890,7 @@
         "sign-generate-reports",
         "sign-transmit-results",
         "sign-approve-voter",
+        "sign-authorize-manual-verification",
         "sign-approve-configuration",
         "sign-key-ceremony",
         "sign-tally-key"
@@ -3881,7 +3908,8 @@
         "address",
         "phone",
         "offline_access",
-        "microprofile-jwt"
+        "microprofile-jwt",
+        "trustee-keys"
       ]
     },
     {
@@ -5111,6 +5139,49 @@
           }
         }
       ]
+    },
+    {
+      "id": "5c1267f3-b6a8-4232-9802-b7e55390980f",
+      "name": "trustee-keys",
+      "description": "Step-up sign-in of a trustee's member that opens the trustee's sealed keys",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "id": "fbed819b-83ad-4086-90d1-cbd23794c352",
+          "name": "sequent-trustee-keys audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.custom.audience": "sequent-trustee-keys",
+            "id.token.claim": "false",
+            "lightweight.claim": "false",
+            "access.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "id": "06168ebd-e2a6-4ab8-a4e8-1a8f62384429",
+          "name": "tenant-id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "introspection.token.claim": "true",
+            "userinfo.token.claim": "false",
+            "user.attribute": "tenant-id",
+            "id.token.claim": "false",
+            "lightweight.claim": "false",
+            "access.token.claim": "true",
+            "claim.name": "tenant-id",
+            "jsonType.label": "String"
+          }
+        }
+      ]
     }
   ],
   "defaultDefaultClientScopes": [
@@ -5809,6 +5880,33 @@
       ]
     },
     {
+      "id": "62189a81-7af5-40b4-846b-734318531988",
+      "alias": "advanced / gold-mfa condition",
+      "description": "",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticatorConfig": "gold-mfa",
+          "authenticator": "conditional-level-of-authentication",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 0,
+          "autheticatorFlow": false,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "auth-otp-form",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 1,
+          "autheticatorFlow": false,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
       "id": "9e885c09-fc4c-49c3-a5ee-327d73423540",
       "alias": "basic / silver condition",
       "description": "",
@@ -6340,6 +6438,14 @@
           "autheticatorFlow": true,
           "flowAlias": "advanced / gold condition",
           "userSetupAllowed": false
+        },
+        {
+          "authenticatorFlow": true,
+          "requirement": "CONDITIONAL",
+          "priority": 22,
+          "autheticatorFlow": true,
+          "flowAlias": "advanced / gold-mfa condition",
+          "userSetupAllowed": false
         }
       ]
     },
@@ -6451,6 +6557,14 @@
       "alias": "gold",
       "config": {
         "loa-condition-level": "2",
+        "loa-max-age": "0"
+      }
+    },
+    {
+      "id": "ff9fe402-4d70-4dbd-afcb-539077aefe68",
+      "alias": "gold-mfa",
+      "config": {
+        "loa-condition-level": "3",
         "loa-max-age": "0"
       }
     },
@@ -6713,7 +6827,7 @@
     "parRequestUriLifespan": "60",
     "clientSessionMaxLifespan": "0",
     "frontendUrl": "",
-    "acr.loa.map": "{\"silver\":\"1\",\"gold\":\"2\"}"
+    "acr.loa.map": "{\"silver\":\"1\",\"gold\":\"2\",\"gold-mfa\":\"3\"}"
   },
   "keycloakVersion": "24.0.5",
   "userManagedAccessAllowed": false,

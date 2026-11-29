@@ -5,11 +5,16 @@ import {
     EDeliveryFeedback,
     EMessageChannel,
     EMessagePurpose,
+    EViberContentMode,
+    ETemplateButtonType,
+    TEMPLATE_BUTTON_CODE,
     EMessagingProvider,
     EOutOfWindowPolicy,
     EProviderApproval,
+    EProviderEndpoint,
     EReadinessBlocker,
     EReadinessPolicy,
+    ERecipientKind,
     ECredentialName,
     IAccountCheck,
     IAccountSummary,
@@ -21,6 +26,7 @@ import {
 } from "@/types/messaging"
 import {
     acceptedCredentials,
+    defaultTemplateButtons,
     accountDeliveryFeedback,
     accountIdentity,
     checkedForAnotherIdentity,
@@ -35,6 +41,7 @@ import {
     enabledChannels,
     hasWebhook,
     isUnsupportedProvider,
+    missingTemplates,
     parseEventMessagingConfig,
     providerCapabilities,
     providerChannel,
@@ -168,6 +175,7 @@ describe("provider capabilities", () => {
     it("lists only the channel's own adapters for a new account", () => {
         expect(providersForChannel(EMessageChannel.WHATSAPP)).toEqual([
             EMessagingProvider.WHATSAPP_CLOUD_API,
+            EMessagingProvider.WHATSAPP_INFOBIP,
         ])
         expect(providersForChannel(EMessageChannel.EMAIL)).toEqual([
             EMessagingProvider.AWS_SES,
@@ -196,6 +204,69 @@ describe("provider capabilities", () => {
             EMessagingProvider.WHATSAPP_CLOUD_API,
             EMessagingProvider.MESSENGER_SEND_API,
             EMessagingProvider.VIBER_INFOBIP,
+            EMessagingProvider.WHATSAPP_INFOBIP,
+        ])
+    })
+
+    it("sends WhatsApp through Infobip with Meta's rules and Infobip's credentials", () => {
+        const sender = {
+            provider: EMessagingProvider.WHATSAPP_INFOBIP,
+            base_url: "https://x.api.infobip.com/",
+            sender_number: " +447796344125 ",
+        } as const
+        expect(providerChannel(EMessagingProvider.WHATSAPP_INFOBIP)).toBe(EMessageChannel.WHATSAPP)
+        expect(senderCapabilities(sender, EMessageChannel.WHATSAPP)).toEqual({
+            channel: EMessageChannel.WHATSAPP,
+            recipient: ERecipientKind.PHONE_NUMBER,
+            purposes: [EMessagePurpose.OTP, EMessagePurpose.NOTICE],
+            template_required_for: [EMessagePurpose.OTP, EMessagePurpose.NOTICE],
+            delivery_feedback: EDeliveryFeedback.PROVIDER_RECEIPTS,
+            reconciliation: false,
+            conversation_window_hours: 24,
+            requires_provider_approval: false,
+        })
+        expect(senderCapabilities(sender, EMessageChannel.VIBER)).toBeNull()
+        expect(requiredCredentials(EMessagingProvider.WHATSAPP_INFOBIP)).toEqual([
+            ECredentialName.API_KEY,
+        ])
+        expect(acceptedCredentials(EMessagingProvider.WHATSAPP_INFOBIP)).toEqual(
+            acceptedCredentials(EMessagingProvider.VIBER_INFOBIP)
+        )
+        expect(typedCredentials(EMessagingProvider.WHATSAPP_INFOBIP)).toEqual([
+            ECredentialName.API_KEY,
+        ])
+        expect(accountSenderLabel(sender)).toBe("+447796344125")
+        expect(accountSenderLabel({...sender, display_name: "COMELEC"})).toBe("COMELEC")
+        // The same ids as `AccountSender::identity`.
+        expect(accountIdentity(sender)).toEqual({
+            provider: EMessagingProvider.WHATSAPP_INFOBIP,
+            ids: {base_url: "https://x.api.infobip.com", sender_number: "447796344125"},
+        })
+    })
+
+    it("a free-text Viber account needs no template; a stored one still does", () => {
+        const viber = (content_mode?: EViberContentMode) =>
+            senderCapabilities(
+                {
+                    provider: EMessagingProvider.VIBER_INFOBIP,
+                    base_url: "https://x.api.infobip.com",
+                    sender: "COMELEC",
+                    ...(content_mode ? {content_mode} : {}),
+                },
+                EMessageChannel.VIBER
+            )
+        expect(viber()?.template_required_for).toEqual([
+            EMessagePurpose.OTP,
+            EMessagePurpose.NOTICE,
+        ])
+        expect(viber(EViberContentMode.APPROVED_TEMPLATES)?.template_required_for).toEqual([
+            EMessagePurpose.OTP,
+            EMessagePurpose.NOTICE,
+        ])
+        expect(viber(EViberContentMode.FREE_TEXT)?.template_required_for).toEqual([])
+        expect(viber(EViberContentMode.FREE_TEXT)?.purposes).toEqual([
+            EMessagePurpose.OTP,
+            EMessagePurpose.NOTICE,
         ])
     })
 
@@ -748,6 +819,59 @@ describe("template and out-of-window validation", () => {
         ])
     })
 
+    it("refuses a bound template button without a value, as the backend does", () => {
+        const whatsapp = account(
+            "wa-1",
+            EMessageChannel.WHATSAPP,
+            EMessagingProvider.WHATSAPP_INFOBIP,
+            readyCheck([[EMessagePurpose.NOTICE, "en"]])
+        )
+        const withButtons = (parameter: string) =>
+            config({
+                channels: [
+                    {
+                        ...channelConfig(EMessageChannel.WHATSAPP, "wa-1", [
+                            EMessagePurpose.NOTICE,
+                        ]),
+                        templates: [
+                            {
+                                ...binding(null, "en", "polls_close"),
+                                buttons: [{type: ETemplateButtonType.QUICK_REPLY, parameter}],
+                            },
+                        ],
+                    },
+                ],
+            })
+        expect(validateEventMessagingConfig(withButtons("STOP"), TENANT, [whatsapp], [])).toEqual(
+            []
+        )
+        expect(validateEventMessagingConfig(withButtons(" "), TENANT, [whatsapp], [])).toEqual([
+            {
+                kind: "TEMPLATE_BUTTON_WITHOUT_VALUE",
+                channel: EMessageChannel.WHATSAPP,
+                purpose: EMessagePurpose.NOTICE,
+                language: "en",
+            },
+        ])
+    })
+
+    it("sends a code's template through Infobip WhatsApp with the code and a quick reply by default", () => {
+        // As `MessagingProvider::default_template_buttons`.
+        expect(
+            defaultTemplateButtons(EMessagingProvider.WHATSAPP_INFOBIP, EMessagePurpose.OTP)
+        ).toEqual([
+            {type: ETemplateButtonType.URL, parameter: TEMPLATE_BUTTON_CODE},
+            {type: ETemplateButtonType.QUICK_REPLY, parameter: "NA"},
+        ])
+        for (const [provider, purpose] of [
+            [EMessagingProvider.WHATSAPP_INFOBIP, EMessagePurpose.NOTICE],
+            [EMessagingProvider.WHATSAPP_CLOUD_API, EMessagePurpose.OTP],
+            [EMessagingProvider.VIBER_INFOBIP, EMessagePurpose.OTP],
+        ] as const) {
+            expect(defaultTemplateButtons(provider, purpose)).toEqual([])
+        }
+    })
+
     it("lets Messenger send utility messages outside the window", () => {
         const messenger = account(
             "page-1",
@@ -1066,6 +1190,21 @@ describe("check identity (R5-09)", () => {
         expect(checkIsFor(readyCheck([]), accountIdentity(sender("3")))).toBe(true)
     })
 
+    it("matches fake checks only to the fake endpoint and keeps legacy checks for real", () => {
+        const fakeSender = {
+            ...sender("2"),
+            provider_endpoint: EProviderEndpoint.FAKE_PROVIDER,
+        }
+        const real = accountIdentity(sender("2"))
+        const fake = accountIdentity(fakeSender)
+        const legacy = readyCheck([])
+        expect(fake.ids).toEqual({...real.ids, provider_endpoint: "FAKE_PROVIDER"})
+        expect(checkIsFor(legacy, real)).toBe(true)
+        expect(checkIsFor(legacy, fake)).toBe(false)
+        expect(checkIsFor({...legacy, details: {identity: fake}}, real)).toBe(false)
+        expect(checkIsFor({...legacy, details: {identity: fake}}, fake)).toBe(true)
+    })
+
     it("makes an account whose check was of another number ready for nothing", () => {
         const check = {...readyCheck([]), details: {identity: accountIdentity(sender("2"))}}
         // Only the sender and the status matter here.
@@ -1082,5 +1221,86 @@ describe("check identity (R5-09)", () => {
             accountIdentity(sender("3"))
         )
         expect(readiness.blockers).toEqual([EReadinessBlocker.UNCHECKED])
+    })
+})
+
+describe("missingTemplates", () => {
+    const infobip = (
+        id: string,
+        channel: EMessageChannel,
+        sender: IMessagingAccount["sender"]
+    ): IMessagingAccount => ({
+        id,
+        tenant_id: TENANT,
+        channel,
+        provider: sender.provider,
+        name: id,
+        sender,
+        is_default: false,
+    })
+    const whatsapp = infobip("wa", EMessageChannel.WHATSAPP, {
+        provider: EMessagingProvider.WHATSAPP_INFOBIP,
+        base_url: "https://demo.api.infobip.com",
+        sender_number: "447700900123",
+    } as IMessagingAccount["sender"])
+    const viber = (
+        contentMode: EViberContentMode,
+        approved: Record<string, Record<string, string>>
+    ) =>
+        infobip("vb", EMessageChannel.VIBER, {
+            provider: EMessagingProvider.VIBER_INFOBIP,
+            base_url: "https://demo.api.infobip.com",
+            sender: "Demo",
+            content_mode: contentMode,
+            approved_templates: approved,
+        } as IMessagingAccount["sender"])
+    const both = [EMessagePurpose.OTP, EMessagePurpose.NOTICE]
+
+    it("lists each sign-in message a template-only channel has no template for", () => {
+        const wa = channelConfig(EMessageChannel.WHATSAPP, "wa", both)
+        wa.templates = [
+            {
+                purpose: EMessagePurpose.OTP,
+                key: "otp",
+                language: "en",
+                provider_template: "authentication",
+            },
+            {...binding("contactChanged.notice.text", "en", "contact_changed")},
+        ]
+        const missing = missingTemplates(config({channels: [wa]}), [whatsapp])
+        expect(missing).toHaveLength(1)
+        expect(missing[0].channel).toBe(EMessageChannel.WHATSAPP)
+        expect(missing[0].keys).toContain("otl")
+        expect(missing[0].keys).toContain("messageSuccessSms")
+        expect(missing[0].keys).not.toContain("otp")
+        expect(missing[0].keys).not.toContain("contactChanged.notice.text")
+    })
+
+    it("counts a purpose's default template for every message without its own", () => {
+        const wa = channelConfig(EMessageChannel.WHATSAPP, "wa", both)
+        wa.templates = [
+            {purpose: EMessagePurpose.OTP, language: "en", provider_template: "authentication"},
+            binding(null, "en", "notice"),
+        ]
+        expect(missingTemplates(config({channels: [wa]}), [whatsapp])).toEqual([])
+    })
+
+    it("asks nothing of free-text Viber, purposes that are off, or Viber's own approved templates", () => {
+        const free = channelConfig(EMessageChannel.VIBER, "vb", both)
+        expect(
+            missingTemplates(config({channels: [free]}), [viber(EViberContentMode.FREE_TEXT, {})])
+        ).toEqual([])
+        const off = channelConfig(EMessageChannel.WHATSAPP, "wa", [])
+        expect(missingTemplates(config({channels: [off]}), [whatsapp])).toEqual([])
+        const templated = viber(EViberContentMode.APPROVED_TEMPLATES, {
+            OTP: {en: "code"},
+            NOTICE: {en: "notice"},
+        })
+        expect(missingTemplates(config({channels: [free]}), [templated])).toEqual([])
+        const codesOnly = viber(EViberContentMode.APPROVED_TEMPLATES, {OTP: {en: "code"}})
+        const missing = missingTemplates(config({channels: [free]}), [codesOnly])
+        expect(missing).toHaveLength(1)
+        expect(missing[0].keys).toContain("contactChanged.notice.text")
+        expect(missing[0].keys).not.toContain("otp")
     })
 })

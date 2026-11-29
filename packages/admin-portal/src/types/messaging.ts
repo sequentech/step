@@ -44,10 +44,27 @@ export enum EMessagingProvider {
     WHATSAPP_CLOUD_API = "WHATSAPP_CLOUD_API",
     MESSENGER_SEND_API = "MESSENGER_SEND_API",
     VIBER_INFOBIP = "VIBER_INFOBIP",
+    /** WhatsApp Business through Infobip: Meta's approved templates, Infobip's API key. */
+    WHATSAPP_INFOBIP = "WHATSAPP_INFOBIP",
     /** Parse-only: an account saved with it loads as unsupported and can't send. */
     HTTP_API = "HTTP_API",
     /** Parse-only: an account saved with it loads as unsupported and can't send. */
     CONSOLE = "CONSOLE",
+}
+
+export enum EProviderEndpoint {
+    PROVIDER = "PROVIDER",
+    FAKE_PROVIDER = "FAKE_PROVIDER",
+}
+
+export enum EProviderPolicy {
+    ANY = "ANY",
+    FAKE_ONLY = "FAKE_ONLY",
+}
+
+export interface IMessagingProviderDeployment {
+    fake_provider_available: boolean
+    provider_policy: EProviderPolicy
 }
 
 /** Providers that were removed: their accounts still load, to be replaced. */
@@ -87,6 +104,29 @@ export enum EOutOfWindowPolicy {
     UTILITY_MESSAGES = "UTILITY_MESSAGES",
 }
 
+/** The kind of a template button that takes a value when sent (`TemplateButtonType`). */
+export enum ETemplateButtonType {
+    /** The value completes the button's address; a copy-code button is sent as one. */
+    URL = "URL",
+    /** The value is the payload returned when it is pressed. */
+    QUICK_REPLY = "QUICK_REPLY",
+}
+
+/** In a button's value, replaced with the code being sent. */
+export const TEMPLATE_BUTTON_CODE = "{{code}}"
+
+/** One button of an approved template, as it is sent. */
+export interface ITemplateButton {
+    type: ETemplateButtonType
+    parameter: string
+}
+
+/** What a Viber account sends: approved templates, or the message's own text. */
+export enum EViberContentMode {
+    APPROVED_TEMPLATES = "APPROVED_TEMPLATES",
+    FREE_TEXT = "FREE_TEXT",
+}
+
 /**
  * How an account's readiness is established. Readiness always comes from the
  * provider's check; `ADMIN_CONFIRMED` is parse-only, read as `PROVIDER_CHECK`
@@ -108,6 +148,7 @@ export enum EApprovalSource {
 
 export enum EReadinessBlocker {
     UNSUPPORTED_PROVIDER = "UNSUPPORTED_PROVIDER",
+    FAKE_PROVIDER_NOT_CONFIGURED = "FAKE_PROVIDER_NOT_CONFIGURED",
     /**
      * The account's last check was of another identity (an earlier number,
      * Page or sender): nothing it said counts until it is checked again.
@@ -302,6 +343,7 @@ export type IViberApprovedTemplates = Partial<Record<EMessagePurpose, Record<str
 export type IAccountSender =
     | {
           provider: EMessagingProvider.AWS_SES
+          provider_endpoint?: EProviderEndpoint
           from_address: string
           from_name?: string | null
           region?: string | null
@@ -315,12 +357,14 @@ export type IAccountSender =
       }
     | {
           provider: EMessagingProvider.AWS_SNS
+          provider_endpoint?: EProviderEndpoint
           sender_id?: string | null
           origination_number?: string | null
           region?: string | null
       }
     | {
           provider: EMessagingProvider.WHATSAPP_CLOUD_API
+          provider_endpoint?: EProviderEndpoint
           business_account_id: string
           phone_number_id: string
           display_phone_number: string
@@ -330,6 +374,7 @@ export type IAccountSender =
       }
     | {
           provider: EMessagingProvider.MESSENGER_SEND_API
+          provider_endpoint?: EProviderEndpoint
           page_id: string
           page_name?: string | null
           page_username?: string | null
@@ -338,9 +383,20 @@ export type IAccountSender =
       }
     | {
           provider: EMessagingProvider.VIBER_INFOBIP
+          provider_endpoint?: EProviderEndpoint
           base_url: string
           sender: string
           approved_templates?: IViberApprovedTemplates
+          /** Absent on accounts saved before it existed: approved templates. */
+          content_mode?: EViberContentMode
+      }
+    | {
+          provider: EMessagingProvider.WHATSAPP_INFOBIP
+          provider_endpoint?: EProviderEndpoint
+          base_url: string
+          /** International format without `+`, such as `447796344125`. */
+          sender_number: string
+          display_name?: string | null
       }
     /** Unsupported; its other fields are ignored. */
     | {provider: EMessagingProvider.HTTP_API; label?: string | null}
@@ -361,6 +417,7 @@ export interface IMessagingAccount {
     provider: EMessagingProvider
     name: string
     sender: IAccountSender
+    provider_deployment?: IMessagingProviderDeployment
     credentials?: ICredentialRecords | null
     limits?: IAccountLimits | null
     provider_approval?: EProviderApproval | null
@@ -380,6 +437,11 @@ export interface ITemplateBinding {
     provider_template: string
     /** The provider's code for the language when it differs, such as `en_US` for `en`. */
     provider_language?: string | null
+    /**
+     * The values of the template's buttons, in its button order. Absent or `null`: the
+     * provider's default for the purpose (`defaultTemplateButtons`); empty: none.
+     */
+    buttons?: ITemplateButton[] | null
 }
 
 /**
@@ -399,6 +461,16 @@ export const KEYCLOAK_NOTICE_MESSAGE_KEYS: string[] = [
     "newPassword.message.text",
     "contactChanged.notice.text",
 ]
+
+/**
+ * Whether typed credentials that replace stored ones are checked with the
+ * provider before they are saved. `SKIPPED` saves them anyway, after the
+ * administrator saw the check refuse them or couldn't reach the provider.
+ */
+export enum ECredentialsCheck {
+    REQUIRED = "REQUIRED",
+    SKIPPED = "SKIPPED",
+}
 
 export interface IEventChannelConfig {
     channel: EMessageChannel
@@ -437,6 +509,12 @@ export type IMessagingConfigError =
           purpose: EMessagePurpose
           language: string
       }
+    | {
+          kind: "TEMPLATE_BUTTON_WITHOUT_VALUE"
+          channel: EMessageChannel
+          purpose: EMessagePurpose
+          language: string
+      }
     | {kind: "OUT_OF_WINDOW_NOT_SUPPORTED"; channel: EMessageChannel}
     | {kind: "UTILITY_TEMPLATE_MISSING"; channel: EMessageChannel}
     | {kind: "ELECTION_CHANNEL_NOT_ENABLED"; election_id: string; channel: EMessageChannel}
@@ -456,6 +534,7 @@ export interface IAccountSummary {
     /** The account's identity now: `check` counts only if it is of it. */
     identity?: IAccountIdentity | null
     check: IAccountCheck
+    routing_blocker?: EReadinessBlocker
     public_label?: string | null
     messenger_page?: IMessengerPage | null
 }
@@ -487,6 +566,8 @@ export interface IInstantMessageConfig {
     /** The approved template at the provider; the event's binding is used without it. */
     provider_template?: string | null
     provider_language?: string | null
+    /** That template's buttons, in its button order. Absent: the provider's default; empty: none. */
+    buttons?: ITemplateButton[] | null
 }
 
 /** Keycloak user attributes of a voter's one channel (written after a verified code). */
