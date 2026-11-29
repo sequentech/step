@@ -652,6 +652,12 @@ const tagalogTranslation: TranslationType = {
                         text: "Ibang major version — galing ang file sa version {{found}}, ibang major version kaysa sa {{current}} ng platform na ito. Hindi hinaharangan ng pagkakaibang iyon ang import, at nalalapat pa rin ang iba pang check ng file; maaaring hindi ma-import ang mga setting na hindi suportado ng version na ito.",
                     },
                 },
+                "historical": {
+                    "sql-column-credentials-required": {
+                        lead: "Walang password ng mga SQL column",
+                        text: "Walang password ng mga SQL column — may mga naka-encrypt na SQL column sa sheet na EncryptedSqlColumns, at kailangan ang password ng mga SQL column at ang shared IV para mabasa ang mga ito. Ilagay ang dalawa.",
+                    },
+                },
                 "identifier": {
                     duplicate: {
                         lead: "Dalawang beses ginamit ang identifier",

@@ -654,6 +654,12 @@ const galegoTranslation: TranslationType = {
                         text: "Outra versión principal — o ficheiro vén da versión {{found}}, dunha versión principal distinta da {{current}} desta plataforma. Esa diferenza non bloquea a importación e as demais comprobacións do ficheiro seguen aplicándose; os axustes que esta versión non admite poden non importarse.",
                     },
                 },
+                "historical": {
+                    "sql-column-credentials-required": {
+                        lead: "Falta o contrasinal das columnas SQL",
+                        text: "Falta o contrasinal das columnas SQL — a folla EncryptedSqlColumns indica columnas SQL cifradas, e para lelas cómpre o contrasinal das columnas SQL e o IV compartido. Introduza ambos.",
+                    },
+                },
                 "identifier": {
                     duplicate: {
                         lead: "Identificador repetido",

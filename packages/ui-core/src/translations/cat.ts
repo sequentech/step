@@ -651,6 +651,12 @@ const catalanTranslation: TranslationType = {
                         text: "Una altra versió principal — el fitxer prové de la versió {{found}}, d'una versió principal diferent de la {{current}} d'aquesta plataforma. Aquesta diferència no bloqueja la importació i la resta de comprovacions del fitxer continuen aplicant-se; els ajustos que aquesta versió no admet poden no importar-se.",
                     },
                 },
+                "historical": {
+                    "sql-column-credentials-required": {
+                        lead: "Falta la contrasenya de les columnes SQL",
+                        text: "Falta la contrasenya de les columnes SQL — el full EncryptedSqlColumns indica columnes SQL xifrades, i per llegir-les calen la contrasenya de les columnes SQL i l'IV compartit. Introduïu tots dos valors.",
+                    },
+                },
                 "identifier": {
                     duplicate: {
                         lead: "Identificador repetit",

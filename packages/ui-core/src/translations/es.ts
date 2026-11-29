@@ -653,6 +653,12 @@ const spanishTranslation: TranslationType = {
                         text: "Otra versión principal — el archivo viene de la versión {{found}}, de una versión principal distinta de la {{current}} de esta plataforma. Esa diferencia no bloquea la importación y el resto de comprobaciones del archivo siguen aplicándose; los ajustes que esta versión no admite pueden no importarse.",
                     },
                 },
+                "historical": {
+                    "sql-column-credentials-required": {
+                        lead: "Falta la contraseña de las columnas SQL",
+                        text: "Falta la contraseña de las columnas SQL — la hoja EncryptedSqlColumns indica columnas SQL cifradas, y para leerlas hacen falta la contraseña de las columnas SQL y el IV compartido. Introduce ambos.",
+                    },
+                },
                 "identifier": {
                     duplicate: {
                         lead: "Identificador repetido",
