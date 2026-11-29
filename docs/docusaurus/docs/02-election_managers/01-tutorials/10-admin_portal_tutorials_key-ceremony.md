@@ -110,3 +110,88 @@ public request, then upload the result to the ceremony wizard.
 Keep private backups of both the keys and browser
 sessions. See [browser trustee setup](../../07-developers/09-wbraid/trustee-configuration.md#browser-trustees)
 for key registration, browser storage recovery, and tally restore instructions.
+
+## Sealed keys
+
+A trustee server can have its keys sealed by the platform's HSM instead of
+keeping a keys file (custody `HSM_SEALED`). Such a server registers its own
+public keys when it starts, and a key ceremony that includes it must be manual.
+See [sealed keys](../../07-developers/09-wbraid/trustee-configuration.md#sealed-keys)
+for the server's setup.
+
+Once the trustee server has generated its keys for the ceremony, the HSM seals
+them under that trustee's own data key, and the portal offers them as a sealed
+keys file. The trustee's members, the people whose accounts carry the trustee's
+name in their `trustee` attribute, keep that file and upload it each time the
+trustee takes part: to confirm custody, and to authorize each manual tally. The
+file opens only through the platform's HSM, after a member signs in again with
+their password and authenticator code.
+
+A member of the trustee signs in to the administration portal, selects the
+ceremony's key action, and completes these steps:
+
+1. Choose **Download Sealed Keys File**. The file is saved as
+   `sealed-trustee-keys-<trustee>-<key ceremony ID>.json`. If the trustee server
+   is still sealing the keys, the portal says so and starts the download as soon
+   as they are ready.
+2. Save two copies in separate safe places. Check **First copy saved** and
+   **Second copy saved**, then choose **Confirm Saved Copies and Continue**.
+3. At **Confirm Trustee Custody**, upload one of the copies.
+4. When the portal takes you to sign in again, enter your password, then the
+   code from your authenticator. The portal keeps the file meanwhile: it brings
+   you back to this step and continues the upload, so you don't choose the file
+   again. If signing in takes more than ten minutes, upload the file again.
+5. Wait while the trustee server opens the keys and creates the custody proof,
+   then complete any required approval signature.
+
+Keep both copies for as long as the election event may need a tally. The
+portal stops offering the download once custody is confirmed or the ceremony
+has moved on, and without the file the trustee cannot take part in a tally. The
+second copy stands in for the first if it is lost or damaged.
+
+Every upload of the sealed keys file needs a recent sign-in with password and
+authenticator: the portal asks for one unless you signed in that way in the
+last few minutes. At each manual tally, upload one of the copies instead of a
+custody file, and sign in again the same way. After a custody check, the trustee
+server forgets the opened keys at once; for a tally, it holds them in its memory
+only while the tally runs. If the trustee server does not respond, check that
+it is running and upload the file again.
+
+### If the portal refuses a file
+
+- Sign-in required (`trustee-keys-step-up-required`): "Sign in again with your
+  password and authenticator to open your trustee's sealed keys." The platform
+  did not receive a recent sign-in with both. Choose **Sign in again** and
+  complete both steps; the upload continues when you return.
+- Wrong file (`trustee-keys-wrong-file`): "This is not your trustee's sealed keys
+  file for this key ceremony." The file was sealed for another trustee, election
+  event or key ceremony. Upload the copy whose name has your trustee and this key
+  ceremony's ID.
+- Custody mismatch (`trustee-keys-custody-mismatch`): "This file does not match
+  how your trustee keeps its keys." A custody file was uploaded for a trustee
+  whose keys are sealed, or a sealed keys file for a trustee that keeps its own
+  keys. Upload the file you downloaded in this trustee's key ceremony.
+- Keys not sealed yet (`sealed-keys-pending`): the trustee server has not sealed
+  the keys yet. At the download the portal says "Your trustee's keys are being
+  sealed" and tries again on its own for about two minutes. If it then says
+  "Your trustee's keys are not sealed yet", try the download again in a few
+  minutes. If that keeps happening, ask the trustee server's operator to check
+  that it is running.
+
+The trustee server can also fail to open the file after the upload:
+
+- "Your sign-in no longer allows opening your trustee's keys": the sign-in
+  expired before the server opened the keys. Choose **Sign in again**.
+- "The HSM refused to open this file for you": check that it is your own
+  trustee's file for this key ceremony, and that you signed in with your own
+  account.
+- "This file is damaged or is not the one your keys were sealed in": upload one
+  of your saved copies, the other one if this copy is damaged.
+- "Your trustee server does not hold the keys this step needs": ask the trustee
+  server's operator to check it.
+- "The HSM could not open your trustee's keys right now": try again in a few
+  minutes.
+
+A trustee server that restarts before it has sealed its keys loses them. The
+ceremony then fails with a reason that names `TRUSTEE_KEYS_LOST`, and a new key
+ceremony is needed.
