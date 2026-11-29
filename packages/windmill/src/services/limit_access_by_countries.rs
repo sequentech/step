@@ -147,7 +147,7 @@ fn find_tenant_rule_id(rules: &[Rule], tenant_id: &str, is_enrollment: bool) -> 
         .and_then(|rule| rule.id.clone())
 }
 
-#[instrument]
+#[instrument(skip(api_key))]
 async fn update_or_create_limit_ip_by_countries_rule(
     api_key: &str,
     zone_id: &str,
@@ -185,7 +185,7 @@ async fn update_or_create_limit_ip_by_countries_rule(
     Ok(rule)
 }
 
-#[instrument]
+#[instrument(skip(api_key))]
 async fn create_limit_ip_by_countries_ruleset(
     api_key: &str,
     zone_id: &str,

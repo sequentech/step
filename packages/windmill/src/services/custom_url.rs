@@ -315,7 +315,6 @@ pub async fn set_custom_url(
 async fn get_all_page_rules() -> Result<Vec<PageRule>, Box<dyn Error>> {
     let (zone_id, api_key) = get_cloudflare_vars()?;
     info!("zone_id {:?}", zone_id);
-    info!("api_key {:?}", api_key);
 
     let client = Client::new();
 
@@ -353,7 +352,6 @@ async fn get_all_page_rules() -> Result<Vec<PageRule>, Box<dyn Error>> {
 async fn get_all_dns_records() -> Result<Vec<DnsRecord>, Box<dyn Error>> {
     let (zone_id, api_key) = get_cloudflare_vars()?;
     info!("zone_id {:?}", zone_id);
-    info!("api_key {:?}", api_key);
 
     let client = Client::new();
     let mut dns_records = vec![];
