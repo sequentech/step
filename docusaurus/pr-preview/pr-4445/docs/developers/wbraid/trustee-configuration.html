@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Wbraid trustee configuration | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4445/docs/developers/wbraid/trustee-configuration"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Wbraid trustee configuration | Sequent Online Voting"><meta data-rh="true" name="description" content="--&gt;"><meta data-rh="true" property="og:description" content="--&gt;"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4445/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4445/docs/developers/wbraid/trustee-configuration"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4445/docs/developers/wbraid/trustee-configuration" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4445/docs/developers/wbraid/trustee-configuration" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Wbraid trustees","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4445/docs/developers/wbraid/trustee-configuration"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4445/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4445/assets/js/runtime~main.77abcca8.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4445/assets/js/runtime~main.d9d57a56.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4445/assets/js/main.4dc2a438.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -279,6 +279,10 @@ set as above; the name must be 1 to 64 bytes, without <code>/</code>, <code>#</c
 characters. A sealed runner refuses <code>TRUSTEE_PASSWORD</code>, <code>TRUSTEE_PASSWORD_FILE</code>,
 <code>TRUSTEE_OTP_FILE</code>, <code>TRUSTEE_CONFIG_PATH</code> and <code>--trustee-config</code>, and writes no
 keys file.</p>
+<p>The trustee image&#x27;s command starts a sealed runner with
+<code>trustee start --b4-url &quot;$B4_URL&quot;</code>, and no keys file. It does so for any
+<code>TRUSTEE_KEYS_CUSTODY</code> but <code>SELF_HELD</code>; <code>trustee start</code> then refuses a value it
+does not know.</p>
 <p>The runner&#x27;s client has a service account with the trustee&#x27;s <code>trustee</code> and
 <code>tenant-id</code> claims and the <code>trustee-ceremony</code> and <code>trustee-keys-register</code>
 roles. The HSM service&#x27;s policy lists each runner&#x27;s certificate as a
