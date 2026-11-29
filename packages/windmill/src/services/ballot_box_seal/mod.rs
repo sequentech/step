@@ -12,6 +12,7 @@
 //! uploads the seal record: a private event document, or a public one, by
 //! the event's Seal Record Publication policy.
 
+pub mod database;
 pub mod deadline;
 pub mod publish;
 pub mod record;
