@@ -88,8 +88,8 @@ export const Sealed: Story = {
         const canvas = within(canvasElement)
         await expect(canvas.getByRole("heading", {name: "Trustee Key Ceremony"})).toBeVisible()
         expect(canvas.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-            "Download the sealed keys file.",
-            "Keep two copies of the sealed keys file in separate safe places.",
+            "Download the custody file.",
+            "Keep two copies of your custody file in separate safe places.",
             "Upload it back and sign in again with your password and authenticator code; your trustee server opens the keys and creates a signed custody proof. Complete any required approval signature.",
         ])
         expect(args.goNext).not.toHaveBeenCalled()

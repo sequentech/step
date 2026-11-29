@@ -49,7 +49,7 @@ const CUSTODY_FILE_STEPS = [
     "keysGeneration.startStep.three",
 ]
 const SEALED_KEYS_FILE_STEPS = [
-    "keysGeneration.startStep.sealedOne",
+    "keysGeneration.startStep.one",
     "keysGeneration.startStep.sealedTwo",
     "keysGeneration.startStep.sealedThree",
 ]
@@ -73,7 +73,7 @@ const listedSteps = () => screen.getAllByRole("listitem").map((item) => item.tex
 afterEach(cleanup)
 
 describe("StartStep", () => {
-    it("lists the sealed keys file steps for a trustee whose keys are sealed", () => {
+    it("lists the custody file steps with a new sign-in for a trustee whose keys are sealed", () => {
         renderStep([
             {
                 name: TRUSTEE_NAME,

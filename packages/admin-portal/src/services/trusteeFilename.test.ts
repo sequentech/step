@@ -16,10 +16,10 @@ it.each([
 })
 
 it.each([
-    ["trustee1", "6f1c-ceremony", "sealed-trustee-keys-trustee1-6f1c-ceremony.json"],
-    ["Éva Trustee", "ceremony", "sealed-trustee-keys-Éva-Trustee-ceremony.json"],
-    ["", "ceremony", "sealed-trustee-keys-trustee-ceremony.json"],
-    ["../alice", "../../", "sealed-trustee-keys-alice.json"],
-])("names the sealed keys of %j in ceremony %j safely", (trustee, ceremony, expected) => {
+    ["trustee1", "6f1c-ceremony", "trustee1-custody-6f1c-ceremony.json"],
+    ["Éva Trustee", "ceremony", "Éva-Trustee-custody-ceremony.json"],
+    ["", "ceremony", "trustee-custody-ceremony.json"],
+    ["../alice", "../../", "alice-custody.json"],
+])("names the HSM custody file of %j in ceremony %j safely", (trustee, ceremony, expected) => {
     expect(sealedTrusteeKeysFilename(trustee, ceremony)).toBe(expected)
 })

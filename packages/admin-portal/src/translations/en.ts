@@ -3754,29 +3754,29 @@ const englishTranslation = {
             serverCustody: {
                 stepUpRedirect: "Taking you to sign in again with your password and authenticator…",
                 stepUpRequired:
-                    "Sign in again with your password and authenticator to open your trustee's sealed keys.",
+                    "Sign in again with your password and authenticator to open your custody file.",
                 signInAgain:
-                    "Your sign-in no longer allows opening your trustee's keys. Sign in again to continue.",
+                    "Your sign-in no longer allows opening your custody file. Sign in again to continue.",
                 signInAgainButton: "Sign in again",
                 fileRefused:
-                    "The HSM refused to open this file for you. Check that it is your trustee's file.",
+                    "The HSM refused to open this file for you. Check that it is your trustee's custody file.",
                 fileDamaged:
-                    "This file is damaged or is not the one your keys were sealed in. Upload one of your saved copies.",
+                    "This custody file is damaged or was not made for your trustee's keys. Upload one of your saved copies.",
                 keysNotHeld:
                     "Your trustee server does not hold the keys this step needs. Ask an operator to check it.",
                 hsmUnavailable:
-                    "The HSM could not open your trustee's keys right now. Try again in a few minutes.",
-                wrongFile: "This is not your trustee's sealed keys file for this key ceremony.",
+                    "The HSM could not open your custody file right now. Try again in a few minutes.",
+                wrongFile: "This is not your trustee's custody file for this key ceremony.",
                 custodyMismatch:
-                    "This file does not match how your trustee keeps its keys. Upload the file you downloaded in the key ceremony.",
+                    "This file does not match how your trustee keeps its keys. Upload the custody file you downloaded in the key ceremony.",
                 sealedKeysPending:
-                    "Your trustee's keys are still being sealed. Try again in a minute.",
+                    "Your custody file is still being prepared. Try again in a minute.",
                 sealedDownloadInstructions:
-                    "This file holds your trustee's keys, sealed by the platform's HSM. It is useless without that HSM and your sign-in with password and authenticator. Keep two copies in separate safe places, as you would a custody file; without it your trustee cannot take part in a tally.",
+                    "This custody file holds your trustee's keys, encrypted by the platform's HSM. It is useless without that HSM and your sign-in with password and authenticator. Keep two copies in separate safe places; without it your trustee cannot take part in a tally.",
                 sealedUploadInstructions:
-                    "Upload your sealed keys file. You will sign in again with your password and authenticator, then the platform opens the keys and confirms your custody.",
-                sealedTallyNote:
-                    "If your trustee's keys are sealed, upload the sealed keys file instead; you will sign in again with your password and authenticator first.",
+                    "Upload your saved custody file. You will sign in again with your password and authenticator, then the platform opens it and confirms your custody.",
+                sealedTallyInstructions:
+                    "Upload the custody file saved during the key ceremony. You will sign in again with your password and authenticator, then the platform opens it for this tally.",
                 recoveryInstructions:
                     "If you imported this election event or lost the saved file, download its current custody file here. Save it, then upload it below.",
                 fileFormat: "Supported format: JSON",
@@ -3873,22 +3873,16 @@ const englishTranslation = {
                 one: "<strong>Download</strong> the custody file.",
                 two: "Keep copies of your <strong>custody file</strong>. Trustee recovery backups are managed separately.",
                 three: "<strong>Upload</strong> the saved custody file. Your server or browser trustee creates a signed custody proof; complete any required approval signature.",
-                sealedOne: "<strong>Download</strong> the sealed keys file.",
                 sealedTwo:
-                    "Keep two copies of the <strong>sealed keys file</strong> in separate safe places.",
+                    "Keep two copies of your <strong>custody file</strong> in separate safe places.",
                 sealedThree:
                     "<strong>Upload</strong> it back and sign in again with your password and authenticator code; your trustee server opens the keys and creates a signed custody proof. Complete any required approval signature.",
             },
             downloadStep: {
-                sealedTitle: "Download Sealed Keys File",
-                sealedSubtitle:
-                    "Save this sealed keys file for custody confirmation and future tallies:",
-                sealedDownloadButton: "Download Sealed Keys File",
-                sealedDownloaded: "Sealed keys file downloaded successfully.",
                 sealing:
-                    "Your trustee's keys are being sealed. The download starts as soon as they are ready…",
+                    "Your custody file is being prepared. The download starts as soon as it is ready…",
                 sealingTimeout:
-                    "Your trustee's keys are not sealed yet. Try the download again in a few minutes.",
+                    "Your custody file is not ready yet. Try the download again in a few minutes.",
                 title: "Download Custody File",
                 subtitle: "Save this custody file for custody confirmation and future tallies:",
                 downloadButton: "Download Custody File",
@@ -3899,9 +3893,8 @@ const englishTranslation = {
                 unavailable:
                     "The custody file is no longer available because the ceremony has moved on.",
                 confirmdDialog: {
-                    sealedTitle: "Save Your Sealed Keys File",
                     sealedDescription:
-                        "Keep two copies of the sealed keys file in separate safe places. Without it, your trustee cannot take part in a tally.",
+                        "Keep two copies of the custody file in separate safe places. Without it, your trustee cannot take part in a tally.",
                     ok: "Confirm Saved Copies and Continue",
                     cancel: "Go Back",
                     title: "Save Your Custody File",
@@ -3919,6 +3912,7 @@ const englishTranslation = {
                 reconfirmDescription:
                     "Your custody is already confirmed. This additional confirmation is optional.",
                 subtitle: "Upload your saved custody file or a signed custody proof:",
+                sealedSubtitle: "Upload your saved custody file:",
                 errorUploading: "Invalid signed custody proof, please try again",
                 errorEmptyFile: "File empty or not found",
                 verified: "Trustee custody confirmed successfully.",

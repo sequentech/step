@@ -43,6 +43,7 @@ import {
     AuthorizeTallyCustodyMutationVariables,
     Sequent_Backend_Election,
     Sequent_Backend_Election_Event,
+    Sequent_Backend_Keys_Ceremony,
     Sequent_Backend_Tally_Session,
     Sequent_Backend_Tally_Session_Execution,
 } from "@/gql/graphql"
@@ -56,6 +57,7 @@ import {
     type ICustodyProofSubmission,
 } from "@/components/keys-ceremony/useCustodyProofSigning"
 import {getTallyTrusteeStatus} from "@/services/tallyCeremonyParticipation"
+import {isTrusteeKeysSealed} from "@/services/KeyCeremony"
 import {getTallyKeyRestoreEligibility} from "./utils"
 
 const WizardSteps = {
@@ -100,6 +102,17 @@ export const TallyCeremonyTrustees: React.FC = () => {
             refetchOnMount: false,
         }
     )
+
+    const {data: keysCeremony} = useGetOne<Sequent_Backend_Keys_Ceremony>(
+        "sequent_backend_keys_ceremony",
+        {id: data?.keys_ceremony_id ?? ""},
+        {
+            enabled: !!data?.keys_ceremony_id,
+            refetchOnWindowFocus: false,
+            refetchOnReconnect: false,
+        }
+    )
+    const keysSealed = isTrusteeKeysSealed(keysCeremony?.status, trustee)
 
     // TODO: fix the "perPage 9999"
     const {data: elections} = useGetList<Sequent_Backend_Election>("sequent_backend_election", {
@@ -371,7 +384,11 @@ export const TallyCeremonyTrustees: React.FC = () => {
                             <Box>
                                 <ElectionHeader
                                     title={"tally.trusteeTitle"}
-                                    subtitle={"keysGeneration.checkStep.subtitle"}
+                                    subtitle={
+                                        keysSealed
+                                            ? "keysGeneration.checkStep.sealedSubtitle"
+                                            : "keysGeneration.checkStep.subtitle"
+                                    }
                                 />
                                 {redoSigned && !verified ? (
                                     <Typography variant="body1">
@@ -380,8 +397,11 @@ export const TallyCeremonyTrustees: React.FC = () => {
                                 ) : null}
 
                                 <Alert severity="info" sx={{mb: 2}}>
-                                    {t("keysGeneration.serverCustody.tallyInstructions")}{" "}
-                                    {t("keysGeneration.serverCustody.sealedTallyNote")}
+                                    {t(
+                                        keysSealed
+                                            ? "keysGeneration.serverCustody.sealedTallyInstructions"
+                                            : "keysGeneration.serverCustody.tallyInstructions"
+                                    )}
                                 </Alert>
                                 <DropFile
                                     handleFiles={uploadCustodyProof}

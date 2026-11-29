@@ -214,7 +214,11 @@ export const CheckStep: React.FC<DownloadStepProps> = ({
                     )}
                     <Typography variant="body1">
                         <Trans
-                            i18nKey="keysGeneration.checkStep.subtitle"
+                            i18nKey={
+                                keysSealed
+                                    ? "keysGeneration.checkStep.sealedSubtitle"
+                                    : "keysGeneration.checkStep.subtitle"
+                            }
                             values={{name: authContext.username}}
                         ></Trans>
                     </Typography>

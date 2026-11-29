@@ -35,7 +35,7 @@ interface Client {
   file: Buffer;
 }
 const output = process.env.STEP_E2E_OUTPUT_DIR ?? "/out";
-const SEALED_KEYS_DOWNLOAD = "Download Sealed Keys File";
+const CUSTODY_FILE_DOWNLOAD = "Download Custody File";
 const tenant = process.env.SUPER_ADMIN_TENANT_ID;
 if (!tenant) throw new Error("SUPER_ADMIN_TENANT_ID is required");
 await mkdir(output, { recursive: true });
@@ -169,7 +169,7 @@ async function keyCustody(input: Input) {
   await page.getByRole("button", { name: "Next", exact: true }).click();
   const pending = page.waitForEvent("download");
   await page
-    .getByRole("button", { name: "Download Custody File", exact: true })
+    .getByRole("button", { name: CUSTODY_FILE_DOWNLOAD, exact: true })
     .click();
   const downloaded = await pending;
   const filename = downloaded.suggestedFilename();
@@ -294,15 +294,14 @@ async function sealedKeyCustody(input: Input) {
   await page.getByRole("button", { name: "Next", exact: true }).click();
   await beat();
   mark("download");
+  await expect(page.getByText(/sealed keys/i)).toHaveCount(0);
   const pending = page.waitForEvent("download");
   await page
-    .getByRole("button", { name: SEALED_KEYS_DOWNLOAD, exact: true })
+    .getByRole("button", { name: CUSTODY_FILE_DOWNLOAD, exact: true })
     .click();
   const downloaded = await pending;
   const filename = downloaded.suggestedFilename();
-  expect(filename).toBe(
-    `sealed-trustee-keys-${input.name}-${input.ceremonyId}.json`,
-  );
+  expect(filename).toBe(`${input.name}-custody-${input.ceremonyId}.json`);
   const path = resolve(output, filename);
   await downloaded.saveAs(path);
   const file = await readFile(path);
@@ -325,6 +324,12 @@ async function sealedKeyCustody(input: Input) {
   await expect(
     page.getByRole("heading", { name: "Confirm Trustee Custody" }),
   ).toBeVisible();
+  await expect(
+    page.getByText("Upload your saved custody file:", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText(/sealed keys|signed custody proof/i)).toHaveCount(
+    0,
+  );
   await beat();
   // The upload sends the member to sign in again, and resumes on return.
   const confirmed = page.waitForResponse(
@@ -394,7 +399,7 @@ async function tallyCustody(input: Input, recover = false) {
     page.getByText("Supported format: JSON", { exact: true }),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Download Custody File", exact: true }),
+    page.getByRole("button", { name: CUSTODY_FILE_DOWNLOAD, exact: true }),
   ).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "Next", exact: true }),
@@ -416,19 +421,25 @@ async function tallyCustody(input: Input, recover = false) {
   return { file: client.file.toString(), proof, filename: client.filename };
 }
 
-/** A member signs in again at tally time and uploads the sealed keys file
- * saved at the keys ceremony, which asks for a fresh step-up first. */
+/** A member signs in again at tally time and uploads the custody file of
+ * sealed keys saved at the keys ceremony, which asks for a fresh step-up first. */
 async function sealedTallyCustody(input: Input) {
   const key = input.authenticatorKey;
   if (!key) throw new Error("The member's authenticator key is missing");
-  const filename = `sealed-trustee-keys-${input.name}-${input.ceremonyId}.json`;
+  const filename = `${input.name}-custody-${input.ceremonyId}.json`;
   const file = await readFile(resolve(output, filename));
   const { context, page } = await open(input);
   await page.getByRole("tab", { name: "Tally", exact: true }).click();
   await page.getByLabel("Add Tally Key", { exact: true }).click();
   await expect(
-    page.getByText(/upload the sealed keys file instead/),
+    page.getByText("Upload your saved custody file:", { exact: true }),
   ).toBeVisible();
+  await expect(
+    page.getByText(/then the platform opens it for this tally/),
+  ).toBeVisible();
+  await expect(page.getByText(/sealed keys|signed custody proof/i)).toHaveCount(
+    0,
+  );
   const authorized = page.waitForResponse(
     (response) =>
       response.url().includes("/v1/graphql") &&

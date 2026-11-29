@@ -5,7 +5,7 @@
 import React from "react"
 import {render, screen} from "@testing-library/react"
 import {TallyCeremonyTrustees} from "./TallyCeremonyTrustees"
-import {ITallyExecutionStatus, ITallyTrusteeStatus} from "@/types/ceremonies"
+import {ETrusteeKeysCustody, ITallyExecutionStatus, ITallyTrusteeStatus} from "@/types/ceremonies"
 
 const POLL_INTERVAL_MS = 5000
 const TRUSTEE_NAME = "trustee-1"
@@ -24,8 +24,14 @@ interface MockExecution {
     status: {trustees: Array<{name: string; status: ITallyTrusteeStatus}>}
 }
 
+interface MockKeysCeremony {
+    id: string
+    status: {trustees: Array<{name: string; keys_custody?: ETrusteeKeysCustody}>}
+}
+
 let mockTally: MockTallySession
 let mockExecutions: Array<MockExecution>
+let mockKeysCeremony: MockKeysCeremony
 const mockGetOneOptions = jest.fn()
 
 const tallySession = (
@@ -40,6 +46,11 @@ const tallySession = (
     election_ids: [],
 })
 
+const keysCeremony = (keys_custody?: ETrusteeKeysCustody): MockKeysCeremony => ({
+    id: "keys-ceremony-1",
+    status: {trustees: [{name: TRUSTEE_NAME, keys_custody}]},
+})
+
 const execution = (status: ITallyTrusteeStatus): MockExecution => ({
     status: {trustees: [{name: TRUSTEE_NAME, status}]},
 })
@@ -47,6 +58,9 @@ const execution = (status: ITallyTrusteeStatus): MockExecution => ({
 jest.mock("react-admin", () => ({
     useRecordContext: () => ({id: "event-1", presentation: {}}),
     useGetOne: (resource: string, _params: unknown, options: unknown) => {
+        if (resource === "sequent_backend_keys_ceremony") {
+            return {data: mockKeysCeremony, isPending: false}
+        }
         if (resource === "sequent_backend_tally_session") {
             mockGetOneOptions(options)
         }
@@ -99,7 +113,11 @@ jest.mock(
     }),
     {virtual: true}
 )
-jest.mock("@/components/ElectionHeader", () => ({__esModule: true, default: () => null}))
+jest.mock("@/components/ElectionHeader", () => ({
+    __esModule: true,
+    default: ({subtitle}: {subtitle: string}) =>
+        require("react").createElement("p", null, subtitle),
+}))
 jest.mock("./TallyElectionsList", () => ({TallyElectionsList: () => null}))
 jest.mock("./TallyTrusteesList", () => ({
     TallyTrusteesList: () => require("react").createElement("div", {"data-testid": "status-step"}),
@@ -142,6 +160,7 @@ describe("TallyCeremonyTrustees", () => {
         mockGetOneOptions.mockClear()
         mockTally = tallySession(ITallyExecutionStatus.STARTED)
         mockExecutions = [execution(ITallyTrusteeStatus.WAITING)]
+        mockKeysCeremony = keysCeremony()
     })
 
     const lastGetOneOptions = () =>
@@ -186,6 +205,32 @@ describe("TallyCeremonyTrustees", () => {
 
             expect(screen.queryByTestId("drop-file")).toBeNull()
             expect(screen.getByTestId("status-step")).toBeDefined()
+        }
+    )
+
+    it("asks a trustee whose keys the HSM keeps for the custody file and a new sign-in", () => {
+        mockKeysCeremony = keysCeremony(ETrusteeKeysCustody.HSM_SEALED)
+
+        render(React.createElement(TallyCeremonyTrustees))
+
+        expect(screen.getByText("keysGeneration.checkStep.sealedSubtitle")).toBeDefined()
+        expect(
+            screen.getByText("keysGeneration.serverCustody.sealedTallyInstructions")
+        ).toBeDefined()
+        expect(screen.queryByText("keysGeneration.checkStep.subtitle")).toBeNull()
+        expect(screen.queryByText(/serverCustody\.tallyInstructions/)).toBeNull()
+    })
+
+    it.each([undefined, ETrusteeKeysCustody.SELF_HELD])(
+        "asks a trustee with custody %s for the custody file or a signed proof",
+        (keys_custody) => {
+            mockKeysCeremony = keysCeremony(keys_custody)
+
+            render(React.createElement(TallyCeremonyTrustees))
+
+            expect(screen.getByText("keysGeneration.checkStep.subtitle")).toBeDefined()
+            expect(screen.getByText("keysGeneration.serverCustody.tallyInstructions")).toBeDefined()
+            expect(screen.queryByText(/sealed/)).toBeNull()
         }
     )
 

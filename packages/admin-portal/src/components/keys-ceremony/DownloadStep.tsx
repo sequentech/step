@@ -196,11 +196,7 @@ export const DownloadStep: React.FC<DownloadStepProps> = ({
         <>
             <WizardStyles.ContentBox>
                 <WizardStyles.StepHeader variant="h4">
-                    {t(
-                        keysSealed
-                            ? "keysGeneration.downloadStep.sealedTitle"
-                            : "keysGeneration.downloadStep.title"
-                    )}
+                    {t("keysGeneration.downloadStep.title")}
                 </WizardStyles.StepHeader>
                 <WizardStyles.MainContent>
                     <Alert severity="info">
@@ -212,11 +208,7 @@ export const DownloadStep: React.FC<DownloadStepProps> = ({
                     </Alert>
                     <Typography variant="body1">
                         <Trans
-                            i18nKey={
-                                keysSealed
-                                    ? "keysGeneration.downloadStep.sealedSubtitle"
-                                    : "keysGeneration.downloadStep.subtitle"
-                            }
+                            i18nKey="keysGeneration.downloadStep.subtitle"
                             values={{name: authContext.username}}
                         ></Trans>
                     </Typography>
@@ -227,11 +219,7 @@ export const DownloadStep: React.FC<DownloadStepProps> = ({
                         className="keys-download-download-button"
                     >
                         <DownloadIcon />
-                        {t(
-                            keysSealed
-                                ? "keysGeneration.downloadStep.sealedDownloadButton"
-                                : "keysGeneration.downloadStep.downloadButton"
-                        )}
+                        {t("keysGeneration.downloadStep.downloadButton")}
                     </WizardStyles.DownloadButton>
                     <WizardStyles.StatusBox>
                         {downloading || sealingStatus === ESealingStatus.Sealing ? (
@@ -255,11 +243,7 @@ export const DownloadStep: React.FC<DownloadStepProps> = ({
                                 variant="body1"
                                 className="keys-download-success"
                             >
-                                {t(
-                                    keysSealed
-                                        ? "keysGeneration.downloadStep.sealedDownloaded"
-                                        : "keysGeneration.downloadStep.downloaded"
-                                )}
+                                {t("keysGeneration.downloadStep.downloaded")}
                             </WizardStyles.SucessMessage>
                         ) : null}
                         {errors ? (
@@ -298,13 +282,7 @@ export const DownloadStep: React.FC<DownloadStepProps> = ({
                 open={openConfirmationModal}
                 ok={String(t("keysGeneration.downloadStep.confirmdDialog.ok"))}
                 cancel={String(t("keysGeneration.downloadStep.confirmdDialog.cancel"))}
-                title={String(
-                    t(
-                        keysSealed
-                            ? "keysGeneration.downloadStep.confirmdDialog.sealedTitle"
-                            : "keysGeneration.downloadStep.confirmdDialog.title"
-                    )
-                )}
+                title={String(t("keysGeneration.downloadStep.confirmdDialog.title"))}
                 okEnabled={() => firstCheckbox && secondCheckbox}
                 handleClose={(result: boolean) => {
                     if (result) {

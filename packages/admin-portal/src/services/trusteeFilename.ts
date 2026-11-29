@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 const FALLBACK_TRUSTEE_NAME = "trustee"
-const SEALED_TRUSTEE_KEYS_FILENAME_PREFIX = "sealed-trustee-keys"
+const CUSTODY_FILENAME_ARTIFACT = "custody"
 
 const safeName = (value: string): string =>
     value.replace(new RegExp("[^\\p{L}\\p{N}._-]+", "gu"), "-").replace(/^[._-]+|[._-]+$/g, "")
@@ -11,12 +11,12 @@ const safeName = (value: string): string =>
 export const trusteeFilename = (trustee: string, artifact: string): string =>
     `${safeName(trustee) || FALLBACK_TRUSTEE_NAME}-${artifact}`
 
-/** Name a sealed keys file after its trustee and keys ceremony, so that a
- * member keeping several can tell them apart. */
+/** Name the custody file of sealed keys after its trustee and keys ceremony,
+ * so that a member keeping several can tell them apart. */
 export const sealedTrusteeKeysFilename = (trustee: string, keysCeremonyId: string): string =>
     [
-        SEALED_TRUSTEE_KEYS_FILENAME_PREFIX,
         safeName(trustee) || FALLBACK_TRUSTEE_NAME,
+        CUSTODY_FILENAME_ARTIFACT,
         safeName(keysCeremonyId),
     ]
         .filter(Boolean)

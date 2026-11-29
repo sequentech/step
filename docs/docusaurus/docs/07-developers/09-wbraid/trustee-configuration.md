@@ -431,7 +431,7 @@ Keycloak realm as the members' token issuer.
    trustee's data key (`key_id`, `trustee-keys/<tenant>/<trustee>`, and
    `key_version`), `sealed_at`, and the sealed keys in `sealed`. A member
    downloads it and keeps two copies, as the
-   [key ceremony tutorial](../../02-election_managers/01-tutorials/10-admin_portal_tutorials_key-ceremony.md#sealed-keys)
+   [key ceremony tutorial](../../02-election_managers/01-tutorials/10-admin_portal_tutorials_key-ceremony.md#custody-files-opened-by-the-hsm)
    describes.
 4. **Upload.** `request_server_custody` takes the file as
    `sealed_trustee_keys_json`, for a custody check or a tally, and needs a step-up

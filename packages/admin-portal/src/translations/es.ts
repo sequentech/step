@@ -3653,36 +3653,34 @@ const spanishTranslation: TranslationType = {
             ...englishTranslation.translations.keysGeneration,
             startStep: {
                 ...englishTranslation.translations.keysGeneration.startStep,
-                sealedOne: "<strong>Descarga</strong> el archivo de claves selladas.",
+                one: "<strong>Descarga</strong> el archivo de custodia.",
                 sealedTwo:
-                    "Guarda dos copias del <strong>archivo de claves selladas</strong> en lugares seguros distintos.",
+                    "Guarda dos copias de tu <strong>archivo de custodia</strong> en lugares seguros distintos.",
                 sealedThree:
                     "<strong>Vuelve a cargarlo</strong> e inicia sesión de nuevo con tu contraseña y el código de tu autenticador; tu servidor custodio abre las claves y crea una prueba de custodia firmada. Completa cualquier firma de aprobación requerida.",
             },
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
-                sealedTitle: "Descargar archivo de claves selladas",
-                sealedSubtitle:
-                    "Guarda este archivo de claves selladas para confirmar la custodia y para futuros recuentos:",
-                sealedDownloadButton: "Descargar archivo de claves selladas",
-                sealedDownloaded: "Archivo de claves selladas descargado correctamente.",
+                subtitle:
+                    "Guarda este archivo de custodia para confirmar la custodia y para futuros recuentos:",
+                downloaded: "Archivo de custodia descargado correctamente.",
                 sealing:
-                    "Las claves de tu custodio se están sellando. La descarga empezará en cuanto estén listas…",
+                    "Tu archivo de custodia se está preparando. La descarga empezará en cuanto esté listo…",
                 sealingTimeout:
-                    "Las claves de tu custodio aún no están selladas. Vuelve a intentar la descarga en unos minutos.",
+                    "Tu archivo de custodia aún no está listo. Vuelve a intentar la descarga en unos minutos.",
                 title: "Descargar archivo de custodia",
                 downloadButton: "Descargar archivo de custodia",
                 confirmdDialog: {
                     ...englishTranslation.translations.keysGeneration.downloadStep.confirmdDialog,
-                    sealedTitle: "Guardar archivo de claves selladas",
                     sealedDescription:
-                        "Guarda dos copias del archivo de claves selladas en lugares seguros distintos. Sin él, tu custodio no podrá participar en un recuento.",
+                        "Guarda dos copias del archivo de custodia en lugares seguros distintos. Sin él, tu custodio no podrá participar en un recuento.",
                     title: "Guardar archivo de custodia",
                 },
             },
             checkStep: {
                 ...englishTranslation.translations.keysGeneration.checkStep,
                 subtitle: "Carga tu archivo de custodia guardado o una prueba de custodia firmada:",
+                sealedSubtitle: "Carga tu archivo de custodia guardado:",
                 required: "Se requiere confirmar la custodia",
                 reconfirmButton: "Volver a confirmar la custodia (opcional)",
                 reconfirmDescription:
@@ -3692,30 +3690,30 @@ const spanishTranslation: TranslationType = {
                 stepUpRedirect:
                     "Te llevamos a iniciar sesión de nuevo con tu contraseña y tu autenticador…",
                 stepUpRequired:
-                    "Inicia sesión de nuevo con tu contraseña y tu autenticador para abrir las claves selladas de tu custodio.",
+                    "Inicia sesión de nuevo con tu contraseña y tu autenticador para abrir tu archivo de custodia.",
                 signInAgain:
-                    "Tu inicio de sesión ya no permite abrir las claves de tu custodio. Inicia sesión de nuevo para continuar.",
+                    "Tu inicio de sesión ya no permite abrir tu archivo de custodia. Inicia sesión de nuevo para continuar.",
                 signInAgainButton: "Iniciar sesión de nuevo",
                 fileRefused:
-                    "El HSM se negó a abrir este archivo para ti. Comprueba que es el archivo de tu custodio.",
+                    "El HSM se negó a abrir este archivo para ti. Comprueba que es el archivo de custodia de tu custodio.",
                 fileDamaged:
-                    "Este archivo está dañado o no es aquel en el que se sellaron tus claves. Carga una de tus copias guardadas.",
+                    "Este archivo de custodia está dañado o no se creó para las claves de tu custodio. Carga una de tus copias guardadas.",
                 keysNotHeld:
                     "Tu servidor custodio no tiene las claves que necesita este paso. Pide a un operador que lo revise.",
                 hsmUnavailable:
-                    "El HSM no pudo abrir ahora las claves de tu custodio. Inténtalo de nuevo en unos minutos.",
+                    "El HSM no pudo abrir ahora tu archivo de custodia. Inténtalo de nuevo en unos minutos.",
                 wrongFile:
-                    "Este no es el archivo de claves selladas de tu custodio para esta ceremonia de claves.",
+                    "Este no es el archivo de custodia de tu custodio para esta ceremonia de claves.",
                 custodyMismatch:
-                    "Este archivo no corresponde a cómo guarda las claves tu custodio. Carga el archivo que descargaste en la ceremonia de claves.",
+                    "Este archivo no corresponde a cómo guarda las claves tu custodio. Carga el archivo de custodia que descargaste en la ceremonia de claves.",
                 sealedKeysPending:
-                    "Las claves de tu custodio aún se están sellando. Inténtalo de nuevo en un minuto.",
+                    "Tu archivo de custodia aún se está preparando. Inténtalo de nuevo en un minuto.",
                 sealedDownloadInstructions:
-                    "Este archivo contiene las claves de tu custodio, selladas por el HSM de la plataforma. No sirve sin ese HSM y sin tu inicio de sesión con contraseña y autenticador. Guarda dos copias en lugares seguros distintos, como harías con un archivo de custodia; sin él, tu custodio no podrá participar en un recuento.",
+                    "Este archivo de custodia contiene las claves de tu custodio, cifradas por el HSM de la plataforma. No sirve sin ese HSM y sin tu inicio de sesión con contraseña y autenticador. Guarda dos copias en lugares seguros distintos; sin él, tu custodio no podrá participar en un recuento.",
                 sealedUploadInstructions:
-                    "Carga tu archivo de claves selladas. Iniciarás sesión de nuevo con tu contraseña y tu autenticador; después la plataforma abrirá las claves y confirmará tu custodia.",
-                sealedTallyNote:
-                    "Si las claves de tu custodio están selladas, carga en su lugar el archivo de claves selladas; antes iniciarás sesión de nuevo con tu contraseña y tu autenticador.",
+                    "Carga tu archivo de custodia guardado. Iniciarás sesión de nuevo con tu contraseña y tu autenticador; después la plataforma lo abrirá y confirmará tu custodia.",
+                sealedTallyInstructions:
+                    "Carga el archivo de custodia guardado durante la ceremonia de claves. Iniciarás sesión de nuevo con tu contraseña y tu autenticador; después la plataforma lo abrirá para este recuento.",
                 recoveryInstructions:
                     "Si ha importado este evento electoral o ha perdido el archivo guardado, descargue aquí el archivo de custodia actual. Guárdelo y luego cárguelo a continuación.",
                 fileFormat: "Formato admitido: JSON",

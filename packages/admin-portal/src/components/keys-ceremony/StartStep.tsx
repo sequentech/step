@@ -37,13 +37,7 @@ export const StartStep: React.FC<ConfigureStepProps> = ({currentCeremony, goNext
                         </p>
                         <WizardStyles.OrderedList>
                             <WizardStyles.ListItem>
-                                <Trans
-                                    i18nKey={
-                                        keysSealed
-                                            ? "keysGeneration.startStep.sealedOne"
-                                            : "keysGeneration.startStep.one"
-                                    }
-                                ></Trans>
+                                <Trans i18nKey="keysGeneration.startStep.one"></Trans>
                             </WizardStyles.ListItem>
                             <WizardStyles.ListItem>
                                 <Trans
