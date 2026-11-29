@@ -3361,6 +3361,9 @@ class BackendJourneys(unittest.TestCase):
                 extra={"authenticatorKey": self.enroll_authenticator(name), "record": name == filmed},
             )
             self.assertEqual(json.loads(result["file"]), json.loads(files[name]))
+            if name == filmed:
+                video = {"video": result["video"], "marks": result["marks"]}
+                (OUTPUT / "sealed-custody-video.json").write_text(json.dumps(video, indent=2))
 
         def checked():
             row = ceremony()

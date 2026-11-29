@@ -68,7 +68,7 @@ const failures: string[] = [];
 
 async function open(
   input: Input,
-): Promise<{ context: BrowserContext; page: Page }> {
+): Promise<{ context: BrowserContext; page: Page; started: number }> {
   const viewport = input.record
     ? { width: 1280, height: 800 }
     : { width: 1440, height: 1000 };
@@ -84,6 +84,7 @@ async function open(
     await route.abort();
   });
   const page = await context.newPage();
+  const started = Date.now();
   page.on("pageerror", (error) => failures.push(error.message));
   await page.goto(
     `${portal.origin}/sequent_backend_election_event/${input.eventId}`,
@@ -120,7 +121,7 @@ async function open(
   await page.waitForURL((url) => url.origin === portal.origin, {
     timeout: 60000,
   });
-  return { context, page };
+  return { context, page, started };
 }
 
 async function submitFile(
@@ -275,13 +276,19 @@ async function sealedKeyCustody(input: Input) {
   const key = input.authenticatorKey;
   if (!key) throw new Error("The member's authenticator key is missing");
   if (clients.has(input.name)) throw new Error("Duplicate browser trustee");
-  const { context, page } = await open(input);
+  const { context, page, started } = await open(input);
   const beat = () => page.waitForTimeout(input.record ? 1500 : 0);
+  // Where each step starts in the recording, in seconds, for narration.
+  const marks: { step: string; at: number }[] = [];
+  const mark = (step: string) =>
+    marks.push({ step, at: (Date.now() - started) / 1000 });
+  mark("signed-in");
   await page.getByRole("tab", { name: "Keys", exact: true }).click();
   await page.locator(".keys-view-trustee-icon").first().click();
   await beat();
   await page.getByRole("button", { name: "Next", exact: true }).click();
   await beat();
+  mark("download");
   const pending = page.waitForEvent("download");
   await page
     .getByRole("button", { name: SEALED_KEYS_DOWNLOAD, exact: true })
@@ -303,6 +310,7 @@ async function sealedKeyCustody(input: Input) {
   await beat();
   await page.getByRole("button", { name: "Next", exact: true }).click();
   const dialog = page.getByRole("dialog");
+  mark("copies");
   await dialog.getByRole("checkbox", { name: "First copy saved" }).check();
   await dialog.getByRole("checkbox", { name: "Second copy saved" }).check();
   await beat();
@@ -321,15 +329,18 @@ async function sealedKeyCustody(input: Input) {
       response.request().postDataJSON()?.operationName === "ConfirmKeyCustody",
     { timeout: 200000 },
   );
+  mark("upload");
   await page.locator('input[type="file"]').setInputFiles({
     name: filename,
     mimeType: "application/json",
     buffer: file,
   });
+  mark("step-up");
   await stepUp(page, input, key);
   const reply = await (await confirmed).json();
   expect(reply.errors).toBeUndefined();
   expect(Object.values(reply.data)[0]).toMatchObject({ is_valid: true });
+  mark("confirmed");
   await beat();
   await page.screenshot({
     path: resolve(output, `${input.name}-sealed-key-custody.png`),
@@ -341,6 +352,7 @@ async function sealedKeyCustody(input: Input) {
       file: file.toString(),
       filename,
       video: await page.video()?.path(),
+      marks,
     };
   }
   clients.set(input.name, { context, page, filename, file });
