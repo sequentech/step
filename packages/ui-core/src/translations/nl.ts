@@ -651,6 +651,12 @@ const dutchTranslation: TranslationType = {
                         text: "Andere hoofdversie — het bestand komt van versie {{found}}, een andere hoofdversie dan {{current}} van dit platform. Dat verschil blokkeert de import niet en de andere controles van het bestand blijven gelden; instellingen die deze versie niet ondersteunt, worden mogelijk niet geïmporteerd.",
                     },
                 },
+                "historical": {
+                    "sql-column-credentials-required": {
+                        lead: "Wachtwoord voor SQL-kolommen ontbreekt",
+                        text: "Wachtwoord voor SQL-kolommen ontbreekt — het blad EncryptedSqlColumns noemt versleutelde SQL-kolommen, en om die te lezen zijn het wachtwoord voor SQL-kolommen en de gedeelde IV nodig. Vul beide in.",
+                    },
+                },
                 "identifier": {
                     duplicate: {
                         lead: "Identificatie twee keer gebruikt",
