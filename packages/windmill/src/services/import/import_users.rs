@@ -685,6 +685,9 @@ fn get_insert_user_query(
         String::new()
     };
 
+    // The CSV creates people, never client-linked service accounts. A trustee
+    // attribute or service-account-looking username is not proof of machine
+    // identity; interactive users with either still enroll.
     let second_factor_query = match realm {
         ImportRealm::Tenant => format!(
             r#",
