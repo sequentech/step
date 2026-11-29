@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Signatures with members' server-held keys: a member signs right after
-//! signing in with their password and authenticator, their first signature
+//! a `gold-mfa` step-up sign-in, their first signature
 //! makes their key, the signature that completes the quorum runs the action
 //! once, and every refusal is logged and signs nothing.
 
@@ -392,7 +392,7 @@ async fn refused_signatures_are_logged_and_sign_nothing() {
         .await;
     let now = at(1);
 
-    // Without a recent sign-in with password and authenticator.
+    // Without a recent `gold-mfa` sign-in.
     let logins = [
         (
             "ana",

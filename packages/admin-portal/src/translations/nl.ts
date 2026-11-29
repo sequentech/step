@@ -3277,7 +3277,7 @@ const dutchTranslation: TranslationType = {
                 sealedTwo:
                     "Bewaar twee kopieën van uw <strong>bewaringsbestand</strong> op verschillende veilige plaatsen.",
                 sealedThree:
-                    "<strong>Upload</strong> het bestand weer en meld u opnieuw aan met uw wachtwoord en de code van uw authenticator; uw trusteeserver opent de sleutels en maakt een ondertekend bewijs van bewaring. Voltooi een eventueel vereiste goedkeuringshandtekening.",
+                    "<strong>Upload</strong> het bestand weer en meld u opnieuw aan met uw wachtwoord; uw trusteeserver opent de sleutels en maakt een ondertekend bewijs van bewaring. Voltooi een eventueel vereiste goedkeuringshandtekening.",
             },
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
@@ -3308,10 +3308,9 @@ const dutchTranslation: TranslationType = {
                     "Uw bewaring is al bevestigd. Deze aanvullende bevestiging is optioneel.",
             },
             serverCustody: {
-                stepUpRedirect:
-                    "U wordt doorgestuurd om opnieuw aan te melden met uw wachtwoord en authenticator…",
+                stepUpRedirect: "U wordt doorgestuurd om opnieuw aan te melden met uw wachtwoord…",
                 stepUpRequired:
-                    "Meld u opnieuw aan met uw wachtwoord en authenticator om uw bewaringsbestand te openen.",
+                    "Meld u opnieuw aan met uw wachtwoord om uw bewaringsbestand te openen.",
                 signInAgain:
                     "Met uw aanmelding kan uw bewaringsbestand niet meer worden geopend. Meld u opnieuw aan om verder te gaan.",
                 signInAgainButton: "Opnieuw aanmelden",
@@ -3330,11 +3329,11 @@ const dutchTranslation: TranslationType = {
                 sealedKeysPending:
                     "Uw bewaringsbestand wordt nog voorbereid. Probeer het over een minuut opnieuw.",
                 sealedDownloadInstructions:
-                    "Dit bewaringsbestand bevat de sleutels van uw trustee, versleuteld door de HSM van het platform. Zonder die HSM en uw aanmelding met wachtwoord en authenticator is het onbruikbaar. Bewaar twee kopieën op verschillende veilige plaatsen; zonder dit bestand kan uw trustee niet aan een telling deelnemen.",
+                    "Dit bewaringsbestand bevat de sleutels van uw trustee, versleuteld door de HSM van het platform. Zonder die HSM en uw aanmelding met wachtwoord is het onbruikbaar. Bewaar twee kopieën op verschillende veilige plaatsen; zonder dit bestand kan uw trustee niet aan een telling deelnemen.",
                 sealedUploadInstructions:
-                    "Upload uw opgeslagen bewaringsbestand. U meldt zich opnieuw aan met uw wachtwoord en authenticator; daarna opent het platform het bestand en bevestigt het uw bewaring.",
+                    "Upload uw opgeslagen bewaringsbestand. U meldt zich opnieuw aan met uw wachtwoord; daarna opent het platform het bestand en bevestigt het uw bewaring.",
                 sealedTallyInstructions:
-                    "Upload het bewaringsbestand dat u tijdens de sleutelceremonie hebt bewaard. U meldt zich opnieuw aan met uw wachtwoord en authenticator; daarna opent het platform het bestand voor deze telling.",
+                    "Upload het bewaringsbestand dat u tijdens de sleutelceremonie hebt bewaard. U meldt zich opnieuw aan met uw wachtwoord; daarna opent het platform het bestand voor deze telling.",
                 recoveryInstructions:
                     "Als u deze verkiezing hebt geïmporteerd of het opgeslagen bestand kwijt bent, download dan hier het huidige bewaringsbestand. Sla het op en upload het hieronder.",
                 fileFormat: "Ondersteund formaat: JSON",

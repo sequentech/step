@@ -200,8 +200,8 @@ pub enum SignRefusal {
     /// The document signature doesn't fit the action, or this server
     /// can't take signatures of its document.
     Document,
-    /// A server-held key's signature without the member's recent sign-in
-    /// with their password and authenticator.
+    /// A server-held key's signature without the member's recent `gold-mfa`
+    /// step-up sign-in.
     FreshLogin,
 }
 
@@ -278,7 +278,7 @@ pub struct ServerHeldInput {
 
 /// Records `caller`'s signature of a request with their server-held key,
 /// which `keys` holds; their first signature makes it. It signs only right
-/// after their sign-in with password and authenticator, and only an action
+/// after their `gold-mfa` step-up sign-in, and only an action
 /// without a document. Owns its transaction on `client`.
 #[instrument(skip(client, services, keys, input), fields(request_id = %input.request_id), err)]
 pub async fn approve_server_held(
@@ -1141,7 +1141,7 @@ async fn approve_server_held_in(
     if let Err(refused) = input.login.check(now) {
         let message = match refused {
             LoginRefusal::NotMultiFactor => {
-                "Sign in with your password and authenticator to sign with your server-held key."
+                "Sign in again with your password to sign with your server-held key."
             }
             LoginRefusal::Stale => "Sign in again to sign with your server-held key.",
         };

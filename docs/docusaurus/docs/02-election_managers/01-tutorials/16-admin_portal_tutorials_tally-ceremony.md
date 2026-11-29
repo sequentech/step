@@ -21,7 +21,7 @@ from the administration portal before the administrator starts tallying.
 
 If the platform's HSM keeps the trustee's keys, upload one of the copies of the
 `<trustee>-custody-<key ceremony ID>.json` file instead. The portal first asks
-you to sign in again with your password and authenticator code. See
+you to sign in again with your password. See
 [custody files opened by the HSM](./10-admin_portal_tutorials_key-ceremony.md#custody-files-opened-by-the-hsm).
 
 If the server has not responded, check that its runner is online and upload the

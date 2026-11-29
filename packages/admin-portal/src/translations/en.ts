@@ -3753,9 +3753,8 @@ const englishTranslation = {
         },
         keysGeneration: {
             serverCustody: {
-                stepUpRedirect: "Taking you to sign in again with your password and authenticator…",
-                stepUpRequired:
-                    "Sign in again with your password and authenticator to open your custody file.",
+                stepUpRedirect: "Taking you to sign in again with your password…",
+                stepUpRequired: "Sign in again with your password to open your custody file.",
                 signInAgain:
                     "Your sign-in no longer allows opening your custody file. Sign in again to continue.",
                 signInAgainButton: "Sign in again",
@@ -3773,11 +3772,11 @@ const englishTranslation = {
                 sealedKeysPending:
                     "Your custody file is still being prepared. Try again in a minute.",
                 sealedDownloadInstructions:
-                    "This custody file holds your trustee's keys, encrypted by the platform's HSM. It is useless without that HSM and your sign-in with password and authenticator. Keep two copies in separate safe places; without it your trustee cannot take part in a tally.",
+                    "This custody file holds your trustee's keys, encrypted by the platform's HSM. It is useless without that HSM and a sign-in with your password. Keep two copies in separate safe places; without it your trustee cannot take part in a tally.",
                 sealedUploadInstructions:
-                    "Upload your saved custody file. You will sign in again with your password and authenticator, then the platform opens it and confirms your custody.",
+                    "Upload your saved custody file. You will sign in again with your password, then the platform opens it and confirms your custody.",
                 sealedTallyInstructions:
-                    "Upload the custody file saved during the key ceremony. You will sign in again with your password and authenticator, then the platform opens it for this tally.",
+                    "Upload the custody file saved during the key ceremony. You will sign in again with your password, then the platform opens it for this tally.",
                 recoveryInstructions:
                     "If you imported this election event or lost the saved file, download its current custody file here. Save it, then upload it below.",
                 fileFormat: "Supported format: JSON",
@@ -3877,7 +3876,7 @@ const englishTranslation = {
                 sealedTwo:
                     "Keep two copies of your <strong>custody file</strong> in separate safe places.",
                 sealedThree:
-                    "<strong>Upload</strong> it back and sign in again with your password and authenticator code; your trustee server opens the keys and creates a signed custody proof. Complete any required approval signature.",
+                    "<strong>Upload</strong> it back and sign in again with your password; your trustee server opens the keys and creates a signed custody proof. Complete any required approval signature.",
             },
             downloadStep: {
                 sealing:
@@ -5911,11 +5910,11 @@ const englishTranslation = {
                 },
             },
             serverHeld: {
-                note: "The server signs with the signing key it holds for you. Before it signs, you sign in again with your password and authenticator code.",
+                note: "The server signs with the signing key it holds for you. Before it signs, you sign in again with your password.",
                 signingIn: "Signing in…",
                 signedWithKey: "With your server-held signing key",
                 freshLogin:
-                    "The server needs a more recent sign-in with your password and authenticator code. Sign again to sign in once more.",
+                    "The server needs a more recent sign-in with your password. Sign again to sign in once more.",
                 forbidden:
                     "This server doesn't sign with server-held keys. Close the request and open it again.",
                 signInError: "The sign-in couldn't start. Try again.",

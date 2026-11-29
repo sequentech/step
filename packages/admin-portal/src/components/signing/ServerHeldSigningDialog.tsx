@@ -66,9 +66,9 @@ export interface IServerHeldSigningDialogProps {
 
 /**
  * Signs an action without a document with the signer's server-held key: the
- * signer checks what is signed, signs in again with password and
- * authenticator, and the server signs. When the server finds that sign-in
- * too old, the signer signs in once more.
+ * signer checks what is signed, signs in again with their password, and the
+ * server signs. When the server finds that sign-in too old, the signer signs
+ * in once more.
  */
 export const ServerHeldSigningDialog: React.FC<IServerHeldSigningDialogProps> = ({
     data,

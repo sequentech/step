@@ -20,7 +20,7 @@ import {
 } from "./__stories__/fixtures"
 
 interface Scenario {
-    /** Whether the member's last password and authenticator sign-in is recent enough. */
+    /** Whether the member's last step-up sign-in is recent enough. */
     fresh: boolean
     onClose: () => void
     onSigned: () => void
