@@ -82,6 +82,19 @@ pub(super) fn derive(
     let ci = centers.index("ID")?;
     let bi = barangays.index("ID_BARANGAY")?;
     let mi = municipalities.index("ID_CITY")?;
+    if let Some(row) = defaults
+        .rows("areas")
+        .iter()
+        .find(|r| r.get("source_name").is_some())
+    {
+        let origin = row.origin(Some("source_name"));
+        return Err(Problem::error(
+            Code::InvalidValue,
+            origin.to_string(),
+            "source_name requires a full workbook with an Elections sheet",
+        )
+        .at(&origin));
+    }
     let (area_defaults, area_overrides) = area_rows(defaults)?;
     let mut overridden = BTreeSet::new();
 

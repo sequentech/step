@@ -622,7 +622,7 @@ impl<'a> Builder<'a> {
         let event = self.build_election_event(&elections);
         // After the event, because a stale base event id is swapped out of the
         // realm's URLs and that id comes from the base export.
-        let realm = self.build_realm();
+        let realm = self.build_realm(&event, &areas);
         let admin_realm_patch = self.admin_realm_patch();
         // Validate the effective realm after explicit overrides; a standalone
         // patch is checked too, before any artifact can carry a placeholder.
