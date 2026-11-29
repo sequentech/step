@@ -25,7 +25,9 @@ use deadpool_postgres::{Pool, Transaction};
 use openssl::nid::Nid;
 use openssl::sha::sha256;
 use openssl::x509::{CrlStatus, X509Crl, X509Req, X509};
-use sequent_core::services::jwt::{decode_permission_labels, JwtClaims};
+use sequent_core::services::jwt::{
+    decode_permission_labels, is_gold_level, JwtClaims,
+};
 use sequent_core::signing::SignatureAlgorithm;
 use sequent_core::types::permissions::Permissions;
 use serde::Serialize;
@@ -244,7 +246,7 @@ impl LocalAttachment {
                 && nominee.attempt == self.attempt
                 && nominee.until > now
                 && id != self.bound.official
-                && claims.acr == Permissions::GOLD.to_string()
+                && is_gold_level(&claims.acr)
                 && authenticated <= now
                 && now < authenticated + Duration::seconds(60)
         );

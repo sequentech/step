@@ -194,6 +194,7 @@
 /tally-public-verification-transcript
 /trustee/action-result
 /trustee/boards/report
+/trustee/register-keys
 /trustee/request-server-custody
 /task-queues/dead-letters
 /task-queues/messages

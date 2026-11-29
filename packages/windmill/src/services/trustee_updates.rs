@@ -1080,4 +1080,35 @@ mod tests {
             ServerCustodyReply::Failed { detail, code: None } if detail == SEALED_FOR_CUSTODY_PROOF
         ));
     }
+
+    #[test]
+    fn an_action_stored_before_sealed_keys_is_a_custody_proof_that_never_expires() {
+        let action: StoredAction = serde_json::from_value(serde_json::json!({
+            "id": "pending",
+            "request": request(),
+            "requested_by": "operator",
+            "outcome": null,
+        }))
+        .unwrap();
+        assert_eq!(action.kind, StoredActionKind::CustodyProof);
+        assert_eq!(action.file_sha256, None);
+        assert!(!action.expired(i64::MAX));
+    }
+
+    #[test]
+    fn an_open_expires_with_its_step_up_and_one_without_an_expiry_already_has() {
+        let mut action = StoredAction {
+            id: "open".into(),
+            request: request(),
+            requested_by: "member".into(),
+            outcome: None,
+            kind: StoredActionKind::OpenTrusteeKeys,
+            file_sha256: Some("file".into()),
+            expires_at: Some(1_000),
+        };
+        assert!(!action.expired(999));
+        assert!(action.expired(1_000));
+        action.expires_at = None;
+        assert!(action.expired(0));
+    }
 }

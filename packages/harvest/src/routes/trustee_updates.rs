@@ -235,6 +235,25 @@ mod tests {
         );
     }
 
+    #[test]
+    fn sealed_keys_refusals_carry_the_codes_the_portal_reads() {
+        for (error, code) in [
+            (TrusteeKeysError::StepUp, "trustee-keys-step-up-required"),
+            (TrusteeKeysError::WrongFile, "trustee-keys-wrong-file"),
+            (
+                TrusteeKeysError::CustodyMismatch,
+                "trustee-keys-custody-mismatch",
+            ),
+            (TrusteeKeysError::SealedKeysPending, "sealed-keys-pending"),
+            (TrusteeKeysError::KeysInUse, "InvalidTrusteeAction"),
+        ] {
+            let rocket::response::status::Custom(status, Json(body)) =
+                refused(anyhow::Error::from(error));
+            assert_eq!(status, Status::BadRequest);
+            assert_eq!(body.extensions.code, code, "{error:?}");
+        }
+    }
+
     fn trustee_header(
         event: &crate::route_services::rows::Event,
     ) -> rocket::http::Header<'static> {
