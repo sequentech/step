@@ -14,6 +14,8 @@ import {
     EMessagingProvider,
     EOutOfWindowPolicy,
     EProviderApproval,
+    EProviderEndpoint,
+    EProviderPolicy,
     EReadinessBlocker,
     ERecipientKind,
     EVENT_MESSAGING_CONFIG_VERSION,
@@ -31,6 +33,7 @@ import {
     IEventMessagingConfig,
     IChannelMessageStats,
     IMessagingAccount,
+    IMessagingProviderDeployment,
     IMessagingConfigError,
     IProviderCapabilities,
     IPublicMessagingChannels,
@@ -59,6 +62,47 @@ export const recipientKind = (channel: EMessageChannel): ERecipientKind => {
 /** Whether accounts of `provider` can no longer send and must be replaced. */
 export const isUnsupportedProvider = (provider: EMessagingProvider): boolean =>
     UNSUPPORTED_PROVIDERS.includes(provider)
+
+export const providerCanUseFake = (provider: EMessagingProvider): boolean =>
+    provider !== EMessagingProvider.SMTP && !isUnsupportedProvider(provider)
+
+/** Whether the deployment simulates `provider`'s messages whatever the account's choice. */
+export const deploymentSimulates = (
+    provider: EMessagingProvider,
+    deployment?: IMessagingProviderDeployment | null
+): boolean => {
+    const channel = providerChannel(provider)
+    return (
+        deployment?.provider_policy === EProviderPolicy.FAKE_ONLY ||
+        (channel !== null && !!deployment?.simulated_channels?.includes(channel))
+    )
+}
+
+export const usesFakeProvider = (
+    sender: IAccountSender,
+    deployment?: IMessagingProviderDeployment | null
+): boolean =>
+    providerCanUseFake(sender.provider) &&
+    (deploymentSimulates(sender.provider, deployment) ||
+        ("provider_endpoint" in sender &&
+            sender.provider_endpoint === EProviderEndpoint.FAKE_PROVIDER))
+
+export const accountRoutingBlocker = (
+    account: IMessagingAccount
+): EReadinessBlocker | undefined => {
+    const deployment = account.provider_deployment
+    if (!deployment) return undefined
+    if (
+        deployment.provider_policy === EProviderPolicy.FAKE_ONLY &&
+        !providerCanUseFake(account.provider)
+    ) {
+        return EReadinessBlocker.UNSUPPORTED_PROVIDER
+    }
+    if (usesFakeProvider(account.sender, deployment) && !deployment.fake_provider_available) {
+        return EReadinessBlocker.FAKE_PROVIDER_NOT_CONFIGURED
+    }
+    return undefined
+}
 
 /** The channel a provider sends on; `null` for an unsupported provider. */
 export const providerChannel = (provider: EMessagingProvider): EMessageChannel | null => {
@@ -197,7 +241,10 @@ export const accountApproval = (
  * labels, API versions and templates are not part of it. Keep in step with
  * the Rust function; `messaging.test.ts` holds the same cases.
  */
-export const accountIdentity = (sender: IAccountSender): IAccountIdentity => {
+export const accountIdentity = (
+    sender: IAccountSender,
+    deployment?: IMessagingProviderDeployment | null
+): IAccountIdentity => {
     const fields: Array<[string, string | null | undefined]> = (() => {
         switch (sender.provider) {
             case EMessagingProvider.AWS_SES:
@@ -242,6 +289,9 @@ export const accountIdentity = (sender: IAccountSender): IAccountIdentity => {
         const trimmed = value?.trim()
         if (trimmed) ids[name] = trimmed
     }
+    if (usesFakeProvider(sender, deployment)) {
+        ids.provider_endpoint = EProviderEndpoint.FAKE_PROVIDER
+    }
     return {provider: sender.provider, ids}
 }
 
@@ -257,14 +307,14 @@ const sameIdentity = (a: IAccountIdentity, b: IAccountIdentity): boolean => {
 /**
  * Whether a check describes an account whose identity is `current`
  * (`AccountCheck::is_for`). A check that doesn't name its identity was
- * stored before identities were recorded and counts.
+ * stored before identities were recorded and counts for the real provider.
  */
 export const checkIsFor = (
     check: IAccountCheck | null | undefined,
     current: IAccountIdentity
 ): boolean => {
     const checked = check?.details?.identity
-    return !checked || sameIdentity(checked, current)
+    return checked ? sameIdentity(checked, current) : !current.ids.provider_endpoint
 }
 
 /**
@@ -272,7 +322,8 @@ export const checkIsFor = (
  * number, Page or sender): it sends nothing until checked as it is now.
  */
 export const checkedForAnotherIdentity = (account: IMessagingAccount): boolean =>
-    !!account.status?.checked_at && !checkIsFor(account.status, accountIdentity(account.sender))
+    !!account.status?.checked_at &&
+    !checkIsFor(account.status, accountIdentity(account.sender, account.provider_deployment))
 
 /**
  * Readiness of `purpose` for `language` (any language when null) on an account
@@ -349,22 +400,26 @@ export const callbackConfigured = (check: IAccountCheck | null | undefined): boo
 /** Puts each account's callback status on its check, as the screens read it. */
 export const withCallbackStatus = (
     accounts: IMessagingAccount[],
-    statuses: IAccountCallbackStatus[] | null | undefined
+    statuses: IAccountCallbackStatus[] | null | undefined,
+    deployment?: IMessagingProviderDeployment
 ): IMessagingAccount[] => {
-    if (!statuses) return accounts
-    const byAccount = new Map(statuses.map((status) => [status.account_id, status]))
+    if (!statuses && !deployment) return accounts
+    const byAccount = new Map(statuses?.map((status) => [status.account_id, status]))
     return accounts.map((account) => {
         const status = byAccount.get(account.id)
-        return status && account.status
-            ? {
-                  ...account,
-                  status: {
-                      ...account.status,
-                      callback_blockers: status.blockers,
-                      callback_reasons: status.reasons,
-                  },
-              }
-            : account
+        return {
+            ...account,
+            ...(deployment ? {provider_deployment: deployment} : {}),
+            ...(status && account.status
+                ? {
+                      status: {
+                          ...account.status,
+                          callback_blockers: status.blockers,
+                          callback_reasons: status.reasons,
+                      },
+                  }
+                : {}),
+        }
     })
 }
 
@@ -500,7 +555,8 @@ export const accountSummary = (account: IMessagingAccount): IAccountSummary => (
     provider: account.provider,
     capabilities: accountCapabilities(account),
     provider_approval: account.provider_approval ?? EProviderApproval.PENDING,
-    identity: accountIdentity(account.sender),
+    identity: accountIdentity(account.sender, account.provider_deployment),
+    routing_blocker: accountRoutingBlocker(account),
     check: account.status ?? {connected: false, production_access: false},
     public_label: accountSenderLabel(account.sender),
     messenger_page:
@@ -723,12 +779,15 @@ export const validateEventMessagingConfig = (
                 null,
                 account.identity
             )
-            if (readiness.blockers.length) {
+            const blockers = account.routing_blocker
+                ? [account.routing_blocker, ...readiness.blockers]
+                : readiness.blockers
+            if (blockers.length) {
                 errors.push({
                     kind: "PURPOSE_NOT_READY",
                     channel,
                     purpose,
-                    blockers: readiness.blockers,
+                    blockers,
                 })
             }
         }

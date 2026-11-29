@@ -6663,6 +6663,16 @@ const frenchTranslation: TranslationType = {
             },
         },
         messaging: {
+            providerChoice: {
+                accountsSimulated:
+                    "Les comptes marqués Fournisseur simulé envoient des messages simulés.",
+                fake: "Fournisseur simulé",
+                useFake: "Utiliser le fournisseur simulé",
+                useReal: "Utiliser le fournisseur réel",
+                forced: "Ce déploiement simule tous les messages",
+                switchNeedsCredentials: "Le changement exige des identifiants",
+                keepCurrent: "Conserver le fournisseur actuel",
+            },
             channel: {
                 EMAIL: "E-mail",
                 SMS: "SMS",
@@ -6712,6 +6722,7 @@ const frenchTranslation: TranslationType = {
                 NEEDS_APPROVED_TEMPLATE: "Nécessite un modèle approuvé",
                 UNSUPPORTED_PROVIDER: "Fournisseur non pris en charge : remplacez ce compte",
                 CALLBACK_NOT_CONFIGURED: "Adresse de rappel non configurée",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Ce déploiement n’a pas de fournisseur simulé",
                 REPORT_CREDENTIALS_MISSING: "Identifiants des rapports non générés",
             },
             readiness: {
@@ -6931,6 +6942,7 @@ const frenchTranslation: TranslationType = {
                 NOT_SUBSCRIBED: "L'application n'est pas abonnée à la page",
                 NUMBER_STATUS_NOT_READ: "L'état du numéro n'a pas pu être lu",
                 CALLBACK_NOT_CONFIGURED: "Adresse de rappel non configurée",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Ce déploiement n’a pas de fournisseur simulé",
                 UNSUPPORTED_PROVIDER: "Fournisseur non pris en charge : remplacez ce compte",
                 CREDENTIALS_FOLLOW_ENDPOINT:
                     "Saisissez à nouveau les identifiants pour la nouvelle adresse",

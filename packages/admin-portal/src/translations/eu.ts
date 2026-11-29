@@ -6600,6 +6600,16 @@ const basqueTranslation: TranslationType = {
             },
         },
         messaging: {
+            providerChoice: {
+                accountsSimulated:
+                    "Hornitzaile simulatua etiketa duten kontuek simulatutako mezuak bidaltzen dituzte.",
+                fake: "Hornitzaile simulatua",
+                useFake: "Erabili hornitzaile simulatua",
+                useReal: "Erabili benetako hornitzailea",
+                forced: "Inplementazio honek mezu guztiak simulatzen ditu",
+                switchNeedsCredentials: "Aldaketak kredentzialak behar ditu",
+                keepCurrent: "Mantendu uneko hornitzailea",
+            },
             channel: {
                 EMAIL: "Posta elektronikoa",
                 SMS: "SMS",
@@ -6649,6 +6659,7 @@ const basqueTranslation: TranslationType = {
                 NEEDS_APPROVED_TEMPLATE: "Txantiloi onartua behar du",
                 UNSUPPORTED_PROVIDER: "Hornitzaile ez onartua: ordeztu kontu hau",
                 CALLBACK_NOT_CONFIGURED: "Itzulera-helbidea ez dago konfiguratuta",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Inplementazio honek ez du hornitzaile simulaturik",
                 REPORT_CREDENTIALS_MISSING: "Txostenen kredentzialak sortu gabe",
             },
             readiness: {
@@ -6868,6 +6879,7 @@ const basqueTranslation: TranslationType = {
                 NOT_SUBSCRIBED: "Aplikazioa ez dago orrira harpidetuta",
                 NUMBER_STATUS_NOT_READ: "Ezin izan da zenbakiaren egoera irakurri",
                 CALLBACK_NOT_CONFIGURED: "Itzulera-helbidea ez dago konfiguratuta",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Inplementazio honek ez du hornitzaile simulaturik",
                 UNSUPPORTED_PROVIDER: "Hornitzaile ez onartua: ordeztu kontu hau",
                 CREDENTIALS_FOLLOW_ENDPOINT: "Idatzi berriro kredentzialak helbide berrirako",
                 NO_CONTACT_CHANNEL: "Ez dago harremanetarako kanalik",

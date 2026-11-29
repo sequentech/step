@@ -494,6 +494,16 @@ export const hasPortableReplacement = (changes: unknown): boolean =>
         return isPortableReference(change.reference) && change.action === "replace"
     })
 
+export const keepProviderReferences = (changes: unknown): string[] =>
+    changeEntries(changes).flatMap((raw) => {
+        const change = asObject(raw)
+        return change.action === "replace" &&
+            change.keep_provider === true &&
+            isPortableReference(change.reference)
+            ? [change.reference]
+            : []
+    })
+
 /**
  * One readable line per proposed change of a section's preview: what it
  * names (a field, group, username, trustee or event), the action, and the

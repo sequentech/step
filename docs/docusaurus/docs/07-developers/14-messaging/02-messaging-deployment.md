@@ -54,15 +54,22 @@ backend becomes reachable.
   harvest answers relayed callbacks with 503. Rotating it means changing
   both together; callbacks during the change get 503 and the providers
   retry them.
-- The endpoint variables (`MESSAGING_META_GRAPH_URL`,
-  `MESSAGING_INFOBIP_URL`, `MESSAGING_AWS_ENDPOINT_URL`) stay unset in a
-  normal deployment. When one is set, give harvest, windmill and beat the
-  same value.
-- `MESSAGING_FAKE_PROVIDER_ROUTES` is **never set** in a real deployment.
-  It mounts development-only routes in harvest that answer as the
-  providers (see
-  [Fake provider routes](03-messaging-development.md#fake-provider-routes));
-  unset, those routes don't exist.
+- `MESSAGING_FAKE_PROVIDER_URL` is the optional simulator base URL. Use the
+  same value in Harvest, Windmill and beat. Step appends the provider's
+  `meta`, `infobip` or `aws` path.
+- `MESSAGING_PROVIDERS` defaults to `ANY`. Each account uses its selected
+  provider. Set `FAKE_ONLY` explicitly on all three services to require the
+  simulator. It needs a fake provider URL and replaces the outbound
+  credentials of real accounts with simulator credentials derived from
+  the deployment's vault key.
+- `MESSAGING_SIMULATED_CHANNELS` lists channels, comma separated, whose
+  messages always use the simulator, as `FAKE_ONLY` does for every channel.
+  For example `WHATSAPP,VIBER,MESSENGER` keeps email and SMS on their
+  accounts' selected providers. Set the same value on all three services; it
+  needs a fake provider URL.
+- `MESSAGING_FAKE_PROVIDER_ROUTES=ENABLED` mounts Harvest's internal
+  simulator. An external simulator URL can be used with the routes disabled.
+  See [Fake provider routes](03-messaging-development.md#fake-provider-routes).
 
 - `MESSAGING_WEBHOOKS_MAX_IN_FLIGHT` (16 by default) and
   `MESSAGING_CALLBACK_CONNECTIONS` (4 by default) bound what a burst of
@@ -74,6 +81,11 @@ backend becomes reachable.
 The component is built like harvest (`Dockerfile.cargo-packages` and the
 product images) and runs with its own command. It is stateless: run as many
 replicas as needed behind the public host.
+
+Accounts created under the old deployment-wide overrides keep their stored
+real addresses. On a deployment using `ANY`, set the fake choice on each account
+that should keep simulating. Recheck accounts intended for real sends if
+their previous checks ran under an override.
 
 ## Provider setup
 

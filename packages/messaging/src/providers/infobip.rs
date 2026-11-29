@@ -135,6 +135,7 @@ impl InfobipViberSender {
             sender,
             approved_templates,
             content_mode,
+            ..
         } = &account.sender
         else {
             return Err(anyhow!("not an Infobip Viber account"));
@@ -339,6 +340,7 @@ mod tests {
             id: "vb-1".to_string(),
             channel: MessageChannel::VIBER,
             sender: AccountSender::VIBER_INFOBIP {
+                provider_endpoint: Default::default(),
                 base_url: base_url.to_string(),
                 sender: "COMELEC".to_string(),
                 content_mode: Default::default(),

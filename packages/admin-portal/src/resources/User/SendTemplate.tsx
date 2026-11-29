@@ -35,6 +35,8 @@ import {SettingsContext} from "@/providers/SettingsContextProvider"
 import {IEmail, IMethods, ISmsConfig} from "@/types/templates"
 import {EMessageChannel, IInstantMessageConfig} from "@/types/messaging"
 import {useMessagingAccounts} from "@/hooks/useMessagingAccounts"
+import {FakeProviderBadge} from "@/components/FakeProviderBadge"
+import {usesFakeProvider} from "@/services/messaging"
 import {useEventMessagingConfig} from "@/hooks/useEventMessagingConfig"
 import {useLocation} from "react-router-dom"
 import {
@@ -199,7 +201,11 @@ export const SendTemplate: React.FC<SendTemplateProps> = ({
         },
     })
 
-    const {accounts} = useMessagingAccounts({skip: !electionEventId, summaries: true})
+    const {accounts} = useMessagingAccounts({
+        skip: !electionEventId,
+        summaries: true,
+        callbackStatus: true,
+    })
     const {
         storedConfig,
         canRead: canReadMessaging,
@@ -211,10 +217,21 @@ export const SendTemplate: React.FC<SendTemplateProps> = ({
         [canReadMessaging, storedConfig]
     )
     const noticeChannels = notices.kind === "CHANNELS" ? notices.channels : []
-    const sendsFrom = (channel: EMessageChannel): string => {
+    const fakeAccountIds = new Set(
+        accounts
+            .filter((account) => usesFakeProvider(account.sender, account.provider_deployment))
+            .map((account) => account.id)
+    )
+    const sendsFrom = (channel: EMessageChannel): React.ReactNode => {
         const account = sendingAccountFor(storedConfig, accounts, channel)
         if (account === "ENVIRONMENT") return t("messaging.send.environment")
-        return account?.name ?? t("messaging.send.noAccount")
+        if (!account) return t("messaging.send.noAccount")
+        return (
+            <>
+                {account.name}
+                {fakeAccountIds.has(account.id) && <FakeProviderBadge sx={{ml: 1}} />}
+            </>
+        )
     }
 
     const content = template.i18n["en"]
@@ -478,6 +495,7 @@ export const SendTemplate: React.FC<SendTemplateProps> = ({
                                 voterIds={template.audience.voter_ids}
                                 channels={noticeChannels}
                                 sendsFrom={sendsFrom}
+                                fakeAccountIds={fakeAccountIds}
                                 onPreview={setAudiencePreview}
                             />
                         ) : null}

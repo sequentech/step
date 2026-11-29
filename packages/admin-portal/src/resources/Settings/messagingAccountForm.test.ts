@@ -8,6 +8,7 @@ import {
     EMessagePurpose,
     EMessagingProvider,
     EProviderApproval,
+    EProviderEndpoint,
     EReadinessBlocker,
     EReadinessPolicy,
     EViberContentMode,
@@ -225,6 +226,23 @@ describe("senderFromForm", () => {
             approved_templates: {OTP: {en: "88213", tl: "88214"}},
             content_mode: EViberContentMode.APPROVED_TEMPLATES,
         })
+    })
+
+    it("preserves the fake provider and the saved real address on an unrelated edit", () => {
+        const existing = account({
+            sender: {
+                provider: EMessagingProvider.WHATSAPP_CLOUD_API,
+                provider_endpoint: EProviderEndpoint.FAKE_PROVIDER,
+                business_account_id: "1001",
+                phone_number_id: "2002",
+                display_phone_number: "+63 917 000 0000",
+                display_name: null,
+                api_version: "v23.0",
+                api_base_url: "https://bsp.example.org",
+            },
+        })
+        const edited = {...formFromAccount(existing), name: "Renamed"}
+        expect(senderFromForm(edited)).toEqual(existing.sender)
     })
 
     it("keeps a Viber account's content mode, reading a stored account as templates", () => {

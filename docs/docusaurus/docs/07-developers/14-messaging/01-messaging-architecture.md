@@ -703,9 +703,9 @@ marked as such.
 | `MESSAGING_WEBHOOKS_MAX_IN_FLIGHT` | messaging-webhooks | Callbacks one component process relays at once, 16 by default; more get 503 and are retried. Not a positive whole number: the component doesn't start |
 | `MESSAGING_CALLBACK_CONNECTIONS` | harvest | Database connections relayed callbacks may hold at once per harvest process, 4 by default; a callback waiting more than 2 s gets 503 and is retried. Not a positive whole number: the default is used and the error logged |
 | `HARVEST_DOMAIN` | messaging-webhooks | Where the envelope goes |
-| `MESSAGING_META_GRAPH_URL` | harvest, windmill, beat | Meta Graph API base, `https://graph.facebook.com` by default |
-| `MESSAGING_INFOBIP_URL` | harvest, windmill, beat | Infobip base; unset, each account's own `base_url` is used |
-| `MESSAGING_AWS_ENDPOINT_URL` | harvest, windmill, beat | AWS endpoint override; unset, the real AWS endpoints are used |
+| `MESSAGING_FAKE_PROVIDER_URL` | harvest, windmill, beat | Optional simulator base. Step appends `/meta`, `/infobip`, or `/aws` |
+| `MESSAGING_PROVIDERS` | harvest, windmill, beat | `ANY` (default) uses each account's selected provider. `FAKE_ONLY` requires the simulator |
+| `MESSAGING_SIMULATED_CHANNELS` | harvest, windmill, beat | Channels simulated whatever their accounts' choice, comma separated (`WHATSAPP,VIBER,MESSENGER`): `FAKE_ONLY` for them. Empty by default. Requires `MESSAGING_FAKE_PROVIDER_URL` |
 | `MESSAGE_SENDER_POLICY` or `--spi-message-sender-auto-policy` | Keycloak | `HARVEST_WHEN_CONFIGURED` (default) routes messaging-app channels through harvest when its address is known; `KEYCLOAK_ONLY` keeps email and SMS only. Read at run time by the `auto` sender. An unreadable value means `KEYCLOAK_ONLY` |
 | `sequent.message-sender-policy` | Realm attribute | The same two values for one realm; it can't undo the deployment's `KEYCLOAK_ONLY` |
 | `--spi-message-sender-harvest-url` | Keycloak | Harvest's internal base URL, `http://$HARVEST_DOMAIN` by default |
@@ -713,12 +713,12 @@ marked as such.
 | `--spi-message-sender-harvest-timeout-seconds` | Keycloak | How long Keycloak waits for harvest, 10 s by default. Harvest answers within 8 s; keep it above that |
 | `reconcile_messages_interval` | beat | Seconds between reconciliation passes, 60 by default |
 | `MESSAGING_VOTER_RECOUNT_TIMEOUT_SECS` | windmill | Statement timeout of a voter recount, 600 by default |
-| `MESSAGING_FAKE_PROVIDER_ROUTES` | harvest | Development only: `ENABLED` mounts the [fake provider routes](03-messaging-development.md#fake-provider-routes). Unset or `DISABLED` (the default) in every real deployment |
+| `MESSAGING_FAKE_PROVIDER_ROUTES` | harvest | `ENABLED` mounts the internal [fake provider routes](03-messaging-development.md#fake-provider-routes). Defaults to `DISABLED` |
 
-For Meta and Infobip, an endpoint variable that is set wins over the
-account's own API address; when it's unset, the account's address is used,
-else the provider default. Changing an account's address without new
-credentials is refused, and account addresses must be `https`.
+Real accounts use their saved API address or the provider's default.
+Simulator accounts resolve the deployment URL at send and check time.
+Changing an account's address or provider choice requires its credentials
+again. Saved account API addresses must use `https`.
 
 Credentials live in `sequent_backend.secret` under
 `messaging-account-<id>-<NAME>`; per-tenant digest keys under

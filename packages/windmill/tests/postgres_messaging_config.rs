@@ -64,6 +64,7 @@ fn viber(base_url: &str) -> AccountSettings {
         channel: MessageChannel::VIBER,
         name: "Viber".to_string(),
         sender: AccountSender::VIBER_INFOBIP {
+            provider_endpoint: Default::default(),
             base_url: base_url.to_string(),
             sender: "Elections".to_string(),
             content_mode: Default::default(),
@@ -81,6 +82,7 @@ fn sms() -> AccountSettings {
         channel: MessageChannel::SMS,
         name: "Texts".to_string(),
         sender: AccountSender::AWS_SNS {
+            provider_endpoint: Default::default(),
             sender_id: Some("Elections".to_string()),
             origination_number: None,
             region: Some("eu-west-1".to_string()),
@@ -540,6 +542,7 @@ async fn messenger_codes_are_refused_without_the_callback_address() {
             channel: MessageChannel::MESSENGER,
             name: "Page".to_string(),
             sender: AccountSender::MESSENGER_SEND_API {
+                provider_endpoint: Default::default(),
                 page_id: "page-1".to_string(),
                 page_name: None,
                 page_username: None,

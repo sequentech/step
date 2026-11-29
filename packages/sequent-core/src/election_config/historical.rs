@@ -27,7 +27,10 @@ use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 mod defaults;
 #[path = "historical_schema.rs"]
 mod schema;
+#[path = "historical_sql_columns.rs"]
+mod sql_columns;
 pub use schema::SourceSchema;
+pub(crate) use sql_columns::SqlColumnCredentials;
 
 pub const PROFILE: &str = "legacy-seat-v1";
 /// The default language of the built-in event and election templates, used for
@@ -357,13 +360,22 @@ pub fn adapt(
     xlsx: &[u8],
     options: &HistoricalOptions,
 ) -> Result<Adapted, Refused> {
+    adapt_with_sql_column_credentials(sql, xlsx, options, None)
+}
+
+pub(crate) fn adapt_with_sql_column_credentials(
+    sql: &[u8],
+    xlsx: &[u8],
+    options: &HistoricalOptions,
+    credentials: Option<&SqlColumnCredentials>,
+) -> Result<Adapted, Refused> {
     let mut summary = Summary {
         profile: PROFILE.into(),
         sql_sha256: format!("{:x}", Sha256::digest(sql)),
         workbook_sha256: format!("{:x}", Sha256::digest(xlsx)),
         ..Summary::default()
     };
-    let dump = read_mysql_dump(sql).map_err(|e| {
+    let mut dump = read_mysql_dump(sql).map_err(|e| {
         fail(
             summary.clone(),
             Problem::error(
@@ -389,6 +401,11 @@ pub fn adapt(
                 .count()
         })
         .sum();
+    let mut workbook = read_workbook(xlsx, &summary)?;
+    if let Some(sheet) = workbook.take_sheet(sql_columns::SHEET_KEY) {
+        sql_columns::decrypt(&mut dump, &sheet, credentials)
+            .map_err(|problem| fail(summary.clone(), problem))?;
+    }
     if options.connection_charset == ConnectionCharsetPolicy::RequireLossless {
         let report = replaced_characters(&dump);
         if !report.problems.is_empty() {
@@ -407,7 +424,6 @@ pub fn adapt(
         check_mail_office_decision(options, &summary)
             .map_err(|problem| fail(summary.clone(), problem))?;
     }
-    let workbook = read_workbook(xlsx, &summary)?;
     let (workbook, derived) = if defaults::is_defaults(&workbook) {
         summary.defaults_workbook = true;
         let derived = defaults::derive(&dump, &workbook).map_err(|p| {
@@ -597,8 +613,9 @@ impl<'a> Data<'a> {
         index: Option<usize>,
         budget: &mut super::workbook_photo::SqlBudget,
     ) -> Result<Option<super::workbook_photo::PreparedPhoto>, Problem> {
-        let Some(SqlValue::Bytes(raw)) =
-            index.and_then(|i| self.table.rows[row].get(i))
+        let Some(raw) = index
+            .and_then(|i| self.table.rows[row].get(i))
+            .and_then(SqlValue::as_bytes)
         else {
             return Ok(None);
         };
@@ -647,15 +664,18 @@ impl<'a> Data<'a> {
                     "source column is absent",
                 )
             })?;
-        let value = self.table.rows.get(row).and_then(|r| r.get(index));
-        let Some(SqlValue::Bytes(bytes)) = value else {
-            return Err(problem(
-                self.name,
-                row,
-                column,
-                Code::MissingField,
-                "source value is null",
-            ));
+        let bytes = match self.table.rows.get(row).and_then(|r| r.get(index)) {
+            Some(SqlValue::DecryptedText(text)) => return Ok(text.clone()),
+            Some(SqlValue::Bytes(bytes)) => bytes,
+            Some(SqlValue::Null) | None => {
+                return Err(problem(
+                    self.name,
+                    row,
+                    column,
+                    Code::MissingField,
+                    "source value is null",
+                ));
+            }
         };
         // mysqldump converts every value to its connection charset, so that is
         // what the bytes are in; the declared column charset only describes
@@ -1493,10 +1513,7 @@ fn map(
             for (i, row) in table.rows.iter().enumerate() {
                 let values: Vec<Vec<u8>> = columns
                     .iter()
-                    .filter_map(|&c| match &row[c] {
-                        SqlValue::Null => None,
-                        SqlValue::Bytes(b) => Some(b.clone()),
-                    })
+                    .filter_map(|&c| row[c].as_bytes().map(<[u8]>::to_vec))
                     .collect();
                 if values.len() == columns.len() && !seen.insert(values) {
                     return Err(problem(
@@ -2753,7 +2770,8 @@ impl VoterAreaIndex {
 ///   is the middle name — an explicit, documented mapping);
 /// - `suffix` ← `SUFFIX`;
 /// - `dateOfBirth` ← `DOBYEAR`/`DOBMONTH`/`DOBDAY` composed as `yyyy-MM-dd` (the
-///   Scanovate store format); a partial date stays blank, never guessed;
+///   Scanovate store format); when all three parts are absent the date stays blank;
+/// - `sex` ← `SEX` when supplied, as the `M` or `F` code read by reporting;
 /// - `country`/`embassy` are the display values the registration selects use and the
 ///   matrix compares, derived from the voter's resolved area the same way the option
 ///   lists are (`embassy = format_embassy(area.description)`,
@@ -2903,17 +2921,12 @@ fn source_voter_row(
             optional("DOBMONTH")?,
             optional("DOBDAY")?,
         );
-        let date_of_birth = compose_date_of_birth(&dob_year, &dob_month, &dob_day)
-            .map_err(|()| {
-                problem(
-                    "voters",
-                    v,
-                    "DOBYEAR",
-                    Code::InvalidValue,
-                    "voter date of birth is incomplete or is not a real calendar date",
-                )
-            })?
-            .unwrap_or_default();
+        let date_of_birth =
+            compose_date_of_birth(&dob_year, &dob_month, &dob_day)
+                .map_err(|(column, reason)| {
+                    problem("voters", v, column, Code::InvalidValue, reason)
+                })?
+                .unwrap_or_default();
         let mut columns = vec![
             ("username", json!(username)),
             ("area.external_id", json!(area.external_id)),
@@ -2944,6 +2957,19 @@ fn source_voter_row(
             ("source_country", json!(country)),
             ("source_embassy", json!(embassy)),
         ];
+        match optional("SEX")?.trim() {
+            "" => {}
+            sex @ ("M" | "F") => columns.push(("sex", json!(sex))),
+            _ => {
+                return Err(problem(
+                    "voters",
+                    v,
+                    "SEX",
+                    Code::InvalidValue,
+                    "voter sex must be M or F when supplied",
+                ));
+            }
+        }
         // Legacy only: a post-qualification dump has neither column, and an
         // always-blank one would only be dropped again with a warning.
         if precinct_column.is_some() {
@@ -2962,25 +2988,47 @@ fn source_voter_row(
 /// Compose a `dateOfBirth` in the `yyyy-MM-dd` form the Scanovate authenticator
 /// stores (`storeDateFormat`) and the approval matrix compares.
 ///
-/// `Ok(None)` when no part is supplied (the census leaves it unset); `Ok(Some(..))`
-/// for a real calendar date validated by `chrono`; `Err(())` when the source supplies
-/// an incomplete or impossible date (e.g. month 99), so the caller raises a visible
-/// per-row problem rather than silently emitting a blank or wrong identity value.
+/// If all parts are absent the census leaves the date unset. A partially
+/// supplied or invalid date reports the source column and a safe explanation.
 fn compose_date_of_birth(
     year: &str,
     month: &str,
     day: &str,
-) -> Result<Option<String>, ()> {
-    let (y, m, d) = (year.trim(), month.trim(), day.trim());
-    if y.is_empty() && m.is_empty() && d.is_empty() {
+) -> Result<Option<String>, (&'static str, &'static str)> {
+    let (year, month, day) = (year.trim(), month.trim(), day.trim());
+    if year.is_empty() && month.is_empty() && day.is_empty() {
         return Ok(None);
     }
-    match (y.parse::<i32>(), m.parse::<u32>(), d.parse::<u32>()) {
-        (Ok(y), Ok(m), Ok(d)) => chrono::NaiveDate::from_ymd_opt(y, m, d)
-            .map(|date| Some(date.format("%Y-%m-%d").to_string()))
-            .ok_or(()),
-        _ => Err(()),
+    let part_error = |text: &str, column: &'static str| {
+        let reason = if text.is_empty() {
+            "voter date of birth component is missing"
+        } else {
+            "voter date of birth component must be numeric"
+        };
+        (column, reason)
+    };
+    let year = year
+        .parse::<i32>()
+        .map_err(|_| part_error(year, "DOBYEAR"))?;
+    if !(1..=9999).contains(&year) {
+        return Err((
+            "DOBYEAR",
+            "voter date of birth year must be between 1 and 9999",
+        ));
     }
+    let month = month
+        .parse::<u32>()
+        .map_err(|_| part_error(month, "DOBMONTH"))?;
+    if !(1..=12).contains(&month) {
+        return Err((
+            "DOBMONTH",
+            "voter date of birth month must be between 1 and 12",
+        ));
+    }
+    let day = day.parse::<u32>().map_err(|_| part_error(day, "DOBDAY"))?;
+    chrono::NaiveDate::from_ymd_opt(year, month, day)
+        .map(|date| Some(date.format("%Y-%m-%d").to_string()))
+        .ok_or(("DOBDAY", "voter date of birth is not a real calendar date"))
 }
 
 /// A timezone-less date at the reviewed UTC offset. There is no implicit one.

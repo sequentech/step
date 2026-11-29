@@ -63,6 +63,7 @@ export const KNOWN_REASONS: Record<string, string> = {
         "REPORT_CREDENTIALS_MISSING",
     "Enter the credentials again for the new address": "CREDENTIALS_FOLLOW_ENDPOINT",
     "The provider address must start with https://": "ENDPOINT_NOT_HTTPS",
+    "This deployment has no fake provider": "FAKE_PROVIDER_NOT_CONFIGURED",
     // Account checks and changes (windmill::services::messaging::accounts,
     // windmill::postgres::messaging, the provider checks)
     [CANDIDATE_REFUSED_REASON]: "CANDIDATE_REFUSED",

@@ -7116,6 +7116,15 @@ const englishTranslation = {
             },
         },
         messaging: {
+            providerChoice: {
+                accountsSimulated: "Accounts marked Fake provider send simulated messages.",
+                fake: "Fake provider",
+                useFake: "Use the fake provider",
+                useReal: "Use the real provider",
+                forced: "This deployment simulates every message",
+                switchNeedsCredentials: "Switch needs credentials",
+                keepCurrent: "Keep the current provider",
+            },
             channel: {
                 EMAIL: "Email",
                 SMS: "SMS",
@@ -7165,6 +7174,7 @@ const englishTranslation = {
                 NEEDS_APPROVED_TEMPLATE: "Needs approved template",
                 UNSUPPORTED_PROVIDER: "Unsupported provider: replace this account",
                 CALLBACK_NOT_CONFIGURED: "Callback address not configured",
+                FAKE_PROVIDER_NOT_CONFIGURED: "This deployment has no fake provider",
                 REPORT_CREDENTIALS_MISSING: "Report credentials not generated",
             },
             readiness: {
@@ -7381,6 +7391,7 @@ const englishTranslation = {
                 NOT_SUBSCRIBED: "The app is not subscribed to the Page",
                 NUMBER_STATUS_NOT_READ: "The number's status couldn't be read",
                 CALLBACK_NOT_CONFIGURED: "Callback address not configured",
+                FAKE_PROVIDER_NOT_CONFIGURED: "This deployment has no fake provider",
                 UNSUPPORTED_PROVIDER: "Unsupported provider: replace this account",
                 CREDENTIALS_FOLLOW_ENDPOINT: "Enter the credentials again for the new address",
                 NO_CONTACT_CHANNEL: "No contact channel",

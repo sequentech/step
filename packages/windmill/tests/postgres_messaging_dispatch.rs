@@ -157,6 +157,7 @@ async fn account(
 
 async fn viber_account(client: &mut Client, world: &World, base_url: &str, key: &str) -> Uuid {
     let sender = AccountSender::VIBER_INFOBIP {
+        provider_endpoint: Default::default(),
         base_url: base_url.to_string(),
         sender: "Elections".to_string(),
         content_mode: Default::default(),
@@ -184,6 +185,7 @@ async fn viber_account(client: &mut Client, world: &World, base_url: &str, key: 
 
 async fn messenger_account(client: &mut Client, world: &World, key: &str) -> Uuid {
     let sender = AccountSender::MESSENGER_SEND_API {
+        provider_endpoint: Default::default(),
         page_id: "page-1".to_string(),
         page_name: Some("Elections".to_string()),
         page_username: Some("elections".to_string()),

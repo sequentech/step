@@ -8,9 +8,11 @@ import {
     EMessagePurpose,
     EMessagingProvider,
     EProviderApproval,
+    EProviderEndpoint,
     EViberContentMode,
     IAccountLimits,
     IAccountSender,
+    ICredentialRecords,
     IMessagingAccount,
     IPurposeReadiness,
     IViberApprovedTemplates,
@@ -19,12 +21,14 @@ import {
 import {
     accountCapabilities,
     accountIdentity,
+    accountRoutingBlocker,
     checkedForAnotherIdentity,
     isUnsupportedProvider,
     providerCapabilities,
     providersForChannel,
     purposeReadiness,
     requiredCredentials,
+    acceptedCredentials,
     typedCredentials,
 } from "@/services/messaging"
 
@@ -99,6 +103,7 @@ export interface IAccountFormLimits {
 export interface IAccountFormValues {
     channel: EMessageChannel
     provider: EMessagingProvider
+    providerEndpoint: EProviderEndpoint
     name: string
     sender: Record<string, string>
     viberTemplates: IViberTemplateRow[]
@@ -123,6 +128,7 @@ export const emptyAccountForm = (
 ): IAccountFormValues => ({
     channel,
     provider,
+    providerEndpoint: EProviderEndpoint.PROVIDER,
     name: "",
     sender: initialSender(provider),
     viberTemplates: [],
@@ -145,6 +151,7 @@ export const withProvider = (
 ): IAccountFormValues => ({
     ...values,
     provider,
+    providerEndpoint: EProviderEndpoint.PROVIDER,
     sender: initialSender(provider),
     viberTemplates: [],
     viberContentMode: EViberContentMode.APPROVED_TEMPLATES,
@@ -189,6 +196,9 @@ const countText = (value: number | null | undefined): string =>
 export const formFromAccount = (account: IMessagingAccount): IAccountFormValues => ({
     channel: account.channel,
     provider: account.provider,
+    providerEndpoint:
+        ("provider_endpoint" in account.sender && account.sender.provider_endpoint) ||
+        EProviderEndpoint.PROVIDER,
     name: account.name,
     sender: senderValues(account.sender),
     viberTemplates:
@@ -247,10 +257,15 @@ const viberTemplates = (rows: IViberTemplateRow[]): IViberApprovedTemplates => {
 }
 
 export const senderFromForm = (values: IAccountFormValues): IAccountSender => {
+    const endpoint =
+        values.providerEndpoint === EProviderEndpoint.FAKE_PROVIDER
+            ? {provider_endpoint: values.providerEndpoint}
+            : {}
     switch (values.provider) {
         case EMessagingProvider.AWS_SES:
             return {
                 provider: EMessagingProvider.AWS_SES,
+                ...endpoint,
                 from_address: required(values, "from_address"),
                 from_name: optional(values, "from_name"),
                 region: optional(values, "region"),
@@ -266,6 +281,7 @@ export const senderFromForm = (values: IAccountFormValues): IAccountSender => {
         case EMessagingProvider.AWS_SNS:
             return {
                 provider: EMessagingProvider.AWS_SNS,
+                ...endpoint,
                 sender_id: optional(values, "sender_id"),
                 origination_number: optional(values, "origination_number"),
                 region: optional(values, "region"),
@@ -273,6 +289,7 @@ export const senderFromForm = (values: IAccountFormValues): IAccountSender => {
         case EMessagingProvider.WHATSAPP_CLOUD_API:
             return {
                 provider: EMessagingProvider.WHATSAPP_CLOUD_API,
+                ...endpoint,
                 business_account_id: required(values, "business_account_id"),
                 phone_number_id: required(values, "phone_number_id"),
                 display_phone_number: required(values, "display_phone_number"),
@@ -283,6 +300,7 @@ export const senderFromForm = (values: IAccountFormValues): IAccountSender => {
         case EMessagingProvider.MESSENGER_SEND_API:
             return {
                 provider: EMessagingProvider.MESSENGER_SEND_API,
+                ...endpoint,
                 page_id: required(values, "page_id"),
                 page_name: optional(values, "page_name"),
                 page_username: optional(values, "page_username"),
@@ -292,6 +310,7 @@ export const senderFromForm = (values: IAccountFormValues): IAccountSender => {
         case EMessagingProvider.VIBER_INFOBIP:
             return {
                 provider: EMessagingProvider.VIBER_INFOBIP,
+                ...endpoint,
                 base_url: required(values, "base_url"),
                 sender: required(values, "sender"),
                 approved_templates: viberTemplates(values.viberTemplates),
@@ -300,6 +319,7 @@ export const senderFromForm = (values: IAccountFormValues): IAccountSender => {
         case EMessagingProvider.WHATSAPP_INFOBIP:
             return {
                 provider: EMessagingProvider.WHATSAPP_INFOBIP,
+                ...endpoint,
                 base_url: required(values, "base_url"),
                 sender_number: required(values, "sender_number"),
                 display_name: optional(values, "display_name"),
@@ -371,9 +391,9 @@ export const endpointChanged = (
     const key = endpointField(values.provider)
     return (
         !!original &&
-        !!key &&
         original.provider === values.provider &&
-        endpointOf(original.sender, key) !== endpointOf(values.sender, key)
+        (original.providerEndpoint !== values.providerEndpoint ||
+            (!!key && endpointOf(original.sender, key) !== endpointOf(values.sender, key)))
     )
 }
 
@@ -384,11 +404,23 @@ export const endpointChanged = (
  */
 export const credentialsToReenter = (
     original: IAccountFormValues | undefined,
-    values: IAccountFormValues
-): ECredentialName[] =>
-    endpointChanged(original, values)
-        ? requiredCredentials(values.provider).filter((name) => !values.credentials[name])
-        : []
+    values: IAccountFormValues,
+    stored?: ICredentialRecords | null
+): ECredentialName[] => {
+    const switchProvider = !!original && original.providerEndpoint !== values.providerEndpoint
+    const aws = [EMessagingProvider.AWS_SES, EMessagingProvider.AWS_SNS].includes(values.provider)
+    const newFakeAws =
+        aws && !original && values.providerEndpoint === EProviderEndpoint.FAKE_PROVIDER
+    if (!newFakeAws && !endpointChanged(original, values)) return []
+    const names =
+        aws && (switchProvider || newFakeAws)
+            ? acceptedCredentials(values.provider)
+            : requiredCredentials(values.provider)
+    if (switchProvider && stored?.[ECredentialName.APP_SECRET]) {
+        names.push(ECredentialName.APP_SECRET)
+    }
+    return names.filter((name) => !values.credentials[name]?.trim())
+}
 
 // Provider endpoints carry the stored credentials, so they must be https.
 const HTTPS_URL = /^https:\/\/\S+$/
@@ -397,7 +429,8 @@ const HTTPS_URL = /^https:\/\/\S+$/
 export const validateAccountForm = (
     values: IAccountFormValues,
     /** The stored account, when editing one. */
-    original?: IAccountFormValues
+    original?: IAccountFormValues,
+    stored?: ICredentialRecords | null
 ): Record<string, EAccountFormError> => {
     const errors: Record<string, EAccountFormError> = {}
     if (isUnsupportedProvider(values.provider)) {
@@ -463,9 +496,12 @@ export const validateAccountForm = (
     if (
         endpoint &&
         !errors[`sender.${endpoint}`] &&
-        credentialsToReenter(original, values).length
+        credentialsToReenter(original, values, stored).length
     ) {
         errors[`sender.${endpoint}`] = EAccountFormError.CREDENTIALS_FOLLOW_ENDPOINT
+    }
+    if (!endpoint && credentialsToReenter(original, values, stored).length) {
+        errors.providerEndpoint = EAccountFormError.CREDENTIALS_FOLLOW_ENDPOINT
     }
     return errors
 }
@@ -525,21 +561,25 @@ export interface IAccountReadiness {
 /** Readiness always comes from the provider's check. */
 export const accountReadiness = (account: IMessagingAccount): IAccountReadiness => {
     const capabilities = accountCapabilities(account)
-    const readiness = (purpose: EMessagePurpose) =>
-        purposeReadiness(
+    const routing = accountRoutingBlocker(account)
+    const readiness = (purpose: EMessagePurpose) => {
+        const result = purposeReadiness(
             account.provider,
             capabilities,
             account.provider_approval,
             account.status,
             purpose,
             null,
-            accountIdentity(account.sender)
+            accountIdentity(account.sender, account.provider_deployment)
         )
+        return routing ? {...result, blockers: [routing, ...result.blockers]} : result
+    }
     return {
         // A check of another identity (an earlier number or Page) says
         // nothing about the account as it is now.
         connected:
             (account.status?.connected ?? false) &&
+            !routing &&
             !isUnsupportedProvider(account.provider) &&
             !checkedForAnotherIdentity(account),
         purposes: {

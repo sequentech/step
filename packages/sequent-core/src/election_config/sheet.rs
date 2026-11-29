@@ -633,6 +633,15 @@ impl Workbook {
         self.sheets.iter().find(|sheet| sheet.key == key)
     }
 
+    #[cfg(all(
+        feature = "election_config_xlsx",
+        feature = "election_config_archive"
+    ))]
+    pub(super) fn take_sheet(&mut self, key: &str) -> Option<Sheet> {
+        let index = self.sheets.iter().position(|sheet| sheet.key == key)?;
+        Some(self.sheets.remove(index))
+    }
+
     /// The sheet's rows, or none.
     ///
     /// Absent and empty are the same thing to every caller: a document with no

@@ -18,6 +18,17 @@ const MAX_ROWS: usize = 1_000_000;
 pub enum SqlValue {
     Null,
     Bytes(Vec<u8>),
+    DecryptedText(String),
+}
+
+impl SqlValue {
+    pub(super) fn as_bytes(&self) -> Option<&[u8]> {
+        match self {
+            Self::Null => None,
+            Self::Bytes(bytes) => Some(bytes),
+            Self::DecryptedText(text) => Some(text.as_bytes()),
+        }
+    }
 }
 
 #[derive(Debug, Default)]
