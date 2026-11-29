@@ -1841,6 +1841,14 @@ mod sealed_tests {
     ) -> (T, String) {
         use tracing::instrument::WithSubscriber as _;
 
+        // While one subscriber is alive, tracing asks only the thread that
+        // reaches a log line first whether the line is logged, and remembers
+        // the answer: another test's thread, which has no subscriber, answers
+        // no for this test too. With a second subscriber alive, tracing asks
+        // every subscriber instead, whichever thread comes first.
+        let _second = tracing::Dispatch::new(
+            tracing::subscriber::NoSubscriber::default(),
+        );
         let logs = Captured::default();
         let writer = logs.clone();
         let subscriber = tracing_subscriber::fmt()
@@ -1849,15 +1857,7 @@ mod sealed_tests {
             .with_span_events(tracing_subscriber::fmt::format::FmtSpan::NEW)
             .with_writer(move || writer.clone())
             .finish();
-        let output = async {
-            // A callsite another test's thread reached first, with no
-            // subscriber listening, may have been cached as never logged: ask
-            // every callsite again now that this one listens.
-            tracing::callsite::rebuild_interest_cache();
-            run.await
-        }
-        .with_subscriber(subscriber)
-        .await;
+        let output = run.with_subscriber(subscriber).await;
         let contents = logs.0.lock().unwrap().clone();
         (output, String::from_utf8_lossy(&contents).into_owned())
     }
