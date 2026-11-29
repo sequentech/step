@@ -4,7 +4,7 @@
 use crate::services::audit;
 use crate::services::authorization::{
     authorize, authorize_keys_ceremony_permission_labels,
-    authorize_tally_session_permission_labels,
+    authorize_tally_custody_permission_labels,
 };
 use crate::services::dependencies::HarvestServices;
 use crate::types::error_response::{ErrorCode, ErrorResponse, JsonError};
@@ -126,7 +126,7 @@ pub async fn request_server_custody(
     let tx = db.transaction().await.map_err(internal)?;
     audit::act_for(&tx, claims).await.map_err(refusal)?;
     if let Some(id) = &body.tally_session_id {
-        authorize_tally_session_permission_labels(
+        authorize_tally_custody_permission_labels(
             &tx,
             claims,
             &body.election_event_id,

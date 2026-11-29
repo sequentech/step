@@ -6,7 +6,8 @@ use crate::services::access::authorize_any;
 use crate::services::audit;
 use crate::services::authorization::{
     authorize, authorize_keys_ceremony_permission_labels,
-    authorize_tally_session_permission_labels,
+    authorize_shared_custody_ceremony_creation,
+    authorize_tally_custody_permission_labels,
 };
 use crate::services::dependencies::HarvestServices;
 use crate::services::signing_gate::Guarded;
@@ -250,7 +251,7 @@ pub async fn custody_proof_signature_status(
             .await?;
         }
         CustodyProofKind::Contribute => {
-            authorize_tally_session_permission_labels(
+            authorize_tally_custody_permission_labels(
                 &hasura_transaction,
                 &claims,
                 &input.election_event_id,
@@ -383,7 +384,7 @@ pub async fn get_custody_request(
         .map_err(audit::json_error)?;
 
     let permission_check = if let Some(tally_id) = &input.tally_session_id {
-        authorize_tally_session_permission_labels(
+        authorize_tally_custody_permission_labels(
             &hasura_transaction,
             &claims,
             &input.election_event_id,
@@ -508,6 +509,14 @@ pub async fn create_keys_ceremony(
         .await
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
     audit::act_for(&hasura_transaction, &claims).await?;
+
+    authorize_shared_custody_ceremony_creation(
+        &hasura_transaction,
+        &claims,
+        &input.election_event_id,
+        input.election_id.as_deref(),
+    )
+    .await?;
 
     let valid_permissions_label = validate_permission_labels(
         &hasura_transaction,
