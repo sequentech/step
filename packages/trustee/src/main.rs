@@ -243,3 +243,45 @@ fn init_logging() -> Result<()> {
         .try_init()
         .map_err(|err| anyhow!(err).context("setting up the log"))
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::hsm::HsmSettings;
+    use crate::login::ServiceAccount;
+
+    #[tokio::test]
+    async fn a_sealed_start_stops_at_an_hsm_ca_file_it_cannot_read() {
+        let directory = tempfile::tempdir().unwrap();
+        let missing = directory.path().join("missing.pem");
+
+        let error = start_sealed(SealedConfig {
+            b4_url: "http://127.0.0.1:1".into(),
+            trustee_name: "trustee1".into(),
+            platform_url: "http://127.0.0.1:1/v1/graphql".into(),
+            service_account: ServiceAccount {
+                keycloak_url: "https://127.0.0.1:1".into(),
+                realm: "tenant-fixture".into(),
+                client_id: "sealed-trustee-client".into(),
+                client_secret: "fixture-client-secret".into(),
+                keycloak_ca_file: None,
+            },
+            hsm: HsmSettings {
+                url: "https://hsm.example:8443".into(),
+                ca_file: missing.clone(),
+                client_certificate_file: missing.clone(),
+                client_key_file: missing,
+            },
+            max_hold: Duration::from_secs(3600),
+        })
+        .await
+        .unwrap_err();
+
+        assert_eq!(
+            format!("{error:#}"),
+            "cannot read the HSM service's CA file"
+        );
+    }
+}
