@@ -587,6 +587,8 @@ export interface ISigningRequestListRow extends Pick<
         username: string
         display_name?: string | null
         signed_at: string
+        /** Set when the signer signed with their server-held key, not a certificate. */
+        member_key_id?: string | null
     }>
 }
 

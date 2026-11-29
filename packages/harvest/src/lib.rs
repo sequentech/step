@@ -383,6 +383,8 @@ fn build_application_with(
                 routes::get_certificate_authorities_pem::get_cas_pem,
                 routes::signing::get_signing_request,
                 routes::signing::approve_signing_request,
+                routes::signing::approve_signing_request_server_held,
+                routes::signing::server_held_signing,
                 routes::signing::report_signing_open_failure,
                 routes::signing::handover_signing_request,
                 routes::signing::cancel_signing_request,

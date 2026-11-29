@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import buildProfile from "./localInitializeProfile.json"
+import {ServerHeldSigningAvailability} from "./api"
 import {isId} from "./operationalGoldReturn"
 import type {ISignedView} from "./request"
 import {DocumentKind, SIGNING_ACTIONS, SigningAction, type ISigningRequest} from "./types"
@@ -96,6 +97,28 @@ export const signingExperience = (
     return mode === "hsm-required" && action === SigningAction.InitializeVoting
         ? "managed"
         : "unavailable"
+}
+
+/** The panel's signing experiences: the policy's, or a server-held signature. */
+export type PanelSigningExperience = ReturnType<typeof signingExperience> | "server-held"
+
+/**
+ * Where the server holds signers' keys, an action without a document signs
+ * with the signer's key instead of a certificate file. Every action with a
+ * document keeps the certificate file.
+ */
+export const withServerHeldSigning = (
+    experience: ReturnType<typeof signingExperience>,
+    action: string,
+    availability: ServerHeldSigningAvailability | null
+): PanelSigningExperience => {
+    const known = Object.values(SigningAction).find((id) => id === action)
+    return experience === "legacy" &&
+        availability === ServerHeldSigningAvailability.Available &&
+        !!known &&
+        SIGNING_ACTIONS[known].document === DocumentKind.NoDocument
+        ? "server-held"
+        : experience
 }
 
 export const approvalControl = (phase: string, reviewed: boolean): "set-up" | "approve" | null => {

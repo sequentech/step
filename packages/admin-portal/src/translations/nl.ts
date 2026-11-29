@@ -5448,6 +5448,7 @@ const dutchTranslation: TranslationType = {
                         "Een beheerder moet deze instelling controleren. Er is geen goedkeuring vastgelegd.",
                 },
             },
+            serverHeld: englishTranslation.translations.signing.serverHeld,
             operational: englishTranslation.translations.signing.operational,
             terms: {
                 post: "Post",
@@ -5779,6 +5780,7 @@ const dutchTranslation: TranslationType = {
                 statusCount: "{{status}} · {{count}} van {{total}}",
                 expires: "Verloopt {{time}}",
                 lastSignatureBy: "{{name}}, {{time}}",
+                serverHeldKey: "Met de sleutel die de server bewaart",
                 empty: "Nog geen ondertekeningsverzoeken.",
                 columns: {
                     request: "Verzoek",

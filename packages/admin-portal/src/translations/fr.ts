@@ -5475,6 +5475,7 @@ const frenchTranslation: TranslationType = {
                         "Un administrateur doit vérifier cette configuration. Aucune approbation n’a été enregistrée.",
                 },
             },
+            serverHeld: englishTranslation.translations.signing.serverHeld,
             operational: englishTranslation.translations.signing.operational,
             terms: {
                 post: "Poste",
@@ -5805,6 +5806,7 @@ const frenchTranslation: TranslationType = {
                 statusCount: "{{status}} · {{count}} sur {{total}}",
                 expires: "Expire {{time}}",
                 lastSignatureBy: "{{name}}, {{time}}",
+                serverHeldKey: "Avec la clé conservée par le serveur",
                 empty: "Aucune demande de signature pour l'instant.",
                 columns: {
                     request: "Demande",

@@ -653,6 +653,12 @@ const englishTranslation = {
                         text: "Different major version — the file comes from version {{found}}, a different major version from this platform's {{current}}. That difference does not block the import, and the file's other checks still apply; settings this version does not support may not be imported.",
                     },
                 },
+                "historical": {
+                    "sql-column-credentials-required": {
+                        lead: "SQL column password missing",
+                        text: "SQL column password missing — the EncryptedSqlColumns sheet lists encrypted SQL columns, and reading them needs the SQL column password and the shared IV. Enter both.",
+                    },
+                },
                 "identifier": {
                     duplicate: {
                         lead: "Identifier used twice",

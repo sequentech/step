@@ -245,6 +245,11 @@ export const RequestsTab: React.FC<ISignaturesSubTabProps> = ({electionEventId, 
                                                   time: time(last.signed_at),
                                               })
                                             : "–"}
+                                        {last?.member_key_id ? (
+                                            <Typography variant="body2" color="text.secondary">
+                                                {t("signing.requests.serverHeldKey")}
+                                            </Typography>
+                                        ) : null}
                                     </TableCell>
                                     <TableCell sx={{fontFamily: "monospace"}}>
                                         {request.code}

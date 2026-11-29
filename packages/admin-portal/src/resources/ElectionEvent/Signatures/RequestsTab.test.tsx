@@ -59,7 +59,7 @@ const access = signaturesAccess((permission) =>
 let operations: string[]
 let client: ApolloClient<NormalizedCacheObject>
 
-const clientExporting = (url: string | null) =>
+const clientExporting = (url: string | null, requests: object[] = []) =>
     new ApolloClient({
         cache: new InMemoryCache({addTypename: false}),
         link: new ApolloLink(
@@ -67,7 +67,7 @@ const clientExporting = (url: string | null) =>
                 new Observable((observer) => {
                     operations.push(operation.operationName)
                     const responses: Record<string, object> = {
-                        GetSigningRequests: {sequent_backend_signing_request: []},
+                        GetSigningRequests: {sequent_backend_signing_request: requests},
                         SigningEventInfo: {signingEventInfo: {time_zone: null, titles: {}}},
                         SigningExportRequests: {
                             signingExportRequests: {
@@ -132,4 +132,42 @@ it("downloads through the document routes when the export has no link", async ()
         expect(downloadUrl).toHaveBeenCalledWith(DOCUMENT_URL, "signing.requests.exportFileName")
     )
     expect(operations).toEqual(expect.arrayContaining(["GetDocument", "FetchDocument"]))
+})
+
+const signedRequest = (memberKeyId: string | null) => ({
+    id: "request",
+    action: "close-voting",
+    election_id: null,
+    area_id: null,
+    code: "ABCD-1234",
+    required: 2,
+    status: "waiting",
+    cancel_reason: null,
+    requested_by_username: "requester",
+    requested_by_name: null,
+    created_at: "2026-05-11T08:00:00Z",
+    expires_at: null,
+    approvals: [
+        {
+            id: "approval",
+            username: "maria",
+            display_name: "Maria L. Santos",
+            signed_at: "2026-05-11T08:05:00Z",
+            member_key_id: memberKeyId,
+        },
+    ],
+})
+
+it.each([
+    ["a server-held key", "key", true],
+    ["a certificate", null, false],
+])("tells a signature made with %s", async (_label, memberKeyId, serverHeld) => {
+    client = clientExporting(null, [signedRequest(memberKeyId)])
+    render(
+        <ApolloProvider client={client}>
+            <RequestsTab electionEventId="event" access={access} />
+        </ApolloProvider>
+    )
+    await screen.findByText("signing.requests.lastSignatureBy")
+    expect(screen.queryAllByText("signing.requests.serverHeldKey")).toHaveLength(serverHeld ? 1 : 0)
 })
