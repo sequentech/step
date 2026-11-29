@@ -22,7 +22,7 @@ use sequent_core::types::messaging::{
     TokenStatus,
 };
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 pub const META_GRAPH_URL: &str = "https://graph.facebook.com";
@@ -67,6 +67,9 @@ impl Account {
 
 pub const FAKE_PROVIDER_URL_ENV: &str = "MESSAGING_FAKE_PROVIDER_URL";
 pub const PROVIDERS_ENV: &str = "MESSAGING_PROVIDERS";
+/// Channels whose messages the deployment always simulates, comma
+/// separated: FAKE_ONLY for them, whatever MESSAGING_PROVIDERS says.
+pub const SIMULATED_CHANNELS_ENV: &str = "MESSAGING_SIMULATED_CHANNELS";
 pub const FAKE_PROVIDER_NOT_CONFIGURED: &str = "This deployment has no fake provider";
 pub const PROVIDER_CANNOT_BE_SIMULATED: &str =
     "This deployment simulates every message and this provider has no simulator";
@@ -124,6 +127,8 @@ pub struct Endpoints {
     /// An optional base shared by the fake Meta, Infobip and AWS adapters.
     pub fake_provider: Option<String>,
     pub policy: ProviderPolicy,
+    /// Channels simulated whatever the policy (FAKE_ONLY for them).
+    pub simulated_channels: BTreeSet<MessageChannel>,
     pub simulation_key: Option<SimulationKey>,
 }
 
@@ -182,6 +187,19 @@ impl Endpoints {
                 .transpose()
                 .map_err(|_| anyhow!("{PROVIDERS_ENV} must be ANY or FAKE_ONLY"))?
                 .unwrap_or_default(),
+            simulated_channels: var(SIMULATED_CHANNELS_ENV)
+                .unwrap_or_default()
+                .split(',')
+                .map(str::trim)
+                .filter(|channel| !channel.is_empty())
+                .map(|channel| {
+                    channel.parse::<MessageChannel>().map_err(|_| {
+                        anyhow!(
+                            "{SIMULATED_CHANNELS_ENV} must list channels among EMAIL, SMS, WHATSAPP, VIBER and MESSENGER"
+                        )
+                    })
+                })
+                .collect::<Result<_>>()?,
             ..Self::default()
         };
         if endpoints.policy == ProviderPolicy::FAKE_ONLY && endpoints.fake_provider.is_none() {
@@ -189,10 +207,16 @@ impl Endpoints {
                 "{FAKE_PROVIDER_URL_ENV} is required by {PROVIDERS_ENV}=FAKE_ONLY"
             ));
         }
+        if !endpoints.simulated_channels.is_empty() && endpoints.fake_provider.is_none() {
+            return Err(anyhow!(
+                "{FAKE_PROVIDER_URL_ENV} is required by {SIMULATED_CHANNELS_ENV}"
+            ));
+        }
         if let Some(address) = &endpoints.fake_provider {
             simulator_base_url(address)?;
             tracing::info!(
                 policy = %endpoints.policy,
+                simulated_channels = ?endpoints.simulated_channels,
                 "{FAKE_PROVIDER_URL_ENV} is configured ({})",
                 logged_address(address)
             );
@@ -202,8 +226,28 @@ impl Endpoints {
         Ok(endpoints)
     }
 
+    /// The policy for a channel's messages: FAKE_ONLY for a simulated
+    /// channel, else the deployment's.
+    pub fn policy_for(&self, channel: Option<MessageChannel>) -> ProviderPolicy {
+        match channel {
+            Some(channel) if self.simulated_channels.contains(&channel) => {
+                ProviderPolicy::FAKE_ONLY
+            }
+            _ => self.policy,
+        }
+    }
+
+    /// Whether the deployment simulates some messages whatever their
+    /// account's choice.
+    pub fn simulates_any(&self) -> bool {
+        self.policy == ProviderPolicy::FAKE_ONLY || !self.simulated_channels.is_empty()
+    }
+
     pub fn endpoint_for(&self, sender: &AccountSender) -> Result<ProviderEndpoint> {
-        match (self.policy, sender.provider_endpoint()) {
+        match (
+            self.policy_for(sender.provider().channel()),
+            sender.provider_endpoint(),
+        ) {
             (ProviderPolicy::FAKE_ONLY, Some(_)) => Ok(ProviderEndpoint::FAKE_PROVIDER),
             (ProviderPolicy::FAKE_ONLY, None) => Err(anyhow!(PROVIDER_CANNOT_BE_SIMULATED)),
             (ProviderPolicy::ANY, endpoint) => Ok(endpoint.unwrap_or_default()),
@@ -217,7 +261,7 @@ impl Endpoints {
         account_id: &str,
         sender: &AccountSender,
     ) -> Result<Option<BTreeMap<CredentialName, String>>> {
-        if self.policy != ProviderPolicy::FAKE_ONLY
+        if self.policy_for(sender.provider().channel()) != ProviderPolicy::FAKE_ONLY
             || sender.provider_endpoint() != Some(ProviderEndpoint::PROVIDER)
         {
             return Ok(None);
@@ -762,6 +806,153 @@ mod tests {
         .err()
         .expect("the account must not send with its real credentials");
         assert_eq!(error.to_string(), "Simulator credentials are unavailable");
+    }
+
+    fn sender(value: Value) -> AccountSender {
+        serde_json::from_value(value).unwrap()
+    }
+
+    /// One account per channel, each with no saved choice: its provider.
+    fn senders() -> Vec<(MessageChannel, AccountSender)> {
+        vec![
+            (
+                MessageChannel::EMAIL,
+                sender(json!({"provider": "AWS_SES", "from_address": "codes@example.org"})),
+            ),
+            (
+                MessageChannel::SMS,
+                sender(json!({"provider": "AWS_SNS", "region": "ap-southeast-1"})),
+            ),
+            (MessageChannel::WHATSAPP, whatsapp(None)),
+            (MessageChannel::VIBER, viber("https://abc.api.infobip.com")),
+            (
+                MessageChannel::MESSENGER,
+                sender(json!({
+                    "provider": "MESSENGER_SEND_API",
+                    "page_id": "page-1",
+                    "api_version": "v23.0"
+                })),
+            ),
+        ]
+    }
+
+    const SIMULATED: &str = "WHATSAPP,VIBER,MESSENGER";
+    const FAKE_URL: &str = "http://127.0.0.1:9/fake-provider";
+
+    fn endpoints_with(pairs: &[(&str, &str)]) -> Endpoints {
+        let mut all = vec![(FAKE_PROVIDER_URL_ENV, FAKE_URL)];
+        all.extend_from_slice(pairs);
+        Endpoints::from_vars(vars(&all)).unwrap()
+    }
+
+    fn endpoints_by_channel(endpoints: &Endpoints) -> Vec<(MessageChannel, ProviderEndpoint)> {
+        senders()
+            .iter()
+            .map(|(channel, sender)| (*channel, endpoints.endpoint_for(sender).unwrap()))
+            .collect()
+    }
+
+    #[test]
+    fn simulated_channels_use_the_fake_provider_and_the_others_their_provider() {
+        let endpoints = endpoints_with(&[(SIMULATED_CHANNELS_ENV, SIMULATED)]);
+        assert_eq!(
+            endpoints_by_channel(&endpoints),
+            vec![
+                (MessageChannel::EMAIL, ProviderEndpoint::PROVIDER),
+                (MessageChannel::SMS, ProviderEndpoint::PROVIDER),
+                (MessageChannel::WHATSAPP, ProviderEndpoint::FAKE_PROVIDER),
+                (MessageChannel::VIBER, ProviderEndpoint::FAKE_PROVIDER),
+                (MessageChannel::MESSENGER, ProviderEndpoint::FAKE_PROVIDER),
+            ]
+        );
+        assert_eq!(
+            endpoints.policy_for(Some(MessageChannel::EMAIL)),
+            ProviderPolicy::ANY
+        );
+        assert_eq!(
+            endpoints.policy_for(Some(MessageChannel::VIBER)),
+            ProviderPolicy::FAKE_ONLY
+        );
+        assert_eq!(endpoints.policy_for(None), ProviderPolicy::ANY);
+        assert!(endpoints.simulates_any());
+    }
+
+    #[test]
+    fn an_accounts_saved_choice_still_simulates_a_channel_that_is_not() {
+        let endpoints = endpoints_with(&[(SIMULATED_CHANNELS_ENV, SIMULATED)]);
+        let email = sender(json!({
+            "provider": "AWS_SES",
+            "provider_endpoint": "FAKE_PROVIDER",
+            "from_address": "codes@example.org"
+        }));
+        assert_eq!(
+            endpoints.endpoint_for(&email).unwrap(),
+            ProviderEndpoint::FAKE_PROVIDER
+        );
+    }
+
+    #[test]
+    fn fake_only_simulates_every_channel_and_no_simulated_channel_none() {
+        let simulated = endpoints_with(&[
+            (PROVIDERS_ENV, "FAKE_ONLY"),
+            (SIMULATED_CHANNELS_ENV, SIMULATED),
+        ]);
+        assert!(endpoints_by_channel(&simulated)
+            .iter()
+            .all(|(_, endpoint)| *endpoint == ProviderEndpoint::FAKE_PROVIDER));
+        let providers = endpoints_with(&[(PROVIDERS_ENV, "ANY")]);
+        assert!(endpoints_by_channel(&providers)
+            .iter()
+            .all(|(_, endpoint)| *endpoint == ProviderEndpoint::PROVIDER));
+        assert!(!providers.simulates_any());
+        let blank = endpoints_with(&[(SIMULATED_CHANNELS_ENV, " , ")]);
+        assert!(blank.simulated_channels.is_empty());
+    }
+
+    #[test]
+    fn a_simulated_channels_real_credentials_are_replaced() {
+        let mut endpoints = endpoints_with(&[(SIMULATED_CHANNELS_ENV, SIMULATED)]);
+        let (_, viber) = &senders()[3];
+        let (_, email) = &senders()[0];
+        assert_eq!(
+            endpoints
+                .simulated_credentials("account-1", viber)
+                .err()
+                .map(|error| error.to_string()),
+            Some("Simulator credentials are unavailable".to_string())
+        );
+        endpoints.simulation_key = Some(SimulationKey::new(b"synthetic test secret").unwrap());
+        let replaced = endpoints
+            .simulated_credentials("account-1", viber)
+            .unwrap()
+            .expect("a simulated channel's credentials must be replaced");
+        assert!(replaced.values().all(|value| value.starts_with("STEPFAKE")));
+        assert!(endpoints
+            .simulated_credentials("account-1", email)
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn unknown_simulated_channels_and_a_missing_address_are_refused() {
+        for listed in ["TELEGRAM", "whatsapp", "WHATSAPP;VIBER", "SMS,PIGEON"] {
+            let error = Endpoints::from_vars(vars(&[
+                (FAKE_PROVIDER_URL_ENV, FAKE_URL),
+                (SIMULATED_CHANNELS_ENV, listed),
+            ]))
+            .unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "MESSAGING_SIMULATED_CHANNELS must list channels among EMAIL, SMS, WHATSAPP, VIBER and MESSENGER",
+                "{listed}"
+            );
+        }
+        let missing =
+            Endpoints::from_vars(vars(&[(SIMULATED_CHANNELS_ENV, "WHATSAPP")])).unwrap_err();
+        assert_eq!(
+            missing.to_string(),
+            "MESSAGING_FAKE_PROVIDER_URL is required by MESSAGING_SIMULATED_CHANNELS"
+        );
     }
 
     #[test]

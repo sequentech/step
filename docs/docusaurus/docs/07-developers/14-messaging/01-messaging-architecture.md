@@ -705,6 +705,7 @@ marked as such.
 | `HARVEST_DOMAIN` | messaging-webhooks | Where the envelope goes |
 | `MESSAGING_FAKE_PROVIDER_URL` | harvest, windmill, beat | Optional simulator base. Step appends `/meta`, `/infobip`, or `/aws` |
 | `MESSAGING_PROVIDERS` | harvest, windmill, beat | `ANY` (default) uses each account's selected provider. `FAKE_ONLY` requires the simulator |
+| `MESSAGING_SIMULATED_CHANNELS` | harvest, windmill, beat | Channels simulated whatever their accounts' choice, comma separated (`WHATSAPP,VIBER,MESSENGER`): `FAKE_ONLY` for them. Empty by default. Requires `MESSAGING_FAKE_PROVIDER_URL` |
 | `MESSAGE_SENDER_POLICY` or `--spi-message-sender-auto-policy` | Keycloak | `HARVEST_WHEN_CONFIGURED` (default) routes messaging-app channels through harvest when its address is known; `KEYCLOAK_ONLY` keeps email and SMS only. Read at run time by the `auto` sender. An unreadable value means `KEYCLOAK_ONLY` |
 | `sequent.message-sender-policy` | Realm attribute | The same two values for one realm; it can't undo the deployment's `KEYCLOAK_ONLY` |
 | `--spi-message-sender-harvest-url` | Keycloak | Harvest's internal base URL, `http://$HARVEST_DOMAIN` by default |
