@@ -6,13 +6,20 @@ import {Chip, ChipProps} from "@mui/material"
 import ScienceOutlinedIcon from "@mui/icons-material/ScienceOutlined"
 import {useTranslation} from "react-i18next"
 
+const emphasis = {
+    "bgcolor": "warning.light",
+    "color": "common.black",
+    "fontWeight": 600,
+    "& .MuiChip-icon": {color: "inherit"},
+}
+
 export const FakeProviderBadge: React.FC<Pick<ChipProps, "id" | "sx">> = ({id, sx}) => {
     const {t} = useTranslation()
     return (
         <Chip
             component="span"
             id={id}
-            sx={sx}
+            sx={Array.isArray(sx) ? [emphasis, ...sx] : [emphasis, sx ?? {}]}
             size="small"
             color="warning"
             icon={<ScienceOutlinedIcon />}
