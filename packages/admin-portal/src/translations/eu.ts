@@ -1395,7 +1395,7 @@ const basqueTranslation: TranslationType = {
                 sealed: "Bozketa itxi da ({{closed}}). Hautestontziak zigilatuta daude: ezin da botorik gehitu, aldatu edo ezabatu.",
                 failed: "Bozketa itxi da ({{closed}}). Hautestontzi bat ezin izan da zigilatu: blokeatuta geratzen da, eta gorabehera egunkarietan dago.",
                 closedBySignatures:
-                    "Itxi dutenak: {{names}}, beren ziurtagiriekin, {{code}} sinadura-kodearekin.",
+                    "Itxi dutenak: {{names}}, beren sinadurekin, {{code}} sinadura-kodearekin.",
                 closedByUser: "Itxi duena: {{username}}.",
                 closedBySchedule: "Programatutako bozketa-itxierak itxi du.",
                 column: {

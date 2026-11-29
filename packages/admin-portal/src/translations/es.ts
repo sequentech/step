@@ -1783,7 +1783,7 @@ const spanishTranslation: TranslationType = {
                 sealed: "La votación se cerró a las {{closed}}. Las urnas están selladas: no se puede añadir, cambiar ni borrar ninguna papeleta.",
                 failed: "La votación se cerró a las {{closed}}. No se pudo sellar una urna: sigue bloqueada y la incidencia figura en los registros.",
                 closedBySignatures:
-                    "Cerrada por {{names}} con sus certificados, código de firma {{code}}.",
+                    "Cerrada con las firmas de {{names}}, código de firma {{code}}.",
                 closedByUser: "Cerrada por {{username}}.",
                 closedBySchedule: "Cerrada por el cierre programado de la votación.",
                 column: {

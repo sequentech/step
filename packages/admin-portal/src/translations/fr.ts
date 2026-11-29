@@ -1403,7 +1403,7 @@ const frenchTranslation: TranslationType = {
                 sealed: "Le vote a été clôturé à {{closed}}. Les urnes sont scellées : aucun bulletin ne peut être ajouté, modifié ni supprimé.",
                 failed: "Le vote a été clôturé à {{closed}}. Une urne n'a pas pu être scellée : elle reste verrouillée, et l'incident figure dans les journaux.",
                 closedBySignatures:
-                    "Clôturé par {{names}} avec leurs certificats, code de signature {{code}}.",
+                    "Clôturé par les signatures de {{names}}, code de signature {{code}}.",
                 closedByUser: "Clôturé par {{username}}.",
                 closedBySchedule: "Clôturé par la fermeture programmée du scrutin.",
                 column: {

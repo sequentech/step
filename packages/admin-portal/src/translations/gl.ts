@@ -1395,7 +1395,7 @@ const galegoTranslation: TranslationType = {
                 sealed: "A votación pechouse ás {{closed}}. As urnas están seladas: non se pode engadir, cambiar nin borrar ningunha papeleta.",
                 failed: "A votación pechouse ás {{closed}}. Non se puido selar unha urna: segue bloqueada e a incidencia está nos rexistros.",
                 closedBySignatures:
-                    "Pechada por {{names}} cos seus certificados, código de sinatura {{code}}.",
+                    "Pechada coas sinaturas de {{names}}, código de sinatura {{code}}.",
                 closedByUser: "Pechada por {{username}}.",
                 closedBySchedule: "Pechada polo peche programado da votación.",
                 column: {

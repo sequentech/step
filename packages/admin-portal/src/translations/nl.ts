@@ -1405,7 +1405,7 @@ const dutchTranslation: TranslationType = {
                 sealed: "De stemming is gesloten om {{closed}}. De stembussen zijn verzegeld: er kan geen stembiljet meer worden toegevoegd, gewijzigd of verwijderd.",
                 failed: "De stemming is gesloten om {{closed}}. Een stembus kon niet worden verzegeld: deze blijft vergrendeld en het incident staat in de logs.",
                 closedBySignatures:
-                    "Gesloten door {{names}} met hun certificaten, ondertekeningscode {{code}}.",
+                    "Gesloten met de handtekeningen van {{names}}, ondertekeningscode {{code}}.",
                 closedByUser: "Gesloten door {{username}}.",
                 closedBySchedule: "Gesloten door de geplande sluiting van de stemming.",
                 column: {

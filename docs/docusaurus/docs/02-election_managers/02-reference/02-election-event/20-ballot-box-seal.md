@@ -367,8 +367,9 @@ The header says where the election is:
 
 A second line names who closed the election:
 
-- "Closed by *names* with their certificates, signing code *code*." for a
-  signed Close voting request;
+- "Closed by the signatures of *names*, signing code *code*." for a
+  signed Close voting request, whether the members signed with their
+  certificates or with their server-held keys;
 - "Closed by *username*." for Stop Voting without signatures;
 - "Closed by the scheduled close of polls."
 
