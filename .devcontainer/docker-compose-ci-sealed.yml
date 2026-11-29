@@ -7,7 +7,7 @@
 # keys are sealed to the HSM.
 #
 # The hsm-service is built from sequentech/beyond, for this host:
-#   STEP_E2E_HSM_SERVICE_BIN  path of the hsm-service binary
+#   STEP_E2E_HSM_SERVICE_BIN  absolute path of the hsm-service binary
 
 services:
   # Certificates, the hsm-service policy and its SoftHSM PIN, made once.
