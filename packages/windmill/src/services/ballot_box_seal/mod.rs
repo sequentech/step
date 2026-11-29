@@ -98,8 +98,8 @@ impl From<CloseProvenance> for ClosedBy {
 }
 
 /// The event's Ballot Box Seal Policy, read from its presentation like the
-/// SQL `ballot_box_seal_policy()`: only `seal-at-close` seals; a missing or
-/// unknown value, or a presentation that doesn't parse, doesn't.
+/// SQL `ballot_box_seal_policy()`: only `do-not-seal` doesn't seal; a missing
+/// or unknown value, or a presentation that doesn't parse, seals.
 pub fn seal_policy(election_event: &ElectionEvent) -> BallotBoxSealPolicy {
     election_event
         .presentation

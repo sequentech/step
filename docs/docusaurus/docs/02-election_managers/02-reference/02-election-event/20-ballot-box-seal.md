@@ -50,11 +50,14 @@ Status**.
 
 | Value | Effect |
 | --- | --- |
-| **Do not seal** (default) | Nothing changes. No seal is created, the tally works as before, and the Admin Portal shows no sealing texts. Existing and imported events without the setting use this value. |
-| **Seal at close** | When voting closes, the ballot box of each area is sealed, Closed becomes final for every election of the event, and the tally requires published seals. |
+| **Seal at close** (default) | When voting closes, the ballot box of each area is sealed, Closed becomes final for every election of the event, and the tally requires published seals. New and imported events without the setting use this value. |
+| **Do not seal** | Nothing changes. No seal is created, the tally works as before, and the Admin Portal shows no sealing texts. |
 
 The policy applies to the whole election event. An event created from a
-template or preset that sets **Seal at close** starts with it.
+template, preset or export that sets **Do not seal** keeps it. Events whose
+voting had already opened without the setting before Seal at close became the
+default were set to **Do not seal** when the platform was upgraded, so they keep
+the rules they ran with.
 
 **The policy is locked once voting has opened.** You can change it only while
 voting has never started on the event or on any of its elections, on any

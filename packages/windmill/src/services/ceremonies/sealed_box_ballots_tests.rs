@@ -228,7 +228,7 @@ fn event(presentation: serde_json::Value) -> ElectionEvent {
 }
 
 #[test]
-fn only_seal_at_close_turns_the_seal_check_on() {
+fn only_do_not_seal_turns_the_seal_check_off() {
     for (presentation, expected) in [
         (
             json!({"ballot_box_seal_policy": "seal-at-close"}),
@@ -240,10 +240,19 @@ fn only_seal_at_close_turns_the_seal_check_on() {
         ),
         (
             json!({"ballot_box_seal_policy": "unknown"}),
+            BallotBoxSealPolicy::SEAL_AT_CLOSE,
+        ),
+        (
+            json!({"ballot_box_seal_policy": null}),
+            BallotBoxSealPolicy::SEAL_AT_CLOSE,
+        ),
+        (json!({}), BallotBoxSealPolicy::SEAL_AT_CLOSE),
+        (serde_json::Value::Null, BallotBoxSealPolicy::SEAL_AT_CLOSE),
+        // Another field that doesn't parse doesn't hide the policy.
+        (
+            json!({"ballot_box_seal_policy": "do-not-seal", "language_conf": 7}),
             BallotBoxSealPolicy::DO_NOT_SEAL,
         ),
-        (json!({}), BallotBoxSealPolicy::DO_NOT_SEAL),
-        (serde_json::Value::Null, BallotBoxSealPolicy::DO_NOT_SEAL),
         // Another field that doesn't parse doesn't hide the policy.
         (
             json!({"ballot_box_seal_policy": "seal-at-close", "language_conf": 7}),
@@ -276,12 +285,14 @@ async fn initialization_reports_never_use_the_seals() {
         elections
     );
     // Policy off and no electoral log: nothing can have been sealed.
-    assert!(
-        sealed_elections(&event(json!({})), &TallyType::ELECTORAL_RESULTS, &elections)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(sealed_elections(
+        &event(json!({"ballot_box_seal_policy": "do-not-seal"})),
+        &TallyType::ELECTORAL_RESULTS,
+        &elections
+    )
+    .await
+    .unwrap()
+    .is_empty());
 }
 
 #[test]

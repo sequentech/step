@@ -30,12 +30,15 @@ beforeEach(() => {
 it("reads the policy from the presentation object or its JSON", () => {
     expect(ballotBoxSealPolicyOf(SEALING)).toBe("seal-at-close")
     expect(ballotBoxSealPolicyOf(JSON.stringify(SEALING))).toBe("seal-at-close")
-    expect(ballotBoxSealPolicyOf({})).toBe("do-not-seal")
-    expect(ballotBoxSealPolicyOf("not json")).toBe("do-not-seal")
+    expect(ballotBoxSealPolicyOf({ballot_box_seal_policy: "do-not-seal"})).toBe("do-not-seal")
+    expect(ballotBoxSealPolicyOf({})).toBe("seal-at-close")
+    expect(ballotBoxSealPolicyOf("not json")).toBe("seal-at-close")
 })
 
 it("asks nothing and changes nothing when the event doesn't seal", () => {
-    const {result} = renderHook(() => useBallotBoxesReadiness("event", ["e1"], {}))
+    const {result} = renderHook(() =>
+        useBallotBoxesReadiness("event", ["e1"], {ballot_box_seal_policy: "do-not-seal"})
+    )
     expect(result.current).toBeUndefined()
     expect(mockUseQuery.mock.calls[0][1]).toMatchObject({skip: true})
 })

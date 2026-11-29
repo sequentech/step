@@ -191,7 +191,16 @@ describe("Post publication and voting actions", () => {
         renderPost(info(false, "CLOSED"))
         expect(kioskItem().getAttribute("aria-disabled")).toBe("true")
     })
+    it("without the key, as with Seal at close, offers stopping a channel the Post doesn't enable", () => {
+        renderPost(info(false, "OPEN"))
+        expect(kioskItem().getAttribute("aria-disabled")).not.toBe("true")
+    })
+    it("without the key, as with Seal at close, doesn't offer stopping a CLOSED channel", () => {
+        renderPost(info(false, "CLOSED"))
+        expect(kioskItem().getAttribute("aria-disabled")).toBe("true")
+    })
     it("with the policy off, as before: only an enabled channel is offered", () => {
+        mockEventPresentation = {ballot_box_seal_policy: "do-not-seal"}
         renderPost(info(false, "OPEN"))
         expect(kioskItem().getAttribute("aria-disabled")).toBe("true")
     })
