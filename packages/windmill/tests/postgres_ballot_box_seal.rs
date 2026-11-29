@@ -15,6 +15,7 @@ mod schema;
 
 use chrono::{Duration, Utc};
 use deadpool_postgres::Transaction;
+use electoral_log::seal::SealRecordSignerKey;
 use serde_json::{json, Value};
 use tokio_postgres::types::ToSql;
 use uuid::Uuid;
@@ -245,7 +246,9 @@ async fn seals_are_permanent_and_follow_their_status_flow() {
     let signed = ClosedBy::Signed {
         signers: Some(vec![ClosedBySigner {
             name: "Chair".into(),
-            certificate_sha256: "ab".into(),
+            key: SealRecordSignerKey::Certificate {
+                certificate_sha256: "ab".into(),
+            },
         }]),
         signing_code: Some("CODE".into()),
     };

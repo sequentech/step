@@ -88,7 +88,9 @@ fn sealed_by(sender_sk: SigningKey, sk: SigningKey) -> Sealed {
             signing_code: Some("5D90-A3F7".to_string()),
             signers: vec![SealRecordSigner {
                 name: "Signer".to_string(),
-                certificate_sha256: "3B:9C".to_string(),
+                key: SealRecordSignerKey::Certificate {
+                    certificate_sha256: "3B:9C".to_string(),
+                },
             }],
         }),
         log_entry(48213),
