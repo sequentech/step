@@ -550,6 +550,19 @@ fn realm_templates_declare_the_optional_signer_title() {
     }
 }
 
+/// Registering a trustee runner for sealed keys, and the step-up sign-in
+/// level that opens them, have their realm names.
+#[test]
+fn trustee_keys_permissions_have_their_realm_names() {
+    for (name, permission) in [
+        ("trustee-keys-register", Permissions::TRUSTEE_KEYS_REGISTER),
+        ("gold-mfa", Permissions::GOLD_MFA),
+    ] {
+        assert_eq!(Permissions::from_str(name), Ok(permission.clone()));
+        assert_eq!(permission.to_string(), name);
+    }
+}
+
 #[test]
 fn messaging_permissions_have_stable_names() {
     for (name, permission) in [

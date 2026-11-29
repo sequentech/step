@@ -74,7 +74,60 @@ const dutchTranslation: TranslationType = {
                 "no-tenant": "Het bestand moet zijn tenant vermelden (tenant_id).",
             },
         },
-        configurationPackage: englishTranslation.translations.configurationPackage,
+        configurationPackage: {
+            ...englishTranslation.translations.configurationPackage,
+            reset: {
+                title: "Gevarenzone",
+                explain:
+                    "Terugzetten brengt deze tenant terug naar hoe hij was vóór het eerste configuratiepakket: de verkiezingsevenementen, kiezers, geïmporteerde instellingen, medewerkersaccounts en de bestanden die zij gebruiken worden verwijderd, zodat het pakket en de ondertekenaarslijst opnieuw kunnen worden geïmporteerd. Het eigen logboek van de tenant en de vastlegging van deze terugzetting blijven bewaard.",
+                unfinished:
+                    "Een terugzetting van deze tenant is niet voltooid. De tenant accepteert geen wijzigingen totdat die voltooid is: voer de terugzetting opnieuw uit om haar te voltooien.",
+                noBaselineHint:
+                    "Terugzetten is beschikbaar voor tenants die geen verkiezingsevenement hadden toen hun eerste configuratiepakket werd geüpload, nadat deze functie is ingevoerd.",
+                open: "Tenant terugzetten…",
+                finish: "Terugzetting voltooien…",
+                dialogTitle: "De tenant terugzetten",
+                loading: "Controleren wat een terugzetting zou verwijderen…",
+                running:
+                    "De tenant wordt teruggezet. Dit kan enkele minuten duren; houd dit venster open om het resultaat te zien.",
+                succeeded:
+                    "De tenant is teruggezet. U kunt het configuratiepakket en de ondertekenaarslijst opnieuw importeren.",
+                failed: "De terugzetting is niet voltooid. De tenant blijft vergrendeld totdat een terugzetting voltooid is: voer haar opnieuw uit.",
+                previewFailed: "Kon niet lezen wat terugzetten zou verwijderen.",
+                retry: "Opnieuw proberen",
+                unknown:
+                    "De voortgang van het terugzetten is niet leesbaar, dus het is onbekend of het klaar is. Controleer opnieuw, of sluit deze pagina en open haar opnieuw.",
+                checkAgain: "Opnieuw controleren",
+                willDelete:
+                    "Dit verwijdert {{events}} verkiezingsevenement(en) en {{rows}} opgeslagen record(s), met hun kiezers, stembiljetten, logboeken, bestanden en aanmeldrealms. Dit kan niet ongedaan worden gemaakt.",
+                keeps: "Bewaard: de tenant zelf, het eigen logboek, de ondertekeningsinstellingen en de medewerkersaccounts en instellingen van vóór het eerste configuratiepakket.",
+                freshLogin:
+                    "Meld u opnieuw aan om te bevestigen dat u het bent voordat u terugzet.",
+                signIn: "Opnieuw aanmelden",
+                erasePhrase:
+                    "Er zijn stembiljetten uitgebracht of verzegeld. Typ {{phrase}} om ze ook te wissen",
+                confirmLabel: "Typ {{slug}} om te bevestigen",
+                confirm: "Tenant terugzetten",
+                cancel: "Annuleren",
+                close: "Sluiten",
+                noTask: "De server heeft de terugzettaak niet teruggegeven.",
+                refusal: {
+                    disabled: "Terugzetten is uitgeschakeld in deze installatie.",
+                    super_admin_tenant:
+                        "De beheertenant kan niet worden teruggezet zolang er andere tenants zijn.",
+                    no_baseline:
+                        "Voor deze tenant is geen toestand van vóór de import vastgelegd: het eerste configuratiepakket is geïmporteerd voordat terugzetten bestond, of de tenant had toen al een verkiezingsevenement.",
+                    nothing_to_reset: "Er is nog niets in deze tenant geïmporteerd.",
+                    task_running: "Wacht tot de lopende taak klaar is: {{name}}.",
+                    voting_open: "De stemming is open in {{event}}. Sluit die eerst.",
+                    locked_down: "{{event}} is vergrendeld.",
+                    ballots:
+                        "Er zijn stembiljetten uitgebracht ({{cast}}) of verzegeld ({{sealed}}). Deze installatie staat niet toe ze te wissen.",
+                    ballots_overridable:
+                        "Er zijn stembiljetten uitgebracht ({{cast}}) of verzegeld ({{sealed}}). Typ de zin hieronder om ze ook te wissen.",
+                },
+            },
+        },
         ballotPrivacy: englishTranslation.translations.ballotPrivacy,
         readiness: {
             close: "Sluiten",
@@ -2493,6 +2546,7 @@ const dutchTranslation: TranslationType = {
                 "tenant-read": "Tenant Lezen",
                 "tenant-write": "Tenant Bewerken",
                 "tenant-delete": "Tenant Verwijderen",
+                "tenant-reset": "Tenant terugzetten naar vóór het eerste configuratiepakket",
                 "election-event-create": "Verkiezingsevenement Aanmaken",
                 "election-event-read": "Verkiezingsevenement Lezen",
                 "election-event-write": "Verkiezingsevenement Bewerken",
@@ -3216,12 +3270,29 @@ const dutchTranslation: TranslationType = {
         },
         keysGeneration: {
             ...englishTranslation.translations.keysGeneration,
+            startStep: {
+                ...englishTranslation.translations.keysGeneration.startStep,
+                one: "<strong>Download</strong> het bewaringsbestand.",
+                sealedTwo:
+                    "Bewaar twee kopieën van uw <strong>bewaringsbestand</strong> op verschillende veilige plaatsen.",
+                sealedThree:
+                    "<strong>Upload</strong> het bestand weer en meld u opnieuw aan met uw wachtwoord en de code van uw authenticator; uw trusteeserver opent de sleutels en maakt een ondertekend bewijs van bewaring. Voltooi een eventueel vereiste goedkeuringshandtekening.",
+            },
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
+                subtitle:
+                    "Bewaar dit bewaringsbestand voor de bevestiging van bewaring en toekomstige tellingen:",
+                downloaded: "Bewaringsbestand gedownload.",
+                sealing:
+                    "Uw bewaringsbestand wordt voorbereid. De download begint zodra het klaar is…",
+                sealingTimeout:
+                    "Uw bewaringsbestand is nog niet klaar. Probeer de download over een paar minuten opnieuw.",
                 title: "Bewaringsbestand downloaden",
                 downloadButton: "Bewaringsbestand downloaden",
                 confirmdDialog: {
                     ...englishTranslation.translations.keysGeneration.downloadStep.confirmdDialog,
+                    sealedDescription:
+                        "Bewaar twee kopieën van het bewaringsbestand op verschillende veilige plaatsen. Zonder dit bestand kan uw trustee niet aan een telling deelnemen.",
                     title: "Bewaringsbestand opslaan",
                 },
             },
@@ -3229,12 +3300,40 @@ const dutchTranslation: TranslationType = {
                 ...englishTranslation.translations.keysGeneration.checkStep,
                 subtitle:
                     "Upload uw opgeslagen bewaringsbestand of een ondertekend bewijs van bewaring:",
+                sealedSubtitle: "Upload uw opgeslagen bewaringsbestand:",
                 required: "Bevestiging van bewaring vereist",
                 reconfirmButton: "Bewaring opnieuw bevestigen (optioneel)",
                 reconfirmDescription:
                     "Uw bewaring is al bevestigd. Deze aanvullende bevestiging is optioneel.",
             },
             serverCustody: {
+                stepUpRedirect:
+                    "U wordt doorgestuurd om opnieuw aan te melden met uw wachtwoord en authenticator…",
+                stepUpRequired:
+                    "Meld u opnieuw aan met uw wachtwoord en authenticator om uw bewaringsbestand te openen.",
+                signInAgain:
+                    "Met uw aanmelding kan uw bewaringsbestand niet meer worden geopend. Meld u opnieuw aan om verder te gaan.",
+                signInAgainButton: "Opnieuw aanmelden",
+                fileRefused:
+                    "De HSM weigerde dit bestand voor u te openen. Controleer of het het bewaringsbestand van uw trustee is.",
+                fileDamaged:
+                    "Dit bewaringsbestand is beschadigd of is niet voor de sleutels van uw trustee gemaakt. Upload een van uw bewaarde kopieën.",
+                keysNotHeld:
+                    "Uw trusteeserver heeft de sleutels voor deze stap niet. Vraag een beheerder om de server te controleren.",
+                hsmUnavailable:
+                    "De HSM kon uw bewaringsbestand nu niet openen. Probeer het over een paar minuten opnieuw.",
+                wrongFile:
+                    "Dit is niet het bewaringsbestand van uw trustee voor deze sleutelceremonie.",
+                custodyMismatch:
+                    "Dit bestand past niet bij de manier waarop uw trustee zijn sleutels bewaart. Upload het bewaringsbestand dat u in de sleutelceremonie hebt gedownload.",
+                sealedKeysPending:
+                    "Uw bewaringsbestand wordt nog voorbereid. Probeer het over een minuut opnieuw.",
+                sealedDownloadInstructions:
+                    "Dit bewaringsbestand bevat de sleutels van uw trustee, versleuteld door de HSM van het platform. Zonder die HSM en uw aanmelding met wachtwoord en authenticator is het onbruikbaar. Bewaar twee kopieën op verschillende veilige plaatsen; zonder dit bestand kan uw trustee niet aan een telling deelnemen.",
+                sealedUploadInstructions:
+                    "Upload uw opgeslagen bewaringsbestand. U meldt zich opnieuw aan met uw wachtwoord en authenticator; daarna opent het platform het bestand en bevestigt het uw bewaring.",
+                sealedTallyInstructions:
+                    "Upload het bewaringsbestand dat u tijdens de sleutelceremonie hebt bewaard. U meldt zich opnieuw aan met uw wachtwoord en authenticator; daarna opent het platform het bestand voor deze telling.",
                 recoveryInstructions:
                     "Als u deze verkiezing hebt geïmporteerd of het opgeslagen bestand kwijt bent, download dan hier het huidige bewaringsbestand. Sla het op en upload het hieronder.",
                 fileFormat: "Ondersteund formaat: JSON",

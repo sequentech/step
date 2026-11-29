@@ -1833,6 +1833,15 @@
         "attributes": {}
       },
       {
+        "id": "a15ca9ce-e9e6-4b79-8dd6-bb4c84b2ae8f",
+        "name": "trustee-keys-register",
+        "description": "",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "9c67adb8-ae12-43ad-a3f4-2bc275fc888a",
+        "attributes": {}
+      },
+      {
         "id": "e83ea1a6-dd74-4e8c-91ce-44c601d86db3",
         "name": "trustee-read",
         "description": "",
@@ -2394,6 +2403,13 @@
         "composite": false,
         "clientRole": false,
         "attributes": {}
+      },
+      {
+        "name": "tenant-reset",
+        "description": "Reset the tenant to before its first configuration package",
+        "composite": false,
+        "clientRole": false,
+        "attributes": {}
       }
     ],
     "client": {
@@ -2859,6 +2875,7 @@
         "election-event-areas-tab",
         "tenant-create",
         "tenant-delete",
+        "tenant-reset",
         "communication-template-read",
         "tenant-write",
         "election-event-logs-tab",
@@ -3341,6 +3358,58 @@
       "groups": []
     },
     {
+      "id": "ba5a2787-429b-4429-8a4c-64cb05471bea",
+      "username": "service-account-trustee1-runner",
+      "emailVerified": false,
+      "createdTimestamp": 1795914255000,
+      "enabled": true,
+      "totp": false,
+      "attributes": {
+        "trustee": [
+          "trustee1"
+        ],
+        "tenant-id": [
+          "90505c8a-23a9-4cdf-a26b-4e19f6a097d5"
+        ]
+      },
+      "serviceAccountClientId": "trustee1-runner",
+      "disableableCredentialTypes": [],
+      "requiredActions": [],
+      "realmRoles": [
+        "default-roles-electoral-process",
+        "trustee-ceremony",
+        "trustee-keys-register"
+      ],
+      "notBefore": 0,
+      "groups": []
+    },
+    {
+      "id": "b55a8715-f26e-4b8b-9cc9-3f7dea2db039",
+      "username": "service-account-trustee2-runner",
+      "emailVerified": false,
+      "createdTimestamp": 1795914255000,
+      "enabled": true,
+      "totp": false,
+      "attributes": {
+        "trustee": [
+          "trustee2"
+        ],
+        "tenant-id": [
+          "90505c8a-23a9-4cdf-a26b-4e19f6a097d5"
+        ]
+      },
+      "serviceAccountClientId": "trustee2-runner",
+      "disableableCredentialTypes": [],
+      "requiredActions": [],
+      "realmRoles": [
+        "default-roles-electoral-process",
+        "trustee-ceremony",
+        "trustee-keys-register"
+      ],
+      "notBefore": 0,
+      "groups": []
+    },
+    {
       "id": "b2cc4af1-718d-490b-af36-66c957fea791",
       "username": "trustee1",
       "firstName": "Test Trustee",
@@ -3472,6 +3541,20 @@
       "client": "sequent-trustee-runner",
       "roles": [
         "trustee-ceremony"
+      ]
+    },
+    {
+      "client": "trustee1-runner",
+      "roles": [
+        "trustee-ceremony",
+        "trustee-keys-register"
+      ]
+    },
+    {
+      "client": "trustee2-runner",
+      "roles": [
+        "trustee-ceremony",
+        "trustee-keys-register"
       ]
     },
     {
@@ -3811,6 +3894,302 @@
       ]
     },
     {
+      "id": "d457b309-5872-496b-a22c-c36bfbf246b5",
+      "clientId": "trustee1-runner",
+      "name": "Sealed trustee runner trustee1 (default dev tenant)",
+      "description": "Client credentials only. Ships disabled, without a secret; the e2e set-up enables it with a secret of its own.",
+      "rootUrl": "",
+      "adminUrl": "",
+      "baseUrl": "",
+      "surrogateAuthRequired": false,
+      "enabled": false,
+      "alwaysDisplayInConsole": false,
+      "clientAuthenticatorType": "client-secret",
+      "redirectUris": [],
+      "webOrigins": [],
+      "notBefore": 0,
+      "bearerOnly": false,
+      "consentRequired": false,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "publicClient": false,
+      "frontchannelLogout": false,
+      "protocol": "openid-connect",
+      "attributes": {
+        "client.secret.creation.time": "1795914255",
+        "oauth2.device.authorization.grant.enabled": "false",
+        "oidc.ciba.grant.enabled": "false",
+        "use.refresh.tokens": "false",
+        "client_credentials.use_refresh_token": "false",
+        "client.use.lightweight.access.token.enabled": "false",
+        "display.on.consent.screen": "false"
+      },
+      "authenticationFlowBindingOverrides": {},
+      "fullScopeAllowed": false,
+      "nodeReRegistrationTimeout": -1,
+      "protocolMappers": [
+        {
+          "id": "caff7e72-2be3-473e-96c6-af54115b2fa1",
+          "name": "x-hasura-tenant-id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "introspection.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "user.attribute": "tenant-id",
+            "id.token.claim": "true",
+            "lightweight.claim": "false",
+            "access.token.claim": "true",
+            "claim.name": "https://hasura\\.io/jwt/claims.x-hasura-tenant-id",
+            "jsonType.label": "String"
+          }
+        },
+        {
+          "id": "dd8586bc-4fae-49b1-aa7c-04db4ea86341",
+          "name": "x-hasura-default-role",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-hardcoded-claim-mapper",
+          "consentRequired": false,
+          "config": {
+            "introspection.token.claim": "true",
+            "claim.value": "trustee-ceremony",
+            "userinfo.token.claim": "true",
+            "id.token.claim": "true",
+            "lightweight.claim": "false",
+            "access.token.claim": "true",
+            "claim.name": "https://hasura\\.io/jwt/claims.x-hasura-default-role",
+            "jsonType.label": "String",
+            "access.tokenResponse.claim": "false"
+          }
+        },
+        {
+          "id": "3606c736-2de7-419e-bdec-fcff5a02f395",
+          "name": "x-hasura-allowed-roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "multivalued": "true",
+            "userinfo.token.claim": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "claim.name": "https://hasura\\.io/jwt/claims.x-hasura-allowed-roles",
+            "jsonType.label": "String"
+          }
+        },
+        {
+          "id": "cdc795a8-2d7b-46c1-a4be-de228bea528f",
+          "name": "x-hasura-permission-labels",
+          "protocol": "openid-connect",
+          "protocolMapper": "hasura-multivalued-oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "introspection.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "user.attribute": "permission_labels",
+            "id.token.claim": "true",
+            "lightweight.claim": "false",
+            "access.token.claim": "true",
+            "claim.name": "https://hasura\\.io/jwt/claims.x-hasura-permission-labels",
+            "jsonType.label": "String"
+          }
+        },
+        {
+          "id": "364f1acb-fca7-41f1-bda0-3062544c8c1b",
+          "name": "x-hasura-user-id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-property-mapper",
+          "consentRequired": false,
+          "config": {
+            "introspection.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "user.attribute": "id",
+            "id.token.claim": "true",
+            "lightweight.claim": "false",
+            "access.token.claim": "true",
+            "claim.name": "https://hasura\\.io/jwt/claims.x-hasura-user-id",
+            "jsonType.label": "String"
+          }
+        },
+        {
+          "id": "d3ded084-cfc3-4839-b5cd-d82ed56ecdd5",
+          "name": "trustee",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "introspection.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "user.attribute": "trustee",
+            "id.token.claim": "true",
+            "lightweight.claim": "false",
+            "access.token.claim": "true",
+            "claim.name": "trustee",
+            "jsonType.label": "String"
+          }
+        }
+      ],
+      "defaultClientScopes": [
+        "web-origins",
+        "acr",
+        "profile",
+        "roles",
+        "email"
+      ],
+      "optionalClientScopes": []
+    },
+    {
+      "id": "278f6dbd-c702-49cb-b41d-18f5eadbffcd",
+      "clientId": "trustee2-runner",
+      "name": "Sealed trustee runner trustee2 (default dev tenant)",
+      "description": "Client credentials only. Ships disabled, without a secret; the e2e set-up enables it with a secret of its own.",
+      "rootUrl": "",
+      "adminUrl": "",
+      "baseUrl": "",
+      "surrogateAuthRequired": false,
+      "enabled": false,
+      "alwaysDisplayInConsole": false,
+      "clientAuthenticatorType": "client-secret",
+      "redirectUris": [],
+      "webOrigins": [],
+      "notBefore": 0,
+      "bearerOnly": false,
+      "consentRequired": false,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "publicClient": false,
+      "frontchannelLogout": false,
+      "protocol": "openid-connect",
+      "attributes": {
+        "client.secret.creation.time": "1795914255",
+        "oauth2.device.authorization.grant.enabled": "false",
+        "oidc.ciba.grant.enabled": "false",
+        "use.refresh.tokens": "false",
+        "client_credentials.use_refresh_token": "false",
+        "client.use.lightweight.access.token.enabled": "false",
+        "display.on.consent.screen": "false"
+      },
+      "authenticationFlowBindingOverrides": {},
+      "fullScopeAllowed": false,
+      "nodeReRegistrationTimeout": -1,
+      "protocolMappers": [
+        {
+          "id": "2b3fc1a0-b620-47e3-9709-762949fca90e",
+          "name": "x-hasura-tenant-id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "introspection.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "user.attribute": "tenant-id",
+            "id.token.claim": "true",
+            "lightweight.claim": "false",
+            "access.token.claim": "true",
+            "claim.name": "https://hasura\\.io/jwt/claims.x-hasura-tenant-id",
+            "jsonType.label": "String"
+          }
+        },
+        {
+          "id": "03c83f38-1e52-485b-afd1-2419a690ddcd",
+          "name": "x-hasura-default-role",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-hardcoded-claim-mapper",
+          "consentRequired": false,
+          "config": {
+            "introspection.token.claim": "true",
+            "claim.value": "trustee-ceremony",
+            "userinfo.token.claim": "true",
+            "id.token.claim": "true",
+            "lightweight.claim": "false",
+            "access.token.claim": "true",
+            "claim.name": "https://hasura\\.io/jwt/claims.x-hasura-default-role",
+            "jsonType.label": "String",
+            "access.tokenResponse.claim": "false"
+          }
+        },
+        {
+          "id": "b28a376f-d2d0-4dc3-a29f-ddc80a3819d4",
+          "name": "x-hasura-allowed-roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "multivalued": "true",
+            "userinfo.token.claim": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "claim.name": "https://hasura\\.io/jwt/claims.x-hasura-allowed-roles",
+            "jsonType.label": "String"
+          }
+        },
+        {
+          "id": "2bfc1524-6836-445b-84f5-b30365d7ffd3",
+          "name": "x-hasura-permission-labels",
+          "protocol": "openid-connect",
+          "protocolMapper": "hasura-multivalued-oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "introspection.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "user.attribute": "permission_labels",
+            "id.token.claim": "true",
+            "lightweight.claim": "false",
+            "access.token.claim": "true",
+            "claim.name": "https://hasura\\.io/jwt/claims.x-hasura-permission-labels",
+            "jsonType.label": "String"
+          }
+        },
+        {
+          "id": "210cebb9-6c57-4979-988b-ab348739bc5c",
+          "name": "x-hasura-user-id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-property-mapper",
+          "consentRequired": false,
+          "config": {
+            "introspection.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "user.attribute": "id",
+            "id.token.claim": "true",
+            "lightweight.claim": "false",
+            "access.token.claim": "true",
+            "claim.name": "https://hasura\\.io/jwt/claims.x-hasura-user-id",
+            "jsonType.label": "String"
+          }
+        },
+        {
+          "id": "9db44462-ce2f-4e8a-887c-6bfeb7ab9b6d",
+          "name": "trustee",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "introspection.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "user.attribute": "trustee",
+            "id.token.claim": "true",
+            "lightweight.claim": "false",
+            "access.token.claim": "true",
+            "claim.name": "trustee",
+            "jsonType.label": "String"
+          }
+        }
+      ],
+      "defaultClientScopes": [
+        "web-origins",
+        "acr",
+        "profile",
+        "roles",
+        "email"
+      ],
+      "optionalClientScopes": []
+    },
+    {
       "id": "9b9a6253-b861-46f7-b9e3-ee43ad2ad216",
       "clientId": "account",
       "name": "${client_account}",
@@ -4117,7 +4496,8 @@
         "address",
         "phone",
         "offline_access",
-        "microprofile-jwt"
+        "microprofile-jwt",
+        "trustee-keys"
       ]
     },
     {
@@ -5482,6 +5862,49 @@
           }
         }
       ]
+    },
+    {
+      "id": "5c1267f3-b6a8-4232-9802-b7e55390980f",
+      "name": "trustee-keys",
+      "description": "Step-up sign-in of a trustee's member that opens the trustee's sealed keys",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "id": "fbed819b-83ad-4086-90d1-cbd23794c352",
+          "name": "sequent-trustee-keys audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.custom.audience": "sequent-trustee-keys",
+            "id.token.claim": "false",
+            "lightweight.claim": "false",
+            "access.token.claim": "true",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "id": "06168ebd-e2a6-4ab8-a4e8-1a8f62384429",
+          "name": "tenant-id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "introspection.token.claim": "true",
+            "userinfo.token.claim": "false",
+            "user.attribute": "tenant-id",
+            "id.token.claim": "false",
+            "lightweight.claim": "false",
+            "access.token.claim": "true",
+            "claim.name": "tenant-id",
+            "jsonType.label": "String"
+          }
+        }
+      ]
     }
   ],
   "defaultDefaultClientScopes": [
@@ -6374,6 +6797,33 @@
       ]
     },
     {
+      "id": "62189a81-7af5-40b4-846b-734318531988",
+      "alias": "advanced / gold-mfa condition",
+      "description": "",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticatorConfig": "gold-mfa",
+          "authenticator": "conditional-level-of-authentication",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 0,
+          "autheticatorFlow": false,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "auth-otp-form",
+          "authenticatorFlow": false,
+          "requirement": "REQUIRED",
+          "priority": 1,
+          "autheticatorFlow": false,
+          "userSetupAllowed": false
+        }
+      ]
+    },
+    {
       "id": "9e885c09-fc4c-49c3-a5ee-327d73423540",
       "alias": "basic / silver condition",
       "description": "",
@@ -6931,6 +7381,14 @@
           "autheticatorFlow": true,
           "flowAlias": "advanced / gold condition",
           "userSetupAllowed": false
+        },
+        {
+          "authenticatorFlow": true,
+          "requirement": "CONDITIONAL",
+          "priority": 22,
+          "autheticatorFlow": true,
+          "flowAlias": "advanced / gold-mfa condition",
+          "userSetupAllowed": false
         }
       ]
     },
@@ -7100,6 +7558,14 @@
       "alias": "gold",
       "config": {
         "loa-condition-level": "2",
+        "loa-max-age": "0"
+      }
+    },
+    {
+      "id": "ff9fe402-4d70-4dbd-afcb-539077aefe68",
+      "alias": "gold-mfa",
+      "config": {
+        "loa-condition-level": "3",
         "loa-max-age": "0"
       }
     },
@@ -7432,7 +7898,7 @@
     "parRequestUriLifespan": "60",
     "clientSessionMaxLifespan": "0",
     "frontendUrl": "",
-    "acr.loa.map": "{\"silver\":\"1\",\"gold\":\"2\"}"
+    "acr.loa.map": "{\"silver\":\"1\",\"gold\":\"2\",\"gold-mfa\":\"3\"}"
   },
   "keycloakVersion": "24.0.5",
   "userManagedAccessAllowed": false,

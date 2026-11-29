@@ -3,6 +3,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::services::date::ISO8601;
 use crate::types::permissions::Permissions;
+use crate::types::trustee_keys::{
+    TRUSTEE_KEYS_AUDIENCE, TRUSTEE_KEYS_MAX_AUTH_AGE_SECONDS,
+    TRUSTEE_KEYS_PORTAL_CLIENT,
+};
 use anyhow::{anyhow, Result};
 use base64::engine::general_purpose;
 use base64::Engine;
@@ -11,7 +15,12 @@ use serde;
 use serde::{Deserialize, Serialize};
 use serde_json;
 use std::collections::HashMap;
+use std::fmt;
 use tracing::{info, instrument, warn};
+
+/// How far ahead of the server's clock a trustee keys step-up's `auth_time`
+/// may be, for drift between the identity provider's clock and the server's.
+const TRUSTEE_KEYS_MAX_AUTH_TIME_SKEW_SECONDS: i64 = 30;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct JwtRolesAccess {
@@ -120,6 +129,7 @@ pub fn decode_permission_labels(claims: &JwtClaims) -> Vec<String> {
 /**
  * Returns true only if the JWT has gold permissions and the JWT
  * authentication is fresh, i.e. performed less than 60 seconds ago.
+ * The gold-mfa step-up, which also asks for an OTP, counts as gold.
  */
 #[instrument(skip_all)]
 pub fn has_gold_permission(claims: &JwtClaims) -> bool {
@@ -156,8 +166,93 @@ pub fn has_gold_permission_at(
     let freshness_limit = now - Duration::seconds(60);
     let is_fresh = auth_time_local > freshness_limit;
     warn!("is_fresh={is_fresh:?}, auth_time_local={auth_time_local:?}, freshness_limit={freshness_limit:?}");
-    let is_gold = claims.acr == Permissions::GOLD.to_string();
-    is_fresh && is_gold
+    is_fresh && is_gold_level(&claims.acr)
+}
+
+/// Whether a sign-in at `acr` is at least gold. The gold-mfa step-up, which
+/// also asks for an OTP, counts as gold.
+pub fn is_gold_level(acr: &str) -> bool {
+    [Permissions::GOLD, Permissions::GOLD_MFA]
+        .iter()
+        .any(|level| acr == level.to_string())
+}
+
+/// Why a token is not a step-up for trustee keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrusteeKeysStepUpError {
+    /// The sign-in was not at the `gold-mfa` level.
+    NotStepUp,
+    /// The token has no `auth_time`, or the sign-in is more than
+    /// [`TRUSTEE_KEYS_MAX_AUTH_AGE_SECONDS`] old or more than 30 seconds
+    /// ahead of the clock.
+    Stale,
+    /// The token was not issued for [`TRUSTEE_KEYS_AUDIENCE`].
+    MissingAudience,
+    /// The token was issued to a client other than
+    /// [`TRUSTEE_KEYS_PORTAL_CLIENT`].
+    WrongClient,
+    /// The token names no trustee.
+    NotATrustee,
+}
+
+impl fmt::Display for TrusteeKeysStepUpError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::NotStepUp => "the sign-in was not a gold-mfa step-up",
+            Self::Stale => "the step-up sign-in is not recent",
+            Self::MissingAudience => "the token is not for trustee keys",
+            Self::WrongClient => "the token is not from the Admin Portal",
+            Self::NotATrustee => "the token names no trustee",
+        })
+    }
+}
+
+impl std::error::Error for TrusteeKeysStepUpError {}
+
+/// Whether `claims`, already verified, are a step-up for trustee keys at
+/// `now`: a trustee's member who signed in again at the `gold-mfa` level in
+/// the Admin Portal, for the trustee keys audience, at most
+/// [`TRUSTEE_KEYS_MAX_AUTH_AGE_SECONDS`] ago. Only `auth_time` dates the
+/// sign-in: `iat` is renewed by a refresh without one.
+pub fn trustee_keys_step_up_at(
+    claims: &JwtClaims,
+    now: DateTime<Local>,
+) -> Result<(), TrusteeKeysStepUpError> {
+    if claims.acr != Permissions::GOLD_MFA.to_string() {
+        return Err(TrusteeKeysStepUpError::NotStepUp);
+    }
+    let auth_time = claims.auth_time.ok_or(TrusteeKeysStepUpError::Stale)?;
+    let age = now
+        .timestamp()
+        .checked_sub(auth_time)
+        .ok_or(TrusteeKeysStepUpError::Stale)?;
+    if !(-TRUSTEE_KEYS_MAX_AUTH_TIME_SKEW_SECONDS
+        ..=TRUSTEE_KEYS_MAX_AUTH_AGE_SECONDS)
+        .contains(&age)
+    {
+        return Err(TrusteeKeysStepUpError::Stale);
+    }
+    if !names_audience(claims.aud.as_ref(), TRUSTEE_KEYS_AUDIENCE) {
+        return Err(TrusteeKeysStepUpError::MissingAudience);
+    }
+    if claims.azp != TRUSTEE_KEYS_PORTAL_CLIENT {
+        return Err(TrusteeKeysStepUpError::WrongClient);
+    }
+    if claims.trustee.as_deref().is_none_or(str::is_empty) {
+        return Err(TrusteeKeysStepUpError::NotATrustee);
+    }
+    Ok(())
+}
+
+/// Whether `aud`, a single audience or a list, names `audience`.
+fn names_audience(aud: Option<&StringOrVec>, audience: &str) -> bool {
+    match aud {
+        Some(StringOrVec::Single(aud)) => aud == audience,
+        Some(StringOrVec::Multiple(auds)) => {
+            auds.iter().any(|aud| aud == audience)
+        }
+        None => false,
+    }
 }
 
 #[cfg(test)]
@@ -170,6 +265,15 @@ mod tests {
     use serde::{Deserialize, Serialize};
     #[derive(Debug, Serialize, Deserialize)]
     struct Claims {}
+
+    #[test]
+    fn the_gold_mfa_step_up_counts_as_gold_and_nothing_weaker_does() {
+        assert!(is_gold_level("gold"));
+        assert!(is_gold_level("gold-mfa"));
+        for weaker in ["silver", "1", "", "Gold"] {
+            assert!(!is_gold_level(weaker), "{weaker}");
+        }
+    }
 
     #[test]
     fn test_jwt() {

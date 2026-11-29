@@ -14,6 +14,7 @@ use crate::services::{
 use chrono::{DateTime, Utc};
 use reqwest::{Certificate, Client, Identity, Url};
 use rocket::{serde::json::Json, State};
+use sequent_core::services::jwt::is_gold_level;
 use sequent_core::types::permissions::Permissions;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -117,7 +118,7 @@ fn fresh_gold(
     now: DateTime<Utc>,
 ) -> Option<DateTime<Utc>> {
     let time = DateTime::from_timestamp(auth_time?, 0)?;
-    (acr == Permissions::GOLD.to_string()
+    (is_gold_level(acr)
         && time <= now
         && now.signed_duration_since(time) < chrono::Duration::seconds(60))
     .then_some(time)

@@ -1209,6 +1209,7 @@ impl PackageTarget for PlatformTarget {
                         &trustee.name,
                         &trustee.signing_public_key,
                         &trustee.share_encryption_public_key,
+                        None,
                     )
                     .await?;
                     registered.push(json!({"name": trustee.name, "id": id}));

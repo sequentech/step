@@ -71,7 +71,60 @@ const galegoTranslation: TranslationType = {
                 "no-tenant": "O ficheiro debe indicar o seu tenant (tenant_id).",
             },
         },
-        configurationPackage: englishTranslation.translations.configurationPackage,
+        configurationPackage: {
+            ...englishTranslation.translations.configurationPackage,
+            reset: {
+                title: "Zona de perigo",
+                explain:
+                    "Restablecer devolve este inquilino a como estaba antes do seu primeiro paquete de configuración: elimínanse os seus eventos electorais, votantes, axustes importados, contas de persoal e os ficheiros que usan, para poder importar de novo o paquete e a súa lista de asinantes. Consérvanse o rexistro propio do inquilino e a constancia deste restablecemento.",
+                unfinished:
+                    "Un restablecemento deste inquilino non rematou. O inquilino non admite cambios ata que remate: execútao de novo para rematalo.",
+                noBaselineHint:
+                    "O restablecemento está dispoñible para inquilinos que non tiñan ningún evento electoral cando se subiu o seu primeiro paquete de configuración, despois de introducir esta función.",
+                open: "Restablecer inquilino…",
+                finish: "Rematar o restablecemento…",
+                dialogTitle: "Restablecer o inquilino",
+                loading: "Comprobando que eliminaría un restablecemento…",
+                running:
+                    "Restablecendo o inquilino. Pode tardar uns minutos; mantén esta xanela aberta para ver o resultado.",
+                succeeded:
+                    "O inquilino restableceuse. Podes importar de novo o paquete de configuración e a súa lista de asinantes.",
+                failed: "O restablecemento non rematou. O inquilino segue bloqueado ata que remate un: execútao de novo.",
+                previewFailed: "Non se puido ler que borraría un restablecemento.",
+                retry: "Tentar de novo",
+                unknown:
+                    "Non se pode ler o progreso do restablecemento, así que non se sabe se rematou. Compróbao de novo, ou pecha e volve abrir esta páxina.",
+                checkAgain: "Comprobar de novo",
+                willDelete:
+                    "Eliminaranse {{events}} evento(s) electoral(is) e {{rows}} rexistro(s), cos seus votantes, papeletas, rexistros, ficheiros e dominios de acceso. Non se pode desfacer.",
+                keeps: "Consérvase: o propio inquilino, o seu rexistro, a súa configuración de sinatura e as contas de persoal e axustes que tiña antes do seu primeiro paquete de configuración.",
+                freshLogin:
+                    "Inicia sesión de novo para confirmar a túa identidade antes de restablecer.",
+                signIn: "Iniciar sesión de novo",
+                erasePhrase:
+                    "Emitíronse ou seláronse papeletas. Para borralas tamén, escribe {{phrase}}",
+                confirmLabel: "Escribe {{slug}} para confirmar",
+                confirm: "Restablecer inquilino",
+                cancel: "Cancelar",
+                close: "Pechar",
+                noTask: "O servidor non devolveu a tarefa de restablecemento.",
+                refusal: {
+                    disabled: "Os restablecementos están desactivados neste despregamento.",
+                    super_admin_tenant:
+                        "O inquilino de administración non se pode restablecer mentres existan outros inquilinos.",
+                    no_baseline:
+                        "Non se rexistrou o estado previo á importación deste inquilino: o seu primeiro paquete de configuración importouse antes de que existisen os restablecementos, ou xa tiña entón un evento electoral.",
+                    nothing_to_reset: "Aínda non se importou nada neste inquilino.",
+                    task_running: "Agarda a que remate a tarefa en curso: {{name}}.",
+                    voting_open: "A votación está aberta en {{event}}. Péchaa primeiro.",
+                    locked_down: "{{event}} está bloqueado.",
+                    ballots:
+                        "Emitíronse ({{cast}}) ou seláronse ({{sealed}}) papeletas. Este despregamento non permite borralas.",
+                    ballots_overridable:
+                        "Emitíronse ({{cast}}) ou seláronse ({{sealed}}) papeletas. Escribe a frase de abaixo para borralas tamén.",
+                },
+            },
+        },
         ballotPrivacy: englishTranslation.translations.ballotPrivacy,
         readiness: {
             close: "Pechar",
@@ -2480,6 +2533,8 @@ const galegoTranslation: TranslationType = {
                 "tenant-read": "Leer Inquilino",
                 "tenant-write": "Editar Inquilino",
                 "tenant-delete": "Eliminar Inquilino",
+                "tenant-reset":
+                    "Restablecer o inquilino a antes do seu primeiro paquete de configuración",
                 "election-event-create": "Crear Evento Electoral",
                 "election-event-read": "Leer Evento Electoral",
                 "election-event-write": "Editar Evento Electoral",
@@ -3204,24 +3259,69 @@ const galegoTranslation: TranslationType = {
         },
         keysGeneration: {
             ...englishTranslation.translations.keysGeneration,
+            startStep: {
+                ...englishTranslation.translations.keysGeneration.startStep,
+                one: "<strong>Descarga</strong> o ficheiro de custodia.",
+                sealedTwo:
+                    "Garda dúas copias do teu <strong>ficheiro de custodia</strong> en lugares seguros distintos.",
+                sealedThree:
+                    "<strong>Volve cargalo</strong> e inicia sesión de novo co teu contrasinal e o código do teu autenticador; o teu servidor custodio abre as claves e crea unha proba de custodia asinada. Completa calquera sinatura de aprobación requirida.",
+            },
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
+                subtitle:
+                    "Garda este ficheiro de custodia para confirmar a custodia e para os recontos futuros:",
+                downloaded: "Ficheiro de custodia descargado correctamente.",
+                sealing:
+                    "O teu ficheiro de custodia estase a preparar. A descarga comezará en canto estea listo…",
+                sealingTimeout:
+                    "O teu ficheiro de custodia aínda non está listo. Volve tentar a descarga nuns minutos.",
                 title: "Descargar ficheiro de custodia",
                 downloadButton: "Descargar ficheiro de custodia",
                 confirmdDialog: {
                     ...englishTranslation.translations.keysGeneration.downloadStep.confirmdDialog,
+                    sealedDescription:
+                        "Garda dúas copias do ficheiro de custodia en lugares seguros distintos. Sen el, o teu custodio non poderá participar nun reconto.",
                     title: "Gardar o ficheiro de custodia",
                 },
             },
             checkStep: {
                 ...englishTranslation.translations.keysGeneration.checkStep,
                 subtitle: "Carga o ficheiro de custodia gardado ou unha proba de custodia asinada:",
+                sealedSubtitle: "Carga o ficheiro de custodia gardado:",
                 required: "É necesario confirmar a custodia",
                 reconfirmButton: "Confirmar de novo a custodia (opcional)",
                 reconfirmDescription:
                     "A túa custodia xa está confirmada. Esta confirmación adicional é opcional.",
             },
             serverCustody: {
+                stepUpRedirect:
+                    "Levámoste a iniciar sesión de novo co teu contrasinal e o teu autenticador…",
+                stepUpRequired:
+                    "Inicia sesión de novo co teu contrasinal e o teu autenticador para abrir o teu ficheiro de custodia.",
+                signInAgain:
+                    "O teu inicio de sesión xa non permite abrir o teu ficheiro de custodia. Inicia sesión de novo para continuar.",
+                signInAgainButton: "Iniciar sesión de novo",
+                fileRefused:
+                    "O HSM negouse a abrir este ficheiro para ti. Comproba que é o ficheiro de custodia do teu custodio.",
+                fileDamaged:
+                    "Este ficheiro de custodia está danado ou non se creou para as claves do teu custodio. Carga unha das túas copias gardadas.",
+                keysNotHeld:
+                    "O teu servidor custodio non ten as claves que precisa este paso. Pídelle a un operador que o revise.",
+                hsmUnavailable:
+                    "O HSM non puido abrir agora o teu ficheiro de custodia. Téntao de novo nuns minutos.",
+                wrongFile:
+                    "Este non é o ficheiro de custodia do teu custodio para esta cerimonia de claves.",
+                custodyMismatch:
+                    "Este ficheiro non corresponde ao xeito en que o teu custodio garda as claves. Carga o ficheiro de custodia que descargaches na cerimonia de claves.",
+                sealedKeysPending:
+                    "O teu ficheiro de custodia aínda se está a preparar. Téntao de novo nun minuto.",
+                sealedDownloadInstructions:
+                    "Este ficheiro de custodia contén as claves do teu custodio, cifradas polo HSM da plataforma. Non serve sen ese HSM e sen o teu inicio de sesión con contrasinal e autenticador. Garda dúas copias en lugares seguros distintos; sen el, o teu custodio non poderá participar nun reconto.",
+                sealedUploadInstructions:
+                    "Carga o teu ficheiro de custodia gardado. Iniciarás sesión de novo co teu contrasinal e o teu autenticador; despois a plataforma abrirao e confirmará a túa custodia.",
+                sealedTallyInstructions:
+                    "Carga o ficheiro de custodia gardado durante a cerimonia de claves. Iniciarás sesión de novo co teu contrasinal e o teu autenticador; despois a plataforma abrirao para este reconto.",
                 recoveryInstructions:
                     "Se importou este evento electoral ou perdeu o ficheiro gardado, descargue aquí o ficheiro de custodia actual. Gárdeo e logo cárgueo a continuación.",
                 fileFormat: "Formato admitido: JSON",

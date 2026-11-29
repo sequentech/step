@@ -9,8 +9,12 @@ use crate::services::dependencies::HarvestServices;
 use crate::types::error_response::{ErrorCode, ErrorResponse, JsonError};
 use protocol_board::{TrusteeActionResult, TrusteeEventUpdates};
 use rocket::{http::Status, serde::json::Json, State};
+use sequent_core::services::connection::BearerToken;
 use sequent_core::{services::jwt::JwtClaims, types::permissions::Permissions};
 use serde::Serialize;
+use windmill::services::trustee_registration::{
+    self, TrusteeKeysError, TrusteeKeysRegistration, TRUSTEE_KEYS_REGISTERED,
+};
 use windmill::services::trustee_updates::{
     self, ServerCustodyInput, ServerCustodyReply,
 };
@@ -51,14 +55,26 @@ pub async fn trustee_event_updates(
     Ok(Json(updates))
 }
 
-/// An authenticated file upload requests work, never a ceremony completion.
-#[post("/trustee/request-server-custody", format = "json", data = "<body>")]
-pub async fn request_server_custody(
-    body: Json<ServerCustodyInput>,
+#[derive(Serialize)]
+pub struct TrusteeKeysRegistrationReply {
+    status: String,
+}
+
+/// A trustee runner whose keys are sealed registers the public keys of the
+/// identity new keys ceremonies take.
+#[post("/trustee/register-keys", format = "json", data = "<body>")]
+pub async fn register_trustee_keys(
+    body: Json<TrusteeKeysRegistration>,
     claims: JwtClaims,
     services: &State<HarvestServices>,
-) -> Result<Json<ServerCustodyReply>, JsonError> {
-    authorization(&claims)?;
+) -> Result<Json<TrusteeKeysRegistrationReply>, JsonError> {
+    authorize(
+        &claims,
+        true,
+        Some(claims.hasura_claims.tenant_id.clone()),
+        vec![Permissions::TRUSTEE_KEYS_REGISTER],
+    )
+    .map_err(refusal)?;
     let mut db = services
         .databases
         .hasura()
@@ -67,20 +83,65 @@ pub async fn request_server_custody(
         .await
         .map_err(internal)?;
     let tx = db.transaction().await.map_err(internal)?;
-    audit::act_for(&tx, &claims).await.map_err(refusal)?;
+    let status = match trustee_registration::register_trustee_keys(
+        &tx,
+        &claims,
+        body.into_inner(),
+    )
+    .await
+    {
+        Ok(_) => {
+            tx.commit().await.map_err(internal)?;
+            TRUSTEE_KEYS_REGISTERED
+        }
+        Err(error) => error
+            .downcast_ref::<TrusteeKeysError>()
+            .and_then(|error| error.registration_status())
+            .ok_or_else(|| refused(error))?,
+    };
+    Ok(Json(TrusteeKeysRegistrationReply {
+        status: status.to_string(),
+    }))
+}
+
+/// An authenticated file upload requests work, never a ceremony completion.
+/// A sealed keys file also passes the member's step-up token on to the
+/// trustee's runner.
+#[post("/trustee/request-server-custody", format = "json", data = "<body>")]
+pub async fn request_server_custody(
+    body: Json<ServerCustodyInput>,
+    bearer: BearerToken,
+    services: &State<HarvestServices>,
+) -> Result<Json<ServerCustodyReply>, JsonError> {
+    let claims = &bearer.claims;
+    authorization(claims)?;
+    let mut db = services
+        .databases
+        .hasura()
+        .await
+        .get()
+        .await
+        .map_err(internal)?;
+    let tx = db.transaction().await.map_err(internal)?;
+    audit::act_for(&tx, claims).await.map_err(refusal)?;
     if let Some(id) = &body.tally_session_id {
         authorize_tally_session_permission_labels(
             &tx,
-            &claims,
+            claims,
             &body.election_event_id,
             id,
         )
         .await
         .map_err(refusal)?;
     }
-    let reply = trustee_updates::request_server_custody(&tx, &claims, &body)
-        .await
-        .map_err(refused)?;
+    let token = body
+        .sealed_trustee_keys_json
+        .as_ref()
+        .map(|_| bearer.token());
+    let reply =
+        trustee_updates::request_server_custody(&tx, claims, &body, token)
+            .await
+            .map_err(refused)?;
     tx.commit().await.map_err(internal)?;
     kick_audit_log_outbox();
     Ok(Json(reply))
@@ -129,12 +190,19 @@ fn internal(error: impl std::fmt::Display) -> JsonError {
         ErrorCode::InternalServerError,
     )
 }
-fn refused(error: impl std::fmt::Display) -> JsonError {
-    ErrorResponse::new(
-        Status::BadRequest,
-        &error.to_string(),
-        ErrorCode::InvalidTrusteeAction,
-    )
+fn refused(error: anyhow::Error) -> JsonError {
+    let code = match error.downcast_ref::<TrusteeKeysError>() {
+        Some(TrusteeKeysError::StepUp) => ErrorCode::TrusteeKeysStepUpRequired,
+        Some(TrusteeKeysError::WrongFile) => ErrorCode::TrusteeKeysWrongFile,
+        Some(TrusteeKeysError::CustodyMismatch) => {
+            ErrorCode::TrusteeKeysCustodyMismatch
+        }
+        Some(TrusteeKeysError::SealedKeysPending) => {
+            ErrorCode::SealedKeysPending
+        }
+        _ => ErrorCode::InvalidTrusteeAction,
+    };
+    ErrorResponse::new(Status::BadRequest, &error.to_string(), code)
 }
 
 #[cfg(test)]
@@ -143,9 +211,9 @@ mod tests {
 
     #[get("/refusal")]
     fn refusal_route() -> JsonError {
-        refused(
-            "The ceremony file does not match this trustee and key ceremony",
-        )
+        refused(anyhow::anyhow!(
+            "The ceremony file does not match this trustee and key ceremony"
+        ))
     }
 
     #[rocket::async_test]
@@ -167,14 +235,35 @@ mod tests {
         );
     }
 
-    fn trustee_header(
+    #[test]
+    fn sealed_keys_refusals_carry_the_codes_the_portal_reads() {
+        for (error, code) in [
+            (TrusteeKeysError::StepUp, "trustee-keys-step-up-required"),
+            (TrusteeKeysError::WrongFile, "trustee-keys-wrong-file"),
+            (
+                TrusteeKeysError::CustodyMismatch,
+                "trustee-keys-custody-mismatch",
+            ),
+            (TrusteeKeysError::SealedKeysPending, "sealed-keys-pending"),
+            (TrusteeKeysError::KeysInUse, "InvalidTrusteeAction"),
+        ] {
+            let rocket::response::status::Custom(status, Json(body)) =
+                refused(anyhow::Error::from(error));
+            assert_eq!(status, Status::BadRequest);
+            assert_eq!(body.extensions.code, code, "{error:?}");
+        }
+    }
+
+    fn bearer_header(
         event: &crate::route_services::rows::Event,
+        role: Permissions,
+        trustee: &str,
     ) -> rocket::http::Header<'static> {
         let mut claims =
             crate::test_claims::Claims::new(&event.tenant_id, "trustee-user")
-                .roles([Permissions::TRUSTEE_CEREMONY])
+                .roles([role])
                 .build();
-        claims.trustee = Some("alice".into());
+        claims.trustee = Some(trustee.into());
         rocket::http::Header::new(
             "Authorization",
             format!(
@@ -186,9 +275,21 @@ mod tests {
         )
     }
 
-    async fn custody_post<'c>(
-        client: &'c rocket::local::asynchronous::Client,
+    fn trustee_header(
         event: &crate::route_services::rows::Event,
+    ) -> rocket::http::Header<'static> {
+        bearer_header(event, Permissions::TRUSTEE_CEREMONY, "alice")
+    }
+
+    fn runner_header(
+        event: &crate::route_services::rows::Event,
+    ) -> rocket::http::Header<'static> {
+        bearer_header(event, Permissions::TRUSTEE_KEYS_REGISTER, "carol")
+    }
+
+    async fn post_with(
+        client: &rocket::local::asynchronous::Client,
+        header: rocket::http::Header<'static>,
         path: &str,
         body: &serde_json::Value,
     ) -> (Status, serde_json::Value) {
@@ -196,12 +297,21 @@ mod tests {
             client
                 .post(path)
                 .header(rocket::http::ContentType::JSON)
-                .header(trustee_header(event))
+                .header(header)
                 .body(body.to_string())
                 .dispatch()
                 .await,
         )
         .await
+    }
+
+    async fn custody_post(
+        client: &rocket::local::asynchronous::Client,
+        event: &crate::route_services::rows::Event,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> (Status, serde_json::Value) {
+        post_with(client, trustee_header(event), path, body).await
     }
 
     #[rocket::async_test]
@@ -311,9 +421,62 @@ mod tests {
         assert!(request
             .verifies(ready["custody_proof_json"].as_str().unwrap())
             .unwrap());
+        let sealed = json!({"election_event_id": event.election_event_id, "keys_ceremony_id": keys_id, "sealed_trustee_keys_json": "{}"});
+        let (status, error) = custody_post(
+            &client,
+            &event,
+            "/trustee/request-server-custody",
+            &sealed,
+        )
+        .await;
+        assert_eq!(status, Status::BadRequest);
+        assert_eq!(error["extensions"]["code"], "trustee-keys-wrong-file");
         let row = services.hasura.get().await.unwrap().query_one("SELECT execution_status,status FROM sequent_backend.keys_ceremony WHERE id=$1", &[&keys_id]).await.unwrap();
         assert_eq!(row.get::<_, String>(0), "IN_PROGRESS");
         assert_eq!(row.get::<_, Value>(1), initial_status);
+    }
+
+    #[rocket::async_test]
+    async fn a_runner_registers_its_sealed_keys_until_a_running_ceremony_uses_them(
+    ) {
+        use crate::route_services::{rows, Services};
+        use protocol_board::TrusteeSecrets;
+        use serde_json::json;
+        use uuid::Uuid;
+
+        let services = Services::on_test_database().await;
+        let client = services.client().await;
+        let event = rows::event(&services.hasura).await;
+        let tenant = Uuid::parse_str(&event.tenant_id).unwrap();
+        let event_id = Uuid::parse_str(&event.election_event_id).unwrap();
+        let public = TrusteeSecrets::generate().public_keys().unwrap();
+        let mut body = json!({
+            "signing_public_key": public.signing_public_key,
+            "share_encryption_public_key": public.share_encryption_public_key,
+            "keys_custody": "HSM_SEALED",
+        });
+        let path = "/trustee/register-keys";
+        assert_eq!(
+            post_with(&client, runner_header(&event), path, &body).await,
+            (Status::Ok, json!({"status": "REGISTERED"}))
+        );
+        let row = services.hasura.get().await.unwrap().query_one("SELECT id,public_key,share_encryption_public_key FROM sequent_backend.trustee WHERE tenant_id=$1 AND name='carol'", &[&tenant]).await.unwrap();
+        assert_eq!(row.get::<_, String>(1), public.signing_public_key);
+        assert_eq!(row.get::<_, String>(2), public.share_encryption_public_key);
+        let carol: Uuid = row.get(0);
+        rows::execute(&services.hasura, "INSERT INTO sequent_backend.keys_ceremony(id,tenant_id,election_event_id,trustee_ids,threshold,status,execution_status) VALUES ($1,$2,$3,$4,2,$5,'IN_PROGRESS')", &[&Uuid::new_v4(),&tenant,&event_id,&vec![carol, Uuid::new_v4()],&json!({"logs": [], "trustees": []})]).await;
+        assert_eq!(
+            post_with(&client, runner_header(&event), path, &body).await,
+            (Status::Ok, json!({"status": "TRUSTEE_KEYS_IN_USE"}))
+        );
+        body["keys_custody"] = json!("SELF_HELD");
+        let (status, error) =
+            post_with(&client, runner_header(&event), path, &body).await;
+        assert_eq!(status, Status::BadRequest);
+        assert_eq!(
+            error["extensions"]["code"],
+            "trustee-keys-custody-mismatch"
+        );
     }
 
     #[rocket::async_test]
@@ -349,6 +512,15 @@ mod tests {
         ] {
             responses.push(custody_post(&client, &event, path, &body).await);
         }
+        responses.push(
+            post_with(
+                &client,
+                runner_header(&event),
+                "/trustee/register-keys",
+                &json!({"signing_public_key":"signing","share_encryption_public_key":"encryption","keys_custody":"HSM_SEALED"}),
+            )
+            .await,
+        );
         for (status, body) in responses {
             assert_eq!(status, Status::InternalServerError);
             assert_eq!(

@@ -24,5 +24,6 @@ accounts with an Infobip address such as `https://x1z9yq.api.infobip.com`.
 
 An Airgap site with no explicit or saved mode uses `ANY`. Real accounts can
 reach their providers when the internet window opens. A saved or explicitly
-selected `MESSAGING=simulated` uses `FAKE_ONLY`. Keycloak's own SMS sender uses
-its separate deployment setting.
+selected `MESSAGING=simulated` uses `FAKE_ONLY`. On Airgap, Keycloak hands
+email and SMS codes to Harvest, which sends them through the event's
+configured messaging accounts.

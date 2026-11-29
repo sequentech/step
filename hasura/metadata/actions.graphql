@@ -16,6 +16,7 @@ type Mutation {
     ): PluginsRouteOutput!
     request_server_custody(object: jsonb!): jsonb!
     submit_trustee_action_result(result: jsonb!): TrusteeReportOutput!
+    register_trustee_keys(registration: jsonb!): TrusteeKeysRegistrationOutput!
 }
 
 type Query {
@@ -73,6 +74,10 @@ type TallyVerificationTranscript {
 
 type TrusteeReportOutput {
     accepted: Boolean!
+}
+
+type TrusteeKeysRegistrationOutput {
+    status: String!
 }
 
 type Query {
@@ -330,6 +335,18 @@ type Mutation {
 
 type Mutation {
     delete_tenant(tenant_id: String!): DeleteTenant
+}
+
+type Query {
+    tenant_reset_preview(tenant_id: String!): jsonb!
+}
+
+type Mutation {
+    reset_tenant(
+        tenant_id: String!
+        confirmation: String!
+        erase_ballots_confirmation: String
+    ): jsonb!
 }
 
 type Mutation {

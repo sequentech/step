@@ -394,6 +394,39 @@ const MAX_ACCOUNTS: usize = 32;
 const SALT_BYTES: usize = 16;
 const VERIFIER_BYTES: usize = 32;
 
+/// The group of a trustee's own login.
+pub const DEMO_LOGIN_TRUSTEE_GROUP: &str = "trustee";
+/// The group of an SBEI member's login.
+pub const DEMO_LOGIN_SBEI_GROUP: &str = "sbei";
+
+/// Which `trustee` a roster login's account may carry.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    Eq,
+    PartialEq,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum DemoLoginTrusteeAssignment {
+    /// Exactly the principal's own `trustee`: a trustee login's own name,
+    /// or none. Rosters written without an assignment mean this.
+    #[default]
+    Fixed,
+    /// None, or the name of one of the roster's trustee logins, as the
+    /// workbook's `trustee` column assigns it.
+    RosterTrustee,
+}
+
+impl DemoLoginTrusteeAssignment {
+    fn is_fixed(&self) -> bool {
+        *self == Self::Fixed
+    }
+}
+
 #[derive(Clone, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct DemoLoginPrincipal {
@@ -401,6 +434,11 @@ pub struct DemoLoginPrincipal {
     pub email: Option<String>,
     pub group_name: String,
     pub trustee: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "DemoLoginTrusteeAssignment::is_fixed"
+    )]
+    pub trustee_assignment: DemoLoginTrusteeAssignment,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -423,6 +461,25 @@ pub struct DemoLoginVerifiers {
     pub accounts: Vec<DemoLoginVerifier>,
 }
 
+/// An account's identity as a workbook row or a signed verifier names it.
+struct Login<'a> {
+    username: &'a str,
+    email: Option<&'a str>,
+    group_name: &'a str,
+    trustee: Option<&'a str>,
+}
+
+impl<'a> From<&'a DemoLoginVerifier> for Login<'a> {
+    fn from(account: &'a DemoLoginVerifier) -> Self {
+        Login {
+            username: &account.username,
+            email: account.email.as_deref(),
+            group_name: &account.group_name,
+            trustee: account.trustee.as_deref(),
+        }
+    }
+}
+
 fn refuse(message: &'static str) -> Report {
     Report::from_problem(Problem::error(
         Code::NotApproved,
@@ -441,7 +498,10 @@ fn synthetic(principal: &DemoLoginPrincipal) -> bool {
         && user
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        && matches!(role.as_str(), "sbei" | "trustee")
+        && matches!(
+            role.as_str(),
+            DEMO_LOGIN_SBEI_GROUP | DEMO_LOGIN_TRUSTEE_GROUP
+        )
         && principal.email.as_ref().is_none_or(|email| {
             let Some((name, domain)) = email.split_once('@') else {
                 return false;
@@ -450,23 +510,57 @@ fn synthetic(principal: &DemoLoginPrincipal) -> bool {
                 && !name.contains('@')
                 && matches!(domain, "example.invalid" | "demo.example.invalid")
         })
-        && match principal.trustee.as_deref() {
-            Some(trustee) => trustee == user && role == "trustee",
-            None => role != "trustee",
+        && match (principal.trustee.as_deref(), principal.trustee_assignment) {
+            (Some(trustee), DemoLoginTrusteeAssignment::Fixed) => {
+                trustee == user && role == DEMO_LOGIN_TRUSTEE_GROUP
+            }
+            (Some(_), DemoLoginTrusteeAssignment::RosterTrustee) => false,
+            (None, _) => role != DEMO_LOGIN_TRUSTEE_GROUP,
         }
+}
+
+impl DemoLoginPrincipal {
+    /// Whether `login` is this principal's account, carrying a trustee this
+    /// principal may carry in `roster`.
+    fn admits(&self, roster: &[DemoLoginPrincipal], login: &Login) -> bool {
+        self.username == login.username
+            && self.email.as_deref() == login.email
+            && self.group_name == login.group_name
+            && match self.trustee_assignment {
+                DemoLoginTrusteeAssignment::Fixed => {
+                    self.trustee.as_deref() == login.trustee
+                }
+                DemoLoginTrusteeAssignment::RosterTrustee => {
+                    login.trustee.is_none_or(|trustee| {
+                        roster.iter().any(|other| {
+                            other.group_name == DEMO_LOGIN_TRUSTEE_GROUP
+                                && other.trustee.as_deref() == Some(trustee)
+                        })
+                    })
+                }
+            }
+    }
+}
+
+fn admitted(roster: &[DemoLoginPrincipal], login: &Login) -> bool {
+    roster
+        .iter()
+        .any(|principal| principal.admits(roster, login))
 }
 
 /// Built-in, bounded eligible login roster. A configured installation
 /// policy takes precedence. These aliases are not derived from an upload.
+/// Each SBEI member may act for one of its trustees.
 pub fn default_demo_login_roster() -> Vec<DemoLoginPrincipal> {
     let mut roster = Vec::with_capacity(18);
     for id in 1..=6 {
         let username = format!("trustee{id}");
         roster.push(DemoLoginPrincipal {
             email: Some(format!("{username}@demo.example.invalid")),
-            group_name: "trustee".into(),
+            group_name: DEMO_LOGIN_TRUSTEE_GROUP.into(),
             trustee: Some(username.clone()),
             username,
+            trustee_assignment: DemoLoginTrusteeAssignment::Fixed,
         });
     }
     for post in ["bangkok", "dhaka", "tokyo", "abudhabi"] {
@@ -474,8 +568,9 @@ pub fn default_demo_login_roster() -> Vec<DemoLoginPrincipal> {
             roster.push(DemoLoginPrincipal {
                 username: format!("sbei-{post}-{id}"),
                 email: None,
-                group_name: "sbei".into(),
+                group_name: DEMO_LOGIN_SBEI_GROUP.into(),
                 trustee: None,
+                trustee_assignment: DemoLoginTrusteeAssignment::RosterTrustee,
             });
         }
     }
@@ -529,12 +624,7 @@ pub fn verify_demo_login_verifiers(
             value.accounts[..index]
                 .iter()
                 .any(|other| other.username == account.username)
-                || !approved.iter().any(|principal| {
-                    principal.username == account.username
-                        && principal.email == account.email
-                        && principal.group_name == account.group_name
-                        && principal.trustee == account.trustee
-                })
+                || !admitted(approved, &Login::from(account))
                 || account.iterations != DEMO_LOGIN_ITERATIONS
                 || !canonical(&account.salt, SALT_BYTES)
                 || !canonical(&account.verifier, VERIFIER_BYTES)
@@ -612,7 +702,11 @@ pub fn extract_demo_workbook(
         }
         Ok(value)
     };
-    let mut scheduled = BTreeMap::<String, String>::new();
+    struct Scheduled {
+        secret: String,
+        trustee: Option<String>,
+    }
+    let mut scheduled = BTreeMap::<String, Scheduled>::new();
     let mut admins = BTreeMap::new();
     let mut relevant_admin = |row: &Row,
                               secret: String|
@@ -629,33 +723,30 @@ pub fn extract_demo_workbook(
         {
             return Err(refuse("demo account identity fields must be text"));
         }
-        let candidate = DemoLoginPrincipal {
-            username: username.to_owned(),
-            email: row
-                .text("email")
-                .filter(|text| !text.is_empty())
-                .map(str::to_owned),
-            group_name: row.text("group_name").unwrap_or_default().to_owned(),
-            trustee: row
-                .text("trustee")
-                .filter(|text| !text.is_empty())
-                .map(str::to_owned),
+        let candidate = Login {
+            username,
+            email: row.text("email").filter(|text| !text.is_empty()),
+            group_name: row.text("group_name").unwrap_or_default(),
+            trustee: row.text("trustee").filter(|text| !text.is_empty()),
         };
-        if !checked_roster(approved) || !approved.contains(&candidate) {
+        if !checked_roster(approved) || !admitted(approved, &candidate) {
             return Err(refuse(
                 "demo password does not match an approved login",
             ));
         }
         match scheduled.entry(username.to_owned()) {
             std::collections::btree_map::Entry::Occupied(entry)
-                if entry.get() != &secret =>
+                if entry.get().secret != secret =>
             {
                 return Err(refuse(
                     "demo password differs between the administrator and trustee sheets",
                 ));
             }
             std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(secret);
+                entry.insert(Scheduled {
+                    secret,
+                    trustee: candidate.trustee.map(str::to_owned),
+                });
             }
             _ => {}
         }
@@ -720,7 +811,7 @@ pub fn extract_demo_workbook(
     let random = SystemRandom::new();
     let accounts = scheduled
         .into_iter()
-        .map(|(username, secret)| {
+        .map(|(username, Scheduled { secret, trustee })| {
             let principal = approved
                 .iter()
                 .find(|entry| entry.username == username)
@@ -743,7 +834,7 @@ pub fn extract_demo_workbook(
                 username,
                 email: principal.email.clone(),
                 group_name: principal.group_name.clone(),
-                trustee: principal.trustee.clone(),
+                trustee,
                 iterations: DEMO_LOGIN_ITERATIONS,
                 salt: B64.encode(salt),
                 verifier: B64.encode(verifier),
@@ -763,8 +854,9 @@ pub fn extract_demo_workbook(
 }
 
 /// Check the current authoritative draft still names exactly the approved
-/// administrator/group/trustee for every retained verifier. Call before
-/// associating a sidecar with an immutable signed revision.
+/// administrator/group/trustee for every retained verifier, and lists each
+/// trustee they name once, with a trustee's own login keeping its address.
+/// Call before associating a sidecar with an immutable signed revision.
 pub fn validate_demo_draft(
     plan: &super::architect::Blueprint,
     tenant_id: &str,
@@ -801,10 +893,12 @@ pub fn validate_demo_draft(
             ));
         }
         if let Some(trustee) = account.trustee.as_deref() {
+            let own_login = account.username == trustee;
             let mut matches =
                 plan.trustees.iter().filter(|record| record.name == trustee);
             let found = matches.next().is_some_and(|record| {
-                record.email.is_empty()
+                !own_login
+                    || record.email.is_empty()
                     || Some(record.email.as_str()) == account.email.as_deref()
             });
             if !found || matches.next().is_some() {
@@ -874,8 +968,424 @@ mod tests {
                 email: None,
                 group_name: "trustee".into(),
                 trustee: Some("trustee1".into()),
+                trustee_assignment: DemoLoginTrusteeAssignment::Fixed,
             }],
         )
+    }
+
+    fn workbook(sheets: &[(&str, &[&[&str]])]) -> Vec<u8> {
+        let sheets = sheets
+            .iter()
+            .map(|(name, rows)| {
+                let grid = rows
+                    .iter()
+                    .map(|row| row.iter().map(|v| Cell::text(*v)).collect())
+                    .collect::<Vec<Vec<Cell>>>();
+                Sheet::from_grid(*name, &grid).unwrap()
+            })
+            .collect();
+        super::super::xlsx_write::write_xlsx(&Workbook::new(sheets).unwrap())
+            .unwrap()
+    }
+
+    fn admin_workbook(rows: &[&[&str]]) -> Vec<u8> {
+        workbook(&[("AdminUsers", rows)])
+    }
+
+    const ASSIGNED_HEADERS: &[&str] =
+        &["username", "group_name", "trustee", "email", "Password"];
+
+    fn sbei_row<'a>(username: &'a str, trustee: &'a str) -> [&'a str; 5] {
+        [username, DEMO_LOGIN_SBEI_GROUP, trustee, "", SYNTHETIC]
+    }
+
+    /// Each roster trustee and the two members, from different Posts, who
+    /// act for it.
+    const MEMBERS_BY_TRUSTEE: [(&str, [&str; 2]); 6] = [
+        ("trustee1", ["sbei-bangkok-1", "sbei-tokyo-1"]),
+        ("trustee2", ["sbei-bangkok-2", "sbei-tokyo-2"]),
+        ("trustee3", ["sbei-bangkok-3", "sbei-tokyo-3"]),
+        ("trustee4", ["sbei-dhaka-1", "sbei-abudhabi-1"]),
+        ("trustee5", ["sbei-dhaka-2", "sbei-abudhabi-2"]),
+        ("trustee6", ["sbei-dhaka-3", "sbei-abudhabi-3"]),
+    ];
+
+    /// A workbook's AdminUsers rows when every SBEI member acts for a
+    /// trustee: no trustee logins, and an administrator without a password.
+    fn members_by_trustee_rows() -> Vec<[&'static str; 5]> {
+        MEMBERS_BY_TRUSTEE
+            .into_iter()
+            .flat_map(|(trustee, members)| {
+                members.map(|member| sbei_row(member, trustee))
+            })
+            .chain([["admin", "admin", "", "", ""]])
+            .collect()
+    }
+
+    /// The Trustees sheet the members name: every roster trustee with its
+    /// address, and no password column.
+    fn roster_trustee_records() -> Vec<super::super::architect::Trustee> {
+        MEMBERS_BY_TRUSTEE
+            .into_iter()
+            .map(|(trustee, _)| super::super::architect::Trustee {
+                name: trustee.into(),
+                email: format!("{trustee}@demo.example.invalid"),
+            })
+            .collect()
+    }
+
+    fn members_by_trustee_workbook(admins: &[[&str; 5]]) -> Vec<u8> {
+        let records = roster_trustee_records();
+        let trustees: Vec<[&str; 2]> = records
+            .iter()
+            .map(|record| [record.name.as_str(), record.email.as_str()])
+            .collect();
+        let admins: Vec<&[&str]> = std::iter::once(ASSIGNED_HEADERS)
+            .chain(admins.iter().map(|row| &row[..]))
+            .collect();
+        let trustees: Vec<&[&str]> = std::iter::once(&["name", "email"][..])
+            .chain(trustees.iter().map(|row| &row[..]))
+            .collect();
+        workbook(&[("AdminUsers", &admins), ("Trustees", &trustees)])
+    }
+
+    fn with_assignment(
+        roster: &[DemoLoginPrincipal],
+        assignment: DemoLoginTrusteeAssignment,
+    ) -> Vec<DemoLoginPrincipal> {
+        roster
+            .iter()
+            .cloned()
+            .map(|mut principal| {
+                if principal.group_name == DEMO_LOGIN_SBEI_GROUP {
+                    principal.trustee_assignment = assignment;
+                }
+                principal
+            })
+            .collect()
+    }
+
+    fn sbei_verifiers(trustee: serde_json::Value) -> DemoLoginVerifiers {
+        serde_json::from_value(serde_json::json!({
+            "format": DEMO_LOGIN_VERIFIERS_FORMAT,
+            "tenantId": TENANT,
+            "accounts": [{
+                "username": "sbei-bangkok-1",
+                "email": null,
+                "groupName": DEMO_LOGIN_SBEI_GROUP,
+                "trustee": trustee,
+                "iterations": DEMO_LOGIN_ITERATIONS,
+                "salt": B64.encode([1u8; SALT_BYTES]),
+                "verifier": B64.encode([2u8; VERIFIER_BYTES]),
+            }],
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn built_in_roster_lets_each_sbei_member_act_for_a_roster_trustee() {
+        for principal in default_demo_login_roster() {
+            if principal.group_name == DEMO_LOGIN_SBEI_GROUP {
+                assert_eq!(principal.trustee, None);
+                assert_eq!(
+                    principal.trustee_assignment,
+                    DemoLoginTrusteeAssignment::RosterTrustee
+                );
+            } else {
+                assert_eq!(principal.group_name, DEMO_LOGIN_TRUSTEE_GROUP);
+                assert_eq!(
+                    principal.trustee.as_deref(),
+                    Some(principal.username.as_str())
+                );
+                assert_eq!(
+                    principal.trustee_assignment,
+                    DemoLoginTrusteeAssignment::Fixed
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_sbei_member_assigned_a_roster_trustee_gets_a_verifier_carrying_it() {
+        let approved = default_demo_login_roster();
+        let raw = admin_workbook(&[
+            ASSIGNED_HEADERS,
+            &sbei_row("sbei-bangkok-1", "trustee3"),
+            &sbei_row("sbei-bangkok-2", ""),
+        ]);
+        let extracted = extract_demo_workbook(&raw, TENANT, &approved).unwrap();
+        let manifest = extracted.manifest.unwrap();
+        let carried: Vec<_> = manifest
+            .accounts
+            .iter()
+            .map(|account| {
+                (
+                    account.username.as_str(),
+                    account.email.as_deref(),
+                    account.group_name.as_str(),
+                    account.trustee.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            carried,
+            [
+                ("sbei-bangkok-1", None, "sbei", Some("trustee3")),
+                ("sbei-bangkok-2", None, "sbei", None),
+            ]
+        );
+        assert!(!serde_json::to_string(&manifest)
+            .unwrap()
+            .contains(SYNTHETIC));
+        verify_demo_login_verifiers(&manifest, TENANT, &approved).unwrap();
+
+        let clean = super::super::xlsx::read_xlsx(&extracted.workbook).unwrap();
+        let unlisted = super::super::architect::Blueprint {
+            platform: vec![clean.sheet(SHEET_ADMIN_USERS).unwrap().clone()],
+            ..Default::default()
+        };
+        assert!(validate_demo_draft(&unlisted, TENANT, &manifest, &approved)
+            .is_err());
+        let mut plan = unlisted;
+        plan.trustees = vec![super::super::architect::Trustee {
+            name: "trustee3".into(),
+            email: "trustee3@demo.example.invalid".into(),
+        }];
+        validate_demo_draft(&plan, TENANT, &manifest, &approved).unwrap();
+        let mut twice = plan.clone();
+        twice.trustees.push(twice.trustees[0].clone());
+        assert!(
+            validate_demo_draft(&twice, TENANT, &manifest, &approved).is_err()
+        );
+        let mut reassigned = plan;
+        for (header, value) in &mut reassigned.platform[0].rows[0].cells {
+            if header == "trustee" {
+                *value = Value::String("trustee4".into());
+            }
+        }
+        assert!(
+            validate_demo_draft(&reassigned, TENANT, &manifest, &approved)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn two_members_from_different_posts_may_act_for_each_trustee() {
+        let approved = default_demo_login_roster();
+        let rows = members_by_trustee_rows();
+        let raw = members_by_trustee_workbook(&rows);
+        let extracted = extract_demo_workbook(&raw, TENANT, &approved).unwrap();
+        let manifest = extracted.manifest.unwrap();
+        let mut carried: Vec<_> = manifest
+            .accounts
+            .iter()
+            .map(|account| {
+                assert_eq!(account.email, None);
+                assert_eq!(account.group_name, DEMO_LOGIN_SBEI_GROUP);
+                (account.username.as_str(), account.trustee.as_deref())
+            })
+            .collect();
+        let mut expected: Vec<_> = MEMBERS_BY_TRUSTEE
+            .into_iter()
+            .flat_map(|(trustee, members)| {
+                members.map(|member| (member, Some(trustee)))
+            })
+            .collect();
+        carried.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(carried, expected);
+        assert!(!serde_json::to_string(&manifest)
+            .unwrap()
+            .contains(SYNTHETIC));
+
+        let clean = super::super::xlsx::read_xlsx(&extracted.workbook).unwrap();
+        let plan = super::super::architect::Blueprint {
+            platform: vec![clean.sheet(SHEET_ADMIN_USERS).unwrap().clone()],
+            trustees: roster_trustee_records(),
+            ..Default::default()
+        };
+        validate_demo_draft(&plan, TENANT, &manifest, &approved).unwrap();
+        let mut missing = plan.clone();
+        missing.trustees.retain(|record| record.name != "trustee6");
+        assert!(validate_demo_draft(&missing, TENANT, &manifest, &approved)
+            .is_err());
+        let mut twice = plan;
+        twice.trustees.push(twice.trustees[5].clone());
+        assert!(
+            validate_demo_draft(&twice, TENANT, &manifest, &approved).is_err()
+        );
+
+        let mut unknown_trustee = rows.clone();
+        unknown_trustee[0] = sbei_row("sbei-bangkok-1", "trustee7");
+        let outside_roster = sbei_row("sbei-manila-1", "trustee1");
+        let other_trustee = [
+            "trustee1",
+            DEMO_LOGIN_TRUSTEE_GROUP,
+            "trustee2",
+            "trustee1@demo.example.invalid",
+            SYNTHETIC,
+        ];
+        for admins in [
+            unknown_trustee,
+            [rows.clone(), vec![outside_roster]].concat(),
+            [rows, vec![other_trustee]].concat(),
+        ] {
+            let refused = extract_demo_workbook(
+                &members_by_trustee_workbook(&admins),
+                TENANT,
+                &approved,
+            )
+            .err()
+            .expect("an unapproved login was accepted");
+            let output = format!("{refused:?}");
+            assert!(output.contains("does not match an approved login"));
+            assert!(!output.contains(SYNTHETIC));
+        }
+    }
+
+    #[test]
+    fn a_workbook_trustee_is_a_roster_trustee_and_a_trustee_logins_own_name() {
+        let approved = default_demo_login_roster();
+        for row in [
+            sbei_row("sbei-bangkok-1", "trustee9"),
+            sbei_row("sbei-bangkok-1", "sbei-dhaka-1"),
+            sbei_row("sbei-bangkok-1", "Trustee3"),
+            sbei_row("sbei-bangkok-1", "admin"),
+            [
+                "trustee1",
+                "trustee",
+                "trustee2",
+                "trustee1@demo.example.invalid",
+                SYNTHETIC,
+            ],
+            [
+                "trustee1",
+                "trustee",
+                "",
+                "trustee1@demo.example.invalid",
+                SYNTHETIC,
+            ],
+        ] {
+            let raw = admin_workbook(&[ASSIGNED_HEADERS, &row]);
+            let refused = extract_demo_workbook(&raw, TENANT, &approved)
+                .err()
+                .expect("an unapproved trustee was accepted");
+            let output = format!("{refused:?}");
+            assert!(output.contains("does not match an approved login"));
+            assert!(!output.contains(SYNTHETIC));
+        }
+    }
+
+    #[test]
+    fn the_installed_roster_decides_whether_sbei_members_take_a_trustee() {
+        let raw = admin_workbook(&[
+            ASSIGNED_HEADERS,
+            &sbei_row("sbei-bangkok-1", "trustee3"),
+        ]);
+        let roster = default_demo_login_roster();
+        assert!(extract_demo_workbook(&raw, TENANT, &roster).is_ok());
+        let exact = with_assignment(&roster, DemoLoginTrusteeAssignment::Fixed);
+        assert!(extract_demo_workbook(&raw, TENANT, &exact).is_err());
+        let without_trustee3: Vec<_> = roster
+            .iter()
+            .filter(|principal| principal.username != "trustee3")
+            .cloned()
+            .collect();
+        assert!(extract_demo_workbook(&raw, TENANT, &without_trustee3).is_err());
+    }
+
+    #[test]
+    fn a_roster_trustee_assignment_is_only_for_logins_without_a_trustee() {
+        use DemoLoginTrusteeAssignment::{Fixed, RosterTrustee};
+        let principal = |group: &str, trustee: Option<&str>, assignment| {
+            DemoLoginPrincipal {
+                username: "allowed-name".into(),
+                email: None,
+                group_name: group.into(),
+                trustee: trustee.map(str::to_owned),
+                trustee_assignment: assignment,
+            }
+        };
+        assert!(verify_demo_login_roster(&[principal(
+            DEMO_LOGIN_SBEI_GROUP,
+            None,
+            RosterTrustee
+        )])
+        .is_ok());
+        for refused in [
+            principal(
+                DEMO_LOGIN_TRUSTEE_GROUP,
+                Some("allowed-name"),
+                RosterTrustee,
+            ),
+            principal(DEMO_LOGIN_TRUSTEE_GROUP, None, RosterTrustee),
+            principal(DEMO_LOGIN_SBEI_GROUP, Some("trustee1"), RosterTrustee),
+            principal(DEMO_LOGIN_SBEI_GROUP, Some("trustee1"), Fixed),
+            principal(DEMO_LOGIN_SBEI_GROUP, Some("allowed-name"), Fixed),
+        ] {
+            assert!(verify_demo_login_roster(&[refused]).is_err());
+        }
+    }
+
+    #[test]
+    fn a_signed_sbei_verifier_names_no_trustee_or_a_roster_trustee() {
+        let approved = default_demo_login_roster();
+        let verified = |trustee: serde_json::Value,
+                        roster: &[DemoLoginPrincipal]| {
+            verify_demo_login_verifiers(
+                &sbei_verifiers(trustee),
+                TENANT,
+                roster,
+            )
+            .is_ok()
+        };
+        assert!(verified(Value::Null, &approved));
+        assert!(verified("trustee3".into(), &approved));
+        for trustee in ["trustee9", "sbei-bangkok-2", "", "admin", "Trustee3"] {
+            assert!(!verified(trustee.into(), &approved), "{trustee}");
+        }
+        let exact =
+            with_assignment(&approved, DemoLoginTrusteeAssignment::Fixed);
+        assert!(verified(Value::Null, &exact));
+        assert!(!verified("trustee3".into(), &exact));
+    }
+
+    #[test]
+    fn rosters_written_without_an_assignment_keep_their_meaning_and_shape() {
+        use serde_json::json;
+        let written = json!({
+            "username": "sbei-bangkok-1",
+            "email": null,
+            "groupName": "sbei",
+            "trustee": null,
+        });
+        let principal: DemoLoginPrincipal =
+            serde_json::from_value(written.clone()).unwrap();
+        assert_eq!(
+            principal.trustee_assignment,
+            DemoLoginTrusteeAssignment::Fixed
+        );
+        assert_eq!(serde_json::to_value(&principal).unwrap(), written);
+        let mut assigned = written.clone();
+        assigned["trusteeAssignment"] = "roster-trustee".into();
+        let principal: DemoLoginPrincipal =
+            serde_json::from_value(assigned.clone()).unwrap();
+        assert_eq!(
+            principal.trustee_assignment,
+            DemoLoginTrusteeAssignment::RosterTrustee
+        );
+        assert_eq!(serde_json::to_value(&principal).unwrap(), assigned);
+        for (field, value) in [
+            ("trusteeAssignment", json!("any")),
+            ("trusteeAssignment", json!(true)),
+            ("assignment", json!("roster-trustee")),
+        ] {
+            let mut refused = written.clone();
+            refused[field] = value;
+            assert!(
+                serde_json::from_value::<DemoLoginPrincipal>(refused).is_err()
+            );
+        }
     }
 
     #[test]
@@ -904,6 +1414,7 @@ mod tests {
                 email: email.map(str::to_owned),
                 group_name: group.into(),
                 trustee: trustee.map(str::to_owned),
+                trustee_assignment: DemoLoginTrusteeAssignment::Fixed,
             }])
             .is_err());
         }

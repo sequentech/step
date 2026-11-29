@@ -87,6 +87,57 @@ const spanishTranslation: TranslationType = {
             },
         },
         configurationPackage: {
+            reset: {
+                title: "Zona de peligro",
+                explain:
+                    "Restablecer devuelve este inquilino a como estaba antes de su primer paquete de configuración: se eliminan sus eventos electorales, votantes, ajustes importados, cuentas de personal y los archivos que usan, para poder importar de nuevo el paquete y su lista de firmantes. Se conservan el registro propio del inquilino y la constancia de este restablecimiento.",
+                unfinished:
+                    "Un restablecimiento de este inquilino no terminó. El inquilino no admite cambios hasta que termine: vuelva a ejecutarlo para terminarlo.",
+                noBaselineHint:
+                    "El restablecimiento está disponible para inquilinos que no tenían ningún evento electoral cuando se subió su primer paquete de configuración, después de introducir esta función.",
+                open: "Restablecer inquilino…",
+                finish: "Terminar el restablecimiento…",
+                dialogTitle: "Restablecer el inquilino",
+                loading: "Comprobando qué eliminaría un restablecimiento…",
+                running:
+                    "Restableciendo el inquilino. Puede tardar unos minutos; mantenga esta ventana abierta para ver el resultado.",
+                succeeded:
+                    "El inquilino se ha restablecido. Puede volver a importar el paquete de configuración y su lista de firmantes.",
+                failed: "El restablecimiento no terminó. El inquilino sigue bloqueado hasta que termine uno: vuelva a ejecutarlo.",
+                previewFailed: "No se pudo leer qué borraría un restablecimiento.",
+                retry: "Reintentar",
+                unknown:
+                    "No se puede leer el progreso del restablecimiento, así que no se sabe si terminó. Vuelve a comprobarlo, o cierra y vuelve a abrir esta página.",
+                checkAgain: "Comprobar de nuevo",
+                willDelete:
+                    "Se eliminarán {{events}} evento(s) electoral(es) y {{rows}} registro(s), con sus votantes, papeletas, registros, archivos y dominios de acceso. No se puede deshacer.",
+                keeps: "Se conserva: el propio inquilino, su registro, su configuración de firma y las cuentas de personal y ajustes que tenía antes de su primer paquete de configuración.",
+                freshLogin:
+                    "Vuelva a iniciar sesión para confirmar su identidad antes de restablecer.",
+                signIn: "Volver a iniciar sesión",
+                erasePhrase:
+                    "Se emitieron o sellaron papeletas. Para borrarlas también, escriba {{phrase}}",
+                confirmLabel: "Escriba {{slug}} para confirmar",
+                confirm: "Restablecer inquilino",
+                cancel: "Cancelar",
+                close: "Cerrar",
+                noTask: "El servidor no devolvió la tarea de restablecimiento.",
+                refusal: {
+                    disabled: "Los restablecimientos están desactivados en este despliegue.",
+                    super_admin_tenant:
+                        "El inquilino de administración no se puede restablecer mientras existan otros inquilinos.",
+                    no_baseline:
+                        "No se registró el estado previo a la importación de este inquilino: su primer paquete de configuración se importó antes de que existieran los restablecimientos, o ya tenía entonces un evento electoral.",
+                    nothing_to_reset: "Todavía no se ha importado nada en este inquilino.",
+                    task_running: "Espere a que termine la tarea en curso: {{name}}.",
+                    voting_open: "La votación está abierta en {{event}}. Ciérrela primero.",
+                    locked_down: "{{event}} está bloqueado.",
+                    ballots:
+                        "Se emitieron ({{cast}}) o sellaron ({{sealed}}) papeletas. Este despliegue no permite borrarlas.",
+                    ballots_overridable:
+                        "Se emitieron ({{cast}}) o sellaron ({{sealed}}) papeletas. Escriba la frase de abajo para borrarlas también.",
+                },
+            },
             sectionResults: "Resultados por sección",
             hub: {
                 recovery: {
@@ -2872,6 +2923,8 @@ const spanishTranslation: TranslationType = {
                 "tenant-read": "Leer Inquilino",
                 "tenant-write": "Editar Inquilino",
                 "tenant-delete": "Eliminar Inquilino",
+                "tenant-reset":
+                    "Restablecer el inquilino a antes de su primer paquete de configuración",
                 "election-event-create": "Crear Evento Electoral",
                 "election-event-read": "Leer Evento Electoral",
                 "election-event-write": "Editar Evento Electoral",
@@ -3598,24 +3651,69 @@ const spanishTranslation: TranslationType = {
         },
         keysGeneration: {
             ...englishTranslation.translations.keysGeneration,
+            startStep: {
+                ...englishTranslation.translations.keysGeneration.startStep,
+                one: "<strong>Descarga</strong> el archivo de custodia.",
+                sealedTwo:
+                    "Guarda dos copias de tu <strong>archivo de custodia</strong> en lugares seguros distintos.",
+                sealedThree:
+                    "<strong>Vuelve a cargarlo</strong> e inicia sesión de nuevo con tu contraseña y el código de tu autenticador; tu servidor custodio abre las claves y crea una prueba de custodia firmada. Completa cualquier firma de aprobación requerida.",
+            },
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
+                subtitle:
+                    "Guarda este archivo de custodia para confirmar la custodia y para futuros recuentos:",
+                downloaded: "Archivo de custodia descargado correctamente.",
+                sealing:
+                    "Tu archivo de custodia se está preparando. La descarga empezará en cuanto esté listo…",
+                sealingTimeout:
+                    "Tu archivo de custodia aún no está listo. Vuelve a intentar la descarga en unos minutos.",
                 title: "Descargar archivo de custodia",
                 downloadButton: "Descargar archivo de custodia",
                 confirmdDialog: {
                     ...englishTranslation.translations.keysGeneration.downloadStep.confirmdDialog,
+                    sealedDescription:
+                        "Guarda dos copias del archivo de custodia en lugares seguros distintos. Sin él, tu custodio no podrá participar en un recuento.",
                     title: "Guardar archivo de custodia",
                 },
             },
             checkStep: {
                 ...englishTranslation.translations.keysGeneration.checkStep,
                 subtitle: "Carga tu archivo de custodia guardado o una prueba de custodia firmada:",
+                sealedSubtitle: "Carga tu archivo de custodia guardado:",
                 required: "Se requiere confirmar la custodia",
                 reconfirmButton: "Volver a confirmar la custodia (opcional)",
                 reconfirmDescription:
                     "Tu custodia ya está confirmada. Esta confirmación adicional es opcional.",
             },
             serverCustody: {
+                stepUpRedirect:
+                    "Te llevamos a iniciar sesión de nuevo con tu contraseña y tu autenticador…",
+                stepUpRequired:
+                    "Inicia sesión de nuevo con tu contraseña y tu autenticador para abrir tu archivo de custodia.",
+                signInAgain:
+                    "Tu inicio de sesión ya no permite abrir tu archivo de custodia. Inicia sesión de nuevo para continuar.",
+                signInAgainButton: "Iniciar sesión de nuevo",
+                fileRefused:
+                    "El HSM se negó a abrir este archivo para ti. Comprueba que es el archivo de custodia de tu custodio.",
+                fileDamaged:
+                    "Este archivo de custodia está dañado o no se creó para las claves de tu custodio. Carga una de tus copias guardadas.",
+                keysNotHeld:
+                    "Tu servidor custodio no tiene las claves que necesita este paso. Pide a un operador que lo revise.",
+                hsmUnavailable:
+                    "El HSM no pudo abrir ahora tu archivo de custodia. Inténtalo de nuevo en unos minutos.",
+                wrongFile:
+                    "Este no es el archivo de custodia de tu custodio para esta ceremonia de claves.",
+                custodyMismatch:
+                    "Este archivo no corresponde a cómo guarda las claves tu custodio. Carga el archivo de custodia que descargaste en la ceremonia de claves.",
+                sealedKeysPending:
+                    "Tu archivo de custodia aún se está preparando. Inténtalo de nuevo en un minuto.",
+                sealedDownloadInstructions:
+                    "Este archivo de custodia contiene las claves de tu custodio, cifradas por el HSM de la plataforma. No sirve sin ese HSM y sin tu inicio de sesión con contraseña y autenticador. Guarda dos copias en lugares seguros distintos; sin él, tu custodio no podrá participar en un recuento.",
+                sealedUploadInstructions:
+                    "Carga tu archivo de custodia guardado. Iniciarás sesión de nuevo con tu contraseña y tu autenticador; después la plataforma lo abrirá y confirmará tu custodia.",
+                sealedTallyInstructions:
+                    "Carga el archivo de custodia guardado durante la ceremonia de claves. Iniciarás sesión de nuevo con tu contraseña y tu autenticador; después la plataforma lo abrirá para este recuento.",
                 recoveryInstructions:
                     "Si ha importado este evento electoral o ha perdido el archivo guardado, descargue aquí el archivo de custodia actual. Guárdelo y luego cárguelo a continuación.",
                 fileFormat: "Formato admitido: JSON",

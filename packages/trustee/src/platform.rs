@@ -3,22 +3,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The trustee's calls to the platform: which boards are its own, and the
-//! report of a halt on one of them.
+//! report of a halt on one of them. A runner whose keys are sealed to the HSM
+//! also registers the public keys of each identity it generates.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{bail, Context as _, Result};
 use protocol_board::{
     TrusteeActionResult, TrusteeBoard, TrusteeBoardsResponse,
-    TrusteeEventUpdates, TrusteeReport,
+    TrusteeEventUpdates, TrusteeKeysCustody, TrusteePublicKeys, TrusteeReport,
 };
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
-use crate::login::{BoardHeaders, Credentials, SharedTokens, TokenSource};
+use crate::login::{
+    BoardHeaders, Credentials, Login, ServiceAccount, SharedTokens, TokenSource,
+};
 
 /// How long a request to the platform may take before it counts as failed.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -32,6 +36,36 @@ const LIST_BOARDS: &str =
     "query ListTrusteeBoards { list_trustee_boards { boards { name kind parent } } }";
 const REPORT_BOARD: &str =
     "mutation ReportTrusteeBoard($report: jsonb!) { report_trustee_board(report: $report) { accepted } }";
+const REGISTER_KEYS: &str =
+    "mutation RegisterTrusteeKeys($registration: jsonb!) { register_trustee_keys(registration: $registration) { status } }";
+
+/// The answer of a registration that took the keys.
+const REGISTERED: &str = "REGISTERED";
+/// The refusal of a registration while a running keys ceremony uses keys of
+/// this trustee that are not sealed for it.
+const KEYS_IN_USE: &str = "TRUSTEE_KEYS_IN_USE";
+
+#[derive(Deserialize)]
+struct RegistrationResult {
+    register_trustee_keys: Option<RegistrationStatus>,
+}
+
+#[derive(Deserialize)]
+struct RegistrationStatus {
+    status: String,
+}
+
+/// What the platform answered a registration of keys.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Registration {
+    /// New keys ceremonies take the registered keys.
+    Registered,
+    /// A running keys ceremony uses keys of this trustee that are not sealed
+    /// for it: the registration is tried again on the next cycle.
+    InUse,
+    /// Another refusal, by its code.
+    Refused(String),
+}
 
 #[derive(Deserialize)]
 struct GraphqlResponse<T> {
@@ -82,45 +116,45 @@ impl PlatformClient {
         graphql_url: &str,
         credentials: Credentials,
     ) -> Result<PlatformClient> {
+        PlatformClient::with_login(graphql_url, Login::Password(credentials))
+    }
+
+    /// A client of the platform that logs in as `login` says.
+    pub(crate) fn with_login(
+        graphql_url: &str,
+        login: Login,
+    ) -> Result<PlatformClient> {
         let http = reqwest::Client::builder()
             .timeout(REQUEST_TIMEOUT)
             .build()
             .context("building the platform's HTTP client")?;
-        let token_http = if credentials.client_id
-            == crate::login::NATIVE_TRUSTEE_CLIENT
-        {
-            let path = credentials
-                .keycloak_ca_file
-                .as_ref()
-                .context("the native trustee client needs its site CA")?;
-            let pem = std::fs::read(path).map_err(|_| {
-                anyhow::anyhow!("cannot read the Keycloak CA certificate file")
-            })?;
-            let certs = reqwest::Certificate::from_pem_bundle(&pem)
-                .context("loading the Keycloak CA certificates")?;
-            if certs.is_empty() {
-                anyhow::bail!("the Keycloak CA file has no certificates");
+        let token_http = match &login {
+            Login::Password(credentials)
+                if credentials.client_id
+                    == crate::login::NATIVE_TRUSTEE_CLIENT =>
+            {
+                let path = credentials
+                    .keycloak_ca_file
+                    .as_ref()
+                    .context("the native trustee client needs its site CA")?;
+                keycloak_http(
+                    path,
+                    "building the native trustee Keycloak client",
+                )?
             }
-            let mut builder = reqwest::Client::builder()
-                .timeout(REQUEST_TIMEOUT)
-                .redirect(reqwest::redirect::Policy::none())
-                .https_only(true)
-                .no_proxy()
-                .tls_built_in_root_certs(false);
-            for certificate in certs {
-                builder = builder.add_root_certificate(certificate);
-            }
-            builder
-                .build()
-                .context("building the native trustee Keycloak client")?
-        } else {
+            Login::ClientCredentials(ServiceAccount {
+                keycloak_ca_file: Some(path),
+                ..
+            }) => keycloak_http(
+                path,
+                "building the service account's Keycloak client",
+            )?,
             // Keep the established shared transport for other clients.
-            http.clone()
+            Login::Password(_) | Login::ClientCredentials(_) => http.clone(),
         };
         Ok(PlatformClient {
-            tokens: Arc::new(Mutex::new(TokenSource::new(
-                token_http,
-                credentials,
+            tokens: Arc::new(Mutex::new(TokenSource::with_login(
+                token_http, login,
             ))),
             http,
             graphql_url: graphql_url.to_owned(),
@@ -151,10 +185,48 @@ impl PlatformClient {
                 Ok(TrusteeEventUpdates {
                     boards: self.list().await?,
                     actions: Vec::new(),
+                    sealed_boards: None,
                 })
             }
             Err(error) => Err(error),
         }
+    }
+
+    /// The updates of a runner whose keys are sealed to the HSM: the event
+    /// updates query only. A platform without it holds no sealed keys, so
+    /// there is no falling back to the board list.
+    pub(crate) async fn sealed_updates(
+        &mut self,
+    ) -> Result<TrusteeEventUpdates> {
+        let answer: EventUpdatesResult =
+            self.query(EVENT_UPDATES, json!({})).await?;
+        Ok(answer.trustee_event_updates)
+    }
+
+    /// Register `keys` as the trustee's, with their secret halves sealed to
+    /// the HSM.
+    pub(crate) async fn register_keys(
+        &mut self,
+        keys: &TrusteePublicKeys,
+    ) -> Result<Registration> {
+        let registration = json!({
+            "signing_public_key": keys.signing_public_key,
+            "share_encryption_public_key": keys.share_encryption_public_key,
+            "keys_custody": TrusteeKeysCustody::HSM_SEALED,
+        });
+        let answer: RegistrationResult = self
+            .query(REGISTER_KEYS, json!({"registration": registration}))
+            .await
+            .context("registering the trustee's keys")?;
+        let status = answer
+            .register_trustee_keys
+            .context("the platform did not answer the registration")?
+            .status;
+        Ok(match status.as_str() {
+            REGISTERED => Registration::Registered,
+            KEYS_IN_USE => Registration::InUse,
+            _ => Registration::Refused(status),
+        })
     }
 
     pub(crate) async fn action_result(
@@ -220,6 +292,33 @@ impl PlatformClient {
         }
         answer.data.context("the trustee API returned no data")
     }
+}
+
+/// The client of Keycloak's token requests that trusts only the CA in `path`:
+/// https only, without redirects or a proxy. `building` names it if it can't
+/// be built.
+fn keycloak_http(
+    path: &Path,
+    building: &'static str,
+) -> Result<reqwest::Client> {
+    let pem = std::fs::read(path).map_err(|_| {
+        anyhow::anyhow!("cannot read the Keycloak CA certificate file")
+    })?;
+    let certs = reqwest::Certificate::from_pem_bundle(&pem)
+        .context("loading the Keycloak CA certificates")?;
+    if certs.is_empty() {
+        anyhow::bail!("the Keycloak CA file has no certificates");
+    }
+    let mut builder = reqwest::Client::builder()
+        .timeout(REQUEST_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        .https_only(true)
+        .no_proxy()
+        .tls_built_in_root_certs(false);
+    for certificate in certs {
+        builder = builder.add_root_certificate(certificate);
+    }
+    builder.build().context(building)
 }
 
 /// Send a request and read its JSON answer.

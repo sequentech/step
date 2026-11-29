@@ -1,0 +1,23 @@
+{
+  "file": {
+    "format": "sequent-trustee-keys-v1",
+    "tenant_id": "tenant-1",
+    "election_event_id": "event-1",
+    "trustee": "trustee-1",
+    "keys_ceremony_id": "ceremony-1",
+    "key_id": "trustee-keys/tenant-1/trustee-1",
+    "key_version": 1,
+    "sealed_at": "2026-11-28T10:00:00Z",
+    "sealed": "AAECAwQFBgcICQoLDA0ODw=="
+  },
+  "authorization": {
+    "token": "not-a-real-token",
+    "member": "alice",
+    "election_event_id": "event-1",
+    "keys_ceremony_id": "ceremony-1",
+    "purpose": {
+      "type": "check"
+    }
+  },
+  "extra": "x"
+}
