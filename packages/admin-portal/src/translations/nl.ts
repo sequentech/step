@@ -1095,6 +1095,7 @@ const dutchTranslation: TranslationType = {
                 ForensicRead: "Forensische inzage",
                 CastVoteSealKeyPublished:
                     "Versleutelingssleutel voor uitgebrachte stemmen gepubliceerd",
+                BallotDatabaseSealed: "Stemmendatabase verzegeld",
             },
             signingActivity: {
                 row: {
