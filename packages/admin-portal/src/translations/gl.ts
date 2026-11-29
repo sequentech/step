@@ -5413,6 +5413,7 @@ const galegoTranslation: TranslationType = {
                         "Un administrador debe revisar esta configuración. Non se rexistrou ningunha aprobación.",
                 },
             },
+            serverHeld: englishTranslation.translations.signing.serverHeld,
             operational: englishTranslation.translations.signing.operational,
             terms: {
                 post: "Posto",
@@ -5740,6 +5741,7 @@ const galegoTranslation: TranslationType = {
                 statusCount: "{{status}} · {{count}} de {{total}}",
                 expires: "Caduca {{time}}",
                 lastSignatureBy: "{{name}}, {{time}}",
+                serverHeldKey: "Coa chave gardada no servidor",
                 empty: "Aínda non hai solicitudes de sinatura.",
                 columns: {
                     request: "Solicitude",

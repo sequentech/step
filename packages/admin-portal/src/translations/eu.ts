@@ -5411,6 +5411,7 @@ const basqueTranslation: TranslationType = {
                         "Administratzaile batek konfigurazioa berrikusi behar du. Ez da onarpenik erregistratu.",
                 },
             },
+            serverHeld: englishTranslation.translations.signing.serverHeld,
             operational: englishTranslation.translations.signing.operational,
             terms: {
                 post: "Postu",
@@ -5742,6 +5743,7 @@ const basqueTranslation: TranslationType = {
                 statusCount: "{{status}} · {{count}} / {{total}}",
                 expires: "Iraungitzea: {{time}}",
                 lastSignatureBy: "{{name}}, {{time}}",
+                serverHeldKey: "Zerbitzarian gordetako gakoarekin",
                 empty: "Oraindik ez dago sinadura-eskaerarik.",
                 columns: {
                     request: "Eskaera",

@@ -108,7 +108,7 @@ enum CertificatePhase {
 }
 
 /** A request that stopped waiting, or changed, while the dialog was open. */
-interface IClosed {
+export interface IClosed {
     /** Translation key. */
     message: string
     /** For a cancellation: the translation key of its reason. */
@@ -259,7 +259,7 @@ const failed = (checks: ICertificateCheckResult[] | null, id: CertificateCheckId
  * Why a freshly fetched request can no longer be signed as the dialog shows
  * it, or `null` while it still waits unchanged.
  */
-const closedOf = (fresh: ISigningPanelData, shown: ISigningPanelData): IClosed | null => {
+export const closedOf = (fresh: ISigningPanelData, shown: ISigningPanelData): IClosed | null => {
     const {request} = fresh
     if (
         request.payload_sha256 !== shown.request.payload_sha256 ||
@@ -325,7 +325,8 @@ const LocalSigningNote: React.FC = () => {
 const signerPost = (data: ISigningPanelData): string | null | undefined =>
     data.request.action === SigningAction.ApproveVoter ? null : data.election_name
 
-const CheckStep: React.FC<{
+/** What is signed, and who signs it. */
+export const CheckStep: React.FC<{
     data: ISigningPanelData
     api: ISigningApi
     confirmed: boolean

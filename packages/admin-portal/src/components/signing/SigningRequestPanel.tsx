@@ -31,14 +31,25 @@ import CloseIcon from "@mui/icons-material/Close"
 import DrawIcon from "@mui/icons-material/Draw"
 import HourglassEmptyIcon from "@mui/icons-material/HourglassEmpty"
 import {AuthContext} from "@/providers/AuthContextProvider"
-import {validatePanel, type ISigningApi, type ISigningPanelData} from "@/lib/signing/api"
+import {
+    ServerHeldSigningAvailability,
+    validatePanel,
+    type ISigningApi,
+    type ISigningPanelData,
+} from "@/lib/signing/api"
 import {SignBlock, isViewer, signBlock, signerCertificate, signerName} from "@/lib/signing/request"
 import {requestStatusKey, shownRequestStatus} from "@/lib/signing/status"
 import {SigningRequestStatus} from "@/lib/signing/types"
 import {DirectApprovalDialog, type DirectApprovalAttempts} from "./DirectApprovalDialog"
 import {SigningDialog} from "./SigningDialog"
 import {OperationalApprovalDialog} from "./OperationalApprovalDialog"
-import {signingExperience} from "@/lib/signing/operationalApprovalPolicy"
+import {
+    signingExperience,
+    withServerHeldSigning,
+    type PanelSigningExperience,
+} from "@/lib/signing/operationalApprovalPolicy"
+import type {IServerHeldSigningResume} from "@/services/serverHeldSigningStepUp"
+import {ServerHeldSigningDialog} from "./ServerHeldSigningDialog"
 import {SigningHandoverLauncher} from "./SigningHandoverLauncher"
 import {SigningSubject} from "./SigningSubject"
 import {actionDescription, requestTitle, useSigningFormat} from "./format"
@@ -74,6 +85,8 @@ export interface ISigningRequestPanelProps {
     expectedElectionId?: string
     directApprovalAttempts?: DirectApprovalAttempts
     restoreManagedDialog?: boolean
+    /** A server-held signature the viewer started before signing in again. */
+    serverHeldResume?: IServerHeldSigningResume
 }
 
 const CancelRequestDialog: React.FC<{
@@ -241,6 +254,7 @@ export const SigningRequestPanel: React.FC<ISigningRequestPanelProps> = ({
     expectedElectionId,
     directApprovalAttempts,
     restoreManagedDialog = false,
+    serverHeldResume,
 }) => {
     const {t} = useTranslation()
     const {userId} = useContext(AuthContext)
@@ -248,7 +262,11 @@ export const SigningRequestPanel: React.FC<ISigningRequestPanelProps> = ({
     const titleId = useId()
     const [data, setData] = useState<ISigningPanelData | null>(null)
     const [loadFailed, setLoadFailed] = useState(false)
-    const [dialog, setDialog] = useState<ReturnType<typeof signingExperience> | null>(null)
+    const [dialog, setDialog] = useState<PanelSigningExperience | null>(null)
+    // Without the call, the server holds no signers' keys.
+    const [availability, setAvailability] = useState<ServerHeldSigningAvailability | null>(
+        api.serverHeldSigning ? null : ServerHeldSigningAvailability.NotConfigured
+    )
     const [attempts] = useState<DirectApprovalAttempts>(() => directApprovalAttempts ?? new Map())
     const [cancelOpen, setCancelOpen] = useState(false)
     const autoSignDone = useRef(false)
@@ -280,6 +298,18 @@ export const SigningRequestPanel: React.FC<ISigningRequestPanelProps> = ({
     }, [api, requestId, expectedEventId, expectedElectionId])
 
     useEffect(() => {
+        if (!open || !api.serverHeldSigning) return
+        let current = true
+        api.serverHeldSigning().then(
+            (answer) => current && setAvailability(answer),
+            () => current && setAvailability(ServerHeldSigningAvailability.NotConfigured)
+        )
+        return () => {
+            current = false
+        }
+    }, [open, api])
+
+    useEffect(() => {
         setData(null)
         setDialog(null)
         autoSignDone.current = false
@@ -296,18 +326,22 @@ export const SigningRequestPanel: React.FC<ISigningRequestPanelProps> = ({
         : SignBlock.Closed
 
     const signing = data
-        ? signingExperience(data.operational_signing_mode, data.request.action)
+        ? withServerHeldSigning(
+              signingExperience(data.operational_signing_mode, data.request.action),
+              data.request.action,
+              availability
+          )
         : "unavailable"
 
     useEffect(() => {
-        if (!data || autoSignDone.current) return
+        if (!data || autoSignDone.current || availability === null) return
         autoSignDone.current = true
         if (
             (restoreManagedDialog && signing === "managed") ||
             (autoSign && block === SignBlock.None && signing !== "unavailable")
         )
             setDialog(signing)
-    }, [autoSign, data, block, restoreManagedDialog, signing])
+    }, [autoSign, data, block, restoreManagedDialog, signing, availability])
 
     const refresh = async () => {
         const loaded = await load()
@@ -457,6 +491,7 @@ export const SigningRequestPanel: React.FC<ISigningRequestPanelProps> = ({
                                 <Button
                                     variant="contained"
                                     startIcon={<DrawIcon />}
+                                    disabled={availability === null}
                                     onClick={() => setDialog(signing)}
                                 >
                                     {t(
@@ -521,6 +556,20 @@ export const SigningRequestPanel: React.FC<ISigningRequestPanelProps> = ({
                             open
                             data={data}
                             api={api}
+                            onClose={() => setDialog(null)}
+                            onSigned={() => {
+                                refresh().catch(() => undefined)
+                            }}
+                            onRequestChanged={() => {
+                                refresh().catch(() => undefined)
+                            }}
+                        />
+                    ) : dialog === "server-held" && signing === "server-held" ? (
+                        <ServerHeldSigningDialog
+                            data={data}
+                            api={api}
+                            resume={serverHeldResume}
+                            storage={storage}
                             onClose={() => setDialog(null)}
                             onSigned={() => {
                                 refresh().catch(() => undefined)

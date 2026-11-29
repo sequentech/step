@@ -31,11 +31,10 @@ export interface ITrusteeKeysStepUpClaims {
 }
 
 /** Whether the member signed in again recently enough, with password and
- * authenticator, for the platform to open their trustee keys, and no upload
- * used that sign-in yet. `nowSeconds` is the server's time, as the token's
- * issue time shows it; `spentAuthTime` is the sign-in time of the step-up the
- * last upload used. */
-export function isFreshTrusteeKeysStepUp(
+ * authenticator, and no earlier step used that sign-in yet. `nowSeconds` is
+ * the server's time, as the token's issue time shows it; `spentAuthTime` is
+ * the sign-in time of the step-up the last step used. */
+export function isFreshGoldMfaStepUp(
     claims: ITrusteeKeysStepUpClaims | undefined,
     nowSeconds: number,
     spentAuthTime: number | null
@@ -44,9 +43,20 @@ export function isFreshTrusteeKeysStepUp(
     if (typeof claims.auth_time !== "number") return false
     if (claims.auth_time === spentAuthTime) return false
     const age = nowSeconds - claims.auth_time
-    if (age > TRUSTEE_KEYS_STEP_UP_MAX_AGE_SECONDS) return false
-    if (age < -TRUSTEE_KEYS_STEP_UP_MAX_SKEW_SECONDS) return false
-    const audience = Array.isArray(claims.aud) ? claims.aud : [claims.aud]
+    return (
+        age <= TRUSTEE_KEYS_STEP_UP_MAX_AGE_SECONDS && age >= -TRUSTEE_KEYS_STEP_UP_MAX_SKEW_SECONDS
+    )
+}
+
+/** Whether the member's step-up is fresh (see `isFreshGoldMfaStepUp`) and
+ * made for opening their trustee keys. */
+export function isFreshTrusteeKeysStepUp(
+    claims: ITrusteeKeysStepUpClaims | undefined,
+    nowSeconds: number,
+    spentAuthTime: number | null
+): boolean {
+    if (!isFreshGoldMfaStepUp(claims, nowSeconds, spentAuthTime)) return false
+    const audience = Array.isArray(claims?.aud) ? claims.aud : [claims?.aud]
     return audience.includes(TRUSTEE_KEYS_AUDIENCE)
 }
 
