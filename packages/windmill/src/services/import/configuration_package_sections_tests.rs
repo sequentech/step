@@ -1152,3 +1152,43 @@ fn trustee_assignment_diagnostics_distinguish_new_unassigned_and_different_users
         assert!(admin_detail_problems(&rows, &current, &trustees, &allowed, verified).is_empty());
     }
 }
+
+#[test]
+fn sbei_members_act_only_for_a_registered_trustee_and_keep_their_assignment() {
+    use super::super::import_users::{GroupAssignmentPolicy, ImportUsersPrivileges};
+    let members = ["sbei-bangkok-3", "sbei-tokyo-3"];
+    let rows = members.map(|username| AdminRow {
+        username: username.into(),
+        group: "sbei".into(),
+        fields: BTreeMap::from([("trustee".into(), "trustee3".into())]),
+    });
+    let allowed = ImportUsersPrivileges {
+        group_assignment: GroupAssignmentPolicy::AnyGroup,
+        ..Default::default()
+    };
+    let registered = set(&["trustee1", "trustee3"]);
+    assert!(admin_detail_problems(&rows, &BTreeMap::new(), &registered, &allowed, true).is_empty());
+
+    let problems =
+        admin_detail_problems(&rows, &BTreeMap::new(), &set(&["trustee1"]), &allowed, true);
+    assert_eq!(problems.len(), 2);
+    for (problem, member) in problems.iter().zip(members) {
+        assert!(problem.contains(member) && problem.contains("unregistered trustee"));
+    }
+
+    let assigned = ExistingAdmin {
+        fields: BTreeMap::from([("trustee".into(), set(&["trustee3"]))]),
+        ..Default::default()
+    };
+    let current = members
+        .map(|username| (username.to_owned(), assigned.clone()))
+        .into();
+    assert!(admin_detail_problems(&rows, &current, &registered, &allowed, true).is_empty());
+
+    let current = BTreeMap::from([(members[0].into(), ExistingAdmin::default())]);
+    let problems = admin_detail_problems(&rows, &current, &registered, &allowed, true);
+    assert_eq!(problems.len(), 1);
+    assert!(
+        problems[0].contains(members[0]) && problems[0].contains("without an assigned trustee")
+    );
+}
