@@ -1097,6 +1097,7 @@ const galegoTranslation: TranslationType = {
                     expired: "Caducou a solicitude de sinatura para {{action}}",
                     rejected: "Rexeitouse a sinatura",
                     progress: "({{approved}} de {{required}})",
+                    reference: "referencia {{reference}}",
                 },
             },
             scheduledOutcome: {
@@ -3266,7 +3267,7 @@ const galegoTranslation: TranslationType = {
                 sealedTwo:
                     "Garda dúas copias do teu <strong>ficheiro de custodia</strong> en lugares seguros distintos.",
                 sealedThree:
-                    "<strong>Volve cargalo</strong> e inicia sesión de novo co teu contrasinal; o teu servidor custodio abre as claves e crea unha proba de custodia asinada. Completa calquera sinatura de aprobación requirida.",
+                    "<strong>Volve cargalo</strong> e inicia sesión de novo co teu segundo factor; o teu servidor custodio abre as claves e crea unha proba de custodia asinada. Completa calquera sinatura de aprobación requirida.",
             },
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
@@ -3296,9 +3297,9 @@ const galegoTranslation: TranslationType = {
                     "A túa custodia xa está confirmada. Esta confirmación adicional é opcional.",
             },
             serverCustody: {
-                stepUpRedirect: "Levámoste a iniciar sesión de novo co teu contrasinal…",
+                stepUpRedirect: "Levámoste a iniciar sesión de novo co teu segundo factor…",
                 stepUpRequired:
-                    "Inicia sesión de novo co teu contrasinal para abrir o teu ficheiro de custodia.",
+                    "Inicia sesión de novo co teu segundo factor para abrir o teu ficheiro de custodia.",
                 signInAgain:
                     "O teu inicio de sesión xa non permite abrir o teu ficheiro de custodia. Inicia sesión de novo para continuar.",
                 signInAgainButton: "Iniciar sesión de novo",
@@ -3317,11 +3318,11 @@ const galegoTranslation: TranslationType = {
                 sealedKeysPending:
                     "O teu ficheiro de custodia aínda se está a preparar. Téntao de novo nun minuto.",
                 sealedDownloadInstructions:
-                    "Este ficheiro de custodia contén as claves do teu custodio, cifradas polo HSM da plataforma. Non serve sen ese HSM e sen o teu inicio de sesión con contrasinal. Garda dúas copias en lugares seguros distintos; sen el, o teu custodio non poderá participar nun reconto.",
+                    "Este ficheiro de custodia contén as claves do teu custodio, cifradas polo HSM da plataforma. Non serve sen ese HSM e sen o teu inicio de sesión co segundo factor. Garda dúas copias en lugares seguros distintos; sen el, o teu custodio non poderá participar nun reconto.",
                 sealedUploadInstructions:
-                    "Carga o teu ficheiro de custodia gardado. Iniciarás sesión de novo co teu contrasinal; despois a plataforma abrirao e confirmará a túa custodia.",
+                    "Carga o teu ficheiro de custodia gardado. Iniciarás sesión de novo co teu segundo factor; despois a plataforma abrirao e confirmará a túa custodia.",
                 sealedTallyInstructions:
-                    "Carga o ficheiro de custodia gardado durante a cerimonia de claves. Iniciarás sesión de novo co teu contrasinal; despois a plataforma abrirao para este reconto.",
+                    "Carga o ficheiro de custodia gardado durante a cerimonia de claves. Iniciarás sesión de novo co teu segundo factor; despois a plataforma abrirao para este reconto.",
                 recoveryInstructions:
                     "Se importou este evento electoral ou perdeu o ficheiro gardado, descargue aquí o ficheiro de custodia actual. Gárdeo e logo cárgueo a continuación.",
                 fileFormat: "Formato admitido: JSON",
@@ -3929,7 +3930,7 @@ const galegoTranslation: TranslationType = {
                 error_preview: "Erro ao previsualizar a publicación",
                 diff: "Renderizar todos os cambios pode facer que a páxina non responda. ¿Estás seguro de que queres continuar?",
                 confirmation:
-                    "A acción que estás a piques de realizar é sensible e require confirmación. Por favor, introduce o teu contrasinal para continuar con {{action}}.",
+                    "A acción que estás a piques de realizar é sensible e require confirmación. Por favor, inicia sesión de novo co teu segundo factor para continuar con {{action}}.",
                 stopSealNotYet:
                     "Estás a piques de deter o período de votación. {{holding}} ¿Estás seguro de que queres continuar?",
                 sealHolding_one:
@@ -4389,6 +4390,7 @@ const galegoTranslation: TranslationType = {
                     title: "Aquí non hai nada",
                     text: "As inscricións con este estado aparecerán aquí. Probe con outra busca ou outro estado.",
                 },
+                reference: "Referencia {{reference}}",
                 searchHelp:
                     "Un nome, un correo electrónico ou un número de identificación, ou a referencia de soporte que se lle deu ao votante, como Q5KW-8RFX.",
                 referenceError: "Non se puido buscar a referencia de soporte.",
@@ -4492,6 +4494,9 @@ const galegoTranslation: TranslationType = {
                 compareJoint:
                     "Para permisos de conducir, libretas de mariño e pasaportes lidos polo escáner, o nome e o segundo nome compáranse xuntos.",
                 applicationId: "ID da solicitude",
+                supportReference: "Referencia de soporte",
+                enrolledVoter: "Votante inscrito",
+                openVoter: "Amosar este votante na lapela Votantes",
                 copy: "Copiar",
                 copied: "Copiado",
                 approve: "Aprobar a inscrición",
@@ -5399,7 +5404,7 @@ const galegoTranslation: TranslationType = {
                 register: "Rexistrar a miña chave de sinatura",
                 phase: {
                     "setup-available":
-                        "Configura a túa chave de sinatura para este posto. Primeiro verifica o contrasinal e o código dun só uso.",
+                        "Configura a túa chave de sinatura para este posto. Primeiro verifica o teu segundo factor.",
                     "waiting-for-setup-gold":
                         "Continúa o inicio de sesión para verificar a túa identidade nesta configuración.",
                     "setup-confirmation-required":

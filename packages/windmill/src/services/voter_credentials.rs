@@ -26,7 +26,7 @@ use sequent_core::voter_credential::{
     VOTER_CREDENTIAL_ISSUER_KEY_ID, VOTER_CREDENTIAL_LIFETIME_SECONDS, VOTER_CREDENTIAL_PURPOSE,
 };
 use serde::{Deserialize, Serialize};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use strum_macros::Display;
 use tracing::instrument;
 use voting_crypto::signing::VerificationKey;
@@ -57,8 +57,13 @@ const ACTIVE_KEY_STATE: &str = "active";
 /// What signs voter credentials: the installation's HSM, with the issuer key.
 #[async_trait]
 pub trait CredentialSigner: Send + Sync {
-    /// The issuer key, as ballot styles publish it.
+    /// The issuer key, as ballot styles publish it. It may be the one read
+    /// last.
     async fn issuer(&self) -> Result<VoterCredentialIssuer>;
+    /// The issuer key as the HSM holds it now, to publish.
+    async fn current_issuer(&self) -> Result<VoterCredentialIssuer> {
+        self.issuer().await
+    }
     /// The issuer key's Ed25519 signature over `message`, made by exactly
     /// the version `issuer` names.
     async fn sign(&self, issuer: &VoterCredentialIssuer, message: &[u8]) -> Result<Vec<u8>>;
@@ -125,10 +130,39 @@ fn issuer_of(record: &KeyRecord) -> Result<VoterCredentialIssuer> {
 /// The HSM service [`VOTER_CREDENTIAL_HSM_URL`] names.
 struct HsmCredentialSigner {
     service: HttpMemberKeyService,
-    issuer: OnceLock<VoterCredentialIssuer>,
+    /// The issuer key as read last. A failed signature drops it, so that a
+    /// rotated key is read again.
+    issuer: Mutex<Option<VoterCredentialIssuer>>,
 }
 
 impl HsmCredentialSigner {
+    fn remember(&self, issuer: Option<VoterCredentialIssuer>) {
+        if let Ok(mut remembered) = self.issuer.lock() {
+            *remembered = issuer;
+        }
+    }
+
+    async fn sign_with(&self, issuer: &VoterCredentialIssuer, message: &[u8]) -> Result<Vec<u8>> {
+        let signed: Signed = self
+            .service
+            .post(
+                SIGN_PATH,
+                &SignBody {
+                    key_id: &issuer.key_id,
+                    purpose: VOTER_CREDENTIAL_PURPOSE,
+                    message: STANDARD.encode(message),
+                    key_version: issuer.key_version,
+                },
+            )
+            .await?;
+        if signed.key_version != issuer.key_version {
+            bail!("the HSM signed with another version of the issuer key");
+        }
+        STANDARD
+            .decode(signed.signature)
+            .context("the HSM's signature is not base64")
+    }
+
     async fn describe(&self) -> Result<KeyRecord> {
         self.service
             .post(
@@ -166,32 +200,25 @@ impl HsmCredentialSigner {
 #[async_trait]
 impl CredentialSigner for HsmCredentialSigner {
     async fn issuer(&self) -> Result<VoterCredentialIssuer> {
-        if let Some(issuer) = self.issuer.get() {
-            return Ok(issuer.clone());
+        let remembered = self.issuer.lock().ok().and_then(|issuer| issuer.clone());
+        match remembered {
+            Some(issuer) => Ok(issuer),
+            None => self.current_issuer().await,
         }
+    }
+
+    async fn current_issuer(&self) -> Result<VoterCredentialIssuer> {
         let issuer = issuer_of(&self.issuer_record().await?)?;
-        Ok(self.issuer.get_or_init(|| issuer).clone())
+        self.remember(Some(issuer.clone()));
+        Ok(issuer)
     }
 
     async fn sign(&self, issuer: &VoterCredentialIssuer, message: &[u8]) -> Result<Vec<u8>> {
-        let signed: Signed = self
-            .service
-            .post(
-                SIGN_PATH,
-                &SignBody {
-                    key_id: &issuer.key_id,
-                    purpose: VOTER_CREDENTIAL_PURPOSE,
-                    message: STANDARD.encode(message),
-                    key_version: issuer.key_version,
-                },
-            )
-            .await?;
-        if signed.key_version != issuer.key_version {
-            bail!("the HSM signed with another version of the issuer key");
+        let signed = self.sign_with(issuer, message).await;
+        if signed.is_err() {
+            self.remember(None);
         }
-        STANDARD
-            .decode(signed.signature)
-            .context("the HSM's signature is not base64")
+        signed
     }
 }
 
@@ -209,7 +236,7 @@ pub fn configured_signer() -> Result<Option<Arc<dyn CredentialSigner>>> {
     let signer = SIGNER.get_or_init(|| {
         Arc::new(HsmCredentialSigner {
             service,
-            issuer: OnceLock::new(),
+            issuer: Mutex::new(None),
         })
     });
     Ok(Some(signer.clone()))
@@ -246,7 +273,7 @@ pub async fn issuer_for_publication(
         )
     })?;
     signer
-        .issuer()
+        .current_issuer()
         .await
         .map(Some)
         .context("Error reading the voter credential issuer key from the HSM service")
@@ -442,6 +469,22 @@ pub fn check_ballot_credential(
         },
     )
     .map_err(refused)
+}
+
+/// [`check_ballot_credential`] for a ballot sent through `channel`, where
+/// the event's `policy` requires credentials.
+pub fn check_cast_credential(
+    policy: &VoterSigningPolicy,
+    channel: VotingStatusChannel,
+    issuer: Option<&VoterCredentialIssuer>,
+    scope: &BallotCredentialScope<'_>,
+    ballot_content: &str,
+) -> Result<(), CastVoteError> {
+    if credential_required(policy, channel) {
+        check_ballot_credential(issuer, scope, ballot_content)
+    } else {
+        Ok(())
+    }
 }
 
 #[cfg(test)]

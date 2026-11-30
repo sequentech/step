@@ -22,9 +22,7 @@ use crate::services::external::utils::{
 };
 use crate::services::pg_lock::PgLock;
 use crate::services::receive_ballot::must_be_received;
-use crate::services::voter_credentials::{
-    check_ballot_credential, credential_required, BallotCredentialScope,
-};
+use crate::services::voter_credentials::{check_cast_credential, BallotCredentialScope};
 use anyhow::{anyhow, Context, Result};
 use base64::{engine::general_purpose, Engine as _};
 use chrono::{DateTime, Duration, Local};
@@ -622,10 +620,10 @@ pub(crate) async fn try_cast(
                 .clone()
                 .unwrap_or_default();
             checked.and_then(|hashes| {
-                if received_cast.is_none()
-                    && credential_required(&voter_signing_policy, voting_channel)
-                {
-                    check_ballot_credential(
+                if received_cast.is_none() {
+                    check_cast_credential(
+                        &voter_signing_policy,
+                        voting_channel,
                         ballot_style.voter_credential_issuer.as_ref(),
                         &BallotCredentialScope {
                             tenant_id,

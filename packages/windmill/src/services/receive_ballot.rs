@@ -18,9 +18,7 @@ use crate::services::insert_cast_vote::{
     ballot_tracker_context, check_status, deserialize_and_check_ballot,
     deserialize_and_check_multi_ballot, CastVoteError, InsertCastVoteInput,
 };
-use crate::services::voter_credentials::{
-    check_ballot_credential, credential_required, BallotCredentialScope,
-};
+use crate::services::voter_credentials::{check_cast_credential, BallotCredentialScope};
 use chrono::{DateTime, TimeZone, Utc};
 use dashmap::DashMap;
 use deadpool_postgres::{Client as DbClient, Transaction};
@@ -503,24 +501,21 @@ pub async fn try_receive_ballot_with_network(
             .map_err(|_| {
                 CastVoteError::CheckStatusFailed("Voter privacy registration is not ready".into())
             })?;
-    if credential_required(
+    check_cast_credential(
         &presentation
             .voter_signing_policy
             .clone()
             .unwrap_or_default(),
         voting_channel,
-    ) {
-        check_ballot_credential(
-            ballot_style.voter_credential_issuer.as_ref(),
-            &BallotCredentialScope {
-                tenant_id,
-                election_event_id: &election_event.id,
-                ballot_identity: &storage_identity,
-                now: Utc::now().timestamp(),
-            },
-            &input.content,
-        )?;
-    }
+        ballot_style.voter_credential_issuer.as_ref(),
+        &BallotCredentialScope {
+            tenant_id,
+            election_event_id: &election_event.id,
+            ballot_identity: &storage_identity,
+            now: Utc::now().timestamp(),
+        },
+        &input.content,
+    )?;
     crate::services::electoral_log_board::get_event_databases()
         .await
         .map_err(|_| CastVoteError::InsertFailed("Ballot registration unavailable".into()))?

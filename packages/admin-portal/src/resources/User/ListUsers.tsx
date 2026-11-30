@@ -120,6 +120,7 @@ import {useWidgetStore} from "@/providers/WidgetsContextProvider"
 import SelectArea from "@/components/area/SelectArea"
 import {WidgetProps} from "@/components/Widget"
 import {ResetFilters} from "@/components/ResetFilters"
+import {linkedVoterFilters} from "./voterLink"
 import {VOTER_ATTR_MESSAGE_CHANNEL} from "@/types/messaging"
 import {voterChannel} from "./voterMessaging"
 import {ThreeStateDatagridHeader} from "@/components/ThreeStateDatagridHeader"
@@ -175,13 +176,44 @@ const SelectionAwareListActions: React.FC<React.ComponentProps<typeof ListAction
     )
 }
 
+interface LinkedVoterFilterProps {
+    username?: string | null
+    onHandled?: () => void
+}
+
+/** Filters the list to the voter a link named, once per voter. */
+const LinkedVoterFilter: React.FC<LinkedVoterFilterProps> = ({username, onHandled}) => {
+    const {setFilters} = useListContext()
+    const applied = useRef<string | null>(null)
+    useEffect(() => {
+        if (!username || applied.current === username) {
+            return
+        }
+        applied.current = username
+        const {filter, displayedFilters} = linkedVoterFilters(username)
+        setFilters(filter, displayedFilters)
+        onHandled?.()
+    }, [username, setFilters, onHandled])
+    return null
+}
+
 export interface ListUsersProps {
     aside?: ReactElement
     electionEventId?: string
     electionId?: string
+    /** The username of the voter a link asked to show. */
+    linkedVoter?: string | null
+    /** Called once the list shows the linked voter. */
+    onLinkedVoterHandled?: () => void
 }
 
-export const ListUsers: React.FC<ListUsersProps> = ({aside, electionEventId, electionId}) => {
+export const ListUsers: React.FC<ListUsersProps> = ({
+    aside,
+    electionEventId,
+    electionId,
+    linkedVoter,
+    onLinkedVoterHandled,
+}) => {
     const privacyPresentation = useEventPresentation(electionEventId)
     const {t, i18n} = useTranslation()
     const parentTheme = useTheme()
@@ -1616,6 +1648,7 @@ export const ListUsers: React.FC<ListUsersProps> = ({aside, electionEventId, ele
                     filters={Filters}
                     disableSyncWithLocation
                 >
+                    <LinkedVoterFilter username={linkedVoter} onHandled={onLinkedVoterHandled} />
                     <CustomListBody />
                 </List>
             }

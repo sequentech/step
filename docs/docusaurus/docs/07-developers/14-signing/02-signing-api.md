@@ -36,7 +36,7 @@ falls back to the HTTP status.
 | `signatures-short` | 409 | A transmission package sent without a signing request has fewer uploaded signatures than its threshold. |
 | `forbidden` | 403 | A missing permission, a Post outside the user's labels, or a requester the rule doesn't allow. |
 | `not-found` | 404 | An unknown request, rule, issuer, certificate, user or Post. |
-| `invalid` | 400 | Bad input, such as more signatures than any Post can give. `reason` is `document` (no document to sign, or a signature of the wrong kind), `document-fields` (the PDF's empty fields don't match the request's signatures) or `fresh-login` (a server-held key signs only right after a step-up sign-in with the password, `acr` `gold-mfa`). |
+| `invalid` | 400 | Bad input, such as more signatures than any Post can give. `reason` is `document` (no document to sign, or a signature of the wrong kind), `document-fields` (the PDF's empty fields don't match the request's signatures) or `fresh-login` (a server-held key signs only right after a step-up sign-in with the second factor, `acr` `gold-mfa`). |
 | `unauthorized`, `internal` | 401, 500 | As usual. |
 
 Check ids, in display order: `trusted-issuer`, `valid-now`, `signing-key-usage`,
@@ -52,7 +52,7 @@ Check ids, in display order: `trusted-issuer`, `valid-now`, `signing-key-usage`,
 | `signingPdfPrepare` | `POST /signing-requests/pdf-prepare` | `request_id`, `chain_pem[]` | `{revision, digest_b64, signing_time}` | `sign-<action>` |
 | `signingApprove` | `POST /signing-requests/approve` | `request_id`, `chain_pem[]`, `algorithm`, `payload_signature_b64`, `document_signature_b64?`, `pdf_cms_b64?`, `revision?` | `{status, count, required}` | `sign-<action>` |
 | `signingServerHeldSigning` | `POST /signing-requests/server-held-signing` | none | `{availability}`: `available` or `not-configured` | Signed in to the tenant |
-| `signingApproveServerHeld` | `POST /signing-requests/approve-server-held` | `request_id` | `{status, count, required}` | `sign-<action>`, with a step-up sign-in with the password (`acr` `gold-mfa`, gold's level) at most five minutes old |
+| `signingApproveServerHeld` | `POST /signing-requests/approve-server-held` | `request_id` | `{status, count, required}` | `sign-<action>`, with a step-up sign-in with the second factor (`acr` `gold-mfa`, gold's level) at most five minutes old |
 | `signingOpenFailure` | `POST /signing-requests/open-failures` | `request_id`, `file_name`, `reason` (`wrong-password`, `unreadable`, `no-key`) | `{request_id}` | `sign-<action>` |
 | `signingHandover` | `POST /signing-requests/handover` | `request_id` | `{request_id}` | `sign-<action>` or the requester |
 | `signingCancel` | `POST /signing-requests/cancel` | `request_id`, `reason?` | `{request_id}` | The requester or `signing-requests-cancel` |

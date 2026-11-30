@@ -357,8 +357,7 @@ impl HttpMemberKeyService {
         else {
             return Ok(None);
         };
-        let base =
-            reqwest::Url::parse(&url).with_context(|| format!("{url_name} is not a URL"))?;
+        let base = reqwest::Url::parse(&url).with_context(|| format!("{url_name} is not a URL"))?;
         if base.scheme() != "https" {
             bail!("{url_name} is not an https URL");
         }

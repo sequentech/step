@@ -254,6 +254,64 @@ async fn an_unsigned_ballot_is_refused_before_its_credential_is_read() {
     ));
 }
 
+#[tokio::test]
+async fn casting_checks_credentials_where_the_policy_requires_them() {
+    use VotingStatusChannel::*;
+    let signer = SoftwareSigner::new(9);
+    let issuer = signer.issuer().await.unwrap();
+    let key = p256_key(1);
+    let without_credential = ballot(&key, None);
+    let cast = |policy: VoterSigningPolicy, channel, content: &str| {
+        check_cast_credential(
+            &policy,
+            channel,
+            Some(&issuer),
+            &scope("pseudonym-1"),
+            content,
+        )
+    };
+
+    assert!(matches!(
+        cast(
+            VoterSigningPolicy::WITH_CREDENTIAL,
+            ONLINE,
+            &without_credential
+        ),
+        Err(CastVoteError::BallotVoterCredentialFailed(_))
+    ));
+    for policy in [
+        VoterSigningPolicy::WITH_SIGNATURE,
+        VoterSigningPolicy::NO_SIGNATURE,
+    ] {
+        cast(policy, ONLINE, &without_credential).unwrap();
+    }
+    cast(
+        VoterSigningPolicy::WITH_CREDENTIAL,
+        TELEPHONE,
+        &without_credential,
+    )
+    .unwrap();
+
+    let credential = issued(&signer, "pseudonym-1", &public_key(&key)).await;
+    cast(
+        VoterSigningPolicy::WITH_CREDENTIAL,
+        ONLINE,
+        &ballot(&key, Some(&credential)),
+    )
+    .unwrap();
+    // Issued for the voter's id, but the ballot is stored under their
+    // pseudonym.
+    let for_voter_id = issued(&signer, "voter-1", &public_key(&key)).await;
+    assert!(matches!(
+        cast(
+            VoterSigningPolicy::WITH_CREDENTIAL,
+            ONLINE,
+            &ballot(&key, Some(&for_voter_id))
+        ),
+        Err(CastVoteError::BallotVoterCredentialFailed(_))
+    ));
+}
+
 #[test]
 fn only_events_that_require_credentials_check_them_and_never_by_telephone() {
     use VotingStatusChannel::*;
