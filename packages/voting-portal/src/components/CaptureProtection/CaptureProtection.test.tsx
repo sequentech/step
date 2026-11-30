@@ -67,7 +67,9 @@ const show = () =>
 const blur = () => act(() => void window.dispatchEvent(new FocusEvent("blur")))
 const focus = () => act(() => void window.dispatchEvent(new FocusEvent("focus")))
 const cover = () => screen.queryByTestId("capture-cover")
-const reminder = () => screen.queryByRole("alert")
+const reminder = () => document.body.querySelector(".capture-reminder")
+const alertReminder = () => screen.queryByRole("alert")
+const statusReminder = () => screen.queryByRole("status")
 
 beforeAll(() => {
     Object.defineProperty(document, "visibilityState", {
@@ -93,6 +95,7 @@ describe("the policy", () => {
         ["the policy is disabled", {screen_capture_policy: EScreenCapturePolicy.DISABLED}],
         ["the event has no policy", {}],
         ["the event has no presentation", undefined],
+        ["the policy is a value the portal doesn't know", {screen_capture_policy: "mask"}],
     ])("changes nothing when %s", (_case, presentation) => {
         mockElectionEvent = {presentation}
         const notice = at(<CaptureNotice />)
@@ -138,16 +141,20 @@ describe.each([EScreenCapturePolicy.WARN, EScreenCapturePolicy.WARN_AND_MASK])(
             const watermark = screen.getByTestId("capture-watermark")
             expect(watermark).toHaveAttribute("aria-hidden", "true")
             expect(watermark).toHaveTextContent("text of captureProtection.watermark")
-            expect(stylesheet()).toMatch(/pointer-events:\s*none/)
+            expect(watermark).toHaveStyle({pointerEvents: "none"})
         })
 
         it("reminds the voter after a PrintScreen key press, until they close it", async () => {
             at(<CaptureGuard />)
             fireEvent.keyUp(window, {key: "PrintScreen", code: "PrintScreen"})
-            expect(reminder()).toHaveTextContent("text of captureProtection.reminders.screenshot")
+            expect(alertReminder()).toHaveTextContent(
+                "text of captureProtection.reminders.screenshot"
+            )
 
             fireEvent.click(
-                within(reminder()!).getByRole("button", {name: "text of captureProtection.close"})
+                within(reminder() as HTMLElement).getByRole("button", {
+                    name: "text of captureProtection.close",
+                })
             )
             await waitFor(() => expect(reminder()).toBeNull())
         })
@@ -157,7 +164,8 @@ describe.each([EScreenCapturePolicy.WARN, EScreenCapturePolicy.WARN_AND_MASK])(
             hide()
             expect(reminder()).toBeNull()
             show()
-            expect(reminder()).toHaveTextContent("text of captureProtection.reminders.return")
+            expect(statusReminder()).toHaveTextContent("text of captureProtection.reminders.return")
+            expect(alertReminder()).toBeNull()
 
             fireEvent.keyDown(document, {key: "Escape"})
             await waitFor(() => expect(reminder()).toBeNull())
@@ -196,7 +204,7 @@ describe("the warn-and-mask policy", () => {
         expect(reminder()).toBeNull()
         show()
         expect(cover()).toBeNull()
-        expect(reminder()).toHaveTextContent("text of captureProtection.reminders.return")
+        expect(statusReminder()).toHaveTextContent("text of captureProtection.reminders.return")
     })
 
     it("covers the ballot while the window has no focus", () => {
@@ -205,7 +213,7 @@ describe("the warn-and-mask policy", () => {
         expect(cover()).not.toBeNull()
         focus()
         expect(cover()).toBeNull()
-        expect(reminder()).toHaveTextContent("text of captureProtection.reminders.return")
+        expect(statusReminder()).toHaveTextContent("text of captureProtection.reminders.return")
     })
 
     it("stays covered until the page is both visible and focused", () => {
@@ -260,17 +268,22 @@ describe("the warn-and-mask policy", () => {
     it.each([
         ["Ctrl+P", {key: "p", ctrlKey: true}],
         ["Cmd+P", {key: "p", metaKey: true}],
-        ["Ctrl+Shift+P", {key: "P", ctrlKey: true, shiftKey: true}],
+        ["Ctrl+P on Dvorak", {key: "p", code: "KeyR", ctrlKey: true}],
+        ["Ctrl+P on a layout without Latin letters", {key: "з", code: "KeyP", ctrlKey: true}],
     ])("refuses %s with a reminder", (_shortcut, keys) => {
         at(<CaptureGuard />)
         expect(fireEvent.keyDown(window, keys)).toBe(false)
-        expect(reminder()).toHaveTextContent("text of captureProtection.reminders.print")
+        expect(alertReminder()).toHaveTextContent("text of captureProtection.reminders.print")
     })
 
-    it("lets other shortcuts through", () => {
+    it.each([
+        ["Ctrl+C", {key: "c", ctrlKey: true}],
+        ["P alone", {key: "p"}],
+        ["Ctrl+Shift+P, Firefox's private window", {key: "P", ctrlKey: true, shiftKey: true}],
+        ["Ctrl+L on Dvorak", {key: "l", code: "KeyP", ctrlKey: true}],
+    ])("lets %s through", (_shortcut, keys) => {
         at(<CaptureGuard />)
-        expect(fireEvent.keyDown(window, {key: "c", ctrlKey: true})).toBe(true)
-        expect(fireEvent.keyDown(window, {key: "p"})).toBe(true)
+        expect(fireEvent.keyDown(window, keys)).toBe(true)
         expect(reminder()).toBeNull()
     })
 

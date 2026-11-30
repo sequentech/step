@@ -45,9 +45,10 @@ export const useWindowUse = (signals: EWindowLeaveSignals): IWindowUse => {
 
     useEffect(() => {
         const current = {visible: isVisible(), focused: !tracksFocus || document.hasFocus()}
+        const update = () => setUse(settle(current.visible && current.focused))
         // Rendered before the handler returns, so that the next frame the browser paints
         // already has the change: an app switcher may keep that frame as its snapshot.
-        const apply = () => flushSync(() => setUse(settle(current.visible && current.focused)))
+        const apply = () => flushSync(update)
 
         const onVisibilityChange = () => {
             current.visible = isVisible()
@@ -78,6 +79,9 @@ export const useWindowUse = (signals: EWindowLeaveSignals): IWindowUse => {
             window.addEventListener("pointerdown", onInteraction, true)
             window.addEventListener("keydown", onInteraction, true)
         }
+        // The page may have been hidden since the first render, or the signals that count
+        // may have changed.
+        update()
         return () => {
             document.removeEventListener("visibilitychange", onVisibilityChange)
             window.removeEventListener("blur", onFocusChange)

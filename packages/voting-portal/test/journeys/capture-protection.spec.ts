@@ -55,7 +55,8 @@ const coverIsOnTop = (page: Page) =>
         )
     )
 
-const reminder = (page: Page, text: RegExp) => page.getByRole("alert").filter({hasText: text})
+const reminder = (page: Page, text: RegExp) =>
+    page.locator(".capture-reminder-alert").filter({hasText: text})
 
 async function closeReminder(page: Page, text: RegExp) {
     await reminder(page, text).getByRole("button", {name: "Close"}).click()

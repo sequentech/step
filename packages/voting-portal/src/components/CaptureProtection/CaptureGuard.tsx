@@ -66,10 +66,18 @@ const PrintNotice = styled(Typography)`
 const isPrintScreen = (event: KeyboardEvent): boolean =>
     event.key === "PrintScreen" || event.code === "PrintScreen"
 
-const isPrintShortcut = (event: KeyboardEvent): boolean =>
-    (event.ctrlKey || event.metaKey) &&
-    !event.altKey &&
-    (event.key?.toLowerCase() === "p" || event.code === "KeyP")
+const ASCII_LETTER = /^[a-z]$/i
+
+const isPrintShortcut = (event: KeyboardEvent): boolean => {
+    // Ctrl+Shift+P opens a private window in Firefox.
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) {
+        return false
+    }
+    const key = event.key ?? ""
+    // The key's position only counts where it doesn't type a Latin letter: on Dvorak, the
+    // key in QWERTY's P position types an L.
+    return ASCII_LETTER.test(key) ? key.toLowerCase() === "p" : event.code === "KeyP"
+}
 
 /** Replaces the screenshot the key may have put on the clipboard, where the browser lets it. */
 const clearClipboard = async (): Promise<void> => {
@@ -125,28 +133,35 @@ const CaptureReminder: React.FC<ICaptureReminderProps> = ({reminder, onClose}) =
     if (reminder === undefined) {
         return null
     }
+    // Outside the app's root, which an open dialog makes inert: a reminder raised over a
+    // dialog is still announced, and its Close button still takes the click.
     return (
-        <Snackbar
-            key={reminder.sequence}
-            open={reminder.open}
-            className="capture-reminder"
-            anchorOrigin={{vertical: "top", horizontal: "center"}}
-            onClose={(_event, reason) => {
-                // Only the voter's own close or Escape dismisses it, never a click elsewhere.
-                if (reason !== "clickaway") {
-                    onClose()
-                }
-            }}
-        >
-            <Alert
-                className="capture-reminder-alert"
-                severity="warning"
-                onClose={onClose}
-                closeText={t("captureProtection.close")}
+        <Portal>
+            <Snackbar
+                key={reminder.sequence}
+                open={reminder.open}
+                className="capture-reminder"
+                anchorOrigin={{vertical: "top", horizontal: "center"}}
+                onClose={(_event, reason) => {
+                    // Only the voter's own close or Escape dismisses it, never a click elsewhere.
+                    if (reason !== "clickaway") {
+                        onClose()
+                    }
+                }}
             >
-                {t(`captureProtection.reminders.${reminder.kind}`)}
-            </Alert>
-        </Snackbar>
+                <Alert
+                    className="capture-reminder-alert"
+                    severity="warning"
+                    // Coming back happens on every refocus, so that reminder waits for the
+                    // screen reader instead of interrupting it.
+                    role={reminder.kind === ECaptureReminder.RETURN ? "status" : "alert"}
+                    onClose={onClose}
+                    closeText={t("captureProtection.close")}
+                >
+                    {t(`captureProtection.reminders.${reminder.kind}`)}
+                </Alert>
+            </Snackbar>
+        </Portal>
     )
 }
 
