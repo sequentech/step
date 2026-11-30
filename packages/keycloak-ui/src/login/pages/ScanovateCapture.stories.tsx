@@ -254,18 +254,25 @@ export const DocumentStepOtherCamera: Story = {
         // The rear camera is the page's own choice: its camera access is untouched.
         await expect(opensCamera(rear)).toContain("[native code]")
 
+        const rearPage = rear.contentDocument
         await userEvent.click(toFront)
         await expect(await canvas.findByRole("button", {name: "Use the rear camera"})).toBeVisible()
+        // The page opens again in the same frame: Safari keeps the voter's
+        // answer about the camera for the frame, and a new frame asks again.
+        await waitFor(() => expect(rear.contentDocument).not.toBe(rearPage))
         const front = await scanovateFrame(canvasElement, FAKE_OCR)
-        await expect(front).not.toBe(rear)
+        await expect(front).toBe(rear)
         await waitFor(() => expect(opensCamera(front)).not.toContain("[native code]"))
         // The switch is the one of the photo holding the ID, in the same place.
         await expect(toFront).toHaveClass("scanovate-camera-switch")
         await expect(window.localStorage.getItem("sequent.scanovate.documentCamera")).toBe("front")
 
+        const frontPage = front.contentDocument
         await userEvent.click(canvas.getByRole("button", {name: "Use the rear camera"}))
         await canvas.findByRole("button", {name: "Use the front camera"})
+        await waitFor(() => expect(front.contentDocument).not.toBe(frontPage))
         const rearAgain = await scanovateFrame(canvasElement, FAKE_OCR)
+        await expect(rearAgain).toBe(rear)
         await expect(opensCamera(rearAgain)).toContain("[native code]")
         await expect(window.localStorage.getItem("sequent.scanovate.documentCamera")).toBe("rear")
     },
@@ -696,6 +703,21 @@ function liveCameras() {
     ).length
 }
 
+/**
+ * Whether the live camera shows as a mirror, by the transforms on the video
+ * and on every box around it, whichever rule sets them.
+ */
+function shownMirrored(canvasElement: HTMLElement): boolean {
+    let flipped = false
+    let element = canvasElement.querySelector(".scanovate-window video")
+    while (element !== null && element !== canvasElement) {
+        const transform = getComputedStyle(element).transform
+        if (transform !== "none" && new DOMMatrixReadOnly(transform).a < 0) flipped = !flipped
+        element = element.parentElement
+    }
+    return flipped
+}
+
 /** The background colour of a photo, which tells the camera that took it. */
 async function photoColor(blob: Blob): Promise<string> {
     const bitmap = await createImageBitmap(blob)
@@ -1026,7 +1048,38 @@ export const HoldingSingleCamera: Story = {
         await throughScanovate(canvasElement)
         await expect(await canvas.findByText(/^Hold still: \d$/, {}, {timeout: 5000})).toBeVisible()
         await expect(canvas.queryByRole("button", {name: "Switch camera"})).toBeNull()
-        await expect(canvasElement.querySelector(".scanovate-window video")).toHaveClass("mirrored")
+        await expect(shownMirrored(canvasElement)).toBe(true)
+    },
+}
+
+/**
+ * Styles that undo any transform of the video itself, as a realm's own styles
+ * could, and as Safari on an iPad showed the front camera: the front camera
+ * still shows as a mirror, and the rear one as it sees.
+ */
+export const HoldingMirrorWithRealmStyles: Story = {
+    args: {kcContext: withHolding},
+    beforeEach: () => {
+        const restore = fakeCameraAndUploads(200, true, true, [FRONT_CAMERA, BACK_CAMERA])
+        const style = document.createElement("style")
+        style.textContent = `.sequent-auth .scanovate-holding video {
+                object-fit: contain;
+                visibility: visible;
+                transform: none !important;
+            }`
+        document.head.append(style)
+        return () => {
+            style.remove()
+            restore()
+        }
+    },
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await throughScanovate(canvasElement)
+        await expect(await canvas.findByRole("button", {name: "Switch camera"})).toBeVisible()
+        await waitFor(() => expect(shownMirrored(canvasElement)).toBe(true))
+        await userEvent.click(canvas.getByRole("button", {name: "Switch camera"}))
+        await waitFor(() => expect(shownMirrored(canvasElement)).toBe(false))
     },
 }
 
@@ -1044,25 +1097,24 @@ function holdingSwitchesBothWays(capabilities: boolean): Story {
         play: async ({canvasElement}) => {
             const canvas = within(canvasElement)
             await throughScanovate(canvasElement)
-            const video = () => canvasElement.querySelector(".scanovate-window video")!
             const switchButton = await canvas.findByRole("button", {name: "Switch camera"})
-            await expect(video()).toHaveClass("mirrored")
+            await expect(shownMirrored(canvasElement)).toBe(true)
             // The switch of the document scan, in the same place.
             await expect(switchButton).toHaveClass("scanovate-camera-switch")
             await expectSwitchInReach(switchButton)
 
             await userEvent.click(switchButton)
-            await waitFor(() => expect(video()).not.toHaveClass("mirrored"))
+            await waitFor(() => expect(shownMirrored(canvasElement)).toBe(false))
             await expect(liveCameras()).toBe(1)
             // The step is the same, with nothing lost: still the holding photo.
             await expect(await heading(canvasElement, "Take a photo holding your ID")).toBeVisible()
 
             await userEvent.click(canvas.getByRole("button", {name: "Switch camera"}))
-            await waitFor(() => expect(video()).toHaveClass("mirrored"))
+            await waitFor(() => expect(shownMirrored(canvasElement)).toBe(true))
             await expect(liveCameras()).toBe(1)
 
             await userEvent.click(canvas.getByRole("button", {name: "Switch camera"}))
-            await waitFor(() => expect(video()).not.toHaveClass("mirrored"))
+            await waitFor(() => expect(shownMirrored(canvasElement)).toBe(false))
             // The camera chosen is kept for the next voter on this device.
             await expect(localStorage.getItem(CameraChoice.Holding)).toBe("rear")
             motion.moving = false
@@ -1096,13 +1148,12 @@ export const HoldingStartsWithTheCameraLastChosen: Story = {
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await throughScanovate(canvasElement)
-        const video = () => canvasElement.querySelector(".scanovate-window video")!
         const switchButton = await canvas.findByRole("button", {name: "Switch camera"})
-        await expect(video()).not.toHaveClass("mirrored")
+        await expect(shownMirrored(canvasElement)).toBe(false)
         await expect(liveCameras()).toBe(1)
 
         await userEvent.click(switchButton)
-        await waitFor(() => expect(video()).toHaveClass("mirrored"))
+        await waitFor(() => expect(shownMirrored(canvasElement)).toBe(true))
         await expect(localStorage.getItem(CameraChoice.Holding)).toBe("front")
     },
 }
@@ -1144,7 +1195,7 @@ export const HoldingSwitchesWebcam: Story = {
         motion.moving = false
         await expect(await autoPhoto(canvasElement)).toBeVisible()
         // A webcam tells no side: it shows as a mirror, like the built-in one.
-        await expect(canvasElement.querySelector(".scanovate-window video")).toHaveClass("mirrored")
+        await expect(shownMirrored(canvasElement)).toBe(true)
         await expect(liveCameras()).toBe(1)
         await userEvent.click(canvas.getByRole("button", {name: "Use this photo"}))
         await waitFor(() => expect(submissions).toHaveLength(1))
@@ -1164,7 +1215,7 @@ export const HoldingSwitchFails: Story = {
         await expect(await canvas.findByRole("alert", {}, {timeout: 5000})).toHaveTextContent(
             "The other camera couldn’t be opened. You can carry on with this one."
         )
-        await expect(canvasElement.querySelector(".scanovate-window video")).toHaveClass("mirrored")
+        await expect(shownMirrored(canvasElement)).toBe(true)
         await expect(liveCameras()).toBe(1)
         motion.moving = false
         await expect(await autoPhoto(canvasElement)).toBeVisible()
@@ -1273,17 +1324,148 @@ function holdingSwitchClearOfMark(width: number): Story {
                 )
             ).toBe(false)
             await userEvent.click(switchButton)
-            await waitFor(() =>
-                expect(canvasElement.querySelector(".scanovate-window video")).not.toHaveClass(
-                    "mirrored"
-                )
-            )
+            await waitFor(() => expect(shownMirrored(canvasElement)).toBe(false))
         },
     }
 }
 export const HoldingSwitchClearOfMarkTablet: Story = holdingSwitchClearOfMark(800)
 export const HoldingSwitchClearOfMarkComputer: Story = holdingSwitchClearOfMark(1280)
 export const HoldingSwitchClearOfMarkPhone: Story = holdingSwitchClearOfMark(390)
+
+// A realm's mark over the camera steps, drawn by its login CSS: a seal and
+// three lines that never wrap, much taller and wider than the theme's own,
+// and smaller on narrow windows.
+const REALM_MARK_CSS = `
+.sequent-auth .auth-fullscreen-brand { display: grid; grid-template-columns: auto auto; align-items: center; column-gap: 12px; row-gap: 0; padding: 10px 16px 10px 10px; border-radius: 12px; background: rgba(10, 36, 99, 0.94); }
+.sequent-auth .auth-fullscreen-brand img { display: none; }
+.sequent-auth .auth-fullscreen-brand::before { content: ""; grid-row: 1 / span 3; width: 52px; height: 52px; border-radius: 50%; background: #ffffff; }
+.sequent-auth .auth-fullscreen-brand-context { display: contents; font-size: 0; }
+.sequent-auth .auth-fullscreen-brand-context::before { content: "REPUBLIC OF THE SAMPLE ISLES"; grid-column: 2; grid-row: 1; color: #c9d4f2; font: 700 10px/1.5 Roboto, Arial, sans-serif; letter-spacing: 1.8px; white-space: nowrap; }
+.sequent-auth .auth-fullscreen-brand-context::after { content: "Commission on Elections"; grid-column: 2; grid-row: 2; color: #ffffff; font: 700 17px/1.3 Georgia, "Times New Roman", serif; white-space: nowrap; }
+.sequent-auth .auth-fullscreen-brand::after { content: "Office for Overseas Voting"; grid-column: 2; grid-row: 3; color: #c9d4f2; font: 400 12px/1.5 Roboto, Arial, sans-serif; white-space: nowrap; }
+@media (max-width: 720px) {
+  .sequent-auth { --auth-fullscreen-brand-height: 76px; }
+  .sequent-auth .auth-fullscreen-brand { column-gap: 8px; padding: 6px 12px 6px 6px; }
+  .sequent-auth .auth-fullscreen-brand::before { width: 36px; height: 36px; }
+  .sequent-auth .auth-fullscreen-brand-context::before { font-size: 8px; letter-spacing: 1.2px; }
+  .sequent-auth .auth-fullscreen-brand-context::after { font-size: 13px; }
+  .sequent-auth .auth-fullscreen-brand::after { font-size: 10px; }
+}
+`
+const withRealmMark = {sequent: {loginCustomCss: REALM_MARK_CSS}}
+
+/**
+ * Everything the mark holds is drawn inside it, and all of it in the window.
+ * It is no taller than the realm's three lines: the theme's own text, which
+ * the realm hides, takes no row of the realm's grid.
+ */
+async function expectMarkHoldsItsContent(canvasElement: HTMLElement) {
+    const mark = canvasElement.ownerDocument.querySelector(".auth-fullscreen-brand")!
+    await waitFor(() => {
+        expect(mark.scrollWidth).toBeLessThanOrEqual(mark.clientWidth + 1)
+        expect(mark.scrollHeight).toBeLessThanOrEqual(mark.clientHeight + 1)
+        const outline = mark.getBoundingClientRect()
+        expect(outline.left).toBeGreaterThanOrEqual(0)
+        expect(outline.right).toBeLessThanOrEqual(window.innerWidth)
+        const rows = getComputedStyle(mark).gridTemplateRows.split(" ").map(parseFloat)
+        expect(rows.slice(3).filter((row) => row > 0)).toEqual([])
+    })
+}
+
+/** The colour behind a box's text: seen through, but there. */
+async function expectBackdrop(element: Element) {
+    const alpha = (colour: string) => {
+        const parts = colour.match(/[\d.]+/g)?.map(Number) ?? []
+        return parts.length === 4 ? parts[3] : parts.length === 3 ? 1 : 0
+    }
+    const backdrop = alpha(getComputedStyle(element).backgroundColor)
+    await expect(backdrop).toBeGreaterThanOrEqual(0.5)
+    await expect(backdrop).toBeLessThan(1)
+}
+
+/**
+ * A realm's tall mark, however the device is held: it holds its text, and
+ * the switch, the title and the close button stay clear of it and of each
+ * other, with a backdrop behind the title. The outlines of where the face and
+ * the ID go keep clear of all of them, and of the status.
+ */
+function holdingRealmMarkHeld(width: number, height: number): Story {
+    return {
+        ...held(width, height),
+        args: {kcContext: {...withHolding, ...withRealmMark}},
+        beforeEach: () => fakeCameraAndUploads(200, true, true, [FRONT_CAMERA, BACK_CAMERA]),
+        play: async ({canvasElement}) => {
+            await expect([window.innerWidth, window.innerHeight]).toEqual([width, height])
+            await throughScanovate(canvasElement)
+            const switchButton = await within(canvasElement).findByRole("button", {
+                name: "Switch camera",
+            })
+            await expectSwitchInReach(switchButton)
+            await expectMarkHoldsItsContent(canvasElement)
+            const title = box(canvasElement, ".scanovate-window-heading")
+            const close = box(canvasElement, ".scanovate-holding-close")
+            const mark = box(canvasElement, ".auth-fullscreen-brand")
+            const switchBox = switchButton.getBoundingClientRect()
+            await expect(overlaps(switchBox, mark)).toBe(false)
+            await expect(overlaps(switchBox, title)).toBe(false)
+            await expect(overlaps(switchBox, close)).toBe(false)
+            await expect(overlaps(title, mark)).toBe(false)
+            await expect(overlaps(title, close)).toBe(false)
+            await expect(overlaps(mark, close)).toBe(false)
+            await expect(title.left).toBeGreaterThanOrEqual(0)
+            await expect(title.right).toBeLessThanOrEqual(width)
+            await expectBackdrop(canvasElement.querySelector(".scanovate-window-heading")!)
+            const guide = await holdingGuide(canvasElement)
+            const status = box(canvasElement, ".scanovate-holding-status")
+            for (const part of ["face", "document"] as const) {
+                const shape = outline(guide, part)
+                for (const [name, other] of Object.entries({title, status, close, mark})) {
+                    await expect(
+                        overlaps(shape, other),
+                        `${part} outline clear of the ${name}`
+                    ).toBe(false)
+                }
+                await expect(
+                    overlaps(shape, switchBox),
+                    `${part} outline clear of the switch`
+                ).toBe(false)
+            }
+        },
+    }
+}
+export const HoldingRealmMarkIpadMiniPortrait = holdingRealmMarkHeld(744, 1133)
+export const HoldingRealmMarkIpadMiniLandscape = holdingRealmMarkHeld(1133, 744)
+export const HoldingRealmMarkPhonePortrait = holdingRealmMarkHeld(412, 915)
+export const HoldingRealmMarkPhoneLandscape = holdingRealmMarkHeld(915, 412)
+export const HoldingRealmMarkTabletPortrait = holdingRealmMarkHeld(739, 1184)
+export const HoldingRealmMarkTabletLandscape = holdingRealmMarkHeld(1184, 739)
+
+/** The document scan's switch stays clear of a realm's tall mark too. */
+function documentRealmMarkHeld(width: number, height: number): Story {
+    return {
+        ...held(width, height),
+        args: {kcContext: withRealmMark},
+        beforeEach: DocumentStepOtherCamera.beforeEach,
+        play: async ({canvasElement}) => {
+            await expect([window.innerWidth, window.innerHeight]).toEqual([width, height])
+            await scanovateFrame(canvasElement, FAKE_OCR)
+            const switchButton = await within(canvasElement).findByRole("button", {
+                name: "Use the front camera",
+            })
+            await expectSwitchInReach(switchButton)
+            await expectMarkHoldsItsContent(canvasElement)
+            await expect(
+                overlaps(
+                    switchButton.getBoundingClientRect(),
+                    box(canvasElement, ".auth-fullscreen-brand")
+                )
+            ).toBe(false)
+        },
+    }
+}
+export const DocumentRealmMarkIpadMiniPortrait = documentRealmMarkHeld(744, 1133)
+export const DocumentRealmMarkIpadMiniLandscape = documentRealmMarkHeld(1133, 744)
+export const DocumentRealmMarkTabletPortrait = documentRealmMarkHeld(739, 1184)
 
 /**
  * The front camera is taken by another app, or doesn't answer: the page opens
@@ -1298,9 +1480,7 @@ export const HoldingFrontCameraBusy: Story = {
         const canvas = within(canvasElement)
         await throughScanovate(canvasElement)
         await expect(await canvas.findByRole("button", {name: "Switch camera"})).toBeVisible()
-        await expect(canvasElement.querySelector(".scanovate-window video")).not.toHaveClass(
-            "mirrored"
-        )
+        await expect(shownMirrored(canvasElement)).toBe(false)
         await expect(liveCameras()).toBe(1)
         motion.moving = false
         await expect(await autoPhoto(canvasElement)).toBeVisible()

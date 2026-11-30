@@ -161,10 +161,10 @@ Every refused signature is logged as `SigningSignatureRefused` with the failed c
 
 **Initialize voting.** Started with **Generate Initialization Report** in a Post's **Publish**
 tab. When
-enough members have signed, the Post is initialized and its Initialization Report is
-generated. Whether that report also needs its own signatures is decided by **Generate
-other election reports**; when it does, the Post is initialized once that report is
-signed and released.
+enough members have signed, its Initialization Report is generated and the Post is
+initialized with it. Whether that report also needs its own signatures is decided by
+**Generate other election reports**; when it does, the Post is initialized only once
+that report is signed and released.
 
 **Open voting and Close voting.** Started with **Start voting** and **Stop voting** in a
 Post's **Publish** tab. When enough members have signed, voting opens or closes at the

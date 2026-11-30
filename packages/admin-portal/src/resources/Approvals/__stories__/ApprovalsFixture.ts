@@ -114,7 +114,8 @@ export const applications = (): StoryRecord<Sequent_Backend_Applications>[] => [
     applicationRecord(),
     applicationRecord({
         id: SECOND_APPLICATION_ID,
-        applicant_id: "applicant-0002",
+        // Approving stores the enrollment under the voter it enrolled.
+        applicant_id: BOB_VOTER_ID,
         applicant_data: {
             firstName: "Bob",
             lastName: "Example",

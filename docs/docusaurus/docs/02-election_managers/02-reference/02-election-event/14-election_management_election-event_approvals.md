@@ -41,13 +41,14 @@ Each row shows:
 
 | Column | What it shows |
 |---|---|
-| Voter | The name and email on the enrollment |
+| Voter | The name and email on the enrollment, and the support reference the voter was given |
 | What happened | Which details differ from the registry, or that the voter typed their details by hand; for a decided enrollment, who decided it |
 | Post | The area of the enrollment, or the Post the voter named |
 | When | How long the enrollment has been waiting, and the day it was sent |
 | Status | Needs review, Approved or Rejected |
 
-- **Search** finds enrollments by any text the voter gave: name, email or ID number.
+- **Search** finds enrollments by any text the voter gave (name, email or ID number) or by the
+  support reference the voter was given.
 - **Status** switches between the enrollments that need review and those already approved or
   rejected. **Add filter** filters by verification, IDs or any voter attribute.
 - **Columns** shows more columns (verification, verified by, IDs and every voter attribute) and
@@ -79,8 +80,14 @@ The review has three steps:
    data, no matching voter, already approved, or other with your own message) and shows the message
    the voter will get. Neither can be undone.
 
-An approved enrollment opens with how it was decided and its details. A rejected enrollment can
+An approved enrollment opens with how it was decided and its details, and names the voter it
+enrolled: select the voter to open the **Voters** tab filtered to them. A rejected enrollment can
 still be approved with the same steps.
+
+The page shows the enrollment's support reference, the code the voter is given when their
+enrollment needs review. Each step of an enrollment's approval (the request, its signatures, the
+completed approval and its result) is in the election event's **Logs** with the enrollment's ID and
+support reference, and in the voter's **User's Logs**.
 
 The registry comparison on this page ignores capital letters, accents and hyphens in the same way
 the rules do, and compares first and middle name together for a driver's license, a seafarer's

@@ -1106,6 +1106,7 @@ const frenchTranslation: TranslationType = {
                     expired: "Demande de signature expirée pour {{action}}",
                     rejected: "Signature rejetée",
                     progress: "({{approved}} sur {{required}})",
+                    reference: "référence {{reference}}",
                 },
             },
             scheduledOutcome: {
@@ -4430,6 +4431,7 @@ const frenchTranslation: TranslationType = {
                     title: "Rien ici",
                     text: "Les inscriptions ayant ce statut apparaîtront ici. Essayez une autre recherche ou un autre statut.",
                 },
+                reference: "Référence {{reference}}",
                 searchHelp:
                     "Un nom, une adresse e-mail ou un numéro d'identité, ou la référence d'assistance donnée à l'électeur, par exemple Q5KW-8RFX.",
                 referenceError: "La référence d'assistance n'a pas pu être recherchée.",
@@ -4535,6 +4537,9 @@ const frenchTranslation: TranslationType = {
                 compareJoint:
                     "Pour les permis de conduire, les livrets de marin et les passeports lus par le scanner, le prénom et le deuxième prénom sont comparés ensemble.",
                 applicationId: "ID de la demande",
+                supportReference: "Référence d'assistance",
+                enrolledVoter: "Électeur inscrit",
+                openVoter: "Afficher cet électeur dans l'onglet Électeurs",
                 copy: "Copier",
                 copied: "Copié",
                 approve: "Approuver l'inscription",

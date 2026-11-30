@@ -785,7 +785,8 @@ impl Message {
 
     /// One entry of a signing step. The worker that posts the outbox calls
     /// it twice per step: for the USER entry with the person's user id and
-    /// username, and for the SYSTEM entry without them. `timestamp` is when
+    /// username, and for the SYSTEM entry with those of the person the step
+    /// is about, if it names one. `timestamp` is when
     /// the step happened (the outbox row's `occurred_at`), not when the
     /// entry is posted.
     #[allow(clippy::too_many_arguments)]

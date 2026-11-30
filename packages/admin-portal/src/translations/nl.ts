@@ -1108,6 +1108,7 @@ const dutchTranslation: TranslationType = {
                     expired: "Handtekeningverzoek verlopen voor {{action}}",
                     rejected: "Handtekening geweigerd",
                     progress: "({{approved}} van {{required}})",
+                    reference: "referentie {{reference}}",
                 },
             },
             scheduledOutcome: {
@@ -4402,6 +4403,7 @@ const dutchTranslation: TranslationType = {
                     title: "Hier staat niets",
                     text: "Inschrijvingen met deze status verschijnen hier. Probeer een andere zoekopdracht of status.",
                 },
+                reference: "Referentie {{reference}}",
                 searchHelp:
                     "Een naam, e-mailadres of identiteitsnummer, of de ondersteuningsreferentie die de kiezer kreeg, zoals Q5KW-8RFX.",
                 referenceError: "De ondersteuningsreferentie kon niet worden opgezocht.",
@@ -4507,6 +4509,9 @@ const dutchTranslation: TranslationType = {
                 compareJoint:
                     "Bij rijbewijzen, zeemansboekjes en door de scanner gelezen paspoorten worden voornaam en tweede naam samen vergeleken.",
                 applicationId: "Aanvraag-ID",
+                supportReference: "Ondersteuningsreferentie",
+                enrolledVoter: "Ingeschreven kiezer",
+                openVoter: "Deze kiezer tonen op het tabblad Kiezers",
                 copy: "Kopiëren",
                 copied: "Gekopieerd",
                 approve: "Inschrijving goedkeuren",

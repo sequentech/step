@@ -10,7 +10,17 @@ import {AuthContext} from "@/providers/AuthContextProvider"
 import {useTenantStore} from "@/providers/TenantContextProvider"
 import {IPermissions} from "@/types/keycloak"
 
-export const EditElectionEventUsers: React.FC = () => {
+export interface EditElectionEventUsersProps {
+    /** The username of the voter a link asked to show. */
+    linkedVoter?: string | null
+    /** Called once the list shows the linked voter. */
+    onLinkedVoterHandled?: () => void
+}
+
+export const EditElectionEventUsers: React.FC<EditElectionEventUsersProps> = ({
+    linkedVoter,
+    onLinkedVoterHandled,
+}) => {
     const record = useRecordContext<Sequent_Backend_Election>()
     const authContext = useContext(AuthContext)
     const [tenantId] = useTenantStore()
@@ -22,5 +32,12 @@ export const EditElectionEventUsers: React.FC = () => {
         return null
     }
 
-    return <ListUsers electionEventId={electionEventId} electionId={electionId} />
+    return (
+        <ListUsers
+            electionEventId={electionEventId}
+            electionId={electionId}
+            linkedVoter={linkedVoter}
+            onLinkedVoterHandled={onLinkedVoterHandled}
+        />
+    )
 }

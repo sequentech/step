@@ -1180,6 +1180,7 @@ const catalanTranslation: TranslationType = {
                     expired: "La sol·licitud de signatura per a {{action}} ha caducat",
                     rejected: "S’ha rebutjat la signatura",
                     progress: "({{approved}} de {{required}})",
+                    reference: "referència {{reference}}",
                 },
             },
             scheduledOutcome: {
@@ -4409,6 +4410,7 @@ const catalanTranslation: TranslationType = {
                     title: "Aquí no hi ha res",
                     text: "Les inscripcions amb aquest estat apareixeran aquí. Proveu una altra cerca o un altre estat.",
                 },
+                reference: "Referència {{reference}}",
                 searchHelp:
                     "Un nom, un correu electrònic o un número d'identificació, o la referència de suport que es va donar al votant, com ara Q5KW-8RFX.",
                 referenceError: "No s'ha pogut cercar la referència de suport.",
@@ -4512,6 +4514,9 @@ const catalanTranslation: TranslationType = {
                 compareJoint:
                     "Per a permisos de conduir, llibretes de mariner i passaports llegits per l'escàner, el nom i el segon nom es comparen junts.",
                 applicationId: "ID de la sol·licitud",
+                supportReference: "Referència de suport",
+                enrolledVoter: "Votant inscrit",
+                openVoter: "Mostra aquest votant a la pestanya Votants",
                 copy: "Copia",
                 copied: "Copiat",
                 approve: "Aprova la inscripció",

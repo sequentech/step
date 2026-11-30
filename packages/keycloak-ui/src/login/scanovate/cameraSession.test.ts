@@ -2,6 +2,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {afterEach, describe, expect, it} from "vitest"
 import {
+    NORMAL_FIELD_ZOOM,
+    facingOf,
+    facingOfLabel,
+    keepNormalField,
+    normalFieldZoom,
+    trackFacing,
+} from "./camera"
+import {
     CameraFacing,
     CameraRequestKind,
     CameraSession,
@@ -9,7 +17,6 @@ import {
     HOLDING_CAMERA,
     SwitchOutcome,
     canSwitch,
-    facingOf,
     fallbackRequests,
     holdingCamera,
     mirrorsPreview,
@@ -58,6 +65,159 @@ describe("facingOf", () => {
         for (const value of ["left", "right", "", undefined, null, 3, ["user"]]) {
             expect(facingOf(value)).toBeNull()
         }
+    })
+})
+
+describe("facingOfLabel", () => {
+    it("reads the side in the names Chrome on Android and Safari give their cameras", () => {
+        expect(facingOfLabel("camera2 1, facing front")).toBe(CameraFacing.Front)
+        expect(facingOfLabel("camera2 0, facing back")).toBe(CameraFacing.Rear)
+        expect(facingOfLabel("Front Camera")).toBe(CameraFacing.Front)
+        expect(facingOfLabel("Front Ultra Wide Camera")).toBe(CameraFacing.Front)
+        expect(facingOfLabel("Back Dual Wide Camera")).toBe(CameraFacing.Rear)
+        expect(facingOfLabel("Rear camera")).toBe(CameraFacing.Rear)
+    })
+
+    it("tells no side for a computer's webcam, a hidden name or a word that only starts alike", () => {
+        for (const label of [
+            "FaceTime HD Camera",
+            "Integrated Webcam",
+            "Frontier USB",
+            "",
+            undefined,
+        ]) {
+            expect(facingOfLabel(label)).toBeNull()
+        }
+    })
+})
+
+type FakeTrack = {
+    label: string
+    getSettings?: () => MediaTrackSettings & {zoom?: number}
+    getCapabilities?: () => MediaTrackCapabilities & {zoom?: {min?: number; max?: number}}
+}
+
+describe("trackFacing", () => {
+    it("takes the side from the camera's settings first", () => {
+        const track: FakeTrack = {
+            label: "Back Camera",
+            getSettings: () => ({facingMode: "user"}),
+            getCapabilities: () => ({facingMode: ["environment"]}),
+        }
+        expect(trackFacing(track)).toBe(CameraFacing.Front)
+    })
+
+    it("falls back to the camera's capabilities, then to its name", () => {
+        expect(
+            trackFacing({
+                label: "",
+                getSettings: () => ({}),
+                getCapabilities: () => ({facingMode: ["left", "user"]}),
+            })
+        ).toBe(CameraFacing.Front)
+        expect(
+            trackFacing({
+                label: "Front Camera",
+                getSettings: () => ({}),
+                getCapabilities: () => ({}),
+            })
+        ).toBe(CameraFacing.Front)
+        expect(trackFacing({label: "camera2 0, facing back"})).toBe(CameraFacing.Rear)
+    })
+
+    it("tells no side when nothing tells it, or when the capabilities can't be read", () => {
+        expect(trackFacing(undefined)).toBeNull()
+        expect(
+            trackFacing({
+                label: "USB Camera",
+                getSettings: () => ({}),
+                getCapabilities: () => {
+                    throw new Error("not yet")
+                },
+            })
+        ).toBeNull()
+    })
+})
+
+describe("normalFieldZoom", () => {
+    const camera = (
+        label: string,
+        facingMode: string,
+        zoom?: {min?: number; max?: number},
+        current?: number
+    ): FakeTrack => ({
+        label,
+        getSettings: () => ({facingMode, ...(current === undefined ? {} : {zoom: current})}),
+        getCapabilities: () => ({facingMode: [facingMode], ...(zoom === undefined ? {} : {zoom})}),
+    })
+
+    it("zooms an ultra wide front camera in to a phone's front camera's field", () => {
+        expect(normalFieldZoom(camera("Front Ultra Wide Camera", "user", {max: 10}, 1))).toBe(
+            NORMAL_FIELD_ZOOM
+        )
+        expect(normalFieldZoom(camera("Front Ultra Wide Camera", "user", {min: 1, max: 10}))).toBe(
+            2
+        )
+    })
+
+    it("zooms only as far as the camera goes", () => {
+        expect(normalFieldZoom(camera("Front Ultra-wide Camera", "user", {max: 1.5}))).toBe(1.5)
+    })
+
+    it("leaves any other camera, one that can't zoom and one already zoomed in", () => {
+        expect(normalFieldZoom(camera("Front Camera", "user", {max: 10}))).toBeNull()
+        expect(normalFieldZoom(camera("camera2 1, facing front", "user", {max: 8}))).toBeNull()
+        expect(
+            normalFieldZoom(camera("Back Ultra Wide Camera", "environment", {max: 10}))
+        ).toBeNull()
+        expect(normalFieldZoom(camera("Front Ultra Wide Camera", "user"))).toBeNull()
+        expect(normalFieldZoom(camera("Front Ultra Wide Camera", "user", {max: 10}, 2))).toBeNull()
+    })
+})
+
+describe("keepNormalField", () => {
+    const ultraWide = (applyConstraints: (c?: MediaTrackConstraints) => Promise<void>) => ({
+        label: "Front Ultra Wide Camera",
+        getSettings: () => ({facingMode: "user", zoom: 1}),
+        getCapabilities: () => ({facingMode: ["user"], zoom: {min: 1, max: 10}}),
+        getConstraints: () => ({facingMode: {ideal: "user"}, width: {ideal: 1280}}),
+        applyConstraints,
+    })
+
+    it("keeps the constraints the camera was opened with, zoomed in", async () => {
+        const applied: (MediaTrackConstraints | undefined)[] = []
+        await keepNormalField(
+            ultraWide(async (constraints) => {
+                applied.push(constraints)
+            })
+        )
+        expect(applied).toEqual([
+            {facingMode: {ideal: "user"}, width: {ideal: 1280}, advanced: [{zoom: 2}]},
+        ])
+    })
+
+    it("keeps the whole field when the browser won't zoom", async () => {
+        await expect(
+            keepNormalField(
+                ultraWide(async () => {
+                    throw new DOMException("No", "OverconstrainedError")
+                })
+            )
+        ).resolves.toBeUndefined()
+    })
+
+    it("doesn't touch any other camera", async () => {
+        const applied: unknown[] = []
+        await keepNormalField({
+            label: "camera2 1, facing front",
+            getSettings: () => ({facingMode: "user"}),
+            getCapabilities: () =>
+                ({facingMode: ["user"], zoom: {min: 1, max: 8}}) as MediaTrackCapabilities,
+            applyConstraints: async (constraints) => {
+                applied.push(constraints)
+            },
+        })
+        expect(applied).toEqual([])
     })
 })
 
@@ -224,9 +384,16 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
  * Cameras that deliver real frames (a canvas stream each) and report their
  * settings as a browser would, like a phone that can't open two at once.
  */
-type FakeCamera = Camera & {fails?: boolean; reportsFacing?: boolean; delayMs?: number}
+type FakeCamera = Camera & {
+    fails?: boolean
+    reportsFacing?: boolean
+    delayMs?: number
+    label?: string
+    zoom?: {min?: number; max: number}
+}
 class FakeDevices implements MediaDevicesLike {
     readonly opened: {constraints: MediaTrackConstraints; stream: MediaStream}[] = []
+    readonly zoomed: {deviceId: string; constraints?: MediaTrackConstraints}[] = []
     readonly cameras: FakeCamera[]
     // Whether the browser can open a camera while another is open.
     readonly onlyOneAtATime: boolean
@@ -274,6 +441,13 @@ class FakeDevices implements MediaDevicesLike {
                 ? {}
                 : {facingMode: camera.facing === CameraFacing.Front ? "user" : "environment"}),
         })
+        Object.defineProperty(track, "label", {value: camera.label ?? ""})
+        track.getCapabilities = () =>
+            ({...(camera.zoom === undefined ? {} : {zoom: camera.zoom})}) as MediaTrackCapabilities
+        track.getConstraints = () => video
+        track.applyConstraints = async (constraints) => {
+            this.zoomed.push({deviceId: camera.deviceId, constraints})
+        }
         this.opened.push({constraints: video, stream})
         return stream
     }
@@ -318,6 +492,29 @@ describe("CameraSession", () => {
         const opened = await session.start()
         expect(opened?.camera).toEqual(FRONT)
         expect(devices.opened[0].constraints.facingMode).toEqual({ideal: "user"})
+    })
+
+    it("tells the side of a camera from its name when its settings don't", async () => {
+        const devices = new FakeDevices([{...BACK, reportsFacing: false, label: "Back Camera"}])
+        session = new CameraSession(devices, SWITCHABLE)
+        expect((await session.start())?.camera).toEqual(BACK)
+    })
+
+    it("zooms an ultra wide front camera to a normal field, and no other camera", async () => {
+        const devices = new FakeDevices([
+            {...FRONT, label: "Front Ultra Wide Camera", zoom: {max: 10}},
+            {...BACK, label: "Back Ultra Wide Camera", zoom: {min: 0.5, max: 10}},
+        ])
+        session = new CameraSession(devices, SWITCHABLE)
+        await session.start()
+        expect(devices.zoomed).toEqual([
+            {
+                deviceId: "front",
+                constraints: {...devices.opened[0].constraints, advanced: [{zoom: 2}]},
+            },
+        ])
+        await session.switch(await session.cameras())
+        expect(devices.zoomed).toHaveLength(1)
     })
 
     it("opens whichever camera there is when none faces the preferred side", async () => {
