@@ -157,13 +157,22 @@ test("with voter credentials, the audit download's signature and credential veri
         ).toBeVisible()
         await expect(page.getByText("Alice Example", {exact: true})).toBeVisible()
 
-        // The ballot's own signature still verifies, so only the credential
-        // check can refuse this copy.
         await page.getByRole("link", {name: "Back", exact: true}).click()
         const forged = structuredClone(ballot)
         const signature = Buffer.from(forged.voter_credential.signature, "base64")
         signature[signature.length - 1] ^= 1
         forged.voter_credential.signature = signature.toString("base64")
+        // Only the credential check can refuse this copy.
+        expect(core.verify_ballot_signature_js(hash, IDS.election, forged)).toBe(true)
+        expect(() =>
+            core.verify_voter_credential_js(
+                forged.voter_credential,
+                credentials.issuer,
+                IDS.tenant,
+                IDS.event,
+                forged.voter_signing_pk
+            )
+        ).toThrow()
         await page.getByTestId("drop-input-file").setInputFiles({
             name: "forged.json",
             mimeType: "application/json",
