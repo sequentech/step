@@ -95,7 +95,8 @@ it**; adjust the groups and rules to the organization's own roles.
 So the Configuration Manager sees only Protected actions, the Security Officer only
 Certificates, the requests operators (`ofov`) only Requests, and the Auditor all three read
 only. The template's Post board members (`sbei`) sign the Post actions, voter approvals and
-configuration versions, and its trustees their own key steps. The `admin` group holds all 22. The four settings groups also get
+configuration versions (a Post's own publication only for their Post), and its trustees their
+own key steps. The `admin` group holds all 22. The four settings groups also get
 `election-event-read`, to reach an election event; the Security Officer also gets what
 opening **Users and Roles** and finding a person take.
 

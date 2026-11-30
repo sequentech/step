@@ -67,7 +67,13 @@ impl RequestScope {
     fn check(&self, action: SigningAction) -> SigningResult<()> {
         let fits = match action.scope() {
             SigningScope::Post | SigningScope::PostAndCountry => self.election_id.is_some(),
-            SigningScope::Event => self.election_id.is_none() && self.area_id.is_none(),
+            // A Post's own publication is a configuration version of that
+            // Post: its request carries the Post, so its permission label
+            // limits who signs it to the Post's officials.
+            SigningScope::Event => {
+                self.area_id.is_none()
+                    && (self.election_id.is_none() || action == SigningAction::ApproveConfiguration)
+            }
             SigningScope::Trustee => self.trustee_id.is_some(),
         };
         if fits {
@@ -597,4 +603,42 @@ pub async fn consume_gate(
     )
     .await?;
     Ok(executed)
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::*;
+
+    fn scope(election_id: Option<Uuid>, area_id: Option<Uuid>) -> RequestScope {
+        RequestScope {
+            tenant_id: Uuid::nil(),
+            election_event_id: Uuid::nil(),
+            election_id,
+            area_id,
+            trustee_id: None,
+            subject_key: None,
+        }
+    }
+
+    #[test]
+    fn a_configuration_version_may_belong_to_the_event_or_to_one_post() {
+        let post = Some(Uuid::new_v4());
+        assert!(scope(None, None)
+            .check(SigningAction::ApproveConfiguration)
+            .is_ok());
+        assert!(scope(post, None)
+            .check(SigningAction::ApproveConfiguration)
+            .is_ok());
+        assert!(scope(post, Some(Uuid::new_v4()))
+            .check(SigningAction::ApproveConfiguration)
+            .is_err());
+    }
+
+    #[test]
+    fn a_post_action_still_needs_its_post() {
+        assert!(scope(None, None).check(SigningAction::OpenVoting).is_err());
+        assert!(scope(Some(Uuid::new_v4()), None)
+            .check(SigningAction::OpenVoting)
+            .is_ok());
+    }
 }

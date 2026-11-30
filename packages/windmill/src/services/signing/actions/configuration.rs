@@ -124,11 +124,21 @@ pub fn target_scope_key(election_id: Option<&str>) -> String {
     scope(Uuid::nil(), Uuid::nil(), election_id).scope_key()
 }
 
+/// Whether `scope_key` is a configuration approval's key for `election_id`'s
+/// target: the current key, or for a Post the one its requests had before
+/// they carried the Post (`|||<post>`), so earlier approvals still match.
+pub fn is_target_scope_key(scope_key: &str, election_id: Option<&str>) -> bool {
+    scope_key == target_scope_key(election_id)
+        || election_id.is_some_and(|_| scope_key == format!("|||{}", target_key(election_id)))
+}
+
+/// A Post's publication is scoped to that Post, so only those who sign for
+/// its permission label can sign it; an event-level one to the event.
 fn scope(tenant_id: Uuid, election_event_id: Uuid, election_id: Option<&str>) -> RequestScope {
     RequestScope {
         tenant_id,
         election_event_id,
-        election_id: None,
+        election_id: election_id.and_then(|id| Uuid::parse_str(id).ok()),
         area_id: None,
         trustee_id: None,
         subject_key: Some(target_key(election_id)),
@@ -453,7 +463,6 @@ pub async fn cancel_for_new_publication(
         return Ok(0);
     };
     lock_signing_event(hasura_transaction, tenant_id, election_event_id).await?;
-    let own_key = scope(tenant_id, election_event_id, election_id).scope_key();
     let waiting = list_waiting_signing_requests(
         hasura_transaction,
         tenant_id,
@@ -471,7 +480,9 @@ pub async fn cancel_for_new_publication(
     .await?;
     let superseded = waiting
         .iter()
-        .filter(|candidate| election_id.is_none() || candidate.scope_key == own_key)
+        .filter(|candidate| {
+            election_id.is_none() || is_target_scope_key(&candidate.scope_key, election_id)
+        })
         .map(|candidate| (SigningAction::ApproveConfiguration, candidate))
         .chain(
             initializations
@@ -615,4 +626,34 @@ pub async fn publish(
         "ballot_publication_id": signed.ballot_publication_id,
         "digest": signed.digest,
     }))
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::*;
+
+    #[test]
+    fn a_posts_publication_waits_under_its_post() {
+        let post = Uuid::new_v4().to_string();
+        let posted = scope(Uuid::nil(), Uuid::nil(), Some(&post));
+        assert_eq!(
+            posted.election_id.map(|id| id.to_string()),
+            Some(post.clone())
+        );
+        assert_eq!(posted.scope_key(), format!("{post}|||{post}"));
+        assert_eq!(target_scope_key(Some(&post)), posted.scope_key());
+        assert!(is_target_scope_key(&posted.scope_key(), Some(&post)));
+        // Requests from before the Post was carried still match their Post.
+        assert!(is_target_scope_key(&format!("|||{post}"), Some(&post)));
+        assert!(!is_target_scope_key(&format!("|||{post}"), None));
+        assert!(!is_target_scope_key("|||event", Some(&post)));
+    }
+
+    #[test]
+    fn an_event_publication_waits_under_the_event() {
+        let event = scope(Uuid::nil(), Uuid::nil(), None);
+        assert_eq!(event.election_id, None);
+        assert_eq!(event.scope_key(), "|||event");
+        assert_eq!(target_scope_key(None), event.scope_key());
+    }
 }
