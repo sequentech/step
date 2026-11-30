@@ -1675,6 +1675,15 @@ const galegoTranslation: TranslationType = {
                             "Gravacións subidas, ou a voz do navegador onde non haxa",
                     },
                 },
+                screenCapturePolicy: {
+                    policyLabel: "Medidas contra a captura de pantalla",
+                    options: {
+                        "disabled": "Ningunha",
+                        "warn": "Aviso, recordatorios e marca de auga",
+                        "warn-and-mask":
+                            "Aviso, recordatorios e marca de auga; a papeleta ocúltase cando a xanela non está en uso e non se imprime",
+                    },
+                },
                 showCastVoteLogs: {
                     policyLabel: "Mostrar Tab de Logs de Votación",
                     options: {

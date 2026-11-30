@@ -2065,6 +2065,15 @@ const spanishTranslation: TranslationType = {
                             "Grabaciones subidas, o la voz del navegador donde no haya",
                     },
                 },
+                screenCapturePolicy: {
+                    policyLabel: "Medidas contra la captura de pantalla",
+                    options: {
+                        "disabled": "Ninguna",
+                        "warn": "Aviso, recordatorios y marca de agua",
+                        "warn-and-mask":
+                            "Aviso, recordatorios y marca de agua; la papeleta se oculta cuando la ventana no está en uso y no se imprime",
+                    },
+                },
                 showCastVoteLogs: {
                     policyLabel: "Mostrar logs de votación",
                     options: {

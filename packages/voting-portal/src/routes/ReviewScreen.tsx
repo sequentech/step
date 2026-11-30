@@ -101,6 +101,7 @@ import {ReviewContestFooter} from "../components/ReviewSummary/ReviewContestFoot
 import {ReviewSelectionSummary} from "../components/ReviewSummary/ReviewSelectionSummary"
 import UnfilledContestsDialog from "../components/UnfilledContestsDialog/UnfilledContestsDialog"
 import {getUnfilledContests, IUnfilledContest} from "../services/UnfilledContests"
+import {CaptureGuard} from "../components/CaptureProtection/CaptureGuard"
 
 const StyledButton = styled(Button)`
     display: flex;
@@ -1204,6 +1205,7 @@ export const ReviewScreen: React.FC = () => {
                     )
                 }
             >
+                <CaptureGuard />
                 <BallotIdHelpDialog
                     className="review-ballot-id-help-dialog"
                     handleClose={handleCloseDialogIdHelp}

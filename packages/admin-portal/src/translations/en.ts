@@ -2189,6 +2189,15 @@ const englishTranslation = {
                             "Uploaded recordings, or the browser's voice where there is none",
                     },
                 },
+                screenCapturePolicy: {
+                    policyLabel: "Screen-capture deterrents",
+                    options: {
+                        "disabled": "None",
+                        "warn": "Notice, reminders and watermark",
+                        "warn-and-mask":
+                            "Notice, reminders and watermark; the ballot is covered when the window is not in use and does not print",
+                    },
+                },
                 showCastVoteLogs: {
                     policyLabel: "Show Cast Vote Logs Tab",
                     options: {

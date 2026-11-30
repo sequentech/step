@@ -1682,6 +1682,15 @@ const catalanTranslation: TranslationType = {
                             "Enregistraments pujats, o la veu del navegador on no n'hi hagi",
                     },
                 },
+                screenCapturePolicy: {
+                    policyLabel: "Mesures contra la captura de pantalla",
+                    options: {
+                        "disabled": "Cap",
+                        "warn": "Avís, recordatoris i marca d'aigua",
+                        "warn-and-mask":
+                            "Avís, recordatoris i marca d'aigua; la papereta s'amaga quan la finestra no està en ús i no s'imprimeix",
+                    },
+                },
                 showCastVoteLogs: {
                     policyLabel: "Mostra els registres de votació",
                     options: {

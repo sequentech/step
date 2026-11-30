@@ -1669,6 +1669,15 @@ const basqueTranslation: TranslationType = {
                             "Igotako grabazioak, edo nabigatzailearen ahotsa halakorik ez dagoenean",
                     },
                 },
+                screenCapturePolicy: {
+                    policyLabel: "Pantaila-kapturaren aurkako neurriak",
+                    options: {
+                        "disabled": "Bat ere ez",
+                        "warn": "Oharra, gogorarazpenak eta ur-marka",
+                        "warn-and-mask":
+                            "Oharra, gogorarazpenak eta ur-marka; txartela ezkutatu egiten da leihoa erabiltzen ez denean, eta ez da inprimatzen",
+                    },
+                },
                 showCastVoteLogs: {
                     policyLabel: "Erakutsi Logs Bozketa Taba",
                     options: {

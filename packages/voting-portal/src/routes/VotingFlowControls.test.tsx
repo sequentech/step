@@ -11,6 +11,7 @@ import {createMemoryRouter, RouterProvider} from "react-router-dom"
 import {
     ECastVoteGoldLevelPolicy,
     EConsolidatedReportPolicy,
+    EScreenCapturePolicy,
     EUnderVotePolicy,
     EVotingPortalAuditButtonCfg,
 } from "@sequentech/ui-core"
@@ -20,6 +21,7 @@ import type {
     IContest,
     IDecodedVoteContest,
     IElection,
+    IElectionEventPresentation,
     IVotingScreenBackPolicy,
 } from "@sequentech/ui-core"
 import theme from "../../../ui-essentials/src/services/theme"
@@ -2249,4 +2251,60 @@ it("keeps the current contest page throughout a refresh of the same published ba
     expect(mockInsertCastVote).not.toHaveBeenCalled()
     view.unmount()
     store.dispatch(clearVoterSession())
+})
+
+describe("screen-capture deterrents", () => {
+    let hasFocus: jest.SpyInstance
+    const withPolicy = (policy: EScreenCapturePolicy) => {
+        const ballotEml = mockState.ballotStyles["election-1"]!.ballot_eml
+        ballotEml.election_event_presentation = {
+            ...ballotEml.election_event_presentation,
+            screen_capture_policy: policy,
+        } as IElectionEventPresentation
+    }
+    const SCREENS: Record<string, () => React.ReactElement> = {
+        start: () => <StartScreen />,
+        vote: () => <VotingScreen />,
+        review: () => <ReviewScreen />,
+    }
+    const printNotice = () => document.body.querySelector(":scope > .capture-print-notice")
+
+    beforeEach(() => {
+        hasFocus = jest.spyOn(document, "hasFocus").mockReturnValue(true)
+    })
+    afterEach(() => hasFocus.mockRestore())
+
+    it.each(["vote", "review"])("guards the %s screen without repeating the notice", (path) => {
+        withPolicy(EScreenCapturePolicy.WARN_AND_MASK)
+        renderRoute(SCREENS[path](), path)
+        expect(screen.queryByRole("note")).toBeNull()
+        expect(screen.getByTestId("capture-watermark")).toBeInTheDocument()
+        expect(printNotice()).toHaveTextContent("captureProtection.printBlocked")
+    })
+
+    it("tells the voter before the ballot, without guarding the start screen", () => {
+        withPolicy(EScreenCapturePolicy.WARN_AND_MASK)
+        renderRoute(<StartScreen />, "start")
+        expect(screen.getByRole("note")).toHaveTextContent("captureProtection.notice.title")
+        expect(screen.queryByTestId("capture-watermark")).toBeNull()
+        expect(printNotice()).toBeNull()
+    })
+
+    it("leaves the audit screen printing its audited ballot", () => {
+        withPolicy(EScreenCapturePolicy.WARN_AND_MASK)
+        const print = jest.spyOn(window, "print").mockImplementation(() => undefined)
+        renderRoute(<AuditScreen />, "audit")
+        fireEvent.click(screen.getByRole("button", {name: "auditScreen.printButton"}))
+        expect(print).toHaveBeenCalledTimes(1)
+        expect(printNotice()).toBeNull()
+        expect(screen.queryByTestId("capture-watermark")).toBeNull()
+        print.mockRestore()
+    })
+
+    it.each(Object.keys(SCREENS))("changes nothing on the %s screen without a policy", (path) => {
+        renderRoute(SCREENS[path](), path)
+        expect(screen.queryByRole("note")).toBeNull()
+        expect(screen.queryByTestId("capture-watermark")).toBeNull()
+        expect(printNotice()).toBeNull()
+    })
 })
