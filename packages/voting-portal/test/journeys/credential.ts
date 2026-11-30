@@ -59,7 +59,10 @@ const signingMessage = ({statement}: Pick<VoterCredential, "statement">) =>
                 Buffer.from(statement.tenant_id),
                 Buffer.from(statement.election_event_id),
                 Buffer.from(statement.voter_subject),
-                Buffer.concat([P256_SPKI_PREFIX, Buffer.from(statement.voter_signing_pk, "base64")]),
+                Buffer.concat([
+                    P256_SPKI_PREFIX,
+                    Buffer.from(statement.voter_signing_pk, "base64"),
+                ]),
                 integer(8, statement.issued_at),
                 integer(8, statement.expires_at),
                 Buffer.from(statement.issuer_key_id),

@@ -151,7 +151,9 @@ test("with voter credentials, the audit download's signature and credential veri
         })
         await page.getByRole("textbox", {name: "Ballot ID", exact: true}).fill(hash!)
         await page.getByRole("button", {name: "Next", exact: true}).click()
-        await expect(page.getByRole("heading", {name: "Verify your ballot selections"})).toBeVisible()
+        await expect(
+            page.getByRole("heading", {name: "Verify your ballot selections"})
+        ).toBeVisible()
         await expect(page.getByText("Alice Example", {exact: true})).toBeVisible()
     } finally {
         await unroute()

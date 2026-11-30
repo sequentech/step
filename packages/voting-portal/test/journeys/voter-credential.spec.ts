@@ -11,10 +11,7 @@ test("with voter credentials, the cast ballot carries the browser key's signatur
     portal,
 }) => {
     let answer!: () => void
-    const credentials = withVoterCredentials(
-        portal,
-        new Promise((resolve) => (answer = resolve))
-    )
+    const credentials = withVoterCredentials(portal, new Promise((resolve) => (answer = resolve)))
     await review(page, portal)
     const cast = page.getByRole("button", {name: "Cast ballot", exact: true})
     const audit = page.getByRole("button", {name: "Audit ballot", exact: true})
