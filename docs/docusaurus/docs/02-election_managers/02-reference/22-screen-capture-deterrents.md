@@ -27,7 +27,7 @@ needs outside the Voting Portal.
 |---|---|---|---|
 | [Display-capture permission policy](#display-capture-permission-policy) | Always on | The portal's pages, and frames inside them, cannot start a screen capture through the browser. | Stop captures made by the operating system, other applications, other websites or extensions. |
 | [Notice](#notice) | `warn`, `warn-and-mask` | Tells the voter, before the ballot and while voting, that the ballot is secret and must not be captured. | Stop a voter who decides to capture it. |
-| [Reminders](#reminders) | `warn`, `warn-and-mask` | Repeats the notice after a PrintScreen key press and when the voter returns to a hidden page. | Notice screenshot shortcuts that the operating system keeps for itself. |
+| [Reminders](#reminders) | `warn`, `warn-and-mask` | Repeats the notice after a PrintScreen key press and when the voter returns to a hidden page. | Detect screenshot shortcuts that the operating system handles itself. |
 | [Watermark](#watermark) | `warn`, `warn-and-mask` | Writes the rule over the ballot and review screens, so that it is part of any capture of them. | Survive cropping or editing. By design, it identifies no one. |
 | [Cover](#cover-while-the-page-is-hidden-or-unfocused) | `warn-and-mask` | Hides the ballot while the page is hidden or the window does not have the focus. | Hide the ballot from a capture that leaves the focus on the page. |
 | [Print block](#print-block) | `warn-and-mask` | The ballot and review screens print only a line saying that printing the ballot is not allowed. | Stop a screenshot or photo from being printed later. |
@@ -42,9 +42,9 @@ Design**, with the **Screen-capture deterrents** select:
 
 | Choice | Wire value | Behavior |
 |---|---|---|
-| **Off** (default) | `disabled` | None of the controls below, except the display-capture permission policy, which is always on. |
-| **Warn** | `warn` | The notice, the reminders and the watermark. |
-| **Warn and mask** | `warn-and-mask` | Everything in **Warn**, plus the cover, the print block and the clipboard overwrite. |
+| **None** (default) | `disabled` | None of the controls below, except the display-capture permission policy, which is always on. |
+| **Notice, reminders and watermark** | `warn` | The notice, the reminders and the watermark. |
+| **Notice, reminders and watermark; the ballot is covered when the window is not in use and does not print** | `warn-and-mask` | Everything in `warn`, plus the cover, the print block and the clipboard overwrite. |
 
 The value is stored in the event's presentation as `screen_capture_policy`. An event that does
 not have the field behaves as `disabled`, so existing events do not change. Events built in
@@ -71,9 +71,11 @@ recording of the ballot from inside the portal. The portal never captures the di
 so none of its features are affected. The header does not restrict the camera or the
 microphone.
 
-The portal's container image and its development server send the header. A reverse proxy in
-front of the portal can send it as well. A proxy that sets its own `Permissions-Policy` header
-must keep `display-capture=()` in it. To check what a deployment sends:
+The portal's container image and its development server send the header, and a reverse proxy
+in front of the portal can send it as well. A proxy that replaces the `Permissions-Policy`
+header, or adds one of its own, must keep `display-capture=()` in it. The voter enrollment
+pages send the same directive, and their identity checks still use the camera. To check what a
+deployment sends:
 
 ```sh
 curl -sI https://voting.example.com/ | grep -i permissions-policy
@@ -150,8 +152,9 @@ What it cannot do:
   notification the voter opens, or an assistive tool that runs in its own window. The voter
   gets the ballot back by returning to the page.
 
-In a voter preview embedded in another application, the cover does not follow the focus,
-because the preview frame does not have the focus while the application around it is in use.
+In a voter preview embedded in another tool, such as the one in Election Architect, the cover
+does not follow the focus, because the preview frame does not have the focus while the tool
+around it is in use.
 
 ### Print block
 
