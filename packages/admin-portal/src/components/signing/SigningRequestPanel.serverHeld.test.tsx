@@ -18,6 +18,7 @@ import {
     type ISigningApi,
 } from "@/lib/signing/api"
 import {canonicalJson} from "@/lib/signing/request"
+import {CertificateCheckId} from "@/lib/signing/types"
 import {
     SERVER_HELD_SIGNING_RESUME_KEY,
     ServerHeldSigningAttempt,
@@ -331,4 +332,29 @@ it.each([
     setup({panel})
     await screen.findByText("Other")
     expect(screen.queryByText("signing.panel.certificate") !== null).toBe(withCertificate)
+})
+
+it.each([
+    ["a disabled key", CertificateCheckId.NotRevoked, "signing.serverHeld.keyDisabled"],
+    [
+        "a signer outside the transmission configuration",
+        CertificateCheckId.Registered,
+        "signing.serverHeld.transmissionConfiguration",
+    ],
+])("says why the server refused %s", async (_label, check, message) => {
+    setup({
+        panel: panelFor("transmit-results", {eml_sha256: "c".repeat(64)}),
+        approve: async () =>
+            Promise.reject(
+                new SigningApiError(SigningApiErrorKind.Refused, "refused", {status: 422, check})
+            ),
+    })
+    await openDialog()
+    const dialog = await screen.findByRole("dialog", {name: "signing.dialog.title"})
+    await waitFor(() => expect(within(dialog).getByTestId("signing-document")).toBeTruthy())
+    fireEvent.click(within(dialog).getByRole("checkbox"))
+    const sign = within(dialog).getByRole("button", {name: "signing.dialog.sign"})
+    await waitFor(() => expect((sign as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(sign)
+    expect(await within(dialog).findByText(message)).toBeTruthy()
 })

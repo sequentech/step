@@ -5832,6 +5832,8 @@ const spanishTranslation: TranslationType = {
                 signInError: "No se pudo iniciar la sesión. Inténtalo de nuevo.",
                 keyDisabled:
                     "Tu clave de firma guardada en el servidor está desactivada: no puedes firmar con ella.",
+                transmissionConfiguration:
+                    "La configuración de transmisión del puesto no te permite firmar esta transmisión con tu clave de firma guardada en el servidor.",
             },
             operational: {
                 signingAs: "Firmas con tu clave del HSM como {{name}}",
