@@ -195,7 +195,7 @@ pub async fn prepare_target_log<U: Usernames>(
             TargetLog {
                 board: tenant_log.board,
                 statement_event: tenant.clone(),
-                system_key: electoral_log::signer::software(tenant_log.system_key),
+                system_key: tenant_log.system,
                 admin_keys: HashMap::new(),
                 rerouted_from: target.election_event_id,
             }
