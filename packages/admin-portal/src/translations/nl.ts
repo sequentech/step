@@ -5810,7 +5810,8 @@ const dutchTranslation: TranslationType = {
                 "rule-changed": "De ondertekeningsregel van de actie is gewijzigd",
                 "payload-changed": "Wat het ondertekent, is gewijzigd",
                 "superseded": "Een nieuwer verzoek heeft het vervangen",
-                "certificate-revoked": "Een certificaat waarmee het is ondertekend, is ingetrokken",
+                "certificate-revoked":
+                    "Een certificaat of sleutel waarmee het is ondertekend, is ingetrokken",
             },
             panel: {
                 rulePost:

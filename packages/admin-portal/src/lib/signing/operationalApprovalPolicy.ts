@@ -6,7 +6,13 @@ import buildProfile from "./localInitializeProfile.json"
 import {ServerHeldSigningAvailability} from "./api"
 import {isId} from "./operationalGoldReturn"
 import type {ISignedView} from "./request"
-import {DocumentKind, SIGNING_ACTIONS, SigningAction, type ISigningRequest} from "./types"
+import {
+    DocumentKind,
+    SIGNING_ACTIONS,
+    SigningAction,
+    type ISigningRequest,
+    type ISigningRequestPanel,
+} from "./types"
 
 /** Check the subject displayed by the real canonical-payload reviewer. */
 export function reviewedInitializePost(
@@ -103,20 +109,25 @@ export const signingExperience = (
 export type PanelSigningExperience = ReturnType<typeof signingExperience> | "server-held"
 
 /**
- * Where the server holds signers' keys, an action without a document signs
- * with the signer's key instead of a certificate file. Every action with a
- * document keeps the certificate file.
+ * Where the server holds signers' keys, an action signs with the signer's key
+ * instead of a certificate file; with a document, the key signs the
+ * document's SHA-256. A PDF that a certificate already signed keeps the
+ * certificate file: one PDF carries one kind of signature.
  */
 export const withServerHeldSigning = (
     experience: ReturnType<typeof signingExperience>,
-    action: string,
+    panel: Pick<ISigningRequestPanel, "request" | "signers">,
     availability: ServerHeldSigningAvailability | null
 ): PanelSigningExperience => {
-    const known = Object.values(SigningAction).find((id) => id === action)
+    const known = Object.values(SigningAction).find((id) => id === panel.request.action)
+    const signedWithCertificate =
+        !!known &&
+        SIGNING_ACTIONS[known].document === DocumentKind.Pdf &&
+        panel.signers.some((signer) => !!signer.signed_at && !signer.member_key_id)
     return experience === "legacy" &&
         availability === ServerHeldSigningAvailability.Available &&
         !!known &&
-        SIGNING_ACTIONS[known].document === DocumentKind.NoDocument
+        !signedWithCertificate
         ? "server-held"
         : experience
 }

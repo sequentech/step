@@ -5773,7 +5773,7 @@ const basqueTranslation: TranslationType = {
                 "rule-changed": "Ekintzaren sinadura-araua aldatu zen",
                 "payload-changed": "Sinatzen duena aldatu zen",
                 "superseded": "Eskaera berriago batek ordezkatu zuen",
-                "certificate-revoked": "Hura sinatu zuen ziurtagiri bat baliogabetu zen",
+                "certificate-revoked": "Hura sinatu zuen ziurtagiri edo gako bat baliogabetu zen",
             },
             panel: {
                 rulePost:
