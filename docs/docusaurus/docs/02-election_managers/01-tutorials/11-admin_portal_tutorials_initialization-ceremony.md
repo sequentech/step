@@ -29,6 +29,7 @@ so once the event is published they are signed with it.
 | Election Event > Data > Voting lifecycle | **Initialization scope** | What "initialized" means for opening: see the scopes below. |
 | Election Event > Data > Language, Date and Time | Configured timezones, primary timezone; the Post's timezone in Election > Data | The zones the Initialization Report prints. |
 | Election Event > Signatures > Protected actions | **Initialize voting** rule | Whether generating the report needs the election's signers, and how many. |
+| Election Event > Signatures > Protected actions | **Generate other election reports** rule | Whether the generated report needs its own signatures before it is released. When it does, the Post is initialized once its signed report is released. |
 
 :::warning Only Posts whose report is Required wait
 
@@ -108,6 +109,13 @@ are fixed; status and progress updates continue normally.
    - the report is available in the Tally tab's results for that session;
    - the Logs tab shows an **ElectionInitialized** step for each country of
      the Post.
+
+   If **Generate other election reports** needs signatures, the tally
+   completes with the report held for them and a signing request for the
+   report starts. The Post stays uninitialized until the election's signers
+   sign that request in the **Signatures** panel: when the last required
+   signature arrives, the signed report is released and only then is the
+   Post initialized, with the signed report as its document.
 4. Print or show the report. The witnesses check the Post's name, the
    generation time, zero ballots counted and the **Report hash**, and compare
    the hash with the ElectionInitialized entries in the Logs tab.
@@ -134,8 +142,9 @@ country), or one country at a time:
    wait at a time. A country that isn't under the Post, or a scope without
    Post and country, is refused before anyone signs.
 3. When it completes, the country is recorded as initialized (one
-   ElectionInitialized step naming it). The Post counts as initialized once
-   its last country is.
+   ElectionInitialized step naming it); when **Generate other election
+   reports** needs signatures, once its signed report is released instead.
+   The Post counts as initialized once its last country is.
 4. Repeat for each country. Until the last one, opening the Post is refused
    with *with the initialization scope "Post and country", a Post whose
    initialization report is required opens once every country under it is
@@ -184,7 +193,8 @@ country:
 The description reads `Initialized Post {Post}, country {country} at {time}
 with initialization report hash {hash}.` Its details carry the Post, the
 country, the report hash, the report document, the tally session and the
-time. The steps are queued right after the report's tally completes and
+time. The steps are queued right after the report's tally completes, or
+after its signed report is released when the report needs signatures, and
 posted to the electoral log in order, once each; the electoral log is
 tamper-evident.
 
@@ -211,6 +221,7 @@ records nothing again.
 | An unfinished older report has no creation-time country coverage evidence | Generate a new Initialization Report and obtain its required signatures. Re-running the older session cannot supply missing evidence. Completed initializations already recorded remain valid and idempotent. |
 | The report tally fails or stalls | Check the Tally tab for the session's status and logs; generate the report again. Nothing is recorded until a report completes. |
 | The signing request expired or was cancelled | Start again from **Generate Initialization Report**; a new request gets a new code. |
+| The report's tally completed but the Post isn't initialized | When **Generate other election reports** needs signatures, the report waits for them: find its request in the **Signatures** panel and have the signers sign it. If that request expired or was cancelled, generate the report again. |
 | A country was added to the Post after its report | Under **Post and country**, the Post can't open until the new country is initialized: generate a report for that country. Under **Post** and **Event**, nothing changes. |
 | A published country was removed from the current Post or omitted from a report | It remains required under **Post and country**. Restore its ballot coverage and generate its initialization report, or publish an intentionally changed configuration through the normal approval workflow. A whole-Post report that omits it cannot supply its missing evidence. |
 | An older publication cannot establish which countries belong to a required Post | With **Post and country**, opening and initialization remain refused. Generate and publish the current configuration through its normal approval workflow so the country set is recorded; absence of old evidence does not mean the Post has no countries. Closing continues to follow its configured rules. |

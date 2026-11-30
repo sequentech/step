@@ -12,14 +12,18 @@
 mod schema;
 
 use deadpool_postgres::Transaction;
+use sequent_core::election_config::ReportType;
+use sequent_core::signing::SigningAction;
 use serde_json::json;
 use uuid::Uuid;
 use windmill::postgres::election::get_elections;
 use windmill::postgres::election_event::get_election_event_by_id;
 use windmill::postgres::election_initialization::list_election_initializations;
+use windmill::postgres::signing_report_release::{insert_tally_hold, set_result_pdf, TallyHoldRow};
 use windmill::services::election_event_status::TransitionRefusal;
 use windmill::services::initialization_record::{
-    stage_initialization_log, store_initialization, INITIALIZATION_AREA_IDS_ANNOTATION,
+    record_released_initialization, stage_initialization_log, store_initialization,
+    InitializationRecord, INITIALIZATION_AREA_IDS_ANNOTATION,
 };
 use windmill::services::initialization_scope::initialization_refusals;
 
@@ -249,6 +253,56 @@ impl World {
         )
         .await;
         (session, document)
+    }
+
+    /// Makes the report of `post` in `session`'s results the one a tally
+    /// leaves when its rule needs signatures: the hash of its JSON results
+    /// stays, its only document is that JSON, and it is held for the signed
+    /// PDF. The results' id.
+    async fn hold(&self, tx: &Transaction<'_>, session: Uuid, post: Uuid) -> Uuid {
+        let results: Uuid = tx
+            .query_one(
+                "SELECT results_event_id FROM sequent_backend.tally_session_execution
+                 WHERE tally_session_id = $1",
+                &[&session],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        execute(
+            tx,
+            "UPDATE sequent_backend.results_election SET documents = $3
+             WHERE results_event_id = $1 AND election_id = $2",
+            &[
+                &results,
+                &post,
+                &json!({ "json": Uuid::new_v4().to_string() }),
+            ],
+        )
+        .await;
+        insert_tally_hold(
+            tx,
+            &TallyHoldRow {
+                id: Uuid::new_v4(),
+                tenant_id: self.tenant,
+                election_event_id: self.event,
+                results_event_id: results,
+                action: SigningAction::GenerateReports.to_string(),
+                report_type: ReportType::INITIALIZATION_REPORT.to_string(),
+                election_id: post,
+                area_id: None,
+                file_name: "report.pdf".into(),
+                base_document_id: Uuid::new_v4(),
+                base_sha256: "base-sha256".into(),
+                requested_by: "user-1".into(),
+                requested_by_username: "sbei.dubai".into(),
+                request_id: None,
+                error: None,
+            },
+        )
+        .await
+        .unwrap();
+        results
     }
 
     async fn store(&self, tx: &Transaction<'_>, session: Uuid, post: Uuid) {
@@ -530,6 +584,130 @@ async fn a_report_without_results_never_marks_initialization_complete() {
         .await
         .unwrap();
     assert!(rows.is_empty());
+    assert!(!world.initialized(&tx, world.p1).await);
+}
+
+/// A report held for its signatures has no document until its signed PDF
+/// is released: its tally completes and the Post waits, uninitialized.
+#[tokio::test]
+async fn a_report_held_for_its_signatures_leaves_the_post_waiting_without_failing() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let world = World::new(&tx, "post").await;
+    let (session, _) = world
+        .report(&tx, world.p1, &[world.a, world.b], false, "hash-1")
+        .await;
+    world.hold(&tx, session, world.p1).await;
+    world.store(&tx, session, world.p1).await;
+    assert!(
+        list_election_initializations(&tx, world.tenant, world.event)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!world.initialized(&tx, world.p1).await);
+}
+
+/// Its release records what the tally left waiting: each country with the
+/// report's hash and the signed PDF, and the Post's flag, once.
+#[tokio::test]
+async fn the_released_signed_report_initializes_the_post_it_left_waiting() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let world = World::new(&tx, "post").await;
+    let (session, _) = world
+        .report(&tx, world.p1, &[world.a, world.b], false, "hash-1")
+        .await;
+    let results = world.hold(&tx, session, world.p1).await;
+    world.store(&tx, session, world.p1).await;
+    let signed = Uuid::new_v4();
+    set_result_pdf(
+        &tx,
+        world.tenant,
+        world.event,
+        results,
+        world.p1,
+        None,
+        signed,
+    )
+    .await
+    .unwrap();
+
+    let record = record_released_initialization(&tx, world.tenant, world.event, results, world.p1)
+        .await
+        .unwrap();
+
+    let Some(InitializationRecord::Recorded(rows)) = record else {
+        panic!("the released report recorded nothing: {record:?}");
+    };
+    let mut areas: Vec<Option<Uuid>> = rows.iter().map(|row| row.area_id).collect();
+    areas.sort();
+    let mut expected = vec![Some(world.a), Some(world.b)];
+    expected.sort();
+    assert_eq!(areas, expected);
+    for row in &rows {
+        assert_eq!(row.tally_session_id, session);
+        assert_eq!(row.results_event_id, Some(results));
+        assert_eq!(row.report_hash.as_deref(), Some("hash-1"));
+        assert_eq!(row.document_id, Some(signed));
+    }
+    assert!(world.initialized(&tx, world.p1).await);
+    record_released_initialization(&tx, world.tenant, world.event, results, world.p1)
+        .await
+        .unwrap();
+    assert_eq!(
+        list_election_initializations(&tx, world.tenant, world.event)
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+/// The released report of a tally that is no initialization report, even
+/// one with the Post's hash and PDF, initializes nothing.
+#[tokio::test]
+async fn a_released_report_of_other_results_initializes_nothing() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let world = World::new(&tx, "post").await;
+    let (session, _) = world
+        .report(&tx, world.p1, &[world.a, world.b], false, "hash-1")
+        .await;
+    let results = world.hold(&tx, session, world.p1).await;
+    execute(
+        &tx,
+        "UPDATE sequent_backend.tally_session SET tally_type = 'ELECTORAL_RESULTS'
+         WHERE id = $1",
+        &[&session],
+    )
+    .await;
+    set_result_pdf(
+        &tx,
+        world.tenant,
+        world.event,
+        results,
+        world.p1,
+        None,
+        Uuid::new_v4(),
+    )
+    .await
+    .unwrap();
+
+    for results in [results, Uuid::new_v4()] {
+        assert_eq!(
+            record_released_initialization(&tx, world.tenant, world.event, results, world.p1)
+                .await
+                .unwrap(),
+            None
+        );
+    }
+    assert!(
+        list_election_initializations(&tx, world.tenant, world.event)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     assert!(!world.initialized(&tx, world.p1).await);
 }
 
