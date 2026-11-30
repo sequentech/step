@@ -523,11 +523,13 @@ const PDF_ACTIONS: [SigningAction; 2] = [
     SigningAction::GenerateElectionReturns,
 ];
 
+/// The members' keys sign the reports and the election returns by their
+/// SHA-256, on an event that requires signatures for every action.
 #[tokio::test]
 async fn server_held_keys_sign_a_document_by_its_hash() {
     for action in PDF_ACTIONS {
         let w = world("madrid-pe").await;
-        w.rule(action, 2, RequesterSigning::NotAllowed, None).await;
+        w.require_every_rule(2).await;
         let executor = Arc::new(FakeExecutor::new(
             action,
             FakeBehaviour::Succeed(json!({"released": true})),
