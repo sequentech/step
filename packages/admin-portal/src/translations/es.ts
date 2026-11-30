@@ -346,6 +346,9 @@ const spanishTranslation: TranslationType = {
                 sitePinned:
                     "El operador del sistema administra esta lista. No puedes reemplazarla aquí.",
                 manage: "Importar lista de firmantes",
+                replace: "Reemplazar lista de firmantes",
+                replacementRequired:
+                    "La lista activa pertenece a un origen anterior de Architect. La importación de paquetes seguirá bloqueada hasta que actives una lista de reemplazo para este receptor.",
                 alreadyActive: "Esta huella ya está activa para esta organización.",
                 activeConfirmed: "El receptor confirmó la nueva lista activa.",
                 independent:
