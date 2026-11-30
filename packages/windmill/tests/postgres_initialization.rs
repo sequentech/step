@@ -25,7 +25,7 @@ use windmill::postgres::election::get_elections;
 use windmill::postgres::election_event::{get_election_event_by_id, update_election_event_status};
 use windmill::postgres::election_initialization::list_election_initializations;
 use windmill::services::ceremonies::tally_execution::persist_execution_with;
-use windmill::services::election_event_status::TransitionRefusal;
+use windmill::services::election_event_status::{get_election_event_status, TransitionRefusal};
 use windmill::services::initialization_record::{
     stage_initialization_log, store_initialization, INITIALIZATION_AREA_IDS_ANNOTATION,
 };
@@ -797,6 +797,81 @@ async fn a_deadlocked_event_status_update_keeps_the_postgres_details() {
         .unwrap()
         .unwrap()
         .unwrap();
+}
+
+/// A tally completing while a change of the event's status is uncommitted,
+/// here the publication of its ballots, waits for it, then writes back the
+/// changed status. Reading the status before locking the event wrote back
+/// the one from before the change.
+#[tokio::test]
+async fn a_tally_writes_back_the_event_status_a_change_committed_while_it_waited() {
+    let pool = schema::pool().await;
+    let mut setup = pool.get().await.unwrap();
+    let tx = setup.transaction().await.unwrap();
+    let world = World::new(&tx, "post").await;
+    execute(
+        &tx,
+        "UPDATE sequent_backend.election_event SET status = $1 WHERE id = $2",
+        &[
+            &serde_json::to_value(ElectionEventStatus::default()).unwrap(),
+            &world.event,
+        ],
+    )
+    .await;
+    tx.commit().await.unwrap();
+
+    let observer = pool.get().await.unwrap();
+    let mut publisher = pool.get().await.unwrap();
+    let mut tally = pool.get().await.unwrap();
+    let pid_tally = backend_pid(&tally).await;
+    let publication = publisher.transaction().await.unwrap();
+    update_election_event_status(
+        &publication,
+        &world.tenant.to_string(),
+        &world.event.to_string(),
+        serde_json::to_value(ElectionEventStatus {
+            is_published: Some(true),
+            ..ElectionEventStatus::default()
+        })
+        .unwrap(),
+    )
+    .await
+    .unwrap();
+
+    let refresh = tokio::spawn(async move {
+        let tx = tally.transaction().await.unwrap();
+        let refreshed = PgTallyExecution { transaction: &tx }
+            .refresh_event_status(&ExecutionScope {
+                tenant_id: world.tenant.to_string(),
+                election_event_id: world.event.to_string(),
+                tally_session_id: Uuid::new_v4().to_string(),
+            })
+            .await;
+        if refreshed.is_ok() {
+            tx.commit().await.unwrap();
+        }
+        refreshed
+    });
+    tokio::time::timeout(WAIT, until_waiting(&observer, pid_tally, &refresh))
+        .await
+        .expect("the tally must wait for the publication");
+    publication.commit().await.unwrap();
+    tokio::time::timeout(WAIT, refresh)
+        .await
+        .unwrap()
+        .unwrap()
+        .expect("the tally refreshes the event's status");
+
+    let tx = setup.transaction().await.unwrap();
+    let event = get_election_event_by_id(&tx, &world.tenant.to_string(), &world.event.to_string())
+        .await
+        .unwrap();
+    assert_eq!(
+        get_election_event_status(event.status)
+            .unwrap()
+            .is_published,
+        Some(true)
+    );
 }
 
 #[tokio::test]
