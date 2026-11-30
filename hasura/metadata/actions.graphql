@@ -723,6 +723,7 @@ type Mutation {
         is_local: Boolean
         election_event_id: String
         configuration_package: Boolean
+        configuration_package_v2: Boolean
     ): GetUploadUrlOutput
 }
 
@@ -817,6 +818,13 @@ type Mutation {
         mode: String!
         requirements: jsonb
     ): ApplyConfigurationPackageOutput
+}
+
+type Mutation {
+    unwrap_configuration_package(
+        document_id: String!
+        sealed_transfer: String!
+    ): UnwrapConfigurationPackageOutput!
 }
 
 type Mutation {
@@ -1718,9 +1726,18 @@ type KeycloakRole {
     client_roles: jsonb
 }
 
+type ConfigurationPackageUnwrapRecipient {
+    kty: String!
+    crv: String!
+    kid: String!
+    x: String!
+    y: String!
+}
+
 type GetUploadUrlOutput {
     url: String!
     document_id: String!
+    unwrap_recipient: ConfigurationPackageUnwrapRecipient
 }
 
 type DeleteUserOutput {
@@ -2285,6 +2302,18 @@ type SetConfigurationSigningOutput {
 
 type ApplyConfigurationPackageOutput {
     task_execution: tasks_execution_type!
+}
+
+enum ConfigurationPackageUnwrapFailure {
+    decrypt
+    mismatch
+    refused
+    unavailable
+}
+
+type UnwrapConfigurationPackageOutput {
+    sha256: String
+    failure: ConfigurationPackageUnwrapFailure
 }
 
 type ImportTenantOutput {

@@ -455,9 +455,11 @@ pub async fn publish_unwrapped_pointer(
     let published = tx
         .execute(
             "UPDATE sequent_backend.configuration_package_staging
-             SET unwrapped_id = $3, credentials_expires_at = $4
+             SET unwrapped_id = $3, credentials_expires_at = $4,
+                 uploaded_by = COALESCE(unwrap_owner, uploaded_by),
+                 unwrap_key_ciphertext = NULL, unwrap_key_expires_at = NULL
              WHERE tenant_id = $1 AND document_id = $2
-               AND unwrapped_id IS NULL AND uploaded_by IS NOT NULL",
+               AND unwrapped_id IS NULL AND COALESCE(unwrap_owner, uploaded_by) IS NOT NULL",
             &[&tenant, &document_id, &unwrapped_id, &credentials_expire_at],
         )
         .await?;

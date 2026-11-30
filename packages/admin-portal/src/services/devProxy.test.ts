@@ -3,11 +3,10 @@
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const {UNWRAP_PATH, devProxy, isUnwrapRequest} = require("../../dev-proxy.cjs")
-import {SERVER_UNWRAP_PATH} from "./SignedDeliveryWorkerClient"
 
 describe("development proxy to Harvest", () => {
-    it("keeps /b4/ and forwards only the exact unwrap path and method", () => {
-        expect(UNWRAP_PATH).toBe(SERVER_UNWRAP_PATH)
+    it("keeps /b4/ and forwards only the legacy unwrap path and method", () => {
+        expect(UNWRAP_PATH).toBe("/configuration-package-intake/unwrap")
         const [b4, unwrap] = devProxy(undefined)
         expect(b4).toEqual({context: ["/b4/"], target: "http://harvest:8400"})
         expect(unwrap.target).toBe("http://harvest:8400")
@@ -19,7 +18,8 @@ describe("development proxy to Harvest", () => {
             [`${UNWRAP_PATH}/x`, "POST"],
             [`${UNWRAP_PATH}x`, "POST"],
             ["/configuration-package-intake/", "POST"],
-            ["/graphql", "POST"],
+            ["/unwrap-configuration-package", "POST"],
+            ["/v1/graphql", "POST"],
         ]) {
             expect(isUnwrapRequest(path, {method})).toBe(false)
         }

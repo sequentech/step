@@ -2020,6 +2020,22 @@ actions:
       permissions:
           - role: tenant-write
           - role: admin-user
+    - name: unwrap_configuration_package
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/unwrap-configuration-package
+          forward_client_headers: true
+          timeout: 90
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: tenant-write
+          - role: admin-user
+      comment: Unlock a protected encrypted configuration package staged by the requesting administrator.
     - name: get_architect_approval_policy
       definition:
           type: query

@@ -23,7 +23,7 @@ import {FormStyles} from "@/components/styles/FormStyles"
 import React, {useEffect, useRef, memo, useState} from "react"
 import {useTranslation} from "react-i18next"
 import {GetUploadUrlMutation} from "@/gql/graphql"
-import {GET_UPLOAD_URL} from "@/queries/GetUploadUrl"
+import {GET_UPLOAD_URL, GET_V2_CONFIGURATION_PACKAGE_UPLOAD_URL} from "@/queries/GetUploadUrl"
 import {useMutation} from "@apollo/client"
 import {SimpleForm, useNotify} from "react-admin"
 import {EFileIntegrityPolicy} from "@sequentech/ui-core"
@@ -32,10 +32,13 @@ import {ImportRequestError} from "@/services/ImportRequestError"
 import {
     CREDENTIALS_DELIVERY_VERSION,
     isEncryptedSignedDeliveryFile,
-    passwordTransportAllowed,
+    secureUnwrapEndpoint,
+    sealPackageTransfer,
     signedDeliveryVersion,
     unlockSignedDelivery,
     unwrapOnServer,
+    type PackageUnwrapRecipient,
+    type SealedPackageTransfer,
     type ServerUnwrapReply,
 } from "@/services/SignedDeliveryWorkerClient"
 import {SettingsContext} from "@/providers/SettingsContextProvider"
@@ -53,8 +56,8 @@ interface ImportScreenProps {
     signedDeliveryUpload?: boolean
     /**
      * The signed-in session's access token, from the authenticated caller.
-     * Only for the direct same-origin unwrap of encrypted packages that carry
-     * messaging credentials; without it that unwrap is refused, never tried.
+     * Only for the protected unwrap action for encrypted packages that carry
+     * messaging credentials; without a token that action is never requested.
      */
     getAccessToken?: () => string | undefined
     uploadCallback?: (documentId: string, password?: string, shaField?: string) => Promise<void>
@@ -147,6 +150,13 @@ export const ImportScreenMemo: React.MemoExoticComponent<React.FC<ImportScreenPr
         const [isUploading, setIsUploading] = React.useState<boolean>(false)
         const [documentId, setDocumentId] = React.useState<string | null>(null)
         const [getUploadUrl] = useMutation<GetUploadUrlMutation>(GET_UPLOAD_URL)
+        const [getV2UploadUrl] = useMutation<{
+            get_upload_url?: {
+                url: string
+                document_id: string
+                unwrap_recipient?: PackageUnwrapRecipient | null
+            }
+        }>(GET_V2_CONFIGURATION_PACKAGE_UPLOAD_URL)
         const [passwordDialogOpen, setPasswordDialogOpen] = useState<boolean>(false)
         const passwordInputRef = useRef<HTMLInputElement>(null)
         const [password, setPassword] = useState<string>("")
@@ -255,29 +265,50 @@ export const ImportScreenMemo: React.MemoExoticComponent<React.FC<ImportScreenPr
             signal?: AbortSignal,
             // Server unwrap of an encrypted package with messaging credentials:
             // the signed ZIP's SHA-256, or undefined when it was refused.
-            unwrap?: (documentId: string) => Promise<string | undefined>
+            unwrap?: (
+                documentId: string,
+                recipient: PackageUnwrapRecipient
+            ) => Promise<string | undefined>
         ) => {
             setIsUploading(true)
             setStage("uploading")
             setDocumentId(null)
             let uploadedId: string
+            let recipient: PackageUnwrapRecipient | undefined
             try {
-                const {data} = await getUploadUrl({
-                    variables: {
-                        name: theFile.name,
-                        media_type: theFile.name.endsWith(".ezip")
-                            ? "application/ezip"
-                            : theFile.type,
-                        size: theFile.size,
-                        is_public: false,
-                        ...(signedDeliveryUpload && {configuration_package: true}),
-                    },
-                })
+                const upload = unwrap
+                    ? (
+                          await getV2UploadUrl({
+                              variables: {name: theFile.name, size: theFile.size},
+                              context: {
+                                  fetchOptions: {signal},
+                                  headers: {"x-hasura-role": "document-upload"},
+                              },
+                          })
+                      ).data?.get_upload_url
+                    : (
+                          await getUploadUrl({
+                              variables: {
+                                  name: theFile.name,
+                                  media_type: theFile.name.endsWith(".ezip")
+                                      ? "application/ezip"
+                                      : theFile.type,
+                                  size: theFile.size,
+                                  is_public: false,
+                                  ...(signedDeliveryUpload && {configuration_package: true}),
+                              },
+                          })
+                      ).data?.get_upload_url
                 if (signal?.aborted) return
-                if (!data?.get_upload_url?.url) throw new Error("missing upload URL")
-                await uploadFile(data.get_upload_url.url, theFile, signal)
+                if (!upload?.url) throw new Error("missing upload URL")
+                if (unwrap) {
+                    if (!("unwrap_recipient" in upload) || !upload.unwrap_recipient)
+                        throw new Error("missing protected upload recipient")
+                    recipient = upload.unwrap_recipient
+                }
+                await uploadFile(upload.url, theFile, signal)
                 if (signal?.aborted) return
-                uploadedId = data.get_upload_url.document_id
+                uploadedId = upload.document_id
             } catch {
                 if (signal?.aborted) return
                 setStage("transport-error")
@@ -286,9 +317,9 @@ export const ImportScreenMemo: React.MemoExoticComponent<React.FC<ImportScreenPr
                 return
             }
             try {
-                if (unwrap) {
+                if (unwrap && recipient) {
                     setStage("validating")
-                    const unwrappedHash = await unwrap(uploadedId)
+                    const unwrappedHash = await unwrap(uploadedId, recipient)
                     if (signal?.aborted) return
                     if (!unwrappedHash) {
                         setStage("select")
@@ -445,17 +476,8 @@ export const ImportScreenMemo: React.MemoExoticComponent<React.FC<ImportScreenPr
                     if (deliveryVersion.current === CREDENTIALS_DELIVERY_VERSION) {
                         // Messaging credentials are unwrapped by the server only:
                         // check the transport before anything is uploaded.
-                        let target: URL | undefined
-                        try {
-                            target = new URL(globalThis.location.origin)
-                        } catch {
-                            target = undefined
-                        }
-                        if (
-                            !globalThis.isSecureContext ||
-                            !target ||
-                            !passwordTransportAllowed(target)
-                        ) {
+                        const target = secureUnwrapEndpoint(globalSettings.HASURA_URL)
+                        if (!target) {
                             setPasswordError(
                                 String(
                                     t("configurationPackage.encrypted.serverInsecure", {
@@ -491,18 +513,26 @@ export const ImportScreenMemo: React.MemoExoticComponent<React.FC<ImportScreenPr
                             "",
                             undefined,
                             request.signal,
-                            async (documentId) => {
-                                // The entered digest, if any, is checked by the
-                                // server before it stages anything.
+                            async (documentId, recipient) => {
+                                let sealed: SealedPackageTransfer
+                                try {
+                                    sealed = await sealPackageTransfer(
+                                        recipient,
+                                        documentId,
+                                        transfer,
+                                        entered || undefined
+                                    )
+                                } catch {
+                                    outcome.refused = "refused"
+                                    return undefined
+                                }
+                                if (request.signal.aborted) return undefined
                                 const reply = await unwrapOnServer(
+                                    target.href,
                                     documentId,
-                                    transfer,
+                                    sealed,
                                     getAccessToken?.(),
-                                    request.signal,
-                                    undefined,
-                                    undefined,
-                                    undefined,
-                                    entered || undefined
+                                    request.signal
                                 )
                                 if (!reply.ok) {
                                     outcome.refused = reply.reason
