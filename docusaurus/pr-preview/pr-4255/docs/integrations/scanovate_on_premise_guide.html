@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Scanovate On-Premise Services | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4255/docs/integrations/scanovate_on_premise_guide"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Scanovate On-Premise Services | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4255/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4255/docs/integrations/scanovate_on_premise_guide"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4255/docs/integrations/scanovate_on_premise_guide" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4255/docs/integrations/scanovate_on_premise_guide" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Scanovate On-Premise Services","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4255/docs/integrations/scanovate_on_premise_guide"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4255/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4255/assets/js/runtime~main.b8df7857.js" defer="defer"></script>
-<script src="/docusaurus/pr-preview/pr-4255/assets/js/main.bd140909.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4255/assets/js/runtime~main.64c3af6a.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4255/assets/js/main.784c429b.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
 <svg style="display: none;"><defs>
@@ -437,17 +437,21 @@ or desktop is not affected, as Scanovate&#x27;s page asks for no side there.</p>
 reach its window. It changes what that page asks the browser for when it
 opens the camera (<code>keycloak-ui</code>, <code>login/scanovate/camera.ts</code>): a request
 that names a side gets the front one, as a preference, and no longer
-requires the rear camera the page picked. Nothing of Scanovate&#x27;s page is
-copied or changed. <strong>With Scanovate&#x27;s pages on another origin the browser
-allows none of it, and the choice isn&#x27;t offered.</strong></li>
+requires the rear camera the page picked. For the front camera it also adds
+a style that mirrors that camera&#x27;s video, and zooms an ultra wide one in
+(see below). Nothing else of Scanovate&#x27;s page is copied or changed. <strong>With
+Scanovate&#x27;s pages on another origin the browser allows none of it, and the
+choice isn&#x27;t offered.</strong></li>
 <li class="">It follows what <code>version_3.9.0_bec7df8_295</code> asks the browser for. A later
 version of the page that opens its camera differently would leave the
 choice without effect (the rear camera opens), not break the scan. Check it
 on a tablet with each new OCR image.</li>
-<li class="">Each change of camera starts a new Scanovate session with the same token,
-of which a token allows a few.</li>
-<li class="">The preview is not mirrored on a phone or tablet (<code>mobile</code> in
-<code>sequent_video.json</code>), with either camera.</li>
+<li class="">Each change of camera opens the page again, in the same frame, which starts
+a new Scanovate session with the same token, of which a token allows a few.</li>
+<li class="">On a phone or tablet Scanovate&#x27;s page shows its camera unmirrored (<code>mobile</code>
+in <code>sequent_video.json</code>). The front camera the login page chose is shown as
+a mirror, as a selfie camera is: only that video, whose frames, sent to the
+service, stay as the camera gives them. The rear camera shows what it sees.</li>
 <li class="">A front camera usually has a lower resolution and a fixed focus. Scanovate
 advises a rear camera for documents: expect more failed scans, and don&#x27;t
 relax the document checks to make up for it.</li>
@@ -515,7 +519,16 @@ camera isn&#x27;t asked again by id. If the step&#x27;s first camera doesn&#x27;
 other side first, rather than leaving the voter without a camera; the switch
 then lets them go back. The front camera,
 and a webcam, show as a mirror; the rear camera shows what it sees. The photo
-itself is never mirrored.</p>
+itself is never mirrored. The side is what the browser tells of the open
+camera: its settings, then its capabilities, then its name (&quot;Front Camera&quot;,
+&quot;camera2 1, facing front&quot;). The mirror is on the box around the video, not on
+the video itself, which Safari on an iPad mini showed unmirrored.</p>
+<p>An ultra wide front camera, as an iPad with Center Stage has, opens in Safari
+at its whole field, where the voter at a stand is small. Where the browser
+names the camera so (&quot;Front Ultra Wide Camera&quot;) and lets the page zoom it, it
+is zoomed in to 2× (<code>NORMAL_FIELD_ZOOM</code>), about the field of a phone&#x27;s front
+camera, for the photo holding the document and for the document scan alike:
+the preview and the photo show the same. Any other camera keeps its field.</p>
 <p>The OCR and Liveness Plus pages are Scanovate&#x27;s, served from their images, and
 open the camera themselves inside the iframe. Their configuration
 (<code>video_config</code>, <code>ui_theme</code>, texts, URL parameters) has no setting to choose
@@ -555,8 +568,10 @@ are done about it, and one is a setting of the device:</p>
 page that finished (no step is added to the browser&#x27;s Back), when both
 pages are served from the login page&#x27;s own origin, as this deployment does.
 The photo holding the document is opened by the login page itself, which is
-another frame: Safari asks once more there. A retry after a problem, and the
-camera switch of the document scan, open a new frame.</li>
+another frame: Safari asks once more there. A retry after a problem opens a
+new frame. The camera switch of the document scan opens the page again in
+the same frame, so Safari doesn&#x27;t ask again for it.</li>
+<li class="">Safari asks again after the page is loaded again, whatever the frame.</li>
 <li class="">Safari lists all the cameras only to the frame that was allowed one, so the
 login page counts the cameras in Scanovate&#x27;s frame too before it offers the
 switch of the document scan.</li>

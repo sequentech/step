@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Applying a Configuration Package | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4255/docs/developers/cli/tutorials/cli_tutorials_configuration_package"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Applying a Configuration Package | Sequent Online Voting"><meta data-rh="true" name="description" content="--&gt;"><meta data-rh="true" property="og:description" content="--&gt;"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4255/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4255/docs/developers/cli/tutorials/cli_tutorials_configuration_package"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4255/docs/developers/cli/tutorials/cli_tutorials_configuration_package" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4255/docs/developers/cli/tutorials/cli_tutorials_configuration_package" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Applying a Configuration Package","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4255/docs/developers/cli/tutorials/cli_tutorials_configuration_package"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4255/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4255/assets/js/runtime~main.b8df7857.js" defer="defer"></script>
-<script src="/docusaurus/pr-preview/pr-4255/assets/js/main.bd140909.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4255/assets/js/runtime~main.64c3af6a.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4255/assets/js/main.784c429b.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
 <svg style="display: none;"><defs>
@@ -38,8 +38,13 @@ are then applied in order, each through its own import task, and a section
 counts as applied only when the tenant matches the package afterwards.
 Existing administrator accounts are never re-created or given credentials;
 trustee keys are never replaced; the event is imported once.</p>
-<p>If the run stops, run it again with the same file. It continues from what is
-already in place: a section whose import is still running is waited for, not
+<p>If the run stops, first preview the same file with the same required sections
+and census setting. In the Admin Portal, <strong>Preview with original requirements</strong>
+restores those choices after a signed retry is refused for using different
+requirements. It starts a fresh Preview only. Complete any separate signing or
+receiver checks it reports, review the result, and confirm Apply yourself. Do
+not deselect sections just because an earlier run applied them.</p>
+<p>A confirmed retry continues from what is already in place: a section whose import is still running is waited for, not
 submitted again, and the sections already applied keep the task ids that
 applied them. Only one application of a package to a tenant runs at a time.</p>
 <p>The outcome is <code>applied</code>, <code>refused</code> (this run changed nothing), <code>failed</code> (it

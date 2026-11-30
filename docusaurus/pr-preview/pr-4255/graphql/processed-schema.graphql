@@ -194,6 +194,7 @@ input CreateElectionEventInput {
   dates: jsonb
   description: String
   encryption_protocol: String
+  external_id: String
   id: String
   is_archived: Boolean
   is_audit: Boolean
@@ -869,6 +870,8 @@ type MessagingAudiencePreviewOutput {
 
 type MessagingCallbackStatusOutput {
   accounts: [MessagingAccountCallbackStatus!]!
+  fake_provider_available: Boolean!
+  provider_policy: String!
 }
 
 type MessagingChannelStats {
@@ -1464,6 +1467,10 @@ type SigningRuleCapacityOutput {
   posts_short_without_requester: jsonb!
   roles: jsonb!
   waiting: Int!
+}
+
+type SigningServerHeldSigningOutput {
+  availability: String!
 }
 
 type SkippedElection {
@@ -3614,6 +3621,10 @@ type mutation_root {
   set_voter_authentication(election_event_id: uuid!, enrollment: String!, otp: String!): SetVoterAuthenticationOutput
   """Sign a signing request with a staff certificate"""
   signingApprove(algorithm: String!, chain_pem: [String!]!, document_signature_b64: String, payload_signature_b64: String!, pdf_cms_b64: String, request_id: uuid!, revision: Int): SigningApproveOutput!
+  """
+  Sign a signing request with the signer's server-held key, right after their sign-in
+  """
+  signingApproveServerHeld(request_id: uuid!): SigningApproveOutput!
   """Cancel a waiting signing request"""
   signingCancel(reason: String, request_id: uuid!): SigningRequestIdOutput!
   """
@@ -8680,6 +8691,8 @@ type query_root {
   signingHeldReportRequests(election_event_id: uuid!): SigningHeldReportRequestsOutput!
   """How many people can sign a protected action in each Post"""
   signingRuleCapacity(action: String!, election_event_id: uuid!, requester_signing: String, signatures: Int): SigningRuleCapacityOutput!
+  """Whether this server signs with signers' server-held keys"""
+  signingServerHeldSigning: SigningServerHeldSigningOutput!
   """Messages of a task queue, without their tasks' arguments"""
   task_queues_messages(before: String, limit: Int, queue: String!, state: String!): jsonb!
   """The depth and last hour's outcomes of every task queue"""
@@ -24446,22 +24459,23 @@ columns and relationships of "sequent_backend.signing_approval"
 type signing_approval {
   algorithm: String!
   auth_time: timestamptz
-  certificate_id: uuid!
-  certificate_pem: String!
-  chain_pem: String!
+  certificate_id: uuid
+  certificate_pem: String
+  chain_pem: String
   created_at: timestamptz!
   display_name: String
   document_signature: bytea
   election_event_id: uuid!
-  fingerprint_sha256: String!
-  holder_sha256: String!
+  fingerprint_sha256: String
+  holder_sha256: String
   id: uuid!
+  member_key_id: uuid
   payload_signature: bytea!
   pdf_cms: bytea
   """An object relationship"""
   request: signing_request
   request_id: uuid!
-  revocation_status: String!
+  revocation_status: String
   signed_at: timestamptz!
   spki_sha256: String!
   tenant_id: uuid!
@@ -24534,6 +24548,7 @@ input signing_approval_bool_exp {
   fingerprint_sha256: String_comparison_exp
   holder_sha256: String_comparison_exp
   id: uuid_comparison_exp
+  member_key_id: uuid_comparison_exp
   payload_signature: bytea_comparison_exp
   pdf_cms: bytea_comparison_exp
   request: signing_request_bool_exp
@@ -24588,6 +24603,7 @@ input signing_approval_insert_input {
   fingerprint_sha256: String
   holder_sha256: String
   id: uuid
+  member_key_id: uuid
   payload_signature: bytea
   pdf_cms: bytea
   request: signing_request_obj_rel_insert_input
@@ -24613,6 +24629,7 @@ type signing_approval_max_fields {
   fingerprint_sha256: String
   holder_sha256: String
   id: uuid
+  member_key_id: uuid
   request_id: uuid
   revocation_status: String
   signed_at: timestamptz
@@ -24637,6 +24654,7 @@ input signing_approval_max_order_by {
   fingerprint_sha256: order_by
   holder_sha256: order_by
   id: order_by
+  member_key_id: order_by
   request_id: order_by
   revocation_status: order_by
   signed_at: order_by
@@ -24659,6 +24677,7 @@ type signing_approval_min_fields {
   fingerprint_sha256: String
   holder_sha256: String
   id: uuid
+  member_key_id: uuid
   request_id: uuid
   revocation_status: String
   signed_at: timestamptz
@@ -24683,6 +24702,7 @@ input signing_approval_min_order_by {
   fingerprint_sha256: order_by
   holder_sha256: order_by
   id: order_by
+  member_key_id: order_by
   request_id: order_by
   revocation_status: order_by
   signed_at: order_by
@@ -24727,6 +24747,7 @@ input signing_approval_order_by {
   fingerprint_sha256: order_by
   holder_sha256: order_by
   id: order_by
+  member_key_id: order_by
   payload_signature: order_by
   pdf_cms: order_by
   request: signing_request_order_by
@@ -24773,6 +24794,8 @@ enum signing_approval_select_column {
   """column name"""
   id
   """column name"""
+  member_key_id
+  """column name"""
   payload_signature
   """column name"""
   pdf_cms
@@ -24808,6 +24831,7 @@ input signing_approval_set_input {
   fingerprint_sha256: String
   holder_sha256: String
   id: uuid
+  member_key_id: uuid
   payload_signature: bytea
   pdf_cms: bytea
   request_id: uuid
@@ -24843,6 +24867,7 @@ input signing_approval_stream_cursor_value_input {
   fingerprint_sha256: String
   holder_sha256: String
   id: uuid
+  member_key_id: uuid
   payload_signature: bytea
   pdf_cms: bytea
   request_id: uuid
@@ -24882,6 +24907,8 @@ enum signing_approval_update_column {
   holder_sha256
   """column name"""
   id
+  """column name"""
+  member_key_id
   """column name"""
   payload_signature
   """column name"""

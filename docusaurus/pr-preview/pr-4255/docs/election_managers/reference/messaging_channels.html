@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Messaging Channels | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4255/docs/election_managers/reference/messaging_channels"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Messaging Channels | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4255/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4255/docs/election_managers/reference/messaging_channels"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4255/docs/election_managers/reference/messaging_channels" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4255/docs/election_managers/reference/messaging_channels" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Messaging Channels","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4255/docs/election_managers/reference/messaging_channels"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4255/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4255/assets/js/runtime~main.b8df7857.js" defer="defer"></script>
-<script src="/docusaurus/pr-preview/pr-4255/assets/js/main.bd140909.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4255/assets/js/runtime~main.64c3af6a.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4255/assets/js/main.784c429b.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
 <svg style="display: none;"><defs>
@@ -110,6 +110,33 @@ and the Get Started button;</li>
 <p><strong>Send test message</strong> sends one message for a chosen purpose and
 destination. <em>Accepted</em> means the provider took the message, not that it
 was delivered.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="accounts-from-a-configuration-package">Accounts from a configuration package<a href="#accounts-from-a-configuration-package" class="hash-link" aria-label="Direct link to Accounts from a configuration package" title="Direct link to Accounts from a configuration package" translate="no">​</a></h3>
+<p>A configuration package can bring its sending accounts with it. Applying
+the package creates each account (or updates the one it matches) with its
+sender, its settings, the templates it was set up with and, when the
+package carries them, its credentials. Viber and WhatsApp through Infobip
+each carry their own API key, even on the same Infobip account.</p>
+<p>An account from a package counts as <strong>checked</strong>: the package says how its
+author set it up, so Apply doesn&#x27;t contact the provider and the account is
+ready for the templates the package names (the event&#x27;s template bindings,
+Viber&#x27;s template IDs and the WhatsApp or Viber templates of its message
+templates). Its drawer shows the time it was applied as its last check.
+The daily check leaves it alone; <strong>Check connection</strong> checks it with the
+provider whenever you choose, and from then on it is checked like any
+other account. Changing its number, Page or sender, or entering new
+credentials, checks it too.</p>
+<p>A system that is offline until its sending window can import and keep a
+package&#x27;s accounts ready throughout: when a check can&#x27;t reach the provider,
+the account stays as its package declared it, and <strong>Check connection</strong> says
+<em>The provider couldn&#x27;t be reached: the account stays as its configuration
+package declared it</em>. An answer from the provider, such as a refused key,
+is stored as usual. Entering a missing credential needs no connection;
+replacing one that is already stored is checked with the provider first,
+and offline that check can&#x27;t connect: choose <strong>Save anyway</strong> (see below), or
+apply a package carrying the new key.</p>
+<p>An account that arrives without its credentials is created all the same:
+enter them on the account. Until then its messages are not sent, and the
+reason shows in the event&#x27;s Logs.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="credentials">Credentials<a href="#credentials" class="hash-link" aria-label="Direct link to Credentials" title="Direct link to Credentials" translate="no">​</a></h3>
 <p>Credentials are write-only. After saving, the account only shows when each
 was last replaced. The account and the credentials typed with it are saved
@@ -121,7 +148,11 @@ the provider <strong>before</strong> saving it. If it doesn&#x27;t connect, noth
 the previous credential keeps sending, and the drawer says why, followed by
 <em>The new credentials didn&#x27;t connect: the previous ones are kept</em>. For
 WhatsApp and Messenger, the new token must also be valid, not expired and
-allowed to send, and Meta must accept the app secret. A credential entered
+allowed to send, and Meta must accept the app secret. Having read why,
+you can choose <strong>Save anyway</strong>: the new credentials replace the stored ones
+without being checked, and the account&#x27;s status stays as it was until it
+is checked again. Use it when the provider can&#x27;t be reached (a system
+offline until its sending window), and check the account once it can. A credential entered
 for the first time has nothing to keep: it is saved and then checked. A
 replaced credential takes effect at once, with no restart.</p>
 <p>Changing the address the credentials are sent to (the Graph API base URL,
@@ -295,6 +326,20 @@ new realms do; any group that already holds <code>messaging-config-write</code> 
 don&#x27;t pass today&#x27;s checks shows <em>Configuration needs saving again</em>: fix the
 problems the tab shows, then save. Until then, sends still check every
 reference they use.</p>
+<p>An event applied from a configuration package keeps its messaging
+settings exactly as they were configured: channels, switches, template
+bindings and their buttons. Anything not ready yet on its accounts (a
+missing approved template, say) is listed in the import&#x27;s notes, and
+messages on it wait until it is ready; nothing is turned off.</p>
+<p>When a channel that sends only approved templates (WhatsApp, or Viber with
+approved templates) has no template
+for a message the sign-in pages send, such as <strong>Contact method changed</strong> or
+<strong>Enrollment rejected</strong>, the tab says so at the top: <em>Some messages can&#x27;t
+reach voters</em>, with each channel and the messages it can&#x27;t send. Add a
+binding for each of them, or a default for the purpose. A default is used
+for every message without its own binding, so its placeholders must fit
+each of them. Messages sent with <strong>Send Notification</strong> name their own
+template and aren&#x27;t listed.</p>
 <p>For each channel the tab selects an account and has separate <strong>OTPs</strong>
 and <strong>Notices</strong> switches. A switch that can&#x27;t be turned on is disabled with
 the missing prerequisite, such as &quot;Add an account in Settings &gt; Messaging
@@ -606,8 +651,22 @@ in the month it was made, so a retry counts again, as providers bill it:</p>
 <table><thead><tr><th>Column</th><th>What it shows</th></tr></thead><tbody><tr><td>Channel</td><td>The channel</td></tr><tr><td>Sent from</td><td>The account. <em>Deleted account</em> for WhatsApp, Viber and Messenger attempts whose account was deleted since; for email and SMS, <em>Deployment sender or a deleted account</em>, because the records can&#x27;t tell them apart</td></tr><tr><td>Destination country</td><td>The recipient&#x27;s country, for phone numbers</td></tr><tr><td>Billing category</td><td>Authentication, Utility, Service, Transactional or Email: the one expected when sending, or the one the provider reported</td></tr><tr><td>Billable</td><td>What the provider reported, or <em>Not reported</em></td></tr><tr><td>Attempts</td><td>How many</td></tr></tbody></table>
 <p>Messages never handed to a provider (refused, waiting for the sending
 limit, or a code that expired first) aren&#x27;t counted. No prices are shown.</p>
-<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="sent-messages-development-stacks-only">Sent messages (development stacks only)<a href="#sent-messages-development-stacks-only" class="hash-link" aria-label="Direct link to Sent messages (development stacks only)" title="Direct link to Sent messages (development stacks only)" translate="no">​</a></h2>
-<p>On a development or demonstration stack whose fake provider is turned on,
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="choose-a-real-or-fake-provider">Choose a real or fake provider<a href="#choose-a-real-or-fake-provider" class="hash-link" aria-label="Direct link to Choose a real or fake provider" title="Direct link to Choose a real or fake provider" translate="no">​</a></h2>
+<p>In <strong>Settings &gt; Messaging</strong>, open an account and use <strong>Use the fake provider</strong>
+or <strong>Use the real provider</strong> next to its provider address. AWS accounts show
+the controls in their sender settings. The controls appear when the deployment
+has a simulator. Step keeps the real address, and changing the choice requires
+the credentials for the selected destination again. Check the connection
+before sending. A previous check applies only to the destination it tested.</p>
+<p>Accounts that use the simulator show a <strong>Fake provider</strong> badge beside their
+name in Settings and in the edit drawer. The drawer shows the saved provider
+while a change is pending. The badge also identifies simulated routes in the
+election&#x27;s channels and message previews. Messages from those accounts are
+simulated, including on production deployments. A deployment configured to
+simulate every Step message shows a warning and disables the real-provider
+button.</p>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="sent-messages">Sent messages<a href="#sent-messages" class="hash-link" aria-label="Direct link to Sent messages" title="Direct link to Sent messages" translate="no">​</a></h2>
+<p>When the deployment mounts Harvest&#x27;s simulator,
 <strong>Settings &gt; Messaging</strong> has two tabs, <strong>Accounts</strong> and <strong>Sent messages</strong>.
 Sent messages shows what the fake provider received, as the voters&#x27; apps
 would show it; none of it reached a real voter, and codes are visible so
@@ -616,7 +675,7 @@ choice is kept in the address as <code>?channel=</code> (<code>all</code>, <code
 <code>messenger</code>, <code>sms</code> or <code>email</code>), so a link opens the same view. The
 Messenger view has a <strong>Get Started</strong> box: paste the link from the
 enrollment page and press Get Started to stand in for the voter&#x27;s tap.
-Real deployments never show this tab. See
+The <strong>Fake provider</strong> label identifies this as the simulator&#x27;s inbox. See
 <a class="" href="/docusaurus/pr-preview/pr-4255/docs/developers/messaging/messaging_development#sent-messages-viewer">Messaging development</a>.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="going-live">Going live<a href="#going-live" class="hash-link" aria-label="Direct link to Going live" title="Direct link to Going live" translate="no">​</a></h2>
 <p>Every provider agreement is applied by configuration, and none needs a new
@@ -645,6 +704,6 @@ free text. Then create the report subscription.</li>
 templates for the Page, bind them on the event.</li>
 <li class="">Which channels each Post offers, the consent wording and how long message
 records are kept.</li>
-</ul></div><footer class="theme-doc-footer docusaurus-mt-lg"><div class="row margin-top--sm theme-doc-footer-edit-meta-row"><div class="col noPrint_WFHX"><a href="https://github.com/sequentech/step/edit/main/docs/docusaurus/docs/02-election_managers/02-reference/13-messaging-channels.md" target="_blank" rel="noopener noreferrer" class="theme-edit-this-page"><svg fill="currentColor" height="20" width="20" viewBox="0 0 40 40" class="iconEdit_Z9Sw" aria-hidden="true"><g><path d="m34.5 11.7l-3 3.1-6.3-6.3 3.1-3q0.5-0.5 1.2-0.5t1.1 0.5l3.9 3.9q0.5 0.4 0.5 1.1t-0.5 1.2z m-29.5 17.1l18.4-18.5 6.3 6.3-18.4 18.4h-6.3v-6.2z"></path></g></svg>Edit this page</a></div><div class="col lastUpdated_JAkA"></div></div></footer></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/docusaurus/pr-preview/pr-4255/docs/election_managers/reference/choosing_a_slate"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">Choosing a Slate</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/docusaurus/pr-preview/pr-4255/docs/election_managers/reference/named_slates"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Named Slates</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#channels" class="table-of-contents__link toc-highlight">Channels</a></li><li><a href="#sending-accounts" class="table-of-contents__link toc-highlight">Sending accounts</a><ul><li><a href="#connection-checks" class="table-of-contents__link toc-highlight">Connection checks</a></li><li><a href="#credentials" class="table-of-contents__link toc-highlight">Credentials</a></li><li><a href="#sending-limits" class="table-of-contents__link toc-highlight">Sending limits</a></li><li><a href="#deleting-an-account" class="table-of-contents__link toc-highlight">Deleting an account</a></li><li><a href="#callback-url" class="table-of-contents__link toc-highlight">Callback URL</a></li><li><a href="#messenger-get-started" class="table-of-contents__link toc-highlight">Messenger Get Started</a></li><li><a href="#changing-the-number-or-the-page" class="table-of-contents__link toc-highlight">Changing the number or the Page</a></li><li><a href="#viber-message-content" class="table-of-contents__link toc-highlight">Viber message content</a></li><li><a href="#infobip-delivery-reports" class="table-of-contents__link toc-highlight">Infobip delivery reports</a></li><li><a href="#email-receipts" class="table-of-contents__link toc-highlight">Email receipts</a></li><li><a href="#unsupported-providers" class="table-of-contents__link toc-highlight">Unsupported providers</a></li></ul></li><li><a href="#election-event-settings" class="table-of-contents__link toc-highlight">Election event settings</a></li><li><a href="#voters" class="table-of-contents__link toc-highlight">Voters</a><ul><li><a href="#what-voters-see" class="table-of-contents__link toc-highlight">What voters see</a></li><li><a href="#how-a-voters-channel-is-read" class="table-of-contents__link toc-highlight">How a voter&#39;s channel is read</a></li><li><a href="#changing-the-channel" class="table-of-contents__link toc-highlight">Changing the channel</a></li><li><a href="#voter-drawer-and-logs" class="table-of-contents__link toc-highlight">Voter drawer and Logs</a></li><li><a href="#editing-event-template-bindings" class="table-of-contents__link toc-highlight">Editing event template bindings</a></li><li><a href="#send-notification" class="table-of-contents__link toc-highlight">Send Notification</a></li></ul></li><li><a href="#delivery" class="table-of-contents__link toc-highlight">Delivery</a><ul><li><a href="#unknown-and-unresolved" class="table-of-contents__link toc-highlight">Unknown and Unresolved</a></li><li><a href="#reasons-you-may-see" class="table-of-contents__link toc-highlight">Reasons you may see</a></li></ul></li><li><a href="#records" class="table-of-contents__link toc-highlight">Records</a><ul><li><a href="#monthly-volumes" class="table-of-contents__link toc-highlight">Monthly volumes</a></li></ul></li><li><a href="#sent-messages-development-stacks-only" class="table-of-contents__link toc-highlight">Sent messages (development stacks only)</a></li><li><a href="#going-live" class="table-of-contents__link toc-highlight">Going live</a></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="footer__bottom text--center"><div class="footer__copyright">Copyright © 2026 Sequent</div></div></div></footer></div>
+</ul></div><footer class="theme-doc-footer docusaurus-mt-lg"><div class="row margin-top--sm theme-doc-footer-edit-meta-row"><div class="col noPrint_WFHX"><a href="https://github.com/sequentech/step/edit/main/docs/docusaurus/docs/02-election_managers/02-reference/13-messaging-channels.md" target="_blank" rel="noopener noreferrer" class="theme-edit-this-page"><svg fill="currentColor" height="20" width="20" viewBox="0 0 40 40" class="iconEdit_Z9Sw" aria-hidden="true"><g><path d="m34.5 11.7l-3 3.1-6.3-6.3 3.1-3q0.5-0.5 1.2-0.5t1.1 0.5l3.9 3.9q0.5 0.4 0.5 1.1t-0.5 1.2z m-29.5 17.1l18.4-18.5 6.3 6.3-18.4 18.4h-6.3v-6.2z"></path></g></svg>Edit this page</a></div><div class="col lastUpdated_JAkA"></div></div></footer></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/docusaurus/pr-preview/pr-4255/docs/election_managers/reference/choosing_a_slate"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">Choosing a Slate</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/docusaurus/pr-preview/pr-4255/docs/election_managers/reference/named_slates"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Named Slates</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#channels" class="table-of-contents__link toc-highlight">Channels</a></li><li><a href="#sending-accounts" class="table-of-contents__link toc-highlight">Sending accounts</a><ul><li><a href="#connection-checks" class="table-of-contents__link toc-highlight">Connection checks</a></li><li><a href="#accounts-from-a-configuration-package" class="table-of-contents__link toc-highlight">Accounts from a configuration package</a></li><li><a href="#credentials" class="table-of-contents__link toc-highlight">Credentials</a></li><li><a href="#sending-limits" class="table-of-contents__link toc-highlight">Sending limits</a></li><li><a href="#deleting-an-account" class="table-of-contents__link toc-highlight">Deleting an account</a></li><li><a href="#callback-url" class="table-of-contents__link toc-highlight">Callback URL</a></li><li><a href="#messenger-get-started" class="table-of-contents__link toc-highlight">Messenger Get Started</a></li><li><a href="#changing-the-number-or-the-page" class="table-of-contents__link toc-highlight">Changing the number or the Page</a></li><li><a href="#viber-message-content" class="table-of-contents__link toc-highlight">Viber message content</a></li><li><a href="#infobip-delivery-reports" class="table-of-contents__link toc-highlight">Infobip delivery reports</a></li><li><a href="#email-receipts" class="table-of-contents__link toc-highlight">Email receipts</a></li><li><a href="#unsupported-providers" class="table-of-contents__link toc-highlight">Unsupported providers</a></li></ul></li><li><a href="#election-event-settings" class="table-of-contents__link toc-highlight">Election event settings</a></li><li><a href="#voters" class="table-of-contents__link toc-highlight">Voters</a><ul><li><a href="#what-voters-see" class="table-of-contents__link toc-highlight">What voters see</a></li><li><a href="#how-a-voters-channel-is-read" class="table-of-contents__link toc-highlight">How a voter&#39;s channel is read</a></li><li><a href="#changing-the-channel" class="table-of-contents__link toc-highlight">Changing the channel</a></li><li><a href="#voter-drawer-and-logs" class="table-of-contents__link toc-highlight">Voter drawer and Logs</a></li><li><a href="#editing-event-template-bindings" class="table-of-contents__link toc-highlight">Editing event template bindings</a></li><li><a href="#send-notification" class="table-of-contents__link toc-highlight">Send Notification</a></li></ul></li><li><a href="#delivery" class="table-of-contents__link toc-highlight">Delivery</a><ul><li><a href="#unknown-and-unresolved" class="table-of-contents__link toc-highlight">Unknown and Unresolved</a></li><li><a href="#reasons-you-may-see" class="table-of-contents__link toc-highlight">Reasons you may see</a></li></ul></li><li><a href="#records" class="table-of-contents__link toc-highlight">Records</a><ul><li><a href="#monthly-volumes" class="table-of-contents__link toc-highlight">Monthly volumes</a></li></ul></li><li><a href="#choose-a-real-or-fake-provider" class="table-of-contents__link toc-highlight">Choose a real or fake provider</a></li><li><a href="#sent-messages" class="table-of-contents__link toc-highlight">Sent messages</a></li><li><a href="#going-live" class="table-of-contents__link toc-highlight">Going live</a></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="footer__bottom text--center"><div class="footer__copyright">Copyright © 2026 Sequent</div></div></div></footer></div>
 </body>
 </html>

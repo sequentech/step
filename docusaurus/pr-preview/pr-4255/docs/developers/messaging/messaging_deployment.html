@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Messaging Deployment | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4255/docs/developers/messaging/messaging_deployment"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Messaging Deployment | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4255/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4255/docs/developers/messaging/messaging_deployment"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4255/docs/developers/messaging/messaging_deployment" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4255/docs/developers/messaging/messaging_deployment" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Deployment","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4255/docs/developers/messaging/messaging_deployment"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4255/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4255/assets/js/runtime~main.b8df7857.js" defer="defer"></script>
-<script src="/docusaurus/pr-preview/pr-4255/assets/js/main.bd140909.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4255/assets/js/runtime~main.64c3af6a.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4255/assets/js/main.784c429b.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
 <svg style="display: none;"><defs>
@@ -54,17 +54,28 @@ both together; callbacks during the change get 503 and the providers
 retry them.</p>
 </li>
 <li class="">
-<p>The endpoint variables (<code>MESSAGING_META_GRAPH_URL</code>,
-<code>MESSAGING_INFOBIP_URL</code>, <code>MESSAGING_AWS_ENDPOINT_URL</code>) stay unset in a
-normal deployment. When one is set, give harvest, windmill and beat the
-same value.</p>
+<p><code>MESSAGING_FAKE_PROVIDER_URL</code> is the optional simulator base URL. Use the
+same value in Harvest, Windmill and beat. Step appends the provider&#x27;s
+<code>meta</code>, <code>infobip</code> or <code>aws</code> path.</p>
 </li>
 <li class="">
-<p><code>MESSAGING_FAKE_PROVIDER_ROUTES</code> is <strong>never set</strong> in a real deployment.
-It mounts development-only routes in harvest that answer as the
-providers (see
-<a class="" href="/docusaurus/pr-preview/pr-4255/docs/developers/messaging/messaging_development#fake-provider-routes">Fake provider routes</a>);
-unset, those routes don&#x27;t exist.</p>
+<p><code>MESSAGING_PROVIDERS</code> defaults to <code>ANY</code>. Each account uses its selected
+provider. Set <code>FAKE_ONLY</code> explicitly on all three services to require the
+simulator. It needs a fake provider URL and replaces the outbound
+credentials of real accounts with simulator credentials derived from
+the deployment&#x27;s vault key.</p>
+</li>
+<li class="">
+<p><code>MESSAGING_SIMULATED_CHANNELS</code> lists channels, comma separated, whose
+messages always use the simulator, as <code>FAKE_ONLY</code> does for every channel.
+For example <code>WHATSAPP,VIBER,MESSENGER</code> keeps email and SMS on their
+accounts&#x27; selected providers. Set the same value on all three services; it
+needs a fake provider URL.</p>
+</li>
+<li class="">
+<p><code>MESSAGING_FAKE_PROVIDER_ROUTES=ENABLED</code> mounts Harvest&#x27;s internal
+simulator. An external simulator URL can be used with the routes disabled.
+See <a class="" href="/docusaurus/pr-preview/pr-4255/docs/developers/messaging/messaging_development#fake-provider-routes">Fake provider routes</a>.</p>
 </li>
 <li class="">
 <p><code>MESSAGING_WEBHOOKS_MAX_IN_FLIGHT</code> (16 by default) and
@@ -78,6 +89,10 @@ harvest&#x27;s pool. Raise them only together with harvest&#x27;s pool size.</p>
 <p>The component is built like harvest (<code>Dockerfile.cargo-packages</code> and the
 product images) and runs with its own command. It is stateless: run as many
 replicas as needed behind the public host.</p>
+<p>Accounts created under the old deployment-wide overrides keep their stored
+real addresses. On a deployment using <code>ANY</code>, set the fake choice on each account
+that should keep simulating. Recheck accounts intended for real sends if
+their previous checks ran under an override.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="provider-setup">Provider setup<a href="#provider-setup" class="hash-link" aria-label="Direct link to Provider setup" title="Direct link to Provider setup" translate="no">​</a></h2>
 <p>Each account&#x27;s drawer in <strong>Settings &gt; Messaging</strong> shows its callback URL:
 <code>&lt;MESSAGING_WEBHOOKS_PUBLIC_URL&gt;/webhooks/&lt;meta|viber|infobip|aws&gt;/&lt;key&gt;</code>. The key is

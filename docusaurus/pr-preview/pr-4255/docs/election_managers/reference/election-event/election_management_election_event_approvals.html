@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Approvals | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4255/docs/election_managers/reference/election-event/election_management_election_event_approvals"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Approvals | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4255/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4255/docs/election_managers/reference/election-event/election_management_election_event_approvals"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4255/docs/election_managers/reference/election-event/election_management_election_event_approvals" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4255/docs/election_managers/reference/election-event/election_management_election_event_approvals" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Approvals","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4255/docs/election_managers/reference/election-event/election_management_election_event_approvals"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4255/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4255/assets/js/runtime~main.b8df7857.js" defer="defer"></script>
-<script src="/docusaurus/pr-preview/pr-4255/assets/js/main.bd140909.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4255/assets/js/runtime~main.64c3af6a.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4255/assets/js/main.784c429b.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
 <svg style="display: none;"><defs>
@@ -39,9 +39,10 @@ saved.</li>
 matched before are not reused.</li>
 </ul>
 <p>Each row shows:</p>
-<table><thead><tr><th>Column</th><th>What it shows</th></tr></thead><tbody><tr><td>Voter</td><td>The name and email on the enrollment</td></tr><tr><td>What happened</td><td>Which details differ from the registry, or that the voter typed their details by hand; for a decided enrollment, who decided it</td></tr><tr><td>Post</td><td>The area of the enrollment, or the Post the voter named</td></tr><tr><td>When</td><td>How long the enrollment has been waiting, and the day it was sent</td></tr><tr><td>Status</td><td>Needs review, Approved or Rejected</td></tr></tbody></table>
+<table><thead><tr><th>Column</th><th>What it shows</th></tr></thead><tbody><tr><td>Voter</td><td>The name and email on the enrollment, and the support reference the voter was given</td></tr><tr><td>What happened</td><td>Which details differ from the registry, or that the voter typed their details by hand; for a decided enrollment, who decided it</td></tr><tr><td>Post</td><td>The area of the enrollment, or the Post the voter named</td></tr><tr><td>When</td><td>How long the enrollment has been waiting, and the day it was sent</td></tr><tr><td>Status</td><td>Needs review, Approved or Rejected</td></tr></tbody></table>
 <ul>
-<li class=""><strong>Search</strong> finds enrollments by any text the voter gave: name, email or ID number.</li>
+<li class=""><strong>Search</strong> finds enrollments by any text the voter gave (name, email or ID number) or by the
+support reference the voter was given.</li>
 <li class=""><strong>Status</strong> switches between the enrollments that need review and those already approved or
 rejected. <strong>Add filter</strong> filters by verification, IDs or any voter attribute.</li>
 <li class=""><strong>Columns</strong> shows more columns (verification, verified by, IDs and every voter attribute) and
@@ -70,8 +71,13 @@ voter is told and can sign in to vote when voting opens. <strong>Reject</strong>
 data, no matching voter, already approved, or other with your own message) and shows the message
 the voter will get. Neither can be undone.</li>
 </ol>
-<p>An approved enrollment opens with how it was decided and its details. A rejected enrollment can
+<p>An approved enrollment opens with how it was decided and its details, and names the voter it
+enrolled: select the voter to open the <strong>Voters</strong> tab filtered to them. A rejected enrollment can
 still be approved with the same steps.</p>
+<p>The page shows the enrollment&#x27;s support reference, the code the voter is given when their
+enrollment needs review. Each step of an enrollment&#x27;s approval (the request, its signatures, the
+completed approval and its result) is in the election event&#x27;s <strong>Logs</strong> with the enrollment&#x27;s ID and
+support reference, and in the voter&#x27;s <strong>User&#x27;s Logs</strong>.</p>
 <p>The registry comparison on this page ignores capital letters, accents and hyphens in the same way
 the rules do, and compares first and middle name together for a driver&#x27;s license, a seafarer&#x27;s
 book and a passport read by the scanner.</p>
