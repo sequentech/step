@@ -1494,6 +1494,7 @@ const spanishTranslation: TranslationType = {
                     expired: "La solicitud de firma para {{action}} ha caducado",
                     rejected: "Firma rechazada",
                     progress: "({{approved}} de {{required}})",
+                    reference: "referencia {{reference}}",
                 },
             },
             scheduledOutcome: {
@@ -4784,6 +4785,7 @@ const spanishTranslation: TranslationType = {
                     title: "No hay nada aquí",
                     text: "Las inscripciones con este estado aparecerán aquí. Pruebe con otra búsqueda u otro estado.",
                 },
+                reference: "Referencia {{reference}}",
                 searchHelp:
                     "Un nombre, un correo electrónico o un número de identificación, o la referencia de soporte que se dio al votante, como Q5KW-8RFX.",
                 referenceError: "No se pudo buscar la referencia de soporte.",
@@ -4888,6 +4890,9 @@ const spanishTranslation: TranslationType = {
                 compareJoint:
                     "Para permisos de conducir, libretas de marino y pasaportes leídos por el escáner, el nombre y el segundo nombre se comparan juntos.",
                 applicationId: "ID de la solicitud",
+                supportReference: "Referencia de soporte",
+                enrolledVoter: "Votante inscrito",
+                openVoter: "Ver este votante en la pestaña Votantes",
                 copy: "Copiar",
                 copied: "Copiado",
                 approve: "Aprobar la inscripción",

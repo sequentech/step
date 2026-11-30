@@ -1110,6 +1110,7 @@ const tagalogTranslation: TranslationType = {
                     expired: "Nag-expire ang kahilingan sa paglagda para sa {{action}}",
                     rejected: "Tinanggihan ang lagda",
                     progress: "({{approved}} sa {{required}})",
+                    reference: "reference {{reference}}",
                 },
             },
             scheduledOutcome: {
@@ -4423,6 +4424,7 @@ const tagalogTranslation: TranslationType = {
                     title: "Walang laman dito",
                     text: "Lalabas dito ang mga pagpapatalang may ganitong katayuan. Subukan ang ibang paghahanap o katayuan.",
                 },
+                reference: "Reference {{reference}}",
                 searchHelp:
                     "Isang pangalan, email o numero ng ID, o ang reference para sa suporta na ibinigay sa botante, gaya ng Q5KW-8RFX.",
                 referenceError: "Hindi mahanap ang reference para sa suporta.",
@@ -4529,6 +4531,9 @@ const tagalogTranslation: TranslationType = {
                 compareJoint:
                     "Para sa mga lisensya sa pagmamaneho, seafarer's book at pasaporteng binasa ng scanner, pinagsamang inihahambing ang unang pangalan at gitnang pangalan.",
                 applicationId: "ID ng aplikasyon",
+                supportReference: "Reference para sa suporta",
+                enrolledVoter: "Naka-enroll na botante",
+                openVoter: "Ipakita ang botanteng ito sa tab na Mga Botante",
                 copy: "Kopyahin",
                 copied: "Nakopya",
                 approve: "Aprubahan ang pagpapatala",

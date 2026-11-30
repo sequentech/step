@@ -1097,6 +1097,7 @@ const basqueTranslation: TranslationType = {
                     expired: "Sinadura-eskaera iraungi da: {{action}}",
                     rejected: "Sinadura baztertu da",
                     progress: "({{approved}} / {{required}})",
+                    reference: "erreferentzia: {{reference}}",
                 },
             },
             scheduledOutcome: {
@@ -4377,6 +4378,7 @@ const basqueTranslation: TranslationType = {
                     title: "Ez dago ezer hemen",
                     text: "Egoera hau duten izen-emateak hemen agertuko dira. Saiatu beste bilaketa edo egoera batekin.",
                 },
+                reference: "Erreferentzia: {{reference}}",
                 searchHelp:
                     "Izen bat, helbide elektroniko bat edo identifikazio-zenbaki bat, edo hautesleari emandako laguntza-erreferentzia, adibidez Q5KW-8RFX.",
                 referenceError: "Ezin izan da laguntza-erreferentzia bilatu.",
@@ -4482,6 +4484,9 @@ const basqueTranslation: TranslationType = {
                 compareJoint:
                     "Gidabaimenetan, itsasgizon-liburuetan eta eskanerrak irakurritako pasaporteetan, izena eta bigarren izena batera alderatzen dira.",
                 applicationId: "Eskaeraren IDa",
+                supportReference: "Laguntza-erreferentzia",
+                enrolledVoter: "Izena emandako hautesle",
+                openVoter: "Erakutsi hautesle hau Bozkatzaileak fitxan",
                 copy: "Kopiatu",
                 copied: "Kopiatuta",
                 approve: "Onartu izen-ematea",
