@@ -81,6 +81,8 @@ certificate after a server-held key. For a transmission, the payload names the E
 SHA-256 (`eml_sha256`), and the key also signs the EML bytes (purpose
 `step-signing-document`): that signature is the approval's `document_signature`, as on the
 certificate path, and the `SigningRequestSigned` entry's `document_signature.signature`.
+Each EML signature is detached, so a transmission's members may mix certificate files and
+server-held keys, unlike a PDF.
 With the Post's transmission configuration, a member outside it, or one it pins another
 certificate to (one their key doesn't have yet included), is `signing-refused` with check
 `registered`, before the signing service is asked anything. A member key disabled with

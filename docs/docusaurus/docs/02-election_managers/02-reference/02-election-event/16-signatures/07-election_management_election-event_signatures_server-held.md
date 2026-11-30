@@ -34,6 +34,9 @@ The certificate file stays, as described in
 - for a PDF that someone already signed with a certificate file: one PDF carries one kind
   of signature, so the next signers use their certificate file too.
 
+A transmission is different: each signature of its EML is detached, so its members may mix
+certificate files and server-held keys.
+
 The Admin Portal asks the server which case applies when the **Signatures** tab or a
 request opens, and shows the matching dialog.
 
