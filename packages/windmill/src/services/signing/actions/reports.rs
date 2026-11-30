@@ -44,6 +44,7 @@ use crate::services::ceremonies::encrypter::encrypt_directory_contents_sql;
 use crate::services::consolidation::aes_256_cbc_encrypt::encrypt_file_aes_256_cbc;
 use crate::services::document_password::save_password;
 use crate::services::documents::upload_and_return_document_with_annotations;
+use crate::services::initialization_record::record_released_initialization;
 use crate::services::providers::email_sender::{Attachment, EmailSender};
 use crate::services::reports::generation::{
     attach_report_manifest, manifest_of, manifest_of_document, released_manifest, ReportRequester,
@@ -523,8 +524,11 @@ impl ReportPublisher for StoredReports {
 /// released where the unsigned report would have gone. Before anything
 /// leaves the database it checks the release, that the document carries
 /// every signature the request needs and that its bytes are the signed
-/// ones; otherwise it refuses. The held e-mail waits for the commit
-/// ([`mail_held_report`]). The result names the signed PDF's SHA-256.
+/// ones; otherwise it refuses. A released initialization report records the
+/// initialization of its Post, which its tally left waiting for it
+/// ([`record_released_initialization`]). The held e-mail waits for the
+/// commit ([`mail_held_report`]). The result names the signed PDF's
+/// SHA-256.
 #[instrument(skip_all, fields(request_id = %request.id), err)]
 pub async fn release_report(
     hasura_transaction: &Transaction<'_>,
@@ -600,6 +604,24 @@ pub async fn release_report(
         &released,
     )
     .await?;
+    if let ReleaseTarget::TallyResult {
+        results_event_id,
+        election_id,
+        area_id: None,
+        report_type,
+    } = &release.release.target
+    {
+        if *report_type == ReportType::INITIALIZATION_REPORT.to_string() {
+            record_released_initialization(
+                hasura_transaction,
+                tenant_id,
+                event_id,
+                *results_event_id,
+                *election_id,
+            )
+            .await?;
+        }
+    }
     Ok(json!({
         "document_id": released.document_id,
         "sha256": latest.sha256,

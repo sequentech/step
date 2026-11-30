@@ -108,7 +108,7 @@ The sample template's rules and checks, imported with its election events:
 | Generate other election reports, transmit results | 2 | 2 hours |
 | Approve an enrollment application | 1 | No limit |
 | Authorize manual identity verification | 1 | No limit |
-| Approve a configuration version | 2 | 24 hours |
+| Approve a configuration version | 1 | 24 hours |
 | Confirm and contribute a key share | Each trustee | 1 hour |
 
 The person who starts a request can sign it. Certificates are checked against revocation

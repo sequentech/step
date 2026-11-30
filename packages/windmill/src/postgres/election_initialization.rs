@@ -8,6 +8,8 @@
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use deadpool_postgres::Transaction;
+use sequent_core::election_config::ReportType;
+use sequent_core::types::ceremonies::TallyType;
 use tokio_postgres::Row;
 use tracing::instrument;
 use uuid::Uuid;
@@ -270,6 +272,72 @@ pub async fn find_post_report(
         .await
         .context("Error reading the Post's initialization report")?
         .map(|row| (row.get(0), row.get(1))))
+}
+
+/// Whether the tally held the Post's report in a results event for its
+/// signatures: it stays without a document until its signed PDF is
+/// released.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn post_report_is_held(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: Uuid,
+    election_event_id: Uuid,
+    election_id: Uuid,
+    results_event_id: Uuid,
+) -> Result<bool> {
+    Ok(hasura_transaction
+        .query_opt(
+            "SELECT 1 FROM sequent_backend.signing_tally_hold
+             WHERE tenant_id = $1 AND election_event_id = $2 AND election_id = $3
+                 AND results_event_id = $4 AND area_id IS NULL AND report_type = $5
+                 AND error IS NULL
+             LIMIT 1",
+            &[
+                &tenant_id,
+                &election_event_id,
+                &election_id,
+                &results_event_id,
+                &ReportType::INITIALIZATION_REPORT.to_string(),
+            ],
+        )
+        .await
+        .context("Error reading whether the Post's initialization report is held")?
+        .is_some())
+}
+
+/// The initialization report tally whose execution produced a results
+/// event, if one did.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn find_initialization_report_session(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: Uuid,
+    election_event_id: Uuid,
+    results_event_id: Uuid,
+) -> Result<Option<Uuid>> {
+    hasura_transaction
+        .query_opt(
+            "SELECT execution.tally_session_id
+             FROM sequent_backend.tally_session_execution execution
+             JOIN sequent_backend.tally_session session
+                 ON session.tenant_id = execution.tenant_id
+                    AND session.election_event_id = execution.election_event_id
+                    AND session.id = execution.tally_session_id
+             WHERE execution.tenant_id = $1 AND execution.election_event_id = $2
+                 AND execution.results_event_id = $3 AND session.tally_type = $4
+             ORDER BY execution.created_at DESC NULLS LAST
+             LIMIT 1",
+            &[
+                &tenant_id,
+                &election_event_id,
+                &results_event_id,
+                &TallyType::INITIALIZATION_REPORT.to_string(),
+            ],
+        )
+        .await
+        .context("Error finding the initialization report tally of the results")?
+        .map(|row| row.try_get(0))
+        .transpose()
+        .context("Error reading the initialization report tally")
 }
 
 /// Sets one key of a scheduled event's annotations.

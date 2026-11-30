@@ -112,7 +112,8 @@ impl ExecutionLedger for PgTallyExecution<'_> {
     }
     /// Records the initialization of each country of the Post the report
     /// covered, with its electoral log entries, and marks the Post
-    /// initialized once it is (VOTE-LIFECYCLE §9).
+    /// initialized once it is (VOTE-LIFECYCLE §9). A report held for its
+    /// signatures records it once it is released signed.
     async fn mark_initialization(&self, scope: &ExecutionScope, election_id: &str) -> Result<()> {
         initialization_record::store_initialization(
             self.transaction,
