@@ -854,60 +854,77 @@ async fn refused(
 #[tokio::test]
 async fn a_package_that_changed_after_signing_is_not_built() {
     let preset = &PRESETS[1];
-    let t = transmission(preset).await;
-    let task = t.sign_all().await;
-    // The tally session now holds other results under the same request.
-    let recount = Parts::new(preset.destinations, b"<EML>recount</EML>");
-    let packages = Arc::new(Packages::new(&t.request, &recount, None));
-    let run = t.run(&TransmitEffects(packages.clone()), &task).await;
-    // A refusal: not tried again, nothing built.
-    assert_eq!(run, RunOutcome::Failed("package-changed".into()));
-    assert!(packages.builds().is_empty());
-    let row = t.w.request(t.id()).await;
-    assert_eq!(row.status, SigningRequestStatus::Failed);
-    assert!(row.executed_at.is_none());
+    for rules in RULES {
+        let w = world(preset.label).await;
+        w.require(rules, ACTION, preset.required).await;
+        let t = transmission_in(w, preset).await;
+        let task = t.sign_all().await;
+        // The tally session now holds other results under the same request.
+        let recount = Parts::new(preset.destinations, b"<EML>recount</EML>");
+        let packages = Arc::new(Packages::new(&t.request, &recount, None));
+        let run = t.run(&TransmitEffects(packages.clone()), &task).await;
+        // A refusal: not tried again, nothing built.
+        assert_eq!(
+            run,
+            RunOutcome::Failed("package-changed".into()),
+            "{rules:?}"
+        );
+        assert!(packages.builds().is_empty());
+        let row = t.w.request(t.id()).await;
+        assert_eq!(row.status, SigningRequestStatus::Failed);
+        assert!(row.executed_at.is_none());
 
-    let mut client = t.w.pool.get().await.unwrap();
-    let tx = client.transaction().await.unwrap();
-    let approvals = list_signing_approvals(&tx, t.w.tenant, t.w.event, t.id())
-        .await
-        .unwrap();
-    let request = get_signing_request(&tx, t.w.tenant, t.w.event, t.id())
-        .await
-        .unwrap()
-        .unwrap();
-    // Another request's package.
-    let other = MiruSigningRequest {
-        id: Uuid::new_v4().to_string(),
-        ..t.request.clone()
-    };
-    let refusal = refused(
-        &tx,
-        &request,
-        &approvals,
-        &Packages::new(&other, &t.parts, None),
-    )
-    .await;
-    assert!(refusal.starts_with("package-changed"), "{refusal}");
-    // The compressed results are not the EML's.
-    let mut tampered = Packages::new(&t.request, &t.parts, None);
-    tampered.compressed = xz_compress(b"<EML>other</EML>").unwrap();
-    let refusal = refused(&tx, &request, &approvals, &tampered).await;
-    assert!(refusal.contains("compressed results"), "{refusal}");
-    // The stored destinations are not the signed ones.
-    let moved = Packages::new(&t.request, &t.parts, None);
-    moved.package.lock().unwrap().servers = servers(&["somewhere-else"]);
-    let refusal = refused(&tx, &request, &approvals, &moved).await;
-    assert!(refusal.contains("destinations"), "{refusal}");
-    // A signer the configuration doesn't know.
-    let refusal = refused(
-        &tx,
-        &request,
-        &approvals,
-        &Packages::new(&t.request, &t.parts, Some(HashMap::new())),
-    )
-    .await;
-    assert!(refusal.starts_with("unmapped-signer"), "{refusal}");
+        let mut client = t.w.pool.get().await.unwrap();
+        let tx = client.transaction().await.unwrap();
+        let approvals = list_signing_approvals(&tx, t.w.tenant, t.w.event, t.id())
+            .await
+            .unwrap();
+        let request = get_signing_request(&tx, t.w.tenant, t.w.event, t.id())
+            .await
+            .unwrap()
+            .unwrap();
+        // Another request's package.
+        let other = MiruSigningRequest {
+            id: Uuid::new_v4().to_string(),
+            ..t.request.clone()
+        };
+        let refusal = refused(
+            &tx,
+            &request,
+            &approvals,
+            &Packages::new(&other, &t.parts, None),
+        )
+        .await;
+        assert!(
+            refusal.starts_with("package-changed"),
+            "{rules:?}: {refusal}"
+        );
+        // The compressed results are not the EML's.
+        let mut tampered = Packages::new(&t.request, &t.parts, None);
+        tampered.compressed = xz_compress(b"<EML>other</EML>").unwrap();
+        let refusal = refused(&tx, &request, &approvals, &tampered).await;
+        assert!(
+            refusal.contains("compressed results"),
+            "{rules:?}: {refusal}"
+        );
+        // The stored destinations are not the signed ones.
+        let moved = Packages::new(&t.request, &t.parts, None);
+        moved.package.lock().unwrap().servers = servers(&["somewhere-else"]);
+        let refusal = refused(&tx, &request, &approvals, &moved).await;
+        assert!(refusal.contains("destinations"), "{rules:?}: {refusal}");
+        // A signer the configuration doesn't know.
+        let refusal = refused(
+            &tx,
+            &request,
+            &approvals,
+            &Packages::new(&t.request, &t.parts, Some(HashMap::new())),
+        )
+        .await;
+        assert!(
+            refusal.starts_with("unmapped-signer"),
+            "{rules:?}: {refusal}"
+        );
+    }
 }
 
 #[tokio::test]

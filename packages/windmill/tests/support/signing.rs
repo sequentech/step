@@ -124,6 +124,18 @@ pub async fn world_in(pool: Pool, label: &str) -> World {
     }
 }
 
+/// Which actions an event's rules require.
+#[derive(Clone, Copy, Debug)]
+pub enum Rules {
+    /// Only the action under test's.
+    One,
+    /// Every action's, as on an event whose Sheet requires every row.
+    Every,
+}
+
+/// Both.
+pub const RULES: [Rules; 2] = [Rules::One, Rules::Every];
+
 impl World {
     /// A signer of `action` for this world's Post.
     pub fn signer(&self, user: &str, action: SigningAction) -> SigningCaller {
@@ -185,6 +197,28 @@ impl World {
         for action in SigningAction::iter() {
             self.rule(action, signatures, RequesterSigning::NotAllowed, None)
                 .await;
+        }
+        let mut client = self.pool.get().await.unwrap();
+        let tx = client.transaction().await.unwrap();
+        let rules = list_signing_rules(&tx, self.tenant, self.event)
+            .await
+            .unwrap();
+        let required = rules
+            .iter()
+            .filter(|row| row.rule.requirement == SigningRequirement::Required)
+            .count();
+        assert_eq!(required, SigningAction::iter().count());
+    }
+
+    /// Requires `action`'s rule, with `signatures`, or every action's;
+    /// committed.
+    pub async fn require(&self, rules: Rules, action: SigningAction, signatures: u16) {
+        match rules {
+            Rules::One => {
+                self.rule(action, signatures, RequesterSigning::NotAllowed, None)
+                    .await
+            }
+            Rules::Every => self.require_every_rule(signatures).await,
         }
     }
 
