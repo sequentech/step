@@ -864,6 +864,13 @@ type Mutation {
 }
 
 type Mutation {
+    issue_voter_credential(
+        election_id: uuid!
+        voter_signing_pk: String!
+    ): IssueVoterCredentialOutput
+}
+
+type Mutation {
     cast_ballot(
         election_id: uuid!
         ballot_id: String!
@@ -1817,6 +1824,10 @@ type InsertCastVoteOutput {
     voter_id_string: String
     election_event_id: uuid!
     ballot_id: String
+}
+
+type IssueVoterCredentialOutput {
+    voter_credential: jsonb!
 }
 
 type ReceiveBallotOutput {

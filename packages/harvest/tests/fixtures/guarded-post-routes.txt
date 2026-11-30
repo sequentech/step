@@ -112,6 +112,7 @@
 /insert-cast-vote
 /insert-election-event
 /insert-tenant
+/issue-voter-credential
 /custody-proof-signature-status
 /limit-access-by-countries
 /list-cast-vote-messages

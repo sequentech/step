@@ -8,6 +8,7 @@
 
 use cryptography::utils::serialization::Serializable;
 use sequent_core::ballot::{
+    ballot_voter_signing_bytes,
     sign_hashable_ballot_with_ephemeral_voter_signing_key,
     verify_ballot_signature, AuditableBallot, BallotStyle, HashableBallot,
     SignedHashableBallot, TYPES_VERSION,
@@ -18,6 +19,7 @@ use sequent_core::encrypt::{
 };
 use sequent_core::fixtures::ballot_codec::get_test_contest;
 use sequent_core::multi_ballot::{
+    multi_ballot_voter_signing_bytes,
     sign_hashable_multi_ballot_with_ephemeral_voter_signing_key,
     verify_multi_ballot_signature, AuditableMultiBallot, HashableMultiBallot,
     RawHashableMultiBallot, SignedHashableMultiBallot,
@@ -60,6 +62,7 @@ fn signed_multi_ballot() -> SignedHashableMultiBallot {
         ballot_style_hash: ballot.ballot_style_hash,
         voter_signing_pk: Some(signature.public_key),
         voter_ballot_signature: Some(signature.signature),
+        voter_credential: None,
     }
 }
 
@@ -164,6 +167,7 @@ fn single_contest_signatures_bind_identity_and_content_too() {
         ballot_style_hash: ballot.ballot_style_hash,
         voter_signing_pk: Some(signature.public_key),
         voter_ballot_signature: Some(signature.signature),
+        voter_credential: None,
     };
     assert!(verify_ballot_signature(BALLOT, ELECTION, &signed)
         .unwrap()
@@ -221,6 +225,82 @@ fn single_contest_signatures_bind_identity_and_content_too() {
             "accepted changed {field}"
         );
     }
+}
+
+/// The voting portal's WebCrypto key: ECDSA P-256 with SHA-256, the public
+/// key as its uncompressed point and the signature as `r || s`.
+fn p256_signed<T>(
+    signing_bytes: impl Fn(&T) -> Result<Vec<u8>, String>,
+    ballot: &T,
+) -> (String, String) {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use p256::ecdsa::signature::Signer as _;
+    let key = p256::ecdsa::SigningKey::from_slice(&[5; 32]).unwrap();
+    let signature: p256::ecdsa::Signature =
+        key.sign(&signing_bytes(ballot).unwrap());
+    (
+        STANDARD.encode(key.verifying_key().to_sec1_bytes()),
+        STANDARD.encode(signature.to_bytes()),
+    )
+}
+
+#[test]
+fn browser_keys_sign_single_and_multi_contest_ballots() {
+    let multi = unsigned_multi_ballot();
+    let (public_key, signature) = p256_signed(
+        |ballot| multi_ballot_voter_signing_bytes(BALLOT, ELECTION, ballot),
+        &multi,
+    );
+    let signed_multi = SignedHashableMultiBallot {
+        voter_signing_pk: Some(public_key),
+        voter_ballot_signature: Some(signature),
+        ..signed_multi_ballot()
+    };
+    assert!(
+        verify_multi_ballot_signature(BALLOT, ELECTION, &signed_multi)
+            .unwrap()
+            .is_some()
+    );
+    assert!(verify_multi_ballot_signature(
+        "another-ballot",
+        ELECTION,
+        &signed_multi
+    )
+    .is_err());
+    let mut changed = signed_multi.clone();
+    changed.contests = "tampered".into();
+    assert!(verify_multi_ballot_signature(BALLOT, ELECTION, &changed).is_err());
+
+    let single = HashableBallot {
+        version: multi.version,
+        issue_date: multi.issue_date,
+        contests: vec![multi.contests],
+        config: multi.config,
+        ballot_style_hash: multi.ballot_style_hash,
+    };
+    let (public_key, signature) = p256_signed(
+        |ballot| ballot_voter_signing_bytes(BALLOT, ELECTION, ballot),
+        &single,
+    );
+    let signed = SignedHashableBallot {
+        version: single.version,
+        issue_date: single.issue_date.clone(),
+        contests: single.contests.clone(),
+        config: single.config.clone(),
+        ballot_style_hash: single.ballot_style_hash.clone(),
+        voter_signing_pk: Some(public_key),
+        voter_ballot_signature: Some(signature),
+        voter_credential: None,
+    };
+    assert!(verify_ballot_signature(BALLOT, ELECTION, &signed)
+        .unwrap()
+        .is_some());
+    assert!(
+        verify_ballot_signature(BALLOT, "another-election", &signed).is_err()
+    );
+    let mut changed = signed.clone();
+    changed.issue_date = "tampered".into();
+    assert!(verify_ballot_signature(BALLOT, ELECTION, &changed).is_err());
 }
 
 fn ballot_input() -> (BallotStyle, Vec<DecodedVoteContest>) {

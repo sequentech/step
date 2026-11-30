@@ -402,8 +402,8 @@ fn check_ballot_identity(
     if receipts != Some("signed-by-ballot-box") {
         refuse("needs receipts.policy signed-by-ballot-box");
     }
-    if signing != Some("with-signature") {
-        refuse("needs voter_signing_policy with-signature");
+    if !matches!(signing, Some("with-signature" | "with-credential")) {
+        refuse("needs voter_signing_policy with-signature or with-credential");
     }
     if telephone(&event.voting_channels)
         || bundle

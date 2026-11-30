@@ -17,6 +17,7 @@ use crate::types::ceremonies::{
 };
 use crate::types::hasura::core as hasura_core;
 use crate::types::hasura::core::{Area, ElectionEvent};
+use crate::voter_credential::{VoterCredential, VoterCredentialIssuer};
 use ::core::convert::TryInto;
 use anyhow::anyhow;
 use borsh::{BorshDeserialize, BorshSerialize};
@@ -35,7 +36,8 @@ use std::{
 };
 use strum_macros::{AsRefStr, Display, EnumIter, EnumString, IntoStaticStr};
 use voting_crypto::ballot::BallotCiphertext;
-use voting_crypto::signing::{Signature, SigningKey, VerificationKey};
+use voting_crypto::signing::{SigningKey, VerificationKey};
+use voting_crypto::voter_key::{VoterSignature, VoterVerificationKey};
 use voting_crypto::RecordSerialize;
 
 /// Version of the ballots encrypted by this crate. Their tracker covers the
@@ -118,6 +120,8 @@ pub struct AuditableBallot {
     pub ballot_hash: String,
     pub voter_signing_pk: Option<String>,
     pub voter_ballot_signature: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voter_credential: Option<VoterCredential>,
 }
 
 impl AuditableBallot {
@@ -173,6 +177,8 @@ pub struct SignedHashableBallot {
     pub ballot_style_hash: String,
     pub voter_signing_pk: Option<String>,
     pub voter_ballot_signature: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voter_credential: Option<VoterCredential>,
 }
 
 #[derive(PartialEq, Debug, Clone, Canonical)]
@@ -297,6 +303,7 @@ impl TryFrom<&AuditableBallot> for SignedHashableBallot {
             ballot_style_hash: ballot_style_hash,
             voter_signing_pk: value.voter_signing_pk.clone(),
             voter_ballot_signature: value.voter_ballot_signature.clone(),
+            voter_credential: value.voter_credential.clone(),
         })
     }
 }
@@ -341,12 +348,8 @@ pub fn sign_hashable_ballot_with_voter_signing_key(
     election_id: &str,
     hashable_ballot: &HashableBallot,
 ) -> Result<SignedContent, String> {
-    // Get ballot_bytes_for_signing
-    let content_bytes = hashable_ballot
-        .record_serialize()
-        .map_err(|err| format!("Error getting signature bytes: {err}"))?;
     let ballot_bytes =
-        get_ballot_bytes_for_signing(ballot_id, election_id, &content_bytes);
+        ballot_voter_signing_bytes(ballot_id, election_id, hashable_ballot)?;
 
     let public_key = VerificationKey::from_sk(secret_key)
         .map_err(|err| format!("Error generating public key: {err}"))?;
@@ -369,6 +372,22 @@ pub fn sign_hashable_ballot_with_voter_signing_key(
     })
 }
 
+/// What the voter signs for a ballot.
+pub fn ballot_voter_signing_bytes(
+    ballot_id: &str,
+    election_id: &str,
+    hashable_ballot: &HashableBallot,
+) -> Result<Vec<u8>, String> {
+    let content_bytes = hashable_ballot
+        .record_serialize()
+        .map_err(|err| format!("Error getting signature bytes: {err}"))?;
+    Ok(get_ballot_bytes_for_signing(
+        ballot_id,
+        election_id,
+        &content_bytes,
+    ))
+}
+
 /// Error for a ballot that carries only one of the voter signature and its
 /// public key.
 pub const INCOMPLETE_BALLOT_SIGNATURE_ERROR: &str =
@@ -380,7 +399,7 @@ pub fn verify_ballot_signature(
     ballot_id: &str,
     election_id: &str,
     signed_hashable_ballot: &SignedHashableBallot,
-) -> Result<Option<(VerificationKey, Signature)>, String> {
+) -> Result<Option<(VoterVerificationKey, VoterSignature)>, String> {
     let (voter_ballot_signature, voter_signing_pk) =
         if let (Some(voter_ballot_signature), Some(voter_signing_pk)) = (
             signed_hashable_ballot.voter_ballot_signature.clone(),
@@ -395,42 +414,39 @@ pub fn verify_ballot_signature(
             return Err(INCOMPLETE_BALLOT_SIGNATURE_ERROR.into());
         };
 
-    let voter_signing_pk = VerificationKey::from_b64_string(&voter_signing_pk)
-        .map_err(|err| {
-            format!(
-                "Failed to deserialize signature from hashable ballot: {}",
-                err
-            )
-        })?;
-
     let hashable_ballot: HashableBallot =
         signed_hashable_ballot.try_into().map_err(|err| {
             format!("Failed to convert to hashable ballot: {}", err)
         })?;
-
-    let content = hashable_ballot.record_serialize().map_err(|err| {
-        format!(
-            "Failed to get bytes for signing from hashable ballot: {}",
-            err
-        )
-    })?;
-
     let ballot_bytes =
-        get_ballot_bytes_for_signing(ballot_id, election_id, &content);
+        ballot_voter_signing_bytes(ballot_id, election_id, &hashable_ballot)?;
+    verify_voter_signature(
+        &voter_signing_pk,
+        &voter_ballot_signature,
+        &ballot_bytes,
+    )
+    .map(Some)
+}
 
-    let ballot_signature = Signature::from_b64_string(&voter_ballot_signature)
+/// Checks a voter's signature, both in base64 as ballots carry them, over
+/// `message`.
+pub fn verify_voter_signature(
+    voter_signing_pk: &str,
+    voter_ballot_signature: &str,
+    message: &[u8],
+) -> Result<(VoterVerificationKey, VoterSignature), String> {
+    let public_key = VoterVerificationKey::from_b64_string(voter_signing_pk)
         .map_err(|err| {
-            format!(
-                "Failed to deserialize signature from hashable ballot: {}",
-                err
-            )
+            format!("Failed to deserialize the voter's public key: {err}")
         })?;
-
-    voter_signing_pk
-        .verify(&ballot_signature, &ballot_bytes)
+    let signature = VoterSignature::from_b64_string(voter_ballot_signature)
+        .map_err(|err| {
+            format!("Failed to deserialize the voter's signature: {err}")
+        })?;
+    public_key
+        .verify_b64(voter_ballot_signature, message)
         .map_err(|err| format!("Failed to verify signature: {err}"))?;
-
-    Ok(Some((voter_signing_pk, ballot_signature)))
+    Ok((public_key, signature))
 }
 
 pub fn get_ballot_bytes_for_signing(
@@ -2454,6 +2470,31 @@ pub enum VoterSigningPolicy {
     #[strum(serialize = "with-signature")]
     #[serde(rename = "with-signature")]
     WITH_SIGNATURE,
+    /// Each ballot is signed with a key the browser keeps, and carries the
+    /// platform's credential binding that key to the voter in the event
+    /// (`crate::voter_credential`). The ballot box refuses ballots without
+    /// both.
+    #[strum(serialize = "with-credential")]
+    #[serde(rename = "with-credential")]
+    WITH_CREDENTIAL,
+}
+
+impl VoterSigningPolicy {
+    /// Whether voters sign their ballots.
+    pub fn signs_ballots(&self) -> bool {
+        match self {
+            Self::NO_SIGNATURE => false,
+            Self::WITH_SIGNATURE | Self::WITH_CREDENTIAL => true,
+        }
+    }
+
+    /// Whether ballots must carry a voter credential.
+    pub fn requires_credential(&self) -> bool {
+        match self {
+            Self::NO_SIGNATURE | Self::WITH_SIGNATURE => false,
+            Self::WITH_CREDENTIAL => true,
+        }
+    }
 }
 
 /// Whether the ballot box receives and signs a ballot at review, so that its
@@ -3410,6 +3451,11 @@ pub struct BallotStyle {
     #[borsh(skip)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ballot_box_key: Option<BallotBoxKey>,
+    /// Absent unless the event's voter signing policy is `with-credential`.
+    /// Skipped by Borsh, as `ballot_box_key` is.
+    #[borsh(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voter_credential_issuer: Option<VoterCredentialIssuer>,
 }
 
 #[derive(

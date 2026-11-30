@@ -54,6 +54,23 @@ pub const SIGNING_HSM_CLIENT_CERT: &str = "SIGNING_HSM_CLIENT_CERT";
 /// The PEM file of the platform's PKCS#8 client key.
 pub const SIGNING_HSM_CLIENT_KEY: &str = "SIGNING_HSM_CLIENT_KEY";
 
+/// The names of the settings that give an HSM service's URL and the files of
+/// its CA and of the platform's client certificate and key.
+pub struct HsmServiceSettings {
+    pub url: &'static str,
+    pub ca: &'static str,
+    pub client_cert: &'static str,
+    pub client_key: &'static str,
+}
+
+/// The settings of the service that holds the members' signing keys.
+pub const SIGNING_HSM: HsmServiceSettings = HsmServiceSettings {
+    url: SIGNING_HSM_URL,
+    ca: SIGNING_HSM_CA,
+    client_cert: SIGNING_HSM_CLIENT_CERT,
+    client_key: SIGNING_HSM_CLIENT_KEY,
+};
+
 const CREATE_PATH: &str = "/v1/member-keys/create";
 const SIGN_PATH: &str = "/v1/member-keys/sign";
 const SERVICE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -441,29 +458,35 @@ impl HttpMemberKeyService {
     /// The service [`SIGNING_HSM_URL`] names, or `None` when it is unset
     /// or blank.
     pub fn from_env() -> Result<Option<Self>> {
-        let Some(url) = std::env::var(SIGNING_HSM_URL)
+        Self::from_settings(&SIGNING_HSM)
+    }
+
+    /// The service `settings.url` names, or `None` when it is unset or
+    /// blank.
+    pub fn from_settings(settings: &HsmServiceSettings) -> Result<Option<Self>> {
+        let url_name = settings.url;
+        let Some(url) = std::env::var(url_name)
             .ok()
             .filter(|url| !url.trim().is_empty())
         else {
             return Ok(None);
         };
-        let base =
-            reqwest::Url::parse(&url).with_context(|| format!("{SIGNING_HSM_URL} is not a URL"))?;
+        let base = reqwest::Url::parse(&url).with_context(|| format!("{url_name} is not a URL"))?;
         if base.scheme() != "https" {
-            bail!("{SIGNING_HSM_URL} is not an https URL");
+            bail!("{url_name} is not an https URL");
         }
         let read = |name: &str| -> Result<Vec<u8>> {
             let path = std::env::var(name).with_context(|| format!("{name} is not set"))?;
             std::fs::read(&path).with_context(|| format!("Error reading {name}"))
         };
-        let roots = reqwest::Certificate::from_pem_bundle(&read(SIGNING_HSM_CA)?)
+        let roots = reqwest::Certificate::from_pem_bundle(&read(settings.ca)?)
             .context("Error reading the signing service's CA")?;
         if roots.is_empty() {
-            bail!("{SIGNING_HSM_CA} has no certificates");
+            bail!("{} has no certificates", settings.ca);
         }
-        let mut identity = read(SIGNING_HSM_CLIENT_CERT)?;
+        let mut identity = read(settings.client_cert)?;
         identity.push(b'\n');
-        identity.extend(read(SIGNING_HSM_CLIENT_KEY)?);
+        identity.extend(read(settings.client_key)?);
         let identity = reqwest::Identity::from_pem(&identity)
             .map_err(|_| anyhow!("the client certificate and key cannot be used"))?;
         let mut builder = reqwest::Client::builder()
@@ -486,7 +509,11 @@ impl HttpMemberKeyService {
         }))
     }
 
-    async fn post<B: Serialize, T: DeserializeOwned>(&self, path: &str, body: &B) -> Result<T> {
+    pub(crate) async fn post<B: Serialize, T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<T> {
         let response = self
             .client
             .post(format!("{}{path}", self.base))

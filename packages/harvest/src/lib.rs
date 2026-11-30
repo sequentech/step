@@ -189,6 +189,7 @@ fn build_application_with(
                 routes::ballot_checks::locate_ballot,
                 routes::insert_cast_vote::insert_cast_vote,
                 routes::receive_ballot::receive_ballot,
+                routes::voter_credential::issue_voter_credential,
                 routes::audit_ballot::audit_ballot,
                 routes::cast_ballot::cast_ballot,
                 routes::fetch_document::fetch_document,

@@ -192,6 +192,7 @@ policy_contract!(otp, Otp,
 policy_contract!(voter_signing, VoterSigningPolicy,
     NO_SIGNATURE => ("no-signature", 0),
     WITH_SIGNATURE => ("with-signature", 1),
+    WITH_CREDENTIAL => ("with-credential", 2),
 );
 policy_contract!(receipts, ReceiptsPolicy,
     DISABLED => ("disabled", 0),

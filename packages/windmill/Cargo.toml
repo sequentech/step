@@ -171,6 +171,7 @@ rustls = { version = "0.23.32", features = ["ring"] }
 sequent-core = { path = "../sequent-core", features = ["election_config_xlsx"] }
 dhat = "0.3"
 messaging = { path = "../messaging", features = ["test-support"] }
+p256 = { version = "=0.14.0-rc.9", features = ["ecdsa"] }
 
 [package.metadata.component]
 
