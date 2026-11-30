@@ -2274,10 +2274,10 @@ describe("screen-capture deterrents", () => {
     })
     afterEach(() => hasFocus.mockRestore())
 
-    it.each(["vote", "review"])("guards the %s screen and tells the voter why", (path) => {
+    it.each(["vote", "review"])("guards the %s screen without repeating the notice", (path) => {
         withPolicy(EScreenCapturePolicy.WARN_AND_MASK)
         renderRoute(SCREENS[path](), path)
-        expect(screen.getByRole("note")).toHaveTextContent("captureProtection.notice.title")
+        expect(screen.queryByRole("note")).toBeNull()
         expect(screen.getByTestId("capture-watermark")).toBeInTheDocument()
         expect(printNotice()).toHaveTextContent("captureProtection.printBlocked")
     })

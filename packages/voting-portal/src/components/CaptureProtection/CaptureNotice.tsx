@@ -8,8 +8,8 @@ import AlertTitle from "@mui/material/AlertTitle"
 import {useScreenCapturePolicy, warnsAboutCapture} from "./useScreenCapturePolicy"
 
 /**
- * Tells the voter, before the ballot and over it, that the ballot is secret and must not
- * be captured or shown. Part of the page rather than an announcement: a screen reader
+ * Tells the voter, on the start screen before the ballot, that the ballot is secret and
+ * must not be captured or shown. Part of the page rather than an announcement: a screen reader
  * reaches it in reading order, without interrupting.
  */
 export const CaptureNotice: React.FC = () => {

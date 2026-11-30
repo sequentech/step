@@ -88,7 +88,10 @@ beforeEach(() => {
     Object.defineProperty(navigator, "clipboard", {configurable: true, value: {writeText}})
 })
 
-afterEach(() => jest.restoreAllMocks())
+afterEach(() => {
+    jest.useRealTimers()
+    jest.restoreAllMocks()
+})
 
 describe("the policy", () => {
     it.each([
@@ -169,6 +172,46 @@ describe.each([EScreenCapturePolicy.WARN, EScreenCapturePolicy.WARN_AND_MASK])(
 
             fireEvent.keyDown(document, {key: "Escape"})
             await waitFor(() => expect(reminder()).toBeNull())
+        })
+
+        it("closes the reminder on coming back after two seconds, even under the pointer", () => {
+            jest.useFakeTimers()
+            at(<CaptureGuard />)
+            hide()
+            show()
+            const shown = statusReminder() as HTMLElement
+            expect(shown).toHaveTextContent("text of captureProtection.reminders.return")
+            expect(shown).not.toContainElement(document.activeElement as HTMLElement)
+            fireEvent.mouseEnter(reminder() as HTMLElement)
+            act(() => void jest.advanceTimersByTime(1999))
+            expect(statusReminder()).not.toBeNull()
+            act(() => void jest.advanceTimersByTime(1))
+            // The time the snackbar takes to go.
+            act(() => void jest.advanceTimersByTime(500))
+            expect(reminder()).toBeNull()
+        })
+
+        it("leaves a reminder the voter hasn't closed in place on coming back", () => {
+            jest.useFakeTimers()
+            at(<CaptureGuard />)
+            fireEvent.keyUp(window, {key: "PrintScreen"})
+            hide()
+            show()
+            act(() => void jest.advanceTimersByTime(5000))
+            expect(alertReminder()).toHaveTextContent(
+                "text of captureProtection.reminders.screenshot"
+            )
+            expect(statusReminder()).toBeNull()
+        })
+
+        it("keeps the PrintScreen reminder until the voter closes it", () => {
+            jest.useFakeTimers()
+            at(<CaptureGuard />)
+            fireEvent.keyUp(window, {key: "PrintScreen"})
+            act(() => void jest.advanceTimersByTime(60000))
+            expect(alertReminder()).toHaveTextContent(
+                "text of captureProtection.reminders.screenshot"
+            )
         })
     }
 )
