@@ -13,7 +13,7 @@ use crate::domain::tally_ceremony::{EXECUTER_USERNAME_ANNOTATION, EXECUTER_USER_
 use crate::ports::tally_ceremony::TallyCreationReader;
 use crate::postgres::election::set_election_initialization_report_generated;
 use crate::postgres::election_initialization::{
-    find_initialization_report_session, find_post_report, insert_election_initialization,
+    find_completed_initialization_report_session, find_post_report, insert_election_initialization,
     list_election_initializations, lock_post_for_initialization, lock_unstaged_initializations,
     mark_initialization_log_staged, post_report_is_held, ElectionInitialization,
     NewElectionInitialization,
@@ -152,6 +152,36 @@ pub async fn store_initialization(
     tally_session_id: &str,
     election_id: &str,
 ) -> Result<InitializationRecord> {
+    record_initialization(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        tally_session_id,
+        election_id,
+        ReportResults::Newest,
+    )
+    .await
+}
+
+/// Which results of the session carry the report that proves the
+/// initialization.
+#[derive(Debug, Clone, Copy)]
+enum ReportResults {
+    /// Those of its newest execution: the tally that just completed.
+    Newest,
+    /// Those whose signed report was released.
+    Released(Uuid),
+}
+
+/// [`store_initialization`] with the report in `results`.
+async fn record_initialization(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    tally_session_id: &str,
+    election_id: &str,
+    results: ReportResults,
+) -> Result<InitializationRecord> {
     let tenant = Uuid::parse_str(tenant_id)?;
     let event = Uuid::parse_str(election_event_id)?;
     let election = Uuid::parse_str(election_id)?;
@@ -180,16 +210,19 @@ pub async fn store_initialization(
         tally_session_id,
     )
     .await?;
-    let results_event_id = get_last_tally_session_execution(
-        hasura_transaction,
-        tenant_id,
-        election_event_id,
-        tally_session_id,
-    )
-    .await?
-    .and_then(|execution| execution.results_event_id)
-    .map(|id| Uuid::parse_str(&id))
-    .transpose()?;
+    let results_event_id = match results {
+        ReportResults::Released(results_event_id) => Some(results_event_id),
+        ReportResults::Newest => get_last_tally_session_execution(
+            hasura_transaction,
+            tenant_id,
+            election_event_id,
+            tally_session_id,
+        )
+        .await?
+        .and_then(|execution| execution.results_event_id)
+        .map(|id| Uuid::parse_str(&id))
+        .transpose()?,
+    };
     let snapshot = PgTallyCreationReader::new(hasura_transaction)
         .event_snapshot(tenant_id, election_event_id)
         .await?;
@@ -285,8 +318,9 @@ pub async fn store_initialization(
 /// Records the initialization that the initialization report of
 /// `election_id` in the results `results_event_id` proves, once the report,
 /// held for its signatures, has been released signed to its results row:
-/// the [`store_initialization`] that its tally left waiting. Results of no
-/// initialization report tally record nothing.
+/// the [`store_initialization`] that its tally left waiting, from exactly
+/// those results. Only the newest results of a completed initialization
+/// report tally record it; any other results record nothing.
 #[instrument(skip(hasura_transaction), err)]
 pub async fn record_released_initialization(
     hasura_transaction: &Transaction<'_>,
@@ -295,7 +329,7 @@ pub async fn record_released_initialization(
     results_event_id: Uuid,
     election_id: Uuid,
 ) -> Result<Option<InitializationRecord>> {
-    let Some(session) = find_initialization_report_session(
+    let Some(session) = find_completed_initialization_report_session(
         hasura_transaction,
         tenant_id,
         election_event_id,
@@ -303,15 +337,19 @@ pub async fn record_released_initialization(
     )
     .await?
     else {
-        warn!("Results {results_event_id} are of no initialization report tally");
+        warn!(
+            "Results {results_event_id} are not the newest of a completed initialization report \
+             tally, so they initialize nothing"
+        );
         return Ok(None);
     };
-    store_initialization(
+    record_initialization(
         hasura_transaction,
         &tenant_id.to_string(),
         &election_event_id.to_string(),
         &session.to_string(),
         &election_id.to_string(),
+        ReportResults::Released(results_event_id),
     )
     .await
     .map(Some)
