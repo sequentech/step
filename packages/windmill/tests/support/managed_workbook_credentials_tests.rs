@@ -240,7 +240,8 @@ fn build_with_manifest(
     }
 }
 
-const NEW: &str = "sbei-bangkok-1";
+// Keep a previously unsupported Post in the signed package/receiver contract.
+const NEW: &str = "sbei-hongkong-1";
 const OLD: &str = "sbei-bangkok-2";
 const NEW_PW: &str = "Synthetic-workbook-only!42";
 const OLD_PW: &str = "Synthetic-existing-only!84";
