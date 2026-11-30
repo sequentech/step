@@ -165,6 +165,19 @@ export enum EAudioInstructionsPolicy {
     RECORDED_OR_SYNTHESIZED = "recorded-or-synthesized",
 }
 
+/**
+ * Screen-capture deterrents on the ballot and review screens. Unset means
+ * `disabled`, as for events made before the policy existed.
+ */
+export enum EScreenCapturePolicy {
+    /** No deterrents. */
+    DISABLED = "disabled",
+    /** A notice, reminders and a watermark that says the ballot is secret. */
+    WARN = "warn",
+    /** As `warn`, and the ballot is covered while the page is hidden or unfocused and doesn't print. */
+    WARN_AND_MASK = "warn-and-mask",
+}
+
 export enum EResultsWebsiteStatus {
     ENABLED = "enabled",
     DISABLED = "disabled",
@@ -304,6 +317,8 @@ export interface IElectionEventPresentation {
     receipts?: IReceiptsPresentation
     voter_accessibility_settings_policy?: EVoterAccessibilitySettingsPolicy
     audio_instructions_policy?: EAudioInstructionsPolicy
+    /** Unset means disabled. */
+    screen_capture_policy?: EScreenCapturePolicy
     /** Configured timezones and the primary one (VOTE-LIFECYCLE). */
     timezones?: IElectionEventTimeZones
     /** Lifecycle decisions that are part of the (signed) configuration. */
