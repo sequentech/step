@@ -1307,7 +1307,11 @@ const REALM_MARK_CSS = `
 `
 const withRealmMark = {sequent: {loginCustomCss: REALM_MARK_CSS}}
 
-/** Everything the mark holds is drawn inside it, and all of it in the window. */
+/**
+ * Everything the mark holds is drawn inside it, and all of it in the window.
+ * It is no taller than the realm's three lines: the theme's own text, which
+ * the realm hides, takes no row of the realm's grid.
+ */
 async function expectMarkHoldsItsContent(canvasElement: HTMLElement) {
     const mark = canvasElement.ownerDocument.querySelector(".auth-fullscreen-brand")!
     await waitFor(() => {
@@ -1316,6 +1320,8 @@ async function expectMarkHoldsItsContent(canvasElement: HTMLElement) {
         const outline = mark.getBoundingClientRect()
         expect(outline.left).toBeGreaterThanOrEqual(0)
         expect(outline.right).toBeLessThanOrEqual(window.innerWidth)
+        const rows = getComputedStyle(mark).gridTemplateRows.split(" ").map(parseFloat)
+        expect(rows.slice(3).filter((row) => row > 0)).toEqual([])
     })
 }
 

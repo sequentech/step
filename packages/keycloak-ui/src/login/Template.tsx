@@ -164,7 +164,9 @@ export default function Template(props: SequentTemplateProps) {
                         <Box ref={brandRef} className="auth-fullscreen-brand">
                             <img src={logo} alt="Sequent" width={106} height={20} />
                             <span className="auth-fullscreen-brand-context" lang={copy.languageTag}>
-                                {voting ? copy.votingPortal : copy.adminPortal}
+                                {/* In a box of its own, so that a realm that hides the text and
+                                    lays the mark out as a grid gets no empty row for it. */}
+                                <span>{voting ? copy.votingPortal : copy.adminPortal}</span>
                             </span>
                         </Box>
                     </Box>
