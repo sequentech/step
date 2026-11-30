@@ -893,6 +893,139 @@ export const HoldingTokenExpired: Story = {
     },
 }
 
+const withPassport = {scanovate: {holding: HOLDING, documentType: "philippinePassport"}}
+
+/** The outlines of where the face and the document go, once the camera shows. */
+async function holdingGuide(canvasElement: HTMLElement) {
+    let guide: SVGSVGElement | null = null
+    await waitFor(
+        () => {
+            guide = canvasElement.querySelector<SVGSVGElement>(".scanovate-holding-guide")
+            expect(guide).not.toBeNull()
+        },
+        {timeout: 5000}
+    )
+    return guide as unknown as SVGSVGElement
+}
+
+function outline(guide: SVGSVGElement, part: "face" | "document") {
+    const shape = guide.querySelector(`.scanovate-holding-guide-${part}`)
+    if (shape === null) throw new Error(`No ${part} outline`)
+    return shape.getBoundingClientRect()
+}
+
+/** The colours of a photo shown over the whole window, at points of the window. */
+async function photoColorsAt(blob: Blob, shown: DOMRect, points: [number, number][]) {
+    const bitmap = await createImageBitmap(blob)
+    const canvas = document.createElement("canvas")
+    canvas.width = bitmap.width
+    canvas.height = bitmap.height
+    const context = canvas.getContext("2d")!
+    context.drawImage(bitmap, 0, 0)
+    const scale = Math.min(shown.width / bitmap.width, shown.height / bitmap.height)
+    const left = shown.left + (shown.width - bitmap.width * scale) / 2
+    const top = shown.top + (shown.height - bitmap.height * scale) / 2
+    return points.flatMap(([x, y]) => {
+        const photoX = Math.round((x - left) / scale)
+        const photoY = Math.round((y - top) / scale)
+        // The point, and the same point of the photo seen in a mirror.
+        return [photoX, bitmap.width - 1 - photoX].map((column) => {
+            const [r, g, b] = context.getImageData(column, photoY, 1, 1).data
+            return [r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")
+        })
+    })
+}
+
+/**
+ * Over the camera, an oval shows where the face goes and, next to it, the
+ * outline of the passport's photo page, about as big as a passport held next
+ * to that face. They stay with either camera, go while the photo is checked,
+ * and are not in the photo that is sent: it is the camera's picture alone.
+ */
+export const HoldingGuide: Story = {
+    ...held(744, 1133),
+    args: {kcContext: withPassport},
+    beforeEach: () => fakeCameraAndUploads(200, true, true, [FRONT_CAMERA, BACK_CAMERA]),
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await throughScanovate(canvasElement)
+        const guide = await holdingGuide(canvasElement)
+        await expect(guide).toHaveAttribute("aria-hidden", "true")
+        await expect(guide.querySelector(".scanovate-holding-guide-document")).toHaveAttribute(
+            "data-shape",
+            "passportPage"
+        )
+        const face = outline(guide, "face")
+        const passport = outline(guide, "document")
+        await expect(passport.left).toBeGreaterThan(face.right)
+        await expect(passport.width / face.width).toBeCloseTo(125 / 150, 1)
+        await expect(passport.height / face.height).toBeCloseTo(88 / 200, 1)
+
+        await userEvent.click(await canvas.findByRole("button", {name: "Switch camera"}))
+        await waitFor(() =>
+            expect(canvasElement.querySelector(".scanovate-window video")).not.toHaveClass(
+                "mirrored"
+            )
+        )
+        // Placed on the screen, not on the picture: the same with the rear camera.
+        const place = ({left, top, width, height}: DOMRect) => [left, top, width, height]
+        await expect(place(outline(await holdingGuide(canvasElement), "face"))).toEqual(place(face))
+
+        motion.moving = false
+        const shown = (await autoPhoto(canvasElement)).getBoundingClientRect()
+        await expect(canvasElement.querySelector(".scanovate-holding-guide")).toBeNull()
+        await userEvent.click(canvas.getByRole("button", {name: "Use this photo"}))
+        await waitFor(() => expect(uploads).toHaveLength(1))
+        const middle = (box: DOMRect) => box.top + box.height / 2
+        const colors = await photoColorsAt(uploads[0].init.body as Blob, shown, [
+            [face.left + 1, middle(face)],
+            [passport.right - 1, middle(passport)],
+        ])
+        for (const color of colors) await expect(near(color, BACK_CAMERA.color)).toBe(true)
+    },
+}
+
+/**
+ * The outlines keep clear of the title, the status, the buttons and the mark
+ * of whose page it is, however the device is held.
+ */
+function holdingGuideHeld(width: number, height: number): Story {
+    return {
+        ...held(width, height),
+        args: {kcContext: withPassport},
+        beforeEach: () => fakeCameraAndUploads(200, true, true, [FRONT_CAMERA, BACK_CAMERA]),
+        play: async ({canvasElement}) => {
+            await expect([window.innerWidth, window.innerHeight]).toEqual([width, height])
+            await throughScanovate(canvasElement)
+            await within(canvasElement).findByRole("button", {name: "Switch camera"})
+            const guide = await holdingGuide(canvasElement)
+            for (const part of ["face", "document"] as const) {
+                const shape = outline(guide, part)
+                await expect(shape.left).toBeGreaterThanOrEqual(0)
+                await expect(shape.top).toBeGreaterThanOrEqual(0)
+                await expect(shape.right).toBeLessThanOrEqual(width)
+                await expect(shape.bottom).toBeLessThanOrEqual(height)
+                for (const selector of [
+                    ".scanovate-window-heading",
+                    ".scanovate-holding-status",
+                    ".scanovate-holding-close",
+                    ".scanovate-camera-switch",
+                    ".auth-fullscreen-brand",
+                ]) {
+                    await expect(
+                        overlaps(shape, box(canvasElement, selector)),
+                        `${part} outline clear of ${selector}`
+                    ).toBe(false)
+                }
+            }
+        },
+    }
+}
+export const HoldingGuideTabletPortrait = holdingGuideHeld(744, 1133)
+export const HoldingGuideTabletLandscape = holdingGuideHeld(1133, 744)
+export const HoldingGuidePhonePortrait = holdingGuideHeld(412, 915)
+export const HoldingGuidePhoneLandscape = holdingGuideHeld(915, 412)
+
 /** Without the camera, the voter gets the camera help. */
 export const HoldingWithoutCamera: Story = {
     args: {kcContext: withHolding},

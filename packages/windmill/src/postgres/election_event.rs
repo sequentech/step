@@ -401,6 +401,8 @@ pub async fn update_elections_status_by_election_event(
     Ok(ids)
 }
 
+/// Replaces the event's status. A change of its voting status needs a
+/// trusted write.
 #[instrument(skip(hasura_transaction), err)]
 pub async fn update_election_event_status(
     hasura_transaction: &Transaction<'_>,
@@ -428,7 +430,7 @@ pub async fn update_election_event_status(
             ],
         )
         .await
-        .map_err(|err| anyhow!("Error running the update_election_event_staut query: {err}"))?;
+        .context("Error running the update_election_event_status query")?;
 
     Ok(())
 }
