@@ -1262,6 +1262,7 @@ impl<'a> Builder<'a> {
                 self.report.push(problem);
             }
         }
+        default_screen_capture_policy(&mut event, &origin);
         if default_ballot_identity(&mut event, origin, elections)
             == IdentityDefault::LegacyVoterId
         {
@@ -1963,11 +1964,19 @@ impl EventOrigin {
     }
 }
 
-const BALLOT_IDENTITY_KEY: &str = "ballot_identity";
+pub(super) const BALLOT_IDENTITY_KEY: &str = "ballot_identity";
 
 /// The presentation's identity mode, unless absent, null or blank.
 fn named_ballot_identity(presentation: &Map<String, Value>) -> Option<&Value> {
-    match presentation.get(BALLOT_IDENTITY_KEY)? {
+    named_presentation_value(presentation, BALLOT_IDENTITY_KEY)
+}
+
+/// The presentation's value for `key`, unless absent, null or blank.
+pub(super) fn named_presentation_value<'a>(
+    presentation: &'a Map<String, Value>,
+    key: &str,
+) -> Option<&'a Value> {
+    match presentation.get(key)? {
         Value::Null => None,
         Value::String(text) if text.trim().is_empty() => None,
         named => Some(named),
@@ -2039,6 +2048,42 @@ enum IdentityDefault {
     Kept,
     /// An existing event named none and was written out as voter-id.
     LegacyVoterId,
+}
+
+/// The screen-capture deterrents an event gets when nothing names them.
+///
+/// A new configuration gets all of them. An existing event keeps what its
+/// base row names; one that names nothing predates the setting, and stays
+/// without it, which the platform reads as disabled.
+///
+/// Applied after the event row, the base export and the `election_event.*`
+/// parameters, so a value any of them names wins. Absent, null or blank names
+/// none. Not a template default, because the template outranks the base and
+/// would turn the deterrents on for a reopened event.
+fn default_screen_capture_policy(
+    event: &mut Map<String, Value>,
+    origin: &EventOrigin,
+) {
+    if *origin != EventOrigin::New {
+        return;
+    }
+    let presentation = event
+        .entry("presentation".to_string())
+        .or_insert_with(|| Value::Object(Map::new()));
+    if presentation.is_null() {
+        *presentation = Value::Object(Map::new());
+    }
+    // Another shape is the validator's to report, not ours to replace.
+    let Some(presentation) = presentation.as_object_mut() else {
+        return;
+    };
+    let key = crate::ballot::SCREEN_CAPTURE_POLICY_KEY;
+    if named_presentation_value(presentation, key).is_none() {
+        presentation.insert(
+            key.to_string(),
+            json!(crate::ballot::ScreenCapturePolicy::WarnAndMask),
+        );
+    }
 }
 
 /// The annotation that turns on reconciliation with an external voter list.
