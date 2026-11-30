@@ -110,9 +110,9 @@ export type PanelSigningExperience = ReturnType<typeof signingExperience> | "ser
 
 /**
  * Where the server holds signers' keys, an action signs with the signer's key
- * instead of a certificate file; with a PDF, the key signs the PDF's SHA-256.
- * A transmission's EML keeps the certificate file, and so does a PDF that a
- * certificate already signed: one PDF carries one kind of signature.
+ * instead of a certificate file; with a document, the key signs its SHA-256,
+ * and a transmission's EML as well. A PDF that a certificate already signed
+ * keeps the certificate file: one PDF carries one kind of signature.
  */
 export const withServerHeldSigning = (
     experience: ReturnType<typeof signingExperience>,
@@ -123,6 +123,7 @@ export const withServerHeldSigning = (
     const document = known ? SIGNING_ACTIONS[known].document : null
     const signsWithKey =
         document === DocumentKind.NoDocument ||
+        document === DocumentKind.Eml ||
         (document === DocumentKind.Pdf &&
             !panel.signers.some((signer) => !!signer.signed_at && !signer.member_key_id))
     return experience === "legacy" &&

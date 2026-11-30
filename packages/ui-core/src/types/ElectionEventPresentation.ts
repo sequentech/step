@@ -31,6 +31,7 @@ export interface ICustomUrls {
 export enum EVoterSigningPolicy {
     NO_SIGNATURE = "no-signature",
     WITH_SIGNATURE = "with-signature",
+    WITH_CREDENTIAL = "with-credential",
 }
 
 export enum EReceiptsPolicy {

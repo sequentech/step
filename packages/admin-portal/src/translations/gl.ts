@@ -1790,6 +1790,7 @@ const galegoTranslation: TranslationType = {
                     "policyLabel": "Política de Firma de Votantes",
                     "no-signature": "Sin firma",
                     "with-signature": "Con firma",
+                    "with-credential": "Con firma e credencial do votante",
                 },
                 receiptsPolicy: {
                     "policyLabel": "Recibos asinados pola urna",

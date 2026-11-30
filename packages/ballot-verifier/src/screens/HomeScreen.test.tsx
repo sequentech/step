@@ -18,12 +18,15 @@ import {GET_BALLOT_STYLES} from "../queries/GetBallotStyles"
 import {resetSequentCore, sequentCore} from "../__mocks__/sequentCore"
 import {
     ballotStyle,
+    credentialBallot,
+    flipLastBit,
     IDS,
     multiContestBallot,
     recordSequentCore,
     RecordedBallot,
     sampleBallot,
     singleContestBallot,
+    VOTER_CREDENTIAL_ISSUER,
     withModifiedSignature,
 } from "../__mocks__/auditableBallots"
 
@@ -398,6 +401,121 @@ describe("importing an audited ballot", () => {
             expect(nextButton()).toBeDisabled()
         }
     )
+})
+
+describe("checking the credential of a signed ballot", () => {
+    it("accepts a ballot whose credential the published issuer gave for its event and key", async () => {
+        const valid = credentialBallot()
+        recordSequentCore(valid)
+        const {lastReported} = renderImportStep(valid)
+
+        await importFile(JSON.stringify(valid.ballot))
+
+        await expectAccepted("audited-ballot.json")
+        expect(sequentCore.verify_voter_credential_js).toHaveBeenCalledWith(
+            valid.ballot.voter_credential,
+            VOTER_CREDENTIAL_ISSUER,
+            IDS.tenant,
+            IDS.event,
+            valid.ballot.voter_signing_pk
+        )
+        expect(lastReported()).toEqual(confirmationOf(valid))
+    })
+
+    it("checks the credential against the published issuer, not one the file names", async () => {
+        const valid = credentialBallot()
+        recordSequentCore(valid)
+        renderImportStep(valid)
+        const otherIssuer = {...VOTER_CREDENTIAL_ISSUER, public_key: "another-issuer-public-key"}
+
+        await importFile(
+            JSON.stringify({
+                ...valid.ballot,
+                config: {...valid.ballot.config, voter_credential_issuer: otherIssuer},
+            })
+        )
+
+        await expectAccepted("audited-ballot.json")
+        expect(sequentCore.verify_voter_credential_js).not.toHaveBeenCalledWith(
+            expect.anything(),
+            otherIssuer,
+            expect.anything(),
+            expect.anything(),
+            expect.anything()
+        )
+    })
+
+    it.each([
+        [
+            "has another issuer signature",
+            {signature: flipLastBit(credentialBallot().ballot.voter_credential!.signature)},
+        ],
+        [
+            "is for another event",
+            {
+                statement: {
+                    ...credentialBallot().ballot.voter_credential!.statement,
+                    election_event_id: "another-event",
+                },
+            },
+        ],
+        [
+            "is for another key",
+            {
+                statement: {
+                    ...credentialBallot().ballot.voter_credential!.statement,
+                    voter_signing_pk: "another-key",
+                },
+            },
+        ],
+    ])("rejects a ballot whose credential %s", async (_case, change) => {
+        const valid = credentialBallot()
+        recordSequentCore(valid)
+        const {lastReported} = renderImportStep(valid)
+
+        await importFile(
+            JSON.stringify({
+                ...valid.ballot,
+                voter_credential: {...valid.ballot.voter_credential!, ...change},
+            }),
+            "tampered.json"
+        )
+
+        await expectRejected()
+        expect(lastReported()).toBeNull()
+        expect(nextButton()).toBeDisabled()
+    })
+
+    it("rejects a credential when the published ballot style names no issuer", async () => {
+        const valid = credentialBallot()
+        const {voter_credential_issuer: _issuer, ...config} = valid.ballot.config
+        const withoutIssuer = {...valid, ballot: {...valid.ballot, config}}
+        recordSequentCore(withoutIssuer)
+        const {lastReported} = renderImportStep(withoutIssuer)
+
+        await importFile(JSON.stringify(withoutIssuer.ballot))
+
+        await expectRejected()
+        expect(sequentCore.verify_voter_credential_js).not.toHaveBeenCalled()
+        expect(lastReported()).toBeNull()
+    })
+
+    it("rejects a credential on a ballot that no key signed", async () => {
+        const valid = credentialBallot()
+        const {
+            voter_signing_pk: _key,
+            voter_ballot_signature: _signature,
+            ...unsigned
+        } = valid.ballot
+        recordSequentCore(valid)
+        const {lastReported} = renderImportStep(valid)
+
+        await importFile(JSON.stringify(unsigned), "unsigned.json")
+
+        await expectRejected()
+        expect(sequentCore.verify_voter_credential_js).not.toHaveBeenCalled()
+        expect(lastReported()).toBeNull()
+    })
 })
 
 describe("reproducing the ciphertext of an audited ballot", () => {

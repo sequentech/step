@@ -38,6 +38,8 @@ import {
 } from "../store/castVotes/sessionBallotData"
 import {EReceiveBallotStatus} from "../hooks/useReceiveBallot"
 import type {IReceiveBallotState} from "../hooks/useReceiveBallot"
+import {EVoterCredentialStatus} from "../hooks/useVoterCredential"
+import type {IVoterCredentialState} from "../hooks/useVoterCredential"
 import VotingScreen from "./VotingScreen"
 import StartScreen from "./StartScreen"
 import AuditScreen from "./AuditScreen"
@@ -191,6 +193,10 @@ jest.mock("../hooks/useReceiveBallot", () => ({
         return mockReceiveBallotState
     },
 }))
+jest.mock("../hooks/useVoterCredential", () => ({
+    ...jest.requireActual("../hooks/useVoterCredential"),
+    useVoterCredential: () => mockVoterCredentialState,
+}))
 jest.mock("../hooks/useCastReceivedBallot", () => ({
     signReceivedCast: (...args: unknown[]) => mockSignReceivedCast(...args),
     useCastReceivedBallot: () => mockCastReceivedBallot,
@@ -233,6 +239,7 @@ const mockSignReceivedCast = jest.fn()
 const mockCastReceivedBallot = jest.fn()
 const mockForgetVoterSigningKey = jest.fn()
 let mockReceiveBallotState: IReceiveBallotState
+let mockVoterCredentialState: IVoterCredentialState
 const routeAction = jest.fn(() => null)
 let mockEmptyHashTranslation = false
 let mockUserId = "voter-1"
@@ -374,6 +381,7 @@ beforeEach(() => {
     mockVoterContext = {loading: false}
     mockElectionQueryData = undefined
     mockReceiveBallotState = {status: EReceiveBallotStatus.NOT_REQUIRED}
+    mockVoterCredentialState = {status: EVoterCredentialStatus.NOT_REQUIRED}
     sessionStorage.clear()
     setUpState()
 })
@@ -519,6 +527,69 @@ describe("Confirmation ballot locator links", () => {
                 expect(mockLogout).not.toHaveBeenCalled()
             }
         }
+    })
+})
+
+describe("Printing the vote receipt", () => {
+    const PRINT = {name: "confirmationScreen.printButton"}
+
+    const confirmationWith = (isDemo: boolean) => {
+        setUpState({storedConfirmation: true})
+        mockState.confirmationScreenData["election-1"] = {ballotId: BALLOT_ID, isDemo}
+        return renderRoute(<ConfirmationScreen />, "confirmation")
+    }
+
+    it("keeps Print labelled and busy while the receipt is made, and takes one press", async () => {
+        mockInsertCastVote.mockReturnValue(new Promise(() => undefined))
+        confirmationWith(false)
+        const user = userEvent.setup()
+
+        await user.click(screen.getByRole("button", PRINT))
+        const print = screen.getByRole("button", PRINT)
+        expect(print).toHaveAttribute("aria-busy", "true")
+        expect(print).not.toHaveClass("Mui-disabled")
+        expect(print).toHaveTextContent("confirmationScreen.printButton")
+
+        await user.click(print)
+        expect(mockInsertCastVote).toHaveBeenCalledTimes(1)
+    })
+
+    it("comes back and says so when the receipt can't be made", async () => {
+        mockInsertCastVote.mockRejectedValue(new Error("receipt failed"))
+        const {container} = confirmationWith(false)
+
+        await userEvent.setup().click(screen.getByRole("button", PRINT))
+
+        await waitFor(() =>
+            expect(
+                container.ownerDocument.querySelector(".print-receipt-error-dialog")
+            ).not.toBeNull()
+        )
+        const print = screen.getByRole("button", PRINT)
+        expect(print).not.toHaveAttribute("aria-busy")
+        expect(print).not.toBeDisabled()
+    })
+
+    it("is not left busy behind a demo vote's dialog", async () => {
+        // A demo vote is known by its ballot style's demo key.
+        setUpState()
+        const ballotEml = mockState.ballotStyles["election-1"]!.ballot_eml
+        ballotEml.public_key = {...ballotEml.public_key!, is_demo: true}
+        mockState.confirmationScreenData["election-1"] = {ballotId: BALLOT_ID, isDemo: true}
+        renderRoute(<ConfirmationScreen />, "confirmation")
+        const user = userEvent.setup()
+
+        await user.click(screen.getByRole("button", PRINT))
+        expect(document.querySelector(".demo-print-receipt-dialog")).not.toBeNull()
+        expect(screen.getByRole("button", PRINT)).not.toHaveAttribute("aria-busy")
+
+        await user.click(
+            screen.getByRole("button", {name: "confirmationScreen.demoPrintDialog.ok"})
+        )
+        expect(document.querySelector(".demo-print-receipt-dialog")).toBeNull()
+        await user.click(screen.getByRole("button", PRINT))
+        expect(document.querySelector(".demo-print-receipt-dialog")).not.toBeNull()
+        expect(mockInsertCastVote).not.toHaveBeenCalled()
     })
 })
 
@@ -1111,6 +1182,33 @@ describe("ballot received by the ballot box at review", () => {
         expect(mockInsertCastVote).not.toHaveBeenCalled()
     })
 
+    it.each([
+        ["is being signed", {status: EVoterCredentialStatus.PENDING}],
+        [
+            "could not be signed",
+            {status: EVoterCredentialStatus.FAILED, errorMsg: "reviewScreen.error.CAST_VOTE"},
+        ],
+    ])("cannot cast or audit a ballot that %s with a credential", (_case, credential) => {
+        mockDisableAuth = false
+        mockVoterCredentialState = credential
+        renderRoute(<ReviewScreen />, "review")
+
+        expect(screen.getByRole("button", {name: "reviewScreen.castBallotButton"})).toBeDisabled()
+        expect(screen.getByRole("button", {name: "reviewScreen.auditButton"})).toBeDisabled()
+        expect(mockReceiveBallotParams).toHaveBeenLastCalledWith(
+            expect.objectContaining({awaitingSignature: true})
+        )
+    })
+
+    it("casts and audits a ballot once it is signed with a credential", () => {
+        mockDisableAuth = false
+        mockVoterCredentialState = {status: EVoterCredentialStatus.SIGNED}
+        renderRoute(<ReviewScreen />, "review")
+
+        expect(screen.getByRole("button", {name: "reviewScreen.castBallotButton"})).toBeEnabled()
+        expect(screen.getByRole("button", {name: "reviewScreen.auditButton"})).toBeEnabled()
+    })
+
     it("shows the ballot box's Ballot ID once received and casts it by signature", async () => {
         receiveAtReview()
         const {container} = renderRoute(<ReviewScreen />, "review")
@@ -1230,6 +1328,7 @@ describe("ballot received by the ballot box at review", () => {
             ballotHash: BALLOT_ID,
             isMultiContest: false,
             skip: false,
+            awaitingSignature: false,
         })
     })
 

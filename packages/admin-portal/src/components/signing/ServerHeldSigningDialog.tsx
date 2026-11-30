@@ -54,13 +54,20 @@ const ERROR_KEYS: Partial<Record<SigningApiErrorKind, string>> = {
     [SigningApiErrorKind.Forbidden]: "signing.serverHeld.forbidden",
 }
 
-/** Why the server refused the signature: a disabled key, or the kind's explanation. */
+/** Translation keys of the refused checks this dialog explains. */
+const REFUSAL_KEYS: Partial<Record<CertificateCheckId, string>> = {
+    [CertificateCheckId.NotRevoked]: "signing.serverHeld.keyDisabled",
+    [CertificateCheckId.Registered]: "signing.serverHeld.transmissionConfiguration",
+    [CertificateCheckId.TrustedIssuer]: "signing.serverHeld.noTrustee",
+}
+
+/** Why the server refused the signature: the failed check's explanation, or the kind's. */
 const errorKey = (failure: unknown, kind: SigningApiErrorKind): string =>
-    failure instanceof SigningApiError &&
-    kind === SigningApiErrorKind.Refused &&
-    failure.check === CertificateCheckId.NotRevoked
-        ? "signing.serverHeld.keyDisabled"
-        : (ERROR_KEYS[kind] ?? "signing.widget.signError")
+    (failure instanceof SigningApiError && kind === SigningApiErrorKind.Refused && failure.check
+        ? REFUSAL_KEYS[failure.check]
+        : undefined) ??
+    ERROR_KEYS[kind] ??
+    "signing.widget.signError"
 
 export interface IServerHeldSigningDialogProps {
     data: ISigningPanelData

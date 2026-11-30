@@ -1783,6 +1783,7 @@ const basqueTranslation: TranslationType = {
                     "policyLabel": "Bozkatzaile Sinadura Politika",
                     "no-signature": "Sinadurarik ez",
                     "with-signature": "Sinadura batekin",
+                    "with-credential": "Sinadura eta hautesle-kredentzialarekin",
                 },
                 receiptsPolicy: {
                     "policyLabel": "Hautetsontziak sinatutako ordezkagiriak",

@@ -44,6 +44,7 @@ use deadpool_postgres::{Client, Transaction};
 use rocket::http::Status;
 use rocket::serde::json::Json;
 use rocket::State;
+use sequent_core::services::connection::BearerToken;
 use sequent_core::services::jwt::JwtClaims;
 use sequent_core::signing::{
     CertificateCheckId, CertificateOpenFailure, RequesterSigning,
@@ -61,7 +62,7 @@ use windmill::services::signing::approve::{
 use windmill::services::signing::crl::{refresh_chain_crls, HttpCrlFetcher};
 use windmill::services::signing::directory::KeycloakUserDirectory;
 use windmill::services::signing::member_keys::{
-    configured_service, MemberLogin,
+    configured_service, MemberLogin, StepUpToken,
 };
 use windmill::services::signing::operational_policy::{
     approval_signing_mode, require_legacy_request, require_legacy_signing,
@@ -422,28 +423,32 @@ pub async fn server_held_signing(
     Ok(Json(ServerHeldSigningOutput { availability }))
 }
 
-#[instrument(skip(claims, services))]
+/// The member's step-up token goes on to the signing service, which
+/// certifies their key with it at their first document signature.
+#[instrument(skip(bearer, services))]
 #[post(
     "/signing-requests/approve-server-held",
     format = "json",
     data = "<body>"
 )]
 pub async fn approve_signing_request_server_held(
-    claims: JwtClaims,
+    bearer: BearerToken,
     services: &State<HarvestServices>,
     body: Json<RequestIdInput>,
 ) -> SigningReply<ApproveOutcome> {
-    let tenant_id = tenant_of(&claims)?;
+    let claims = &bearer.claims;
+    let tenant_id = tenant_of(claims)?;
     let input = ServerHeldInput {
         request_id: uuid_of(&body.request_id, "request_id")?,
-        login: MemberLogin::from_claims(&claims),
+        login: MemberLogin::from_claims(claims),
+        official_token: StepUpToken::new(bearer.token()),
     };
     let Some(keys) = configured_service().map_err(internal)? else {
         return Err(SigningFailure::forbidden(
             "This server doesn't sign with server-held keys.",
         ));
     };
-    let caller = writer(&claims, tenant_id, services).await?;
+    let caller = writer(claims, tenant_id, services).await?;
     let mut client = hasura(services).await?;
     let outcome = approve_server_held(
         &mut client,

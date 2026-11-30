@@ -2303,6 +2303,7 @@ const englishTranslation = {
                     "policyLabel": "Voter Signing Policy",
                     "no-signature": "No signature",
                     "with-signature": "With signature",
+                    "with-credential": "With signature and voter credential",
                 },
                 receiptsPolicy: {
                     "policyLabel": "Receipts signed by the ballot box",
@@ -5925,6 +5926,10 @@ const englishTranslation = {
                     "This server doesn't sign with server-held keys. Close the request and open it again.",
                 signInError: "The sign-in couldn't start. Try again.",
                 keyDisabled: "Your server-held signing key is disabled: you can't sign with it.",
+                transmissionConfiguration:
+                    "The Post's transmission configuration doesn't let you sign this transmission with your server-held signing key.",
+                noTrustee:
+                    "Your account isn't linked to a trustee, so your key can't get its certificate; ask an administrator.",
             },
             operational: {
                 signingAs: "Signing with your HSM key as {{name}}",

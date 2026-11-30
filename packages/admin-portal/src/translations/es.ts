@@ -2181,6 +2181,7 @@ const spanishTranslation: TranslationType = {
                     "policyLabel": "Política de Firma de Votantes",
                     "no-signature": "Sin firma",
                     "with-signature": "Con firma",
+                    "with-credential": "Con firma y credencial del votante",
                 },
                 receiptsPolicy: {
                     "policyLabel": "Recibos firmados por la urna",
@@ -5832,6 +5833,10 @@ const spanishTranslation: TranslationType = {
                 signInError: "No se pudo iniciar la sesión. Inténtalo de nuevo.",
                 keyDisabled:
                     "Tu clave de firma guardada en el servidor está desactivada: no puedes firmar con ella.",
+                transmissionConfiguration:
+                    "La configuración de transmisión del puesto no te permite firmar esta transmisión con tu clave de firma guardada en el servidor.",
+                noTrustee:
+                    "Tu cuenta no está vinculada a una autoridad, así que tu clave no puede obtener su certificado; pide ayuda a un administrador.",
             },
             operational: {
                 signingAs: "Firmas con tu clave del HSM como {{name}}",

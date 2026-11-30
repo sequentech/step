@@ -1809,6 +1809,7 @@ const tagalogTranslation: TranslationType = {
                     "policyLabel": "Patakaran sa Pagpirma ng Botante",
                     "no-signature": "Walang pirma",
                     "with-signature": "May pirma",
+                    "with-credential": "May pirma at kredensyal ng botante",
                 },
                 receiptsPolicy: {
                     "policyLabel": "Mga resibong pinirmahan ng ballot box",
@@ -5483,6 +5484,10 @@ const tagalogTranslation: TranslationType = {
                 signInError: "Hindi masimulan ang sign-in. Subukang muli.",
                 keyDisabled:
                     "Naka-disable ang signing key mo na nasa server, kaya hindi ka makakapirma gamit ito.",
+                transmissionConfiguration:
+                    "Hindi ka pinapayagan ng transmission configuration ng Post na pirmahan ang transmission na ito gamit ang iyong signing key na nasa server.",
+                noTrustee:
+                    "Hindi naka-link ang account mo sa isang trustee, kaya hindi makakakuha ng certificate ang iyong key; humingi ng tulong sa isang administrator.",
             },
             operational: {
                 signingAs: "Pipirma ka gamit ang iyong HSM key bilang {{name}}",

@@ -445,12 +445,15 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
             keycloak?.tokenParsed?.auth_time
         )
 
+    // The signing service certifies the member's key with this token at their
+    // first document signature, so it carries the trustee-keys scope too.
     const reauthForServerHeldSigning = async (redirectUri: string): Promise<void> => {
         if (!keycloak?.authenticated || new URL(redirectUri).origin !== window.location.origin) {
             throw new Error("No authenticated same-origin return")
         }
         await keycloak.login({
             acr: {essential: true, values: [IPermissions.GOLD_MFA_PERMISSION]},
+            scope: TRUSTEE_KEYS_CLIENT_SCOPE,
             redirectUri,
         })
     }
