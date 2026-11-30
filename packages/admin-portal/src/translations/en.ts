@@ -328,6 +328,9 @@ const englishTranslation = {
                 sitePinned:
                     "This roster is managed by the site operator. It cannot be replaced here.",
                 manage: "Import signer roster",
+                replace: "Replace signer roster",
+                replacementRequired:
+                    "The active roster belongs to a previous Architect origin. Imports remain blocked until you activate a replacement roster for this receiver.",
                 alreadyActive: "This fingerprint is already active for this tenant.",
                 activeConfirmed: "The receiver confirmed the new active roster.",
                 independent:
