@@ -372,7 +372,11 @@ impl HttpMemberKeyService {
         }))
     }
 
-    async fn post<B: Serialize, T: DeserializeOwned>(&self, path: &str, body: &B) -> Result<T> {
+    pub(crate) async fn post<B: Serialize, T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<T> {
         let response = self
             .client
             .post(format!("{}{path}", self.base))

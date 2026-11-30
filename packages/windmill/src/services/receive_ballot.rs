@@ -18,6 +18,9 @@ use crate::services::insert_cast_vote::{
     ballot_tracker_context, check_status, deserialize_and_check_ballot,
     deserialize_and_check_multi_ballot, CastVoteError, InsertCastVoteInput,
 };
+use crate::services::voter_credentials::{
+    check_ballot_credential, credential_required, BallotCredentialScope,
+};
 use chrono::{DateTime, TimeZone, Utc};
 use dashmap::DashMap;
 use deadpool_postgres::{Client as DbClient, Transaction};
@@ -213,6 +216,7 @@ async fn check_ballot_style(
 }
 
 /// Shared by receive and cast, including casting without signed receipts.
+/// Answers with the published ballot style the ballot was made with.
 #[instrument(skip_all)]
 pub(crate) async fn check_published_ballot(
     transaction: &Transaction<'_>,
@@ -221,7 +225,7 @@ pub(crate) async fn check_published_ballot(
     area_id: &str,
     input: &InsertCastVoteInput,
     policy: ContestEncryptionPolicy,
-) -> Result<(), CastVoteError> {
+) -> Result<BallotStyle, CastVoteError> {
     let envelope: BallotEnvelope = deserialize_str(&input.content)
         .map_err(|error| CastVoteError::DeserializeBallotFailed(error.to_string()))?;
     let tenant = parse_uuid_field(tenant_id, "tenant_id")?;
@@ -253,7 +257,8 @@ pub(crate) async fn check_published_ballot(
         }
     };
     sequent_core::encrypt::verify_ballot_ciphertexts(&entries, &style, policy)
-        .map_err(|error| CastVoteError::PokValidationFailed(error.to_string()))
+        .map_err(|error| CastVoteError::PokValidationFailed(error.to_string()))?;
+    Ok(style)
 }
 
 fn parse_uuid_field(value: &str, field: &str) -> Result<Uuid, CastVoteError> {
@@ -436,7 +441,7 @@ pub async fn try_receive_ballot_with_network(
         ballot_hash: &input.ballot_id,
     };
 
-    check_published_ballot(
+    let ballot_style = check_published_ballot(
         &hasura_transaction,
         tenant_id,
         &election_event.id,
@@ -498,6 +503,24 @@ pub async fn try_receive_ballot_with_network(
             .map_err(|_| {
                 CastVoteError::CheckStatusFailed("Voter privacy registration is not ready".into())
             })?;
+    if credential_required(
+        &presentation
+            .voter_signing_policy
+            .clone()
+            .unwrap_or_default(),
+        voting_channel,
+    ) {
+        check_ballot_credential(
+            ballot_style.voter_credential_issuer.as_ref(),
+            &BallotCredentialScope {
+                tenant_id,
+                election_event_id: &election_event.id,
+                ballot_identity: &storage_identity,
+                now: Utc::now().timestamp(),
+            },
+            &input.content,
+        )?;
+    }
     crate::services::electoral_log_board::get_event_databases()
         .await
         .map_err(|_| CastVoteError::InsertFailed("Ballot registration unavailable".into()))?

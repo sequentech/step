@@ -145,6 +145,7 @@ fn ballot(template: &Option<Value>, seed: &str) -> (String, String) {
             ballot_style_hash: seed.to_string(),
             voter_signing_pk: None,
             voter_ballot_signature: None,
+            voter_credential: None,
         })
         .unwrap(),
     };

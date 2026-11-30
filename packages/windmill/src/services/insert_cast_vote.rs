@@ -22,6 +22,9 @@ use crate::services::external::utils::{
 };
 use crate::services::pg_lock::PgLock;
 use crate::services::receive_ballot::must_be_received;
+use crate::services::voter_credentials::{
+    check_ballot_credential, credential_required, BallotCredentialScope,
+};
 use anyhow::{anyhow, Context, Result};
 use base64::{engine::general_purpose, Engine as _};
 use chrono::{DateTime, Duration, Local};
@@ -68,8 +71,7 @@ use strum_macros::Display;
 use tracing::{debug, error, info, instrument, trace};
 use uuid::Uuid;
 use voting_crypto::hash::{hash_to_array, Hash, HashWrapper};
-use voting_crypto::signing::Signature;
-use voting_crypto::signing::VerificationKey;
+use voting_crypto::voter_key::{VoterSignature, VoterVerificationKey};
 use voting_crypto::RecordSerialize;
 use voting_crypto::RistrettoCtx;
 
@@ -292,6 +294,7 @@ fn skip_or_propagate(cast_vote_err: CastVoteError) -> Result<InsertCastVoteResul
         | CastVoteError::BallotIdMismatch(_)
         | CastVoteError::BallotNotReceived
         | CastVoteError::BallotCastSignatureFailed(_)
+        | CastVoteError::BallotVoterCredentialFailed(_)
         | CastVoteError::BallotAlreadyCast
         | CastVoteError::BallotAudited => Ok(InsertCastVoteResult::SkipRetryFailure(cast_vote_err)),
         _ => Err(cast_vote_err),
@@ -364,6 +367,10 @@ pub enum CastVoteError {
     #[serde(rename = "ballot_voter_signature_required")]
     #[strum(to_string = "ballot_voter_signature_required")]
     BallotVoterSignatureRequired,
+    /// The event requires voter credentials, and the ballot's is missing,
+    /// or not one for its voter and key, signed by the published issuer.
+    #[serde(rename = "ballot_voter_credential_failed")]
+    BallotVoterCredentialFailed(String),
     #[serde(rename = "ballot_style_mismatch")]
     BallotStyleMismatch(String),
     #[serde(rename = "ballot_not_received")]
@@ -570,7 +577,7 @@ pub(crate) async fn try_cast(
             sealed_received_hashes(key, &row_scope, format, &received.received_ballot, voter_id)
         }
         _ => {
-            crate::services::receive_ballot::check_published_ballot(
+            let ballot_style = crate::services::receive_ballot::check_published_ballot(
                 &hasura_transaction,
                 tenant_id,
                 election_event_id,
@@ -593,7 +600,7 @@ pub(crate) async fn try_cast(
             )
             .await?;
 
-            if is_multi_contest {
+            let checked = if is_multi_contest {
                 deserialize_and_check_multi_ballot(
                     &input,
                     voter_id,
@@ -607,7 +614,30 @@ pub(crate) async fn try_cast(
                     &ballot_tracker_policy,
                     &published_ballot_styles,
                 )
-            }
+            };
+            // A received ballot's credential was checked when the ballot box
+            // received it.
+            let voter_signing_policy = presentation
+                .voter_signing_policy
+                .clone()
+                .unwrap_or_default();
+            checked.and_then(|hashes| {
+                if received_cast.is_none()
+                    && credential_required(&voter_signing_policy, voting_channel)
+                {
+                    check_ballot_credential(
+                        ballot_style.voter_credential_issuer.as_ref(),
+                        &BallotCredentialScope {
+                            tenant_id,
+                            election_event_id,
+                            ballot_identity: voter_id,
+                            now: chrono::Utc::now().timestamp(),
+                        },
+                        &input.content,
+                    )?;
+                }
+                Ok(hashes)
+            })
         }
     };
 
@@ -870,7 +900,7 @@ pub fn deserialize_and_check_ballot(
     (
         PseudonymHash,
         CastVoteHash,
-        Option<(VerificationKey, Signature)>,
+        Option<(VoterVerificationKey, VoterSignature)>,
     ),
     CastVoteError,
 > {
@@ -938,7 +968,7 @@ pub fn deserialize_and_check_multi_ballot(
     (
         PseudonymHash,
         CastVoteHash,
-        Option<(VerificationKey, Signature)>,
+        Option<(VoterVerificationKey, VoterSignature)>,
     ),
     CastVoteError,
 > {
@@ -1012,7 +1042,7 @@ fn sealed_received_hashes(
     (
         PseudonymHash,
         CastVoteHash,
-        Option<(VerificationKey, Signature)>,
+        Option<(VoterVerificationKey, VoterSignature)>,
     ),
     CastVoteError,
 > {
@@ -1048,9 +1078,9 @@ fn sealed_received_hashes(
         .map_err(|_| refused("The sealed cast-vote hash is not a hash"))?;
     let pseudonym = hash_voter_id(voter_id)
         .map_err(|error| CastVoteError::SerializeVoterIdFailed(error.to_string()))?;
-    let verification_key = VerificationKey::from_b64_string(&received.voter_signing_pk)
+    let verification_key = VoterVerificationKey::from_b64_string(&received.voter_signing_pk)
         .map_err(|error| CastVoteError::BallotVoterSignatureFailed(error.to_string()))?;
-    let signature = Signature::from_b64_string(&received.voter_ballot_signature)
+    let signature = VoterSignature::from_b64_string(&received.voter_ballot_signature)
         .map_err(|error| CastVoteError::BallotVoterSignatureFailed(error.to_string()))?;
     Ok((
         PseudonymHash(HashWrapper::new(pseudonym)),
@@ -1078,7 +1108,7 @@ struct BallotToAccept<'a> {
     voter_country: &'a Option<String>,
     username: &'a Option<String>,
     user_agent: &'a Option<String>,
-    voter_signature_data: &'a Option<(VerificationKey, Signature)>,
+    voter_signature_data: &'a Option<(VoterVerificationKey, VoterSignature)>,
     is_early_voting_area: bool,
     pseudonym_hash: &'a PseudonymHash,
     ballot_hash: &'a CastVoteHash,
