@@ -95,8 +95,8 @@ What it cannot do:
 
 With `warn` or `warn-and-mask`, a notice headed **Your ballot is secret** asks the voter not to
 take screenshots, screen recordings, photos or prints of the ballot, and not to show it to
-anyone. It is part of the start screen, before the ballot, and of the ballot and review
-screens.
+anyone. It is part of the start screen, above the button that starts the vote, and of the
+ballot and review screens, above the contests.
 
 What it cannot do: it informs; it does not stop a voter who decides to capture the ballot.
 
