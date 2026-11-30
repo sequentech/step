@@ -114,7 +114,10 @@ export const sealPackageTransfer = async (
     try {
         // Encoding UTF-8 keeps even an input of 1,024 control bytes
         // comfortably within the action's bounded body.
-        const password_b64 = btoa(String.fromCharCode(...passwordBytes))
+        let binaryPassword = ""
+        for (let i = 0; i < passwordBytes.length; i++)
+            binaryPassword += String.fromCharCode(passwordBytes[i])
+        const password_b64 = btoa(binaryPassword)
             .replace(/\+/g, "-")
             .replace(/\//g, "_")
             .replace(/=+$/, "")
