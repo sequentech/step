@@ -29,7 +29,7 @@ needs outside the Voting Portal.
 | [Notice](#notice) | `warn`, `warn-and-mask` | Tells the voter, before the ballot and while voting, that the ballot is secret and must not be captured. | Stop a voter who decides to capture it. |
 | [Reminders](#reminders) | `warn`, `warn-and-mask` | Reminds the voter after a PrintScreen key press and on returning to the page. | Detect screenshot shortcuts that the operating system handles itself. |
 | [Watermark](#watermark) | `warn`, `warn-and-mask` | Writes the rule over the ballot and review screens, so that it is part of any capture of them. | Survive cropping or editing, or tell who took a capture: by design, it identifies no one. |
-| [Cover](#cover-while-the-page-is-hidden-or-unfocused) | `warn-and-mask` | Hides the ballot while the page is hidden or the window does not have the focus. | Hide the ballot from a capture that leaves the focus on the page. |
+| [Cover](#cover-while-the-page-is-hidden-or-unfocused) | `warn-and-mask` | Hides the ballot while the page is hidden or the window does not have the focus. | Hide the ballot from a capture taken while the page still has the focus. |
 | [Print block](#print-block) | `warn-and-mask` | The ballot and review screens print only a line saying that printing the ballot is not allowed. | Stop a screenshot or photo from being printed later. |
 | [Clipboard overwrite](#clipboard-overwrite-after-printscreen) | `warn-and-mask` | Empties the clipboard after a PrintScreen key press, removing the screenshot the key can put there. | Remove a screenshot saved as a file, or one taken afterwards. |
 
@@ -155,9 +155,9 @@ the cover, the snapshot shows the cover instead of the ballot.
 
 What it cannot do:
 
-- A capture that leaves the focus on the page captures the ballot. Examples are a full-screen
-  screenshot taken with a key press, a clipping tool that freezes the screen as it starts, and
-  a recording that goes on after the voter returns to the page.
+- A capture taken while the ballot is still on screen captures the ballot. Examples are a
+  full-screen screenshot taken with a key press, a clipping tool that freezes the screen image
+  before it takes the focus, and a recording that goes on after the voter returns to the page.
 - The application switcher's snapshot is best effort. It shows the cover only if the browser
   paints the cover before the operating system takes the snapshot, which depends on the browser
   and the operating system.
@@ -246,8 +246,9 @@ Measures outside the Voting Portal reduce these risks:
 
 - **Managed devices and kiosk mode.** Where voters use devices that the election authority
   provides or manages, the operating system can block capture. On Android, a kiosk application
-  or a device-management policy can set the secure-window flag, which keeps the screen out of
-  screenshots, recordings and the application switcher. Some other platforms offer comparable
+  can set the secure-window flag on the window that shows the portal, which keeps it out of
+  screenshots, screen recordings and the application switcher, and a device-management policy
+  can disable screen capture on the whole device. Some other platforms offer comparable
   device-management settings.
 - **In-person voting rules.** Where voters vote at supervised locations, rules on phones and
   cameras at the voting booth address the second-device capture that no software can stop.
