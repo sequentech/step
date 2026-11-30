@@ -161,6 +161,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Rust tests
+        id: rust_setup
         uses: ./.github/actions/setup-rust-tests
         with:
           cache-epoch: ${{ vars.STEP_RUST_CACHE_EPOCH || 'v1' }}
@@ -218,14 +219,18 @@ jobs:
           TEST_SCRIPT: ${{ matrix.script }}
         run: bash -euo pipefail -c "$TEST_SCRIPT"
 
+      # Report interoperability even if the preceding Rust suite fails.
+      # Keep it in the same job to reuse the compiled test binary.
       - name: Set up Node for the package unwrap interoperability test
-        if: matrix.service == 'harvest'
+        id: unwrap_node
+        if: ${{ !cancelled() && matrix.service == 'harvest' && steps.rust_setup.outcome == 'success' }}
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22.22.0'
 
       - name: Install the locked browser cryptography dependency
-        if: matrix.service == 'harvest'
+        id: unwrap_jose
+        if: ${{ !cancelled() && steps.unwrap_node.outcome == 'success' }}
         shell: bash
         run: |
           # Only jose is needed to call the real Admin Portal TypeScript client.
@@ -243,7 +248,7 @@ jobs:
           ln -s "$fixture/node_modules/jose" packages/admin-portal/node_modules/jose
 
       - name: Verify Admin Portal WebCrypto to Harvest package unwrap
-        if: matrix.service == 'harvest'
+        if: ${{ !cancelled() && steps.unwrap_jose.outcome == 'success' }}
         shell: bash
         working-directory: packages/harvest
         env:
