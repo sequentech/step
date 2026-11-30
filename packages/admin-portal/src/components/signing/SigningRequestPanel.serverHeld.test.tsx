@@ -18,6 +18,7 @@ import {
     type ISigningApi,
 } from "@/lib/signing/api"
 import {canonicalJson} from "@/lib/signing/request"
+import {CertificateCheckId} from "@/lib/signing/types"
 import {
     SERVER_HELD_SIGNING_RESUME_KEY,
     ServerHeldSigningAttempt,
@@ -250,6 +251,15 @@ it.each([
             signedBy({member_key_id: "07000000-0000-4000-8000-000000000007"})
         ),
     ],
+    ["a transmission", panelFor("transmit-results", {eml_sha256: "c".repeat(64)})],
+    [
+        "a transmission a certificate signed",
+        panelFor(
+            "transmit-results",
+            {eml_sha256: "c".repeat(64)},
+            signedBy({certificate_subject: "CN=Other"})
+        ),
+    ],
 ])("signs %s by its hash once the signer confirms they checked it", async (_label, panel) => {
     const {api} = setup({panel})
     await openDialog()
@@ -286,11 +296,6 @@ it.each([
         ),
         ServerHeldSigningAvailability.Available,
     ],
-    [
-        "a transmission",
-        panelFor("transmit-results", {eml_sha256: "c".repeat(64)}),
-        ServerHeldSigningAvailability.Available,
-    ],
     ["a server without the keys", closeVoting, ServerHeldSigningAvailability.NotConfigured],
     ["a report on a server without the keys", report, ServerHeldSigningAvailability.NotConfigured],
 ])("keeps the certificate file for %s", async (_label, panel, availability) => {
@@ -298,4 +303,63 @@ it.each([
     await openDialog()
     expect(await screen.findByText("Legacy signing dialog")).toBeTruthy()
     expect(api.approveServerHeld).not.toHaveBeenCalled()
+})
+
+it.each([
+    [
+        "with the certificate its key was issued, for a document",
+        panelFor(
+            "generate-election-returns",
+            {document_sha256: "b".repeat(64)},
+            signedBy({
+                member_key_id: "07000000-0000-4000-8000-000000000007",
+                certificate_subject: "CN=Other, serialNumber=03000000-0000-4000-8000-000000000003",
+                certificate_cn: "Other",
+            })
+        ),
+        true,
+    ],
+    [
+        "without one, for an action without a document",
+        panelFor(
+            "close-voting",
+            {},
+            signedBy({member_key_id: "07000000-0000-4000-8000-000000000007"})
+        ),
+        false,
+    ],
+])("shows who signed with a server-held key %s", async (_label, panel, withCertificate) => {
+    setup({panel})
+    await screen.findByText("Other")
+    expect(screen.queryByText("signing.panel.certificate") !== null).toBe(withCertificate)
+})
+
+it.each([
+    ["a disabled key", CertificateCheckId.NotRevoked, "signing.serverHeld.keyDisabled"],
+    [
+        "a signer outside the transmission configuration",
+        CertificateCheckId.Registered,
+        "signing.serverHeld.transmissionConfiguration",
+    ],
+    [
+        "a member linked to no trustee",
+        CertificateCheckId.TrustedIssuer,
+        "signing.serverHeld.noTrustee",
+    ],
+])("says why the server refused %s", async (_label, check, message) => {
+    setup({
+        panel: panelFor("transmit-results", {eml_sha256: "c".repeat(64)}),
+        approve: async () =>
+            Promise.reject(
+                new SigningApiError(SigningApiErrorKind.Refused, "refused", {status: 422, check})
+            ),
+    })
+    await openDialog()
+    const dialog = await screen.findByRole("dialog", {name: "signing.dialog.title"})
+    await waitFor(() => expect(within(dialog).getByTestId("signing-document")).toBeTruthy())
+    fireEvent.click(within(dialog).getByRole("checkbox"))
+    const sign = within(dialog).getByRole("button", {name: "signing.dialog.sign"})
+    await waitFor(() => expect((sign as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(sign)
+    expect(await within(dialog).findByText(message)).toBeTruthy()
 })

@@ -9,11 +9,16 @@
 //! sent; the 2025 upload is refused while signing applies. Without the rule
 //! nothing changes.
 //!
+//! Members sign with their server-held keys too: each key signs the EML
+//! under the staff certificate it was issued, which the package names.
+//!
 //! Each test commits its own tenant, since the approve step owns its
 //! transactions, and runs under two configurations (with and without a
 //! transmission configuration of the Post's people); numbers, labels and
 //! identities come from the configuration used.
 
+#[path = "support/member_keys.rs"]
+mod member_keys;
 #[path = "support/schema.rs"]
 mod schema;
 #[path = "support/signing.rs"]
@@ -23,6 +28,7 @@ use async_trait::async_trait;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use deadpool_postgres::Transaction;
+use member_keys::{check_member_certificate, sign_server_held, signed_in, FakeKeys};
 use openssl::hash::MessageDigest;
 use openssl::pkey::{PKey, Private};
 use openssl::sign::{Signer, Verifier};
@@ -628,6 +634,25 @@ impl Transmission {
         self.sign_with(&self.services, i).await
     }
 
+    /// Signer `i` signs with their server-held key, which `keys` holds.
+    async fn sign_server_held_with(
+        &self,
+        services: &SigningServices,
+        keys: &FakeKeys,
+        i: usize,
+    ) -> SigningResult<ApproveOutcome> {
+        sign_server_held(
+            &self.w,
+            services,
+            keys,
+            &self.signatories[i].caller,
+            self.id(),
+            signed_in(0, at(1)),
+            at(1),
+        )
+        .await
+    }
+
     async fn sign_all(&self) -> SignedActionTask {
         for i in 0..self.signatories.len() {
             self.sign(i).await.unwrap();
@@ -939,6 +964,111 @@ async fn the_transmission_configuration_decides_who_signs() {
         RecordingDispatcher::default(),
     );
     assert_eq!(t.sign_with(&services, 0).await.unwrap().count, 1);
+}
+
+/// The point of `user`'s server-held key.
+async fn member_point(w: &World, user: &str) -> Vec<u8> {
+    let mut client = w.pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    get_signing_member_key(&tx, w.tenant, user)
+        .await
+        .unwrap()
+        .unwrap()
+        .public_point
+}
+
+#[tokio::test]
+async fn members_sign_the_transmission_with_their_server_held_keys() {
+    for preset in &PRESETS {
+        let label = preset.label;
+        let required = usize::from(preset.required);
+        let t = transmission(preset).await;
+        let keys = FakeKeys::default();
+        let packages = Arc::new(Packages::new(&t.request, &t.parts, t.sbeis.clone()));
+        for i in 0..required {
+            t.sign_server_held_with(&t.services, &keys, i)
+                .await
+                .unwrap();
+        }
+        let task = t.sent.lock().unwrap()[0];
+        let run = t.run(&TransmitEffects(packages.clone()), &task).await;
+        assert!(matches!(run, RunOutcome::Executed(_)), "{label}: {run:?}");
+
+        let builds = packages.builds();
+        let (members, signatures) = &builds[0];
+        assert_eq!(members.len(), required, "{label}");
+        let approvals = t.w.approvals(t.id()).await;
+        let mut changed = EML.to_vec();
+        changed[14] ^= 1;
+        for (member, signature) in members.iter().zip(signatures) {
+            // What a central server checks, with the key the package names.
+            assert!(verifies(member, EML), "{label}: {}", member.id);
+            assert!(!verifies(member, &changed), "{label}: {}", member.id);
+            // That key is the member's server-held key, under the staff
+            // certificate whose fingerprint the package carries.
+            let approval = approvals
+                .iter()
+                .find(|a| a.fingerprint_sha256.as_ref() == Some(&signature.certificate_fingerprint))
+                .unwrap();
+            assert!(approval.is_server_held());
+            let certificate = MemberKeyCertificate {
+                pem: approval.certificate_pem.clone().unwrap(),
+                chain_pem: approval.chain_pem.clone().unwrap(),
+                fingerprint_sha256: signature.certificate_fingerprint.clone(),
+            };
+            let point = member_point(&t.w, &approval.user_id).await;
+            let x509 = check_member_certificate(&certificate, &approval.user_id, &point);
+            let publickey =
+                String::from_utf8(x509.public_key().unwrap().public_key_to_pem().unwrap()).unwrap();
+            assert_eq!(member.publickey.as_ref(), Some(&publickey), "{label}");
+        }
+        assert_eq!(
+            t.send_check(&packages.current()).await,
+            Ok(TransmissionSendCheck::Signed {
+                count: i64::from(preset.required)
+            }),
+            "{label}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_transmission_configuration_decides_who_signs_with_a_server_held_key() {
+    let t = transmission(&PRESETS[0]).await;
+    let username = t.signatories[0].caller.username.clone();
+    let store = || EmlStore(HashMap::from([(t.parts.eml_document_id, EML.to_vec())]));
+    let keys = FakeKeys::default();
+    let refused_check = |result: SigningResult<ApproveOutcome>| match result {
+        Err(SigningError::Refused { check, .. }) => check,
+        other => panic!("expected a refusal, got {other:?}"),
+    };
+    // Sbei-0 is not in the configuration; nor is a certificate it pins
+    // to them their key's, which has none yet. Neither asks the signing
+    // service anything.
+    let mut without_first = configuration(&t.signatories);
+    without_first.remove(&username);
+    let mut pinned = configuration(&t.signatories);
+    pinned.get_mut(&username).unwrap().certificate_fingerprint = Some("ab".repeat(32));
+    for sbeis in [without_first, pinned] {
+        let services = services_for(
+            &t.signatories,
+            store(),
+            Some(sbeis),
+            RecordingDispatcher::default(),
+        );
+        assert_eq!(
+            refused_check(t.sign_server_held_with(&services, &keys, 0).await),
+            CertificateCheckId::Registered
+        );
+    }
+    assert!(keys.created().is_empty() && keys.signed().is_empty() && keys.certified().is_empty());
+    assert!(t.w.approvals(t.id()).await.is_empty());
+    // In it, they sign.
+    let outcome = t
+        .sign_server_held_with(&t.services, &keys, 0)
+        .await
+        .unwrap();
+    assert_eq!(outcome.count, 1);
 }
 
 #[test]

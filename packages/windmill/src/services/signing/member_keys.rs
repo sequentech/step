@@ -73,6 +73,16 @@ pub const SIGNING_HSM: HsmServiceSettings = HsmServiceSettings {
 
 const CREATE_PATH: &str = "/v1/member-keys/create";
 const SIGN_PATH: &str = "/v1/member-keys/sign";
+const DESCRIBE_PATH: &str = "/v1/keys/describe";
+const KEY_SIGN_PATH: &str = "/v1/sign";
+/// A tenant's staff certificate issuer key is this prefix and the tenant's
+/// id.
+pub const STAFF_CA_KEY_PREFIX: &str = "staff-ca/";
+/// What the issuer key signs, as the signing service names it: a staff
+/// certificate, or its own.
+pub const STAFF_CERTIFICATE_PURPOSE: &str = "staff-certificate";
+/// The state of the key version that signs.
+const ACTIVE_KEY_VERSION: &str = "active";
 const SERVICE_TIMEOUT: Duration = Duration::from_secs(30);
 /// The length of a raw `r || s` P-256 signature.
 const RAW_SIGNATURE_BYTES: usize = 64;
@@ -105,7 +115,39 @@ pub struct NewMemberKey {
     pub wrapped_key: Vec<u8>,
 }
 
-/// The signing service that holds members' keys.
+/// The tenant's staff certificate issuer key, as the signing service
+/// describes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IssuerKey {
+    /// The active version.
+    pub version: u32,
+    /// The active version's uncompressed SEC1 P-256 point.
+    pub point: [u8; P256_POINT_BYTES],
+}
+
+/// A member's step-up token, as their sign-in to sign issued it: the
+/// signing service certifies their key only with it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct StepUpToken(String);
+
+impl StepUpToken {
+    pub fn new(token: impl Into<String>) -> Self {
+        StepUpToken(token.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for StepUpToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("StepUpToken(<redacted>)")
+    }
+}
+
+/// The signing service that holds members' keys, and each tenant's staff
+/// certificate issuer key that certifies them.
 #[async_trait]
 pub trait MemberKeyService: Send + Sync {
     /// Makes a key for `member`, which the service hands out wrapped.
@@ -119,6 +161,20 @@ pub trait MemberKeyService: Send + Sync {
         key: &SigningMemberKeyRow,
         message: &[u8],
         request_id: Option<&str>,
+    ) -> Result<Vec<u8>>;
+
+    /// The tenant's staff certificate issuer key.
+    async fn issuer_key(&self, tenant_id: Uuid) -> Result<IssuerKey>;
+
+    /// ECDSA P-256 with SHA-256 of a DER TBS certificate by `issuer`, as raw
+    /// `r || s`. A member's certificate is signed only with the member's
+    /// step-up token; the issuer's own, without one.
+    async fn sign_certificate(
+        &self,
+        tenant_id: Uuid,
+        issuer: &IssuerKey,
+        tbs_certificate: &[u8],
+        token: Option<&StepUpToken>,
     ) -> Result<Vec<u8>>;
 }
 
@@ -448,6 +504,38 @@ struct SignedBody {
     signature: String,
 }
 
+#[derive(Serialize)]
+struct KeyRefBody {
+    key_id: String,
+}
+
+#[derive(Deserialize)]
+struct KeyVersionBody {
+    version: u32,
+    state: String,
+    /// Hex of the uncompressed P-256 point.
+    public_key: String,
+}
+
+#[derive(Deserialize)]
+struct KeyRecordBody {
+    versions: Vec<KeyVersionBody>,
+}
+
+#[derive(Serialize)]
+struct KeySignBody<'a> {
+    key_id: String,
+    purpose: &'a str,
+    message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    official_token: Option<&'a str>,
+    key_version: u32,
+}
+
+fn issuer_key_id(tenant_id: Uuid) -> String {
+    format!("{STAFF_CA_KEY_PREFIX}{tenant_id}")
+}
+
 /// The signing service over HTTPS, with the platform's client certificate.
 pub struct HttpMemberKeyService {
     base: String,
@@ -565,6 +653,49 @@ impl MemberKeyService for HttpMemberKeyService {
             request_id,
         };
         let signed: SignedBody = self.post(SIGN_PATH, &body).await?;
+        BASE64.decode(signed.signature).context("signature")
+    }
+
+    async fn issuer_key(&self, tenant_id: Uuid) -> Result<IssuerKey> {
+        let record: KeyRecordBody = self
+            .post(
+                DESCRIBE_PATH,
+                &KeyRefBody {
+                    key_id: issuer_key_id(tenant_id),
+                },
+            )
+            .await?;
+        let active = record
+            .versions
+            .into_iter()
+            .filter(|version| version.state == ACTIVE_KEY_VERSION)
+            .max_by_key(|version| version.version)
+            .ok_or_else(|| anyhow!("the tenant's issuer key has no active version"))?;
+        let point = hex::decode(&active.public_key)
+            .ok()
+            .and_then(|point| <[u8; P256_POINT_BYTES]>::try_from(point).ok())
+            .ok_or_else(|| anyhow!("the tenant's issuer key is not a P-256 point"))?;
+        Ok(IssuerKey {
+            version: active.version,
+            point,
+        })
+    }
+
+    async fn sign_certificate(
+        &self,
+        tenant_id: Uuid,
+        issuer: &IssuerKey,
+        tbs_certificate: &[u8],
+        token: Option<&StepUpToken>,
+    ) -> Result<Vec<u8>> {
+        let body = KeySignBody {
+            key_id: issuer_key_id(tenant_id),
+            purpose: STAFF_CERTIFICATE_PURPOSE,
+            message: BASE64.encode(tbs_certificate),
+            official_token: token.map(StepUpToken::as_str),
+            key_version: issuer.version,
+        };
+        let signed: SignedBody = self.post(KEY_SIGN_PATH, &body).await?;
         BASE64.decode(signed.signature).context("signature")
     }
 }
@@ -725,6 +856,20 @@ mod tests {
             };
             Ok(raw_of(&der_signature(&key, message)))
         }
+
+        async fn issuer_key(&self, _tenant_id: Uuid) -> Result<IssuerKey> {
+            bail!("no issuer key")
+        }
+
+        async fn sign_certificate(
+            &self,
+            _tenant_id: Uuid,
+            _issuer: &IssuerKey,
+            _tbs_certificate: &[u8],
+            _token: Option<&StepUpToken>,
+        ) -> Result<Vec<u8>> {
+            bail!("no issuer key")
+        }
     }
 
     fn row(point: &[u8]) -> SigningMemberKeyRow {
@@ -741,6 +886,7 @@ mod tests {
             disabled_by: None,
             disabled_by_name: None,
             disabled_reason: None,
+            certificate: None,
         }
     }
 
