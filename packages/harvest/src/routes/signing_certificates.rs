@@ -512,11 +512,11 @@ pub async fn disable_member_key_route(
     let officer_name =
         caller_display_name(&claims, tenant_id, &directory).await?;
     let mut client = hasura(services).await?;
-    let transaction =
+    let mut transaction =
         client.transaction().await.map_err(SigningError::internal)?;
     audit::act_for(&transaction, &claims).await?;
     let outcome = disable_member_key(
-        &transaction,
+        &mut transaction,
         tenant_id,
         &Actor {
             user_id: input.user_id,

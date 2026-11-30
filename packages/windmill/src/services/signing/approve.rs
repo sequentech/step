@@ -434,22 +434,14 @@ fn document_signature_details(request: &SigningRequestRow, input: &ApproveInput)
 }
 
 /// The document a server-held signature covers: the SHA-256 its payload
-/// names, and an EML's own signature.
-fn server_held_document_details(
-    request: &SigningRequestRow,
-    document_signature: Option<&[u8]>,
-) -> Value {
+/// names.
+fn server_held_document_details(request: &SigningRequestRow) -> Value {
     match request.action.document() {
-        DocumentKind::Eml => json!({
-            "kind": DocumentKind::Eml,
-            "sha256": request.document_sha256,
-            "signature": document_signature.map(|signature| BASE64.encode(signature)),
-        }),
-        DocumentKind::Pdf => json!({
-            "kind": DocumentKind::Pdf,
-            "sha256": request.document_sha256,
-        }),
         DocumentKind::NoDocument => Value::Null,
+        kind => json!({
+            "kind": kind,
+            "sha256": request.document_sha256,
+        }),
     }
 }
 
@@ -1037,19 +1029,18 @@ async fn approve_in(
     advance_approval(transaction, services, &request, caller, count).await
 }
 
-/// The document a server-held signature covers: `None` for an action
-/// without one. Its bytes are read again and must hash to the SHA-256 the
-/// payload names. `Err` is the refusal's message: this server takes no
-/// signatures of the document's kind, its bytes are not the signed ones,
-/// or certificates already sign the PDF (in revisions of their own).
-async fn server_held_document(
+/// Checks the document a server-held signature covers, for an action with
+/// one: its bytes are read again and must hash to the SHA-256 the payload
+/// names. `Err` is the refusal's message: this server takes no signatures
+/// of the document's kind, or its bytes are not the signed ones.
+async fn check_server_held_document(
     transaction: &Transaction<'_>,
     services: &SigningServices,
     request: &SigningRequestRow,
-) -> SigningResult<Result<Option<Vec<u8>>, &'static str>> {
+) -> SigningResult<Result<(), &'static str>> {
     let kind = request.action.document();
     if kind == DocumentKind::NoDocument {
-        return Ok(Ok(None));
+        return Ok(Ok(()));
     }
     if !services.documents.supports(kind) {
         return Ok(Err(
@@ -1072,7 +1063,7 @@ async fn server_held_document(
     if request.document_sha256.as_deref() != Some(sha256_hex(&bytes).as_str()) {
         return Ok(Err(unreadable));
     }
-    Ok(Ok(Some(bytes)))
+    Ok(Ok(()))
 }
 
 /// Share-locks the server-held keys of the signatures the request counts,
@@ -1347,9 +1338,14 @@ async fn approve_server_held_in(
         )
         .await;
     }
-    if request.action.document() == DocumentKind::Pdf
-        && approvals.iter().any(|approval| !approval.is_server_held())
-    {
+    // A transmission's members sign it with their certificates, and so do
+    // a PDF's once a certificate signed it (in a revision of its own).
+    let certificates_sign = match request.action.document() {
+        DocumentKind::Eml => true,
+        DocumentKind::Pdf => approvals.iter().any(|approval| !approval.is_server_held()),
+        DocumentKind::NoDocument => false,
+    };
+    if certificates_sign {
         let message = "Certificates sign this document; sign it with your certificate.";
         return refusal(
             transaction,
@@ -1362,21 +1358,18 @@ async fn approve_server_held_in(
         )
         .await;
     }
-    let document = match server_held_document(transaction, services, &request).await? {
-        Ok(document) => document,
-        Err(message) => {
-            return refusal(
-                transaction,
-                &request,
-                caller,
-                &SignRefusal::Document.to_string(),
-                message,
-                None,
-                SigningError::invalid(InvalidReason::Document, message),
-            )
-            .await;
-        }
-    };
+    if let Err(message) = check_server_held_document(transaction, services, &request).await? {
+        return refusal(
+            transaction,
+            &request,
+            caller,
+            &SignRefusal::Document.to_string(),
+            message,
+            None,
+            SigningError::invalid(InvalidReason::Document, message),
+        )
+        .await;
+    }
     if let Some(step) =
         counted_certificates(transaction, &request, caller, &approvals, None).await?
     {
@@ -1384,7 +1377,7 @@ async fn approve_server_held_in(
     }
 
     // 3. The member's active key signs the request's payload, which names
-    // the document's SHA-256, and a transmission's EML.
+    // the document's SHA-256.
     let key = member_key(transaction, keys, tenant_id, &caller.user_id).await?;
     let locked = lock_signing_member_keys_for_share(transaction, tenant_id, &[key.id]).await?;
     if !locked
@@ -1424,20 +1417,6 @@ async fn approve_server_held_in(
         Some(&request.id.to_string()),
     )
     .await?;
-    let document_signature = match &document {
-        Some(bytes) if request.action.document() == DocumentKind::Eml => Some(
-            sign_checked(
-                keys,
-                &caller.user_id,
-                MemberKeyPurpose::Document,
-                &key,
-                bytes,
-                Some(&request.id.to_string()),
-            )
-            .await?,
-        ),
-        _ => None,
-    };
     let recorded = insert_server_held_approval(
         transaction,
         &NewServerHeldApproval {
@@ -1451,7 +1430,6 @@ async fn approve_server_held_in(
             member_key_id: key.id,
             spki_sha256: key.spki_sha256.clone(),
             payload_signature: payload_signature.clone(),
-            document_signature: document_signature.clone(),
         },
     )
     .await?;
@@ -1482,7 +1460,7 @@ async fn approve_server_held_in(
             "server_held_key": { "spki_sha256": key.spki_sha256 },
             "signature": BASE64.encode(&payload_signature),
             "algorithm": SignatureAlgorithm::EcdsaP256Sha256.to_string(),
-            "document_signature": server_held_document_details(&request, document_signature.as_deref()),
+            "document_signature": server_held_document_details(&request),
             "auth_time": input.login.auth_time,
             "count": count,
             "required": required,

@@ -264,9 +264,11 @@ pub enum DisableOutcome {
 /// Disables `member`'s server-held key: it signs nothing more, and each
 /// waiting request that counts one of its signatures is cancelled, as for
 /// a revoked certificate. The signing lock of every event with such a
-/// request is taken before the key's row lock.
+/// request is taken before the key's row lock: when the key turns out to
+/// have signed in another event meanwhile, the locks are taken again, in a
+/// new savepoint, with that event too.
 pub async fn disable_member_key(
-    hasura_transaction: &Transaction<'_>,
+    hasura_transaction: &mut Transaction<'_>,
     tenant_id: Uuid,
     member: &Actor,
     reason: &str,
@@ -288,57 +290,65 @@ pub async fn disable_member_key(
             .into_iter()
             .map(|(event, _)| event)
             .collect();
-    for event in &events {
-        lock_signing_event(hasura_transaction, tenant_id, *event).await?;
-    }
-    let Some(current) =
-        lock_signing_member_key_for_update(hasura_transaction, tenant_id, &member.user_id).await?
-    else {
-        return Ok(DisableOutcome::NotFound);
-    };
-    if current.status != MemberKeyStatus::Active {
-        return Ok(DisableOutcome::AlreadyDisabled(current));
-    }
-    let key = disable_signing_member_key(
-        hasura_transaction,
-        tenant_id,
-        current.id,
-        &officer.user_id,
-        officer_name,
-        reason,
-    )
-    .await?
-    .ok_or_else(|| anyhow!("The member's key changed while it was disabled"))?;
-    let cause = format!(
-        "the server-held key of {} that signed it was disabled",
-        member.username
-    );
-    let mut cancelled_requests = vec![];
-    // A request signed in another event before the key's lock (none can
-    // be signed after it) has its event locked here.
-    for (event, request_id) in
-        waiting_requests_signed_by_member_key(hasura_transaction, tenant_id, key.id).await?
-    {
-        if events.insert(event) {
-            lock_signing_event(hasura_transaction, tenant_id, event).await?;
+    // Each round locks more events than the last, so this ends.
+    loop {
+        let savepoint = hasura_transaction
+            .savepoint("disable_member_key")
+            .await
+            .context("Error starting the savepoint that disables the key")?;
+        for event in &events {
+            lock_signing_event(&savepoint, tenant_id, *event).await?;
         }
-        if let Some(request) = cancel_for_revocation(
-            hasura_transaction,
+        let Some(current) =
+            lock_signing_member_key_for_update(&savepoint, tenant_id, &member.user_id).await?
+        else {
+            return Ok(DisableOutcome::NotFound);
+        };
+        if current.status != MemberKeyStatus::Active {
+            return Ok(DisableOutcome::AlreadyDisabled(current));
+        }
+        let signed =
+            waiting_requests_signed_by_member_key(&savepoint, tenant_id, current.id).await?;
+        if signed.iter().any(|(event, _)| !events.contains(event)) {
+            savepoint
+                .rollback()
+                .await
+                .context("Error releasing the locks to take them again")?;
+            events.extend(signed.into_iter().map(|(event, _)| event));
+            continue;
+        }
+        let key = disable_signing_member_key(
+            &savepoint,
             tenant_id,
-            event,
-            request_id,
-            officer,
-            &cause,
+            current.id,
+            &officer.user_id,
+            officer_name,
+            reason,
         )
         .await?
-        {
-            cancelled_requests.push(request);
+        .ok_or_else(|| anyhow!("The member's key changed while it was disabled"))?;
+        let cause = format!(
+            "the server-held key of {} that signed it was disabled",
+            member.username
+        );
+        let mut cancelled_requests = vec![];
+        for (event, request_id) in signed {
+            if let Some(request) =
+                cancel_for_revocation(&savepoint, tenant_id, event, request_id, officer, &cause)
+                    .await?
+            {
+                cancelled_requests.push(request);
+            }
         }
+        savepoint
+            .commit()
+            .await
+            .context("Error keeping the disabled key")?;
+        return Ok(DisableOutcome::Disabled {
+            key,
+            cancelled_requests,
+        });
     }
-    Ok(DisableOutcome::Disabled {
-        key,
-        cancelled_requests,
-    })
 }
 
 /// A member's key as a [`ServerKey`] that signs for one purpose.

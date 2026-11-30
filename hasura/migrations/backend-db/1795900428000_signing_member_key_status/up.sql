@@ -21,31 +21,6 @@ ALTER TABLE sequent_backend.signing_member_key
         END
     ) IS TRUE);
 
--- A server-held key's signature of an action with a document covers the
--- document's SHA-256 through the payload. A transmission's members also
--- sign its EML, so such an approval keeps that signature too; a PDF gets no
--- embedded signature.
-ALTER TABLE sequent_backend.signing_approval
-    DROP CONSTRAINT signing_approval_evidence,
-    ADD CONSTRAINT signing_approval_evidence CHECK ((
-        CASE WHEN member_key_id IS NULL THEN
-            (certificate_id IS NULL) = (certificate_pem IS NULL)
-            AND (certificate_id IS NULL) = (chain_pem IS NULL)
-            AND (certificate_id IS NULL) = (fingerprint_sha256 IS NULL)
-            AND (certificate_id IS NULL) = (holder_sha256 IS NULL)
-            AND (certificate_id IS NULL) = (revocation_status IS NULL)
-        ELSE
-            certificate_id IS NULL AND certificate_pem IS NULL AND chain_pem IS NULL
-            AND fingerprint_sha256 IS NULL AND holder_sha256 IS NULL
-            AND revocation_status IS NULL
-            AND pdf_cms IS NULL
-            AND (document_signature IS NULL
-                 OR octet_length(document_signature) BETWEEN 8 AND 72)
-            AND algorithm = 'ecdsa-p256-sha256'
-            AND octet_length(payload_signature) BETWEEN 8 AND 72
-        END
-    ) IS TRUE);
-
 -- Disabling a key is an officer's decision, logged as their change. A key's
 -- creation, which carries the wrapped key, is not logged this way.
 CREATE TRIGGER audit_change AFTER UPDATE ON sequent_backend.signing_member_key

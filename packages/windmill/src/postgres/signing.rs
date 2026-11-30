@@ -818,19 +818,12 @@ impl TryFrom<Row> for SigningApprovalRow {
             approval.revocation_status.is_some(),
         ];
         let certificateless = approval.is_direct_demo() || approval.is_server_held();
-        // A server-held key also signs a transmission's EML; no
-        // certificate-free signature embeds one in a PDF.
-        let document_evidence = if approval.is_server_held() {
-            approval.pdf_cms.is_none()
-        } else {
-            !approval.is_direct_demo()
-                || (approval.document_signature.is_none() && approval.pdf_cms.is_none())
-        };
         anyhow::ensure!(
             !(approval.initialize_direct_proof.is_some() && approval.action_direct_proof.is_some())
                 && !(approval.is_direct_demo() && approval.is_server_held())
                 && has_cert.iter().all(|present| *present != certificateless)
-                && document_evidence,
+                && (!certificateless
+                    || (approval.document_signature.is_none() && approval.pdf_cms.is_none())),
             "Invalid mixed signing approval evidence"
         );
         Ok(approval)
@@ -874,9 +867,6 @@ pub struct NewServerHeldApproval {
     pub spki_sha256: String,
     /// DER ECDSA P-256 with SHA-256 of the request's canonical payload.
     pub payload_signature: Vec<u8>,
-    /// DER ECDSA P-256 with SHA-256 of the request's EML, for an action
-    /// that signs one.
-    pub document_signature: Option<Vec<u8>>,
 }
 
 /// Records a server-held key's signature, or `None` when the request
@@ -891,9 +881,8 @@ pub async fn insert_server_held_approval(
         .query_opt(
             "INSERT INTO sequent_backend.signing_approval
                  (tenant_id, election_event_id, request_id, user_id, username, display_name,
-                  auth_time, member_key_id, spki_sha256, algorithm, payload_signature,
-                  document_signature)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                  auth_time, member_key_id, spki_sha256, algorithm, payload_signature)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
              ON CONFLICT DO NOTHING
              RETURNING *",
             &[
@@ -908,7 +897,6 @@ pub async fn insert_server_held_approval(
                 &approval.spki_sha256,
                 &SignatureAlgorithm::EcdsaP256Sha256.to_string(),
                 &approval.payload_signature,
-                &approval.document_signature,
             ],
         )
         .await

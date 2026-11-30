@@ -10,20 +10,19 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 Some servers hold a signing key for each signer. On those servers, a signer signs a
 protected action without a certificate file, such as **Start voting**, **Close voting**,
-the election returns, the reports or the transmission of results: the signer checks the
-request, signs in again with their second factor, and the server signs with the key it
-holds for them.
+the election returns or the reports: the signer checks the request, signs in again with
+their second factor, and the server signs with the key it holds for them.
 
-For an action that signs a document (a PDF, or the EML of a transmission), the key signs
-the document's SHA-256, which the dialog shows. A document changed by a single byte no
-longer matches that signature. The PDF is released exactly as it was signed, without a
-signature inside it: who signed it, and with which key, is in the request and the signing
-log.
+For an action that signs a PDF, such as the election returns or a report, the key signs
+the PDF's SHA-256, which the dialog shows. A PDF changed by a single byte no longer
+matches that signature. The PDF is released exactly as it was signed, without a signature
+inside it: who signed it, and with which key, is in the request and the signing log.
 
 The certificate file stays, as described in
 [Signing a protected action](./05-election_management_election-event_signatures_signing.md):
 
 - on a server that doesn't hold signers' keys;
+- for the transmission of results;
 - for a PDF that someone already signed with a certificate file: one PDF carries one kind
   of signature, so the next signers use their certificate file too.
 

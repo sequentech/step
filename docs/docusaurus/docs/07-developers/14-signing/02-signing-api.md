@@ -71,15 +71,14 @@ service with `SIGNING_HSM_URL`, `SIGNING_HSM_CA`, `SIGNING_HSM_CLIENT_CERT` and
 `SIGNING_HSM_CLIENT_KEY`; with no URL, `signingServerHeldSigning` answers `not-configured` and
 `signingApproveServerHeld` is `forbidden`.
 
-With a document, the canonical payload names its SHA-256 (`document_sha256` for a PDF,
-`eml_sha256` for a transmission's EML), so the key's signature covers those exact bytes.
-Harvest reads the document again before signing and refuses one whose SHA-256 isn't the
-request's. For the EML the service also signs the bytes themselves (purpose
-`step-signing-document`), kept as the approval's `document_signature`. A PDF that server-held
-keys sign gets no embedded signature: it is released exactly as held, once its release finds
-each approval valid under its member's key and the PDF's SHA-256 unchanged. One PDF takes one
-kind of signature: after a certificate signed it, a server-held key is `invalid` with reason
-`document`, and so is a certificate after a server-held key. A member key disabled with
+For a PDF, the canonical payload names its SHA-256 (`document_sha256`), so the key's
+signature covers those exact bytes. Harvest reads the PDF again before signing and refuses
+one whose SHA-256 isn't the request's. A PDF that server-held keys sign gets no embedded
+signature: it is released exactly as held, once its release finds each approval valid under
+its member's key and the PDF's SHA-256 unchanged. One PDF takes one kind of signature: after
+a certificate signed it, a server-held key is `invalid` with reason `document`, and so is a
+certificate after a server-held key. A transmission's members sign it with their
+certificates: a server-held key is `invalid` with reason `document` there too. A member key disabled with
 `signingDisableMemberKey` (below) signs nothing (`signing-refused`, check `not-revoked`), and
 disabling it cancels the waiting requests it signed (`certificate-revoked`); a member with no
 key is `not-found`, and a key already disabled a `conflict`.
