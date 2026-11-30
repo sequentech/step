@@ -16100,7 +16100,7 @@ sentence-case@^3.0.4:
 
 "sequent-election-config@file:./admin-portal/rust/sequent-election-config-0.1.0.tgz":
   version "0.1.0"
-  resolved "file:./admin-portal/rust/sequent-election-config-0.1.0.tgz#c79e4c71d2dfd661c22a962ac33bb1c624aa7626"
+  resolved "file:./admin-portal/rust/sequent-election-config-0.1.0.tgz#aad62c2fb79732012ec362adbc84c368c5a5a3af"
 
 serialize-javascript@^6.0.0, serialize-javascript@^6.0.2, serialize-javascript@^7.0.5:
   version "7.1.1"
