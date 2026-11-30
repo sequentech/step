@@ -76,6 +76,7 @@ import {
     differenceText,
     differingFields,
     displayValue,
+    enrolledVoterId,
     initials,
     joinList,
     jointNames,
@@ -83,6 +84,7 @@ import {
     rankCandidates,
     searchFilters,
     voterName,
+    voterNameAndUsername,
     waitingTime,
 } from "./approvalReview"
 import {
@@ -218,9 +220,6 @@ const Footer = styled("div")(({theme}) => ({
     boxShadow: "0 -2px 6px rgba(15, 5, 76, 0.08)",
 }))
 
-/** An application stored under no voter yet. */
-const NO_APPLICANT = "null"
-
 /** The voter an approved enrollment admitted, linked to the Voters tab filtered to them. */
 const AdmittedVoterLink: React.FC<{electionEventId: string; voterId: string}> = ({
     electionEventId,
@@ -237,7 +236,6 @@ const AdmittedVoterLink: React.FC<{electionEventId: string; voterId: string}> = 
     if (!voter?.username) {
         return null
     }
-    const name = voterName(voter)
     return (
         <Box sx={{marginTop: "12px"}}>
             <Overline sx={{margin: "0 0 4px"}}>
@@ -250,7 +248,7 @@ const AdmittedVoterLink: React.FC<{electionEventId: string; voterId: string}> = 
                 color="inherit"
                 sx={{fontWeight: 600}}
             >
-                {name === voter.username ? name : `${name} (${voter.username})`}
+                {voterNameAndUsername(voter)}
             </Link>
         </Box>
     )
@@ -413,10 +411,7 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
     const canOpenVoters =
         authContext.isAuthorized(true, tenantId, IPermissions.ELECTION_EVENT_VOTERS_TAB) &&
         authContext.isAuthorized(true, tenantId, IPermissions.VOTER_READ)
-    const admittedVoterId =
-        isAccepted && task.applicant_id && task.applicant_id !== NO_APPLICANT
-            ? task.applicant_id
-            : null
+    const admittedVoterId = enrolledVoterId(task)
     const formatDate = (value: string | null | undefined, withTime = true) =>
         value
             ? new Date(value).toLocaleString(i18n.language, {

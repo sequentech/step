@@ -84,6 +84,24 @@ it("doesn't interpret unknown actions, malformed details, or other signed statem
     expect(message.statement?.head?.description).toBe("The original signed sentence")
 })
 
+it("describes an expired request, and no step of a request that is not informational", () => {
+    expect(describeRow("SigningRequestExpired", {})).toBe("expired label")
+    expect(describeRow("SigningRequestCreated", {}, "SYSTEM", "ERROR")).toBeNull()
+})
+
+it("doesn't read details that are not a JSON object", () => {
+    const kind = "SigningRequestCreated"
+    for (const details_json of ["[1]", "not json"]) {
+        const message: ILogMessage = {
+            statement: {
+                head: {kind, event_type: "SYSTEM", log_type: "INFO"},
+                body: {Signing: {kind, event_type: "SYSTEM", log_type: "INFO", details_json}},
+            },
+        }
+        expect(signingActivityDescription(t, kind, message)).toBeNull()
+    }
+})
+
 it("names the support reference of a voter approval, when the details hold a well-formed one", () => {
     const approval = {action: "approve-voter", support_reference: "7F3A-91C2"}
     expect(describeRow("SigningRequestCreated", approval)).toBe(
