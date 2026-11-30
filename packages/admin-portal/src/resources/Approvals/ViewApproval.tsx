@@ -54,7 +54,7 @@ import {USER_PROFILE_ATTRIBUTES} from "@/queries/GetUserProfileAttributes"
 import {getAttributeLabel} from "@/services/UserService"
 import {ApplicationsError, IApplicationsStatus, RejectReason} from "@/types/applications"
 import {IPermissions} from "@/types/keycloak"
-import {voterLinkSearch} from "../User/voterLink"
+import {voterLinkTarget} from "../User/voterLink"
 import {ApprovalStatusChip} from "./ApprovalChips"
 import {ApprovalVoterStep, NO_VOTER} from "./ApprovalVoterStep"
 import {convertToCamelCase} from "./UtilsApprovals"
@@ -232,7 +232,7 @@ const AdmittedVoterLink: React.FC<{electionEventId: string; voterId: string}> = 
         pagination: {page: 1, perPage: 1},
         sort: {field: "id", order: "ASC"},
     })
-    const voter = data?.[0]
+    const voter = data?.find((candidate) => candidate.id === voterId)
     if (!voter?.username) {
         return null
     }
@@ -243,7 +243,7 @@ const AdmittedVoterLink: React.FC<{electionEventId: string; voterId: string}> = 
             </Overline>
             <Link
                 component={RouterLink}
-                to={{search: voterLinkSearch(voter.username)}}
+                to={voterLinkTarget(electionEventId, voter.username)}
                 title={String(t("approvalsScreen.review.openVoter"))}
                 color="inherit"
                 sx={{fontWeight: 600}}

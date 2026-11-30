@@ -702,7 +702,7 @@ export const ApprovedEnrollment: Story = {
         const voter = await canvas.findByRole("link", {name: "Robert Example (bob.example)"})
         expect(voter).toHaveAttribute(
             "href",
-            expect.stringContaining("tabId=voters&voter=bob.example")
+            `/sequent_backend_election_event/${EVENT_ID}?tabId=voters&voter=bob.example`
         )
         expect(listFilters("user")).toEqual([
             {tenant_id: TENANT_ID, election_event_id: EVENT_ID, user_ids: [BOB_VOTER_ID]},

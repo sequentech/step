@@ -68,7 +68,14 @@ pub fn voter_approval(request: &SigningRequestRow) -> Option<VoterApprovalSubjec
     if request.action != SigningAction::ApproveVoter {
         return None;
     }
-    subject_of(request).ok()
+    match subject_of(request) {
+        Ok(subject) => Some(subject),
+        Err(error) => {
+            warn!(request_id = %request.id,
+                "Could not read what an approve-voter request signs: {error:#}");
+            None
+        }
+    }
 }
 
 /// What the steps of a voter approval log besides the request's details: the

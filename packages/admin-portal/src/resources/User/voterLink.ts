@@ -12,6 +12,12 @@ export const VOTER_LINK_PARAM = "voter"
 export const voterLinkSearch = (username: string): string =>
     `?${new URLSearchParams({tabId: VOTERS_TAB_ID, [VOTER_LINK_PARAM]: username}).toString()}`
 
+/** The event page's Voters tab on the voter `username`, from any page. */
+export const voterLinkTarget = (electionEventId: string, username: string) => ({
+    pathname: `/sequent_backend_election_event/${electionEventId}`,
+    search: voterLinkSearch(username),
+})
+
 /** The voter a link to the Voters tab names, if any. */
 export const voterInLink = (search: string): string | null =>
     new URLSearchParams(search).get(VOTER_LINK_PARAM)?.trim() || null
