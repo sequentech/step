@@ -12,7 +12,7 @@ use crate::postgres::area::get_area_by_id;
 use crate::postgres::election_event::get_election_event_by_id;
 use crate::services::database::get_hasura_pool;
 use crate::services::insert_cast_vote::CastVoteError;
-use crate::services::signing::member_keys::HttpMemberKeyService;
+use crate::services::signing::member_keys::{HsmServiceSettings, HttpMemberKeyService};
 use anyhow::{anyhow, bail, Context, Result};
 use async_trait::async_trait;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -31,6 +31,22 @@ use strum_macros::Display;
 use tracing::instrument;
 use voting_crypto::signing::VerificationKey;
 use voting_crypto::voter_key::{VoterKeyAlgorithm, VoterVerificationKey};
+
+/// The URL of the HSM service that signs voter credentials.
+pub const VOTER_CREDENTIAL_HSM_URL: &str = "VOTER_CREDENTIAL_HSM_URL";
+/// The PEM file of the CA that issued the service's certificate.
+pub const VOTER_CREDENTIAL_HSM_CA: &str = "VOTER_CREDENTIAL_HSM_CA";
+/// The PEM file of the platform's client certificate.
+pub const VOTER_CREDENTIAL_HSM_CLIENT_CERT: &str = "VOTER_CREDENTIAL_HSM_CLIENT_CERT";
+/// The PEM file of the platform's PKCS#8 client key.
+pub const VOTER_CREDENTIAL_HSM_CLIENT_KEY: &str = "VOTER_CREDENTIAL_HSM_CLIENT_KEY";
+
+const VOTER_CREDENTIAL_HSM: HsmServiceSettings = HsmServiceSettings {
+    url: VOTER_CREDENTIAL_HSM_URL,
+    ca: VOTER_CREDENTIAL_HSM_CA,
+    client_cert: VOTER_CREDENTIAL_HSM_CLIENT_CERT,
+    client_key: VOTER_CREDENTIAL_HSM_CLIENT_KEY,
+};
 
 const KEYS_CREATE_PATH: &str = "/v1/keys/create";
 const KEYS_DESCRIBE_PATH: &str = "/v1/keys/describe";
@@ -106,7 +122,7 @@ fn issuer_of(record: &KeyRecord) -> Result<VoterCredentialIssuer> {
     })
 }
 
-/// The HSM service the platform's settings name (`SIGNING_HSM_URL`).
+/// The HSM service [`VOTER_CREDENTIAL_HSM_URL`] names.
 struct HsmCredentialSigner {
     service: HttpMemberKeyService,
     issuer: OnceLock<VoterCredentialIssuer>,
@@ -181,12 +197,13 @@ impl CredentialSigner for HsmCredentialSigner {
 
 static SIGNER: OnceLock<Arc<HsmCredentialSigner>> = OnceLock::new();
 
-/// The HSM the platform's settings name, or `None` where they name none.
+/// The HSM service [`VOTER_CREDENTIAL_HSM_URL`] names, or `None` where it
+/// is unset.
 pub fn configured_signer() -> Result<Option<Arc<dyn CredentialSigner>>> {
     if let Some(signer) = SIGNER.get() {
         return Ok(Some(signer.clone()));
     }
-    let Some(service) = HttpMemberKeyService::from_env()? else {
+    let Some(service) = HttpMemberKeyService::from_settings(&VOTER_CREDENTIAL_HSM)? else {
         return Ok(None);
     };
     let signer = SIGNER.get_or_init(|| {
