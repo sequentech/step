@@ -695,6 +695,7 @@ pub async fn clear_election_keys_ceremony(
     Ok(())
 }
 
+/// Records whether the Post's initialization report was generated.
 #[instrument(err, skip(hasura_transaction))]
 pub async fn set_election_initialization_report_generated(
     hasura_transaction: &Transaction<'_>,
@@ -729,7 +730,7 @@ pub async fn set_election_initialization_report_generated(
             ],
         )
         .await
-        .map_err(|err| anyhow!("Error running the set_election_keys_ceremony query: {err}"))?;
+        .context("Error running the set_election_initialization_report_generated query")?;
 
     Ok(())
 }

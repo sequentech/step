@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, Local};
 use deadpool_postgres::Transaction;
 use ordered_float::NotNan;
@@ -262,6 +262,8 @@ pub async fn get_results_area_contest(
     }
 }
 
+/// Inserts the results of each contest in each area into the results event
+/// `results_event_id`, returning the rows inserted.
 #[instrument(err, skip(hasura_transaction, area_contests))]
 pub async fn insert_results_area_contests(
     hasura_transaction: &Transaction<'_>,
@@ -465,7 +467,7 @@ pub async fn insert_results_area_contests(
     let rows: Vec<Row> = hasura_transaction
         .query(&statement, &[&json_data])
         .await
-        .map_err(|err| anyhow!("Error inserting rows: {}", err))?;
+        .context("Error inserting the results_area_contest rows")?;
 
     let values: Vec<ResultsAreaContest> = rows
         .into_iter()
