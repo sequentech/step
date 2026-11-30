@@ -1136,7 +1136,7 @@ impl BatchLookups for DbLookups<'_, '_> {
         let log = ensure_tenant_log(self.hasura, tenant_id)
             .await
             .context("Error getting the tenant log")?;
-        let signer = ElectoralLog::for_system_with_signing_key(&log.board, &log.system_key);
+        let signer = ElectoralLog::for_system_with_signer(&log.board, log.system.clone());
         Ok(Some((log.board, signer)))
     }
 
@@ -1181,7 +1181,7 @@ impl BatchLookups for DbLookups<'_, '_> {
         let log = ensure_tenant_log(self.hasura, tenant_id)
             .await
             .context("Error getting the tenant log")?;
-        let system_pk = voting_crypto::signing::VerificationKey::from_sk(&log.system_key)?;
+        let system_pk = log.system_public_key;
         let mut query = LogQuery::default();
         query.filters.push(Filter::Text(
             TextColumn::StatementKind,

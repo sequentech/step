@@ -8,7 +8,9 @@
 //! for the board it was made for, the setting can't
 //! change once a key exists, and an export's key record is restored only for
 //! the board and key it was made for. Software events keep today's
-//! behaviour.
+//! behaviour. A tenant's log made under the `external` setting is signed by
+//! the installed signer from its first entry, and a log keeps the key it was
+//! made with.
 //!
 //! The signer here is an in-memory stand-in: that the real signer is
 //! idempotent is shown with the installation's own adapter, not here.
@@ -20,6 +22,7 @@ use std::io::Write;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::{anyhow, Result};
+use sequent_core::ballot::ElectoralLogSignerPolicy;
 use serde_json::json;
 use uuid::Uuid;
 use voting_crypto::signing::{SigningKey, VerificationKey};
@@ -572,6 +575,205 @@ async fn software_events_keep_todays_keys_and_skip_keyless_boards() -> Result<()
             .await
             .is_err()
     );
+    tx.rollback().await?;
+    Ok(())
+}
+
+/// An entry as every log signature covers it: a v3 signed message.
+fn entry() -> Vec<u8> {
+    electoral_log::signature::signed_message(electoral_log::signature::Domain::Statement, b"entry")
+}
+
+/// Whether the installed signer made a key for the tenant's log.
+fn has_tenant_key(fake: &FakeSigners, tenant_id: &str, board: &str) -> bool {
+    fake.keys.lock().unwrap().contains_key(&(
+        tenant_id.to_string(),
+        String::new(),
+        board.to_string(),
+    ))
+}
+
+#[tokio::test]
+#[ignore = "isolated migrated PostgreSQL and synthetic EnvVarMasterSecret only"]
+async fn a_tenant_log_made_under_external_is_signed_by_the_installed_signer_only() -> Result<()> {
+    check_env()?;
+    let fake = fake();
+    let pool = schema::pool().await;
+    let mut db = pool.get().await?;
+    let tx = db.transaction().await?;
+    let tenant_id = tenant(&tx).await?;
+    let log =
+        boards::ensure_tenant_log_as(&tx, &tenant_id, ElectoralLogSignerPolicy::EXTERNAL).await?;
+    assert_eq!(log.board, boards::tenant_board(&tenant_id)?);
+
+    // The record is the signer's key for the tenant's board, with no event.
+    let boards::BoardIdentity::External(key) =
+        boards::get_board_identity(&tx, &tenant_id, None, &log.board).await?
+    else {
+        return Err(anyhow!("the tenant log has a software key"));
+    };
+    assert_eq!(
+        key.origin,
+        BoardOrigin {
+            tenant_id: tenant_id.clone(),
+            election_event_id: String::new(),
+            board_name: log.board.clone()
+        }
+    );
+    assert_eq!(key.verification_key()?, log.system_public_key);
+    assert!(has_tenant_key(&fake, &tenant_id, &log.board));
+
+    // Its entries are signed with that key, and no software key exists.
+    let entry = entry();
+    log.system_public_key
+        .verify(&log.system.sign(&entry)?, &entry)?;
+    let signer = boards::get_board_signer(&tx, &tenant_id, None, &log.board).await?;
+    log.system_public_key
+        .verify(&signer.sign(&entry)?, &entry)?;
+    assert_eq!(
+        boards::get_board_public_key(&tx, &tenant_id, None, &log.board).await?,
+        log.system_public_key
+    );
+    assert!(
+        boards::get_board_signing_key(&tx, &tenant_id, None, &log.board)
+            .await
+            .is_err()
+    );
+
+    // A tenant log statement verifies with the log's key, and with no other.
+    let admin_key = "MCowBQYDK2VwAyEA";
+    let announcement = windmill::services::electoral_log_outbox::admin_key_announcement(
+        &log.system,
+        &tenant_id,
+        "admin",
+        None,
+        admin_key,
+    )?;
+    windmill::services::electoral_log_outbox::checked_announcement(
+        &announcement,
+        &tenant_id,
+        "admin",
+        admin_key,
+        &log.system_public_key,
+    )?;
+    let other = VerificationKey::from_sk(&SigningKey::generate()?)?;
+    assert!(
+        windmill::services::electoral_log_outbox::checked_announcement(
+            &announcement,
+            &tenant_id,
+            "admin",
+            admin_key,
+            &other,
+        )
+        .is_err()
+    );
+
+    // Asked again, under either setting, the log keeps that key.
+    for policy in [
+        ElectoralLogSignerPolicy::EXTERNAL,
+        ElectoralLogSignerPolicy::SOFTWARE,
+    ] {
+        let again = boards::ensure_tenant_log_as(&tx, &tenant_id, policy).await?;
+        assert_eq!(again.system_public_key, log.system_public_key, "{policy}");
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "isolated migrated PostgreSQL and synthetic EnvVarMasterSecret only"]
+async fn a_software_tenant_log_keeps_its_key_when_the_setting_turns_external() -> Result<()> {
+    check_env()?;
+    let fake = fake();
+    let pool = schema::pool().await;
+    let mut db = pool.get().await?;
+    let tx = db.transaction().await?;
+    let tenant_id = tenant(&tx).await?;
+    let software =
+        boards::ensure_tenant_log_as(&tx, &tenant_id, ElectoralLogSignerPolicy::SOFTWARE).await?;
+    let kept =
+        boards::ensure_tenant_log_as(&tx, &tenant_id, ElectoralLogSignerPolicy::EXTERNAL).await?;
+    assert_eq!(kept.system_public_key, software.system_public_key);
+    let entry = entry();
+    software
+        .system_public_key
+        .verify(&kept.system.sign(&entry)?, &entry)?;
+    assert!(matches!(
+        boards::get_board_identity(&tx, &tenant_id, None, &kept.board).await?,
+        boards::BoardIdentity::Software(_)
+    ));
+    assert!(
+        !has_tenant_key(&fake, &tenant_id, &kept.board),
+        "no external key was made"
+    );
+    tx.rollback().await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "isolated migrated PostgreSQL and synthetic EnvVarMasterSecret only"]
+async fn a_tenant_log_uses_only_its_own_record_and_a_single_key() -> Result<()> {
+    check_env()?;
+    fake();
+    let pool = schema::pool().await;
+    let mut db = pool.get().await?;
+    let tx = db.transaction().await?;
+
+    // Another tenant's record, moved to this tenant's place in the vault, is
+    // refused for signing and for verification alike.
+    let first = tenant(&tx).await?;
+    let second = tenant(&tx).await?;
+    let first_log =
+        boards::ensure_tenant_log_as(&tx, &first, ElectoralLogSignerPolicy::EXTERNAL).await?;
+    let second_board = boards::tenant_board(&second)?;
+    tx.execute(
+        "UPDATE sequent_backend.secret SET tenant_id = $2::text::uuid, key = $4 \
+         WHERE tenant_id = $1::text::uuid AND election_event_id IS NULL AND key = $3",
+        &[
+            &first,
+            &second,
+            &signers::board_key_path(&first_log.board),
+            &signers::board_key_path(&second_board),
+        ],
+    )
+    .await?;
+    for error in [
+        boards::ensure_tenant_log_as(&tx, &second, ElectoralLogSignerPolicy::EXTERNAL)
+            .await
+            .err(),
+        boards::get_board_public_key(&tx, &second, None, &second_board)
+            .await
+            .err(),
+    ] {
+        let error = error.expect("a moved record is refused");
+        assert!(format!("{error:#}").contains("another board"), "{error:#}");
+    }
+
+    // A log with both a software key and an external record is refused:
+    // either could be the key its entries were signed with.
+    let third = tenant(&tx).await?;
+    let third_log =
+        boards::ensure_tenant_log_as(&tx, &third, ElectoralLogSignerPolicy::SOFTWARE).await?;
+    let record =
+        signers::ExternalLogSigners::create_board_signer(&*fake(), &third, "", &third_log.board)?;
+    windmill::services::vault::save_secret(
+        &tx,
+        &third,
+        None,
+        &signers::board_key_path(&third_log.board),
+        &serde_json::to_string(&record)?,
+    )
+    .await?;
+    for policy in [
+        ElectoralLogSignerPolicy::SOFTWARE,
+        ElectoralLogSignerPolicy::EXTERNAL,
+    ] {
+        let error = boards::ensure_tenant_log_as(&tx, &third, policy)
+            .await
+            .err()
+            .expect("two keys for one log are refused");
+        assert!(format!("{error:#}").contains("both"), "{error:#}");
+    }
     tx.rollback().await?;
     Ok(())
 }
