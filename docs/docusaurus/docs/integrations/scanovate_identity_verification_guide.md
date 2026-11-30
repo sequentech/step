@@ -136,9 +136,13 @@ Some design decisions to be aware of:
   offers **Try again**, **Start over** and **Back**. A small mark over a corner
   of the camera (`.auth-fullscreen-brand`: the logo and the portal's name)
   says whose page it is; a realm restyles it with its login CSS
-  (`loginCustomCss`), as it does the header, and on narrow windows sets
-  `--auth-fullscreen-brand-height` to the height of its mark so that the
-  page's own messages stay above it.
+  (`loginCustomCss`), as it does the header. The mark is as wide as what the
+  realm puts in it, short of the close button, and the page measures it as
+  drawn: the camera switch sits under it, the step's title and instructions
+  below it on a translucent panel, and the page's own messages above it when
+  it is at the bottom. A realm no longer needs to say how tall its mark is
+  (`--auth-fullscreen-brand-height` is only used until the page has measured
+  it).
 - **Buttons stay in view.** The buttons that move the voter on (Register on
   the enrollment form, Start, Submit on the code page, Confirm and enroll, Try
   again) and the submit button of every FreeMarker form stay at the bottom of

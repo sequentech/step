@@ -911,16 +911,23 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
     height: 100%;
     border: 0;
 }
-/* Whose page this is, over a corner of the camera (Template, fullscreen layout). */
+/*
+ * Whose page this is, over a corner of the camera (Template, fullscreen layout).
+ * As wide as what a realm's CSS puts in it, short of the close button across
+ * the top; Template measures it as drawn (fullscreenBrand.ts), and the
+ * camera's controls keep clear of it.
+ */
 .sequent-auth .auth-fullscreen-brand {
     position: fixed;
-    top: 16px;
-    left: 16px;
+    top: max(16px, env(safe-area-inset-top));
+    left: max(16px, env(safe-area-inset-left));
     z-index: 1301;
+    box-sizing: border-box;
     display: flex;
     align-items: center;
     gap: 10px;
-    max-width: calc(50% - 150px);
+    width: max-content;
+    max-width: calc(100% - 100px);
     padding: 8px 12px;
     border-radius: 10px;
     background: rgba(23, 52, 73, 0.88);
@@ -937,13 +944,15 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
     height: 20px;
 }
 .sequent-auth .auth-fullscreen-brand-context {
+    min-width: 0;
+    overflow-wrap: anywhere;
     padding-inline-start: 10px;
     border-inline-start: 1px solid rgba(255, 255, 255, 0.35);
 }
 /* What Keycloak has to say before the scan, out of the way of Scanovate's page. */
 .sequent-auth .scanovate-window-note {
     position: absolute;
-    bottom: 16px;
+    bottom: max(16px, calc(var(--auth-fullscreen-brand-bottom, 0px) + 12px));
     left: 50%;
     z-index: 1;
     box-sizing: border-box;
@@ -967,14 +976,25 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
 /*
  * The other camera, in the same corner of every camera step that has a choice,
  * however the device is held. Under the mark of whose page it is, which is
- * drawn over the camera window: a realm with a taller mark says how tall, with
- * the variable. Placed in the window and not in the camera's box, and on a
- * layer of its own, so that a browser that draws the camera late, after a
- * turn of the device, does not draw it over the switch.
+ * drawn over the camera window, as far down as Template measured it reach
+ * (until it has, as tall as a realm says it is, with the variable). Placed in
+ * the window and not in the camera's box, and on a layer of its own, so that
+ * a browser that draws the camera late, after a turn of the device, does not
+ * draw it over the switch.
  */
 .sequent-auth .scanovate-camera-switch {
     position: fixed;
-    top: calc(16px + var(--auth-fullscreen-brand-height, 40px) + 8px);
+    top: max(
+        10px,
+        env(safe-area-inset-top),
+        calc(
+            var(
+                    --auth-fullscreen-brand-top,
+                    calc(16px + var(--auth-fullscreen-brand-height, 40px))
+                ) +
+                8px
+        )
+    );
     left: max(16px, env(safe-area-inset-left));
     z-index: 2;
     display: grid;
@@ -1024,15 +1044,34 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
 .sequent-auth .scanovate-holding video[hidden] {
     display: none;
 }
+/*
+ * The step's title and instructions, under the mark and between the switch and
+ * the close button, on a panel that reads over any picture and lets the camera
+ * show through.
+ */
 .sequent-auth .scanovate-window-heading {
     position: absolute;
-    top: 0;
+    top: max(
+        12px,
+        env(safe-area-inset-top),
+        calc(
+            var(
+                    --auth-fullscreen-brand-top,
+                    calc(16px + var(--auth-fullscreen-brand-height, 40px))
+                ) +
+                8px
+        )
+    );
     left: 50%;
     box-sizing: border-box;
-    width: min(720px, 100% - 380px);
-    padding: 20px 0 28px;
+    width: max-content;
+    max-width: min(640px, calc(100% - 168px));
+    padding: 12px 20px 14px;
+    border-radius: 12px;
+    background: rgba(23, 52, 73, 0.72);
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
     text-align: center;
-    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.7);
     transform: translateX(-50%);
     pointer-events: none;
 }
@@ -1074,7 +1113,7 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
 .sequent-auth .scanovate-holding-status,
 .sequent-auth .scanovate-holding-actions {
     position: absolute;
-    bottom: 24px;
+    bottom: max(24px, calc(var(--auth-fullscreen-brand-bottom, 0px) + 12px));
     left: 50%;
     box-sizing: border-box;
     width: max-content;
@@ -1121,18 +1160,28 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
         max-width: calc(100% - 24px);
         transform: translateX(-50%);
     }
-    /* Above the mark: a realm with a taller one says how tall, with the variable. */
+    /* Above the mark, as far up as Template measured it reach (until then, as tall as a realm says). */
     .sequent-auth .scanovate-window-note,
     .sequent-auth .scanovate-holding-status,
     .sequent-auth .scanovate-holding-actions {
-        bottom: calc(
-            max(12px, env(safe-area-inset-bottom)) + var(--auth-fullscreen-brand-height, 40px) +
-                12px
+        bottom: max(
+            24px,
+            calc(
+                var(
+                        --auth-fullscreen-brand-bottom,
+                        calc(
+                            max(12px, env(safe-area-inset-bottom)) +
+                                var(--auth-fullscreen-brand-height, 40px)
+                        )
+                    ) +
+                    12px
+            )
         );
     }
     .sequent-auth .scanovate-window-heading {
-        width: calc(100% - 140px);
-        padding-top: 14px;
+        top: max(12px, env(safe-area-inset-top), calc(var(--auth-fullscreen-brand-top, 0px) + 8px));
+        max-width: calc(100% - 152px);
+        padding: 10px 14px 12px;
     }
     .sequent-auth .scanovate-window-heading h1 {
         font-size: 20px;
@@ -1143,9 +1192,9 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
     .sequent-auth .scanovate-holding-status p {
         font-size: 18px;
     }
-    /* The mark is at the bottom here: the corner is free. */
+    /* The mark is at the bottom here: the corner is free, unless a realm moved the mark there. */
     .sequent-auth .scanovate-camera-switch {
-        top: max(10px, env(safe-area-inset-top));
+        top: max(10px, env(safe-area-inset-top), calc(var(--auth-fullscreen-brand-top, 0px) + 8px));
         left: max(10px, env(safe-area-inset-left));
     }
 }
