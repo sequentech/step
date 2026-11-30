@@ -66,7 +66,10 @@ file. Harvest keeps each member's key as the signing service hands it out, wrapp
 it with the member's first such signature; the service signs the canonical payload, and
 Harvest checks the signature against the member's public key before recording it. The
 approval has `member_key_id` and no certificate, and its `SigningRequestSigned` entry carries
-`server_held_key.spki_sha256`, the signature and `auth_time`.
+`server_held_key.spki_sha256`, the signature and `auth_time`. Harvest reaches the
+service with `SIGNING_HSM_URL`, `SIGNING_HSM_CA`, `SIGNING_HSM_CLIENT_CERT` and
+`SIGNING_HSM_CLIENT_KEY`; with no URL, `signingServerHeldSigning` answers `not-configured` and
+`signingApproveServerHeld` is `forbidden`.
 
 With a document, the canonical payload names its SHA-256 (`document_sha256` for a PDF,
 `eml_sha256` for a transmission's EML), so the key's signature covers those exact bytes.
@@ -79,9 +82,7 @@ kind of signature: after a certificate signed it, a server-held key is `invalid`
 `document`, and so is a certificate after a server-held key. A member key disabled with
 `signingDisableMemberKey` (below) signs nothing (`signing-refused`, check `not-revoked`), and
 disabling it cancels the waiting requests it signed (`certificate-revoked`); a member with no
-key is `not-found`, and a key already disabled a `conflict`. Harvest reaches the service with `SIGNING_HSM_URL`, `SIGNING_HSM_CA`, `SIGNING_HSM_CLIENT_CERT` and
-`SIGNING_HSM_CLIENT_KEY`; with no URL, `signingServerHeldSigning` answers `not-configured` and
-`signingApproveServerHeld` is `forbidden`.
+key is `not-found`, and a key already disabled a `conflict`.
 
 `signingPdfPrepare` gives the same answer again for the same signer, certificate and latest
 revision; another certificate on the same revision within a few seconds is a `conflict`.

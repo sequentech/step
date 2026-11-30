@@ -5911,7 +5911,7 @@ const englishTranslation = {
             serverHeld: {
                 note: "The server signs with the signing key it holds for you. Before it signs, you sign in again with your password.",
                 noteDocument:
-                    "The server signs this document's SHA-256 with the signing key it holds for you. Before it signs, you sign in again with your password.",
+                    "The server signs this document's SHA-256 with the signing key it holds for you. Before it signs, you sign in again with your second factor.",
                 signingIn: "Signing in…",
                 signedWithKey: "With your server-held signing key",
                 freshLogin:

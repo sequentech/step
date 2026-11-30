@@ -5467,7 +5467,7 @@ const tagalogTranslation: TranslationType = {
             serverHeld: {
                 note: "Pipirma ang server gamit ang signing key na iniingatan nito para sa iyo. Bago ito pumirma, mag-sign in ka ulit gamit ang iyong password.",
                 noteDocument:
-                    "Pinipirmahan ng server ang SHA-256 ng dokumentong ito gamit ang signing key na iniingatan nito para sa iyo. Bago ito pumirma, mag-sign in ka ulit gamit ang iyong password.",
+                    "Pinipirmahan ng server ang SHA-256 ng dokumentong ito gamit ang signing key na iniingatan nito para sa iyo. Bago ito pumirma, mag-sign in ka ulit gamit ang iyong pangalawang factor.",
                 signingIn: "Nagsa-sign in…",
                 signedWithKey: "Gamit ang iyong signing key na nasa server",
                 freshLogin:

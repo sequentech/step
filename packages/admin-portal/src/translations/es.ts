@@ -5817,7 +5817,7 @@ const spanishTranslation: TranslationType = {
             serverHeld: {
                 note: "El servidor firma con la clave de firma que guarda para ti. Antes de firmar, vuelves a iniciar sesión con tu contraseña.",
                 noteDocument:
-                    "El servidor firma el SHA-256 de este documento con la clave de firma que guarda para ti. Antes de firmar, vuelves a iniciar sesión con tu contraseña.",
+                    "El servidor firma el SHA-256 de este documento con la clave de firma que guarda para ti. Antes de firmar, vuelves a iniciar sesión con tu segundo factor.",
                 signingIn: "Iniciando sesión…",
                 signedWithKey: "Con tu clave de firma guardada en el servidor",
                 freshLogin:

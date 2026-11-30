@@ -11,8 +11,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 Some servers hold a signing key for each signer. On those servers, a signer signs a
 protected action without a certificate file, such as **Start voting**, **Close voting**,
 the election returns, the reports or the transmission of results: the signer checks the
-request, signs in again with their password, and the server signs with the key it holds
-for them.
+request, signs in again with their second factor, and the server signs with the key it
+holds for them.
 
 For an action that signs a document (a PDF, or the EML of a transmission), the key signs
 the document's SHA-256, which the dialog shows. A document changed by a single byte no
@@ -54,8 +54,8 @@ on your return: check it again before you sign.
 An administrator with the permission to revoke certificates can disable a signer's
 server-held key, giving a reason. A disabled key signs nothing more, and the requests
 still waiting that it signed are cancelled with the reason "A certificate or key that
-signed it was revoked": start them again so that other signers sign. The change is in the audit log under the
-administrator's name.
+signed it was revoked": start them again so that other signers sign. The change is in
+the audit log under the administrator's name.
 
 ## In the Requests tab
 
