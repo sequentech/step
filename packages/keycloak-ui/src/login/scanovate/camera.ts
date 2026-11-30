@@ -8,9 +8,9 @@
 // tablet on a stand facing the voter. Scanovate's configuration has no setting
 // for it. The page is embedded from this page's own origin, so this page can
 // reach its window, and it changes what that page asks the browser for when
-// it opens the camera. Nothing of Scanovate's page is copied or replaced; on
-// another origin the browser allows none of this, and the choice is not
-// offered.
+// it opens the camera, and shows the front camera as a mirror. Nothing of
+// Scanovate's page is copied or replaced; on another origin the browser
+// allows none of this, and the choice is not offered.
 
 /** The side of the device the document is scanned with. */
 export enum CameraFacing {
@@ -152,8 +152,102 @@ export function withFacing(
     return {...constraints, video: {...asked, facingMode: {ideal: "user"}}}
 }
 
+/** The facing of a `facingMode` value; null for side cameras and anything else. */
+export function facingOf(value: unknown): CameraFacing | null {
+    switch (value) {
+        case "user":
+            return CameraFacing.Front
+        case "environment":
+            return CameraFacing.Rear
+        default:
+            return null
+    }
+}
+
+/**
+ * The side a camera's name tells: Chrome on Android names its cameras
+ * "camera2 1, facing front", Safari "Front Camera" or "Back Camera".
+ */
+export function facingOfLabel(label: string | undefined): CameraFacing | null {
+    if (label === undefined) return null
+    if (/\bfront\b/i.test(label)) return CameraFacing.Front
+    if (/\b(back|rear)\b/i.test(label)) return CameraFacing.Rear
+    return null
+}
+
+type TrackLike = Pick<MediaStreamTrack, "label"> &
+    Partial<Pick<MediaStreamTrack, "getSettings" | "getCapabilities">>
+
+function capabilitiesOf(track: TrackLike): MediaTrackCapabilities {
+    try {
+        return track.getCapabilities?.() ?? {}
+    } catch {
+        return {}
+    }
+}
+
+/**
+ * The side of an open camera, from what the browser tells of it: its
+ * settings, its capabilities, then its name; null when none tells.
+ */
+export function trackFacing(track: TrackLike | undefined): CameraFacing | null {
+    if (track === undefined) return null
+    let facing = facingOf(track.getSettings?.().facingMode)
+    for (const mode of capabilitiesOf(track).facingMode ?? []) {
+        facing = facing ?? facingOf(mode)
+    }
+    return facing ?? facingOfLabel(track.label)
+}
+
+/**
+ * How far an ultra wide front camera, as iPads have (Center Stage), is zoomed
+ * in: to about the field of a phone's front camera, which has about twice its
+ * focal length. Safari opens it at its whole field, where a voter at a
+ * tablet's stand is small.
+ */
+export const NORMAL_FIELD_ZOOM = 2
+
+/**
+ * The zoom that gives an open camera a normal field of view; null to leave
+ * it as it is. Only a front camera the browser names an ultra wide one
+ * (Safari: "Front Ultra Wide Camera"), and only where it can zoom.
+ */
+export function normalFieldZoom(track: TrackLike): number | null {
+    if (trackFacing(track) !== CameraFacing.Front || !/ultra[\s-]?wide/i.test(track.label)) {
+        return null
+    }
+    const range = (capabilitiesOf(track) as {zoom?: {min?: number; max?: number}}).zoom
+    if (range?.max === undefined) return null
+    const zoom = Math.min(Math.max(NORMAL_FIELD_ZOOM, range.min ?? 1), range.max)
+    const current = (track.getSettings?.() as {zoom?: number} | undefined)?.zoom ?? range.min ?? 1
+    return zoom > current ? zoom : null
+}
+
+/**
+ * Zooms an ultra wide front camera to a normal field of view; the preview and
+ * the photo alike, as the camera delivers. Any other camera is left as it is,
+ * and so is one the browser won't zoom.
+ */
+export async function keepNormalField(
+    track: TrackLike & Partial<Pick<MediaStreamTrack, "applyConstraints" | "getConstraints">>
+): Promise<void> {
+    const zoom = normalFieldZoom(track)
+    if (zoom === null || track.applyConstraints === undefined) return
+    try {
+        const asked = track.getConstraints?.() ?? {}
+        await track.applyConstraints({
+            ...asked,
+            advanced: [{zoom} as MediaTrackConstraintSet],
+        })
+    } catch {
+        // The whole field, as before.
+    }
+}
+
 const CHOICE = "__sequentDocumentCamera"
-type ChoosingDevices = MediaDevices & {[CHOICE]?: CameraFacing}
+// The streams of a front camera the page opened, which it shows as a mirror.
+const MIRRORED = "__sequentMirroredCameras"
+type ChoosingDevices = MediaDevices & {[CHOICE]?: CameraFacing; [MIRRORED]?: WeakSet<object>}
 
 /**
  * Has the page in `target` open the chosen camera from now on. False when the
@@ -172,11 +266,55 @@ export function chooseCamera(target: Window | null | undefined, facing: CameraFa
     if (devices[CHOICE] === undefined) {
         const chosen = devices
         const open = devices.getUserMedia.bind(devices)
-        devices.getUserMedia = (constraints?: MediaStreamConstraints) =>
-            open(withFacing(constraints, chosen[CHOICE] ?? CameraFacing.Rear))
+        const mirrored = new WeakSet<object>()
+        devices[MIRRORED] = mirrored
+        devices.getUserMedia = async (constraints?: MediaStreamConstraints) => {
+            const choice = chosen[CHOICE] ?? CameraFacing.Rear
+            const stream = await open(withFacing(constraints, choice))
+            const track = stream.getVideoTracks()[0]
+            if (choice === CameraFacing.Front && trackFacing(track) === CameraFacing.Front) {
+                mirrored.add(stream)
+                await keepNormalField(track)
+            }
+            return stream
+        }
     }
     devices[CHOICE] = facing
     return true
+}
+
+const MIRROR_ATTRIBUTE = "data-sequent-mirrored"
+const MIRROR_STYLE = "sequent-front-camera-mirror"
+
+/**
+ * Shows the front camera the page in `target` opened as a mirror, as a
+ * selfie camera shows: on a phone or tablet Scanovate's page shows every
+ * camera as it sees. Only the video is turned; what the page takes is not.
+ */
+export function mirrorFrontCamera(target: Window | null | undefined): void {
+    let devices: ChoosingDevices | undefined
+    let shown: Document | undefined
+    try {
+        devices = target?.navigator.mediaDevices
+        shown = target?.document
+    } catch {
+        return
+    }
+    const mirrored = devices?.[MIRRORED]
+    if (mirrored === undefined || shown === undefined) return
+    let any = false
+    for (const video of shown.querySelectorAll("video")) {
+        const mirror = video.srcObject !== null && mirrored.has(video.srcObject)
+        if (video.hasAttribute(MIRROR_ATTRIBUTE) !== mirror) {
+            video.toggleAttribute(MIRROR_ATTRIBUTE, mirror)
+        }
+        any = any || mirror
+    }
+    if (!any || shown.getElementById(MIRROR_STYLE) !== null || shown.head === null) return
+    const style = shown.createElement("style")
+    style.id = MIRROR_STYLE
+    style.textContent = `video[${MIRROR_ATTRIBUTE}] { transform: scaleX(-1) !important; }`
+    shown.head.append(style)
 }
 
 /** Calls back again and again; returns how to stop. */
@@ -202,7 +340,10 @@ export function watchFrame(
     facing: CameraFacing,
     repeat: Repeat = everyFrame
 ): () => void {
-    const apply = () => void chooseCamera(frame.contentWindow, facing)
+    const apply = () => {
+        chooseCamera(frame.contentWindow, facing)
+        mirrorFrontCamera(frame.contentWindow)
+    }
     apply()
     return repeat(apply)
 }

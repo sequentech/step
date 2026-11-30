@@ -202,12 +202,8 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
         >
             <ScanovateFrame
                 // A new mount opens a new Scanovate session with the same token.
-                // So does the other camera: the page opens its camera once.
-                key={
-                    oneFrame
-                        ? `${state.attempt}-${facing}`
-                        : `${state.stage}-${state.attempt}-${cameraChoice ? facing : ""}`
-                }
+                // The other camera opens the page again, in the same frame.
+                key={oneFrame ? `${state.attempt}` : `${state.stage}-${state.attempt}`}
                 frameRef={frameRef}
                 url={service.url}
                 title={text(frame.frame)}
@@ -330,7 +326,9 @@ function frameDocument(frame: HTMLIFrameElement | null): Document | null {
  * over the whole capture window.
  *
  * While it stays mounted, a new `url` opens in the same frame, in place of
- * the page that finished: no step is added to the browser's Back.
+ * the page that finished: no step is added to the browser's Back. So does the
+ * page again for another camera, which it opens once: Safari keeps the
+ * voter's answer about the camera for the frame, and a new frame asks again.
  */
 function ScanovateFrame(props: {
     frameRef: RefObject<HTMLIFrameElement | null>
@@ -345,16 +343,16 @@ function ScanovateFrame(props: {
     const {frameRef: ref, url, title, dispatch, facing, laidOutAgain = false} = props
     // The page the frame starts with; later ones are opened in it.
     const [first] = useState(url)
-    const shown = useRef(url)
+    const shown = useRef({url, facing})
     // The page that finished has no more to say, while the next one loads.
     const finished = useRef<Document | null>(null)
 
     useEffect(() => {
-        if (shown.current === url) return
-        shown.current = url
+        if (shown.current.url === url && shown.current.facing === facing) return
+        shown.current = {url, facing}
         finished.current = frameDocument(ref.current)
         ref.current?.contentWindow?.location.replace(new URL(url, window.location.href).href)
-    }, [url, ref])
+    }, [url, facing, ref])
 
     // The rear camera is what the page opens by itself: nothing to tell it.
     useEffect(() => {
