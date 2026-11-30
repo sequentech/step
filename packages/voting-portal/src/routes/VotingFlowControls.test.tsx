@@ -522,6 +522,69 @@ describe("Confirmation ballot locator links", () => {
     })
 })
 
+describe("Printing the vote receipt", () => {
+    const PRINT = {name: "confirmationScreen.printButton"}
+
+    const confirmationWith = (isDemo: boolean) => {
+        setUpState({storedConfirmation: true})
+        mockState.confirmationScreenData["election-1"] = {ballotId: BALLOT_ID, isDemo}
+        return renderRoute(<ConfirmationScreen />, "confirmation")
+    }
+
+    it("keeps Print labelled and busy while the receipt is made, and takes one press", async () => {
+        mockInsertCastVote.mockReturnValue(new Promise(() => undefined))
+        confirmationWith(false)
+        const user = userEvent.setup()
+
+        await user.click(screen.getByRole("button", PRINT))
+        const print = screen.getByRole("button", PRINT)
+        expect(print).toHaveAttribute("aria-busy", "true")
+        expect(print).not.toHaveClass("Mui-disabled")
+        expect(print).toHaveTextContent("confirmationScreen.printButton")
+
+        await user.click(print)
+        expect(mockInsertCastVote).toHaveBeenCalledTimes(1)
+    })
+
+    it("comes back and says so when the receipt can't be made", async () => {
+        mockInsertCastVote.mockRejectedValue(new Error("receipt failed"))
+        const {container} = confirmationWith(false)
+
+        await userEvent.setup().click(screen.getByRole("button", PRINT))
+
+        await waitFor(() =>
+            expect(
+                container.ownerDocument.querySelector(".print-receipt-error-dialog")
+            ).not.toBeNull()
+        )
+        const print = screen.getByRole("button", PRINT)
+        expect(print).not.toHaveAttribute("aria-busy")
+        expect(print).not.toBeDisabled()
+    })
+
+    it("is not left busy behind a demo vote's dialog", async () => {
+        // A demo vote is known by its ballot style's demo key.
+        setUpState()
+        const ballotEml = mockState.ballotStyles["election-1"]!.ballot_eml
+        ballotEml.public_key = {...ballotEml.public_key!, is_demo: true}
+        mockState.confirmationScreenData["election-1"] = {ballotId: BALLOT_ID, isDemo: true}
+        renderRoute(<ConfirmationScreen />, "confirmation")
+        const user = userEvent.setup()
+
+        await user.click(screen.getByRole("button", PRINT))
+        expect(document.querySelector(".demo-print-receipt-dialog")).not.toBeNull()
+        expect(screen.getByRole("button", PRINT)).not.toHaveAttribute("aria-busy")
+
+        await user.click(
+            screen.getByRole("button", {name: "confirmationScreen.demoPrintDialog.ok"})
+        )
+        expect(document.querySelector(".demo-print-receipt-dialog")).toBeNull()
+        await user.click(screen.getByRole("button", PRINT))
+        expect(document.querySelector(".demo-print-receipt-dialog")).not.toBeNull()
+        expect(mockInsertCastVote).not.toHaveBeenCalled()
+    })
+})
+
 describe("Ballot ID copy visibility", () => {
     it("can hide the complete receipt ID row without hiding verification or actions", async () => {
         setUpState({storedConfirmation: true})
