@@ -42,7 +42,6 @@ use std::io::Write;
 use strum_macros::{Display, EnumString};
 use tracing::instrument;
 use uuid::Uuid;
-use voting_crypto::signing::VerificationKey;
 use voting_crypto::{RecordDeserialize, RecordSerialize};
 
 /// Entries read from a log at a time.
@@ -350,9 +349,6 @@ pub async fn exported_logs(
     request: &AuditExportRequest,
 ) -> Result<Vec<ExportedLog>> {
     let tenant = Uuid::parse_str(&request.tenant_id)?;
-    let public = |key: &voting_crypto::signing::SigningKey| -> Result<String> {
-        VerificationKey::from_sk(key)?.to_b64_string()
-    };
     let event_log = |event: Uuid, board: String, key: String| ExportedLog {
         board,
         retired: None,
@@ -387,7 +383,7 @@ pub async fn exported_logs(
         board: tenant_log.board,
         retired: None,
         log: "tenant".to_string(),
-        system_public_key: Some(public(&tenant_log.system_key)?),
+        system_public_key: Some(tenant_log.system_public_key.to_b64_string()?),
         entries: 0,
     }];
     if request.scope == AuditExportScope::AccountWithEvents {

@@ -1136,7 +1136,7 @@ impl BatchLookups for DbLookups<'_, '_> {
         let log = ensure_tenant_log(self.hasura, tenant_id)
             .await
             .context("Error getting the tenant log")?;
-        let signer = ElectoralLog::for_system_with_signing_key(&log.board, &log.system_key);
+        let signer = ElectoralLog::for_system_with_signer(&log.board, log.system.clone());
         Ok(Some((log.board, signer)))
     }
 
@@ -1181,7 +1181,7 @@ impl BatchLookups for DbLookups<'_, '_> {
         let log = ensure_tenant_log(self.hasura, tenant_id)
             .await
             .context("Error getting the tenant log")?;
-        let system_pk = voting_crypto::signing::VerificationKey::from_sk(&log.system_key)?;
+        let system_pk = log.system_public_key;
         let mut query = LogQuery::default();
         query.filters.push(Filter::Text(
             TextColumn::StatementKind,
@@ -1871,7 +1871,13 @@ async fn build_tenant_event<L: BatchLookups + Send>(
         let log = lookups
             .tenant_log(&input.tenant_id)
             .await
-            .map_err(Transient)?;
+            .map_err(|error| {
+                if is_signer_unavailable(&error) {
+                    EventFailure::Unavailable(error)
+                } else {
+                    Transient(error)
+                }
+            })?;
         cache.tenant_logs.insert(input.tenant_id.clone(), log);
     }
     let (board, signer) = cache
@@ -2687,6 +2693,12 @@ mod batch_build_tests {
             self.tenant_log_calls += 1;
             if self.unreachable_tenant == Some(tenant_id) {
                 return Err(anyhow!("connection reset"));
+            }
+            if self.unavailable_lookups.contains(tenant_id) {
+                return Err(anyhow::Error::new(SignerUnavailable::new(
+                    "the key service is unreachable: error sending request",
+                ))
+                .context("Error making the tenant log's signer"));
             }
             let board = format!("tenant-board-{tenant_id}");
             let signer = match self.failing_signer(tenant_id) {
@@ -4536,6 +4548,20 @@ mod batch_build_tests {
 
         assert!(error.contains("t1"), "{error}");
         assert!(error.contains("connection reset"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_tenant_log_whose_signer_cannot_be_reached_now_waits() {
+        let events = vec![tenant_activity("t1", DELETED_AN_EVENT)];
+        let mut lookups = FakeLookups::new();
+        lookups.unavailable_lookups.insert(TENANT);
+
+        let built = build_batch(&mut lookups, &events).await.unwrap();
+
+        assert_eq!(waiting_ids(&built), vec![("t1", WaitReason::SignerUnavailable)]);
+        assert!(built.waiting[0]
+            .error
+            .contains("the key service is unreachable"));
     }
 
     #[test]

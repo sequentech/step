@@ -1208,8 +1208,8 @@ impl ElectoralLog {
         // after any failed announcement).
         let scope = crate::services::electoral_log_deferral::scope_key(tenant_id, "");
         let admission = ScopeAdmission::admit(&scope).await?;
-        let system_sk = tenant_log.system_key.clone();
-        let sd = SigningData::new(system_sk.clone(), "", system_sk.clone());
+        let system = tenant_log.system.clone();
+        let sd = SigningData::with_signers(system.clone(), "", system);
 
         let message = Message::admin_public_key_message(
             TenantIdString(tenant_id.to_string()),
