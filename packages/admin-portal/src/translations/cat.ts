@@ -3285,7 +3285,7 @@ const catalanTranslation: TranslationType = {
                 sealedTwo:
                     "Desa dues còpies del teu <strong>fitxer de custòdia</strong> en llocs segurs diferents.",
                 sealedThree:
-                    "<strong>Carrega’l</strong> de nou i torna a iniciar sessió amb la contrasenya; el teu servidor custodi obre les claus i crea una prova de custòdia signada. Completa qualsevol signatura d’aprovació necessària.",
+                    "<strong>Carrega’l</strong> de nou i torna a iniciar sessió amb el segon factor; el teu servidor custodi obre les claus i crea una prova de custòdia signada. Completa qualsevol signatura d’aprovació necessària.",
             },
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
@@ -3315,9 +3315,9 @@ const catalanTranslation: TranslationType = {
                     "La teva custòdia ja està confirmada. Aquesta confirmació addicional és opcional.",
             },
             serverCustody: {
-                stepUpRedirect: "Et portem a iniciar sessió de nou amb la contrasenya…",
+                stepUpRedirect: "Et portem a iniciar sessió de nou amb el segon factor…",
                 stepUpRequired:
-                    "Torna a iniciar sessió amb la contrasenya per obrir el teu fitxer de custòdia.",
+                    "Torna a iniciar sessió amb el segon factor per obrir el teu fitxer de custòdia.",
                 signInAgain:
                     "El teu inici de sessió ja no permet obrir el teu fitxer de custòdia. Torna a iniciar sessió per continuar.",
                 signInAgainButton: "Torna a iniciar sessió",
@@ -3336,11 +3336,11 @@ const catalanTranslation: TranslationType = {
                 sealedKeysPending:
                     "El teu fitxer de custòdia encara s’està preparant. Torna-ho a provar d’aquí a un minut.",
                 sealedDownloadInstructions:
-                    "Aquest fitxer de custòdia conté les claus del teu custodi, xifrades per l’HSM de la plataforma. No serveix sense aquest HSM i sense el teu inici de sessió amb contrasenya. Desa’n dues còpies en llocs segurs diferents; sense ell, el teu custodi no podrà participar en un recompte.",
+                    "Aquest fitxer de custòdia conté les claus del teu custodi, xifrades per l’HSM de la plataforma. No serveix sense aquest HSM i sense el teu inici de sessió amb el segon factor. Desa’n dues còpies en llocs segurs diferents; sense ell, el teu custodi no podrà participar en un recompte.",
                 sealedUploadInstructions:
-                    "Carrega el fitxer de custòdia desat. Tornaràs a iniciar sessió amb la contrasenya; després la plataforma l’obrirà i confirmarà la custòdia.",
+                    "Carrega el fitxer de custòdia desat. Tornaràs a iniciar sessió amb el segon factor; després la plataforma l’obrirà i confirmarà la custòdia.",
                 sealedTallyInstructions:
-                    "Carrega el fitxer de custòdia desat durant la cerimònia de claus. Tornaràs a iniciar sessió amb la contrasenya; després la plataforma l’obrirà per a aquest recompte.",
+                    "Carrega el fitxer de custòdia desat durant la cerimònia de claus. Tornaràs a iniciar sessió amb el segon factor; després la plataforma l’obrirà per a aquest recompte.",
                 recoveryInstructions:
                     "Si heu importat aquest esdeveniment electoral o heu perdut el fitxer desat, descarregueu aquí el fitxer de custòdia actual. Deseu-lo i després carregueu-lo a continuació.",
                 fileFormat: "Format admès: JSON",
@@ -3942,7 +3942,7 @@ const catalanTranslation: TranslationType = {
                 error_preview: "S'ha produït un error en visualitzar la publicació",
                 diff: "Renderitzar tots els canvis podria fer que la pàgina no respongui. Esteu segur que voleu continuar?",
                 confirmation:
-                    "L'acció que esteu a punt de realitzar és sensible i requereix confirmació. Introduïu la vostra contrasenya per continuar amb {{action}}.",
+                    "L'acció que esteu a punt de realitzar és sensible i requereix confirmació. Torneu a iniciar la sessió amb el segon factor per continuar amb {{action}}.",
                 stopSealNotYet:
                     "Esteu a punt de detenir el període de votació. {{holding}} Esteu segur que voleu continuar?",
                 sealHolding_one:
@@ -5431,7 +5431,7 @@ const catalanTranslation: TranslationType = {
                 register: "Registra la meva clau de signatura",
                 phase: {
                     "setup-available":
-                        "Configura la clau de signatura d’aquest lloc. Primer verifica la contrasenya i el codi d’un sol ús.",
+                        "Configura la clau de signatura d’aquest lloc. Primer verifica el segon factor.",
                     "waiting-for-setup-gold":
                         "Continua iniciant la sessió per verificar la teva identitat en aquesta configuració.",
                     "setup-confirmation-required":

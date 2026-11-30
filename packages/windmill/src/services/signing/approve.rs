@@ -1141,7 +1141,7 @@ async fn approve_server_held_in(
     if let Err(refused) = input.login.check(now) {
         let message = match refused {
             LoginRefusal::NotMultiFactor => {
-                "Sign in again with your password to sign with your server-held key."
+                "Sign in again with your second factor to sign with your server-held key."
             }
             LoginRefusal::Stale => "Sign in again to sign with your server-held key.",
         };

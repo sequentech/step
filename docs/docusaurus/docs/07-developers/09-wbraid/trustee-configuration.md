@@ -440,7 +440,7 @@ Keycloak realm as the members' token issuer.
    describes.
 4. **Upload.** `request_server_custody` takes the file as
    `sealed_trustee_keys_json`, for a custody check or a tally, and needs a step-up
-   sign-in of the member with the password (`acr` `gold-mfa`, gold's level), in
+   sign-in of the member with the second factor (`acr` `gold-mfa`, gold's level), in
    the Admin Portal's client, with the `trustee-keys` scope's
    `sequent-trustee-keys` audience, at most five minutes old. Without one it
    refuses with `trustee-keys-step-up-required` and the portal has the member
