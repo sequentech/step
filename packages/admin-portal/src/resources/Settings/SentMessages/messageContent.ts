@@ -10,8 +10,7 @@ import {IFakeMessageContent, IFakeProviderMessage, IFakeTemplateParameter} from 
 export const demoLabel = (value: string): string =>
     value
         .replace(/^Fake(?=[ A-Z])/, "Demo")
-        .replace(/(?:fake|demo)-provider\.example\.org(?=$|[\s>])/g, "local-provider.example.org")
-        .replace(/fake-(?=wa-number-|waba-|infobip\.example\.org)/g, "demo-")
+        .replace(/fake-(?=provider\.example\.org|wa-number-|waba-|infobip\.example\.org)/g, "demo-")
         .replace(/fake\.(?=elections|staff\.association)/g, "demo.")
 
 /** A template parameter as written: `name: value` for a named one. */

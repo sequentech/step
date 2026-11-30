@@ -70,7 +70,7 @@ pub const PROVIDERS_ENV: &str = "MESSAGING_PROVIDERS";
 /// Channels whose messages the deployment always simulates, comma
 /// separated: FAKE_ONLY for them, whatever MESSAGING_PROVIDERS says.
 pub const SIMULATED_CHANNELS_ENV: &str = "MESSAGING_SIMULATED_CHANNELS";
-pub const FAKE_PROVIDER_NOT_CONFIGURED: &str = "This deployment has no local provider";
+pub const FAKE_PROVIDER_NOT_CONFIGURED: &str = "This deployment has no fake provider";
 pub const PROVIDER_CANNOT_BE_SIMULATED: &str =
     "This deployment simulates every message and this provider has no simulator";
 
@@ -146,7 +146,7 @@ pub fn logged_address(url: &str) -> String {
 }
 
 fn simulator_base_url(base: &str) -> Result<reqwest::Url> {
-    let invalid = || anyhow!("The deployment's local provider address is invalid");
+    let invalid = || anyhow!("The deployment's fake provider address is invalid");
     let url = reqwest::Url::parse(base).map_err(|_| invalid())?;
     if !matches!(url.scheme(), "http" | "https")
         || url.host_str().is_none()
@@ -317,7 +317,7 @@ impl Endpoints {
             .ok_or_else(|| anyhow!(FAKE_PROVIDER_NOT_CONFIGURED))?;
         let mut url = simulator_base_url(base)?;
         url.path_segments_mut()
-            .map_err(|_| anyhow!("The deployment's local provider address is invalid"))?
+            .map_err(|_| anyhow!("The deployment's fake provider address is invalid"))?
             .pop_if_empty()
             .push(segment);
         Ok(Some(url.into()))
@@ -801,7 +801,7 @@ mod tests {
         .await
         .err()
         .expect("a fake account without a fake address must be refused");
-        assert_eq!(error.to_string(), "This deployment has no local provider");
+        assert_eq!(error.to_string(), "This deployment has no fake provider");
     }
 
     #[tokio::test]

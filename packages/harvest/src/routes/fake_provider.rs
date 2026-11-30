@@ -2,11 +2,11 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Local provider routes for development and demos: a viewer, not a mode.
+//! Fake provider routes for development and demos: a viewer, not a mode.
 //!
 //! `MESSAGING_FAKE_PROVIDER_ROUTES=ENABLED` mounts these routes under
 //! `/fake-provider`; that is all the variable does, and nothing else reads
-//! it. Set `MESSAGING_FAKE_PROVIDER_URL` to Harvest's local provider base
+//! it. Set `MESSAGING_FAKE_PROVIDER_URL` to Harvest's fake provider base
 //! to use the internal routes as the deployment's simulator.
 //!
 //! - They answer the providers' send and check requests with the
@@ -83,7 +83,7 @@ pub(crate) fn warn_if_unmounted(
                     })
             })
     {
-        warn!("The local provider points to Harvest, but MESSAGING_FAKE_PROVIDER_ROUTES is disabled");
+        warn!("The fake provider points to Harvest, but MESSAGING_FAKE_PROVIDER_ROUTES is disabled");
     }
 }
 /// How many messages the list keeps per tenant; older ones are dropped. A
@@ -135,7 +135,7 @@ pub const NO_PAGE_ACCOUNT_REASON: &str =
 pub const SEVERAL_PAGE_ACCOUNTS_REASON: &str =
     "Several Messenger accounts of this organization use this Page";
 
-/// Whether harvest mounts the local provider routes. Read once, into
+/// Whether harvest mounts the fake provider routes. Read once, into
 /// [`HarvestServices`]; it mounts the routes and does nothing else.
 #[allow(non_camel_case_types)]
 #[derive(
@@ -168,7 +168,7 @@ impl FakeProviderRoutes {
             Err(_) => {
                 error!(
                     "{FAKE_PROVIDER_ROUTES_ENV}={value} is neither DISABLED nor \
-                     ENABLED: the local provider routes are not mounted"
+                     ENABLED: the fake provider routes are not mounted"
                 );
                 Self::DISABLED
             }
@@ -182,7 +182,7 @@ impl FakeProviderRoutes {
         );
         if routes == Self::ENABLED {
             warn!(
-                "{FAKE_PROVIDER_ROUTES_ENV}=ENABLED: the local provider routes \
+                "{FAKE_PROVIDER_ROUTES_ENV}=ENABLED: the fake provider routes \
                  are mounted at {BASE} (development and demos only)"
             );
         }
@@ -459,7 +459,7 @@ impl FakeProvider {
             .timeout(REPORT_TIMEOUT)
             .redirect(reqwest::redirect::Policy::none())
             .build()
-            .expect("the local provider's report client builds");
+            .expect("the fake provider's report client builds");
         Self {
             inner: Arc::new(Inner {
                 list: Mutex::new(List::default()),
@@ -594,7 +594,7 @@ async fn matching_accounts(
             Ok(accounts) => found
                 .extend(accounts.into_iter().filter(|a| matches(&a.sender))),
             Err(error) => {
-                warn!(%tenant_id, "local provider: accounts unreadable: {error:#}")
+                warn!(%tenant_id, "fake provider: accounts unreadable: {error:#}")
             }
         }
     }
@@ -823,7 +823,7 @@ async fn authenticated(
     match credentialed(databases, credential, presented, matches).await {
         Ok(accounts) => Senders::new(accounts).ok_or(Refused::CREDENTIAL),
         Err(error) => {
-            error!("local provider: accounts unreadable: {error:#}");
+            error!("fake provider: accounts unreadable: {error:#}");
             Err(Refused::ACCOUNTS_UNREADABLE)
         }
     }
@@ -1012,7 +1012,7 @@ async fn post_to_component(
         Ok(response) => Some(response.status().as_u16()),
         Err(error) => {
             warn!(
-                "local provider: the webhook component didn't answer: {}",
+                "fake provider: the webhook component didn't answer: {}",
                 error.without_url()
             );
             None
@@ -1089,7 +1089,7 @@ async fn report(
     let secrets = match callback_credentials(account, &names).await {
         Ok(secrets) => secrets,
         Err(error) => {
-            error!(account = %account.id, "local provider: credentials unreadable: {error:#}");
+            error!(account = %account.id, "fake provider: credentials unreadable: {error:#}");
             return FakeReport::of(
                 ReportState::NOT_SENT,
                 Some(ACCOUNTS_UNREADABLE_REASON),
@@ -1184,7 +1184,7 @@ fn accept(
         provider = %provider_kind,
         %id,
         report = ?initial.state,
-        "local provider accepted a message"
+        "fake provider accepted a message"
     );
     let (content, html) = content.stored();
     provider.keep(
@@ -1212,7 +1212,7 @@ fn accept(
                 %id,
                 state = ?result.state,
                 status = ?result.status,
-                "local provider report done"
+                "fake provider report done"
             );
             provider.set_report(id, result);
         });
@@ -1499,7 +1499,7 @@ async fn meta_lookup(
             Json(json!({"data": {
                 "app_id": "fake-app",
                 "type": "SYSTEM_USER",
-                "application": "Local provider",
+                "application": "Fake provider",
                 "is_valid": true,
                 "issued_at": Utc::now().timestamp(),
                 "expires_at": 0,
@@ -1523,7 +1523,7 @@ async fn meta_lookup(
             Status::Ok,
             Json(json!({"data": [{
                 "id": "fake-app",
-                "name": "Local provider",
+                "name": "Fake provider",
                 "subscribed_fields": [
                     "messages", "messaging_postbacks",
                     "message_deliveries", "messaging_referrals",
@@ -1613,7 +1613,7 @@ async fn graph_accounts(
     )
     .await
     .unwrap_or_else(|error| {
-        warn!("local provider: accounts unreadable: {error:#}");
+        warn!("fake provider: accounts unreadable: {error:#}");
         vec![]
     });
     let one_tenant = accounts.first().is_some_and(|first| {
@@ -1647,10 +1647,8 @@ fn graph_object(id: &str, account: Option<&MessagingAccount>) -> Value {
                 ..
             }) => (
                 display_phone_number.clone(),
-                display_name
-                    .clone()
-                    .unwrap_or_else(|| "Local sender".into()),
-                "Local Page".to_string(),
+                display_name.clone().unwrap_or_else(|| "Fake sender".into()),
+                "Fake Page".to_string(),
                 None,
             ),
             Some(AccountSender::MESSENGER_SEND_API {
@@ -1659,14 +1657,14 @@ fn graph_object(id: &str, account: Option<&MessagingAccount>) -> Value {
                 ..
             }) => (
                 "+1 555 000 0000".to_string(),
-                "Local sender".to_string(),
-                page_name.clone().unwrap_or_else(|| "Local Page".into()),
+                "Fake sender".to_string(),
+                page_name.clone().unwrap_or_else(|| "Fake Page".into()),
                 page_username.clone(),
             ),
             _ => (
                 "+1 555 000 0000".to_string(),
-                "Local sender".to_string(),
-                "Local Page".to_string(),
+                "Fake sender".to_string(),
+                "Fake Page".to_string(),
                 None,
             ),
         };
@@ -1830,7 +1828,7 @@ async fn get_started(
         })
         .await
         .map_err(|error| {
-            error!("local provider: accounts unreadable: {error:#}");
+            error!("fake provider: accounts unreadable: {error:#}");
             refusal(Status::InternalServerError, ACCOUNTS_UNREADABLE_REASON)
         })?;
     let account = match accounts.as_slice() {
@@ -1852,13 +1850,13 @@ async fn get_started(
     };
     let secret = simulated_callback_credential(account, endpoints, CredentialName::APP_SECRET)
     .map_err(|error| {
-        error!(account = %account.id, "local provider: credentials unreadable: {error:#}");
+        error!(account = %account.id, "fake provider: credentials unreadable: {error:#}");
         refusal(Status::InternalServerError, ACCOUNTS_UNREADABLE_REASON)
     })?;
     let recipient = saved_messenger_recipient(&services.databases, account, &reference)
         .await
         .map_err(|error| {
-            error!(account = %account.id, "local provider: link unreadable: {error:#}");
+            error!(account = %account.id, "fake provider: link unreadable: {error:#}");
             refusal(Status::InternalServerError, ACCOUNTS_UNREADABLE_REASON)
         })?
         .unwrap_or_else(|| page_scoped_id(&page, &reference));
@@ -1875,7 +1873,7 @@ async fn get_started(
         .callback_url(component_url, &account.webhook_key);
     let status =
         post_to_component(&provider.inner.http, &url, &headers, body).await;
-    info!(account = %account.id, ?status, "local provider posted a Get Started");
+    info!(account = %account.id, ?status, "fake provider posted a Get Started");
     Ok(Json(GetStartedOutput {
         status,
         reason: status.is_none().then(|| UNREACHABLE_REASON.to_string()),
@@ -2198,7 +2196,7 @@ async fn infobip_logs(
     {
         Ok(accounts) => accounts.iter().map(|a| a.id).collect(),
         Err(error) => {
-            error!("local provider: accounts unreadable: {error:#}");
+            error!("fake provider: accounts unreadable: {error:#}");
             return infobip_refused(Refused::ACCOUNTS_UNREADABLE);
         }
     };

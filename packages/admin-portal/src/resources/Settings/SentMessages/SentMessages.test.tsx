@@ -140,13 +140,14 @@ it.each([
     ["fake-wa-number-1", "demo-wa-number-1"],
     [
         "Elections <elections@fake-provider.example.org>",
-        "Elections <elections@local-provider.example.org>",
+        "Elections <elections@demo-provider.example.org>",
     ],
     [
         "votes@staff-association.fake-provider.example.org",
-        "votes@staff-association.local-provider.example.org",
+        "votes@staff-association.demo-provider.example.org",
     ],
-    ["elections@demo-provider.example.org", "elections@local-provider.example.org"],
+    ["elections@demo-provider.example.org", "elections@demo-provider.example.org"],
+    ["elections@local-provider.example.org", "elections@local-provider.example.org"],
     ["Staff Association", "Staff Association"],
     ["real@example.org", "real@example.org"],
 ])("displays the demo sender label %s as %s", (before, after) => {
