@@ -44,11 +44,14 @@ const isLike = (value: unknown): value is {IsLike: string} =>
 
 /**
  * Whether a registry voter passes a lookup as the users service answers it:
- * `{IsLike}` finds the text inside a column, and `attributes` compares each
- * attribute's value.
+ * `{IsLike}` finds the text inside a column, `attributes` compares each
+ * attribute's value, and `user_ids` keeps the voters it names.
  */
 function voterMatches(voter: RaRecord, filter: Record<string, unknown> = {}) {
     return Object.entries(filter).every(([key, expected]) => {
+        if (key === "user_ids" && Array.isArray(expected)) {
+            return expected.includes(voter.id)
+        }
         if (isLike(expected)) {
             return String(voter[key] ?? "")
                 .toLowerCase()

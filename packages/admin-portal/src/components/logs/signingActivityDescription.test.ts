@@ -83,3 +83,25 @@ it("doesn't interpret unknown actions, malformed details, or other signed statem
     )
     expect(message.statement?.head?.description).toBe("The original signed sentence")
 })
+
+it("names the support reference of a voter approval, when the details hold a well-formed one", () => {
+    const approval = {action: "approve-voter", support_reference: "7F3A-91C2"}
+    expect(describeRow("SigningRequestCreated", approval)).toBe(
+        "created label · reference 7F3A-91C2"
+    )
+    expect(describeRow("SigningRequestCompleted", {...approval, count: 1, required: 1})).toBe(
+        "quorum label progress 1 1 · reference 7F3A-91C2"
+    )
+    expect(describeRow("SigningActionExecuted", {...approval, status: "executed"})).toBe(
+        "completed label · reference 7F3A-91C2"
+    )
+    expect(
+        describeRow("SigningRequestCreated", {...approval, support_reference: "<b>7F3A</b>"})
+    ).toBe("created label")
+    expect(describeRow("SigningRequestCreated", {...approval, support_reference: 7})).toBe(
+        "created label"
+    )
+    expect(describeRow("SigningRequestCreated", {support_reference: "7F3A-91C2"})).toBe(
+        "created label"
+    )
+})

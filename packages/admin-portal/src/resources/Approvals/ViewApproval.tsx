@@ -2,9 +2,17 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import React, {useEffect, useMemo, useState} from "react"
+import React, {useContext, useEffect, useMemo, useState} from "react"
 import {useTranslation} from "react-i18next"
-import {Identifier, useDataProvider, useGetOne, useNotify, useRefresh} from "react-admin"
+import {
+    Identifier,
+    useDataProvider,
+    useGetList,
+    useGetOne,
+    useNotify,
+    useRefresh,
+} from "react-admin"
+import {Link as RouterLink} from "react-router-dom"
 import {useMutation, useQuery} from "@apollo/client"
 import {useQuery as useLookup} from "@tanstack/react-query"
 import {
@@ -17,6 +25,7 @@ import {
     CircularProgress,
     FormControlLabel,
     IconButton,
+    Link,
     Radio,
     TextField,
     Tooltip,
@@ -38,14 +47,18 @@ import {
     Sequent_Backend_Election_Event,
 } from "@/gql/graphql"
 import {useSignedAction} from "@/hooks/useSignedAction"
+import {AuthContext} from "@/providers/AuthContextProvider"
 import {useTenantStore} from "@/providers/TenantContextProvider"
 import {CHANGE_APPLICATION_STATUS} from "@/queries/ChangeApplicationStatus"
 import {USER_PROFILE_ATTRIBUTES} from "@/queries/GetUserProfileAttributes"
 import {getAttributeLabel} from "@/services/UserService"
 import {ApplicationsError, IApplicationsStatus, RejectReason} from "@/types/applications"
+import {IPermissions} from "@/types/keycloak"
+import {voterLinkSearch} from "../User/voterLink"
 import {ApprovalStatusChip} from "./ApprovalChips"
 import {ApprovalVoterStep, NO_VOTER} from "./ApprovalVoterStep"
 import {convertToCamelCase} from "./UtilsApprovals"
+import {useSupportReference} from "./useSupportReference"
 import {
     EIdentityMethod,
     conditionLabels,
@@ -205,6 +218,43 @@ const Footer = styled("div")(({theme}) => ({
     boxShadow: "0 -2px 6px rgba(15, 5, 76, 0.08)",
 }))
 
+/** An application stored under no voter yet. */
+const NO_APPLICANT = "null"
+
+/** The voter an approved enrollment admitted, linked to the Voters tab filtered to them. */
+const AdmittedVoterLink: React.FC<{electionEventId: string; voterId: string}> = ({
+    electionEventId,
+    voterId,
+}) => {
+    const {t} = useTranslation()
+    const [tenantId] = useTenantStore()
+    const {data} = useGetList<IRegistryVoter & {id: string}>("user", {
+        filter: {tenant_id: tenantId, election_event_id: electionEventId, user_ids: [voterId]},
+        pagination: {page: 1, perPage: 1},
+        sort: {field: "id", order: "ASC"},
+    })
+    const voter = data?.[0]
+    if (!voter?.username) {
+        return null
+    }
+    const name = voterName(voter)
+    return (
+        <Box sx={{marginTop: "12px"}}>
+            <Overline sx={{margin: "0 0 4px"}}>
+                {t("approvalsScreen.review.enrolledVoter")}
+            </Overline>
+            <Link
+                component={RouterLink}
+                to={{search: voterLinkSearch(voter.username)}}
+                title={String(t("approvalsScreen.review.openVoter"))}
+                sx={{fontWeight: 600}}
+            >
+                {name === voter.username ? name : `${name} (${voter.username})`}
+            </Link>
+        </Box>
+    )
+}
+
 export interface ViewApprovalProps {
     electionEventId: string
     electionId?: string
@@ -224,10 +274,12 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
 }) => {
     const {t, i18n} = useTranslation()
     const [tenantId] = useTenantStore()
+    const authContext = useContext(AuthContext)
     const notify = useNotify()
     const refresh = useRefresh()
     const dataProvider = useDataProvider()
     const openSigning = useSignedAction()
+    const supportReference = useSupportReference(currApprovalId ? String(currApprovalId) : null)
 
     const [step, setStep] = useState<Step | null>("identity")
     const [faceToFace, setFaceToFace] = useState(false)
@@ -357,6 +409,13 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
     const chosenCandidate = candidates.find((candidate) => candidate.voter.id === chosen)
     const best = candidates.find((candidate) => !candidate.alreadyEnrolled)
     const officer = decidedBy(task)
+    const canOpenVoters =
+        authContext.isAuthorized(true, tenantId, IPermissions.ELECTION_EVENT_VOTERS_TAB) &&
+        authContext.isAuthorized(true, tenantId, IPermissions.VOTER_READ)
+    const admittedVoterId =
+        isAccepted && task.applicant_id && task.applicant_id !== NO_APPLICANT
+            ? task.applicant_id
+            : null
     const formatDate = (value: string | null | undefined, withTime = true) =>
         value
             ? new Date(value).toLocaleString(i18n.language, {
@@ -628,6 +687,16 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
             <DetailsTable>
                 <tbody>
                     {detailRows}
+                    {supportReference && (
+                        <tr>
+                            <th scope="row">{t("approvalsScreen.review.supportReference")}</th>
+                            <td>
+                                <Box component="code" sx={{fontSize: "13px"}}>
+                                    {supportReference}
+                                </Box>
+                            </td>
+                        </tr>
+                    )}
                     <tr>
                         <th scope="row">{t("approvalsScreen.review.applicationId")}</th>
                         <td>
@@ -782,6 +851,9 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
                     <Muted>
                         {[
                             data.email,
+                            supportReference
+                                ? t("approvalsScreen.list.reference", {reference: supportReference})
+                                : "",
                             t("approvalsScreen.review.applied", {
                                 date: formatDate(task.created_at),
                             }),
@@ -810,6 +882,12 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
                             : t("approvalsScreen.review.decisionTitle")}
                     </NoticeTitle>
                     <Box sx={{maxWidth: "720px"}}>{why()}</Box>
+                    {canOpenVoters && admittedVoterId && (
+                        <AdmittedVoterLink
+                            electionEventId={electionEventId}
+                            voterId={admittedVoterId}
+                        />
+                    )}
                     {decision && (
                         <TagRow sx={{marginTop: "12px"}}>
                             <Overline sx={{margin: "0 4px 0 0"}}>

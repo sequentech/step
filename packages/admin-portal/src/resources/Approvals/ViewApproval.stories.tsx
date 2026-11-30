@@ -12,7 +12,7 @@ import {STORY_IDS, eventRecord} from "@/__stories__/fixtures"
 import type {Sequent_Backend_Applications, Sequent_Backend_Election_Event} from "@/gql/graphql"
 import {EStoryLocale} from "../../../../ui-essentials/.storybook/globals"
 import {ViewApproval} from "./ViewApproval"
-import {CAROL_VOTER_ID} from "./__stories__/ApprovalsFixture"
+import {BOB_VOTER_ID, CAROL_VOTER_ID} from "./__stories__/ApprovalsFixture"
 import {
     APPLICATION_ID,
     ApprovalsScreen,
@@ -688,7 +688,15 @@ export const ApprovedEnrollment: Story = {
         expect(canvas.queryByRole("button", {name: "Continue"})).toBeNull()
         expect(canvas.queryByRole("button", {name: "Approve enrollment"})).toBeNull()
         expect(canvas.queryByText(/Waiting/)).toBeNull()
-        expect(listFilters("user")).toEqual([])
+        // The enrolled voter opens the Voters tab filtered to them.
+        const voter = await canvas.findByRole("link", {name: "Robert Example (bob.example)"})
+        expect(voter).toHaveAttribute(
+            "href",
+            expect.stringContaining("tabId=voters&voter=bob.example")
+        )
+        expect(listFilters("user")).toEqual([
+            {tenant_id: TENANT_ID, election_event_id: EVENT_ID, user_ids: [BOB_VOTER_ID]},
+        ])
         await userEvent.click(canvas.getByRole("button", {name: "Back to Approvals"}))
         expect(args.goBack).toHaveBeenCalledTimes(1)
     },
