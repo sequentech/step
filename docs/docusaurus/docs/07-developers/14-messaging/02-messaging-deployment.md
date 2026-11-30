@@ -54,22 +54,22 @@ backend becomes reachable.
   harvest answers relayed callbacks with 503. Rotating it means changing
   both together; callbacks during the change get 503 and the providers
   retry them.
-- `MESSAGING_FAKE_PROVIDER_URL` is the optional simulator base URL. Use the
+- `MESSAGING_FAKE_PROVIDER_URL` is the optional local provider base URL. Use the
   same value in Harvest, Windmill and beat. Step appends the provider's
   `meta`, `infobip` or `aws` path. Requests to this URL use
   account-specific simulator credentials derived from the deployment's
   vault key.
 - `MESSAGING_PROVIDERS` defaults to `ANY`. Each account uses its selected
   provider. Set `FAKE_ONLY` explicitly on all three services to require the
-  simulator. It needs a fake provider URL.
+  simulator. It needs a local provider URL.
 - `MESSAGING_SIMULATED_CHANNELS` lists channels, comma separated, whose
   messages always use the simulator, as `FAKE_ONLY` does for every channel.
   For example `WHATSAPP,VIBER,MESSENGER` keeps email and SMS on their
   accounts' selected providers. Set the same value on all three services; it
-  needs a fake provider URL.
+  needs a local provider URL.
 - `MESSAGING_FAKE_PROVIDER_ROUTES=ENABLED` mounts Harvest's internal
   simulator. An external simulator URL can be used with the routes disabled.
-  See [Fake provider routes](03-messaging-development.md#fake-provider-routes).
+  See [Local provider routes](03-messaging-development.md#fake-provider-routes).
 
 - `MESSAGING_WEBHOOKS_MAX_IN_FLIGHT` (16 by default) and
   `MESSAGING_CALLBACK_CONNECTIONS` (4 by default) bound what a burst of

@@ -6742,10 +6742,13 @@ const tagalogTranslation: TranslationType = {
         messaging: {
             providerChoice: {
                 accountsSimulated:
-                    "Ang mga account na may label na Simuladong provider ay nagpapadala ng mga simuladong mensahe.",
-                fake: "Simuladong provider",
-                useFake: "Gamitin ang simuladong provider",
-                forced: "Sini-simulate ng deployment na ito ang lahat ng mensahe",
+                    "Ang mga account na may label na Lokal na provider ay nagpapadala ng mga simuladong mensahe.",
+                local: "Lokal na provider",
+                real: "Tunay na provider",
+                useLocal: "Gamitin ang lokal na provider",
+                forced: "Ginagamit ng deployment na ito ang lokal na provider para sa lahat ng mensahe",
+                forcedChannel:
+                    "Ginagamit ng deployment na ito ang lokal na provider para sa channel na ito",
                 switchNeedsCredentials: "Kailangan ng mga kredensyal para lumipat",
                 keepCurrent: "Panatilihin ang kasalukuyang provider",
             },
@@ -6798,7 +6801,7 @@ const tagalogTranslation: TranslationType = {
                 NEEDS_APPROVED_TEMPLATE: "Kailangan ng aprubadong template",
                 UNSUPPORTED_PROVIDER: "Hindi suportadong provider: palitan ang account na ito",
                 CALLBACK_NOT_CONFIGURED: "Hindi naka-configure ang callback address",
-                FAKE_PROVIDER_NOT_CONFIGURED: "Walang simuladong provider sa deployment na ito",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Walang lokal na provider sa deployment na ito",
                 REPORT_CREDENTIALS_MISSING: "Hindi pa nabubuo ang mga kredensyal para sa ulat",
             },
             readiness: {
@@ -7019,7 +7022,7 @@ const tagalogTranslation: TranslationType = {
                 NOT_SUBSCRIBED: "Hindi naka-subscribe ang app sa Page",
                 NUMBER_STATUS_NOT_READ: "Hindi mabasa ang status ng numero",
                 CALLBACK_NOT_CONFIGURED: "Hindi naka-configure ang callback address",
-                FAKE_PROVIDER_NOT_CONFIGURED: "Walang simuladong provider sa deployment na ito",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Walang lokal na provider sa deployment na ito",
                 UNSUPPORTED_PROVIDER: "Hindi suportadong provider: palitan ang account na ito",
                 CREDENTIALS_FOLLOW_ENDPOINT:
                     "Ilagay muli ang mga kredensyal para sa bagong address",
@@ -7473,7 +7476,7 @@ const tagalogTranslation: TranslationType = {
             accountsTab: "Mga account",
             tabsLabel: "Mga seksyon ng pagmemensahe",
             description:
-                "Mga mensaheng natanggap ng demo provider ng development stack na ito, gaya ng ipapakita ng mga app ng mga botante. Wala sa mga ito ang nakarating sa tunay na botante. Lumalabas lang ang tab na ito kung saan naka-enable ang mga ruta ng demo provider.",
+                "Mga mensaheng natanggap ng lokal na provider ng development stack na ito, gaya ng ipapakita ng mga app ng mga botante. Wala sa mga ito ang nakarating sa tunay na botante. Lumalabas lang ang tab na ito kung saan naka-enable ang mga ruta ng lokal na provider.",
             modeLabel: "Ipakita ang mga mensahe mula sa",
             all: "Lahat",
             refresh: "I-refresh",
@@ -7514,7 +7517,7 @@ const tagalogTranslation: TranslationType = {
                 copied: "Nakopya ang code",
                 copyFailed: "Hindi makopya ang code",
                 truncated:
-                    "Pinutol: ang unang 64 KiB lang ng bawat field ang itinatago ng demo provider.",
+                    "Pinutol: ang unang 64 KiB lang ng bawat field ang itinatago ng lokal na provider.",
             },
             chat: {
                 phone: "{{channel}} sa isang telepono",
@@ -7546,7 +7549,7 @@ const tagalogTranslation: TranslationType = {
                 noContent: "Walang nilalaman ang email na ito.",
                 loading: "Nilo-load ang email…",
                 loadError:
-                    "Hindi mabasa ang HTML ng email: maaaring hindi na ito itinatago ng demo provider.",
+                    "Hindi mabasa ang HTML ng email: maaaring hindi na ito itinatago ng lokal na provider.",
             },
             reason: {
                 SEVERAL_ACCOUNTS: "Maraming account ang gumagamit ng nagpadalang ito",

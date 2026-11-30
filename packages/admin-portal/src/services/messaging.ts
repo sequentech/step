@@ -63,7 +63,7 @@ export const recipientKind = (channel: EMessageChannel): ERecipientKind => {
 export const isUnsupportedProvider = (provider: EMessagingProvider): boolean =>
     UNSUPPORTED_PROVIDERS.includes(provider)
 
-export const providerCanUseFake = (provider: EMessagingProvider): boolean =>
+export const providerCanUseLocal = (provider: EMessagingProvider): boolean =>
     provider !== EMessagingProvider.SMTP && !isUnsupportedProvider(provider)
 
 /** Whether the deployment simulates `provider`'s messages whatever the account's choice. */
@@ -78,11 +78,11 @@ export const deploymentSimulates = (
     )
 }
 
-export const usesFakeProvider = (
+export const usesLocalProvider = (
     sender: IAccountSender,
     deployment?: IMessagingProviderDeployment | null
 ): boolean =>
-    providerCanUseFake(sender.provider) &&
+    providerCanUseLocal(sender.provider) &&
     (deploymentSimulates(sender.provider, deployment) ||
         ("provider_endpoint" in sender &&
             sender.provider_endpoint === EProviderEndpoint.FAKE_PROVIDER))
@@ -94,11 +94,11 @@ export const accountRoutingBlocker = (
     if (!deployment) return undefined
     if (
         deployment.provider_policy === EProviderPolicy.FAKE_ONLY &&
-        !providerCanUseFake(account.provider)
+        !providerCanUseLocal(account.provider)
     ) {
         return EReadinessBlocker.UNSUPPORTED_PROVIDER
     }
-    if (usesFakeProvider(account.sender, deployment) && !deployment.fake_provider_available) {
+    if (usesLocalProvider(account.sender, deployment) && !deployment.fake_provider_available) {
         return EReadinessBlocker.FAKE_PROVIDER_NOT_CONFIGURED
     }
     return undefined
@@ -289,7 +289,7 @@ export const accountIdentity = (
         const trimmed = value?.trim()
         if (trimmed) ids[name] = trimmed
     }
-    if (usesFakeProvider(sender, deployment)) {
+    if (usesLocalProvider(sender, deployment)) {
         ids.provider_endpoint = EProviderEndpoint.FAKE_PROVIDER
     }
     return {provider: sender.provider, ids}

@@ -6662,10 +6662,12 @@ const dutchTranslation: TranslationType = {
         messaging: {
             providerChoice: {
                 accountsSimulated:
-                    "Accounts met het label Simulatieprovider versturen gesimuleerde berichten.",
-                fake: "Simulatieprovider",
-                useFake: "Gebruik de simulatieprovider",
-                forced: "Deze implementatie simuleert alle berichten",
+                    "Accounts met het label Lokale provider versturen gesimuleerde berichten.",
+                local: "Lokale provider",
+                real: "Echte provider",
+                useLocal: "Gebruik de lokale provider",
+                forced: "Deze implementatie gebruikt de lokale provider voor alle berichten",
+                forcedChannel: "Deze implementatie gebruikt de lokale provider voor dit kanaal",
                 switchNeedsCredentials: "Voor de overstap zijn inloggegevens nodig",
                 keepCurrent: "Huidige provider behouden",
             },
@@ -6719,7 +6721,7 @@ const dutchTranslation: TranslationType = {
                 NEEDS_APPROVED_TEMPLATE: "Goedgekeurde sjabloon nodig",
                 UNSUPPORTED_PROVIDER: "Niet-ondersteunde provider: vervang dit account",
                 CALLBACK_NOT_CONFIGURED: "Callbackadres niet ingesteld",
-                FAKE_PROVIDER_NOT_CONFIGURED: "Deze implementatie heeft geen nepprovider",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Deze implementatie heeft geen lokale provider",
                 REPORT_CREDENTIALS_MISSING: "Inloggegevens voor rapporten niet gegenereerd",
             },
             readiness: {
@@ -6942,7 +6944,7 @@ const dutchTranslation: TranslationType = {
                 NOT_SUBSCRIBED: "De app is niet geabonneerd op de pagina",
                 NUMBER_STATUS_NOT_READ: "De status van het nummer kon niet worden gelezen",
                 CALLBACK_NOT_CONFIGURED: "Callbackadres niet ingesteld",
-                FAKE_PROVIDER_NOT_CONFIGURED: "Deze implementatie heeft geen nepprovider",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Deze implementatie heeft geen lokale provider",
                 UNSUPPORTED_PROVIDER: "Niet-ondersteunde provider: vervang dit account",
                 CREDENTIALS_FOLLOW_ENDPOINT:
                     "Voer de inloggegevens opnieuw in voor het nieuwe adres",
@@ -7397,7 +7399,7 @@ const dutchTranslation: TranslationType = {
             accountsTab: "Verzendaccounts",
             tabsLabel: "Onderdelen van berichten",
             description:
-                "Berichten die de demoprovider van deze ontwikkelomgeving ontving, zoals de apps van de kiezers ze zouden tonen. Geen ervan heeft een echte kiezer bereikt. Dit tabblad verschijnt alleen waar de routes van de demoprovider zijn ingeschakeld.",
+                "Berichten die de lokale provider van deze ontwikkelomgeving ontving, zoals de apps van de kiezers ze zouden tonen. Geen ervan heeft een echte kiezer bereikt. Dit tabblad verschijnt alleen waar de routes van de lokale provider zijn ingeschakeld.",
             modeLabel: "Berichten tonen van",
             all: "Alle",
             refresh: "Vernieuwen",
@@ -7438,7 +7440,7 @@ const dutchTranslation: TranslationType = {
                 copied: "Code gekopieerd",
                 copyFailed: "De code kon niet worden gekopieerd",
                 truncated:
-                    "Ingekort: de demoprovider bewaart alleen de eerste 64 KiB van elk veld.",
+                    "Ingekort: de lokale provider bewaart alleen de eerste 64 KiB van elk veld.",
             },
             chat: {
                 phone: "{{channel}} op een telefoon",
@@ -7470,7 +7472,7 @@ const dutchTranslation: TranslationType = {
                 noContent: "Deze e-mail heeft geen inhoud.",
                 loading: "E-mail laden…",
                 loadError:
-                    "De HTML van de e-mail kon niet worden gelezen: de demoprovider bewaart hem misschien niet meer.",
+                    "De HTML van de e-mail kon niet worden gelezen: de lokale provider bewaart hem misschien niet meer.",
             },
             reason: {
                 SEVERAL_ACCOUNTS: "Meerdere accounts gebruiken deze afzender",

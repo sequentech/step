@@ -57,11 +57,11 @@ async fn sdk_config(
         credentials
             .0
             .as_ref()
-            .map_err(|_| anyhow!("The fake AWS provider needs an access key ID"))?;
+            .map_err(|_| anyhow!("The local AWS provider needs an access key ID"))?;
         credentials
             .1
             .as_ref()
-            .map_err(|_| anyhow!("The fake AWS provider needs a secret access key"))?;
+            .map_err(|_| anyhow!("The local AWS provider needs a secret access key"))?;
     }
     if let (Ok(id), Ok(secret)) = credentials {
         loader = loader.credentials_provider(Credentials::new(
@@ -399,7 +399,7 @@ mod tests {
         }
     }
 
-    /// What the fake provider's check (R7-19) takes: the SDK's own
+    /// What the local provider's check (R7-19) takes: the SDK's own
     /// signature verifies with the account's secret, and only with it.
     #[tokio::test]
     async fn the_sdks_signature_verifies_with_the_accounts_secret() {

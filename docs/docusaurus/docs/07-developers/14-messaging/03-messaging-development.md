@@ -25,7 +25,7 @@ the webhook component with `cargo run`, like harvest, on
 - `MESSAGING_RELAY_SECRET`: a development-only value, which the component
   and harvest accept only because the development compose file sets
   `MESSAGING_RELAY_SECRET_POLICY=ALLOW_DEV_SECRET`;
-- the [fake provider routes](#fake-provider-routes) switch and endpoint
+- the [local provider routes](#fake-provider-routes) switch and endpoint
   variables.
 
 Meta's handshake through the component, from the devcontainer:
@@ -36,7 +36,7 @@ curl "http://messaging-webhooks:8410/webhooks/meta/<key>?hub.mode=subscribe&hub.
 
 It answers `42` as plain text when the key and token match an account.
 
-## Fake provider routes
+## Local provider routes {#fake-provider-routes}
 
 The development stack uses Harvest's simulator for Step messages. Harvest
 mounts its internal `/fake-provider/*` routes when
@@ -137,7 +137,7 @@ this organization uses this Page").
 
 ## Sent messages viewer
 
-**Settings > Messaging > Sent messages** shows what the fake provider
+**Settings > Messaging > Sent messages** shows what the local provider
 received, for administrators with `messaging-account-write`. The tab
 appears only once `messaging_fake_provider_messages` answers; where the
 routes aren't mounted the action fails and Settings > Messaging shows only
@@ -181,7 +181,7 @@ devenv shell -- scripts/dev/step-dev scenario up messaging-second-organization
 ```
 
 - **`messaging`** imports the event with the development realm's
-  single-channel sign-in, creates the tenant's accounts on the fake
+  single-channel sign-in, creates the tenant's accounts on the local
   provider routes for all five channels, checks them, configures the
   event's messaging and opens online voting. Codes are read in Sent
   messages.
@@ -253,9 +253,9 @@ capacity reason.
   the send gate for Keycloak's sends, a saturated account answered
   `FAILED` with `CAPACITY_BUSY` before Keycloak's timeout, a late provider
   left `UNKNOWN`, Get Started answered before its code is sent, the
-  candidate and Page-change routes, and the fake provider routes end to
+  candidate and Page-change routes, and the local provider routes end to
   end through the real webhook component (sends, credentials, tenants,
-  reports into the ledger, refused reports, Get Started). The fake
+  reports into the ledger, refused reports, Get Started). The local
   provider routes are mounted only by their switch
   (`request_boundaries`).
 - `cargo test -p windmill --test postgres_messaging --test

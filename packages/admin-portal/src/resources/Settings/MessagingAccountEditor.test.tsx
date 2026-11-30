@@ -146,7 +146,7 @@ it("renders only the selected provider's identifiers", () => {
     expect(screen.queryByLabelText(/messagingAccounts.field.phone_number_id/)).toBeNull()
 })
 
-const fakeProviderSwitch = {name: "messaging.providerChoice.useFake"}
+const localProviderSwitch = {name: "messaging.providerChoice.useLocal"}
 
 it.each([
     [EProviderEndpoint.PROVIDER, EProviderEndpoint.FAKE_PROVIDER],
@@ -165,7 +165,7 @@ it.each([
         fake_provider_available: true,
         provider_policy: EProviderPolicy.ANY,
     })
-    const toggle = screen.getByRole("switch", fakeProviderSwitch)
+    const toggle = screen.getByRole("switch", localProviderSwitch)
     expect(toggle).toHaveProperty("checked", from === EProviderEndpoint.FAKE_PROVIDER)
     fireEvent.click(toggle)
     fireEvent.click(screen.getByRole("button", {name: "messagingAccounts.editor.save"}))
@@ -190,32 +190,32 @@ it("keeps typed credentials when toggling the provider choice before saving", ()
     fireEvent.change(screen.getByLabelText("messaging.credential.ACCESS_TOKEN"), {
         target: {value: "typed-for-real"},
     })
-    const toggle = screen.getByRole("switch", fakeProviderSwitch)
+    const toggle = screen.getByRole("switch", localProviderSwitch)
     fireEvent.click(toggle)
     expect(toggle).toBeChecked()
     fireEvent.click(toggle)
     expect(screen.getByLabelText("messaging.credential.ACCESS_TOKEN")).toHaveValue("typed-for-real")
 })
 
-it("shows forced simulation and locks the fake-provider switch on", () => {
+it("shows forced simulation and locks the local-provider switch on", () => {
     renderEditor(messenger(), true, {
         fake_provider_available: true,
         provider_policy: EProviderPolicy.FAKE_ONLY,
     })
-    expect(screen.getByText("messaging.providerChoice.forced")).toBeInTheDocument()
+    expect(screen.getByText("messaging.providerChoice.forcedChannel")).toBeInTheDocument()
     const name = screen.getByRole("textbox", {name: "messagingAccounts.field.name"})
-    expect(name).toHaveAccessibleDescription("messaging.providerChoice.fake")
+    expect(name).toHaveAccessibleDescription("messaging.providerChoice.local")
     expect(
         within(name.closest(".MuiFormControl-root")!.parentElement!).getByText(
-            "messaging.providerChoice.fake"
+            "messaging.providerChoice.local"
         )
     ).toBeVisible()
-    const toggle = screen.getByRole("switch", fakeProviderSwitch)
+    const toggle = screen.getByRole("switch", localProviderSwitch)
     expect(toggle).toBeChecked()
     expect(toggle).toBeDisabled()
 })
 
-it("keeps the saved fake route visible next to the name while editing an unsaved switch", () => {
+it("keeps the saved local route visible next to the name while editing an unsaved switch", () => {
     renderEditor(
         viber({
             sender: {
@@ -229,18 +229,18 @@ it("keeps the saved fake route visible next to the name while editing an unsaved
         {fake_provider_available: true, provider_policy: EProviderPolicy.ANY}
     )
     const name = screen.getByRole("textbox", {name: "messagingAccounts.field.name"})
-    expect(name).toHaveAccessibleDescription("messaging.providerChoice.fake")
-    fireEvent.click(screen.getByRole("switch", fakeProviderSwitch))
-    expect(name).toHaveAccessibleDescription("messaging.providerChoice.fake")
+    expect(name).toHaveAccessibleDescription("messaging.providerChoice.local")
+    fireEvent.click(screen.getByRole("switch", localProviderSwitch))
+    expect(name).toHaveAccessibleDescription("messaging.providerChoice.local")
 })
 
-it("hides provider choices when this deployment has no fake provider", () => {
+it("hides provider choices when this deployment has no local provider", () => {
     renderEditor(messenger(), true, {
         fake_provider_available: false,
         provider_policy: EProviderPolicy.ANY,
     })
-    expect(screen.queryByRole("switch", fakeProviderSwitch)).toBeNull()
-    expect(screen.queryByText("messaging.providerChoice.fake")).toBeNull()
+    expect(screen.queryByRole("switch", localProviderSwitch)).toBeNull()
+    expect(screen.queryByText("messaging.providerChoice.local")).toBeNull()
 })
 
 it("shows the full callback URL the backend gives, and Messenger's own description", () => {

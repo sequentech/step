@@ -7077,10 +7077,12 @@ const spanishTranslation: TranslationType = {
         messaging: {
             providerChoice: {
                 accountsSimulated:
-                    "Las cuentas marcadas como Proveedor simulado envían mensajes simulados.",
-                fake: "Proveedor simulado",
-                useFake: "Usar el proveedor simulado",
-                forced: "Este despliegue simula todos los mensajes",
+                    "Las cuentas marcadas como Proveedor local envían mensajes simulados.",
+                local: "Proveedor local",
+                real: "Proveedor real",
+                useLocal: "Usar el proveedor local",
+                forced: "Este despliegue usa el proveedor local para todos los mensajes",
+                forcedChannel: "Este despliegue usa el proveedor local para este canal",
                 switchNeedsCredentials: "El cambio requiere credenciales",
                 keepCurrent: "Mantener el proveedor actual",
             },
@@ -7133,7 +7135,7 @@ const spanishTranslation: TranslationType = {
                 NEEDS_APPROVED_TEMPLATE: "Necesita una plantilla aprobada",
                 UNSUPPORTED_PROVIDER: "Proveedor no compatible: sustituya esta cuenta",
                 CALLBACK_NOT_CONFIGURED: "Dirección de retorno no configurada",
-                FAKE_PROVIDER_NOT_CONFIGURED: "Este despliegue no tiene ningún proveedor simulado",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Este despliegue no tiene ningún proveedor local",
                 REPORT_CREDENTIALS_MISSING: "Credenciales de informes no generadas",
             },
             readiness: {
@@ -7355,7 +7357,7 @@ const spanishTranslation: TranslationType = {
                 NOT_SUBSCRIBED: "La aplicación no está suscrita a la página",
                 NUMBER_STATUS_NOT_READ: "No se pudo leer el estado del número",
                 CALLBACK_NOT_CONFIGURED: "Dirección de retorno no configurada",
-                FAKE_PROVIDER_NOT_CONFIGURED: "Este despliegue no tiene ningún proveedor simulado",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Este despliegue no tiene ningún proveedor local",
                 UNSUPPORTED_PROVIDER: "Proveedor no compatible: sustituya esta cuenta",
                 CREDENTIALS_FOLLOW_ENDPOINT:
                     "Vuelva a introducir las credenciales para la nueva dirección",
@@ -7808,7 +7810,7 @@ const spanishTranslation: TranslationType = {
             accountsTab: "Cuentas",
             tabsLabel: "Secciones de mensajería",
             description:
-                "Mensajes que recibió el proveedor de demostración de este entorno de desarrollo, tal como los mostrarían las aplicaciones de los votantes. Ninguno llegó a un votante real. Esta pestaña solo aparece donde las rutas del proveedor de demostración están habilitadas.",
+                "Mensajes que recibió el proveedor local de este entorno de desarrollo, tal como los mostrarían las aplicaciones de los votantes. Ninguno llegó a un votante real. Esta pestaña solo aparece donde las rutas del proveedor local están habilitadas.",
             modeLabel: "Mostrar mensajes de",
             all: "Todos",
             refresh: "Actualizar",
@@ -7849,7 +7851,7 @@ const spanishTranslation: TranslationType = {
                 copied: "Código copiado",
                 copyFailed: "No se pudo copiar el código",
                 truncated:
-                    "Recortado: el proveedor de demostración solo conserva los primeros 64 KiB de cada campo.",
+                    "Recortado: el proveedor local solo conserva los primeros 64 KiB de cada campo.",
             },
             chat: {
                 phone: "{{channel}} en un teléfono",
@@ -7881,7 +7883,7 @@ const spanishTranslation: TranslationType = {
                 noContent: "Este correo no tiene contenido.",
                 loading: "Cargando el correo…",
                 loadError:
-                    "No se pudo leer el HTML del correo: puede que el proveedor de demostración ya no lo conserve.",
+                    "No se pudo leer el HTML del correo: puede que el proveedor local ya no lo conserve.",
             },
             reason: {
                 SEVERAL_ACCOUNTS: "Varias cuentas usan este remitente",

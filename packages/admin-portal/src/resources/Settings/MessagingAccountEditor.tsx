@@ -29,7 +29,7 @@ import AddIcon from "@mui/icons-material/Add"
 import ContentCopyIcon from "@mui/icons-material/ContentCopy"
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline"
 import {ChannelLabel} from "@sequentech/ui-essentials"
-import {FakeProviderBadge} from "@/components/FakeProviderBadge"
+import {LocalProviderBadge} from "@/components/LocalProviderBadge"
 import {IPermissions} from "@/types/keycloak"
 import {
     ECredentialsCheck,
@@ -52,9 +52,9 @@ import {
     hasWebhook,
     isMetaProvider,
     isUnsupportedProvider,
-    providerCanUseFake,
+    providerCanUseLocal,
     typedCredentials,
-    usesFakeProvider,
+    usesLocalProvider,
     usesInfobipReports,
 } from "@/services/messaging"
 import {
@@ -828,7 +828,7 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
 }) => {
     const {t} = useTranslation()
     const nameId = useId()
-    const fakeProviderId = `${nameId}-fake-provider`
+    const localProviderId = `${nameId}-local-provider`
     const notify = useNotify()
     const [values, setValues] = useState<IAccountFormValues>(() =>
         account
@@ -855,27 +855,27 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
     const unsupported = isUnsupportedProvider(values.provider)
     const disabled = !canWrite || saving || unsupported
     const providerDeployment = deployment ?? account?.provider_deployment
-    const forcedFake = deploymentSimulates(values.provider, providerDeployment)
-    const supportsFake = providerCanUseFake(values.provider)
-    const fake = account
-        ? usesFakeProvider(account.sender, providerDeployment)
-        : supportsFake &&
-          (forcedFake || values.providerEndpoint === EProviderEndpoint.FAKE_PROVIDER)
+    const forcedLocal = deploymentSimulates(values.provider, providerDeployment)
+    const supportsLocal = providerCanUseLocal(values.provider)
+    const local = account
+        ? usesLocalProvider(account.sender, providerDeployment)
+        : supportsLocal &&
+          (forcedLocal || values.providerEndpoint === EProviderEndpoint.FAKE_PROVIDER)
     const selectEndpoint = (providerEndpoint: EProviderEndpoint) => {
         setValues((current) => ({...current, providerEndpoint}))
         setRefusal(null)
         setCheckRefused(false)
     }
     const providerActions =
-        supportsFake && providerDeployment?.fake_provider_available ? (
+        supportsLocal && providerDeployment?.fake_provider_available ? (
             <FormControlLabel
                 control={
                     <Switch
                         checked={
-                            forcedFake ||
+                            forcedLocal ||
                             values.providerEndpoint === EProviderEndpoint.FAKE_PROVIDER
                         }
-                        disabled={disabled || forcedFake}
+                        disabled={disabled || forcedLocal}
                         onChange={(event) =>
                             selectEndpoint(
                                 event.target.checked
@@ -886,7 +886,7 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
                         slotProps={{input: {role: "switch"}}}
                     />
                 }
-                label={t("messaging.providerChoice.useFake")}
+                label={t("messaging.providerChoice.useLocal")}
             />
         ) : null
     const channelName = t(`messaging.channel.${values.channel}`)
@@ -1047,21 +1047,23 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
                     onChange={(event) => setValues({...values, name: event.target.value})}
                     sx={{flex: "1 1 10rem"}}
                     slotProps={
-                        fake
+                        local
                             ? {
                                   htmlInput: {
                                       "aria-describedby": errors.name
-                                          ? `${nameId}-helper-text ${fakeProviderId}`
-                                          : fakeProviderId,
+                                          ? `${nameId}-helper-text ${localProviderId}`
+                                          : localProviderId,
                                   },
                               }
                             : undefined
                     }
                 />
-                {fake && <FakeProviderBadge id={fakeProviderId} sx={{mt: 2, flexShrink: 0}} />}
+                {local && <LocalProviderBadge id={localProviderId} sx={{mt: 2, flexShrink: 0}} />}
             </Box>
-            {forcedFake && <Alert severity="warning">{t("messaging.providerChoice.forced")}</Alert>}
-            {fake && providerDeployment && !providerDeployment.fake_provider_available && (
+            {forcedLocal && (
+                <Alert severity="warning">{t("messaging.providerChoice.forcedChannel")}</Alert>
+            )}
+            {local && providerDeployment && !providerDeployment.fake_provider_available && (
                 <Alert severity="warning">
                     {t("messaging.blocker.FAKE_PROVIDER_NOT_CONFIGURED")}
                 </Alert>

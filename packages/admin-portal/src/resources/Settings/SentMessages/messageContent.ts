@@ -6,11 +6,12 @@ import {EMessageChannel} from "@/types/messaging"
 import {reasonText} from "@/services/messagingReasons"
 import {IFakeMessageContent, IFakeProviderMessage, IFakeTemplateParameter} from "./types"
 
-/** Historic synthetic senders keep their entries, shown with the demo labels. */
+/** Show current labels for historic demo entries. */
 export const demoLabel = (value: string): string =>
     value
         .replace(/^Fake(?=[ A-Z])/, "Demo")
-        .replace(/fake-(?=provider\.example\.org|wa-number-|waba-|infobip\.example\.org)/g, "demo-")
+        .replace(/(?:fake|demo)-provider\.example\.org(?=$|[\s>])/g, "local-provider.example.org")
+        .replace(/fake-(?=wa-number-|waba-|infobip\.example\.org)/g, "demo-")
         .replace(/fake\.(?=elections|staff\.association)/g, "demo.")
 
 /** A template parameter as written: `name: value` for a named one. */
@@ -65,7 +66,7 @@ export const contentPreview = (message: IFakeProviderMessage, t: TFunction): str
 }
 
 /**
- * The fake provider's reasons (`routes/fake_provider.rs`), verbatim, mapped to
+ * The local provider's reasons (`routes/fake_provider.rs`), verbatim, mapped to
  * their translations; the messaging reasons it shares through `reasonText`,
  * and any other as harvest wrote it.
  */

@@ -13,7 +13,7 @@ const emphasis = {
     "& .MuiChip-icon": {color: "inherit"},
 }
 
-export const FakeProviderBadge: React.FC<Pick<ChipProps, "id" | "sx">> = ({id, sx}) => {
+export const LocalProviderBadge: React.FC<Pick<ChipProps, "id" | "sx">> = ({id, sx}) => {
     const {t} = useTranslation()
     return (
         <Chip
@@ -23,7 +23,7 @@ export const FakeProviderBadge: React.FC<Pick<ChipProps, "id" | "sx">> = ({id, s
             size="small"
             color="warning"
             icon={<ScienceOutlinedIcon />}
-            label={t("messaging.providerChoice.fake")}
+            label={t("messaging.providerChoice.local")}
         />
     )
 }

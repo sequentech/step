@@ -6641,10 +6641,13 @@ const catalanTranslation: TranslationType = {
         messaging: {
             providerChoice: {
                 accountsSimulated:
-                    "Els comptes marcats com a Proveïdor simulat envien missatges simulats.",
-                fake: "Proveïdor simulat",
-                useFake: "Fes servir el proveïdor simulat",
-                forced: "Aquest desplegament simula tots els missatges",
+                    "Els comptes marcats com a Proveïdor local envien missatges simulats.",
+                local: "Proveïdor local",
+                real: "Proveïdor real",
+                useLocal: "Fes servir el proveïdor local",
+                forced: "Aquest desplegament fa servir el proveïdor local per a tots els missatges",
+                forcedChannel:
+                    "Aquest desplegament fa servir el proveïdor local per a aquest canal",
                 switchNeedsCredentials: "El canvi requereix credencials",
                 keepCurrent: "Mantén el proveïdor actual",
             },
@@ -6697,7 +6700,7 @@ const catalanTranslation: TranslationType = {
                 NEEDS_APPROVED_TEMPLATE: "Necessita una plantilla aprovada",
                 UNSUPPORTED_PROVIDER: "Proveïdor no compatible: substituïu aquest compte",
                 CALLBACK_NOT_CONFIGURED: "Adreça de retorn no configurada",
-                FAKE_PROVIDER_NOT_CONFIGURED: "Aquest desplegament no té cap proveïdor simulat",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Aquest desplegament no té cap proveïdor local",
                 REPORT_CREDENTIALS_MISSING: "Credencials d'informes no generades",
             },
             readiness: {
@@ -6918,7 +6921,7 @@ const catalanTranslation: TranslationType = {
                 NOT_SUBSCRIBED: "L'aplicació no està subscrita a la pàgina",
                 NUMBER_STATUS_NOT_READ: "No s'ha pogut llegir l'estat del número",
                 CALLBACK_NOT_CONFIGURED: "Adreça de retorn no configurada",
-                FAKE_PROVIDER_NOT_CONFIGURED: "Aquest desplegament no té cap proveïdor simulat",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Aquest desplegament no té cap proveïdor local",
                 UNSUPPORTED_PROVIDER: "Proveïdor no compatible: substituïu aquest compte",
                 CREDENTIALS_FOLLOW_ENDPOINT:
                     "Torneu a introduir les credencials per a la nova adreça",
@@ -7371,7 +7374,7 @@ const catalanTranslation: TranslationType = {
             accountsTab: "Comptes",
             tabsLabel: "Seccions de missatgeria",
             description:
-                "Missatges que ha rebut el proveïdor de demostració d'aquest entorn de desenvolupament, tal com els mostrarien les aplicacions dels votants. Cap no ha arribat a un votant real. Aquesta pestanya només apareix on les rutes del proveïdor de demostració estan habilitades.",
+                "Missatges que ha rebut el proveïdor local d'aquest entorn de desenvolupament, tal com els mostrarien les aplicacions dels votants. Cap no ha arribat a un votant real. Aquesta pestanya només apareix on les rutes del proveïdor local estan habilitades.",
             modeLabel: "Mostra missatges de",
             all: "Tots",
             refresh: "Actualitza",
@@ -7412,7 +7415,7 @@ const catalanTranslation: TranslationType = {
                 copied: "Codi copiat",
                 copyFailed: "No s'ha pogut copiar el codi",
                 truncated:
-                    "Retallat: el proveïdor de demostració només conserva els primers 64 KiB de cada camp.",
+                    "Retallat: el proveïdor local només conserva els primers 64 KiB de cada camp.",
             },
             chat: {
                 phone: "{{channel}} en un telèfon",
@@ -7444,7 +7447,7 @@ const catalanTranslation: TranslationType = {
                 noContent: "Aquest correu no té contingut.",
                 loading: "S'està carregant el correu…",
                 loadError:
-                    "No s'ha pogut llegir l'HTML del correu: potser el proveïdor de demostració ja no el conserva.",
+                    "No s'ha pogut llegir l'HTML del correu: potser el proveïdor local ja no el conserva.",
             },
             reason: {
                 SEVERAL_ACCOUNTS: "Diversos comptes fan servir aquest remitent",

@@ -31,8 +31,8 @@ import {
     templateApprovalRows,
     templatePurpose,
 } from "@/services/templateApproval"
-import {FakeProviderBadge} from "@/components/FakeProviderBadge"
-import {accountCapabilities, defaultTemplateButtons, usesFakeProvider} from "@/services/messaging"
+import {LocalProviderBadge} from "@/components/LocalProviderBadge"
+import {accountCapabilities, defaultTemplateButtons, usesLocalProvider} from "@/services/messaging"
 import {
     EMessageChannel,
     EMessagePurpose,
@@ -155,9 +155,9 @@ const ApprovalStatus: React.FC<{channel: InstantMessageChannel}> = ({channel}) =
                     </MenuItem>
                 ))}
             </TextField>
-            {usesFakeProvider(account.sender, account.provider_deployment) && (
+            {usesLocalProvider(account.sender, account.provider_deployment) && (
                 <Box>
-                    <FakeProviderBadge />
+                    <LocalProviderBadge />
                 </Box>
             )}
             {sendsText ? (

@@ -58,7 +58,7 @@ import {IVoterCounts} from "@/queries/GetMessagingVoterCounts"
 import {useMessagingVoterCounts} from "@/hooks/useMessagingVoterCounts"
 import {useFormatCount} from "@/services/messagingFormat"
 import {MessagingVoterCountStatus} from "@/components/MessagingVoterCountStatus"
-import {FakeProviderBadge} from "@/components/FakeProviderBadge"
+import {LocalProviderBadge} from "@/components/LocalProviderBadge"
 import {IPermissions} from "@/types/keycloak"
 import {
     EDeliveryFeedback,
@@ -82,7 +82,7 @@ import {
     accountDeliveryFeedback,
     accountIdentity,
     accountRoutingBlocker,
-    usesFakeProvider,
+    usesLocalProvider,
     accountSummary,
     defaultTemplateButtons,
     deliverySummary,
@@ -285,10 +285,10 @@ export const MessagingChannels: React.FC<MessagingChannelsProps> = ({
                                     <Helper>{t("messagingEvent.noAccount")}</Helper>
                                 )}
                                 {account &&
-                                    usesFakeProvider(
+                                    usesLocalProvider(
                                         account.sender,
                                         account.provider_deployment
-                                    ) && <FakeProviderBadge sx={{mt: 1}} />}
+                                    ) && <LocalProviderBadge sx={{mt: 1}} />}
                                 {entry?.out_of_window === EOutOfWindowPolicy.UTILITY_MESSAGES ? (
                                     <Typography
                                         variant="caption"

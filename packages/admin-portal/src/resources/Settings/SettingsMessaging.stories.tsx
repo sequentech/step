@@ -63,7 +63,7 @@ const meta = {
             GetMessagingMonthlyVolumes: ({variables}) => ({
                 data: {messaging_monthly_volumes: {month: variables.month, rows: []}},
             }),
-            // The dev fake provider routes aren't mounted: no Sent messages tab
+            // The dev local provider routes aren't mounted: no Sent messages tab
             // (its stories are under Settings/Sent messages).
             MessagingFakeProviderMessages: () => {
                 throw new Error("Synthetic http exception when calling webhook")

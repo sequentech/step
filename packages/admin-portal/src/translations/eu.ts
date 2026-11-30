@@ -6619,10 +6619,13 @@ const basqueTranslation: TranslationType = {
         messaging: {
             providerChoice: {
                 accountsSimulated:
-                    "Hornitzaile simulatua etiketa duten kontuek simulatutako mezuak bidaltzen dituzte.",
-                fake: "Hornitzaile simulatua",
-                useFake: "Erabili hornitzaile simulatua",
-                forced: "Inplementazio honek mezu guztiak simulatzen ditu",
+                    "Tokiko hornitzailea etiketa duten kontuek simulatutako mezuak bidaltzen dituzte.",
+                local: "Tokiko hornitzailea",
+                real: "Benetako hornitzailea",
+                useLocal: "Erabili tokiko hornitzailea",
+                forced: "Inplementazio honek tokiko hornitzailea erabiltzen du mezu guztietarako",
+                forcedChannel:
+                    "Inplementazio honek tokiko hornitzailea erabiltzen du kanal honetarako",
                 switchNeedsCredentials: "Aldaketak kredentzialak behar ditu",
                 keepCurrent: "Mantendu uneko hornitzailea",
             },
@@ -6675,7 +6678,7 @@ const basqueTranslation: TranslationType = {
                 NEEDS_APPROVED_TEMPLATE: "Txantiloi onartua behar du",
                 UNSUPPORTED_PROVIDER: "Hornitzaile ez onartua: ordeztu kontu hau",
                 CALLBACK_NOT_CONFIGURED: "Itzulera-helbidea ez dago konfiguratuta",
-                FAKE_PROVIDER_NOT_CONFIGURED: "Inplementazio honek ez du hornitzaile simulaturik",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Inplementazio honek ez du tokiko hornitzailerik",
                 REPORT_CREDENTIALS_MISSING: "Txostenen kredentzialak sortu gabe",
             },
             readiness: {
@@ -6897,7 +6900,7 @@ const basqueTranslation: TranslationType = {
                 NOT_SUBSCRIBED: "Aplikazioa ez dago orrira harpidetuta",
                 NUMBER_STATUS_NOT_READ: "Ezin izan da zenbakiaren egoera irakurri",
                 CALLBACK_NOT_CONFIGURED: "Itzulera-helbidea ez dago konfiguratuta",
-                FAKE_PROVIDER_NOT_CONFIGURED: "Inplementazio honek ez du hornitzaile simulaturik",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Inplementazio honek ez du tokiko hornitzailerik",
                 UNSUPPORTED_PROVIDER: "Hornitzaile ez onartua: ordeztu kontu hau",
                 CREDENTIALS_FOLLOW_ENDPOINT: "Idatzi berriro kredentzialak helbide berrirako",
                 NO_CONTACT_CHANNEL: "Ez dago harremanetarako kanalik",
@@ -7345,7 +7348,7 @@ const basqueTranslation: TranslationType = {
             accountsTab: "Kontuak",
             tabsLabel: "Mezularitzaren atalak",
             description:
-                "Garapen-ingurune honetako demo hornitzaileak jasotako mezuak, hautesleen aplikazioek erakutsiko luketen bezala. Horietako bat ere ez zaio benetako hautesle bati iritsi. Fitxa hau demo hornitzailearen bideak gaituta dauden lekuetan bakarrik agertzen da.",
+                "Garapen-ingurune honetako tokiko hornitzaileak jasotako mezuak, hautesleen aplikazioek erakutsiko luketen bezala. Horietako bat ere ez zaio benetako hautesle bati iritsi. Fitxa hau tokiko hornitzailearen bideak gaituta dauden lekuetan bakarrik agertzen da.",
             modeLabel: "Erakutsi mezu hauek",
             all: "Guztiak",
             refresh: "Freskatu",
@@ -7386,7 +7389,7 @@ const basqueTranslation: TranslationType = {
                 copied: "Kodea kopiatuta",
                 copyFailed: "Ezin izan da kodea kopiatu",
                 truncated:
-                    "Moztuta: demo hornitzaileak eremu bakoitzaren lehen 64 KiB-ak bakarrik gordetzen ditu.",
+                    "Moztuta: tokiko hornitzaileak eremu bakoitzaren lehen 64 KiB-ak bakarrik gordetzen ditu.",
             },
             chat: {
                 phone: "{{channel}} telefono batean",
@@ -7418,7 +7421,7 @@ const basqueTranslation: TranslationType = {
                 noContent: "Mezu elektroniko honek ez du edukirik.",
                 loading: "Mezu elektronikoa kargatzen…",
                 loadError:
-                    "Ezin izan da mezuaren HTMLa irakurri: baliteke demo hornitzaileak jada ez gordetzea.",
+                    "Ezin izan da mezuaren HTMLa irakurri: baliteke tokiko hornitzaileak jada ez gordetzea.",
             },
             reason: {
                 SEVERAL_ACCOUNTS: "Hainbat kontuk erabiltzen dute igorle hau",

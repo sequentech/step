@@ -207,32 +207,34 @@ const meta = {
 export default meta
 type Story = StoryObj<Scenario>
 
-export const SavedFakeProvider: Story = {
+export const SavedLocalProvider: Story = {
     args: {account: EStoryAccount.VIBER_FAKE, providerPolicy: EProviderPolicy.ANY},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         const name = canvas.getByRole("textbox", {name: "Account name"})
-        await expect(name).toHaveAccessibleDescription("Fake provider")
-        await expect(canvas.getByText("Fake provider", {exact: true})).toBeVisible()
-        const toggle = canvas.getByRole("switch", {name: "Use the fake provider"})
+        await expect(name).toHaveAccessibleDescription("Local provider")
+        await expect(canvas.getByText("Local provider", {exact: true})).toBeVisible()
+        const toggle = canvas.getByRole("switch", {name: "Use the local provider"})
         await expect(toggle).toBeChecked()
         await userEvent.click(toggle)
         await expect(toggle).not.toBeChecked()
-        await expect(name).toHaveAccessibleDescription("Fake provider")
-        await expect(canvas.getByText("Fake provider", {exact: true})).toBeVisible()
+        await expect(name).toHaveAccessibleDescription("Local provider")
+        await expect(canvas.getByText("Local provider", {exact: true})).toBeVisible()
     },
 }
 
-export const ForcedFakeProvider: Story = {
+export const ForcedLocalProvider: Story = {
     args: {account: EStoryAccount.VIBER, providerPolicy: EProviderPolicy.FAKE_ONLY},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
-        await expect(canvas.getByText("This deployment simulates every message")).toBeVisible()
-        await expect(canvas.getByText("Fake provider", {exact: true})).toBeVisible()
+        await expect(
+            canvas.getByText("This deployment uses the local provider for this channel")
+        ).toBeVisible()
+        await expect(canvas.getByText("Local provider", {exact: true})).toBeVisible()
         await expect(
             canvas.getByRole("textbox", {name: "Account name"})
-        ).toHaveAccessibleDescription("Fake provider")
-        const toggle = canvas.getByRole("switch", {name: "Use the fake provider"})
+        ).toHaveAccessibleDescription("Local provider")
+        const toggle = canvas.getByRole("switch", {name: "Use the local provider"})
         await expect(toggle).toBeChecked()
         await expect(toggle).toBeDisabled()
     },

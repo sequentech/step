@@ -27,6 +27,7 @@ import {
     KEYCLOAK_CONSOLE_ENTRY,
     LOCKOUT_ENTRY,
     SETTINGS_ENTRY,
+    MESSAGING_PROVIDER_ENTRY,
     STATE_HASH,
     SYSTEM_SIGNATURE,
     TENANT_LOG_ZONE,
@@ -177,6 +178,16 @@ const dialog = async () => {
 /** The row of the changes table that names `path`. */
 const changeRow = (view: ReturnType<typeof within>, path: string) =>
     within(view.getByText(path).closest("tr") as HTMLElement)
+
+export const MessagingProviderChange: Story = {
+    args: {entry: MESSAGING_PROVIDER_ENTRY},
+    play: async () => {
+        const row = changeRow(await dialog(), "sender.provider_endpoint")
+        await expect(row.getByText("Real provider")).toBeVisible()
+        await expect(row.getByText("Local provider")).toBeVisible()
+        await expect(row.queryByText("FAKE_PROVIDER")).not.toBeInTheDocument()
+    },
+}
 
 /** A Settings change: who, when, where, and each field's old and new value. */
 export const SettingsChange: Story = {

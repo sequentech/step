@@ -7152,10 +7152,12 @@ const englishTranslation = {
         },
         messaging: {
             providerChoice: {
-                accountsSimulated: "Accounts marked Fake provider send simulated messages.",
-                fake: "Fake provider",
-                useFake: "Use the fake provider",
-                forced: "This deployment simulates every message",
+                accountsSimulated: "Accounts marked Local provider send simulated messages.",
+                local: "Local provider",
+                real: "Real provider",
+                useLocal: "Use the local provider",
+                forced: "This deployment uses the local provider for every message",
+                forcedChannel: "This deployment uses the local provider for this channel",
                 switchNeedsCredentials: "Switch needs credentials",
                 keepCurrent: "Keep the current provider",
             },
@@ -7208,7 +7210,7 @@ const englishTranslation = {
                 NEEDS_APPROVED_TEMPLATE: "Needs approved template",
                 UNSUPPORTED_PROVIDER: "Unsupported provider: replace this account",
                 CALLBACK_NOT_CONFIGURED: "Callback address not configured",
-                FAKE_PROVIDER_NOT_CONFIGURED: "This deployment has no fake provider",
+                FAKE_PROVIDER_NOT_CONFIGURED: "This deployment has no local provider",
                 REPORT_CREDENTIALS_MISSING: "Report credentials not generated",
             },
             readiness: {
@@ -7427,7 +7429,7 @@ const englishTranslation = {
                 NOT_SUBSCRIBED: "The app is not subscribed to the Page",
                 NUMBER_STATUS_NOT_READ: "The number's status couldn't be read",
                 CALLBACK_NOT_CONFIGURED: "Callback address not configured",
-                FAKE_PROVIDER_NOT_CONFIGURED: "This deployment has no fake provider",
+                FAKE_PROVIDER_NOT_CONFIGURED: "This deployment has no local provider",
                 UNSUPPORTED_PROVIDER: "Unsupported provider: replace this account",
                 CREDENTIALS_FOLLOW_ENDPOINT: "Enter the credentials again for the new address",
                 NO_CONTACT_CHANNEL: "No contact channel",
@@ -7864,7 +7866,7 @@ const englishTranslation = {
             accountsTab: "Accounts",
             tabsLabel: "Messaging sections",
             description:
-                "Messages the demo provider of this development stack received, shown as the voters' apps would show them. None of them reached a real voter. This tab is shown only where the demo provider routes are enabled.",
+                "Messages the local provider of this development stack received, shown as the voters' apps would show them. None of them reached a real voter. This tab is shown only where the local provider routes are enabled.",
             modeLabel: "Show messages from",
             all: "All",
             refresh: "Refresh",
@@ -7904,7 +7906,7 @@ const englishTranslation = {
                 copyCode: "Copy code",
                 copied: "Code copied",
                 copyFailed: "The code could not be copied",
-                truncated: "Cut: the demo provider keeps only the first 64 KiB of each field.",
+                truncated: "Cut: the local provider keeps only the first 64 KiB of each field.",
             },
             chat: {
                 phone: "{{channel}} on a phone",
@@ -7936,7 +7938,7 @@ const englishTranslation = {
                 noContent: "This email has no content.",
                 loading: "Loading the email…",
                 loadError:
-                    "The email's HTML could not be read: the demo provider may no longer keep it.",
+                    "The email's HTML could not be read: the local provider may no longer keep it.",
             },
             reason: {
                 SEVERAL_ACCOUNTS: "Several accounts use this sender",

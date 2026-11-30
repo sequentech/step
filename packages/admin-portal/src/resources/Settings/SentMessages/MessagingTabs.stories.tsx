@@ -12,7 +12,7 @@ import {MessagingTabs} from "./MessagingTabs"
 import {MESSENGER_LINK, fakeMessageHandler, sentMessages} from "./__stories__/SentMessagesFixture"
 
 interface Scenario {
-    /** Whether harvest mounts the fake provider routes (the action answers). */
+    /** Whether harvest mounts the local provider routes (the action answers). */
     routes: "mounted" | "absent"
     roles: string[]
     refresh: "manual" | "automatic"

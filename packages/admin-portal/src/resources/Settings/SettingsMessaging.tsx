@@ -31,7 +31,7 @@ import SyncIcon from "@mui/icons-material/Sync"
 import VisibilityIcon from "@mui/icons-material/Visibility"
 import {ITenantSettings} from "@sequentech/ui-core"
 import {ChannelLabel, Dialog} from "@sequentech/ui-essentials"
-import {FakeProviderBadge} from "@/components/FakeProviderBadge"
+import {LocalProviderBadge} from "@/components/LocalProviderBadge"
 import {AuthContext} from "@/providers/AuthContextProvider"
 import {useTenantStore} from "@/providers/TenantContextProvider"
 import {useMessagingAccounts} from "@/hooks/useMessagingAccounts"
@@ -48,7 +48,7 @@ import {
     accountSenderLabel,
     accountUnsupported,
     checkedForAnotherIdentity,
-    usesFakeProvider,
+    usesLocalProvider,
 } from "@/services/messaging"
 import {actionRefusalReason, reasonText} from "@/services/messagingReasons"
 import {CHECK_MESSAGING_ACCOUNT} from "@/queries/CheckMessagingAccount"
@@ -123,8 +123,10 @@ const MessagingAccountList: React.FC = () => {
         callbackStatus: true,
     })
     const accounts = useMemo(() => sortAccounts(unsorted), [unsorted])
-    const forcedFake = deployment?.provider_policy === EProviderPolicy.FAKE_ONLY
-    const hasFakeAccounts = accounts.some((account) => usesFakeProvider(account.sender, deployment))
+    const forcedLocal = deployment?.provider_policy === EProviderPolicy.FAKE_ONLY
+    const hasLocalProviderAccounts = accounts.some((account) =>
+        usesLocalProvider(account.sender, deployment)
+    )
     const {data: tenant} = useGetOne(
         "sequent_backend_tenant",
         {id: tenantId},
@@ -221,9 +223,9 @@ const MessagingAccountList: React.FC = () => {
                 )}
             </Box>
 
-            {(forcedFake || hasFakeAccounts) && (
+            {(forcedLocal || hasLocalProviderAccounts) && (
                 <Alert severity="warning">
-                    {t(`messaging.providerChoice.${forcedFake ? "forced" : "accountsSimulated"}`)}
+                    {t(`messaging.providerChoice.${forcedLocal ? "forced" : "accountsSimulated"}`)}
                 </Alert>
             )}
 
@@ -273,8 +275,8 @@ const MessagingAccountList: React.FC = () => {
                                                 }}
                                             >
                                                 {account.name}
-                                                {usesFakeProvider(account.sender, deployment) && (
-                                                    <FakeProviderBadge />
+                                                {usesLocalProvider(account.sender, deployment) && (
+                                                    <LocalProviderBadge />
                                                 )}
                                             </Box>
                                         </TableCell>
@@ -520,7 +522,7 @@ const MessagingAccountList: React.FC = () => {
 
 /**
  * Settings > Messaging: the accounts and their monthly volumes, and the Sent
- * messages tab where the dev fake provider routes answer (`MessagingTabs`).
+ * messages tab where the dev local provider routes answer (`MessagingTabs`).
  */
 export const SettingsMessaging: React.FC<{sentMessagesRefreshMs?: number}> = ({
     sentMessagesRefreshMs,

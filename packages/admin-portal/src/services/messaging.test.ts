@@ -56,7 +56,7 @@ import {
     supportsOutOfWindow,
     templateFor,
     typedCredentials,
-    usesFakeProvider,
+    usesLocalProvider,
     validateEventMessagingConfig,
 } from "./messaging"
 
@@ -1215,9 +1215,9 @@ describe("check identity (R5-09)", () => {
             simulated_channels: [EMessageChannel.WHATSAPP, EMessageChannel.VIBER],
         }
         const email = {provider: EMessagingProvider.AWS_SES as const, from_address: "a@example.org"}
-        expect(usesFakeProvider(sender("2"), simulating)).toBe(true)
+        expect(usesLocalProvider(sender("2"), simulating)).toBe(true)
         expect(accountIdentity(sender("2"), simulating).ids.provider_endpoint).toBe("FAKE_PROVIDER")
-        expect(usesFakeProvider(email, simulating)).toBe(false)
+        expect(usesLocalProvider(email, simulating)).toBe(false)
         expect(deploymentSimulates(EMessagingProvider.AWS_SES, simulating)).toBe(false)
         expect(deploymentSimulates(EMessagingProvider.VIBER_INFOBIP, simulating)).toBe(true)
         expect(

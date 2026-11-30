@@ -35,8 +35,8 @@ import {SettingsContext} from "@/providers/SettingsContextProvider"
 import {IEmail, IMethods, ISmsConfig} from "@/types/templates"
 import {EMessageChannel, IInstantMessageConfig} from "@/types/messaging"
 import {useMessagingAccounts} from "@/hooks/useMessagingAccounts"
-import {FakeProviderBadge} from "@/components/FakeProviderBadge"
-import {usesFakeProvider} from "@/services/messaging"
+import {LocalProviderBadge} from "@/components/LocalProviderBadge"
+import {usesLocalProvider} from "@/services/messaging"
 import {useEventMessagingConfig} from "@/hooks/useEventMessagingConfig"
 import {useLocation} from "react-router-dom"
 import {
@@ -217,9 +217,9 @@ export const SendTemplate: React.FC<SendTemplateProps> = ({
         [canReadMessaging, storedConfig]
     )
     const noticeChannels = notices.kind === "CHANNELS" ? notices.channels : []
-    const fakeAccountIds = new Set(
+    const localProviderAccountIds = new Set(
         accounts
-            .filter((account) => usesFakeProvider(account.sender, account.provider_deployment))
+            .filter((account) => usesLocalProvider(account.sender, account.provider_deployment))
             .map((account) => account.id)
     )
     const sendsFrom = (channel: EMessageChannel): React.ReactNode => {
@@ -229,7 +229,7 @@ export const SendTemplate: React.FC<SendTemplateProps> = ({
         return (
             <>
                 {account.name}
-                {fakeAccountIds.has(account.id) && <FakeProviderBadge sx={{ml: 1}} />}
+                {localProviderAccountIds.has(account.id) && <LocalProviderBadge sx={{ml: 1}} />}
             </>
         )
     }
@@ -495,7 +495,7 @@ export const SendTemplate: React.FC<SendTemplateProps> = ({
                                 voterIds={template.audience.voter_ids}
                                 channels={noticeChannels}
                                 sendsFrom={sendsFrom}
-                                fakeAccountIds={fakeAccountIds}
+                                localProviderAccountIds={localProviderAccountIds}
                                 onPreview={setAudiencePreview}
                             />
                         ) : null}

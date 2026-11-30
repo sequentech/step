@@ -810,9 +810,9 @@ in the month it was made, so a retry counts again, as providers bill it:
 Messages never handed to a provider (refused, waiting for the sending
 limit, or a code that expired first) aren't counted. No prices are shown.
 
-## Choose a real or fake provider
+## Choose a real or local provider {#choose-a-real-or-fake-provider}
 
-In **Settings > Messaging**, open an account, flip **Use the fake provider**,
+In **Settings > Messaging**, open an account, flip **Use the local provider**,
 and save. The switch appears when the deployment has a simulator. Step keeps
 the account's real address and credentials in both modes. The simulator uses
 automatically generated credentials, and switching back uses the saved real
@@ -821,7 +821,7 @@ Checking a replacement for a real credential requires the real provider.
 While simulation is active, **Save anyway** can store the replacement for
 the next real connection check.
 
-Accounts that use the simulator show a **Fake provider** badge beside their
+Accounts that use the simulator show a **Local provider** badge beside their
 name in Settings and in the edit drawer. The drawer shows the saved provider
 while a change is pending. The badge also identifies simulated routes in the
 election's channels and message previews. Messages from those accounts are
@@ -832,14 +832,14 @@ simulate the account's messages shows a warning and locks the switch on.
 
 When the deployment mounts Harvest's simulator,
 **Settings > Messaging** has two tabs, **Accounts** and **Sent messages**.
-Sent messages shows what the fake provider received, as the voters' apps
+Sent messages shows what the local provider received, as the voters' apps
 would show it; none of it reached a real voter, and codes are visible so
 that you can sign in as a test voter. Choose **All** or a channel; the
 choice is kept in the address as `?channel=` (`all`, `whatsapp`, `viber`,
 `messenger`, `sms` or `email`), so a link opens the same view. The
 Messenger view has a **Get Started** box: paste the link from the
 enrollment page and press Get Started to stand in for the voter's tap.
-The **Fake provider** label identifies this as the simulator's inbox. See
+The **Local provider** label identifies this as the simulator's inbox. See
 [Messaging development](../../07-developers/14-messaging/03-messaging-development.md#sent-messages-viewer).
 
 ## Going live

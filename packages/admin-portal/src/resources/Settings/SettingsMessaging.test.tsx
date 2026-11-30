@@ -116,7 +116,7 @@ it.each([
         render(<SettingsMessaging />)
         expect(screen.getByRole("alert")).toHaveTextContent(`messaging.providerChoice.${warning}`)
         const accountName = screen.getByRole("cell", {name: /Staff Association Viber/})
-        expect(within(accountName).getByText("messaging.providerChoice.fake")).toBeVisible()
+        expect(within(accountName).getByText("messaging.providerChoice.local")).toBeVisible()
     }
 )
 
