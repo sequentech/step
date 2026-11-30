@@ -6114,6 +6114,10 @@ const dutchTranslation: TranslationType = {
                 loadError:
                     "De verzoeken die op handtekeningen wachten, konden niet worden geladen.",
                 signedByYou: "Door u ondertekend",
+                open: "Openen",
+                postNotice: "{{action}} wacht op handtekeningen ({{count}} van {{total}}, code {{code}}).",
+                postNoticeSigned:
+                    "{{action}} wacht op de andere handtekeningen ({{count}} van {{total}}, code {{code}}). U hebt ondertekend.",
             },
             notes: {
                 afterApproval: "Na goedkeuring",

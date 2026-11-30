@@ -6190,6 +6190,10 @@ const tagalogTranslation: TranslationType = {
                 empty: "Walang naghihintay ng iyong pirma.",
                 loadError: "Hindi ma-load ang mga kahilingang naghihintay ng mga pirma.",
                 signedByYou: "Pinirmahan mo",
+                open: "Buksan",
+                postNotice: "Naghihintay ng mga pirma ang {{action}} ({{count}} sa {{total}}, code {{code}}).",
+                postNoticeSigned:
+                    "Naghihintay ng iba pang pirma ang {{action}} ({{count}} sa {{total}}, code {{code}}). Nakapirma ka na.",
             },
             notes: {
                 afterApproval: "Pagkatapos ng pag-apruba",

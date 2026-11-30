@@ -6069,6 +6069,10 @@ const galegoTranslation: TranslationType = {
                 empty: "Non hai nada pendente da súa sinatura.",
                 loadError: "Non se puideron cargar as solicitudes que agardan sinaturas.",
                 signedByYou: "Asinada por vostede",
+                open: "Abrir",
+                postNotice: "{{action}} agarda sinaturas ({{count}} de {{total}}, código {{code}}).",
+                postNoticeSigned:
+                    "{{action}} agarda o resto de sinaturas ({{count}} de {{total}}, código {{code}}). Vostede xa asinou.",
             },
             notes: {
                 afterApproval: "Despois da aprobación",

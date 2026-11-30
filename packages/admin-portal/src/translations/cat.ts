@@ -6099,6 +6099,10 @@ const catalanTranslation: TranslationType = {
                 empty: "No hi ha res pendent de la vostra signatura.",
                 loadError: "No s'han pogut carregar les sol·licituds que esperen signatures.",
                 signedByYou: "Signada per vós",
+                open: "Obrir",
+                postNotice: "{{action}} espera signatures ({{count}} de {{total}}, codi {{code}}).",
+                postNoticeSigned:
+                    "{{action}} espera la resta de signatures ({{count}} de {{total}}, codi {{code}}). Vós ja heu signat.",
             },
             notes: {
                 afterApproval: "Després de l'aprovació",
