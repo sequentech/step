@@ -71,7 +71,7 @@ const pending = (phase: Phase) =>
 
 const localSetupText: Partial<Record<Phase, string>> = {
     "setup-available":
-        "Set up your signing key for this Post. Start setup to verify your password and one-time code.",
+        "Set up your signing key for this Post. Start setup to verify your second factor.",
     "waiting-for-setup-gold":
         "Your setup attempt is open. Continue sign-in to verify your identity for this request.",
     "setup-confirmation-required":

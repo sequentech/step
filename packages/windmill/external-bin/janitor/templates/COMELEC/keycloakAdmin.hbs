@@ -5870,10 +5870,18 @@
           "userSetupAllowed": false
         },
         {
-          "authenticator": "auth-password-form",
+          "authenticator": "auth-otp-form",
           "authenticatorFlow": false,
-          "requirement": "REQUIRED",
+          "requirement": "ALTERNATIVE",
           "priority": 1,
+          "autheticatorFlow": false,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "webauthn-authenticator-passwordless",
+          "authenticatorFlow": false,
+          "requirement": "ALTERNATIVE",
+          "priority": 2,
           "autheticatorFlow": false,
           "userSetupAllowed": false
         }

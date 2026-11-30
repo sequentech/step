@@ -279,8 +279,9 @@ pub struct ServerHeldInput {
 
 /// Records `caller`'s signature of a request with their server-held key,
 /// which `keys` holds; their first signature makes it. It signs only right
-/// after their `gold-mfa` step-up sign-in, and only an action
-/// without a document. Owns its transaction on `client`.
+/// after their `gold-mfa` step-up sign-in, and only an action without a
+/// document or one that signs a PDF, by its SHA-256. Owns its transaction
+/// on `client`.
 #[instrument(skip(client, services, keys, input), fields(request_id = %input.request_id), err)]
 pub async fn approve_server_held(
     client: &mut Client,
@@ -1262,7 +1263,7 @@ async fn approve_server_held_in(
     if let Err(refused) = input.login.check(now) {
         let message = match refused {
             LoginRefusal::NotMultiFactor => {
-                "Sign in again with your password to sign with your server-held key."
+                "Sign in again with your second factor to sign with your server-held key."
             }
             LoginRefusal::Stale => "Sign in again to sign with your server-held key.",
         };

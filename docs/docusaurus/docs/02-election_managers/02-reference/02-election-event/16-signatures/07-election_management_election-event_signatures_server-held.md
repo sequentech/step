@@ -36,7 +36,8 @@ request opens, and shows the matching dialog.
    document it shows the document's name, type and SHA-256: select **Open the document**
    to read it (the browser checks it against that SHA-256 first), then tick **I have
    checked the** document.
-2. Select **Sign**. You are taken to the sign-in page. Sign in with your password.
+2. Select **Sign**. You are taken to the sign-in page. Sign in with your second factor:
+   the code from your authenticator app, or your passkey.
 3. You return to the same request and the signature is made at once. **Signed** shows the
    time, "With your server-held signing key" and how many signatures are in. Select
    **Done**.
@@ -66,7 +67,7 @@ signer's name.
 
 | Message | Meaning | What to do |
 |---|---|---|
-| The server needs a more recent sign-in with your password. Sign again to sign in once more. | The second sign-in was also too old when it reached the server. | Select **Sign** again and sign in. |
+| The server needs a more recent sign-in with your second factor. Sign again to sign in once more. | The second sign-in was also too old when it reached the server. | Select **Sign** again and sign in. |
 | This server doesn't sign with server-held keys. Close the request and open it again. | The server no longer signs with server-held keys. | Open the request again: it offers the certificate file. |
 | The sign-in couldn't start. Try again. | The browser couldn't keep the signature during the sign-in, or the sign-in page didn't open. | Select **Sign** again. |
 | Your server-held signing key is disabled: you can't sign with it. | An administrator disabled your key. | Ask an administrator; other signers sign the request. |

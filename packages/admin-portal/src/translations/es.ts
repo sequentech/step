@@ -3659,7 +3659,7 @@ const spanishTranslation: TranslationType = {
                 sealedTwo:
                     "Guarda dos copias de tu <strong>archivo de custodia</strong> en lugares seguros distintos.",
                 sealedThree:
-                    "<strong>Vuelve a cargarlo</strong> e inicia sesión de nuevo con tu contraseña; tu servidor custodio abre las claves y crea una prueba de custodia firmada. Completa cualquier firma de aprobación requerida.",
+                    "<strong>Vuelve a cargarlo</strong> e inicia sesión de nuevo con tu segundo factor; tu servidor custodio abre las claves y crea una prueba de custodia firmada. Completa cualquier firma de aprobación requerida.",
             },
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
@@ -3689,9 +3689,9 @@ const spanishTranslation: TranslationType = {
                     "Tu custodia ya está confirmada. Esta confirmación adicional es opcional.",
             },
             serverCustody: {
-                stepUpRedirect: "Te llevamos a iniciar sesión de nuevo con tu contraseña…",
+                stepUpRedirect: "Te llevamos a iniciar sesión de nuevo con tu segundo factor…",
                 stepUpRequired:
-                    "Inicia sesión de nuevo con tu contraseña para abrir tu archivo de custodia.",
+                    "Inicia sesión de nuevo con tu segundo factor para abrir tu archivo de custodia.",
                 signInAgain:
                     "Tu inicio de sesión ya no permite abrir tu archivo de custodia. Inicia sesión de nuevo para continuar.",
                 signInAgainButton: "Iniciar sesión de nuevo",
@@ -3710,11 +3710,11 @@ const spanishTranslation: TranslationType = {
                 sealedKeysPending:
                     "Tu archivo de custodia aún se está preparando. Inténtalo de nuevo en un minuto.",
                 sealedDownloadInstructions:
-                    "Este archivo de custodia contiene las claves de tu custodio, cifradas por el HSM de la plataforma. No sirve sin ese HSM y sin tu inicio de sesión con contraseña. Guarda dos copias en lugares seguros distintos; sin él, tu custodio no podrá participar en un recuento.",
+                    "Este archivo de custodia contiene las claves de tu custodio, cifradas por el HSM de la plataforma. No sirve sin ese HSM y sin tu inicio de sesión con el segundo factor. Guarda dos copias en lugares seguros distintos; sin él, tu custodio no podrá participar en un recuento.",
                 sealedUploadInstructions:
-                    "Carga tu archivo de custodia guardado. Iniciarás sesión de nuevo con tu contraseña; después la plataforma lo abrirá y confirmará tu custodia.",
+                    "Carga tu archivo de custodia guardado. Iniciarás sesión de nuevo con tu segundo factor; después la plataforma lo abrirá y confirmará tu custodia.",
                 sealedTallyInstructions:
-                    "Carga el archivo de custodia guardado durante la ceremonia de claves. Iniciarás sesión de nuevo con tu contraseña; después la plataforma lo abrirá para este recuento.",
+                    "Carga el archivo de custodia guardado durante la ceremonia de claves. Iniciarás sesión de nuevo con tu segundo factor; después la plataforma lo abrirá para este recuento.",
                 recoveryInstructions:
                     "Si ha importado este evento electoral o ha perdido el archivo guardado, descargue aquí el archivo de custodia actual. Guárdelo y luego cárguelo a continuación.",
                 fileFormat: "Formato admitido: JSON",
@@ -4317,7 +4317,7 @@ const spanishTranslation: TranslationType = {
                 error_preview: "Error al obtener la vista previa de la publicación",
                 diff: "Renderizar todos los cambios podría hacer que la página no responda. ¿Estás seguro de que quieres continuar?",
                 confirmation:
-                    "La acción que estás a punto de realizar es sensible y requiere confirmación. Por favor, introduce tu contraseña para continuar con {{action}}.",
+                    "La acción que estás a punto de realizar es sensible y requiere confirmación. Por favor, vuelve a iniciar sesión con tu segundo factor para continuar con {{action}}.",
                 stopSealNotYet:
                     "Está a punto de detener el período de votación. {{holding}} ¿Está seguro de que desea continuar?",
                 sealHolding_one:
@@ -5806,7 +5806,7 @@ const spanishTranslation: TranslationType = {
                 register: "Registrar mi clave de firma",
                 phase: {
                     "setup-available":
-                        "Configura tu clave de firma para este puesto. Primero verifica tu contraseña y el código de un solo uso.",
+                        "Configura tu clave de firma para este puesto. Primero verifica tu segundo factor.",
                     "waiting-for-setup-gold":
                         "Continúa el inicio de sesión para verificar tu identidad en esta configuración.",
                     "setup-confirmation-required":
@@ -5820,13 +5820,13 @@ const spanishTranslation: TranslationType = {
                 },
             },
             serverHeld: {
-                note: "El servidor firma con la clave de firma que guarda para ti. Antes de firmar, vuelves a iniciar sesión con tu contraseña.",
+                note: "El servidor firma con la clave de firma que guarda para ti. Antes de firmar, vuelves a iniciar sesión con tu segundo factor.",
                 noteDocument:
                     "El servidor firma el SHA-256 de este documento con la clave de firma que guarda para ti. Antes de firmar, vuelves a iniciar sesión con tu segundo factor.",
                 signingIn: "Iniciando sesión…",
                 signedWithKey: "Con tu clave de firma guardada en el servidor",
                 freshLogin:
-                    "El servidor necesita un inicio de sesión más reciente con tu contraseña. Vuelve a firmar para iniciar sesión otra vez.",
+                    "El servidor necesita un inicio de sesión más reciente con tu segundo factor. Vuelve a firmar para iniciar sesión otra vez.",
                 forbidden:
                     "Este servidor no firma con claves guardadas en el servidor. Cierra la solicitud y vuelve a abrirla.",
                 signInError: "No se pudo iniciar la sesión. Inténtalo de nuevo.",

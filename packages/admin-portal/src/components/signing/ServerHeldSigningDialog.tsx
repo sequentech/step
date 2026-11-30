@@ -79,7 +79,7 @@ export interface IServerHeldSigningDialogProps {
 /**
  * Signs a request with the signer's server-held key: the signer checks what
  * is signed (a document by its SHA-256, which they confirm they checked),
- * signs in again with their password, and the server signs. When the server
+ * signs in again with their second factor, and the server signs. When the server
  * finds that sign-in too old, the signer signs in once more.
  */
 export const ServerHeldSigningDialog: React.FC<IServerHeldSigningDialogProps> = ({

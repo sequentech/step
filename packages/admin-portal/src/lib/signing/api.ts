@@ -168,7 +168,7 @@ export interface ISigningApi {
     fetchDocument(url: string): Promise<Uint8Array<ArrayBuffer>>
     /** Whether this server signs with signers' server-held keys; asked once. */
     serverHeldSigning?(): Promise<ServerHeldSigningAvailability>
-    /** Signs an action without a document with the signer's server-held key. */
+    /** Signs with the signer's server-held key: an action without a document, or a PDF's SHA-256. */
     approveServerHeld?(requestId: string): Promise<IApproveSigningRequestOutput>
 }
 
