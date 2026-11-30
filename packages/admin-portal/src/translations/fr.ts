@@ -2612,6 +2612,7 @@ const frenchTranslation: TranslationType = {
                 "tally-results-read": "Lire Résultats de Comptage",
                 "publish-read": "Lire Publication",
                 "publish-write": "Éditer Publication",
+                "publish-election-write": "Publier une Élection",
                 "publish-results-read": "Lire Publication des Résultats",
                 "publish-results-write": "Éditer Publication des Résultats",
                 "logs-read": "Lire Journaux",

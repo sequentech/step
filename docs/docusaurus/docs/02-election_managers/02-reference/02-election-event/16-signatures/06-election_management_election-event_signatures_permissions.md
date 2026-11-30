@@ -100,6 +100,11 @@ own key steps. The `admin` group holds all 22. The four settings groups also get
 `election-event-read`, to reach an election event; the Security Officer also gets what
 opening **Users and Roles** and finding a person take.
 
+The template's `admin`, `admin-light`, `admin-lockdown` and `sbei` groups hold
+`publish-election-write` instead of `publish-write`: they publish each election's own
+configuration, never the whole election event's, so every configuration version they publish
+is signed by the election's own signers.
+
 The sample template's rules and checks, imported with its election events:
 
 | Action | Signatures | Expires after |

@@ -2602,6 +2602,7 @@ const catalanTranslation: TranslationType = {
                 "tally-results-read": "Llegir Resultats de Recompte",
                 "publish-read": "Llegir Publicació",
                 "publish-write": "Editar Publicació",
+                "publish-election-write": "Publicar una Elecció",
                 "publish-results-read": "Llegir Publicació de Resultats",
                 "publish-results-write": "Editar Publicació de Resultats",
                 "logs-read": "Llegir Registres",

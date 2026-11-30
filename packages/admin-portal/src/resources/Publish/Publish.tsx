@@ -37,6 +37,7 @@ import {
 
 import {PublishList} from "./PublishList"
 import {PublishGenerate} from "./PublishGenerate"
+import {canWritePublication} from "./publicationWrite"
 import {UPDATE_EVENT_VOTING_STATUS} from "@/queries/UpdateEventVotingStatus"
 import {type ISkippedElection, SkippedElectionsAlert} from "./SkippedElectionsAlert"
 import {sealErrorText} from "@/services/ballotBoxSealErrors"
@@ -110,7 +111,10 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
         const {globalSettings} = useContext(SettingsContext)
         const authContext = useContext(AuthContext)
         const {isGoldUser} = authContext
-        const canWrite = authContext.isAuthorized(true, tenantId, IPermissions.PUBLISH_WRITE)
+        const canWrite = canWritePublication(
+            (permission) => authContext.isAuthorized(true, tenantId, permission),
+            type
+        )
         const canRead = authContext.isAuthorized(true, tenantId, IPermissions.PUBLISH_READ)
 
         const record = useRecordContext<Sequent_Backend_Election_Event | Sequent_Backend_Election>()
