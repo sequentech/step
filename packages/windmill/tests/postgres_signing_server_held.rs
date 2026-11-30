@@ -20,8 +20,8 @@ mod signing;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use member_keys::{
-    check_member_certificate, sign_server_held as sign, signed_by, signed_in, step_up_token,
-    FakeKeys,
+    check_member_certificate, sign_server_held as sign, sign_server_held_as, signed_by, signed_in,
+    step_up_token, FakeKeys,
 };
 use sequent_core::signing::{
     CancelReason, CertificateCheckId, DocumentKind, MemberKeyStatus, RequesterSigning,
@@ -41,6 +41,7 @@ use windmill::services::signing::guard::{
     GuardOutcome, GuardRequest, SigningDocument, SigningRequestSummary,
 };
 use windmill::services::signing::log::Actor;
+use windmill::services::signing::member_certificates::{NOT_CERTIFIED_REFUSAL, NO_TRUSTEE_REFUSAL};
 use windmill::services::signing::member_keys::{
     disable_member_key, member_key, spki_sha256, verifies, DisableOutcome, MemberKeyPurpose,
     MemberLogin, MAX_DISABLE_REASON_CHARS, MEMBER_LOGIN_MAX_AGE_SECONDS,
@@ -847,6 +848,81 @@ async fn a_disabled_key_signs_no_document() {
         assert!(w.approvals(request.id).await.is_empty());
         assert!(executor.runs().is_empty());
     }
+}
+
+#[tokio::test]
+async fn a_member_linked_to_no_trustee_gets_no_certificate() {
+    let action = SigningAction::GenerateReports;
+    let w = world("madrid-pe").await;
+    w.rule(action, 1, RequesterSigning::NotAllowed, None).await;
+    let executor = Arc::new(FakeExecutor::new(action, FakeBehaviour::Succeed(json!({}))));
+    let services = services_taking_documents(FakeVerifier::knowing(&[]), vec![executor.clone()]);
+    let keys = FakeKeys::default();
+    let request = start_with_document(&w, action, "document").await;
+    let refused = sign_server_held_as(
+        &w,
+        &services,
+        &keys,
+        &w.signer("maria", action),
+        request.id,
+        signed_in(0, at(1)),
+        at(1),
+    )
+    .await;
+    let Err(SigningError::Refused { check, message, .. }) = refused else {
+        panic!("{refused:?}")
+    };
+    assert_eq!(check, CertificateCheckId::TrustedIssuer);
+    assert_eq!(message, NO_TRUSTEE_REFUSAL);
+    // Refused before the signing service is asked anything, and logged.
+    assert!(keys.created().is_empty() && keys.signed().is_empty() && keys.certified().is_empty());
+    assert!(member_keys(&w).await.is_empty());
+    assert!(w.approvals(request.id).await.is_empty());
+    assert_eq!(refusal_checks(&w).await, [json!("trusted-issuer")]);
+    assert!(executor.runs().is_empty());
+}
+
+#[tokio::test]
+async fn a_certificate_that_does_not_certify_the_key_is_not_kept() {
+    let action = SigningAction::GenerateReports;
+    let w = world("madrid-pe").await;
+    w.rule(action, 1, RequesterSigning::NotAllowed, None).await;
+    let executor = Arc::new(FakeExecutor::new(action, FakeBehaviour::Succeed(json!({}))));
+    let services = services_taking_documents(FakeVerifier::knowing(&[]), vec![executor.clone()]);
+    let keys = FakeKeys {
+        lying_issuer: true,
+        ..FakeKeys::default()
+    };
+    let request = start_with_document(&w, action, "document").await;
+    let refused = sign(
+        &w,
+        &services,
+        &keys,
+        &w.signer("maria", action),
+        request.id,
+        signed_in(0, at(1)),
+        at(1),
+    )
+    .await;
+    let Err(SigningError::Refused { check, message, .. }) = refused else {
+        panic!("{refused:?}")
+    };
+    assert_eq!(check, CertificateCheckId::Signature);
+    assert_eq!(message, NOT_CERTIFIED_REFUSAL);
+    assert_eq!(key_certificate(&w, "maria").await, None);
+    let client = w.pool.get().await.unwrap();
+    let issuers: i64 = client
+        .query_one(
+            "SELECT count(*) FROM sequent_backend.signing_staff_ca WHERE tenant_id = $1",
+            &[&w.tenant],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(issuers, 0, "the issuer certificate isn't kept either");
+    assert!(w.approvals(request.id).await.is_empty());
+    assert_eq!(refusal_checks(&w).await, [json!("signature")]);
+    assert!(executor.runs().is_empty());
 }
 
 #[tokio::test]

@@ -96,4 +96,5 @@ signed a document shows the name on their key's certificate.
 | The sign-in couldn't start. Try again. | The browser couldn't keep the signature during the sign-in, or the sign-in page didn't open. | Select **Sign** again. |
 | Your server-held signing key is disabled: you can't sign with it. | An administrator disabled your key. | Ask an administrator; other signers sign the request. |
 | The Post's transmission configuration doesn't let you sign this transmission with your server-held signing key. | The configuration doesn't name you, or it pins another certificate to you, such as a certificate file you signed with before. | Another member signs, or the configuration is updated with you and your key's certificate. |
+| Your account isn't linked to a trustee, so your key can't get its certificate; ask an administrator. | Your key needs its certificate for this document, and your account isn't linked to one of the server's trustees. | Ask an administrator to link your account; other signers can sign meanwhile. |
 | You have already signed this request. | You already signed it. | Nothing: the next signer signs. |

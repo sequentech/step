@@ -5927,6 +5927,8 @@ const englishTranslation = {
                 keyDisabled: "Your server-held signing key is disabled: you can't sign with it.",
                 transmissionConfiguration:
                     "The Post's transmission configuration doesn't let you sign this transmission with your server-held signing key.",
+                noTrustee:
+                    "Your account isn't linked to a trustee, so your key can't get its certificate; ask an administrator.",
             },
             operational: {
                 signingAs: "Signing with your HSM key as {{name}}",

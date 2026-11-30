@@ -341,6 +341,11 @@ it.each([
         CertificateCheckId.Registered,
         "signing.serverHeld.transmissionConfiguration",
     ],
+    [
+        "a member linked to no trustee",
+        CertificateCheckId.TrustedIssuer,
+        "signing.serverHeld.noTrustee",
+    ],
 ])("says why the server refused %s", async (_label, check, message) => {
     setup({
         panel: panelFor("transmit-results", {eml_sha256: "c".repeat(64)}),

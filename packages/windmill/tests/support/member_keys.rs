@@ -56,10 +56,12 @@ pub fn raw_signature(key: &EcKey<Private>, message: &[u8]) -> Vec<u8> {
 pub const ISSUER_VERSION: u32 = 1;
 
 /// A signing service that keeps its keys in memory and records what it
-/// was asked; a lying one answers with a key it never handed out.
+/// was asked; a lying one answers with a key it never handed out, and a
+/// lying issuer signs certificates with a key that isn't the issuer's.
 #[derive(Default)]
 pub struct FakeKeys {
     pub lying: bool,
+    pub lying_issuer: bool,
     pub keys: Mutex<HashMap<Vec<u8>, EcKey<Private>>>,
     pub created: Mutex<Vec<String>>,
     pub signed: Mutex<Vec<(String, MemberKeyPurpose, Option<String>)>>,
@@ -156,7 +158,12 @@ impl MemberKeyService for FakeKeys {
             .lock()
             .unwrap()
             .push((tenant_id, token.map(|token| token.as_str().to_owned())));
-        Ok(raw_signature(&self.issuer(tenant_id)?, tbs_certificate))
+        let signer = if self.lying_issuer {
+            EcKey::generate(&p256())?
+        } else {
+            self.issuer(tenant_id)?
+        };
+        Ok(raw_signature(&signer, tbs_certificate))
     }
 }
 
@@ -226,8 +233,30 @@ pub fn signed_in(seconds_ago: i64, now: DateTime<Utc>) -> MemberLogin {
     }
 }
 
-/// `caller` signs `request_id` with their server-held key.
+/// The trustee server an SBEI member's step-up token names.
+pub const MEMBER_TRUSTEE: &str = "sbei-p1-1";
+
+/// `caller` signs `request_id` with their server-held key, their step-up
+/// token naming their trustee server.
 pub async fn sign_server_held(
+    w: &World,
+    services: &SigningServices,
+    keys: &FakeKeys,
+    caller: &SigningCaller,
+    request_id: Uuid,
+    login: MemberLogin,
+    now: DateTime<Utc>,
+) -> SigningResult<ApproveOutcome> {
+    let member = SigningCaller {
+        trustee: Some(MEMBER_TRUSTEE.to_owned()),
+        ..caller.clone()
+    };
+    sign_server_held_as(w, services, keys, &member, request_id, login, now).await
+}
+
+/// `caller` signs `request_id` with their server-held key, with only the
+/// claims their token has.
+pub async fn sign_server_held_as(
     w: &World,
     services: &SigningServices,
     keys: &FakeKeys,

@@ -58,6 +58,7 @@ const ERROR_KEYS: Partial<Record<SigningApiErrorKind, string>> = {
 const REFUSAL_KEYS: Partial<Record<CertificateCheckId, string>> = {
     [CertificateCheckId.NotRevoked]: "signing.serverHeld.keyDisabled",
     [CertificateCheckId.Registered]: "signing.serverHeld.transmissionConfiguration",
+    [CertificateCheckId.TrustedIssuer]: "signing.serverHeld.noTrustee",
 }
 
 /** Why the server refused the signature: the failed check's explanation, or the kind's. */

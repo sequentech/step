@@ -5834,6 +5834,8 @@ const spanishTranslation: TranslationType = {
                     "Tu clave de firma guardada en el servidor está desactivada: no puedes firmar con ella.",
                 transmissionConfiguration:
                     "La configuración de transmisión del puesto no te permite firmar esta transmisión con tu clave de firma guardada en el servidor.",
+                noTrustee:
+                    "Tu cuenta no está vinculada a una autoridad, así que tu clave no puede obtener su certificado; pide ayuda a un administrador.",
             },
             operational: {
                 signingAs: "Firmas con tu clave del HSM como {{name}}",

@@ -26,7 +26,7 @@ use super::direct_actions::{self, VerifiedActionProof};
 use super::direct_initialize::{self, VerifiedDirectProof};
 use super::executors::{ExecutionOutcome, PostCommit, SigningExecutorRegistry};
 use super::log::{Actor, SystemOutcome};
-use super::member_certificates::certify_member_key;
+use super::member_certificates::{certify_member_key, Certification, NO_TRUSTEE_REFUSAL};
 use super::member_keys::{
     member_key, sign_checked, LoginRefusal, MemberKeyPurpose, MemberKeyService, MemberLogin,
     StepUpToken,
@@ -1441,12 +1441,29 @@ async fn approve_server_held_in(
         )
         .await;
     }
+    // The issuer key certifies a key only with the step-up token of a
+    // member linked to one of the tenant's trustees.
+    let uncertified = match &stored {
+        None => true,
+        Some(key) => key.status == MemberKeyStatus::Active && key.certificate.is_none(),
+    };
+    if kind != DocumentKind::NoDocument && uncertified && caller.trustee.is_none() {
+        return refuse(
+            transaction,
+            &request,
+            caller,
+            CertificateCheckId::TrustedIssuer,
+            NO_TRUSTEE_REFUSAL.into(),
+            None,
+        )
+        .await;
+    }
 
     // 3. The member's active key signs the request's payload, which names
     // the document's SHA-256; a document signature carries its certificate.
     let key = member_key(transaction, keys, tenant_id, &caller.user_id).await?;
     let key = if kind != DocumentKind::NoDocument && key.status == MemberKeyStatus::Active {
-        certify_member_key(
+        let certified = certify_member_key(
             transaction,
             keys,
             tenant_id,
@@ -1455,7 +1472,13 @@ async fn approve_server_held_in(
             &input.official_token,
             now,
         )
-        .await?
+        .await?;
+        match certified {
+            Certification::Certified(key) => key,
+            Certification::Refused(check, detail) => {
+                return refuse(transaction, &request, caller, check, detail.into(), None).await;
+            }
+        }
     } else {
         key
     };

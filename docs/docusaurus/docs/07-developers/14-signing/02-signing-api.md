@@ -101,9 +101,12 @@ self-signed, made once per tenant and issuer key version, and kept. The key keep
 certificate (`signing_member_key.certificate_pem`, `certificate_chain_pem`,
 `certificate_fingerprint_sha256`), and each document approval has its `certificate_pem`,
 `chain_pem` (the certificate, then the issuer's) and `fingerprint_sha256`; the entry adds
-`server_held_key.certificate_fingerprint_sha256`. Approvals of actions without a document
-carry no certificate. The key's status is its certificate's: a disabled key's certificate is
-no longer valid.
+`server_held_key.certificate_fingerprint_sha256`. A member whose token names no trustee is
+`signing-refused` with check `trusted-issuer` before the signing service is asked anything,
+and a certificate that doesn't verify under the issuer key, or doesn't certify the member's
+key for their user id, is not kept (`signing-refused`, check `signature`). Approvals of
+actions without a document carry no certificate. The key's status is its certificate's: a
+disabled key's certificate is no longer valid.
 
 `signingPdfPrepare` gives the same answer again for the same signer, certificate and latest
 revision; another certificate on the same revision within a few seconds is a `conflict`.
