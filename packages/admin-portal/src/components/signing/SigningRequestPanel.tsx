@@ -328,7 +328,7 @@ export const SigningRequestPanel: React.FC<ISigningRequestPanelProps> = ({
     const signing = data
         ? withServerHeldSigning(
               signingExperience(data.operational_signing_mode, data.request.action),
-              data.request.action,
+              data,
               availability
           )
         : "unavailable"

@@ -14,7 +14,7 @@
 //            POST /signing-requests/get. `panel` = ISigningPanelData: the
 //            ISigningRequestPanel {request, rule, count, signers, document_url};
 //            signers are {user_id, username, display_name, title, is_you,
-//            status, signed_at, certificate_cn}
+//            status, signed_at, certificate_cn, member_key_id}
 //            plus the optional election_name, area_name, document_name,
 //            document_pages, details [{key, label?, value}], and time_zone
 //            (the election event's primary IANA zone from its
@@ -31,8 +31,9 @@
 //            payload_signature_b64: String!, document_signature_b64: String,
 //            pdf_cms_b64: String, revision: Int): {status: String!, count: Int!, required: Int!}
 //   mutation signingApproveServerHeld(request_id: uuid!): {status: String!, count: Int!, required: Int!}
-//            Signs with the signer's server-held key; the token must come from a
-//            gold-mfa step-up sign-in at most five minutes old.
+//            Signs with the signer's server-held key, and a document by its
+//            SHA-256; the token must come from a gold-mfa step-up sign-in at
+//            most five minutes old.
 //   query    signingServerHeldSigning: {availability: String!} ("available" | "not-configured")
 //   mutation signingOpenFailure(request_id: uuid!, file_name: String!, reason: String!): {request_id: uuid!}
 //            reason = CertificateOpenFailure (wrong-password | unreadable | no-key).
@@ -167,7 +168,7 @@ export interface ISigningApi {
     fetchDocument(url: string): Promise<Uint8Array<ArrayBuffer>>
     /** Whether this server signs with signers' server-held keys; asked once. */
     serverHeldSigning?(): Promise<ServerHeldSigningAvailability>
-    /** Signs an action without a document with the signer's server-held key. */
+    /** Signs with the signer's server-held key: an action without a document, or a PDF's SHA-256. */
     approveServerHeld?(requestId: string): Promise<IApproveSigningRequestOutput>
 }
 

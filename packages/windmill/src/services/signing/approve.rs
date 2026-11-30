@@ -50,8 +50,9 @@ use chrono::{DateTime, Utc};
 use deadpool_postgres::{Client, Transaction};
 use electoral_log::messages::newtypes::SigningStatementKind;
 use sequent_core::signing::{
-    sha256_hex, CancelReason, CertificateCheckId, DocumentKind, ExecutionMode, RequesterSigning,
-    SignatureAlgorithm, SigningRequestStatus, SigningRule, StaffCertificateStatus,
+    sha256_hex, CancelReason, CertificateCheckId, DocumentKind, ExecutionMode, MemberKeyStatus,
+    RequesterSigning, SignatureAlgorithm, SigningRequestStatus, SigningRule,
+    StaffCertificateStatus,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -278,8 +279,9 @@ pub struct ServerHeldInput {
 
 /// Records `caller`'s signature of a request with their server-held key,
 /// which `keys` holds; their first signature makes it. It signs only right
-/// after their `gold-mfa` step-up sign-in, and only an action
-/// without a document. Owns its transaction on `client`.
+/// after their `gold-mfa` step-up sign-in, and only an action without a
+/// document or one that signs a PDF, by its SHA-256. Owns its transaction
+/// on `client`.
 #[instrument(skip(client, services, keys, input), fields(request_id = %input.request_id), err)]
 pub async fn approve_server_held(
     client: &mut Client,
@@ -429,6 +431,18 @@ fn document_signature_details(request: &SigningRequestRow, input: &ApproveInput)
             "revision": input.revision,
         }),
         DocumentKind::NoDocument => Value::Null,
+    }
+}
+
+/// The document a server-held signature covers: the SHA-256 its payload
+/// names.
+fn server_held_document_details(request: &SigningRequestRow) -> Value {
+    match request.action.document() {
+        DocumentKind::NoDocument => Value::Null,
+        kind => json!({
+            "kind": kind,
+            "sha256": request.document_sha256,
+        }),
     }
 }
 
@@ -773,6 +787,21 @@ async fn approve_in(
         )
         .await;
     }
+    if request.action.document() == DocumentKind::Pdf
+        && approvals.iter().any(SigningApprovalRow::is_server_held)
+    {
+        let message = "Server-held keys sign this document; sign it with yours.";
+        return refusal(
+            transaction,
+            &request,
+            caller,
+            &SignRefusal::Document.to_string(),
+            message,
+            None,
+            SigningError::invalid(InvalidReason::Document, message),
+        )
+        .await;
+    }
 
     let evidence = match ingress {
         Ingress::Legacy(_) => None,
@@ -1001,11 +1030,101 @@ async fn approve_in(
     advance_approval(transaction, services, &request, caller, count).await
 }
 
+/// Checks the document a server-held signature covers, for an action with
+/// one: its bytes are read again and must hash to the SHA-256 the payload
+/// names. `Err` is the refusal's message: this server takes no signatures
+/// of the document's kind, or its bytes are not the signed ones.
+async fn check_server_held_document(
+    transaction: &Transaction<'_>,
+    services: &SigningServices,
+    request: &SigningRequestRow,
+) -> SigningResult<Result<(), &'static str>> {
+    let kind = request.action.document();
+    if kind == DocumentKind::NoDocument {
+        return Ok(Ok(()));
+    }
+    if !services.documents.supports(kind) {
+        return Ok(Err(
+            "This action signs a document, which this server can't take signatures of yet.",
+        ));
+    }
+    let unreadable = "The request's document can't be read, or is not the one it signs.";
+    let bytes = match services
+        .documents
+        .document_bytes(transaction, request)
+        .await
+    {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Ok(Err(unreadable)),
+        Err(error) => {
+            warn!(request_id = %request.id, "{error:#}");
+            return Ok(Err(unreadable));
+        }
+    };
+    if request.document_sha256.as_deref() != Some(sha256_hex(&bytes).as_str()) {
+        return Ok(Err(unreadable));
+    }
+    Ok(Ok(()))
+}
+
+/// Share-locks the server-held keys of the signatures the request counts,
+/// in id order, so that disabling one waits for this step. A disabled one
+/// cancels the request.
+async fn counted_member_keys(
+    transaction: &Transaction<'_>,
+    request: &SigningRequestRow,
+    caller: &SigningCaller,
+    approvals: &[SigningApprovalRow],
+) -> SigningResult<Option<Step>> {
+    let mut ids: Vec<Uuid> = approvals
+        .iter()
+        .filter_map(|approval| approval.member_key_id)
+        .collect();
+    ids.sort();
+    ids.dedup();
+    let locked = lock_signing_member_keys_for_share(transaction, request.tenant_id, &ids).await?;
+    let Some(disabled) = ids.iter().find(|id| {
+        !locked
+            .iter()
+            .any(|row| row.id == **id && row.status == MemberKeyStatus::Active)
+    }) else {
+        return Ok(None);
+    };
+    let officer = locked
+        .iter()
+        .find(|row| row.id == *disabled)
+        .and_then(|row| {
+            row.disabled_by.as_ref().map(|user_id| Actor {
+                user_id: user_id.clone(),
+                username: row
+                    .disabled_by_name
+                    .clone()
+                    .unwrap_or_else(|| user_id.clone()),
+            })
+        })
+        .unwrap_or_else(|| caller.actor());
+    cancel_request(
+        transaction,
+        request,
+        CancelReason::CertificateRevoked,
+        officer,
+        None,
+    )
+    .await?;
+    Ok(Some(Step::Refused(SigningError::Closed {
+        status: SigningRequestStatus::Cancelled,
+        message: format!(
+            "Signing request {} was cancelled: the server-held key of a signature it counted was disabled.",
+            request.code
+        ),
+    })))
+}
+
 /// Share-locks the certificates of the signatures the request counts, and
 /// the caller's `own`, in id order, so a revocation waits for this step. A
-/// revoked one the request counts cancels the request; `own` revoked, or
-/// not the caller's, refuses the signature. `None` when the signature may
-/// go on.
+/// revoked one the request counts cancels the request, as does a disabled
+/// server-held key ([`counted_member_keys`]); `own` revoked, or not the
+/// caller's, refuses the signature. `None` when the signature may go on.
 async fn counted_certificates(
     transaction: &Transaction<'_>,
     request: &SigningRequestRow,
@@ -1013,6 +1132,9 @@ async fn counted_certificates(
     approvals: &[SigningApprovalRow],
     own: Option<(Uuid, &CertificateIdentity)>,
 ) -> SigningResult<Option<Step>> {
+    if let Some(step) = counted_member_keys(transaction, request, caller, approvals).await? {
+        return Ok(Some(step));
+    }
     let tenant_id = request.tenant_id;
     let event_id = request.election_event_id;
     let own_id = own.map(|(id, _)| id);
@@ -1217,9 +1339,27 @@ async fn approve_server_held_in(
         )
         .await;
     }
-    if request.action.document() != DocumentKind::NoDocument {
-        let message =
-            "This action also signs a document, which a server-held key doesn't sign yet.";
+    // A transmission's members sign it with their certificates, and so do
+    // a PDF's once a certificate signed it (in a revision of its own).
+    let certificates_sign = match request.action.document() {
+        DocumentKind::Eml => true,
+        DocumentKind::Pdf => approvals.iter().any(|approval| !approval.is_server_held()),
+        DocumentKind::NoDocument => false,
+    };
+    if certificates_sign {
+        let message = "Certificates sign this document; sign it with your certificate.";
+        return refusal(
+            transaction,
+            &request,
+            caller,
+            &SignRefusal::Document.to_string(),
+            message,
+            None,
+            SigningError::invalid(InvalidReason::Document, message),
+        )
+        .await;
+    }
+    if let Err(message) = check_server_held_document(transaction, services, &request).await? {
         return refusal(
             transaction,
             &request,
@@ -1237,8 +1377,24 @@ async fn approve_server_held_in(
         return Ok(step);
     }
 
-    // 3. The member's key signs the request's payload.
+    // 3. The member's active key signs the request's payload, which names
+    // the document's SHA-256.
     let key = member_key(transaction, keys, tenant_id, &caller.user_id).await?;
+    let locked = lock_signing_member_keys_for_share(transaction, tenant_id, &[key.id]).await?;
+    if !locked
+        .iter()
+        .any(|row| row.id == key.id && row.status == MemberKeyStatus::Active)
+    {
+        return refuse(
+            transaction,
+            &request,
+            caller,
+            CertificateCheckId::NotRevoked,
+            "Your server-held key is disabled.".into(),
+            None,
+        )
+        .await;
+    }
     if approvals
         .iter()
         .any(|approval| approval.spki_sha256 == key.spki_sha256)
@@ -1305,6 +1461,7 @@ async fn approve_server_held_in(
             "server_held_key": { "spki_sha256": key.spki_sha256 },
             "signature": BASE64.encode(&payload_signature),
             "algorithm": SignatureAlgorithm::EcdsaP256Sha256.to_string(),
+            "document_signature": server_held_document_details(&request),
             "auth_time": input.login.auth_time,
             "count": count,
             "required": required,

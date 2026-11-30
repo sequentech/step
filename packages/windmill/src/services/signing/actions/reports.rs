@@ -11,11 +11,13 @@
 //! (per Post, and per Post and country for the election returns); the other
 //! reports where the Reports tab generates them. [`start_report_signing`]
 //! starts the request and keeps how the report will be released. Each
-//! signer adds a PAdES revision; once the request runs, [`release_report`]
-//! releases the latest signed revision where the unsigned report would have
-//! gone, wrapped in its configured password as it would have been, and
-//! [`mail_held_report`] sends the e-mail it held back, after that commit and
-//! once.
+//! signer with a certificate adds a PAdES revision; a signer's server-held
+//! key signs the payload, which names the SHA-256 of the report as held.
+//! Once the request runs, [`release_report`] releases the latest signed
+//! revision (or, signed by server-held keys, the report exactly as held)
+//! where the unsigned report would have gone, wrapped in its configured
+//! password as it would have been, and [`mail_held_report`] sends the
+//! e-mail it held back, after that commit and once.
 
 use super::super::guard::{GuardOutcome, GuardRequest, RequestScope, SigningDocument};
 use super::super::log::SystemOutcome;
@@ -29,8 +31,9 @@ use super::{gate, refuse, EffectProgress, EFFECT_PARTIAL};
 use crate::postgres::document::{get_document, set_document_annotations};
 use crate::postgres::reports::{get_reports_by_election_event_id, ReportType};
 use crate::postgres::signing::{
-    get_signing_request, list_waiting_signing_requests, lock_signing_event,
-    lock_waiting_signing_request, SigningRequestRow,
+    get_signing_request, list_signing_approvals, list_waiting_signing_requests, lock_signing_event,
+    lock_signing_member_keys_for_share, lock_waiting_signing_request, SigningApprovalRow,
+    SigningRequestRow,
 };
 use crate::postgres::signing_document_revision::list_document_revisions;
 use crate::postgres::signing_report_release::{
@@ -38,7 +41,7 @@ use crate::postgres::signing_report_release::{
     finish_tally_hold, get_report_release, insert_report_release, insert_tally_hold,
     list_events_with_pending_tally_holds, list_unmailed_releases, lock_pending_tally_holds,
     mark_report_released, set_result_pdf, tally_hold_was_superseded, ReleaseEncryption,
-    ReleaseTarget, ReleasedDocument, ReportEmail, ReportRelease, TallyHoldRow,
+    ReleaseTarget, ReleasedDocument, ReportEmail, ReportRelease, ReportReleaseRow, TallyHoldRow,
 };
 use crate::services::ceremonies::encrypter::encrypt_directory_contents_sql;
 use crate::services::consolidation::aes_256_cbc_encrypt::encrypt_file_aes_256_cbc;
@@ -51,6 +54,7 @@ use crate::services::reports::generation::{
 };
 use crate::services::reports_vault::get_report_secret_key;
 use crate::services::signing::guard::SigningRequestSummary;
+use crate::services::signing::member_keys::verifies;
 use crate::services::vault;
 use crate::tasks::signing_log_outbox::kick_signing_log_outbox;
 use anyhow::{anyhow, Context, Result};
@@ -546,6 +550,20 @@ pub async fn release_report(
                 format!("Signing request {} releases no report", request.code),
             )
         })?;
+    let approvals =
+        list_signing_approvals(hasura_transaction, tenant_id, event_id, request.id).await?;
+    if approvals.iter().any(SigningApprovalRow::is_server_held) {
+        return release_server_held_report(
+            hasura_transaction,
+            store,
+            publisher,
+            request,
+            &release,
+            &approvals,
+            progress,
+        )
+        .await;
+    }
     let latest = latest_signed_document(hasura_transaction, request)
         .await
         .map_err(|error| anyhow!("{error}"))?
@@ -593,8 +611,28 @@ pub async fn release_report(
     }
 
     progress.reach_outside();
+    let released = publish_release(hasura_transaction, publisher, request, &release, &pdf).await?;
+    Ok(json!({
+        "document_id": released.document_id,
+        "sha256": latest.sha256,
+        "revision": latest.revision,
+        "mail": release.release.email.is_some(),
+        "protected": released.protected,
+    }))
+}
+
+/// Publishes `pdf` as the release says and marks it released; a released
+/// initialization report records the initialization of its Post.
+async fn publish_release(
+    hasura_transaction: &Transaction<'_>,
+    publisher: &dyn ReportPublisher,
+    request: &SigningRequestRow,
+    release: &ReportReleaseRow,
+    pdf: &[u8],
+) -> Result<ReleasedDocument> {
+    let (tenant_id, event_id) = (request.tenant_id, request.election_event_id);
     let released = publisher
-        .publish(hasura_transaction, request, &release.release, &pdf)
+        .publish(hasura_transaction, request, &release.release, pdf)
         .await?;
     mark_report_released(
         hasura_transaction,
@@ -622,10 +660,101 @@ pub async fn release_report(
             .await?;
         }
     }
+    Ok(released)
+}
+
+/// [`release_report`] of a report its signers signed with server-held keys.
+/// Each signature is of the payload, which names the SHA-256 of the report
+/// as it was held, so that document is released exactly as it was signed,
+/// once the request has every signature it needs and each verifies under
+/// its key. Certificates' PAdES revisions don't mix with them.
+async fn release_server_held_report(
+    hasura_transaction: &Transaction<'_>,
+    store: &dyn RevisionStore,
+    publisher: &dyn ReportPublisher,
+    request: &SigningRequestRow,
+    release: &ReportReleaseRow,
+    approvals: &[SigningApprovalRow],
+    progress: &EffectProgress,
+) -> Result<Value> {
+    let (tenant_id, event_id) = (request.tenant_id, request.election_event_id);
+    if approvals.iter().any(|approval| !approval.is_server_held()) {
+        return Err(refuse(
+            "mixed-signatures",
+            format!(
+                "Signing request {} has signatures by certificates and by server-held keys",
+                request.code
+            ),
+        ));
+    }
+    let (Some(document_id), Some(sha256)) = (request.document_id, &request.document_sha256) else {
+        return Err(refuse(
+            "no-document",
+            format!("Signing request {} has no document", request.code),
+        ));
+    };
+    if let (Some(released_at), Some(released)) = (release.released_at, &release.released) {
+        // Released before: the same result again.
+        return Ok(json!({
+            "document_id": released.document_id,
+            "sha256": sha256,
+            "released_at": released_at,
+        }));
+    }
+    let mut ids: Vec<Uuid> = approvals
+        .iter()
+        .filter_map(|approval| approval.member_key_id)
+        .collect();
+    ids.sort();
+    ids.dedup();
+    let keys = lock_signing_member_keys_for_share(hasura_transaction, tenant_id, &ids).await?;
+    let verified = approvals
+        .iter()
+        .filter(|approval| {
+            keys.iter().any(|key| {
+                Some(key.id) == approval.member_key_id
+                    && key.spki_sha256 == approval.spki_sha256
+                    && verifies(
+                        &key.public_point,
+                        request.canonical_payload.as_bytes(),
+                        &approval.payload_signature,
+                    )
+            })
+        })
+        .count();
+    if verified != approvals.len() {
+        return Err(refuse(
+            "signature-invalid",
+            format!(
+                "A signature of signing request {} doesn't verify under its server-held key",
+                request.code
+            ),
+        ));
+    }
+    if verified < usize::try_from(request.required).unwrap_or(usize::MAX) {
+        return Err(refuse(
+            "signatures-missing",
+            format!(
+                "Signing request {} has {verified} of {} signatures",
+                request.code, request.required
+            ),
+        ));
+    }
+    let pdf = store
+        .load(hasura_transaction, tenant_id, event_id, document_id)
+        .await?;
+    if sha256_hex(&pdf) != *sha256 {
+        return Err(refuse(
+            "revision-changed",
+            "The signed document's bytes are not the signed ones",
+        ));
+    }
+
+    progress.reach_outside();
+    let released = publish_release(hasura_transaction, publisher, request, release, &pdf).await?;
     Ok(json!({
         "document_id": released.document_id,
-        "sha256": latest.sha256,
-        "revision": latest.revision,
+        "sha256": sha256,
         "mail": release.release.email.is_some(),
         "protected": released.protected,
     }))

@@ -5,17 +5,13 @@
 import React, {useMemo} from "react"
 import {Box, Typography} from "@mui/material"
 import {DataGrid, GridColDef, GridRenderCellParams} from "@mui/x-data-grid"
-import type {Props as ApexChartProps} from "react-apexcharts"
 import {
     CANDIDATE_CHART_COLORS,
     DATA_GRID_INITIAL_STATE,
     DATA_GRID_PAGE_SIZE_OPTIONS,
-    RESPONSIVE_PIE_OPTIONS,
-    TALLY_RESULTS_PIE_HEIGHT,
     TALLY_RESULTS_PIE_PANEL_WIDTH,
 } from "./constants"
-import {Chart, ChartPanel} from "./ChartPanel"
-import {withEscapedChartText} from "../../services/chartOptions"
+import {ChartPanel, PieChart} from "./ChartPanel"
 import type {
     CandidateResultRow,
     NumericValue,
@@ -121,20 +117,8 @@ export const CandidateResultsChart: React.FC<CandidateResultsChartProps> = ({
         () => buildCandidateChartData(results, mergedLabels),
         [results, mergedLabels]
     )
-    const chartOptions = useMemo<ApexChartProps>(
-        () => ({
-            options: withEscapedChartText({
-                labels: chartData.map((item) => item.label),
-                legend: {
-                    position: "right",
-                },
-                responsive: RESPONSIVE_PIE_OPTIONS,
-                colors: CANDIDATE_CHART_COLORS,
-            }),
-            series: chartData.map((item) => item.value),
-        }),
-        [chartData]
-    )
+    const chartLabels = useMemo(() => chartData.map((item) => item.label), [chartData])
+    const chartSeries = useMemo(() => chartData.map((item) => item.value), [chartData])
 
     if (!results.length || !chartData.length) {
         return null
@@ -142,13 +126,11 @@ export const CandidateResultsChart: React.FC<CandidateResultsChartProps> = ({
 
     return (
         <ChartPanel title={chartName} className="seq-tally-results-candidate-chart">
-            <Chart
+            <PieChart
                 className="seq-tally-results-candidate-chart__chart"
-                options={chartOptions.options}
-                series={chartOptions.series}
-                type="pie"
-                width="100%"
-                height={TALLY_RESULTS_PIE_HEIGHT}
+                labels={chartLabels}
+                series={chartSeries}
+                colors={CANDIDATE_CHART_COLORS}
             />
         </ChartPanel>
     )

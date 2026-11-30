@@ -154,18 +154,22 @@ fn cancel_allowance(reason: CancelReason) -> Option<Allowance> {
 }
 
 /// The signatures of a cancelled request, which no longer count: each
-/// approval with its signer and certificate.
+/// approval with its signer and certificate, or its server-held key.
 pub fn voided_approvals(approvals: &[SigningApprovalRow]) -> Value {
     Value::from(
         approvals
             .iter()
             .map(|approval| {
-                json!({
+                let mut voided = json!({
                     "approval_id": approval.id,
                     "user_id": approval.user_id,
                     "username": approval.username,
                     "fingerprint": approval.fingerprint_sha256,
-                })
+                });
+                if approval.is_server_held() {
+                    voided["server_held_key"] = json!({ "spki_sha256": approval.spki_sha256 });
+                }
+                voided
             })
             .collect::<Vec<_>>(),
     )
@@ -537,6 +541,8 @@ pub struct SignerView {
     pub certificate_subject: Option<String>,
     /// The CN of the certificate they signed with.
     pub certificate_cn: Option<String>,
+    /// Their server-held key, when it signed rather than a certificate.
+    pub member_key_id: Option<Uuid>,
 }
 
 /// A labelled value of what a request signs, for actions without a
@@ -717,6 +723,7 @@ pub async fn get_panel(
             signed_at: None,
             certificate_subject: None,
             certificate_cn: None,
+            member_key_id: None,
         })
         .collect();
     for approval in &approvals {
@@ -744,6 +751,7 @@ pub async fn get_panel(
                     signed_at: None,
                     certificate_subject: None,
                     certificate_cn: None,
+                    member_key_id: None,
                 });
                 views.len() - 1
             }
@@ -752,6 +760,7 @@ pub async fn get_panel(
         views[index].signed_at = Some(approval.signed_at);
         views[index].certificate_subject = subject;
         views[index].certificate_cn = common_name;
+        views[index].member_key_id = approval.member_key_id;
     }
     let election_name = match request.election_id {
         Some(election_id) => get_signing_post(

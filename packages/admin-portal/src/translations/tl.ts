@@ -5473,6 +5473,8 @@ const tagalogTranslation: TranslationType = {
             },
             serverHeld: {
                 note: "Pipirma ang server gamit ang signing key na iniingatan nito para sa iyo. Bago ito pumirma, mag-sign in ka ulit gamit ang iyong pangalawang factor.",
+                noteDocument:
+                    "Pinipirmahan ng server ang SHA-256 ng dokumentong ito gamit ang signing key na iniingatan nito para sa iyo. Bago ito pumirma, mag-sign in ka ulit gamit ang iyong pangalawang factor.",
                 signingIn: "Nagsa-sign in…",
                 signedWithKey: "Gamit ang iyong signing key na nasa server",
                 freshLogin:
@@ -5480,6 +5482,8 @@ const tagalogTranslation: TranslationType = {
                 forbidden:
                     "Hindi pumipirma ang server na ito gamit ang mga key na nasa server. Isara ang request at buksan itong muli.",
                 signInError: "Hindi masimulan ang sign-in. Subukang muli.",
+                keyDisabled:
+                    "Naka-disable ang signing key mo na nasa server, kaya hindi ka makakapirma gamit ito.",
             },
             operational: {
                 signingAs: "Pipirma ka gamit ang iyong HSM key bilang {{name}}",
@@ -5888,7 +5892,7 @@ const tagalogTranslation: TranslationType = {
                 "rule-changed": "Nagbago ang patakaran sa pagpirma ng aksyon",
                 "payload-changed": "Nagbago ang pinipirmahan nito",
                 "superseded": "Pinalitan ito ng mas bagong kahilingan",
-                "certificate-revoked": "Binawi ang isang sertipikong pumirma rito",
+                "certificate-revoked": "Binawi ang isang sertipiko o key na pumirma rito",
             },
             panel: {
                 rulePost:
