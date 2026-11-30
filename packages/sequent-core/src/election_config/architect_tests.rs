@@ -5049,6 +5049,18 @@ fn architect_events_ask_for_the_external_log_signer() {
     );
 }
 
+/// Every event the Architect configures takes only ballots signed by a key
+/// the voter's browser keeps, bound to the voter by an HSM-signed credential.
+#[test]
+fn architect_events_require_voter_credentials() {
+    let workbook = workbook_of(&sound()).expect("the plan compiles to rows");
+    let row = workbook.rows(sheet::SHEET_ELECTION_EVENT)[0].clone();
+    assert_eq!(
+        row.text("presentation.voter_signing_policy"),
+        Some("with-credential")
+    );
+}
+
 /// Nothing written means nothing said, not an empty object.
 ///
 /// `{}` in the cell would *replace* whatever a base export already carried,
