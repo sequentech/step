@@ -78,8 +78,12 @@ sequenceDiagram
 4. With `holding-photo` `REQUIRED`, the page then opens the camera itself: the
    voter holds their document open next to their face and keeps still. The
    page compares small grayscale samples of successive frames, counts down the
-   `video-seconds` holding time while the image stays still, starts again when
-   it moves, and takes the photo by itself; there is no shutter button. The
+   `video-seconds` holding time while the image stays still, and takes the
+   photo by itself; there is no shutter button. The shake of a hand holding
+   the device, a voter's sway in front of a tablet on a stand, and the camera
+   adjusting its exposure count as still. Once the image has been still for
+   half a second, a shorter movement only pauses the count, and a longer one
+   starts it again. The
    voter checks the photo or has it taken again, and the page uploads it as a JPEG to
    `/realms/<realm>/identity-verification/capture/holding` with the page's
    one-time token in the `X-Capture-Token` header.
@@ -126,6 +130,12 @@ Some design decisions to be aware of:
   4 and shares the card, progress bar and header of the identity verification
   pages; so do the pages that end an enrollment (enrolled, manual verification
   required, disapproved, already validated), with every step done.
+- **Outlines for the photo holding the document.** Over the camera, a faint
+  oval shows where the face goes and, next to it, the outline of the document
+  at the size of a real one held next to that face: a passport's photo page,
+  or a card for the document types that are cards (`driversLicense`,
+  `philSysID`, `iBP`). They are drawn over the camera only, so neither the
+  photo nor the samples of the stillness check include them.
 - **The camera steps share one layout.** The document scan, the face check
   and the photo holding the document each cover the whole window, so the
   camera is what the voter sees from the start of a step and the layout

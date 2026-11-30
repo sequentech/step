@@ -1167,14 +1167,7 @@ pub async fn lock_status_rows(
     let tenant = uuid::Uuid::parse_str(tenant_id)?;
     let event = uuid::Uuid::parse_str(election_event_id)?;
     let election = election_id.map(uuid::Uuid::parse_str).transpose()?;
-    hasura_transaction
-        .query(
-            "SELECT id FROM sequent_backend.election_event
-             WHERE tenant_id = $1 AND id = $2 FOR NO KEY UPDATE",
-            &[&tenant, &event],
-        )
-        .await
-        .context("Error locking the election event")?;
+    lock_status_event(hasura_transaction, tenant_id, election_event_id).await?;
     hasura_transaction
         .query(
             "SELECT id FROM sequent_backend.election
@@ -1185,6 +1178,27 @@ pub async fn lock_status_rows(
         )
         .await
         .context("Error locking the elections")?;
+    Ok(())
+}
+
+/// Locks the event row for a change of its status, `FOR NO KEY UPDATE`:
+/// the first lock of [`lock_status_rows`], for a writer of the event's
+/// status alone.
+pub async fn lock_status_event(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+) -> Result<()> {
+    let tenant = uuid::Uuid::parse_str(tenant_id)?;
+    let event = uuid::Uuid::parse_str(election_event_id)?;
+    hasura_transaction
+        .query(
+            "SELECT id FROM sequent_backend.election_event
+             WHERE tenant_id = $1 AND id = $2 FOR NO KEY UPDATE",
+            &[&tenant, &event],
+        )
+        .await
+        .context("Error locking the election event")?;
     Ok(())
 }
 
