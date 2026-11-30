@@ -11,10 +11,14 @@
 //! A member signs with their key only right after a `gold-mfa` step-up
 //! sign-in ([`MemberLogin`]).
 
+use super::log::Actor;
 use super::server_keys::{ServerKey, P256_POINT_BYTES};
+use super::staff_certificates::cancel_for_revocation;
 use super::{SigningError, SigningResult};
 use crate::postgres::signing::{
-    get_signing_member_key, insert_signing_member_key, SigningMemberKeyRow,
+    disable_signing_member_key, get_signing_member_key, insert_signing_member_key,
+    lock_signing_event, lock_signing_member_key_for_update, waiting_requests_signed_by_member_key,
+    SigningMemberKeyRow, SigningRequestRow,
 };
 use anyhow::{anyhow, bail, Context, Result};
 use async_trait::async_trait;
@@ -30,10 +34,12 @@ use openssl::nid::Nid;
 use openssl::pkey::{PKey, Public};
 use openssl::sign::Verifier;
 use sequent_core::services::jwt::JwtClaims;
+use sequent_core::signing::MemberKeyStatus;
 use sequent_core::types::permissions::Permissions;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use strum_macros::Display;
@@ -65,7 +71,8 @@ pub enum MemberKeyPurpose {
     /// A signing request's canonical payload.
     #[strum(serialize = "step-signing-approval")]
     Approval,
-    /// The signed attributes of a document's signature.
+    /// A document the approved payload names by its SHA-256: a
+    /// transmission's EML.
     #[strum(serialize = "step-signing-document")]
     Document,
     /// A PKCS#10 request for the member's own key.
@@ -235,6 +242,103 @@ pub async fn member_key(
                 SigningError::Conflict("The member's key changed while signing.".into())
             }),
     }
+}
+
+/// The longest reason an officer gives for disabling a member's key.
+pub const MAX_DISABLE_REASON_CHARS: usize = 500;
+
+/// What disabling a member's key did.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DisableOutcome {
+    /// Disabled now, with the waiting requests that counted its signatures
+    /// and were cancelled.
+    Disabled {
+        key: SigningMemberKeyRow,
+        cancelled_requests: Vec<SigningRequestRow>,
+    },
+    /// The member has no key in the tenant.
+    NotFound,
+    AlreadyDisabled(SigningMemberKeyRow),
+}
+
+/// Disables `member`'s server-held key: it signs nothing more, and each
+/// waiting request that counts one of its signatures is cancelled, as for
+/// a revoked certificate. The signing lock of every event with such a
+/// request is taken before the key's row lock.
+pub async fn disable_member_key(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: Uuid,
+    member: &Actor,
+    reason: &str,
+    officer: &Actor,
+    officer_name: Option<&str>,
+) -> Result<DisableOutcome> {
+    let reason = reason.trim();
+    if reason.is_empty() || reason.chars().count() > MAX_DISABLE_REASON_CHARS {
+        bail!("disabling a key needs a reason of at most {MAX_DISABLE_REASON_CHARS} characters");
+    }
+    let Some(target) =
+        get_signing_member_key(hasura_transaction, tenant_id, &member.user_id).await?
+    else {
+        return Ok(DisableOutcome::NotFound);
+    };
+    let mut events: BTreeSet<Uuid> =
+        waiting_requests_signed_by_member_key(hasura_transaction, tenant_id, target.id)
+            .await?
+            .into_iter()
+            .map(|(event, _)| event)
+            .collect();
+    for event in &events {
+        lock_signing_event(hasura_transaction, tenant_id, *event).await?;
+    }
+    let Some(current) =
+        lock_signing_member_key_for_update(hasura_transaction, tenant_id, &member.user_id).await?
+    else {
+        return Ok(DisableOutcome::NotFound);
+    };
+    if current.status != MemberKeyStatus::Active {
+        return Ok(DisableOutcome::AlreadyDisabled(current));
+    }
+    let key = disable_signing_member_key(
+        hasura_transaction,
+        tenant_id,
+        current.id,
+        &officer.user_id,
+        officer_name,
+        reason,
+    )
+    .await?
+    .ok_or_else(|| anyhow!("The member's key changed while it was disabled"))?;
+    let cause = format!(
+        "the server-held key of {} that signed it was disabled",
+        member.username
+    );
+    let mut cancelled_requests = vec![];
+    // A request signed in another event before the key's lock (none can
+    // be signed after it) has its event locked here.
+    for (event, request_id) in
+        waiting_requests_signed_by_member_key(hasura_transaction, tenant_id, key.id).await?
+    {
+        if events.insert(event) {
+            lock_signing_event(hasura_transaction, tenant_id, event).await?;
+        }
+        if let Some(request) = cancel_for_revocation(
+            hasura_transaction,
+            tenant_id,
+            event,
+            request_id,
+            officer,
+            &cause,
+        )
+        .await?
+        {
+            cancelled_requests.push(request);
+        }
+    }
+    Ok(DisableOutcome::Disabled {
+        key,
+        cancelled_requests,
+    })
 }
 
 /// A member's key as a [`ServerKey`] that signs for one purpose.
@@ -595,6 +699,11 @@ mod tests {
             spki_sha256: spki_sha256(point).unwrap(),
             wrapped_key: vec![1, 2, 3],
             created_at: Utc::now(),
+            status: MemberKeyStatus::Active,
+            disabled_at: None,
+            disabled_by: None,
+            disabled_by_name: None,
+            disabled_reason: None,
         }
     }
 

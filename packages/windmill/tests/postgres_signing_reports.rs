@@ -6,13 +6,16 @@
 //! the unsigned report would have gone (wrapped in its password as it
 //! would have been) only once the request runs, never before; the e-mail a
 //! scheduled report holds back goes after that commit, once, and a failed
-//! send is kept, not retried. The tally holds the election returns of each
-//! Post and country.
+//! send is kept, not retried. A report signed by server-held keys, whose
+//! signatures cover the SHA-256 the payload names, is released exactly as
+//! held. The tally holds the election returns of each Post and country.
 //!
 //! Each test commits its own tenant, since the approve step owns its
 //! transactions, and runs under two configurations. Numbers and labels
 //! come from the configuration.
 
+#[path = "support/member_keys.rs"]
+mod member_keys;
 #[path = "support/schema.rs"]
 mod schema;
 #[path = "support/signing.rs"]
@@ -22,6 +25,7 @@ use async_trait::async_trait;
 use deadpool_postgres::Transaction;
 use lopdf::content::{Content, Operation};
 use lopdf::{dictionary, Document, Object, Stream};
+use member_keys::{sign_server_held, signed_in, FakeKeys};
 use sequent_core::election_config::ReportType;
 use sequent_core::signing::{
     CancelReason, DocumentKind, DocumentRevisionState, RequesterSigning, SigningAction,
@@ -151,7 +155,8 @@ impl RevisionStore for Documents {
 }
 
 /// Stands in for PR 7's PAdES side: each signature adds a signed revision,
-/// stored in `documents`.
+/// stored in `documents`. A server-held key's signature covers the
+/// request's own document, as stored.
 struct SignedRevisions(Arc<Documents>);
 
 #[async_trait]
@@ -162,10 +167,21 @@ impl DocumentSigner for SignedRevisions {
 
     async fn document_bytes(
         &self,
-        _tx: &Transaction<'_>,
-        _request: &SigningRequestRow,
+        tx: &Transaction<'_>,
+        request: &SigningRequestRow,
     ) -> anyhow::Result<Option<Vec<u8>>> {
-        Ok(None)
+        let Some(document_id) = request.document_id else {
+            return Ok(None);
+        };
+        self.0
+            .load(
+                tx,
+                request.tenant_id,
+                request.election_event_id,
+                document_id,
+            )
+            .await
+            .map(Some)
     }
 
     async fn embed(
@@ -611,6 +627,213 @@ async fn signed_to(
         documents,
         task,
     }
+}
+
+/// A held report signed by the server-held keys of every signer `preset`
+/// requires, in a new world, its request completed and its task recorded.
+async fn signed_by_keys(preset: &Preset) -> Signed {
+    signed_by_keys_to(world(preset.label).await, preset, None).await
+}
+
+/// [`signed_by_keys`] in `w`, released to `target` when given.
+async fn signed_by_keys_to(w: World, preset: &Preset, target: Option<ReleaseTarget>) -> Signed {
+    w.rule(ACTION, preset.required, RequesterSigning::NotAllowed, None)
+        .await;
+    let documents = Arc::new(Documents::default());
+    let base_id = Uuid::new_v4();
+    documents.put(base_id, BASE);
+    let mut report = to_sign(&w, preset, base_id);
+    if let Some(target) = target {
+        report.release.target = target;
+    }
+    let summary = start(&w, &operator(&w), &report).await.unwrap();
+    let dispatcher = RecordingDispatcher::default();
+    let sent = dispatcher.0.clone();
+    let services = SigningServices {
+        documents: Arc::new(SignedRevisions(documents.clone())),
+        ..signing::services(FakeVerifier::knowing(&[]), executors(Arc::new(dispatcher)))
+    };
+    let keys = FakeKeys::default();
+    let mut outcome = None;
+    for i in 0..preset.required {
+        let signer = w.signer(&format!("sbei-{i}"), ACTION);
+        outcome = Some(
+            sign_server_held(
+                &w,
+                &services,
+                &keys,
+                &signer,
+                summary.id,
+                signed_in(0, at(1)),
+                at(1),
+            )
+            .await
+            .unwrap(),
+        );
+    }
+    assert_eq!(
+        outcome.map(|outcome| outcome.status),
+        Some(SigningRequestStatus::Completed)
+    );
+    let task = {
+        let sent = sent.lock().unwrap();
+        assert_eq!(sent.len(), 1, "{}", preset.label);
+        sent[0]
+    };
+    Signed {
+        w,
+        report,
+        summary,
+        documents,
+        task,
+    }
+}
+
+#[tokio::test]
+async fn a_report_signed_by_server_held_keys_is_released_exactly_as_held() {
+    let _turn = HELD_MAILS.lock().await;
+    for preset in &PRESETS {
+        let s = signed_by_keys(preset).await;
+        // No signed revision: the keys signed the report's hash.
+        let revisions: i64 =
+            s.w.pool
+                .get()
+                .await
+                .unwrap()
+                .query_one(
+                    "SELECT count(*) FROM sequent_backend.signing_document_revision
+                 WHERE request_id = $1 AND state = 'signed'",
+                    &[&s.summary.id],
+                )
+                .await
+                .unwrap()
+                .get(0);
+        assert_eq!(revisions, 0);
+        let publications = Arc::new(Publications::new(s.documents.clone(), false));
+        let effects = ReleaseEffects {
+            documents: s.documents.clone(),
+            publications: publications.clone(),
+        };
+        let mut client = s.w.pool.get().await.unwrap();
+        let run = run_dispatched(&mut client, &effects, &NoSeal, &s.task)
+            .await
+            .unwrap();
+        assert!(matches!(run, RunOutcome::Executed(_)), "{run:?}");
+        assert_eq!(
+            run_dispatched(&mut client, &effects, &NoSeal, &s.task)
+                .await
+                .unwrap(),
+            RunOutcome::NotClaimed
+        );
+
+        // The held report, byte for byte, where the report goes.
+        let published = publications.published.lock().unwrap().clone();
+        assert_eq!(
+            published,
+            vec![(s.report.release.clone(), BASE.to_vec())],
+            "{}",
+            preset.label
+        );
+        let row = s.w.request(s.summary.id).await;
+        assert_eq!(row.status, SigningRequestStatus::Executed);
+        let result = row.execution_result.unwrap();
+        assert_eq!(
+            result["sha256"],
+            json!(sha256_hex(BASE)),
+            "{}",
+            preset.label
+        );
+        let ReleaseTarget::Report { document_id } = s.report.release.target else {
+            unreachable!()
+        };
+        assert_eq!(result["document_id"], json!(document_id));
+        assert!(release_row(&s.w, s.summary.id).await.released_at.is_some());
+        // Released before: the same result, nothing published again.
+        let tx = client.transaction().await.unwrap();
+        let again = release_report(
+            &tx,
+            s.documents.as_ref(),
+            publications.as_ref(),
+            &row_of(&s).await,
+            &EffectProgress::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(again["document_id"], json!(document_id));
+        assert_eq!(publications.published.lock().unwrap().len(), 1);
+    }
+}
+
+async fn row_of(s: &Signed) -> SigningRequestRow {
+    s.w.request(s.summary.id).await
+}
+
+async fn release_in(
+    tx: &Transaction<'_>,
+    s: &Signed,
+    publications: &Publications,
+    request: &SigningRequestRow,
+) -> anyhow::Result<Value> {
+    release_report(
+        tx,
+        s.documents.as_ref(),
+        publications,
+        request,
+        &EffectProgress::default(),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_release_signed_by_server_held_keys_refuses_what_is_not_as_signed() {
+    let preset = &PRESETS[1];
+    let s = signed_by_keys(preset).await;
+    let request = row_of(&s).await;
+    let publications = Publications::new(s.documents.clone(), false);
+    let code = |error: anyhow::Error| {
+        error
+            .downcast_ref::<EffectRefused>()
+            .map(|refused| refused.code.clone())
+    };
+    let mut client = s.w.pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    // The held report's bytes changed in the store: one byte.
+    let base_id = request.document_id.unwrap();
+    let mut changed = BASE.to_vec();
+    changed[0] ^= 1;
+    s.documents.put(base_id, &changed);
+    let error = release_in(&tx, &s, &publications, &request)
+        .await
+        .unwrap_err();
+    assert_eq!(code(error).as_deref(), Some("revision-changed"));
+    s.documents.put(base_id, BASE);
+    // A signature that doesn't verify under its key.
+    tx.execute(
+        "UPDATE sequent_backend.signing_approval
+         SET payload_signature = (SELECT payload_signature FROM sequent_backend.signing_approval
+                                  WHERE request_id = $1 AND user_id = 'sbei-1')
+         WHERE request_id = $1 AND user_id = 'sbei-0'",
+        &[&request.id],
+    )
+    .await
+    .unwrap();
+    let error = release_in(&tx, &s, &publications, &request)
+        .await
+        .unwrap_err();
+    assert_eq!(code(error).as_deref(), Some("signature-invalid"));
+    // Fewer signatures than the request needs.
+    tx.execute(
+        "DELETE FROM sequent_backend.signing_approval
+         WHERE request_id = $1 AND user_id = 'sbei-0'",
+        &[&request.id],
+    )
+    .await
+    .unwrap();
+    let error = release_in(&tx, &s, &publications, &request)
+        .await
+        .unwrap_err();
+    assert_eq!(code(error).as_deref(), Some("signatures-missing"));
+    assert!(publications.published.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -1661,6 +1884,55 @@ async fn a_released_initialization_report_initializes_its_post() {
     assert_eq!(rows[0].tally_session_id, session);
     assert_eq!(rows[0].results_event_id, Some(results_event_id));
     assert_eq!(rows[0].report_hash.as_deref(), Some("post-results-hash"));
+    assert_eq!(rows[0].document_id, Some(released));
+    let initialized: Option<bool> = tx
+        .query_one(
+            "SELECT initialization_report_generated FROM sequent_backend.election WHERE id = $1",
+            &[&s.w.post],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(initialized, Some(true));
+}
+
+/// Signed by server-held keys, the initialization report initializes its
+/// Post with the report exactly as it was held.
+#[tokio::test]
+async fn an_initialization_report_signed_by_server_held_keys_initializes_its_post() {
+    let preset = &PRESETS[0];
+    let w = world(preset.label).await;
+    let (session, results_event_id) = held_initialization_report(&w).await;
+    let target = ReleaseTarget::TallyResult {
+        results_event_id,
+        election_id: w.post,
+        area_id: None,
+        report_type: ReportType::INITIALIZATION_REPORT.to_string(),
+    };
+    let s = signed_by_keys_to(w, preset, Some(target)).await;
+    let publications = Arc::new(Publications::new(s.documents.clone(), false));
+    let effects = ReleaseEffects {
+        documents: s.documents.clone(),
+        publications: Arc::new(ToResultRows(publications.clone())),
+    };
+    let mut client = s.w.pool.get().await.unwrap();
+    let run = run_dispatched(&mut client, &effects, &NoSeal, &s.task)
+        .await
+        .unwrap();
+    let RunOutcome::Executed(result) = run else {
+        panic!("{run:?}");
+    };
+    assert_eq!(result["sha256"], json!(sha256_hex(BASE)));
+    let published = publications.published.lock().unwrap().clone();
+    assert_eq!(published.len(), 1);
+    assert_eq!(published[0].1, BASE.to_vec());
+    let released: Uuid = result["document_id"].as_str().unwrap().parse().unwrap();
+    let tx = client.transaction().await.unwrap();
+    let rows = list_election_initializations(&tx, s.w.tenant, s.w.event)
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].tally_session_id, session);
     assert_eq!(rows[0].document_id, Some(released));
     let initialized: Option<bool> = tx
         .query_one(

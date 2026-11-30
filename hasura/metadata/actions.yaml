@@ -3017,6 +3017,21 @@ actions:
           - role: admin-user
           - role: signing-certificates-revoke
       comment: Revoke a registered staff certificate
+    - name: signingDisableMemberKey
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/signing-member-keys/disable
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: admin-user
+          - role: signing-certificates-revoke
+      comment: Disable a member's server-held signing key; the waiting requests it signed are cancelled
     - name: signingGetRequest
       definition:
           type: query
@@ -3734,6 +3749,7 @@ custom_types:
         - name: SigningIssuerIdOutput
         - name: SigningPutChecksOutput
         - name: SigningCertificateIdOutput
+        - name: SigningDisableMemberKeyOutput
         - name: SigningGetRequestOutput
         - name: SigningApproveOutput
         - name: SigningRequestIdOutput

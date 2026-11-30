@@ -2832,6 +2832,18 @@ type Mutation {
     ): SigningCertificateIdOutput!
 }
 
+type Mutation {
+    signingDisableMemberKey(
+        user_id: String!
+        reason: String!
+    ): SigningDisableMemberKeyOutput!
+}
+
+type SigningDisableMemberKeyOutput {
+    member_key_id: uuid!
+    cancelled_request_ids: [uuid!]!
+}
+
 type SigningCheckCertificateOutput {
     checks: jsonb!
     certificate: jsonb

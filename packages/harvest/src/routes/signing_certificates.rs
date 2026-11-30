@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The Certificates settings of signing (trusted issuers, checks, registered
-//! staff certificates) and the signing dialog's certificate dry run. Every
-//! route answers 403 without its permission and a typed JSON error (design
-//! §5, the signing API contract).
+//! staff certificates, members' server-held keys) and the signing dialog's
+//! certificate dry run. Every route answers 403 without its permission and a
+//! typed JSON error (design §5, the signing API contract).
 
 use crate::services::audit;
 use crate::services::authorization::authorize;
@@ -41,6 +41,9 @@ use windmill::services::signing::issuers::{
     import_staff_issuers, remove_staff_issuer, update_signing_checks,
 };
 use windmill::services::signing::log::Actor;
+use windmill::services::signing::member_keys::{
+    disable_member_key, DisableOutcome, MAX_DISABLE_REASON_CHARS,
+};
 use windmill::services::signing::operational_policy::{
     direct_hsm_approval_build, require_legacy_request, require_legacy_signing,
 };
@@ -52,6 +55,7 @@ use windmill::services::signing::staff_certificates::{
 };
 use windmill::services::signing::Allowance;
 use windmill::tasks::audit_log_outbox::kick_audit_log_outbox;
+use windmill::tasks::signing_log_outbox::kick_signing_log_outbox;
 
 type RouteResult<T> = SigningResult<Json<T>>;
 
@@ -456,6 +460,96 @@ pub async fn revoke_staff_certificate_route(
         RevokeOutcome::AlreadyRevoked(_) => {
             Err(SigningError::conflict("The certificate is already revoked"))
         }
+    }
+}
+
+// Members' server-held keys
+
+#[derive(Deserialize, Debug)]
+pub struct DisableMemberKeyInput {
+    user_id: String,
+    reason: String,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct DisableMemberKeyOutput {
+    member_key_id: Uuid,
+    /// The waiting requests that counted the key's signatures, cancelled.
+    cancelled_request_ids: Vec<Uuid>,
+}
+
+/// Disables a member's server-held key, as revoking a certificate does:
+/// it signs nothing more, and the waiting requests it signed are cancelled.
+#[instrument(skip(claims, input, services))]
+#[post("/signing-member-keys/disable", format = "json", data = "<input>")]
+pub async fn disable_member_key_route(
+    claims: JwtClaims,
+    input: Json<DisableMemberKeyInput>,
+    services: &State<HarvestServices>,
+) -> RouteResult<DisableMemberKeyOutput> {
+    authorize_403(
+        &claims,
+        own_tenant(&claims),
+        vec![Permissions::SIGNING_CERTIFICATES_REVOKE],
+    )?;
+    let input = input.into_inner();
+    let tenant_id = tenant_of(&claims)?;
+    let reason = input.reason.trim();
+    if reason.is_empty() || reason.chars().count() > MAX_DISABLE_REASON_CHARS {
+        return Err(SigningError::invalid(format!(
+            "Disabling a key needs a reason of at most {MAX_DISABLE_REASON_CHARS} characters"
+        )));
+    }
+    let directory = directory(services).await;
+    // A removed account's key is still disabled, by its id.
+    let username = directory
+        .people(tenant_id, std::slice::from_ref(&input.user_id))
+        .await
+        .map_err(SigningError::internal)?
+        .remove(&input.user_id)
+        .map(|person| person.username)
+        .unwrap_or_else(|| input.user_id.clone());
+    let officer_name =
+        caller_display_name(&claims, tenant_id, &directory).await?;
+    let mut client = hasura(services).await?;
+    let transaction =
+        client.transaction().await.map_err(SigningError::internal)?;
+    audit::act_for(&transaction, &claims).await?;
+    let outcome = disable_member_key(
+        &transaction,
+        tenant_id,
+        &Actor {
+            user_id: input.user_id,
+            username,
+        },
+        reason,
+        &actor(&claims),
+        Some(&officer_name),
+    )
+    .await
+    .map_err(SigningError::internal)?;
+    match outcome {
+        DisableOutcome::Disabled {
+            key,
+            cancelled_requests,
+        } => {
+            transaction.commit().await.map_err(SigningError::internal)?;
+            kick_audit_log_outbox();
+            kick_signing_log_outbox();
+            Ok(Json(DisableMemberKeyOutput {
+                member_key_id: key.id,
+                cancelled_request_ids: cancelled_requests
+                    .iter()
+                    .map(|request| request.id)
+                    .collect(),
+            }))
+        }
+        DisableOutcome::NotFound => {
+            Err(SigningError::not_found("The member has no server-held key"))
+        }
+        DisableOutcome::AlreadyDisabled(_) => Err(SigningError::conflict(
+            "The member's server-held key is already disabled",
+        )),
     }
 }
 

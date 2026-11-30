@@ -14,8 +14,8 @@ use electoral_log::messages::newtypes::SigningStatementKind;
 use electoral_log::messages::statement::{StatementEventType, StatementLogType};
 use sequent_core::signing::{
     CancelReason, CertificatePostBinding, CertificateRegistration, CrlUnavailablePolicy,
-    RequesterSigning, RevocationCheck, RevocationStatus, SignatureAlgorithm, SigningAction,
-    SigningChecks, SigningRequestStatus, SigningRequirement, SigningRule,
+    MemberKeyStatus, RequesterSigning, RevocationCheck, RevocationStatus, SignatureAlgorithm,
+    SigningAction, SigningChecks, SigningRequestStatus, SigningRequirement, SigningRule,
     StaffCertificateRegistration, StaffCertificateStatus,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -818,12 +818,19 @@ impl TryFrom<Row> for SigningApprovalRow {
             approval.revocation_status.is_some(),
         ];
         let certificateless = approval.is_direct_demo() || approval.is_server_held();
+        // A server-held key also signs a transmission's EML; no
+        // certificate-free signature embeds one in a PDF.
+        let document_evidence = if approval.is_server_held() {
+            approval.pdf_cms.is_none()
+        } else {
+            !approval.is_direct_demo()
+                || (approval.document_signature.is_none() && approval.pdf_cms.is_none())
+        };
         anyhow::ensure!(
             !(approval.initialize_direct_proof.is_some() && approval.action_direct_proof.is_some())
                 && !(approval.is_direct_demo() && approval.is_server_held())
                 && has_cert.iter().all(|present| *present != certificateless)
-                && (!certificateless
-                    || (approval.document_signature.is_none() && approval.pdf_cms.is_none())),
+                && document_evidence,
             "Invalid mixed signing approval evidence"
         );
         Ok(approval)
@@ -867,6 +874,9 @@ pub struct NewServerHeldApproval {
     pub spki_sha256: String,
     /// DER ECDSA P-256 with SHA-256 of the request's canonical payload.
     pub payload_signature: Vec<u8>,
+    /// DER ECDSA P-256 with SHA-256 of the request's EML, for an action
+    /// that signs one.
+    pub document_signature: Option<Vec<u8>>,
 }
 
 /// Records a server-held key's signature, or `None` when the request
@@ -881,8 +891,9 @@ pub async fn insert_server_held_approval(
         .query_opt(
             "INSERT INTO sequent_backend.signing_approval
                  (tenant_id, election_event_id, request_id, user_id, username, display_name,
-                  auth_time, member_key_id, spki_sha256, algorithm, payload_signature)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                  auth_time, member_key_id, spki_sha256, algorithm, payload_signature,
+                  document_signature)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
              ON CONFLICT DO NOTHING
              RETURNING *",
             &[
@@ -897,6 +908,7 @@ pub async fn insert_server_held_approval(
                 &approval.spki_sha256,
                 &SignatureAlgorithm::EcdsaP256Sha256.to_string(),
                 &approval.payload_signature,
+                &approval.document_signature,
             ],
         )
         .await
@@ -917,6 +929,12 @@ pub struct SigningMemberKeyRow {
     pub spki_sha256: String,
     pub wrapped_key: Vec<u8>,
     pub created_at: DateTime<Utc>,
+    pub status: MemberKeyStatus,
+    pub disabled_at: Option<DateTime<Utc>>,
+    /// The officer who disabled it, and their display name then.
+    pub disabled_by: Option<String>,
+    pub disabled_by_name: Option<String>,
+    pub disabled_reason: Option<String>,
 }
 
 impl std::fmt::Debug for SigningMemberKeyRow {
@@ -925,6 +943,7 @@ impl std::fmt::Debug for SigningMemberKeyRow {
             .field("id", &self.id)
             .field("user_id", &self.user_id)
             .field("spki_sha256", &self.spki_sha256)
+            .field("status", &self.status)
             .finish_non_exhaustive()
     }
 }
@@ -941,6 +960,11 @@ impl TryFrom<Row> for SigningMemberKeyRow {
             spki_sha256: row.try_get("spki_sha256")?,
             wrapped_key: row.try_get("wrapped_key")?,
             created_at: row.try_get("created_at")?,
+            status: text_enum(&row, "status")?,
+            disabled_at: row.try_get("disabled_at")?,
+            disabled_by: row.try_get("disabled_by")?,
+            disabled_by_name: row.try_get("disabled_by_name")?,
+            disabled_reason: row.try_get("disabled_reason")?,
         })
     }
 }
@@ -993,6 +1017,112 @@ pub async fn insert_signing_member_key(
         .context("Error keeping the member's signing key")?
         .map(SigningMemberKeyRow::try_from)
         .transpose()
+}
+
+/// Share-locks the tenant's member keys `ids`, in id order, so that a key
+/// isn't disabled while a signature that counts it is recorded.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn lock_signing_member_keys_for_share(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: Uuid,
+    ids: &[Uuid],
+) -> Result<Vec<SigningMemberKeyRow>> {
+    if ids.is_empty() {
+        return Ok(vec![]);
+    }
+    hasura_transaction
+        .query(
+            "SELECT * FROM sequent_backend.signing_member_key
+             WHERE tenant_id = $1 AND id = ANY($2)
+             ORDER BY id FOR SHARE",
+            &[&tenant_id, &ids],
+        )
+        .await
+        .context("Error locking the members' signing keys")?
+        .into_iter()
+        .map(SigningMemberKeyRow::try_from)
+        .collect()
+}
+
+/// The member's signing key, locked for update.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn lock_signing_member_key_for_update(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: Uuid,
+    user_id: &str,
+) -> Result<Option<SigningMemberKeyRow>> {
+    hasura_transaction
+        .query_opt(
+            "SELECT * FROM sequent_backend.signing_member_key
+             WHERE tenant_id = $1 AND user_id = $2 FOR UPDATE",
+            &[&tenant_id, &user_id],
+        )
+        .await
+        .context("Error locking the member's signing key")?
+        .map(SigningMemberKeyRow::try_from)
+        .transpose()
+}
+
+/// Disables an active member key. `None` when it isn't active.
+#[instrument(skip(hasura_transaction, reason), err)]
+pub async fn disable_signing_member_key(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: Uuid,
+    id: Uuid,
+    disabled_by: &str,
+    disabled_by_name: Option<&str>,
+    reason: &str,
+) -> Result<Option<SigningMemberKeyRow>> {
+    hasura_transaction
+        .query_opt(
+            "UPDATE sequent_backend.signing_member_key
+             SET status = $3, disabled_at = clock_timestamp(), disabled_by = $4,
+                 disabled_by_name = $5, disabled_reason = $6
+             WHERE tenant_id = $1 AND id = $2 AND status = $7
+             RETURNING *",
+            &[
+                &tenant_id,
+                &id,
+                &MemberKeyStatus::Disabled.to_string(),
+                &disabled_by,
+                &disabled_by_name,
+                &reason,
+                &MemberKeyStatus::Active.to_string(),
+            ],
+        )
+        .await
+        .context("Error disabling the member's signing key")?
+        .map(SigningMemberKeyRow::try_from)
+        .transpose()
+}
+
+/// The waiting requests that count a signature of the member key, as
+/// (election event, request), in that order.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn waiting_requests_signed_by_member_key(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: Uuid,
+    member_key_id: Uuid,
+) -> Result<Vec<(Uuid, Uuid)>> {
+    Ok(hasura_transaction
+        .query(
+            "SELECT DISTINCT r.election_event_id, r.id FROM sequent_backend.signing_approval a
+             JOIN sequent_backend.signing_request r
+               ON r.tenant_id = a.tenant_id AND r.election_event_id = a.election_event_id
+              AND r.id = a.request_id
+             WHERE a.tenant_id = $1 AND a.member_key_id = $2 AND r.status = $3
+             ORDER BY r.election_event_id, r.id",
+            &[
+                &tenant_id,
+                &member_key_id,
+                &SigningRequestStatus::Waiting.to_string(),
+            ],
+        )
+        .await
+        .context("Error listing the waiting requests the member key signed")?
+        .iter()
+        .map(|row| (row.get(0), row.get(1)))
+        .collect())
 }
 
 /// Why an approval was not recorded: the request already has an approval
