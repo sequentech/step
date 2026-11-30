@@ -3,6 +3,7 @@
 
 // Real administration portal against the owned E2E network. API calls and
 // trustee proofs are never mocked; the saved browser download is reused at tally.
+import { createHmac } from "node:crypto";
 import { createServer } from "node:http";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -22,6 +23,8 @@ interface Input {
   ceremonyId: string;
   tallyId?: string;
   otp?: string;
+  /** The key of the member's authenticator app, for the step-up's code. */
+  totpKey?: string;
   /** Record the member's browser as a video in the output folder. */
   record?: boolean;
 }
@@ -217,44 +220,59 @@ async function keyCustody(input: Input) {
   return { file: file.toString(), proof, filename };
 }
 
-/** The step-up the portal sends the member to: the password alone (gold-mfa
- * at gold's level, #4457), even for a member with an authenticator. */
+const usedPeriods = new Map<string, number>();
+
+/** A code of the member's authenticator app, from a period no earlier
+ * step-up of the member used: Keycloak refuses a code used once. Keycloak
+ * keys the code with the bytes of the key's text. */
+async function authenticatorCode(name: string, key: string): Promise<string> {
+  let period = Math.floor(Date.now() / 30000);
+  while (period <= (usedPeriods.get(name) ?? -1)) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    period = Math.floor(Date.now() / 30000);
+  }
+  usedPeriods.set(name, period);
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(period));
+  const mac = createHmac("sha1", Buffer.from(key, "utf8"))
+    .update(counter)
+    .digest();
+  const at = mac[mac.length - 1] & 15;
+  return String((mac.readUInt32BE(at) & 0x7fffffff) % 1000000).padStart(6, "0");
+}
+
+/** The step-up the portal sends the member to: the code of the member's
+ * authenticator app (gold-mfa at gold's level), never the password. */
 async function stepUp(page: Page, input: Input) {
+  if (!input.totpKey) {
+    throw new Error("The custody step-up needs the member's authenticator");
+  }
   const beat = () => page.waitForTimeout(input.record ? 1500 : 0);
   await page.waitForURL((url) => url.origin !== portal.origin, {
     timeout: 60000,
   });
+  const code = page.locator('input[name="otp"]');
   const password = page.locator('input[name="password"]');
-  await password.waitFor({ timeout: 30000 });
-  await beat();
-  const username = page.locator('input[name="username"]');
-  if ((await username.count()) > 0 && (await username.isEditable())) {
-    await username.fill(input.name);
+  const reached = await Promise.race([
+    code.waitFor({ timeout: 30000 }).then(() => "code" as const),
+    password.waitFor({ timeout: 30000 }).then(
+      () => "password" as const,
+      () => new Promise<never>(() => {}), // only the code decides then
+    ),
+  ]);
+  if (reached === "password") {
+    throw new Error("The custody step-up asked for the password");
   }
-  await password.fill(input.password);
+  await beat();
+  await code.fill(await authenticatorCode(input.name, input.totpKey));
   await beat();
   await page
     .locator('button[type="submit"], input[type="submit"]')
     .first()
     .click();
-  // No authenticator code is asked for: the password returns to the portal.
-  const code = page
-    .locator('input[name="otp"], input[name="totp"], input[name="otp1"]')
-    .first();
-  const back = page.waitForURL((url) => url.origin === portal.origin, {
+  await page.waitForURL((url) => url.origin === portal.origin, {
     timeout: 60000,
   });
-  back.catch(() => {}); // the race below reports its failure
-  const reached = await Promise.race([
-    back.then(() => "portal" as const),
-    code.waitFor({ state: "visible", timeout: 60000 }).then(
-      () => "code" as const,
-      () => new Promise<never>(() => {}), // only the return decides then
-    ),
-  ]);
-  if (reached === "code") {
-    throw new Error("The custody step-up asked for an authenticator code");
-  }
 }
 
 async function sealedKeyCustody(input: Input) {
