@@ -273,7 +273,15 @@ async fn the_panel_shows_who_signed_with_their_server_held_key() {
     let panel = get_panel(&htx, &ktx, &NoDocumentSigner, &jose, w.tenant, request.id)
         .await
         .unwrap();
-    let signers: Vec<(&str, SignerStatus, Option<Uuid>, Option<&str>)> = panel
+    // Who, their status, their key, and their certificate's subject and CN.
+    type Signer<'a> = (
+        &'a str,
+        SignerStatus,
+        Option<Uuid>,
+        Option<&'a str>,
+        Option<&'a str>,
+    );
+    let signers: Vec<Signer> = panel
         .signers
         .iter()
         .map(|s| {
@@ -282,15 +290,23 @@ async fn the_panel_shows_who_signed_with_their_server_held_key() {
                 s.status,
                 s.member_key_id,
                 s.certificate_subject.as_deref(),
+                s.certificate_cn.as_deref(),
             )
         })
         .collect();
+    // Maria's key signed the document with the certificate it was issued.
     assert_eq!(
         signers,
         [
-            ("ana", SignerStatus::NotSigned, None, None),
-            ("jose", SignerStatus::NotSigned, None, None),
-            ("maria", SignerStatus::Signed, key, None),
+            ("ana", SignerStatus::NotSigned, None, None, None),
+            ("jose", SignerStatus::NotSigned, None, None, None),
+            (
+                "maria",
+                SignerStatus::Signed,
+                key,
+                Some("CN=maria display, serialNumber=maria"),
+                Some("maria display")
+            ),
         ]
     );
 }
