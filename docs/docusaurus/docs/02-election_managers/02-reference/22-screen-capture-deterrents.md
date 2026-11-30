@@ -93,9 +93,10 @@ What it cannot do:
 
 ### Notice
 
-With `warn` or `warn-and-mask`, a notice says that the ballot is secret and that it must not be
-photographed, captured, recorded or shared. It is shown inline on the start screen, before the
-ballot, and on the ballot and review screens, in the voter's language.
+With `warn` or `warn-and-mask`, a notice headed **Your ballot is secret** asks the voter not to
+take screenshots, screen recordings, photos or prints of the ballot, and not to show it to
+anyone. It is part of the start screen, before the ballot, and of the ballot and review
+screens.
 
 What it cannot do: it informs; it does not stop a voter who decides to capture the ballot.
 
@@ -187,8 +188,26 @@ empties the clipboard, removing the screenshot that the operating system may hav
 What it cannot do: it is best effort. It works only where the browser passes the key press to
 the page and lets the page write to the clipboard. It does not remove a screenshot that the
 operating system saved as a file, one kept in the operating system's clipboard history, or one
-placed on the clipboard after the page wrote to it, such as by a clipping tool that waits for
+placed on the clipboard after the page emptied it, such as by a clipping tool that waits for
 the voter to select an area.
+
+### Texts
+
+The texts are translated into every language of the Voting Portal. They can be replaced per
+language in the event's **Localization** tab, for the Voting Portal, with these keys:
+
+| Key | English text |
+|---|---|
+| `captureProtection.notice.title` | Your ballot is secret |
+| `captureProtection.notice.text` | Don't take screenshots, screen recordings, photos or prints of your ballot, and don't show it to anyone. |
+| `captureProtection.reminders.screenshot` | Please don't take screenshots of your ballot. It's secret: don't capture it or show it to anyone. |
+| `captureProtection.reminders.return` | Welcome back. Remember that your ballot is secret: don't capture it, photograph it or show it to anyone. |
+| `captureProtection.reminders.print` | Printing your ballot isn't allowed. It's secret: don't capture it or show it to anyone. |
+| `captureProtection.close` | Close |
+| `captureProtection.watermark` | Secret ballot · do not capture |
+| `captureProtection.cover.title` | Your ballot is hidden |
+| `captureProtection.cover.text` | It stays hidden while this window isn't in use, and shows again when you come back. |
+| `captureProtection.printBlocked` | Printing the ballot isn't allowed. |
 
 ---
 
