@@ -1801,6 +1801,7 @@ const dutchTranslation: TranslationType = {
                     "policyLabel": "Ondertekeningsbeleid kiezer",
                     "no-signature": "Geen handtekening",
                     "with-signature": "Met handtekening",
+                    "with-credential": "Met handtekening en kiezersreferentie",
                 },
                 receiptsPolicy: {
                     "policyLabel": "Ontvangstbewijzen ondertekend door de stembus",

@@ -1230,6 +1230,7 @@ describe("ballot received by the ballot box at review", () => {
             ballotHash: BALLOT_ID,
             isMultiContest: false,
             skip: false,
+            awaitingSignature: false,
         })
     })
 

@@ -26,7 +26,7 @@ The setting is off by default. Election events without it keep computing the Bal
 
 Turning it on:
 
-- Sets **Voter Signing Policy** to **With signature** and locks it. The ballot box receives only ballots their voter has signed.
+- Sets **Voter Signing Policy** to **With signature**, or keeps **With signature and voter credential** (see [Voter Credentials](./13-voter-credentials.md)), and locks it. The ballot box receives only ballots their voter has signed.
 - Creates the election event's **ballot box key** the next time the ballots are published, and publishes its public key in every ballot style.
 
 The setting takes effect for voters when the ballots are published, and it cannot be changed in the Admin Portal once voting has started. Choose it before the voting period opens.

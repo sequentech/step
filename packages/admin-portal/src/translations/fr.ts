@@ -1805,6 +1805,7 @@ const frenchTranslation: TranslationType = {
                     "policyLabel": "Politique de Signature des Électeurs",
                     "no-signature": "Sans signature",
                     "with-signature": "Avec signature",
+                    "with-credential": "Avec signature et justificatif de l'électeur",
                 },
                 receiptsPolicy: {
                     "policyLabel": "Reçus signés par l'urne",

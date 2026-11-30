@@ -85,9 +85,9 @@ it("signs the cast of a Ballot ID once", async () => {
     expect(await signCastWithBrowserVoterKey("election-1", publicKey, "FTBE-MHRX", BYTES)).toBe(
         cast
     )
-    expect(
-        await signCastWithBrowserVoterKey("election-1", publicKey, "G3JK-MHRX", BYTES)
-    ).not.toBe(cast)
+    expect(await signCastWithBrowserVoterKey("election-1", publicKey, "G3JK-MHRX", BYTES)).not.toBe(
+        cast
+    )
 })
 
 it("makes a new key after a failed one", async () => {

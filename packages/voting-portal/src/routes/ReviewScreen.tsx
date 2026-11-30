@@ -6,6 +6,7 @@ import {useStore} from "react-redux"
 import type {RootState} from "../store/store"
 import {castVoteErrorMessage} from "../services/CastVoteErrors"
 import {EReceiveBallotStatus, useReceiveBallot} from "../hooks/useReceiveBallot"
+import {EVoterCredentialStatus, useVoterCredential} from "../hooks/useVoterCredential"
 import {
     IReceivedCast,
     signReceivedCast,
@@ -286,6 +287,8 @@ interface ActionButtonProps {
     hasInconsistentHash: boolean
     // The ballot box has not yet stored and signed this ballot.
     isAwaitingReceipt: boolean
+    // The ballot is not yet signed with the browser's key.
+    isAwaitingSignature: boolean
     receivedBallotId?: string
     unfilledContests: Array<IUnfilledContest>
 }
@@ -304,10 +307,11 @@ const ActionButtons: React.FC<ActionButtonProps> = ({
     isFullyAcclaimed,
     hasInconsistentHash,
     isAwaitingReceipt,
+    isAwaitingSignature,
     receivedBallotId,
     unfilledContests,
 }) => {
-    const castRefused = hasInconsistentHash || isAwaitingReceipt
+    const castRefused = hasInconsistentHash || isAwaitingReceipt || isAwaitingSignature
     const {t} = useTranslation()
     const navigate = useNavigate()
     const location = useLocation()
@@ -512,7 +516,7 @@ const ActionButtons: React.FC<ActionButtonProps> = ({
         const ballotBoxKey = ballotStyle.ballot_eml.ballot_box_key
         if (receivedBallot && ballotBoxKey) {
             try {
-                receivedCast = signReceivedCast(receivedBallot, ballotBoxKey)
+                receivedCast = await signReceivedCast(receivedBallot, ballotBoxKey)
             } catch (error) {
                 console.error("The key that signed the ballot is gone:", error)
                 setCasting(false)
@@ -811,23 +815,36 @@ export const ReviewScreen: React.FC = () => {
               })
           )
         : undefined
+    // Nothing reaches the ballot box from this screen.
+    const isOffBallotBox =
+        !!ballotStyle?.ballot_eml?.public_key?.is_demo ||
+        globalSettings.DISABLE_AUTH ||
+        isFullyAcclaimed ||
+        hasInconsistentHash
+    const credential = useVoterCredential({
+        ballotStyle,
+        auditableBallot,
+        ballotHash: ballotId,
+        isMultiContest,
+        skip: isOffBallotBox,
+    })
+    const isAwaitingSignature =
+        credential.status === EVoterCredentialStatus.PENDING ||
+        credential.status === EVoterCredentialStatus.FAILED
     const receipt = useReceiveBallot({
         ballotStyle,
         auditableBallot,
         ballotHash: ballotId,
         isMultiContest,
-        skip:
-            !!ballotStyle?.ballot_eml?.public_key?.is_demo ||
-            globalSettings.DISABLE_AUTH ||
-            isFullyAcclaimed ||
-            hasInconsistentHash,
+        skip: isOffBallotBox,
+        awaitingSignature: isAwaitingSignature,
     })
     const isReceiptRequired = receipt.status !== EReceiveBallotStatus.NOT_REQUIRED
     const isAwaitingReceipt = isReceiptRequired && receipt.status !== EReceiveBallotStatus.RECEIVED
     // With receipts on, the Ballot ID is the ballot box's: there is none to
     // show until the ballot box has stored and signed the ballot.
     const shownBallotId = isReceiptRequired ? receipt.ballotId : ballotId || ""
-    const displayedErrorMsg = hashErrorMsg ?? receipt.errorMsg ?? errorMsg
+    const displayedErrorMsg = hashErrorMsg ?? credential.errorMsg ?? receipt.errorMsg ?? errorMsg
 
     const handleCloseDialogAuditHelp = (value: boolean) => {
         setAuditBallotHelp(false)
@@ -1173,6 +1190,7 @@ export const ReviewScreen: React.FC = () => {
                             setErrorMsg={setErrorMsg}
                             hasInconsistentHash={hasInconsistentHash}
                             isAwaitingReceipt={isAwaitingReceipt}
+                            isAwaitingSignature={isAwaitingSignature}
                             receivedBallotId={receipt.ballotId}
                             isGoldenPolicy={isGoldenPolicy ?? false}
                             isMultiContest={isMultiContest}

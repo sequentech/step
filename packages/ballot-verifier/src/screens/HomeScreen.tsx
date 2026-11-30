@@ -294,6 +294,35 @@ export const HomeScreen: React.FC<IProps> = ({
             }
         }
 
+        // A credential binds the signing key to a voter of the event. It must
+        // come from the issuer that the published ballot style names, never
+        // from one the file carries.
+        if (auditableBallot.voter_credential != null) {
+            const issuer = ballotStyle.voter_credential_issuer
+            const voterSigningPk = auditableBallot.voter_signing_pk
+            if (!issuer || !voterSigningPk) {
+                rejectBallot(true)
+                return
+            }
+            try {
+                const credentialVerified = ballotService.verifyVoterCredential(
+                    auditableBallot.voter_credential,
+                    issuer,
+                    ballotStyle.tenant_id,
+                    ballotStyle.election_event_id,
+                    voterSigningPk
+                )
+                if (credentialVerified !== true) {
+                    rejectBallot(true)
+                    return
+                }
+            } catch (error) {
+                console.log(error)
+                rejectBallot(true)
+                return
+            }
+        }
+
         setConfirmationBallot({
             ballot_hash: ballotHash,
             election_config: ballotStyle,

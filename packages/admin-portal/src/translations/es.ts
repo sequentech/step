@@ -2181,6 +2181,7 @@ const spanishTranslation: TranslationType = {
                     "policyLabel": "Política de Firma de Votantes",
                     "no-signature": "Sin firma",
                     "with-signature": "Con firma",
+                    "with-credential": "Con firma y credencial del votante",
                 },
                 receiptsPolicy: {
                     "policyLabel": "Recibos firmados por la urna",

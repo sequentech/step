@@ -1809,6 +1809,7 @@ const tagalogTranslation: TranslationType = {
                     "policyLabel": "Patakaran sa Pagpirma ng Botante",
                     "no-signature": "Walang pirma",
                     "with-signature": "May pirma",
+                    "with-credential": "May pirma at kredensyal ng botante",
                 },
                 receiptsPolicy: {
                     "policyLabel": "Mga resibong pinirmahan ng ballot box",
