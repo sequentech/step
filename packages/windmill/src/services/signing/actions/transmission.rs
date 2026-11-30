@@ -242,11 +242,12 @@ pub fn normalise_fingerprint(fingerprint: &str) -> String {
 
 /// Why a signer can't sign the Post's transmission, if they can't: they
 /// are not in its transmission configuration, or a 2025 signature pinned
-/// another certificate to them.
+/// another certificate to them than `fingerprint_sha256`, their
+/// certificate's (`None` for a signer who has none yet).
 pub fn sbei_refusal(
     sbeis: Option<&PostSbeis>,
     username: &str,
-    fingerprint_sha256: &str,
+    fingerprint_sha256: Option<&str>,
 ) -> Option<&'static str> {
     let sbeis = sbeis?;
     let Some(identity) = sbeis.get(username) else {
@@ -254,13 +255,14 @@ pub fn sbei_refusal(
             "Only the Post's members in its transmission configuration sign its transmission.",
         );
     };
-    match &identity.certificate_fingerprint {
-        Some(pinned)
-            if normalise_fingerprint(pinned) != normalise_fingerprint(fingerprint_sha256) =>
+    match (&identity.certificate_fingerprint, fingerprint_sha256) {
+        (Some(pinned), Some(fingerprint))
+            if normalise_fingerprint(pinned) == normalise_fingerprint(fingerprint) =>
         {
-            Some("The transmission configuration pins another certificate to you.")
+            None
         }
-        _ => None,
+        (Some(_), _) => Some("The transmission configuration pins another certificate to you."),
+        (None, _) => None,
     }
 }
 

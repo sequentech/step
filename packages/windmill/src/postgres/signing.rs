@@ -817,13 +817,33 @@ impl TryFrom<Row> for SigningApprovalRow {
             approval.holder_sha256.is_some(),
             approval.revocation_status.is_some(),
         ];
-        let certificateless = approval.is_direct_demo() || approval.is_server_held();
+        let no_certificate = has_cert.iter().all(|present| !present);
+        // A server-held key's document signature carries the key's staff
+        // certificate, which is neither registered nor checked online; an
+        // EML signature needs it.
+        let staff_certificate = approval.certificate_pem.is_some()
+            && approval.chain_pem.is_some()
+            && approval.fingerprint_sha256.is_some()
+            && approval.certificate_id.is_none()
+            && approval.holder_sha256.is_none()
+            && approval.revocation_status.is_none();
+        let evidence = match (approval.is_direct_demo(), approval.is_server_held()) {
+            (true, true) => false,
+            (true, false) => {
+                no_certificate
+                    && approval.document_signature.is_none()
+                    && approval.pdf_cms.is_none()
+            }
+            (false, true) => {
+                approval.pdf_cms.is_none()
+                    && (staff_certificate
+                        || (no_certificate && approval.document_signature.is_none()))
+            }
+            (false, false) => has_cert.iter().all(|present| *present),
+        };
         anyhow::ensure!(
             !(approval.initialize_direct_proof.is_some() && approval.action_direct_proof.is_some())
-                && !(approval.is_direct_demo() && approval.is_server_held())
-                && has_cert.iter().all(|present| *present != certificateless)
-                && (!certificateless
-                    || (approval.document_signature.is_none() && approval.pdf_cms.is_none())),
+                && evidence,
             "Invalid mixed signing approval evidence"
         );
         Ok(approval)
@@ -853,7 +873,8 @@ pub struct NewSigningApproval {
 }
 
 /// A signature by a member's server-held key: the key stands in for a
-/// certificate, so the approval has none.
+/// registered certificate. A document signature carries the key's staff
+/// certificate.
 #[derive(Debug, Clone)]
 pub struct NewServerHeldApproval {
     pub tenant_id: Uuid,
@@ -867,6 +888,9 @@ pub struct NewServerHeldApproval {
     pub spki_sha256: String,
     /// DER ECDSA P-256 with SHA-256 of the request's canonical payload.
     pub payload_signature: Vec<u8>,
+    pub certificate: Option<MemberKeyCertificate>,
+    /// DER ECDSA P-256 with SHA-256 of a transmission's EML.
+    pub document_signature: Option<Vec<u8>>,
 }
 
 /// Records a server-held key's signature, or `None` when the request
@@ -881,8 +905,9 @@ pub async fn insert_server_held_approval(
         .query_opt(
             "INSERT INTO sequent_backend.signing_approval
                  (tenant_id, election_event_id, request_id, user_id, username, display_name,
-                  auth_time, member_key_id, spki_sha256, algorithm, payload_signature)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                  auth_time, member_key_id, spki_sha256, algorithm, payload_signature,
+                  certificate_pem, chain_pem, fingerprint_sha256, document_signature)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
              ON CONFLICT DO NOTHING
              RETURNING *",
             &[
@@ -897,6 +922,13 @@ pub async fn insert_server_held_approval(
                 &approval.spki_sha256,
                 &SignatureAlgorithm::EcdsaP256Sha256.to_string(),
                 &approval.payload_signature,
+                &approval.certificate.as_ref().map(|c| c.pem.as_str()),
+                &approval.certificate.as_ref().map(|c| c.chain_pem.as_str()),
+                &approval
+                    .certificate
+                    .as_ref()
+                    .map(|c| c.fingerprint_sha256.as_str()),
+                &approval.document_signature,
             ],
         )
         .await
@@ -923,6 +955,19 @@ pub struct SigningMemberKeyRow {
     pub disabled_by: Option<String>,
     pub disabled_by_name: Option<String>,
     pub disabled_reason: Option<String>,
+    /// The key's staff certificate, made at its holder's first document
+    /// signature.
+    pub certificate: Option<MemberKeyCertificate>,
+}
+
+/// A member key's staff certificate from the tenant's issuer key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberKeyCertificate {
+    pub pem: String,
+    /// The certificate, then the issuer's.
+    pub chain_pem: String,
+    /// SHA-256 of the certificate's DER, lowercase hex.
+    pub fingerprint_sha256: String,
 }
 
 impl std::fmt::Debug for SigningMemberKeyRow {
@@ -953,6 +998,21 @@ impl TryFrom<Row> for SigningMemberKeyRow {
             disabled_by: row.try_get("disabled_by")?,
             disabled_by_name: row.try_get("disabled_by_name")?,
             disabled_reason: row.try_get("disabled_reason")?,
+            certificate: match (
+                row.try_get("certificate_pem")?,
+                row.try_get("certificate_chain_pem")?,
+                row.try_get("certificate_fingerprint_sha256")?,
+            ) {
+                (Some(pem), Some(chain_pem), Some(fingerprint_sha256)) => {
+                    Some(MemberKeyCertificate {
+                        pem,
+                        chain_pem,
+                        fingerprint_sha256,
+                    })
+                }
+                (None, None, None) => None,
+                _ => return Err(anyhow!("A member key with part of a certificate")),
+            },
         })
     }
 }
@@ -1004,6 +1064,121 @@ pub async fn insert_signing_member_key(
         .await
         .context("Error keeping the member's signing key")?
         .map(SigningMemberKeyRow::try_from)
+        .transpose()
+}
+
+/// Keeps the staff certificate of an active member key that has none.
+/// `None` when the key is disabled or already has one.
+#[instrument(skip(hasura_transaction, certificate), err)]
+pub async fn set_signing_member_key_certificate(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: Uuid,
+    id: Uuid,
+    certificate: &MemberKeyCertificate,
+) -> Result<Option<SigningMemberKeyRow>> {
+    hasura_transaction
+        .query_opt(
+            "UPDATE sequent_backend.signing_member_key
+             SET certificate_pem = $3, certificate_chain_pem = $4,
+                 certificate_fingerprint_sha256 = $5
+             WHERE tenant_id = $1 AND id = $2 AND status = $6 AND certificate_pem IS NULL
+             RETURNING *",
+            &[
+                &tenant_id,
+                &id,
+                &certificate.pem,
+                &certificate.chain_pem,
+                &certificate.fingerprint_sha256,
+                &MemberKeyStatus::Active.to_string(),
+            ],
+        )
+        .await
+        .context("Error keeping the member key's certificate")?
+        .map(SigningMemberKeyRow::try_from)
+        .transpose()
+}
+
+/// The self-signed certificate of a tenant's staff certificate issuer key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SigningStaffCaRow {
+    pub tenant_id: Uuid,
+    /// The issuer key's version, as the signing service numbers it.
+    pub key_version: i32,
+    /// Uncompressed SEC1 P-256 point.
+    pub public_point: Vec<u8>,
+    pub certificate_pem: String,
+    /// SHA-256 of the certificate's DER, lowercase hex.
+    pub fingerprint_sha256: String,
+    pub created_at: DateTime<Utc>,
+}
+
+impl TryFrom<Row> for SigningStaffCaRow {
+    type Error = anyhow::Error;
+
+    fn try_from(row: Row) -> Result<Self> {
+        Ok(SigningStaffCaRow {
+            tenant_id: row.try_get("tenant_id")?,
+            key_version: row.try_get("key_version")?,
+            public_point: row.try_get("public_point")?,
+            certificate_pem: row.try_get("certificate_pem")?,
+            fingerprint_sha256: row.try_get("fingerprint_sha256")?,
+            created_at: row.try_get("created_at")?,
+        })
+    }
+}
+
+/// The tenant's issuer certificate, if it has one.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn get_signing_staff_ca(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: Uuid,
+) -> Result<Option<SigningStaffCaRow>> {
+    hasura_transaction
+        .query_opt(
+            "SELECT * FROM sequent_backend.signing_staff_ca WHERE tenant_id = $1",
+            &[&tenant_id],
+        )
+        .await
+        .context("Error reading the tenant's issuer certificate")?
+        .map(SigningStaffCaRow::try_from)
+        .transpose()
+}
+
+/// Keeps the tenant's issuer certificate, in place of one of another key
+/// or version. `None` when the one kept is of the same key and version.
+#[instrument(skip(hasura_transaction, public_point, certificate_pem), err)]
+pub async fn upsert_signing_staff_ca(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: Uuid,
+    key_version: i32,
+    public_point: &[u8],
+    certificate_pem: &str,
+    fingerprint_sha256: &str,
+) -> Result<Option<SigningStaffCaRow>> {
+    hasura_transaction
+        .query_opt(
+            "INSERT INTO sequent_backend.signing_staff_ca
+                 (tenant_id, key_version, public_point, certificate_pem, fingerprint_sha256)
+             VALUES ($1, $2, $3, $4, $5)
+             ON CONFLICT (tenant_id) DO UPDATE
+             SET key_version = EXCLUDED.key_version, public_point = EXCLUDED.public_point,
+                 certificate_pem = EXCLUDED.certificate_pem,
+                 fingerprint_sha256 = EXCLUDED.fingerprint_sha256,
+                 created_at = clock_timestamp()
+             WHERE signing_staff_ca.key_version <> EXCLUDED.key_version
+                OR signing_staff_ca.public_point <> EXCLUDED.public_point
+             RETURNING *",
+            &[
+                &tenant_id,
+                &key_version,
+                &public_point,
+                &certificate_pem,
+                &fingerprint_sha256,
+            ],
+        )
+        .await
+        .context("Error keeping the tenant's issuer certificate")?
+        .map(SigningStaffCaRow::try_from)
         .transpose()
 }
 
