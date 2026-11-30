@@ -24,8 +24,12 @@ import {
     type ISigningApi,
     type ISigningPanelData,
 } from "@/lib/signing/api"
-import {pendingSigners, signerName} from "@/lib/signing/request"
-import type {IApproveSigningRequestOutput} from "@/lib/signing/types"
+import {documentKindOf, pendingSigners, signerName} from "@/lib/signing/request"
+import {
+    CertificateCheckId,
+    DocumentKind,
+    type IApproveSigningRequestOutput,
+} from "@/lib/signing/types"
 import {
     ServerHeldSigningAttempt,
     forgetServerHeldSigningResume,
@@ -50,6 +54,14 @@ const ERROR_KEYS: Partial<Record<SigningApiErrorKind, string>> = {
     [SigningApiErrorKind.Forbidden]: "signing.serverHeld.forbidden",
 }
 
+/** Why the server refused the signature: a disabled key, or the kind's explanation. */
+const errorKey = (failure: unknown, kind: SigningApiErrorKind): string =>
+    failure instanceof SigningApiError &&
+    kind === SigningApiErrorKind.Refused &&
+    failure.check === CertificateCheckId.NotRevoked
+        ? "signing.serverHeld.keyDisabled"
+        : (ERROR_KEYS[kind] ?? "signing.widget.signError")
+
 export interface IServerHeldSigningDialogProps {
     data: ISigningPanelData
     api: ISigningApi
@@ -65,10 +77,10 @@ export interface IServerHeldSigningDialogProps {
 }
 
 /**
- * Signs an action without a document with the signer's server-held key: the
- * signer checks what is signed, signs in again with their password, and the
- * server signs. When the server finds that sign-in too old, the signer signs
- * in once more.
+ * Signs a request with the signer's server-held key: the signer checks what
+ * is signed (a document by its SHA-256, which they confirm they checked),
+ * signs in again with their second factor, and the server signs. When the server
+ * finds that sign-in too old, the signer signs in once more.
  */
 export const ServerHeldSigningDialog: React.FC<IServerHeldSigningDialogProps> = ({
     data,
@@ -98,6 +110,13 @@ export const ServerHeldSigningDialog: React.FC<IServerHeldSigningDialogProps> = 
     const busy = useRef(false)
     const resumed = useRef(false)
     const {request} = data
+    const withDocument = documentKindOf(request) !== DocumentKind.NoDocument
+    const resumeAttempt =
+        resume?.request_id === request.id && resume.payload_sha256 === request.payload_sha256
+            ? resume.attempt
+            : null
+    // A signature resumed after the sign-in was confirmed before it.
+    const [confirmed, setConfirmed] = useState(!withDocument || resumeAttempt !== null)
 
     const signIn = async (attempt: ServerHeldSigningAttempt) => {
         const target = storage ?? serverHeldSigningStorage()
@@ -177,7 +196,7 @@ export const ServerHeldSigningDialog: React.FC<IServerHeldSigningDialogProps> = 
                 setClosed(changed)
                 onRequestChanged?.()
             } else {
-                setError(ERROR_KEYS[kind] ?? "signing.widget.signError")
+                setError(errorKey(failure, kind))
             }
             setPhase(Phase.Review)
         } finally {
@@ -187,10 +206,6 @@ export const ServerHeldSigningDialog: React.FC<IServerHeldSigningDialogProps> = 
 
     const signRef = useRef(sign)
     signRef.current = sign
-    const resumeAttempt =
-        resume?.request_id === request.id && resume.payload_sha256 === request.payload_sha256
-            ? resume.attempt
-            : null
     useEffect(() => {
         if (!resumeAttempt || resumed.current || !signedView.verified) return
         resumed.current = true
@@ -247,8 +262,19 @@ export const ServerHeldSigningDialog: React.FC<IServerHeldSigningDialogProps> = 
                     </Stack>
                 ) : (
                     <Stack spacing={2}>
-                        <CheckStep data={data} api={api} confirmed onConfirm={() => undefined} />
-                        <Alert severity="info">{t("signing.serverHeld.note")}</Alert>
+                        <CheckStep
+                            data={data}
+                            api={api}
+                            confirmed={confirmed}
+                            onConfirm={setConfirmed}
+                        />
+                        <Alert severity="info">
+                            {t(
+                                withDocument
+                                    ? "signing.serverHeld.noteDocument"
+                                    : "signing.serverHeld.note"
+                            )}
+                        </Alert>
                         {closed ? (
                             <Alert severity="warning">
                                 {t(closed.message, {
@@ -273,7 +299,7 @@ export const ServerHeldSigningDialog: React.FC<IServerHeldSigningDialogProps> = 
                         </Button>
                         <Button
                             variant="contained"
-                            disabled={working || !signedView.verified || !!closed}
+                            disabled={working || !signedView.verified || !!closed || !confirmed}
                             startIcon={
                                 working ? (
                                     <CircularProgress size={16} color="inherit" aria-hidden />

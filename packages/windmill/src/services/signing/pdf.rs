@@ -1201,12 +1201,20 @@ impl DocumentSigner for PdfDocumentSigner {
         }
     }
 
+    /// A PDF request's own document, checked against the SHA-256 its
+    /// payload names: what a server-held key's signature covers.
     async fn document_bytes(
         &self,
-        _hasura_transaction: &Transaction<'_>,
-        _request: &SigningRequestRow,
+        hasura_transaction: &Transaction<'_>,
+        request: &SigningRequestRow,
     ) -> anyhow::Result<Option<Vec<u8>>> {
-        Ok(None)
+        if request.action.document() != DocumentKind::Pdf {
+            return Ok(None);
+        }
+        load_request_document(hasura_transaction, self.store.as_ref(), request)
+            .await
+            .map(Some)
+            .map_err(|error| anyhow!("{error}"))
     }
 
     async fn prepare_pdf(

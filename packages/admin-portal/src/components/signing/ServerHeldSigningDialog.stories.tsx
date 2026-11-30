@@ -102,3 +102,29 @@ export const SignsInAgainBeforeSigning: Story = {
         await expect(api.approveServerHeld).not.toHaveBeenCalled()
     },
 }
+
+export const SignsADocumentByItsHash: Story = {
+    beforeEach: async () => {
+        data = await makePanel({action: SigningAction.GenerateElectionReturns, required: 3})
+        api = {
+            ...fakeApi(data),
+            approveServerHeld: fn(async () => ({
+                status: SigningRequestStatus.Waiting,
+                count: 1,
+                required: 3,
+            })),
+        }
+    },
+    play: async ({args}) => {
+        const dialog = await openDialog()
+        await expect(await dialog.findByTestId("signing-document")).toBeVisible()
+        const sign = dialog.getByRole("button", {name: "Sign"})
+        await expect(sign).toBeDisabled()
+        await userEvent.click(dialog.getByRole("checkbox"))
+        await waitFor(() => expect(sign).toBeEnabled())
+        await userEvent.click(sign)
+        await waitFor(() => expect(dialog.getByRole("status")).toBeVisible())
+        await expect(api.approveServerHeld).toHaveBeenCalledWith(REQUEST_ID)
+        await expect(args.onSigned).toHaveBeenCalledTimes(1)
+    },
+}

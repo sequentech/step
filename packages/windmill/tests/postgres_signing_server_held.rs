@@ -4,153 +4,45 @@
 //! Signatures with members' server-held keys: a member signs right after
 //! a `gold-mfa` step-up sign-in, their first signature
 //! makes their key, the signature that completes the quorum runs the action
-//! once, and every refusal is logged and signs nothing.
+//! once, and every refusal is logged and signs nothing. A document action's
+//! payload names its document's SHA-256, checked against the stored bytes
+//! before anyone signs; a transmission's members sign it with their
+//! certificates. A disabled key signs nothing more, and the waiting
+//! requests it signed end.
 
+#[path = "support/member_keys.rs"]
+mod member_keys;
 #[path = "support/schema.rs"]
 mod schema;
 #[path = "support/signing.rs"]
 mod signing;
 
-use anyhow::Context;
-use async_trait::async_trait;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
-use chrono::{DateTime, Duration, Utc};
-use openssl::bn::BigNumContext;
-use openssl::ec::{EcGroup, EcKey, PointConversionForm};
-use openssl::ecdsa::EcdsaSig;
-use openssl::nid::Nid;
-use openssl::pkey::Private;
+use member_keys::{sign_server_held as sign, signed_in, FakeKeys};
 use sequent_core::signing::{
-    CertificateCheckId, RequesterSigning, SignatureAlgorithm, SigningAction, SigningRequestStatus,
+    CancelReason, CertificateCheckId, DocumentKind, MemberKeyStatus, RequesterSigning,
+    SignatureAlgorithm, SigningAction, SigningRequestStatus,
 };
 use sequent_core::types::permissions::Permissions;
 use serde_json::{json, Value};
 use signing::*;
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use uuid::Uuid;
-use windmill::postgres::signing::SigningMemberKeyRow;
+use windmill::postgres::signing::lock_signing_event;
+use windmill::services::audit_log::{act_for, AuditActor, AuditOrigin};
 use windmill::services::signing::actions::voting::SealRecord;
-use windmill::services::signing::approve::{
-    approve_server_held, ApproveOutcome, ServerHeldInput, SigningServices,
+use windmill::services::signing::guard::{
+    GuardOutcome, GuardRequest, SigningDocument, SigningRequestSummary,
 };
-use windmill::services::signing::guard::{GuardOutcome, GuardRequest, SigningDocument};
+use windmill::services::signing::log::Actor;
 use windmill::services::signing::member_keys::{
-    spki_sha256, verifies, MemberKeyPurpose, MemberKeyService, MemberLogin, NewMemberKey,
-    MEMBER_LOGIN_MAX_AGE_SECONDS,
+    disable_member_key, spki_sha256, verifies, DisableOutcome, MemberKeyPurpose, MemberLogin,
+    MAX_DISABLE_REASON_CHARS, MEMBER_LOGIN_MAX_AGE_SECONDS,
 };
-use windmill::services::signing::{InvalidReason, SigningCaller, SigningError, SigningResult};
+use windmill::services::signing::{InvalidReason, SigningError};
 
 const ACTION: SigningAction = SigningAction::CloseVoting;
-
-fn p256() -> EcGroup {
-    EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap()
-}
-
-fn point_of(key: &EcKey<Private>) -> Vec<u8> {
-    let mut context = BigNumContext::new().unwrap();
-    key.public_key()
-        .to_bytes(&p256(), PointConversionForm::UNCOMPRESSED, &mut context)
-        .unwrap()
-}
-
-/// ECDSA P-256 with SHA-256, as raw `r || s`.
-fn raw_signature(key: &EcKey<Private>, message: &[u8]) -> Vec<u8> {
-    let signature = EcdsaSig::sign(&openssl::sha::sha256(message), key).unwrap();
-    let mut raw = signature.r().to_vec_padded(32).unwrap();
-    raw.extend(signature.s().to_vec_padded(32).unwrap());
-    raw
-}
-
-/// A signing service that keeps its keys in memory and records what it
-/// was asked; a lying one answers with a key it never handed out.
-#[derive(Default)]
-struct FakeKeys {
-    lying: bool,
-    keys: Mutex<HashMap<Vec<u8>, EcKey<Private>>>,
-    created: Mutex<Vec<String>>,
-    signed: Mutex<Vec<(String, MemberKeyPurpose, Option<String>)>>,
-}
-
-impl FakeKeys {
-    fn created(&self) -> Vec<String> {
-        self.created.lock().unwrap().clone()
-    }
-
-    fn signed(&self) -> Vec<(String, MemberKeyPurpose, Option<String>)> {
-        self.signed.lock().unwrap().clone()
-    }
-}
-
-#[async_trait]
-impl MemberKeyService for FakeKeys {
-    async fn create(&self, member: &str) -> anyhow::Result<NewMemberKey> {
-        let key = EcKey::generate(&p256())?;
-        let public_point = point_of(&key);
-        self.keys.lock().unwrap().insert(public_point.clone(), key);
-        self.created.lock().unwrap().push(member.to_owned());
-        Ok(NewMemberKey {
-            public_point,
-            wrapped_key: format!("wrapped for {member}").into_bytes(),
-        })
-    }
-
-    async fn sign(
-        &self,
-        member: &str,
-        purpose: MemberKeyPurpose,
-        key: &SigningMemberKeyRow,
-        message: &[u8],
-        request_id: Option<&str>,
-    ) -> anyhow::Result<Vec<u8>> {
-        self.signed.lock().unwrap().push((
-            member.to_owned(),
-            purpose,
-            request_id.map(str::to_owned),
-        ));
-        let signer = if self.lying {
-            EcKey::generate(&p256())?
-        } else {
-            self.keys
-                .lock()
-                .unwrap()
-                .get(&key.public_point)
-                .cloned()
-                .context("not a key of this service")?
-        };
-        Ok(raw_signature(&signer, message))
-    }
-}
-
-fn signed_in(seconds_ago: i64, now: DateTime<Utc>) -> MemberLogin {
-    MemberLogin {
-        acr: Permissions::GOLD_MFA.to_string(),
-        auth_time: Some(now - Duration::seconds(seconds_ago)),
-    }
-}
-
-async fn sign(
-    w: &World,
-    services: &SigningServices,
-    keys: &FakeKeys,
-    caller: &SigningCaller,
-    request_id: Uuid,
-    login: MemberLogin,
-    now: DateTime<Utc>,
-) -> SigningResult<ApproveOutcome> {
-    let mut client = w.pool.get().await.unwrap();
-    approve_server_held(
-        &mut client,
-        services,
-        keys,
-        caller,
-        w.tenant,
-        &ServerHeldInput { request_id, login },
-        now,
-    )
-    .await
-}
 
 /// The members' keys the tenant keeps: holder, point and wrapped key.
 async fn member_keys(w: &World) -> Vec<(String, Vec<u8>, Vec<u8>)> {
@@ -588,5 +480,731 @@ async fn a_signature_that_does_not_verify_under_the_members_key_records_nothing(
     assert_eq!(
         w.request(request.id).await.status,
         SigningRequestStatus::Waiting
+    );
+}
+
+/// A request of `action`, whose document is the bytes the document side
+/// holds (`b"document"`) when `document` is `"document"`.
+async fn start_with_document(
+    w: &World,
+    action: SigningAction,
+    document: &str,
+) -> SigningRequestSummary {
+    let field = match action.document() {
+        DocumentKind::Pdf => "document_sha256",
+        DocumentKind::Eml => "eml_sha256",
+        DocumentKind::NoDocument => panic!("{action} signs no document"),
+    };
+    let started = w
+        .guard_request(
+            &caller("operator", &[], &[&w.label]),
+            &GuardRequest {
+                action,
+                scope: w.scope(action),
+                subject: json!({ field: sha(document) }),
+                document: Some(SigningDocument {
+                    document_id: None,
+                    sha256: sha(document),
+                }),
+                config_revision: None,
+            },
+            at(0),
+        )
+        .await
+        .unwrap();
+    let GuardOutcome::SigningRequired(started) = started else {
+        panic!("{started:?}")
+    };
+    started
+}
+
+const PDF_ACTIONS: [SigningAction; 2] = [
+    SigningAction::GenerateReports,
+    SigningAction::GenerateElectionReturns,
+];
+
+#[tokio::test]
+async fn server_held_keys_sign_a_document_by_its_hash() {
+    for action in PDF_ACTIONS {
+        let w = world("madrid-pe").await;
+        w.rule(action, 2, RequesterSigning::NotAllowed, None).await;
+        let executor = Arc::new(FakeExecutor::new(
+            action,
+            FakeBehaviour::Succeed(json!({"released": true})),
+        ));
+        let services =
+            services_taking_documents(FakeVerifier::knowing(&[]), vec![executor.clone()]);
+        let keys = FakeKeys::default();
+        let request = start_with_document(&w, action, "document").await;
+        let payload = w.request(request.id).await.canonical_payload;
+        assert!(payload.contains(&sha("document")), "{action}: {payload}");
+
+        for (user, second) in [("maria", 1), ("jose", 2)] {
+            sign(
+                &w,
+                &services,
+                &keys,
+                &w.signer(user, action),
+                request.id,
+                signed_in(0, at(second)),
+                at(second),
+            )
+            .await
+            .unwrap();
+        }
+        assert_eq!(executor.runs(), vec![(request.id, 2)], "{action}");
+        assert_eq!(
+            w.request(request.id).await.status,
+            SigningRequestStatus::Executed
+        );
+
+        // The payload signature covers the document's hash.
+        let id = Some(request.id.to_string());
+        let expected: Vec<_> = ["maria", "jose"]
+            .into_iter()
+            .map(|user| (user.to_string(), MemberKeyPurpose::Approval, id.clone()))
+            .collect();
+        assert_eq!(keys.signed(), expected, "{action}");
+        let stored = member_keys(&w).await;
+        let approvals = w.approvals(request.id).await;
+        for (user, point, _) in &stored {
+            let approval = approvals.iter().find(|a| &a.user_id == user).unwrap();
+            assert!(approval.is_server_held());
+            assert_eq!(approval.pdf_cms, None);
+            assert_eq!(approval.document_signature, None);
+            assert!(verifies(
+                point,
+                payload.as_bytes(),
+                &approval.payload_signature
+            ));
+        }
+
+        // The log names the document each key signed.
+        for (_, details) in w.entries("SigningRequestSigned").await {
+            assert_eq!(
+                details["document_signature"],
+                json!({"kind": "pdf", "sha256": sha("document")}),
+                "{action}"
+            );
+        }
+        w.assert_two_entries_per_step().await;
+    }
+}
+
+#[tokio::test]
+async fn a_transmission_s_members_sign_it_with_their_certificates() {
+    let action = SigningAction::TransmitResults;
+    let w = world("madrid-pe").await;
+    w.rule(action, 1, RequesterSigning::NotAllowed, None).await;
+    let executor = Arc::new(FakeExecutor::new(action, FakeBehaviour::Succeed(json!({}))));
+    let services = services_taking_documents(FakeVerifier::knowing(&[]), vec![executor.clone()]);
+    let keys = FakeKeys::default();
+    let request = start_with_document(&w, action, "document").await;
+    let refused = sign(
+        &w,
+        &services,
+        &keys,
+        &w.signer("maria", action),
+        request.id,
+        signed_in(0, at(1)),
+        at(1),
+    )
+    .await;
+    assert!(
+        matches!(
+            refused,
+            Err(SigningError::Invalid {
+                reason: InvalidReason::Document,
+                ..
+            })
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(refusal_checks(&w).await, ["document"]);
+    assert!(keys.created().is_empty() && keys.signed().is_empty());
+    assert!(w.approvals(request.id).await.is_empty());
+    assert!(executor.runs().is_empty());
+}
+
+#[tokio::test]
+async fn a_document_that_is_not_the_one_its_request_names_signs_nothing() {
+    for action in PDF_ACTIONS {
+        let w = world("faculty-of-science").await;
+        w.rule(action, 1, RequesterSigning::NotAllowed, None).await;
+        let executor = Arc::new(FakeExecutor::new(action, FakeBehaviour::Succeed(json!({}))));
+        let services =
+            services_taking_documents(FakeVerifier::knowing(&[]), vec![executor.clone()]);
+        let keys = FakeKeys::default();
+        // The document side holds other bytes than the request names.
+        let request = start_with_document(&w, action, "the document as signed").await;
+        let refused = sign(
+            &w,
+            &services,
+            &keys,
+            &w.signer("maria", action),
+            request.id,
+            signed_in(0, at(1)),
+            at(1),
+        )
+        .await;
+        assert!(
+            matches!(
+                refused,
+                Err(SigningError::Invalid {
+                    reason: InvalidReason::Document,
+                    ..
+                })
+            ),
+            "{action}: {refused:?}"
+        );
+        assert_eq!(refusal_checks(&w).await, ["document"], "{action}");
+        assert!(keys.created().is_empty() && keys.signed().is_empty());
+        assert!(w.approvals(request.id).await.is_empty());
+        assert!(executor.runs().is_empty());
+        assert_eq!(
+            w.request(request.id).await.status,
+            SigningRequestStatus::Waiting
+        );
+    }
+}
+
+#[tokio::test]
+async fn certificates_and_server_held_keys_do_not_sign_the_same_pdf() {
+    let action = SigningAction::GenerateElectionReturns;
+    let w = world("madrid-pe").await;
+    w.rule(action, 3, RequesterSigning::NotAllowed, None).await;
+    let certificate = cert("ana", "ana", "ana");
+    w.register("ana", &certificate, None).await;
+    let services = services_taking_documents(FakeVerifier::knowing(&[&certificate]), vec![]);
+    let keys = FakeKeys::default();
+
+    // A PDF a certificate signed takes no server-held signature.
+    let by_certificate = start_with_document(&w, action, "document").await;
+    w.sign(
+        &services,
+        &w.signer("ana", action),
+        by_certificate.id,
+        &certificate,
+        at(1),
+    )
+    .await
+    .unwrap();
+    let refused = sign(
+        &w,
+        &services,
+        &keys,
+        &w.signer("maria", action),
+        by_certificate.id,
+        signed_in(0, at(2)),
+        at(2),
+    )
+    .await;
+    assert!(
+        matches!(
+            refused,
+            Err(SigningError::Invalid {
+                reason: InvalidReason::Document,
+                ..
+            })
+        ),
+        "{refused:?}"
+    );
+    assert!(keys.signed().is_empty());
+
+    // Nor one a server-held key signed, a certificate's.
+    let w = world("faculty-of-science").await;
+    w.rule(action, 3, RequesterSigning::NotAllowed, None).await;
+    w.register("ana", &certificate, None).await;
+    let by_key = start_with_document(&w, action, "document").await;
+    sign(
+        &w,
+        &services,
+        &keys,
+        &w.signer("maria", action),
+        by_key.id,
+        signed_in(0, at(1)),
+        at(1),
+    )
+    .await
+    .unwrap();
+    let refused = w
+        .sign(
+            &services,
+            &w.signer("ana", action),
+            by_key.id,
+            &certificate,
+            at(2),
+        )
+        .await;
+    assert!(
+        matches!(
+            refused,
+            Err(SigningError::Invalid {
+                reason: InvalidReason::Document,
+                ..
+            })
+        ),
+        "{refused:?}"
+    );
+    let approvals = w.approvals(by_key.id).await;
+    assert_eq!(approvals.len(), 1);
+    assert!(approvals[0].is_server_held());
+    assert_eq!(refusal_checks(&w).await, ["document"]);
+}
+
+/// An officer disables `member`'s key, as the officer's change.
+async fn disable(w: &World, member: &str, reason: &str) -> anyhow::Result<DisableOutcome> {
+    disable_on(&mut w.pool.get().await.unwrap(), w, member, reason).await
+}
+
+/// [`disable`], on `client`'s connection.
+async fn disable_on(
+    client: &mut deadpool_postgres::Client,
+    w: &World,
+    member: &str,
+    reason: &str,
+) -> anyhow::Result<DisableOutcome> {
+    let mut tx = client.transaction().await.unwrap();
+    act_for(
+        &tx,
+        &AuditActor {
+            user_id: Some("officer".into()),
+            username: Some("officer-name".into()),
+            role: None,
+        },
+        AuditOrigin::Harvest,
+        w.tenant,
+    )
+    .await
+    .unwrap();
+    let outcome = disable_member_key(
+        &mut tx,
+        w.tenant,
+        &Actor {
+            user_id: member.into(),
+            username: format!("{member}-name"),
+        },
+        reason,
+        &Actor {
+            user_id: "officer".into(),
+            username: "officer-name".into(),
+        },
+        Some("Officer Display"),
+    )
+    .await;
+    if outcome.is_ok() {
+        tx.commit().await.unwrap();
+    }
+    outcome
+}
+
+#[tokio::test]
+async fn a_disabled_key_signs_nothing_more_and_ends_the_requests_it_signed() {
+    let w = world("madrid-pe").await;
+    w.rule(ACTION, 2, RequesterSigning::NotAllowed, None).await;
+    let executor = executor();
+    let services = services(FakeVerifier::knowing(&[]), vec![executor.clone()]);
+    let keys = FakeKeys::default();
+    let requester = caller("operator", &[], &[&w.label]);
+    let signed = w.start(&requester, ACTION, subject(1), at(0)).await;
+    // Another request, of another scope, that Maria didn't sign.
+    let mut elsewhere = w.scope(ACTION);
+    elsewhere.subject_key = Some("elsewhere".into());
+    let GuardOutcome::SigningRequired(unsigned) = w
+        .guard_request(
+            &requester,
+            &GuardRequest {
+                action: ACTION,
+                scope: elsewhere,
+                subject: subject(2),
+                document: None,
+                config_revision: None,
+            },
+            at(0),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("no request")
+    };
+    let maria = w.signer("maria", ACTION);
+    sign(
+        &w,
+        &services,
+        &keys,
+        &maria,
+        signed.id,
+        signed_in(0, at(1)),
+        at(1),
+    )
+    .await
+    .unwrap();
+
+    // Disabling needs a reason, and a key.
+    let too_long = "x".repeat(MAX_DISABLE_REASON_CHARS + 1);
+    for reason in ["", "   ", too_long.as_str()] {
+        assert!(disable(&w, "maria", reason).await.is_err(), "{reason:?}");
+    }
+    assert_eq!(
+        disable(&w, "nobody", "Left the board").await.unwrap(),
+        DisableOutcome::NotFound
+    );
+    assert_eq!(
+        member_keys(&w).await.len(),
+        1,
+        "only maria's first signature made a key"
+    );
+
+    let DisableOutcome::Disabled {
+        key,
+        cancelled_requests,
+    } = disable(&w, "maria", "  Left the board  ").await.unwrap()
+    else {
+        panic!("not disabled")
+    };
+    assert_eq!(key.user_id, "maria");
+    assert_eq!(key.status, MemberKeyStatus::Disabled);
+    assert!(key.disabled_at.is_some());
+    assert_eq!(key.disabled_by.as_deref(), Some("officer"));
+    assert_eq!(key.disabled_by_name.as_deref(), Some("Officer Display"));
+    assert_eq!(key.disabled_reason.as_deref(), Some("Left the board"));
+    let cancelled: Vec<_> = cancelled_requests.iter().map(|r| r.id).collect();
+    assert_eq!(cancelled, [signed.id]);
+    let row = w.request(signed.id).await;
+    assert_eq!(
+        (row.status, row.cancel_reason, row.cancelled_by.as_deref()),
+        (
+            SigningRequestStatus::Cancelled,
+            Some(CancelReason::CertificateRevoked),
+            Some("officer")
+        )
+    );
+    let entries = w.entries("SigningRequestCancelled").await;
+    assert_eq!(entries.len(), 1);
+    let approval = &w.approvals(signed.id).await[0];
+    assert_eq!(
+        entries[0].1["voided_approvals"],
+        json!([{
+            "approval_id": approval.id,
+            "user_id": "maria",
+            "username": "maria-name",
+            "fingerprint": null,
+            "server_held_key": {"spki_sha256": approval.spki_sha256},
+        }])
+    );
+    assert_eq!(
+        w.request(unsigned.id).await.status,
+        SigningRequestStatus::Waiting
+    );
+    assert!(matches!(
+        disable(&w, "maria", "Again").await.unwrap(),
+        DisableOutcome::AlreadyDisabled(_)
+    ));
+    // The officer's change is in the tenant's log, once; making the key was not.
+    let changes: Vec<(Option<String>, Value)> = w
+        .pool
+        .get()
+        .await
+        .unwrap()
+        .query(
+            "SELECT user_id, details FROM sequent_backend.audit_log_outbox
+             WHERE tenant_id = $1 AND details->'object'->>'type' = 'signing_member_key'",
+            &[&w.tenant],
+        )
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| (row.get(0), row.get(1)))
+        .collect();
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    assert_eq!(changes[0].0.as_deref(), Some("officer"));
+    let status = changes[0].1["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|change| change["path"] == "status")
+        .cloned();
+    assert_eq!(
+        status,
+        Some(json!({"path": "status", "old": "active", "new": "disabled"}))
+    );
+
+    // The disabled key signs nothing more.
+    let refused = sign(
+        &w,
+        &services,
+        &keys,
+        &maria,
+        unsigned.id,
+        signed_in(0, at(2)),
+        at(2),
+    )
+    .await;
+    assert!(
+        matches!(
+            refused,
+            Err(SigningError::Refused {
+                check: CertificateCheckId::NotRevoked,
+                ..
+            })
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(keys.signed().len(), 1);
+    assert_eq!(keys.created(), ["maria"]);
+    assert!(w.approvals(unsigned.id).await.is_empty());
+    assert_eq!(refusal_checks(&w).await, ["not-revoked"]);
+    assert!(executor.runs().is_empty());
+    w.assert_two_entries_per_step().await;
+}
+
+#[tokio::test]
+async fn a_disabled_key_of_a_counted_signature_cancels_the_request() {
+    let w = world("faculty-of-science").await;
+    w.rule(ACTION, 2, RequesterSigning::NotAllowed, None).await;
+    let executor = executor();
+    let services = services(FakeVerifier::knowing(&[]), vec![executor.clone()]);
+    let keys = FakeKeys::default();
+    let request = w
+        .start(
+            &caller("operator", &[], &[&w.label]),
+            ACTION,
+            subject(1),
+            at(0),
+        )
+        .await;
+    sign(
+        &w,
+        &services,
+        &keys,
+        &w.signer("maria", ACTION),
+        request.id,
+        signed_in(0, at(1)),
+        at(1),
+    )
+    .await
+    .unwrap();
+    // Disabled after it signed, while the request still waits.
+    w.execute(
+        "UPDATE sequent_backend.signing_member_key
+         SET status = 'disabled', disabled_at = now(), disabled_by = 'officer',
+             disabled_by_name = 'Officer Display', disabled_reason = 'Lost'
+         WHERE tenant_id = $1 AND user_id = 'maria'",
+        &[&w.tenant],
+    )
+    .await;
+
+    let refused = sign(
+        &w,
+        &services,
+        &keys,
+        &w.signer("jose", ACTION),
+        request.id,
+        signed_in(0, at(2)),
+        at(2),
+    )
+    .await;
+    assert!(
+        matches!(
+            refused,
+            Err(SigningError::Closed {
+                status: SigningRequestStatus::Cancelled,
+                ..
+            })
+        ),
+        "{refused:?}"
+    );
+    let row = w.request(request.id).await;
+    assert_eq!(
+        (row.status, row.cancel_reason, row.cancelled_by.as_deref()),
+        (
+            SigningRequestStatus::Cancelled,
+            Some(CancelReason::CertificateRevoked),
+            Some("officer")
+        )
+    );
+    // José's key was never made, and nothing ran.
+    assert_eq!(keys.created(), ["maria"]);
+    assert_eq!(w.approvals(request.id).await.len(), 1);
+    assert!(executor.runs().is_empty());
+    let cancelled = w.entries("SigningRequestCancelled").await;
+    assert_eq!(cancelled.len(), 1);
+    assert_eq!(cancelled[0].0.as_deref(), Some("officer"));
+    w.assert_two_entries_per_step().await;
+}
+
+/// A Post of the same label in another event of `w`'s tenant.
+async fn another_event(w: &World) -> World {
+    let other = World {
+        event: Uuid::new_v4(),
+        post: Uuid::new_v4(),
+        area: Uuid::new_v4(),
+        ..w.clone()
+    };
+    let client = w.pool.get().await.unwrap();
+    client
+        .execute(
+            "INSERT INTO sequent_backend.election_event (id, tenant_id, encryption_protocol)
+             VALUES ($1, $2, 'RSA256')",
+            &[&other.event, &other.tenant],
+        )
+        .await
+        .unwrap();
+    client
+        .execute(
+            "INSERT INTO sequent_backend.election
+                 (id, tenant_id, election_event_id, presentation, permission_label)
+             VALUES ($1, $2, $3, $4, $5)",
+            &[
+                &other.post,
+                &other.tenant,
+                &other.event,
+                &post_presentation("Another Post"),
+                &other.label,
+            ],
+        )
+        .await
+        .unwrap();
+    client
+        .execute(
+            "INSERT INTO sequent_backend.area (id, tenant_id, election_event_id, name)
+             VALUES ($1, $2, $3, 'Country')",
+            &[&other.area, &other.tenant, &other.event],
+        )
+        .await
+        .unwrap();
+    other
+}
+
+/// The backend of `client`'s connection.
+async fn backend(client: &deadpool_postgres::Client) -> i32 {
+    client
+        .query_one("SELECT pg_backend_pid()", &[])
+        .await
+        .unwrap()
+        .get(0)
+}
+
+/// Waits until the backend `waiter` waits for an advisory lock that the
+/// backend `holder` holds.
+async fn wait_for_lock_of(w: &World, waiter: i32, holder: i32) {
+    let client = w.pool.get().await.unwrap();
+    for _ in 0..400 {
+        let waits: bool = client
+            .query_one(
+                "SELECT EXISTS (
+                     SELECT 1 FROM pg_locks waiting JOIN pg_locks held
+                       ON (held.database, held.classid, held.objid, held.objsubid)
+                        = (waiting.database, waiting.classid, waiting.objid, waiting.objsubid)
+                     WHERE waiting.pid = $1 AND waiting.locktype = 'advisory'
+                       AND NOT waiting.granted
+                       AND held.pid = $2 AND held.locktype = 'advisory' AND held.granted)",
+                &[&waiter, &holder],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        if waits {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("backend {waiter} never waited for a lock of backend {holder}");
+}
+
+#[tokio::test]
+async fn disabling_a_key_that_signs_in_another_event_meanwhile_locks_that_event_first() {
+    let w = world("madrid-pe").await;
+    let elsewhere = another_event(&w).await;
+    for world in [&w, &elsewhere] {
+        world
+            .rule(ACTION, 2, RequesterSigning::NotAllowed, None)
+            .await;
+    }
+    let services = services(FakeVerifier::knowing(&[]), vec![executor()]);
+    let keys = FakeKeys::default();
+    let requester = caller("operator", &[], &[&w.label]);
+    let maria = w.signer("maria", ACTION);
+    let here = w.start(&requester, ACTION, subject(1), at(0)).await;
+    let there = elsewhere.start(&requester, ACTION, subject(2), at(0)).await;
+    sign(
+        &w,
+        &services,
+        &keys,
+        &maria,
+        here.id,
+        signed_in(0, at(1)),
+        at(1),
+    )
+    .await
+    .unwrap();
+
+    // The officer finds the key's request here, then waits for this
+    // event's lock...
+    let mut first = w.pool.get().await.unwrap();
+    let first_pid = backend(&first).await;
+    let holding_here = first.transaction().await.unwrap();
+    lock_signing_event(&holding_here, w.tenant, w.event)
+        .await
+        .unwrap();
+    let mut officer = w.pool.get().await.unwrap();
+    let officer_pid = backend(&officer).await;
+    let disabling = tokio::spawn({
+        let w = w.clone();
+        async move { disable_on(&mut officer, &w, "maria", "Left the board").await }
+    });
+    wait_for_lock_of(&w, officer_pid, first_pid).await;
+    // ...while Maria signs in the other event, whose lock a signing step
+    // then holds.
+    sign(
+        &elsewhere,
+        &services,
+        &keys,
+        &maria,
+        there.id,
+        signed_in(0, at(2)),
+        at(2),
+    )
+    .await
+    .unwrap();
+    let mut second = w.pool.get().await.unwrap();
+    let second_pid = backend(&second).await;
+    let holding_there = second.transaction().await.unwrap();
+    lock_signing_event(&holding_there, w.tenant, elsewhere.event)
+        .await
+        .unwrap();
+    holding_here.commit().await.unwrap();
+    wait_for_lock_of(&w, officer_pid, second_pid).await;
+
+    // That step counts Maria's key, which the officer doesn't hold while
+    // waiting for the other event.
+    holding_there
+        .batch_execute("SET LOCAL lock_timeout = '5s'")
+        .await
+        .unwrap();
+    holding_there
+        .query_one(
+            "SELECT id FROM sequent_backend.signing_member_key
+             WHERE tenant_id = $1 AND user_id = 'maria' FOR SHARE",
+            &[&w.tenant],
+        )
+        .await
+        .unwrap();
+    holding_there.commit().await.unwrap();
+
+    let DisableOutcome::Disabled {
+        cancelled_requests, ..
+    } = disabling.await.unwrap().unwrap()
+    else {
+        panic!("not disabled")
+    };
+    let mut cancelled: Vec<_> = cancelled_requests.iter().map(|r| r.id).collect();
+    cancelled.sort();
+    let mut expected = vec![here.id, there.id];
+    expected.sort();
+    assert_eq!(cancelled, expected);
+    assert_eq!(
+        elsewhere.request(there.id).await.status,
+        SigningRequestStatus::Cancelled
     );
 }

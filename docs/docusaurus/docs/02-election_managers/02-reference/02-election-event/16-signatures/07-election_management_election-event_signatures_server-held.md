@@ -9,15 +9,22 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 Some servers hold a signing key for each signer. On those servers, a signer signs a
-protected action that has no document, such as **Start voting** or **Close voting**,
-without a certificate file: the signer checks the request, signs in again with their
-second factor, and the server signs with the key it holds for them.
+protected action without a certificate file, such as **Start voting**, **Close voting**,
+the election returns or the reports: the signer checks the request, signs in again with
+their second factor, and the server signs with the key it holds for them.
 
-Everything else keeps the certificate file, as described in
+For an action that signs a PDF, such as the election returns or a report, the key signs
+the PDF's SHA-256, which the dialog shows. A PDF changed by a single byte no longer
+matches that signature. The PDF is released exactly as it was signed, without a signature
+inside it: who signed it, and with which key, is in the request and the signing log.
+
+The certificate file stays, as described in
 [Signing a protected action](./05-election_management_election-event_signatures_signing.md):
 
-- actions that sign a document, such as election returns and reports (EML or PDF);
-- every action on a server that doesn't hold signers' keys.
+- on a server that doesn't hold signers' keys;
+- for the transmission of results;
+- for a PDF that someone already signed with a certificate file: one PDF carries one kind
+  of signature, so the next signers use their certificate file too.
 
 The Admin Portal asks the server which case applies when the **Signatures** tab or a
 request opens, and shows the matching dialog.
@@ -25,9 +32,12 @@ request opens, and shows the matching dialog.
 ## Signing
 
 1. Open the request and select **Sign**. The dialog shows the action, the scope and the
-   signing code, and a note that you will sign in again before the server signs.
-2. Select **Sign**. You are taken to the sign-in page. Sign in with your second factor: the code
-   from your authenticator app, or your passkey.
+   signing code, and a note that you will sign in again before the server signs. For a
+   document it shows the document's name, type and SHA-256: select **Open the document**
+   to read it (the browser checks it against that SHA-256 first), then tick **I have
+   checked the** document.
+2. Select **Sign**. You are taken to the sign-in page. Sign in with your second factor:
+   the code from your authenticator app, or your passkey.
 3. You return to the same request and the signature is made at once. **Signed** shows the
    time, "With your server-held signing key" and how many signatures are in. Select
    **Done**.
@@ -38,6 +48,14 @@ dialog takes you back to the sign-in page by itself, once.
 
 If someone cancelled the request or changed it while you were signing in, it isn't signed
 on your return: check it again before you sign.
+
+## Disabled keys
+
+An administrator with the permission to revoke certificates can disable a signer's
+server-held key, giving a reason. A disabled key signs nothing more, and the requests
+still waiting that it signed are cancelled with the reason "A certificate or key that
+signed it was revoked": start them again so that other signers sign. The change is in
+the audit log under the administrator's name.
 
 ## In the Requests tab
 
@@ -52,4 +70,5 @@ signer's name.
 | The server needs a more recent sign-in with your second factor. Sign again to sign in once more. | The second sign-in was also too old when it reached the server. | Select **Sign** again and sign in. |
 | This server doesn't sign with server-held keys. Close the request and open it again. | The server no longer signs with server-held keys. | Open the request again: it offers the certificate file. |
 | The sign-in couldn't start. Try again. | The browser couldn't keep the signature during the sign-in, or the sign-in page didn't open. | Select **Sign** again. |
+| Your server-held signing key is disabled: you can't sign with it. | An administrator disabled your key. | Ask an administrator; other signers sign the request. |
 | You have already signed this request. | You already signed it. | Nothing: the next signer signs. |

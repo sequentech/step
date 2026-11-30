@@ -5787,7 +5787,7 @@ const galegoTranslation: TranslationType = {
                 "rule-changed": "Cambiou a regra de sinatura da acción",
                 "payload-changed": "Cambiou o que se asina",
                 "superseded": "Unha solicitude máis recente substituíuna",
-                "certificate-revoked": "Revogouse un certificado que a asinou",
+                "certificate-revoked": "Revogouse un certificado ou unha chave que a asinou",
             },
             panel: {
                 rulePost:

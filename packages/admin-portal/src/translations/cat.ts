@@ -5815,7 +5815,7 @@ const catalanTranslation: TranslationType = {
                 "rule-changed": "Ha canviat la regla de signatura de l'acció",
                 "payload-changed": "Ha canviat el que se signa",
                 "superseded": "Una sol·licitud més recent l'ha substituïda",
-                "certificate-revoked": "S'ha revocat un certificat que l'havia signada",
+                "certificate-revoked": "S'ha revocat un certificat o una clau que l'havia signada",
             },
             panel: {
                 rulePost:

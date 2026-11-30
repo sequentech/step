@@ -65,13 +65,15 @@ describe("CandidateResultsChart", () => {
         )
 
         const legendTexts = await waitFor(() => {
-            const nodes = container.querySelectorAll(".apexcharts-legend-text")
+            const nodes = container.querySelectorAll(".seq-tally-results-pie__legend-text")
             expect(nodes).toHaveLength(2)
             return nodes
         })
         expect(legendTexts[0].textContent).toBe(MARKUP_NAME)
         expect(legendTexts[1].textContent).toBe("Plain name")
-        expect(container.querySelector(".apexcharts-legend .candidate-name-markup")).toBeNull()
+        expect(
+            container.querySelector(".seq-tally-results-pie__legend .candidate-name-markup")
+        ).toBeNull()
 
         fireEvent.mouseMove(container.querySelectorAll(".apexcharts-series")[0])
 
