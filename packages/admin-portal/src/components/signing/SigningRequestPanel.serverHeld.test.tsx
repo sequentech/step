@@ -50,7 +50,13 @@ const requestId = "04000000-0000-4000-8000-000000000004"
 const eventId = "05000000-0000-4000-8000-000000000005"
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex")
 
-const panelFor = (action: string, subject: Record<string, unknown> = {}) => {
+const panelFor = (
+    action: string,
+    subject: Record<string, unknown> = {},
+    signers: Array<Record<string, unknown>> = [
+        {user_id: member, username: "member", display_name: "Member", signed_at: null},
+    ]
+) => {
     const payload = {
         domain: "step-signing/v1",
         request_id: requestId,
@@ -76,13 +82,25 @@ const panelFor = (action: string, subject: Record<string, unknown> = {}) => {
         },
         operational_signing_mode: "legacy-p12",
         rule: {requester_signing: "allowed"},
-        count: 0,
-        signers: [{user_id: member, username: "member", display_name: "Member", signed_at: null}],
+        count: signers.filter((signer) => signer.signed_at).length,
+        signers,
         document_url: null,
     })
 }
 
 const closeVoting = panelFor("close-voting")
+const report = panelFor("generate-reports", {document_sha256: "b".repeat(64)})
+const signedBy = (signer: Record<string, unknown>) => [
+    {user_id: member, username: "member", display_name: "Member", signed_at: null},
+    {
+        user_id: "03000000-0000-4000-8000-000000000003",
+        username: "other",
+        display_name: "Other",
+        signed_at: "2026-11-30T05:00:00Z",
+        certificate_subject: null,
+        ...signer,
+    },
+]
 
 beforeAll(() => {
     Object.defineProperty(window.crypto, "subtle", {configurable: true, value: webcrypto.subtle})
@@ -223,12 +241,58 @@ it("doesn't sign on return when the request changed meanwhile", async () => {
 })
 
 it.each([
+    ["a report", report],
     [
-        "a document",
-        panelFor("generate-reports", {document_sha256: "b".repeat(64)}),
+        "a report another key signed",
+        panelFor(
+            "generate-reports",
+            {document_sha256: "b".repeat(64)},
+            signedBy({member_key_id: "07000000-0000-4000-8000-000000000007"})
+        ),
+    ],
+])("signs %s by its hash once the signer confirms they checked it", async (_label, panel) => {
+    const {api} = setup({panel})
+    await openDialog()
+    const dialog = await screen.findByRole("dialog", {name: "signing.dialog.title"})
+    expect(within(dialog).getByText("signing.serverHeld.noteDocument")).toBeTruthy()
+    const sign = within(dialog).getByRole("button", {name: "signing.dialog.sign"})
+    await waitFor(() => expect(within(dialog).getByTestId("signing-document")).toBeTruthy())
+    expect((sign as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(within(dialog).getByRole("checkbox"))
+    await waitFor(() => expect((sign as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(sign)
+    await within(dialog).findByText("signing.dialog.signed.title")
+    expect(api.approveServerHeld).toHaveBeenCalledWith(requestId)
+})
+
+it("signs a confirmed document on return from the sign-in", async () => {
+    const {api} = setup({
+        panel: report,
+        resume: {
+            ...resumeOf(ServerHeldSigningAttempt.First),
+            payload_sha256: report.request.payload_sha256,
+        },
+    })
+    await waitFor(() => expect(api.approveServerHeld).toHaveBeenCalledWith(requestId))
+})
+
+it.each([
+    [
+        "a report a certificate signed",
+        panelFor(
+            "generate-reports",
+            {document_sha256: "b".repeat(64)},
+            signedBy({certificate_subject: "CN=Other"})
+        ),
+        ServerHeldSigningAvailability.Available,
+    ],
+    [
+        "a transmission",
+        panelFor("transmit-results", {eml_sha256: "c".repeat(64)}),
         ServerHeldSigningAvailability.Available,
     ],
     ["a server without the keys", closeVoting, ServerHeldSigningAvailability.NotConfigured],
+    ["a report on a server without the keys", report, ServerHeldSigningAvailability.NotConfigured],
 ])("keeps the certificate file for %s", async (_label, panel, availability) => {
     const {api} = setup({panel, availability})
     await openDialog()

@@ -5842,7 +5842,7 @@ const frenchTranslation: TranslationType = {
                 "rule-changed": "La règle de signature de l'action a changé",
                 "payload-changed": "Ce qu'elle signe a changé",
                 "superseded": "Une demande plus récente l'a remplacée",
-                "certificate-revoked": "Un certificat qui l'a signée a été révoqué",
+                "certificate-revoked": "Un certificat ou une clé qui l'a signée a été révoqué",
             },
             panel: {
                 rulePost:

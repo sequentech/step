@@ -432,6 +432,11 @@ fn request_and_certificate_enums_use_kebab_case_values() {
         (StaffCertificateStatus::Revoked, "revoked"),
     ]);
     assert_wire(&[
+        (MemberKeyStatus::Active, "active"),
+        (MemberKeyStatus::Disabled, "disabled"),
+    ]);
+    assert!("revoked".parse::<MemberKeyStatus>().is_err());
+    assert_wire(&[
         (CertificateAuthorityPurpose::VoterSignIn, "voter-sign-in"),
         (
             CertificateAuthorityPurpose::StaffSignatures,

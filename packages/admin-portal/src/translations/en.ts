@@ -5915,6 +5915,8 @@ const englishTranslation = {
             },
             serverHeld: {
                 note: "The server signs with the signing key it holds for you. Before it signs, you sign in again with your second factor.",
+                noteDocument:
+                    "The server signs this document's SHA-256 with the signing key it holds for you. Before it signs, you sign in again with your second factor.",
                 signingIn: "Signing in…",
                 signedWithKey: "With your server-held signing key",
                 freshLogin:
@@ -5922,6 +5924,7 @@ const englishTranslation = {
                 forbidden:
                     "This server doesn't sign with server-held keys. Close the request and open it again.",
                 signInError: "The sign-in couldn't start. Try again.",
+                keyDisabled: "Your server-held signing key is disabled: you can't sign with it.",
             },
             operational: {
                 signingAs: "Signing with your HSM key as {{name}}",
@@ -6317,7 +6320,7 @@ const englishTranslation = {
                 "rule-changed": "The action's signing rule changed",
                 "payload-changed": "What it signs changed",
                 "superseded": "A newer request replaced it",
-                "certificate-revoked": "A certificate that signed it was revoked",
+                "certificate-revoked": "A certificate or key that signed it was revoked",
             },
             panel: {
                 rulePost:

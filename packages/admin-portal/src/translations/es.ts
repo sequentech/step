@@ -5821,6 +5821,8 @@ const spanishTranslation: TranslationType = {
             },
             serverHeld: {
                 note: "El servidor firma con la clave de firma que guarda para ti. Antes de firmar, vuelves a iniciar sesión con tu segundo factor.",
+                noteDocument:
+                    "El servidor firma el SHA-256 de este documento con la clave de firma que guarda para ti. Antes de firmar, vuelves a iniciar sesión con tu segundo factor.",
                 signingIn: "Iniciando sesión…",
                 signedWithKey: "Con tu clave de firma guardada en el servidor",
                 freshLogin:
@@ -5828,6 +5830,8 @@ const spanishTranslation: TranslationType = {
                 forbidden:
                     "Este servidor no firma con claves guardadas en el servidor. Cierra la solicitud y vuelve a abrirla.",
                 signInError: "No se pudo iniciar la sesión. Inténtalo de nuevo.",
+                keyDisabled:
+                    "Tu clave de firma guardada en el servidor está desactivada: no puedes firmar con ella.",
             },
             operational: {
                 signingAs: "Firmas con tu clave del HSM como {{name}}",
@@ -6230,7 +6234,7 @@ const spanishTranslation: TranslationType = {
                 "rule-changed": "Cambió la regla de firma de la acción",
                 "payload-changed": "Cambió lo que se firma",
                 "superseded": "Una solicitud más reciente la sustituyó",
-                "certificate-revoked": "Se revocó un certificado que la firmó",
+                "certificate-revoked": "Se revocó un certificado o una clave que la firmó",
             },
             panel: {
                 rulePost:
