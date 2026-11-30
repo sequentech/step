@@ -60,6 +60,8 @@ import {SlateSelectionChooser} from "../components/SlateChooser/SlateSelectionCh
 import {ESlateBallotTab, SlateBallotTabs} from "../components/SlateChooser/SlateBallotTabs"
 import {SlateApplyAction} from "../components/SlateChooser/SlateApplyAction"
 import {getEditContestId} from "../services/EditContest"
+import {CaptureNotice} from "../components/CaptureProtection/CaptureNotice"
+import {CaptureGuard} from "../components/CaptureProtection/CaptureGuard"
 
 // `StyledTitle`, `ActionsContainer` and `StyledButton` were here. The heading is
 // `BallotScreenLayout` in `ui-essentials` now and the row of buttons is
@@ -552,6 +554,8 @@ const VotingScreen: React.FC = () => {
                 }
                 description={electionDescription ? stringToHtml(electionDescription) : undefined}
             >
+                <CaptureNotice />
+                <CaptureGuard />
                 <ContestPagination
                     slateChooser={
                         slates.resolved && slates.resolved.slates.length > 0 ? (

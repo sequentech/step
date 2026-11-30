@@ -149,6 +149,25 @@ const spanishTranslation: TranslationType = {
                     "Esta página muestra documentos que le ayudan a votar. Use la tecla Tabulador para moverse entre ellos y pulse Intro en el botón de un documento para abrirlo. Use el botón para volver a la lista de elecciones.",
             },
         },
+        captureProtection: {
+            notice: {
+                title: "Su papeleta es secreta",
+                text: "No haga capturas de pantalla, grabaciones de pantalla, fotos ni impresiones de su papeleta, y no se la muestre a nadie.",
+            },
+            reminders: {
+                screenshot:
+                    "Por favor, no haga capturas de pantalla de su papeleta. Es secreta: no la capture ni se la muestre a nadie.",
+                print: "No está permitido imprimir su papeleta. Es secreta: no la capture ni se la muestre a nadie.",
+                return: "Hola de nuevo. Recuerde que su papeleta es secreta: no la capture, no le haga fotos ni se la muestre a nadie.",
+            },
+            close: "Cerrar",
+            watermark: "Voto secreto · no capturar",
+            cover: {
+                title: "Su papeleta está oculta",
+                text: "Permanece oculta mientras esta ventana no está en uso, y vuelve a mostrarse cuando usted regresa.",
+            },
+            printBlocked: "No está permitido imprimir la papeleta.",
+        },
         a11y: {
             skipToContent: "Saltar al contenido principal",
             helpAbout: "Ayuda sobre {{topic}}",
