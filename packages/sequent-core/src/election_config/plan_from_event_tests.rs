@@ -1245,6 +1245,7 @@ fn a_reopened_event_keeps_its_screen_capture_policy() {
         (Some(serde_json::json!("warn-and-mask")), "warn-and-mask"),
         (Some(serde_json::json!("disabled")), "disabled"),
         (Some(serde_json::json!(null)), "disabled"),
+        (Some(serde_json::json!("  ")), "disabled"),
         (None, "disabled"),
     ] {
         let mut export = admin_export();

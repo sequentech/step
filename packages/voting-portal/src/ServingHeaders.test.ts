@@ -51,8 +51,9 @@ describe("the voting portal's documents deny the Screen Capture API", () => {
     })
 
     it("which the other portals built from the same image don't get", () => {
-        expect(servedConfig("admin-portal")).not.toContain("Permissions-Policy")
-        expect(servedConfig("ballot-verifier")).not.toContain("Permissions-Policy")
+        for (const spa of ["admin-portal", "ballot-verifier", "results-portal"]) {
+            expect(servedConfig(spa)).not.toContain("Permissions-Policy")
+        }
     })
 
     it("from the development server too", () => {

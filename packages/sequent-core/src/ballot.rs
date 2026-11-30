@@ -34,7 +34,9 @@ use std::{
     collections::{BTreeMap, HashMap},
     default::Default,
 };
-use strum_macros::{AsRefStr, Display, EnumIter, EnumString, IntoStaticStr};
+use strum_macros::{
+    AsRefStr, Display, EnumIter, EnumString, IntoStaticStr, VariantNames,
+};
 use voting_crypto::ballot::BallotCiphertext;
 use voting_crypto::signing::{SigningKey, VerificationKey};
 use voting_crypto::voter_key::{VoterSignature, VoterVerificationKey};
@@ -2620,6 +2622,9 @@ pub enum AudioInstructionsPolicy {
     RecordedOrSynthesized,
 }
 
+/// The key of [`ScreenCapturePolicy`] in an event's presentation.
+pub const SCREEN_CAPTURE_POLICY_KEY: &str = "screen_capture_policy";
+
 /// The screen-capture deterrents the Voting Portal shows on the ballot and
 /// review screens. A web page cannot stop the operating system or another
 /// device from capturing the screen; these make capture visible and harder.
@@ -2637,6 +2642,7 @@ pub enum AudioInstructionsPolicy {
     Default,
     EnumString,
     Display,
+    VariantNames,
 )]
 #[serde(rename_all = "kebab-case")]
 #[strum(serialize_all = "kebab-case")]

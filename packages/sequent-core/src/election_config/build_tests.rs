@@ -257,6 +257,95 @@ fn a_built_event_has_capture_deterrents_unless_its_row_says_otherwise() {
 }
 
 #[test]
+fn an_existing_event_keeps_its_screen_capture_policy_or_its_absence() {
+    let templates = TemplateSet::builtin().unwrap();
+    for (named, expected) in [
+        (
+            json!({"screen_capture_policy": "disabled"}),
+            json!("disabled"),
+        ),
+        (json!({"screen_capture_policy": "warn"}), json!("warn")),
+        (json!({}), Value::Null),
+    ] {
+        let bundle = build(
+            &sound(),
+            &templates,
+            &BuildOptions {
+                base_export: Some(
+                    json!({"election_event": {"presentation": named}}),
+                ),
+                ..BuildOptions::default()
+            },
+            &Sources::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            event_presentation(&bundle)["screen_capture_policy"],
+            expected,
+            "{named}"
+        );
+    }
+
+    // Written from a reopened event before its row named the policy: no
+    // base export and no column, but the event it came from is named.
+    let bundle = built(&with_source_event_marker(None));
+    assert_eq!(
+        event_presentation(&bundle)["screen_capture_policy"],
+        Value::Null
+    );
+    let bundle = built(&with_source_event_marker(Some((
+        "election_event.presentation.screen_capture_policy",
+        "warn",
+    ))));
+    assert_eq!(
+        event_presentation(&bundle)["screen_capture_policy"],
+        json!("warn")
+    );
+}
+
+#[test]
+fn only_a_new_event_that_names_no_screen_capture_policy_gets_the_default() {
+    let mut event = Map::new();
+    default_screen_capture_policy(&mut event, &EventOrigin::New);
+    assert_eq!(
+        event["presentation"],
+        json!({"screen_capture_policy": "warn-and-mask"})
+    );
+
+    for named in [json!(null), json!(""), json!("  ")] {
+        let mut event = Map::from_iter([(
+            "presentation".to_string(),
+            json!({"screen_capture_policy": named}),
+        )]);
+        default_screen_capture_policy(&mut event, &EventOrigin::New);
+        assert_eq!(
+            event["presentation"]["screen_capture_policy"],
+            json!("warn-and-mask"),
+            "{named}"
+        );
+    }
+
+    let mut event = Map::from_iter([(
+        "presentation".to_string(),
+        json!({"screen_capture_policy": "warn"}),
+    )]);
+    default_screen_capture_policy(&mut event, &EventOrigin::New);
+    assert_eq!(
+        event["presentation"]["screen_capture_policy"],
+        json!("warn")
+    );
+
+    let mut event = Map::from_iter([("presentation".to_string(), json!({}))]);
+    default_screen_capture_policy(&mut event, &EventOrigin::Existing(None));
+    assert_eq!(event["presentation"], json!({}));
+
+    let mut event =
+        Map::from_iter([("presentation".to_string(), json!("not an object"))]);
+    default_screen_capture_policy(&mut event, &EventOrigin::New);
+    assert_eq!(event["presentation"], json!("not an object"));
+}
+
+#[test]
 fn a_control_column_is_consumed_rather_than_merged() {
     // `election.external_id` names a reference; it must not become a field called
     // `external_id` on an object called `election`.
