@@ -87,7 +87,254 @@ const spanishTranslation: TranslationType = {
             },
         },
         configurationPackage: {
+            reset: {
+                title: "Zona de peligro",
+                explain:
+                    "Restablecer devuelve este inquilino a como estaba antes de su primer paquete de configuración: se eliminan sus eventos electorales, votantes, ajustes importados, cuentas de personal y los archivos que usan, para poder importar de nuevo el paquete y su lista de firmantes. Se conservan el registro propio del inquilino y la constancia de este restablecimiento.",
+                unfinished:
+                    "Un restablecimiento de este inquilino no terminó. El inquilino no admite cambios hasta que termine: vuelva a ejecutarlo para terminarlo.",
+                noBaselineHint:
+                    "El restablecimiento está disponible para inquilinos que no tenían ningún evento electoral cuando se subió su primer paquete de configuración, después de introducir esta función.",
+                open: "Restablecer inquilino…",
+                finish: "Terminar el restablecimiento…",
+                dialogTitle: "Restablecer el inquilino",
+                loading: "Comprobando qué eliminaría un restablecimiento…",
+                running:
+                    "Restableciendo el inquilino. Puede tardar unos minutos; mantenga esta ventana abierta para ver el resultado.",
+                succeeded:
+                    "El inquilino se ha restablecido. Puede volver a importar el paquete de configuración y su lista de firmantes.",
+                failed: "El restablecimiento no terminó. El inquilino sigue bloqueado hasta que termine uno: vuelva a ejecutarlo.",
+                previewFailed: "No se pudo leer qué borraría un restablecimiento.",
+                retry: "Reintentar",
+                unknown:
+                    "No se puede leer el progreso del restablecimiento, así que no se sabe si terminó. Vuelve a comprobarlo, o cierra y vuelve a abrir esta página.",
+                checkAgain: "Comprobar de nuevo",
+                willDelete:
+                    "Se eliminarán {{events}} evento(s) electoral(es) y {{rows}} registro(s), con sus votantes, papeletas, registros, archivos y dominios de acceso. No se puede deshacer.",
+                keeps: "Se conserva: el propio inquilino, su registro, su configuración de firma y las cuentas de personal y ajustes que tenía antes de su primer paquete de configuración.",
+                freshLogin:
+                    "Vuelva a iniciar sesión para confirmar su identidad antes de restablecer.",
+                signIn: "Volver a iniciar sesión",
+                erasePhrase:
+                    "Se emitieron o sellaron papeletas. Para borrarlas también, escriba {{phrase}}",
+                confirmLabel: "Escriba {{slug}} para confirmar",
+                confirm: "Restablecer inquilino",
+                cancel: "Cancelar",
+                close: "Cerrar",
+                noTask: "El servidor no devolvió la tarea de restablecimiento.",
+                refusal: {
+                    disabled: "Los restablecimientos están desactivados en este despliegue.",
+                    super_admin_tenant:
+                        "El inquilino de administración no se puede restablecer mientras existan otros inquilinos.",
+                    no_baseline:
+                        "No se registró el estado previo a la importación de este inquilino: su primer paquete de configuración se importó antes de que existieran los restablecimientos, o ya tenía entonces un evento electoral.",
+                    nothing_to_reset: "Todavía no se ha importado nada en este inquilino.",
+                    task_running: "Espere a que termine la tarea en curso: {{name}}.",
+                    voting_open: "La votación está abierta en {{event}}. Ciérrela primero.",
+                    locked_down: "{{event}} está bloqueado.",
+                    ballots:
+                        "Se emitieron ({{cast}}) o sellaron ({{sealed}}) papeletas. Este despliegue no permite borrarlas.",
+                    ballots_overridable:
+                        "Se emitieron ({{cast}}) o sellaron ({{sealed}}) papeletas. Escriba la frase de abajo para borrarlas también.",
+                },
+            },
+            sectionResults: "Resultados por sección",
+            hub: {
+                recovery: {
+                    title: "Esta importación se detuvo a mitad y se puede continuar",
+                    remaining: "Falta por aplicar: {{sections}}.",
+                    explain:
+                        "Corrige la causa y luego Previsualizar cambios pendientes: se vuelve a previsualizar el mismo paquete firmado con sus requisitos originales. La previsualización comprueba también las secciones ya aplicadas y omite las que aún coinciden.",
+                    previewRemaining: "Previsualizar cambios pendientes",
+                    continue: "Continuar esta importación",
+                    chooseSame:
+                        "Elige de nuevo el mismo archivo. Debe ser el paquete de esta ejecución:",
+                    locked: "Requisitos bloqueados a los de la ejecución original",
+                    wrongFile:
+                        "Este no es el paquete de esta ejecución, así que no se envió nada. Elige de nuevo el mismo archivo.",
+                    confirmKeep:
+                        "Aplicar omite las secciones que aún coinciden. Revisa las diferencias detectadas por la nueva previsualización antes de continuar.",
+                    partial:
+                        "Actualizado parcialmente después por una ejecución sin terminar (tarea {{taskId}}).",
+                    blocked: {
+                        unsettled:
+                            "Un envío anterior de esta ejecución aún no está resuelto. Espera antes de continuar.",
+                        rosterChanged:
+                            "La confianza de firma cambió desde que empezó esta ejecución, así que no se puede continuar.",
+                        requirementsUnknown:
+                            "Los requisitos originales de esta ejecución no constan aquí. Continúala desde el navegador que la inició.",
+                    },
+                },
+                trustLabel: "Firma",
+                trustChecking: "Comprobando la confianza de firmantes…",
+                trustBlocked: "Importaciones bloqueadas",
+                trustManaged: "Lista activa · generación {{generation}}",
+                trustPinned: "Lista fijada por el sitio",
+                trustLegacy: "Confianza por certificado",
+                stagesLabel: "Etapas de la ejecución",
+                currentRun: "Ejecución actual",
+                lastRun: "Última ejecución",
+                noRun: "Este navegador no está siguiendo ninguna ejecución.",
+                sectionsHeading: "Secciones · en orden de aplicación",
+                sectionOf: "Sección {{n}} de {{total}}",
+                sectionNotInRun: "La ejecución mostrada no tiene registro de esta sección.",
+                requirementsHelp:
+                    "Lo que debe contener este paquete. Una sección obligatoria que falte bloquea la previsualización; una opcional se aplica si está presente. Cambiar esto descarta la previsualización actual.",
+                signerRoster: "Lista de firmantes",
+                rosterBinding: "Generación {{generation}} · {{approvals}} aprobaciones",
+                confirmOrder: "Estas secciones cambian, una a una, en este orden:",
+                confirmPartial:
+                    "Si una sección falla, las anteriores quedan aplicadas y las siguientes no empiezan.",
+                historyOutcome: "Resultado",
+                historicalBlockers:
+                    "De la previsualización anterior, que usó otros requisitos. Previsualiza de nuevo para ver qué bloquea los requisitos elegidos ahora.",
+                historicalSections: "Según la previsualización anterior, con otros requisitos.",
+                appliedNotConfirmed: "Registrado como aplicado, pero la tarea no terminó con éxito",
+                staleReason:
+                    "Esta previsualización está desactualizada: cambiaron los requisitos, el documento o la confianza de firma. Previsualiza de nuevo antes de aplicar.",
+                historyStarted: "Inicio",
+                noAccess: {
+                    title: "No puedes importar paquetes de configuración en este inquilino.",
+                    missing:
+                        "Permisos que faltan: {{permissions}}. Pídeselos a un administrador del inquilino.",
+                },
+                rail: {
+                    label: "Paquete de configuración",
+                    overview: "Resumen",
+                    sections: "Secciones · en orden de aplicación",
+                    trust: "Confianza de firma",
+                    history: "Historial",
+                },
+                badge: {
+                    applied: "Aplicada",
+                    unchanged: "Sin cambios",
+                    willChange: "Cambiará",
+                    blocked: "Bloqueada",
+                    missing: "Falta",
+                    notInPackage: "No está en el paquete",
+                    failed: "Falló",
+                    notConfirmed: "Sin confirmar",
+                    applying: "Aplicando",
+                    waiting: "En espera",
+                    notStarted: "No iniciada",
+                    notRun: "Sin ejecutar",
+                },
+                stages: {
+                    package: "Paquete",
+                    preview: "Previsualización",
+                    review: "Revisión",
+                    apply: "Aplicación",
+                },
+                stageState: {
+                    done: "Hecho",
+                    current: "Ahora",
+                    running: "En curso",
+                    blocked: "Bloqueada",
+                    stale: "Desactualizada",
+                    attention: "Requiere atención",
+                    pending: "—",
+                },
+                receipt: {
+                    title: "En este inquilino",
+                    sha: "SHA-256 del paquete",
+                    applied: "Aplicado",
+                    by: "Por",
+                    task: "Tarea",
+                    loading: "Cargando…",
+                    none: "Ningún paquete aplicado entre las últimas 10 ejecuciones.",
+                },
+                actions: {
+                    importPackage: "Importar paquete",
+                    importAnother: "Importar otro",
+                    reviewAndApply: "Revisar y aplicar",
+                    importFixed: "Importar paquete corregido",
+                    changeRequirements: "Cambiar requisitos",
+                    previewAgain: "Previsualizar de nuevo",
+                    previewAgainSame: "Previsualizar de nuevo con estos requisitos",
+                    openTrust: "Configurar la confianza de firma",
+                    checkAgain: "Comprobar de nuevo",
+                    doneRequirements: "Hecho",
+                    more: "Más acciones",
+                    documentId: "Previsualizar un documento subido por ID",
+                    stopFollowing: "Dejar de seguir esta ejecución",
+                    history: "Historial y comprobantes",
+                },
+            },
+            workflow: {
+                missingSection: "Falta una sección obligatoria: {{section}}.",
+                missingCensus: "Falta el censo obligatorio en el paquete.",
+                previewRefusalWithoutDetails:
+                    "La plataforma rechazó la previsualización sin registrar un motivo concreto. Revisa el resultado antes de volver a intentarlo.",
+                censusRequired: "Censo obligatorio",
+                censusOptional: "Censo opcional",
+                steps: {
+                    upload: "Subir",
+                    preview: "Previsualizar",
+                    review: "Revisar",
+                    apply: "Aplicar",
+                },
+                phases: {
+                    waitingForTrust: {
+                        title: "Comprobando la confianza en los firmantes",
+                        help: "La importación estará disponible cuando se haya cargado la lista de firmantes de esta organización.",
+                    },
+                    trustBlocked: {
+                        title: "La importación no está disponible",
+                        help: "La lista de firmantes no permite actualmente importaciones para esta organización. La lista de firmantes muestra lo que falta.",
+                    },
+                    choose: {
+                        title: "Sube un paquete para previsualizarlo",
+                        help: "Elige un ZIP o un EZIP cifrado con contraseña, exportado por Election Architect.",
+                    },
+                    starting: {
+                        title: "Iniciando…",
+                        help: "Solicitando a la plataforma que cree la tarea.",
+                    },
+                    previewing: {
+                        title: "Previsualizando el paquete",
+                        help: "La plataforma está comparando el paquete con esta organización. Una previsualización no cambia nada.",
+                    },
+                    previewBlocked: {
+                        title: "La previsualización ha encontrado bloqueos",
+                        help: "Revisa los bloqueos registrados antes de volver a previsualizar.",
+                    },
+                    previewAgain: {
+                        title: "Vuelve a previsualizar antes de aplicar",
+                        help: "Necesitas una previsualización que coincida con los requisitos, la confianza y el SHA-256 introducido, si lo hay. Vuelve a subir el paquete o abre Opciones avanzadas para previsualizar un ZIP existente con su ID de documento.",
+                    },
+                    review: {
+                        title: "Revisa los cambios propuestos",
+                        help: "Comprueba cada sección que la previsualización cambiaría. Nada cambia hasta que selecciones Aplicar y confirmes.",
+                    },
+                    applying: {
+                        title: "Aplicando el paquete",
+                        help: "La plataforma vuelve a previsualizar primero el paquete y se detiene ante cualquier bloqueo. Los estados de las secciones se actualizan en el resultado a medida que las tareas se resuelven.",
+                    },
+                    complete: {
+                        title: "Paquete aplicado",
+                        help: "Esta ejecución ha registrado el paquete como aplicado. El resultado y las aplicaciones anteriores conservan el registro.",
+                    },
+                    attention: {
+                        title: "Comprueba el resultado antes de hacer cualquier otra cosa",
+                        help: "Lee el mensaje y el resultado registrado antes de continuar. Si hay dudas sobre el resultado, consulta las aplicaciones anteriores: es posible que algunas secciones ya se hayan aplicado.",
+                    },
+                },
+                optionsSummary: "{{selected}} de {{available}} secciones obligatorias",
+                evidence: "Miembros del paquete registrados ({{count}})",
+                noHistory: "No hay aplicaciones anteriores registradas para esta organización.",
+                trust: "Confianza en los firmantes para esta organización",
+                result: "Resultado de esta ejecución",
+            },
             roster: {
+                steps: {
+                    label: "Pasos de importación de la lista",
+                    choose: "Elegir archivo",
+                    verify: "Verificar",
+                    activate: "Activar",
+                },
+                activeSummary:
+                    "Activo. Cada paquete necesita al menos {{approvals}} aprobaciones distintas, más un firmante final independiente.",
+                fingerprint: "Mostrar la huella del lista de firmantes (SHA-256)",
                 title: "Lista de firmantes de Architect",
                 loading: "Comprobando la configuración de confianza…",
                 active: "Lista activa: {{hash}}. El receptor requiere al menos {{approvals}} aprobaciones distintas y una firma final independiente.",
@@ -160,6 +407,7 @@ const spanishTranslation: TranslationType = {
             sections: {
                 "tenant-configuration": "Configuración del cliente",
                 "tenant-settings": "Ajustes del cliente",
+                "message-templates": "Plantillas de mensajes",
                 "messaging-accounts": "Cuentas de mensajería",
                 "role-permissions": "Permisos de roles",
                 "admin-accounts": "Cuentas de administración",
@@ -202,7 +450,7 @@ const spanishTranslation: TranslationType = {
             preview: "Vista previa",
             apply: "Aplicar",
             blocked:
-                "La vista previa encontró bloqueos: corrige el paquete o el cliente y vuelve a previsualizar.",
+                "No se puede aplicar. Corrige el paquete o la organización y vuelve a previsualizar:",
             noTask: "La plataforma no devolvió ninguna tarea.",
             mode: {preview: "Vista previa", apply: "Aplicación"},
             task: "Tarea {{taskId}}",
@@ -227,8 +475,21 @@ const spanishTranslation: TranslationType = {
             applyRechecks:
                 "Aplicar vuelve a previsualizar el paquete en la plataforma antes de cambiar nada, y se detiene ante cualquier bloqueo.",
             earlierApplied: "Aplicado por una ejecución anterior",
+            previouslyApplied:
+                "La tarea {{taskId}} ya aplicó este paquete al evento electoral {{electionEventId}}. Esta solicitud no hizo cambios.",
+            previouslyAppliedReplay:
+                "La tarea {{taskId}} ya aplicó este paquete al evento electoral {{electionEventId}}. Esta revisión firmada solo se puede importar una vez.",
             earlierTasks: "Tareas iniciadas para esta sección: {{tasks}}",
             inFlight: "Hay un envío sin resolver (tarea {{taskId}})",
+            retryRequirements: {
+                refused:
+                    "Esta vista previa usó requisitos distintos a los de la importación original. Este intento no cambió nada.",
+                original: "Secciones requeridas al inicio: {{sections}}",
+                none: "Ninguna",
+                required: "Censo: obligatorio",
+                optional: "Censo: opcional",
+                preview: "Previsualizar con los requisitos originales",
+            },
             stoppedWithoutRecord:
                 "Detenido sin registro: esta ejecución o una anterior pueden haber aplicado secciones; previsualice de nuevo para ver el estado del cliente",
             lastLog: "Último mensaje: {{message}}",
@@ -279,10 +540,57 @@ const spanishTranslation: TranslationType = {
             noDetail: "El servidor no dio más detalle sobre esta comprobación.",
             reasons: "Por qué falló",
             noArea: "ninguna área o un área desconocida",
+            rehearsal: {
+                label: "Comparación",
+                readOnly:
+                    "Comparación de ensayo de solo lectura. No se escribe nada en ningún evento ni se registra preparación.",
+                modes: {
+                    production: "Preparación de producción (firmada)",
+                    rehearsal_ert_stl: "Ensayo: ERT y STL (solo lectura)",
+                    rehearsal_official_ert: "Ensayo: oficial y ERT (solo lectura)",
+                    rehearsal_official_stl: "Ensayo: oficial y STL (solo lectura)",
+                },
+                roles: {
+                    official: "Evento oficial",
+                    tested: "Evento de prueba",
+                    ert: "Evento ERT",
+                    stl: "Evento STL",
+                },
+                verdicts: {
+                    consistent:
+                        "Comparación de ensayo coherente. No es una verificación de preparación.",
+                    inconsistent:
+                        "Comparación de ensayo incoherente. Resuelva los hallazgos y vuelva a ejecutarla.",
+                    not_verified:
+                        "No verificado. La evidencia disponible no puede probar esta comparación.",
+                },
+                chips: {
+                    consistent: "Coherente",
+                    inconsistent: "Incoherente",
+                    not_verified: "No verificado",
+                },
+                checks: {
+                    configuration: "Misma configuración firmada aprobada, importada por separado",
+                    own_census: "Censo certificado propio de cada evento",
+                    census_subset: "El censo STL es un subconjunto del censo oficial",
+                    lifecycle: "Ciclo de vida: oficial intacto, ensayos cerrados",
+                    seal: "Publicación y sellos propios de cada ensayo",
+                },
+                findings: {
+                    revision_not_distinct:
+                        "Ambos eventos tienen la revisión de paquete {{revision}}; cada uno necesita su propia revisión importada por separado.",
+                    subset_area_exceeds:
+                        "El censo STL tiene {{stl}} votantes en {{area}}, más que los {{official}} del censo oficial certificado.",
+                    subset_not_verified:
+                        "Subconjunto no verificado: las importaciones certificadas solo registran hashes de archivo y recuentos por área. No hay identidad estable de votante, registro certificado de pertenencia ni selección aprobada de votantes STL que pruebe que cada votante STL es votante oficial.",
+                },
+            },
             eventRoles: {
                 official: "oficial",
                 tested: "de prueba",
                 both: "ambos",
+                ert: "ERT",
+                stl: "STL",
             },
             scope: {
                 event: "El evento {{event}}",
@@ -1173,6 +1481,7 @@ const spanishTranslation: TranslationType = {
                 ForensicRead: "Lectura forense",
                 CastVoteSealKeyPublished:
                     "Publicación de la clave de cifrado de los votos emitidos",
+                BallotDatabaseSealed: "Base de datos de votos sellada",
             },
             signingActivity: {
                 row: {
@@ -1185,6 +1494,7 @@ const spanishTranslation: TranslationType = {
                     expired: "La solicitud de firma para {{action}} ha caducado",
                     rejected: "Firma rechazada",
                     progress: "({{approved}} de {{required}})",
+                    reference: "referencia {{reference}}",
                 },
             },
             scheduledOutcome: {
@@ -1474,7 +1784,7 @@ const spanishTranslation: TranslationType = {
                 sealed: "La votación se cerró a las {{closed}}. Las urnas están selladas: no se puede añadir, cambiar ni borrar ninguna papeleta.",
                 failed: "La votación se cerró a las {{closed}}. No se pudo sellar una urna: sigue bloqueada y la incidencia figura en los registros.",
                 closedBySignatures:
-                    "Cerrada por {{names}} con sus certificados, código de firma {{code}}.",
+                    "Cerrada con las firmas de {{names}}, código de firma {{code}}.",
                 closedByUser: "Cerrada por {{username}}.",
                 closedBySchedule: "Cerrada por el cierre programado de la votación.",
                 column: {
@@ -1698,6 +2008,7 @@ const spanishTranslation: TranslationType = {
                 },
                 name: "Nombre",
                 alias: "Alias",
+                externalId: "ID externo",
                 description: "Descripción",
                 startDateTime: "Fecha y hora de inicio",
                 endDateTime: "Fecha y hora de finalización",
@@ -1773,6 +2084,11 @@ const spanishTranslation: TranslationType = {
                     },
                 },
                 lockdownState: {
+                    scheduleEnd: "Programar el fin del bloqueo",
+                    replaceEnd: "Cambiar el fin programado",
+                    cancelEnd: "Cancelar el fin programado",
+                    ambiguousEnd: "El fin del bloqueo pendiente no es válido o hay más de uno.",
+                    cancelInvalidEnds: "Cancelar todos los fines de bloqueo pendientes",
                     since: "Bloqueado desde {{date}}.",
                     scheduledEnd: "Fin del bloqueo programado para {{date}}.",
                     endScheduled: "Hay un fin del bloqueo programado.",
@@ -2620,6 +2936,8 @@ const spanishTranslation: TranslationType = {
                 "tenant-read": "Leer Inquilino",
                 "tenant-write": "Editar Inquilino",
                 "tenant-delete": "Eliminar Inquilino",
+                "tenant-reset":
+                    "Restablecer el inquilino a antes de su primer paquete de configuración",
                 "election-event-create": "Crear Evento Electoral",
                 "election-event-read": "Leer Evento Electoral",
                 "election-event-write": "Editar Evento Electoral",
@@ -3346,24 +3664,68 @@ const spanishTranslation: TranslationType = {
         },
         keysGeneration: {
             ...englishTranslation.translations.keysGeneration,
+            startStep: {
+                ...englishTranslation.translations.keysGeneration.startStep,
+                one: "<strong>Descarga</strong> el archivo de custodia.",
+                sealedTwo:
+                    "Guarda dos copias de tu <strong>archivo de custodia</strong> en lugares seguros distintos.",
+                sealedThree:
+                    "<strong>Vuelve a cargarlo</strong> e inicia sesión de nuevo con tu segundo factor; tu servidor custodio abre las claves y crea una prueba de custodia firmada. Completa cualquier firma de aprobación requerida.",
+            },
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
+                subtitle:
+                    "Guarda este archivo de custodia para confirmar la custodia y para futuros recuentos:",
+                downloaded: "Archivo de custodia descargado correctamente.",
+                sealing:
+                    "Tu archivo de custodia se está preparando. La descarga empezará en cuanto esté listo…",
+                sealingTimeout:
+                    "Tu archivo de custodia aún no está listo. Vuelve a intentar la descarga en unos minutos.",
                 title: "Descargar archivo de custodia",
                 downloadButton: "Descargar archivo de custodia",
                 confirmdDialog: {
                     ...englishTranslation.translations.keysGeneration.downloadStep.confirmdDialog,
+                    sealedDescription:
+                        "Guarda dos copias del archivo de custodia en lugares seguros distintos. Sin él, tu custodio no podrá participar en un recuento.",
                     title: "Guardar archivo de custodia",
                 },
             },
             checkStep: {
                 ...englishTranslation.translations.keysGeneration.checkStep,
                 subtitle: "Carga tu archivo de custodia guardado o una prueba de custodia firmada:",
+                sealedSubtitle: "Carga tu archivo de custodia guardado:",
                 required: "Se requiere confirmar la custodia",
                 reconfirmButton: "Volver a confirmar la custodia (opcional)",
                 reconfirmDescription:
                     "Tu custodia ya está confirmada. Esta confirmación adicional es opcional.",
             },
             serverCustody: {
+                stepUpRedirect: "Te llevamos a iniciar sesión de nuevo con tu segundo factor…",
+                stepUpRequired:
+                    "Inicia sesión de nuevo con tu segundo factor para abrir tu archivo de custodia.",
+                signInAgain:
+                    "Tu inicio de sesión ya no permite abrir tu archivo de custodia. Inicia sesión de nuevo para continuar.",
+                signInAgainButton: "Iniciar sesión de nuevo",
+                fileRefused:
+                    "El HSM se negó a abrir este archivo para ti. Comprueba que es el archivo de custodia de tu custodio.",
+                fileDamaged:
+                    "Este archivo de custodia está dañado o no se creó para las claves de tu custodio. Carga una de tus copias guardadas.",
+                keysNotHeld:
+                    "Tu servidor custodio no tiene las claves que necesita este paso. Pide a un operador que lo revise.",
+                hsmUnavailable:
+                    "El HSM no pudo abrir ahora tu archivo de custodia. Inténtalo de nuevo en unos minutos.",
+                wrongFile:
+                    "Este no es el archivo de custodia de tu custodio para esta ceremonia de claves.",
+                custodyMismatch:
+                    "Este archivo no corresponde a cómo guarda las claves tu custodio. Carga el archivo de custodia que descargaste en la ceremonia de claves.",
+                sealedKeysPending:
+                    "Tu archivo de custodia aún se está preparando. Inténtalo de nuevo en un minuto.",
+                sealedDownloadInstructions:
+                    "Este archivo de custodia contiene las claves de tu custodio, cifradas por el HSM de la plataforma. No sirve sin ese HSM y sin tu inicio de sesión con el segundo factor. Guarda dos copias en lugares seguros distintos; sin él, tu custodio no podrá participar en un recuento.",
+                sealedUploadInstructions:
+                    "Carga tu archivo de custodia guardado. Iniciarás sesión de nuevo con tu segundo factor; después la plataforma lo abrirá y confirmará tu custodia.",
+                sealedTallyInstructions:
+                    "Carga el archivo de custodia guardado durante la ceremonia de claves. Iniciarás sesión de nuevo con tu segundo factor; después la plataforma lo abrirá para este recuento.",
                 recoveryInstructions:
                     "Si ha importado este evento electoral o ha perdido el archivo guardado, descargue aquí el archivo de custodia actual. Guárdelo y luego cárguelo a continuación.",
                 fileFormat: "Formato admitido: JSON",
@@ -3966,7 +4328,7 @@ const spanishTranslation: TranslationType = {
                 error_preview: "Error al obtener la vista previa de la publicación",
                 diff: "Renderizar todos los cambios podría hacer que la página no responda. ¿Estás seguro de que quieres continuar?",
                 confirmation:
-                    "La acción que estás a punto de realizar es sensible y requiere confirmación. Por favor, introduce tu contraseña para continuar con {{action}}.",
+                    "La acción que estás a punto de realizar es sensible y requiere confirmación. Por favor, vuelve a iniciar sesión con tu segundo factor para continuar con {{action}}.",
                 stopSealNotYet:
                     "Está a punto de detener el período de votación. {{holding}} ¿Está seguro de que desea continuar?",
                 sealHolding_one:
@@ -4434,6 +4796,7 @@ const spanishTranslation: TranslationType = {
                     title: "No hay nada aquí",
                     text: "Las inscripciones con este estado aparecerán aquí. Pruebe con otra búsqueda u otro estado.",
                 },
+                reference: "Referencia {{reference}}",
                 searchHelp:
                     "Un nombre, un correo electrónico o un número de identificación, o la referencia de soporte que se dio al votante, como Q5KW-8RFX.",
                 referenceError: "No se pudo buscar la referencia de soporte.",
@@ -4538,6 +4901,9 @@ const spanishTranslation: TranslationType = {
                 compareJoint:
                     "Para permisos de conducir, libretas de marino y pasaportes leídos por el escáner, el nombre y el segundo nombre se comparan juntos.",
                 applicationId: "ID de la solicitud",
+                supportReference: "Referencia de soporte",
+                enrolledVoter: "Votante inscrito",
+                openVoter: "Ver este votante en la pestaña Votantes",
                 copy: "Copiar",
                 copied: "Copiado",
                 approve: "Aprobar la inscripción",
@@ -5451,7 +5817,7 @@ const spanishTranslation: TranslationType = {
                 register: "Registrar mi clave de firma",
                 phase: {
                     "setup-available":
-                        "Configura tu clave de firma para este puesto. Primero verifica tu contraseña y el código de un solo uso.",
+                        "Configura tu clave de firma para este puesto. Primero verifica tu segundo factor.",
                     "waiting-for-setup-gold":
                         "Continúa el inicio de sesión para verificar tu identidad en esta configuración.",
                     "setup-confirmation-required":
@@ -5463,6 +5829,16 @@ const spanishTranslation: TranslationType = {
                     "setup-recovery-required":
                         "Un administrador debe revisar esta configuración. No se ha registrado ninguna aprobación.",
                 },
+            },
+            serverHeld: {
+                note: "El servidor firma con la clave de firma que guarda para ti. Antes de firmar, vuelves a iniciar sesión con tu segundo factor.",
+                signingIn: "Iniciando sesión…",
+                signedWithKey: "Con tu clave de firma guardada en el servidor",
+                freshLogin:
+                    "El servidor necesita un inicio de sesión más reciente con tu segundo factor. Vuelve a firmar para iniciar sesión otra vez.",
+                forbidden:
+                    "Este servidor no firma con claves guardadas en el servidor. Cierra la solicitud y vuelve a abrirla.",
+                signInError: "No se pudo iniciar la sesión. Inténtalo de nuevo.",
             },
             operational: {
                 signingAs: "Firmas con tu clave del HSM como {{name}}",
@@ -5834,6 +6210,7 @@ const spanishTranslation: TranslationType = {
                 statusCount: "{{status}} · {{count}} de {{total}}",
                 expires: "Caduca {{time}}",
                 lastSignatureBy: "{{name}}, {{time}}",
+                serverHeldKey: "Con la clave guardada en el servidor",
                 empty: "Aún no hay solicitudes de firma.",
                 columns: {
                     request: "Solicitud",
@@ -6680,8 +7057,24 @@ const spanishTranslation: TranslationType = {
             needsSavingAgain: "Hay que volver a guardar la configuración.",
             needsSavingAgainHelp:
                 "Se copió del almacenamiento anterior y no superó las comprobaciones que hace un guardado. Corrija los problemas que se muestran y vuelva a guardarla.",
+            missingTemplates: {
+                title: "Algunos mensajes no llegarán a los votantes",
+                channel:
+                    "{{channel}} solo envía plantillas aprobadas y no tiene ninguna para: {{messages}}. Los votantes que usan {{channel}} no recibirán estos mensajes.",
+                help: "Añada una plantilla para cada uno en Plantillas aprobadas, o una predeterminada para el propósito. La predeterminada se usa para cada mensaje sin plantilla propia, así que sus marcadores deben servir para todos ellos.",
+            },
         },
         messaging: {
+            providerChoice: {
+                accountsSimulated:
+                    "Las cuentas marcadas como Proveedor simulado envían mensajes simulados.",
+                fake: "Proveedor simulado",
+                useFake: "Usar el proveedor simulado",
+                useReal: "Usar el proveedor real",
+                forced: "Este despliegue simula todos los mensajes",
+                switchNeedsCredentials: "El cambio requiere credenciales",
+                keepCurrent: "Mantener el proveedor actual",
+            },
             channel: {
                 EMAIL: "Correo electrónico",
                 SMS: "SMS",
@@ -6731,6 +7124,7 @@ const spanishTranslation: TranslationType = {
                 NEEDS_APPROVED_TEMPLATE: "Necesita una plantilla aprobada",
                 UNSUPPORTED_PROVIDER: "Proveedor no compatible: sustituya esta cuenta",
                 CALLBACK_NOT_CONFIGURED: "Dirección de retorno no configurada",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Este despliegue no tiene ningún proveedor simulado",
                 REPORT_CREDENTIALS_MISSING: "Credenciales de informes no generadas",
             },
             readiness: {
@@ -6950,6 +7344,7 @@ const spanishTranslation: TranslationType = {
                 NOT_SUBSCRIBED: "La aplicación no está suscrita a la página",
                 NUMBER_STATUS_NOT_READ: "No se pudo leer el estado del número",
                 CALLBACK_NOT_CONFIGURED: "Dirección de retorno no configurada",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Este despliegue no tiene ningún proveedor simulado",
                 UNSUPPORTED_PROVIDER: "Proveedor no compatible: sustituya esta cuenta",
                 CREDENTIALS_FOLLOW_ENDPOINT:
                     "Vuelva a introducir las credenciales para la nueva dirección",
@@ -7155,6 +7550,9 @@ const spanishTranslation: TranslationType = {
                 cancel: "Cancelar",
                 close: "Cerrar",
                 channelHelp: "No se puede cambiar después de crear la cuenta.",
+                saveAnyway: "Guardar de todos modos",
+                saveAnywayHelp:
+                    "Guardar de todos modos almacena las nuevas credenciales sin comprobarlas con el proveedor. La cuenta queda como está hasta que se vuelva a comprobar: compruébela cuando se pueda contactar con el proveedor.",
             },
             field: {
                 name: "Nombre de la cuenta",

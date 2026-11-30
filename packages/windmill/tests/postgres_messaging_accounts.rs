@@ -23,11 +23,12 @@ use std::collections::BTreeMap;
 use uuid::Uuid;
 use windmill::postgres::messaging::{
     get_messaging_account, insert_messaging_account, update_messaging_account,
-    update_messaging_account_status, AccountSettings,
+    update_messaging_account_reentering, update_messaging_account_status, AccountSettings,
 };
 use windmill::services::messaging::accounts::{
     check_account, delete_account, flag_number_change, replace_checked_credentials,
-    replace_credentials, runtime_account, send_readiness, CredentialsOutcome, DeleteOutcome,
+    replace_credentials, runtime_account, send_readiness, CheckOutcome, CredentialsOutcome,
+    DeleteOutcome,
 };
 use windmill::services::messaging::keys::{tenant_key, TenantKey};
 
@@ -69,6 +70,7 @@ fn whatsapp(phone_number_id: &str) -> AccountSettings {
         channel: MessageChannel::WHATSAPP,
         name: "WhatsApp".to_string(),
         sender: AccountSender::WHATSAPP_CLOUD_API {
+            provider_endpoint: Default::default(),
             business_account_id: "waba-1".to_string(),
             phone_number_id: phone_number_id.to_string(),
             display_phone_number: "+63 2 8123 4567".to_string(),
@@ -102,6 +104,83 @@ async fn stored_token(tx: &Transaction<'_>, world: &World, account: &Uuid) -> St
         .credential(CredentialName::ACCESS_TOKEN)
         .unwrap()
         .to_string()
+}
+
+#[tokio::test]
+async fn a_previous_sender_snapshot_cannot_load_credentials_for_the_new_provider() {
+    use sequent_core::types::messaging::ProviderEndpoint;
+
+    let pool = schema::pool().await;
+    let mut client = pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let world = world(&tx, 0xc050).await;
+    let mut settings = whatsapp("pn-1");
+    let account = insert_messaging_account(&tx, &world.tenant, &settings, "snapshot-test")
+        .await
+        .unwrap();
+    let tokens = |token: &str| BTreeMap::from([(CredentialName::ACCESS_TOKEN, token.to_owned())]);
+    replace_credentials(
+        &tx,
+        &world.tenant,
+        &account.id,
+        &tokens("real-token"),
+        false,
+    )
+    .await
+    .unwrap();
+    let previous = get_messaging_account(&tx, &world.tenant, &account.id)
+        .await
+        .unwrap()
+        .unwrap();
+    let actor = "11111111-1111-4111-8111-111111111111";
+    tx.query_one(
+        "SELECT set_config('sequent.audit_actor', $1, true)",
+        &[&json!({"user_id": actor, "origin": "harvest"}).to_string()],
+    )
+    .await
+    .unwrap();
+    let AccountSender::WHATSAPP_CLOUD_API {
+        provider_endpoint, ..
+    } = &mut settings.sender
+    else {
+        panic!("expected WhatsApp");
+    };
+    *provider_endpoint = ProviderEndpoint::FAKE_PROVIDER;
+    update_messaging_account_reentering(
+        &tx,
+        &world.tenant,
+        &account.id,
+        &settings,
+        &[CredentialName::ACCESS_TOKEN].into_iter().collect(),
+    )
+    .await
+    .unwrap();
+    replace_credentials(
+        &tx,
+        &world.tenant,
+        &account.id,
+        &tokens("fake-token"),
+        false,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        runtime_account(&tx, &previous)
+            .await
+            .unwrap_err()
+            .to_string(),
+        "The messaging account changed while loading its credentials"
+    );
+    assert_eq!(stored_token(&tx, &world, &account.id).await, "fake-token");
+    let detail = tx.query_one(
+        "SELECT details FROM sequent_backend.audit_log_outbox
+         WHERE tenant_id = $1 AND details #>> '{object,id}' = $2
+           AND details->'changes' @> $3",
+        &[&world.tenant, &account.id.to_string(),
+          &json!([{"path": "sender.provider_endpoint", "old": "PROVIDER", "new": "FAKE_PROVIDER"}])],
+    ).await.unwrap().get::<_, serde_json::Value>(0);
+    assert_eq!(detail["actor"]["user_id"], actor);
+    tx.rollback().await.unwrap();
 }
 
 /// BC-F11: a replacement is checked before it is saved. A candidate that
@@ -300,7 +379,7 @@ async fn an_identity_change_makes_the_account_unchecked_until_the_check_runs() {
         .await
         .unwrap()
         .unwrap();
-    assert!(checked.stored && checked.check.connected);
+    assert!(checked.outcome == CheckOutcome::STORED && checked.check.connected);
     assert_eq!(
         server.requests()[0].path.split('?').next(),
         Some("/v23.0/pn-2")
@@ -691,6 +770,7 @@ async fn a_delete_during_a_config_save_that_uses_the_account_is_refused() {
         channel: MessageChannel::SMS,
         name: "SMS".to_string(),
         sender: AccountSender::AWS_SNS {
+            provider_endpoint: Default::default(),
             sender_id: Some("Elections".to_string()),
             origination_number: None,
             region: None,
@@ -766,6 +846,7 @@ async fn a_sender_change_gives_the_events_using_the_account_their_new_projection
         channel: MessageChannel::SMS,
         name: "SMS".to_string(),
         sender: AccountSender::AWS_SNS {
+            provider_endpoint: Default::default(),
             sender_id: Some(sender_id.to_string()),
             origination_number: None,
             region: None,
@@ -843,6 +924,7 @@ async fn a_page_change_counts_the_voters_connected_to_the_old_page() {
         channel: MessageChannel::MESSENGER,
         name: "Page".to_string(),
         sender: AccountSender::MESSENGER_SEND_API {
+            provider_endpoint: Default::default(),
             page_id: page_id.to_string(),
             page_name: Some("Elections".to_string()),
             page_username: None,
@@ -938,6 +1020,7 @@ async fn a_page_change_counts_the_voters_connected_to_the_old_page() {
             channel: MessageChannel::SMS,
             name: "SMS".to_string(),
             sender: AccountSender::AWS_SNS {
+                provider_endpoint: Default::default(),
                 sender_id: Some("Elections".to_string()),
                 origination_number: None,
                 region: None,

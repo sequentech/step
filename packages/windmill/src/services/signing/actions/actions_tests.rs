@@ -6,7 +6,7 @@
 
 use super::configuration::{ballots_change, canonical_text, CHANGED, FIRST_VERSION, NO_CHANGES};
 use super::initialize::is_initialization;
-use super::voter::{choose_post, registry_line};
+use super::voter::{approval_log_details, choose_post, registry_line, VoterApprovalSubject};
 use super::voting::{action_of, plan, transitioned, VotingSubject};
 use super::{refuse, EffectProgress, EffectRefused, SignedActionTask};
 use crate::services::signing::{InvalidReason, SigningError};
@@ -148,6 +148,34 @@ fn a_registry_record_reads_last_first_and_username() {
         "rgarcia"
     );
     assert_eq!(registry_line(None, None, Some(""), "id"), "id");
+}
+
+fn approval_subject(application_id: &str) -> VoterApprovalSubject {
+    VoterApprovalSubject {
+        application_id: application_id.into(),
+        applicant_registry_id: "user-ramon".into(),
+        decision: sequent_core::signing::ApplicationDecision::Approve,
+        status: "PENDING".into(),
+        submitted_at: "2028-03-02".into(),
+        reason: "Passport renewed after the registry record".into(),
+        registry_record: "Garcia, Ramon (rgarcia)".into(),
+    }
+}
+
+/// The reference Keycloak's `SupportReference` gives the same application
+/// (its test vector), so support can find the approval's entries by it.
+#[test]
+fn a_voter_approval_logs_its_application_and_support_reference() {
+    let application = "7f0c2a9e-1b3d-4c5e-8f60-123456789abc";
+    assert_eq!(
+        serde_json::Value::Object(approval_log_details(&approval_subject(application))),
+        json!({"application_id": application, "support_reference": "65SR-MSSD"})
+    );
+    // An application id that isn't a UUID has no reference to log.
+    assert_eq!(
+        serde_json::Value::Object(approval_log_details(&approval_subject("not-a-uuid"))),
+        json!({"application_id": "not-a-uuid"})
+    );
 }
 
 #[test]

@@ -29,6 +29,7 @@ pub mod issuers;
 ))]
 pub mod local_initialize_attachment;
 pub mod log;
+pub mod member_keys;
 pub mod operational_approval;
 #[cfg(feature = "operational-signing-candidate")]
 pub mod operational_ca;
@@ -44,7 +45,9 @@ pub mod pdf;
 pub mod permissions;
 pub mod requests;
 pub mod rules;
+pub mod server_keys;
 pub mod signers;
+pub mod staff_ca;
 pub mod staff_certificates;
 
 pub use context::{

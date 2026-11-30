@@ -6,6 +6,7 @@ import {useMutation} from "@apollo/client"
 import {useGetOne, useNotify} from "react-admin"
 import {useTranslation} from "react-i18next"
 import {
+    Alert,
     Box,
     Button,
     Chip,
@@ -30,12 +31,14 @@ import SyncIcon from "@mui/icons-material/Sync"
 import VisibilityIcon from "@mui/icons-material/Visibility"
 import {ITenantSettings} from "@sequentech/ui-core"
 import {ChannelLabel, Dialog} from "@sequentech/ui-essentials"
+import {FakeProviderBadge} from "@/components/FakeProviderBadge"
 import {AuthContext} from "@/providers/AuthContextProvider"
 import {useTenantStore} from "@/providers/TenantContextProvider"
 import {useMessagingAccounts} from "@/hooks/useMessagingAccounts"
 import {IPermissions} from "@/types/keycloak"
 import {
     EMessagePurpose,
+    EProviderPolicy,
     EReadinessBlocker,
     IMessagingAccount,
     MESSAGE_CHANNELS,
@@ -45,6 +48,7 @@ import {
     accountSenderLabel,
     accountUnsupported,
     checkedForAnotherIdentity,
+    usesFakeProvider,
 } from "@/services/messaging"
 import {actionRefusalReason, reasonText} from "@/services/messagingReasons"
 import {CHECK_MESSAGING_ACCOUNT} from "@/queries/CheckMessagingAccount"
@@ -114,10 +118,13 @@ const MessagingAccountList: React.FC = () => {
         loading,
         error,
         refetch,
+        deployment,
     } = useMessagingAccounts({
         callbackStatus: true,
     })
     const accounts = useMemo(() => sortAccounts(unsorted), [unsorted])
+    const forcedFake = deployment?.provider_policy === EProviderPolicy.FAKE_ONLY
+    const hasFakeAccounts = accounts.some((account) => usesFakeProvider(account.sender, deployment))
     const {data: tenant} = useGetOne(
         "sequent_backend_tenant",
         {id: tenantId},
@@ -214,6 +221,12 @@ const MessagingAccountList: React.FC = () => {
                 )}
             </Box>
 
+            {(forcedFake || hasFakeAccounts) && (
+                <Alert severity="warning">
+                    {t(`messaging.providerChoice.${forcedFake ? "forced" : "accountsSimulated"}`)}
+                </Alert>
+            )}
+
             {loading && accounts.length === 0 ? (
                 <CircularProgress aria-label={t("messagingAccounts.list.loading")} />
             ) : error ? (
@@ -250,7 +263,21 @@ const MessagingAccountList: React.FC = () => {
                                                 label={t(`messaging.channel.${account.channel}`)}
                                             />
                                         </TableCell>
-                                        <TableCell>{account.name}</TableCell>
+                                        <TableCell>
+                                            <Box
+                                                sx={{
+                                                    display: "flex",
+                                                    alignItems: "center",
+                                                    flexWrap: "wrap",
+                                                    gap: 1,
+                                                }}
+                                            >
+                                                {account.name}
+                                                {usesFakeProvider(account.sender, deployment) && (
+                                                    <FakeProviderBadge />
+                                                )}
+                                            </Box>
+                                        </TableCell>
                                         <TableCell>
                                             {accountSenderLabel(account.sender) ?? "–"}
                                         </TableCell>
@@ -445,6 +472,7 @@ const MessagingAccountList: React.FC = () => {
                     <MessagingAccountEditor
                         key="new"
                         canWrite={canWrite}
+                        deployment={deployment}
                         onChanged={reload}
                         onCreated={created}
                         onClose={() => setDrawer({kind: "CLOSED"})}
@@ -455,6 +483,7 @@ const MessagingAccountList: React.FC = () => {
                         key={drawerAccount.id}
                         account={drawerAccount}
                         canWrite={canWrite}
+                        deployment={deployment}
                         initialCallback={drawer.kind === "CREATED" ? drawer.callback : undefined}
                         onChanged={reload}
                         onClose={() => setDrawer({kind: "CLOSED"})}

@@ -1859,6 +1859,14 @@ fn a_known_ballot_identity_is_accepted() {
 }
 
 #[test]
+fn a_pseudonym_may_require_voter_credentials() {
+    let mut presentation = pseudonymous();
+    presentation["voter_signing_policy"] = serde_json::json!("with-credential");
+    let report = validate(&with_presentation(presentation));
+    assert!(!report.has_errors(), "{report}");
+}
+
+#[test]
 fn an_unknown_ballot_identity_is_refused() {
     for value in ["Voter-ID", " voter-id ", "foo"] {
         let bundle =

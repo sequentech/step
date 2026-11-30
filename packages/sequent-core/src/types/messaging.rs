@@ -837,6 +837,8 @@ impl MessagingProvider {
 pub enum ReadinessBlocker {
     /// The account's provider was removed: replace the account.
     UNSUPPORTED_PROVIDER,
+    /// The account needs a fake provider, and the deployment has no address for it.
+    FAKE_PROVIDER_NOT_CONFIGURED,
     /// The account's last check was of another identity (another WhatsApp
     /// number or business account, Messenger Page, Viber sender, SNS or SES
     /// identity): nothing it said counts until the account is checked as
@@ -894,13 +896,13 @@ pub struct AccountCheck {
 impl AccountCheck {
     /// Whether this check describes an account whose identity is
     /// `current`. A check that doesn't name its identity was stored before
-    /// identities were recorded; it describes the identity the account had
-    /// then, which an identity change records, so it counts until then.
+    /// identities were recorded; it can only describe a real-provider
+    /// identity. An identity change records the previous identity.
     pub fn is_for(&self, current: &AccountIdentity) -> bool {
-        self.details
-            .identity
-            .as_ref()
-            .map_or(true, |checked| checked == current)
+        self.details.identity.as_ref().map_or_else(
+            || !current.ids.contains_key(PROVIDER_ENDPOINT_ID),
+            |checked| checked == current,
+        )
     }
 
     /// The provider approval readiness uses: the one the check reported,
@@ -936,6 +938,37 @@ pub enum ApprovalSource {
     /// The provider has no API for it: an administrator entered it, and it
     /// is shown as such.
     ADMIN_ENTERED,
+}
+
+/// What an account's check describes.
+#[allow(non_camel_case_types)]
+#[derive(
+    Display,
+    Serialize,
+    Deserialize,
+    Debug,
+    PartialEq,
+    Eq,
+    Clone,
+    Copy,
+    Default,
+    EnumString,
+)]
+pub enum CheckSource {
+    /// The provider's answers to a connection check made here.
+    #[default]
+    PROVIDER_CHECK,
+    /// What the signed configuration package that installed the account
+    /// declared: the account as its author checked it. Taken as checked
+    /// here until an administrator checks it, or its credentials change;
+    /// the daily pass leaves it alone.
+    CONFIGURATION_PACKAGE,
+}
+
+impl CheckSource {
+    pub fn is_provider_check(&self) -> bool {
+        *self == CheckSource::PROVIDER_CHECK
+    }
 }
 
 /// The provider's details from a check. Every part is optional: a provider
@@ -999,6 +1032,9 @@ pub struct AccountCheckDetails {
     /// (`appsecret_proof`). Absent where it wasn't checked.
     #[serde(default)]
     pub app_secret: Option<AppSecretStatus>,
+    /// Where this check comes from. Absent in every check made here.
+    #[serde(default, skip_serializing_if = "CheckSource::is_provider_check")]
+    pub source: CheckSource,
 }
 
 /// Whether an account's Meta app secret matched its app.
@@ -1021,6 +1057,8 @@ pub struct AccountIdentity {
     #[serde(default)]
     pub ids: BTreeMap<String, String>,
 }
+
+const PROVIDER_ENDPOINT_ID: &str = "provider_endpoint";
 
 /// How many [`NumberChange`]s an account keeps.
 pub const NUMBER_CHANGES_KEPT: usize = 50;
@@ -1224,6 +1262,9 @@ pub struct AccountSummary {
     /// identity ([`AccountCheck::is_for`]).
     #[serde(default)]
     pub identity: Option<AccountIdentity>,
+    /// A deployment setting prevents sending on this account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routing_blocker: Option<ReadinessBlocker>,
     /// Public, non-secret label shown to voters (sender name, Page name).
     pub public_label: Option<String>,
     /// Messenger only: the Page voters open to connect.
@@ -1527,6 +1568,7 @@ impl EventMessagingConfig {
                     *purpose,
                     None,
                 );
+                readiness.blockers.extend(account.routing_blocker);
                 readiness.blockers.extend(callback_blocker(
                     channel,
                     *purpose,
@@ -1724,6 +1766,24 @@ impl MessageChannel {
     }
 }
 
+/// Which destination a supported sender uses. The fake address belongs to
+/// the deployment and is resolved at runtime.
+#[allow(non_camel_case_types)]
+#[derive(
+    Serialize, Deserialize, Debug, Display, PartialEq, Eq, Clone, Copy, Default,
+)]
+pub enum ProviderEndpoint {
+    #[default]
+    PROVIDER,
+    FAKE_PROVIDER,
+}
+
+impl ProviderEndpoint {
+    pub fn is_provider(&self) -> bool {
+        *self == Self::PROVIDER
+    }
+}
+
 /// Non-secret identifiers of a sending account, per provider. Stored in
 /// `messaging_account.sender`.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq, Clone)]
@@ -1731,6 +1791,11 @@ impl MessageChannel {
 #[allow(non_camel_case_types)]
 pub enum AccountSender {
     AWS_SES {
+        #[serde(
+            default,
+            skip_serializing_if = "ProviderEndpoint::is_provider"
+        )]
+        provider_endpoint: ProviderEndpoint,
         from_address: String,
         from_name: Option<String>,
         region: Option<String>,
@@ -1745,11 +1810,21 @@ pub enum AccountSender {
         server_url: String,
     },
     AWS_SNS {
+        #[serde(
+            default,
+            skip_serializing_if = "ProviderEndpoint::is_provider"
+        )]
+        provider_endpoint: ProviderEndpoint,
         sender_id: Option<String>,
         origination_number: Option<String>,
         region: Option<String>,
     },
     WHATSAPP_CLOUD_API {
+        #[serde(
+            default,
+            skip_serializing_if = "ProviderEndpoint::is_provider"
+        )]
+        provider_endpoint: ProviderEndpoint,
         business_account_id: String,
         phone_number_id: String,
         display_phone_number: String,
@@ -1762,6 +1837,11 @@ pub enum AccountSender {
         api_base_url: Option<String>,
     },
     MESSENGER_SEND_API {
+        #[serde(
+            default,
+            skip_serializing_if = "ProviderEndpoint::is_provider"
+        )]
+        provider_endpoint: ProviderEndpoint,
         page_id: String,
         page_name: Option<String>,
         page_username: Option<String>,
@@ -1770,6 +1850,11 @@ pub enum AccountSender {
         api_base_url: Option<String>,
     },
     VIBER_INFOBIP {
+        #[serde(
+            default,
+            skip_serializing_if = "ProviderEndpoint::is_provider"
+        )]
+        provider_endpoint: ProviderEndpoint,
         /// The account's Infobip API base URL.
         base_url: String,
         /// The Viber sender (service) name registered with Infobip.
@@ -1785,6 +1870,11 @@ pub enum AccountSender {
         content_mode: ViberContentMode,
     },
     WHATSAPP_INFOBIP {
+        #[serde(
+            default,
+            skip_serializing_if = "ProviderEndpoint::is_provider"
+        )]
+        provider_endpoint: ProviderEndpoint,
         /// The account's Infobip API base URL.
         base_url: String,
         /// The WhatsApp number registered with Infobip, in international
@@ -2019,10 +2109,67 @@ pub struct HttpApiSender {
 }
 
 impl AccountSender {
+    /// The stored endpoint choice, available only for providers with a simulator.
+    pub fn provider_endpoint(&self) -> Option<ProviderEndpoint> {
+        match self {
+            Self::AWS_SES {
+                provider_endpoint, ..
+            }
+            | Self::AWS_SNS {
+                provider_endpoint, ..
+            }
+            | Self::WHATSAPP_CLOUD_API {
+                provider_endpoint, ..
+            }
+            | Self::MESSENGER_SEND_API {
+                provider_endpoint, ..
+            }
+            | Self::VIBER_INFOBIP {
+                provider_endpoint, ..
+            }
+            | Self::WHATSAPP_INFOBIP {
+                provider_endpoint, ..
+            } => Some(*provider_endpoint),
+            Self::SMTP { .. } | Self::HTTP_API(_) | Self::CONSOLE {} => None,
+        }
+    }
+
+    pub fn set_provider_endpoint(&mut self, endpoint: ProviderEndpoint) {
+        match self {
+            Self::AWS_SES {
+                provider_endpoint, ..
+            }
+            | Self::AWS_SNS {
+                provider_endpoint, ..
+            }
+            | Self::WHATSAPP_CLOUD_API {
+                provider_endpoint, ..
+            }
+            | Self::MESSENGER_SEND_API {
+                provider_endpoint, ..
+            }
+            | Self::VIBER_INFOBIP {
+                provider_endpoint, ..
+            }
+            | Self::WHATSAPP_INFOBIP {
+                provider_endpoint, ..
+            } => *provider_endpoint = endpoint,
+            Self::SMTP { .. } | Self::HTTP_API(_) | Self::CONSOLE {} => {}
+        }
+    }
+
     /// What identifies the sender to its provider: a check of another
     /// identity says nothing about this one. Names, labels, API versions
     /// and templates are not part of it.
     pub fn identity(&self) -> AccountIdentity {
+        self.identity_for_endpoint(self.provider_endpoint().unwrap_or_default())
+    }
+
+    /// The identity of a check at the destination selected by the deployment.
+    pub fn identity_for_endpoint(
+        &self,
+        endpoint: ProviderEndpoint,
+    ) -> AccountIdentity {
         let ids: Vec<(&str, Option<&str>)> = match self {
             AccountSender::AWS_SES {
                 from_address,
@@ -2044,6 +2191,7 @@ impl AccountSender {
                 sender_id,
                 origination_number,
                 region,
+                ..
             } => vec![
                 ("sender_id", sender_id.as_deref()),
                 ("origination_number", origination_number.as_deref()),
@@ -2079,16 +2227,20 @@ impl AccountSender {
             ],
             AccountSender::HTTP_API(_) | AccountSender::CONSOLE {} => vec![],
         };
+        let mut ids: BTreeMap<_, _> = ids
+            .into_iter()
+            .filter_map(|(name, value)| {
+                let value = value?.trim();
+                (!value.is_empty())
+                    .then(|| (name.to_string(), value.to_string()))
+            })
+            .collect();
+        if endpoint == ProviderEndpoint::FAKE_PROVIDER {
+            ids.insert(PROVIDER_ENDPOINT_ID.to_string(), endpoint.to_string());
+        }
         AccountIdentity {
             provider: self.provider(),
-            ids: ids
-                .into_iter()
-                .filter_map(|(name, value)| {
-                    let value = value?.trim();
-                    (!value.is_empty())
-                        .then(|| (name.to_string(), value.to_string()))
-                })
-                .collect(),
+            ids,
         }
     }
 
@@ -2546,6 +2698,7 @@ mod tests {
             identity: None,
             public_label: Some(format!("{id} label")),
             messenger_page: None,
+            routing_blocker: None,
             callback_blockers: vec![],
         }
     }
@@ -2607,6 +2760,7 @@ mod tests {
 
     fn whatsapp_sender(phone_number_id: &str) -> AccountSender {
         AccountSender::WHATSAPP_CLOUD_API {
+            provider_endpoint: Default::default(),
             business_account_id: " 100 ".to_string(),
             phone_number_id: phone_number_id.to_string(),
             display_phone_number: "+1 555 0100".to_string(),
@@ -2709,6 +2863,7 @@ mod tests {
             })
         );
         let sns = AccountSender::AWS_SNS {
+            provider_endpoint: Default::default(),
             sender_id: Some("Elections".to_string()),
             origination_number: None,
             region: Some(" ".to_string()),
@@ -3600,6 +3755,50 @@ mod tests {
     }
 
     #[test]
+    fn fake_sender_choices_have_distinct_check_identities() {
+        use serde_json::json;
+
+        let senders = [
+            json!({"provider": "AWS_SES", "from_address": "sender@example.org"}),
+            json!({"provider": "AWS_SNS", "sender_id": "Sender"}),
+            json!({"provider": "WHATSAPP_CLOUD_API", "business_account_id": "1", "phone_number_id": "2", "display_phone_number": "+12345678", "api_version": "v23.0"}),
+            json!({"provider": "MESSENGER_SEND_API", "page_id": "1234", "api_version": "v23.0"}),
+            json!({"provider": "VIBER_INFOBIP", "base_url": "https://test.api.infobip.com", "sender": "Sender"}),
+            json!({"provider": "WHATSAPP_INFOBIP", "base_url": "https://test.api.infobip.com", "sender_number": "12345678"}),
+        ];
+        for mut wire in senders {
+            let real: AccountSender =
+                serde_json::from_value(wire.clone()).unwrap();
+            let real_identity = real.identity();
+            assert!(!real_identity.ids.contains_key("provider_endpoint"));
+            assert!(serde_json::to_value(&real)
+                .unwrap()
+                .get("provider_endpoint")
+                .is_none());
+
+            wire["provider_endpoint"] = json!("FAKE_PROVIDER");
+            let fake: AccountSender = serde_json::from_value(wire).unwrap();
+            let mut expected = real_identity.clone();
+            expected.ids.insert(
+                "provider_endpoint".to_string(),
+                "FAKE_PROVIDER".to_string(),
+            );
+            assert_eq!(fake.identity(), expected);
+            assert_eq!(
+                serde_json::to_value(&fake).unwrap()["provider_endpoint"],
+                "FAKE_PROVIDER"
+            );
+
+            let mut check = AccountCheck::default();
+            assert!(check.is_for(&real_identity));
+            assert!(!check.is_for(&fake.identity()));
+            check.details.identity = Some(fake.identity());
+            assert!(!check.is_for(&real_identity));
+            assert!(check.is_for(&fake.identity()));
+        }
+    }
+
+    #[test]
     fn configuration_round_trips_with_defaults() {
         let config: EventMessagingConfig = serde_json::from_str(
             r#"{"version":1,"channels":[{"channel":"SMS","account_id":"a"}]}"#,
@@ -3678,6 +3877,7 @@ mod tests {
     #[test]
     fn ses_receipts_need_the_notification_topic() {
         let ses = |topic: Option<&str>| AccountSender::AWS_SES {
+            provider_endpoint: Default::default(),
             from_address: "noreply@example.org".to_string(),
             from_name: None,
             region: None,

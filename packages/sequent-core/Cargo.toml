@@ -56,6 +56,7 @@ time = { version = "0.3", optional = true }
 # serializing
 hex = "0.4"
 base64 = "0.22"
+simple-rijndael = { version = "0.3.2", optional = true }
 
 # rust to json schema
 schemars = { version = "0.8", features = ["chrono"]}
@@ -190,6 +191,7 @@ rcgen = { version = "0.14", default-features = false, features = ["crypto", "rin
 ring = "0.17"
 
 [dev-dependencies]
+p256 = { version = "=0.14.0-rc.9", features = ["ecdsa"] }
 # Capture application logs in credential-confidentiality regressions.
 tracing-subscriber = "0.3"
 ptree = "0.5"
@@ -216,7 +218,7 @@ default_features = ["dep:electoral-log", "dep:num-bigint", "dep:tempfile", "dep:
 # Reading .xlsx into an election_config::sheet::Workbook. Separate from
 # default_features because admin-portal and voting-portal have no workbook to
 # read and should not pay for a spreadsheet parser in their bundle.
-election_config_xlsx = ["default_features", "dep:calamine", "dep:zip", "dep:avif-rust", "dep:oxideav-webp"]
+election_config_xlsx = ["default_features", "dep:calamine", "dep:zip", "dep:avif-rust", "dep:oxideav-webp", "dep:simple-rijndael"]
 # Rendering the base entity templates. Separate from `reports`, which also brings
 # a headless browser and three AWS SDKs; this needs only the template engine.
 election_config_templates = ["default_features", "areas", "dep:handlebars", "dep:png", "dep:zune-jpeg", "dep:zune-core"]

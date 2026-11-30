@@ -65,15 +65,27 @@ export const useMessagingAccounts = (
         {
             skip: !options.callbackStatus || options.skip || !tenantId || !role,
             context: roleContext(role),
+            fetchPolicy: "cache-and-network",
         }
+    )
+    const callbackData = callbacks?.messaging_callback_status
+    const deployment = useMemo(
+        () =>
+            callbackData && {
+                fake_provider_available: callbackData.fake_provider_available,
+                provider_policy: callbackData.provider_policy,
+                simulated_channels: callbackData.simulated_channels,
+            },
+        [callbackData]
     )
     const accounts = useMemo(
         () =>
             withCallbackStatus(
                 data?.sequent_backend_messaging_account ?? [],
-                callbacks?.messaging_callback_status?.accounts
+                callbackData?.accounts,
+                deployment ?? undefined
             ),
-        [data, callbacks]
+        [data, callbackData, deployment]
     )
     return {
         accounts,
@@ -81,5 +93,6 @@ export const useMessagingAccounts = (
         error,
         refetch,
         canRead: !!role,
+        deployment,
     }
 }

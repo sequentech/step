@@ -65,6 +65,14 @@ pub trait KeysCeremonies: Sync {
 
 /// Stored trustees of a tenant.
 pub trait KeysCeremonyTrustees: Sync {
+    /// Holds the tenant's trustee registrations back until the transaction
+    /// ends, so the trustees read after it keep their keys and custody. Other
+    /// holders of this shared lock go on.
+    fn lock_trustee_registration_shared(
+        &self,
+        tenant_id: &str,
+    ) -> impl Future<Output = Result<()>> + Send;
+
     fn trustees_by_name(
         &self,
         tenant_id: &str,

@@ -37,8 +37,9 @@ mod messaging_config;
 #[cfg(feature = "election_config_templates")]
 pub mod portable_messaging;
 
-/// AWS key pairs beside, never inside, a signed delivery: the sidecar, its
-/// signed commitment and the installation record seal.
+/// Messaging credentials (AWS key pairs, Infobip API keys) beside, never
+/// inside, a signed delivery: the sidecar, its signed commitment and the
+/// installation record seal.
 #[cfg(feature = "election_config_signing")]
 pub mod messaging_credentials;
 
@@ -98,6 +99,10 @@ pub mod manifest;
 #[cfg(feature = "election_config_archive")]
 pub mod package_contract;
 
+/// The message templates a package carries, as the platform stores them.
+#[cfg(feature = "election_config_archive")]
+pub mod package_templates;
+
 /// Tenant settings, role mappings, administrators and trustees' public keys,
 /// written for the Admin Portal settings zip.
 #[cfg(feature = "election_config_archive")]
@@ -134,6 +139,9 @@ pub mod import_problems;
 /// IVR's own rule, shared by the wizard, the bundle validator and the importer.
 pub mod ivr;
 pub mod legacy_names;
+/// Images a page names by an Internet address: the build's warning, and
+/// embedding one in a workbook as a `data:` address.
+pub mod page_images;
 pub mod paths;
 pub mod scanovate;
 
@@ -174,6 +182,9 @@ pub mod render;
     feature = "election_config_archive"
 ))]
 pub mod historical;
+
+#[cfg(feature = "election_config_templates")]
+mod historical_locations;
 pub mod report;
 pub mod schema;
 pub mod sheet;

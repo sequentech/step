@@ -128,6 +128,35 @@ class NoticeChannelTest {
     verifyNoInteractions(sms);
   }
 
+  /** An email notice harvest carries is the notice's email: its subject, text and HTML. */
+  @Test
+  void anEmailNoticeHandedToHarvestIsTheNoticesEmail() throws Exception {
+    when(realm.getDisplayName()).thenReturn("Synthetic Commission");
+    when(sender.getChannels()).thenReturn(Set.of(MessageChannel.EMAIL, MessageChannel.WHATSAPP));
+    FakeEmailTheme.install(
+        session,
+        Map.of(Utils.SEND_PENDING_EMAIL_SUBJECT, "{0}: enrollment pending"),
+        "realmName",
+        "rejectReasonKey");
+    enrolledWith(MessageChannel.EMAIL, "voter@example.test");
+    sendPending(Utils.MessageCourier.CHOSEN);
+
+    ArgumentCaptor<SendMessageRequest> request = ArgumentCaptor.forClass(SendMessageRequest.class);
+    verify(sender).send(request.capture());
+    assertEquals(MessageChannel.EMAIL, request.getValue().channel());
+    assertEquals("voter@example.test", request.getValue().destination());
+    assertEquals(
+        "Synthetic Commission: enrollment pending", request.getValue().content().subject());
+    assertEquals(
+        "text/pending-email.ftl Synthetic Commission INSUFFICIENT_INFORMATION",
+        request.getValue().content().text());
+    assertEquals(
+        "html/pending-email.ftl Synthetic Commission INSUFFICIENT_INFORMATION",
+        request.getValue().content().html());
+    assertEquals("messagePendingSms", request.getValue().templateKey());
+    verifyNoInteractions(sms);
+  }
+
   @Test
   void aFormFieldCannotChooseWhereNoticesGo() throws Exception {
     notes.put(MessagingAttributes.FORM_OTP_CHANNEL, MessageChannel.WHATSAPP.name());

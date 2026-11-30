@@ -15,6 +15,7 @@ use voting_crypto::signing::SigningKey;
 use voting_crypto::signing::VerificationKey;
 use voting_crypto::RecordSerialize;
 
+use crate::database_seal::BallotDatabaseSealManifest;
 use crate::messages::statement::Statement;
 use crate::messages::statement::StatementBody;
 use crate::messages::statement::StatementEventType;
@@ -784,7 +785,8 @@ impl Message {
 
     /// One entry of a signing step. The worker that posts the outbox calls
     /// it twice per step: for the USER entry with the person's user id and
-    /// username, and for the SYSTEM entry without them. `timestamp` is when
+    /// username, and for the SYSTEM entry with those of the person the step
+    /// is about, if it names one. `timestamp` is when
     /// the step happened (the outbox row's `occurred_at`), not when the
     /// entry is posted.
     #[allow(clippy::too_many_arguments)]
@@ -1083,6 +1085,38 @@ impl Message {
             manifest.ballots_in_box(),
         );
         Self::sign_ballot_box(head, body, sd, &manifest.election_id, &manifest.area_id)
+    }
+
+    /// The `BallotDatabaseSealed` entry of an election event whose ballot
+    /// boxes are all sealed (VOTE-FREEZE). Every field comes from the built
+    /// manifest, and the head's timestamp is its seal time. The row has no
+    /// election and no area.
+    pub fn ballot_database_sealed_message(
+        manifest: &BallotDatabaseSealManifest,
+        database_hash: Hash,
+        sd: &SigningData,
+    ) -> Result<Self> {
+        let body = StatementBody::BallotDatabaseSealed(
+            SealHash::new(database_hash),
+            manifest.boxes.len() as u64,
+            manifest.ballots_in_database,
+            manifest.ballots_counted(),
+        );
+        let mut head =
+            StatementHead::from_body(EventIdString(manifest.election_event_id.clone()), &body);
+        head.timestamp = manifest.sealed_at;
+        Message::sign(
+            Statement::new(head, body),
+            None,
+            sd.sender.as_ref(),
+            &sd.sender_name,
+            sd.system.as_ref(),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
     }
 
     /// The ERROR entry of a ballot box that could not be sealed; the box

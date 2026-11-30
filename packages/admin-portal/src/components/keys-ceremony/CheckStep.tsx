@@ -3,11 +3,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {IPermissions} from "@/types/keycloak"
 import {AuthContext} from "@/providers/AuthContextProvider"
-import {ServerCustodyError} from "@/services/serverCustody"
+import {
+    EServerCustodyFailure,
+    EServerCustodyPhase,
+    ETrusteeKeysUploadOrigin,
+    isSilentFailure,
+    offersStepUp,
+    ServerCustodyError,
+} from "@/services/serverCustody"
 import {useServerCustodyProof} from "./useServerCustodyProof"
 import {useMutation} from "@apollo/client"
-import React, {useCallback, useContext, useState} from "react"
-import {Alert, AlertTitle, Typography} from "@mui/material"
+import React, {useCallback, useContext, useEffect, useState} from "react"
+import {Alert, AlertTitle, Button, Typography} from "@mui/material"
 import ArrowForwardIosIcon from "@mui/icons-material/ArrowForwardIos"
 import ArrowBackIosIcon from "@mui/icons-material/ArrowBackIos"
 import {Trans, useTranslation} from "react-i18next"
@@ -27,7 +34,11 @@ import {
     type ICustodyProofAnswer,
     type ICustodyProofSubmission,
 } from "./useCustodyProofSigning"
-import {canTrusteeReconfirmCustody, IKeysCeremonyExecutionStatus} from "@/services/KeyCeremony"
+import {
+    canTrusteeReconfirmCustody,
+    IKeysCeremonyExecutionStatus,
+    isTrusteeKeysSealed,
+} from "@/services/KeyCeremony"
 import {EElectionEventCeremoniesPolicy} from "@sequentech/ui-core"
 
 export interface DownloadStepProps {
@@ -60,9 +71,11 @@ export const CheckStep: React.FC<DownloadStepProps> = ({
         election_event_id: electionEvent.id,
         keys_ceremony_id: currentCeremony.id,
     })
+    const keysSealed = isTrusteeKeysSealed(currentCeremony.status, authContext.trustee)
     const [verified, setVerified] = useState<boolean>(false)
     const [uploading, setUploading] = useState<boolean>(false)
     const [errors, setErrors] = useState<String | null>(null)
+    const [failure, setFailure] = useState<EServerCustodyFailure | null>(null)
 
     const [confirmKeyCustodyMutation] = useMutation<
         ConfirmKeyCustodyMutation,
@@ -91,10 +104,56 @@ export const CheckStep: React.FC<DownloadStepProps> = ({
         ),
     })
 
-    const uploadCustodyProof = async (files: FileList | null) => {
+    const showFailure = (exception: unknown) => {
+        setUploading(false)
+        setFailure(exception instanceof ServerCustodyError ? exception.reason : null)
+        setErrors(
+            exception instanceof ServerCustodyError
+                ? exception.message
+                : t("keysGeneration.checkStep.errorUploading", {error: String(exception)})
+        )
+    }
+    const submitCustodyFile = async (fileContent: string, origin: ETrusteeKeysUploadOrigin) => {
+        try {
+            setUploading(true)
+            const checked = await custodyProofSigning.check(
+                await serverCustody.resolve(fileContent, origin)
+            )
+            setUploading(false)
+            if (checked === CustodyProofCheck.Invalid) {
+                setErrors(t("keysGeneration.checkStep.errorUploading", {error: "empty"}))
+            } else if (checked === CustodyProofCheck.Verified) {
+                setVerified(true)
+            }
+        } catch (exception) {
+            if (isSilentFailure(exception)) return
+            showFailure(exception)
+        }
+    }
+    const resetUpload = () => {
         setErrors(null)
+        setFailure(null)
         setVerified(false)
         setUploading(false)
+    }
+    // The upload saved before the member signed in again continues on return.
+    useEffect(() => {
+        if (!serverCustody.savedUpload) return
+        resetUpload()
+        void submitCustodyFile(serverCustody.savedUpload, ETrusteeKeysUploadOrigin.Resumed)
+    }, [serverCustody.savedUpload])
+    const signInAgain = async () => {
+        resetUpload()
+        setUploading(true)
+        try {
+            await serverCustody.signInAgain()
+        } catch (exception) {
+            showFailure(exception)
+        }
+    }
+
+    const uploadCustodyProof = async (files: FileList | null) => {
+        resetUpload()
         if (!files || files.length === 0) {
             setErrors(t("keysGeneration.checkStep.noFileSelected"))
             return
@@ -108,31 +167,18 @@ export const CheckStep: React.FC<DownloadStepProps> = ({
                 fileReader.readAsText(file)
             })
         }
+        let fileContent: string
         try {
-            const fileContent = await readFileContent(firstFile)
-            if (fileContent == null) {
-                setErrors(t("keysGeneration.checkStep.noFileSelected"))
-                return
-            }
-            setUploading(true)
-            const checked = await custodyProofSigning.check(
-                await serverCustody.resolve(fileContent)
-            )
-            setUploading(false)
-            if (checked === CustodyProofCheck.Invalid) {
-                setErrors(t("keysGeneration.checkStep.errorUploading", {error: "empty"}))
-            } else if (checked === CustodyProofCheck.Verified) {
-                setVerified(true)
-            }
+            fileContent = await readFileContent(firstFile)
         } catch (exception) {
-            if (exception instanceof ServerCustodyError && exception.reason === "cancelled") return
-            setUploading(false)
-            setErrors(
-                exception instanceof ServerCustodyError
-                    ? exception.message
-                    : t("keysGeneration.checkStep.errorUploading", {error: String(exception)})
-            )
+            showFailure(exception)
+            return
         }
+        if (fileContent == null) {
+            setErrors(t("keysGeneration.checkStep.noFileSelected"))
+            return
+        }
+        await submitCustodyFile(fileContent, ETrusteeKeysUploadOrigin.Member)
     }
     return (
         <>
@@ -159,12 +205,20 @@ export const CheckStep: React.FC<DownloadStepProps> = ({
                                     {t("keysGeneration.checkStep.reconfirmDescription")}
                                 </Typography>
                             )}
-                            {t("keysGeneration.serverCustody.uploadInstructions")}
+                            {t(
+                                keysSealed
+                                    ? "keysGeneration.serverCustody.sealedUploadInstructions"
+                                    : "keysGeneration.serverCustody.uploadInstructions"
+                            )}
                         </Alert>
                     )}
                     <Typography variant="body1">
                         <Trans
-                            i18nKey="keysGeneration.checkStep.subtitle"
+                            i18nKey={
+                                keysSealed
+                                    ? "keysGeneration.checkStep.sealedSubtitle"
+                                    : "keysGeneration.checkStep.subtitle"
+                            }
                             values={{name: authContext.username}}
                         ></Trans>
                     </Typography>
@@ -180,9 +234,19 @@ export const CheckStep: React.FC<DownloadStepProps> = ({
                                 {errors}
                             </WizardStyles.ErrorMessage>
                         ) : null}
-                        {serverCustody.waiting && !errors ? (
+                        {errors && offersStepUp(failure) ? (
+                            <Button variant="outlined" onClick={signInAgain}>
+                                {t("keysGeneration.serverCustody.signInAgainButton")}
+                            </Button>
+                        ) : null}
+                        {serverCustody.phase === EServerCustodyPhase.Waiting && !errors ? (
                             <Typography role="status">
                                 {t("keysGeneration.serverCustody.waiting")}
+                            </Typography>
+                        ) : null}
+                        {serverCustody.phase === EServerCustodyPhase.SigningIn && !errors ? (
+                            <Typography role="status">
+                                {t("keysGeneration.serverCustody.stepUpRedirect")}
                             </Typography>
                         ) : null}
                         {custodyProofSigning.waiting && !errors ? (

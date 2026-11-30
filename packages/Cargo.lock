@@ -7924,6 +7924,7 @@ dependencies = [
  "vsc",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "zeroize",
 ]
 
 [[package]]
@@ -9510,6 +9511,7 @@ dependencies = [
  "openid",
  "ordered-float 5.1.0",
  "oxideav-webp",
+ "p256 0.14.0-rc.9",
  "phf 0.11.3",
  "png 0.18.0",
  "printpdf",
@@ -9536,6 +9538,7 @@ dependencies = [
  "sha1",
  "sha2 0.10.9",
  "sha256",
+ "simple-rijndael",
  "strum 0.27.2",
  "strum_macros 0.27.2",
  "tempfile",
@@ -9974,6 +9977,12 @@ name = "simdutf8"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
+
+[[package]]
+name = "simple-rijndael"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "843fc9945b08a629a18fb7eaf7d76d9e2ef2fa628c5ea1b7782627fc21bb2285"
 
 [[package]]
 name = "simple_asn1"
@@ -11400,7 +11409,9 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "aws-lc-rs",
  "clap",
+ "jsonwebtoken",
  "protocol-board",
  "reqwest 0.12.24",
  "serde",
@@ -11817,6 +11828,7 @@ dependencies = [
  "braid",
  "ed25519",
  "hex",
+ "p256 0.14.0-rc.9",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -12695,6 +12707,7 @@ dependencies = [
  "openssl",
  "ordered-float 5.1.0",
  "ouroboros 0.18.5",
+ "p256 0.14.0-rc.9",
  "pgmq-broker",
  "postgres-openssl",
  "protocol-board",

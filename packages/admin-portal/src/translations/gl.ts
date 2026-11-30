@@ -71,7 +71,60 @@ const galegoTranslation: TranslationType = {
                 "no-tenant": "O ficheiro debe indicar o seu tenant (tenant_id).",
             },
         },
-        configurationPackage: englishTranslation.translations.configurationPackage,
+        configurationPackage: {
+            ...englishTranslation.translations.configurationPackage,
+            reset: {
+                title: "Zona de perigo",
+                explain:
+                    "Restablecer devolve este inquilino a como estaba antes do seu primeiro paquete de configuración: elimínanse os seus eventos electorais, votantes, axustes importados, contas de persoal e os ficheiros que usan, para poder importar de novo o paquete e a súa lista de asinantes. Consérvanse o rexistro propio do inquilino e a constancia deste restablecemento.",
+                unfinished:
+                    "Un restablecemento deste inquilino non rematou. O inquilino non admite cambios ata que remate: execútao de novo para rematalo.",
+                noBaselineHint:
+                    "O restablecemento está dispoñible para inquilinos que non tiñan ningún evento electoral cando se subiu o seu primeiro paquete de configuración, despois de introducir esta función.",
+                open: "Restablecer inquilino…",
+                finish: "Rematar o restablecemento…",
+                dialogTitle: "Restablecer o inquilino",
+                loading: "Comprobando que eliminaría un restablecemento…",
+                running:
+                    "Restablecendo o inquilino. Pode tardar uns minutos; mantén esta xanela aberta para ver o resultado.",
+                succeeded:
+                    "O inquilino restableceuse. Podes importar de novo o paquete de configuración e a súa lista de asinantes.",
+                failed: "O restablecemento non rematou. O inquilino segue bloqueado ata que remate un: execútao de novo.",
+                previewFailed: "Non se puido ler que borraría un restablecemento.",
+                retry: "Tentar de novo",
+                unknown:
+                    "Non se pode ler o progreso do restablecemento, así que non se sabe se rematou. Compróbao de novo, ou pecha e volve abrir esta páxina.",
+                checkAgain: "Comprobar de novo",
+                willDelete:
+                    "Eliminaranse {{events}} evento(s) electoral(is) e {{rows}} rexistro(s), cos seus votantes, papeletas, rexistros, ficheiros e dominios de acceso. Non se pode desfacer.",
+                keeps: "Consérvase: o propio inquilino, o seu rexistro, a súa configuración de sinatura e as contas de persoal e axustes que tiña antes do seu primeiro paquete de configuración.",
+                freshLogin:
+                    "Inicia sesión de novo para confirmar a túa identidade antes de restablecer.",
+                signIn: "Iniciar sesión de novo",
+                erasePhrase:
+                    "Emitíronse ou seláronse papeletas. Para borralas tamén, escribe {{phrase}}",
+                confirmLabel: "Escribe {{slug}} para confirmar",
+                confirm: "Restablecer inquilino",
+                cancel: "Cancelar",
+                close: "Pechar",
+                noTask: "O servidor non devolveu a tarefa de restablecemento.",
+                refusal: {
+                    disabled: "Os restablecementos están desactivados neste despregamento.",
+                    super_admin_tenant:
+                        "O inquilino de administración non se pode restablecer mentres existan outros inquilinos.",
+                    no_baseline:
+                        "Non se rexistrou o estado previo á importación deste inquilino: o seu primeiro paquete de configuración importouse antes de que existisen os restablecementos, ou xa tiña entón un evento electoral.",
+                    nothing_to_reset: "Aínda non se importou nada neste inquilino.",
+                    task_running: "Agarda a que remate a tarefa en curso: {{name}}.",
+                    voting_open: "A votación está aberta en {{event}}. Péchaa primeiro.",
+                    locked_down: "{{event}} está bloqueado.",
+                    ballots:
+                        "Emitíronse ({{cast}}) ou seláronse ({{sealed}}) papeletas. Este despregamento non permite borralas.",
+                    ballots_overridable:
+                        "Emitíronse ({{cast}}) ou seláronse ({{sealed}}) papeletas. Escribe a frase de abaixo para borralas tamén.",
+                },
+            },
+        },
         ballotPrivacy: englishTranslation.translations.ballotPrivacy,
         readiness: {
             close: "Pechar",
@@ -99,10 +152,57 @@ const galegoTranslation: TranslationType = {
             noDetail: "O servidor non deu máis detalle sobre esta comprobación.",
             reasons: "Por que fallou",
             noArea: "ningunha área ou unha área descoñecida",
+            rehearsal: {
+                label: "Comparación",
+                readOnly:
+                    "Comparación de ensaio só de lectura. Non se escribe nada en ningún evento nin se rexistra preparación.",
+                modes: {
+                    production: "Preparación de produción (asinada)",
+                    rehearsal_ert_stl: "Ensaio: ERT e STL (só lectura)",
+                    rehearsal_official_ert: "Ensaio: oficial e ERT (só lectura)",
+                    rehearsal_official_stl: "Ensaio: oficial e STL (só lectura)",
+                },
+                roles: {
+                    official: "Evento oficial",
+                    tested: "Evento de proba",
+                    ert: "Evento ERT",
+                    stl: "Evento STL",
+                },
+                verdicts: {
+                    consistent:
+                        "Comparación de ensaio coherente. Non é unha verificación de preparación.",
+                    inconsistent:
+                        "Comparación de ensaio incoherente. Resolva os achados e execútea de novo.",
+                    not_verified:
+                        "Non verificado. A evidencia dispoñible non pode probar esta comparación.",
+                },
+                chips: {
+                    consistent: "Coherente",
+                    inconsistent: "Incoherente",
+                    not_verified: "Non verificado",
+                },
+                checks: {
+                    configuration: "Mesma configuración asinada aprobada, importada por separado",
+                    own_census: "Censo certificado propio de cada evento",
+                    census_subset: "O censo STL é un subconxunto do censo oficial",
+                    lifecycle: "Ciclo de vida: oficial intacto, ensaios pechados",
+                    seal: "Publicación e selos propios de cada ensaio",
+                },
+                findings: {
+                    revision_not_distinct:
+                        "Ambos eventos teñen a revisión de paquete {{revision}}; cada un necesita a súa propia revisión importada por separado.",
+                    subset_area_exceeds:
+                        "O censo STL ten {{stl}} votantes en {{area}}, máis que os {{official}} do censo oficial certificado.",
+                    subset_not_verified:
+                        "Subconxunto non verificado: as importacións certificadas só rexistran hashes de ficheiro e recontos por área. Non hai identidade estable de votante, rexistro certificado de pertenza nin selección aprobada de votantes STL que probe que cada votante STL é votante oficial.",
+                },
+            },
             eventRoles: {
                 official: "oficial",
                 tested: "de proba",
                 both: "ambos",
+                ert: "ERT",
+                stl: "STL",
             },
             scope: {
                 event: "O evento {{event}}",
@@ -984,6 +1084,7 @@ const galegoTranslation: TranslationType = {
                 PseudonymResolved: "Pseudónimo resolto",
                 ForensicRead: "Lectura forense",
                 CastVoteSealKeyPublished: "Publicación da chave de cifrado dos votos emitidos",
+                BallotDatabaseSealed: "Base de datos de votos selada",
             },
             signingActivity: {
                 row: {
@@ -996,6 +1097,7 @@ const galegoTranslation: TranslationType = {
                     expired: "Caducou a solicitude de sinatura para {{action}}",
                     rejected: "Rexeitouse a sinatura",
                     progress: "({{approved}} de {{required}})",
+                    reference: "referencia {{reference}}",
                 },
             },
             scheduledOutcome: {
@@ -1294,7 +1396,7 @@ const galegoTranslation: TranslationType = {
                 sealed: "A votación pechouse ás {{closed}}. As urnas están seladas: non se pode engadir, cambiar nin borrar ningunha papeleta.",
                 failed: "A votación pechouse ás {{closed}}. Non se puido selar unha urna: segue bloqueada e a incidencia está nos rexistros.",
                 closedBySignatures:
-                    "Pechada por {{names}} cos seus certificados, código de sinatura {{code}}.",
+                    "Pechada coas sinaturas de {{names}}, código de sinatura {{code}}.",
                 closedByUser: "Pechada por {{username}}.",
                 closedBySchedule: "Pechada polo peche programado da votación.",
                 column: {
@@ -1516,6 +1618,7 @@ const galegoTranslation: TranslationType = {
                 },
                 name: "Nome",
                 alias: "Alias",
+                externalId: "ID externo",
                 description: "Descrición",
                 startDateTime: "Data e Hora de Inicio",
                 endDateTime: "Data e Hora de Fin",
@@ -1591,6 +1694,11 @@ const galegoTranslation: TranslationType = {
                     },
                 },
                 lockdownState: {
+                    scheduleEnd: "Programar o fin do bloqueo",
+                    replaceEnd: "Cambiar o fin programado",
+                    cancelEnd: "Cancelar o fin programado",
+                    ambiguousEnd: "O fin do bloqueo pendente non é válido ou é ambiguo.",
+                    cancelInvalidEnds: "Cancelar todos os fins de bloqueo pendentes",
                     since: "Bloqueado desde {{date}}.",
                     scheduledEnd: "Fin do bloqueo programado para {{date}}.",
                     endScheduled: "Hai un fin do bloqueo programado.",
@@ -2438,6 +2546,8 @@ const galegoTranslation: TranslationType = {
                 "tenant-read": "Leer Inquilino",
                 "tenant-write": "Editar Inquilino",
                 "tenant-delete": "Eliminar Inquilino",
+                "tenant-reset":
+                    "Restablecer o inquilino a antes do seu primeiro paquete de configuración",
                 "election-event-create": "Crear Evento Electoral",
                 "election-event-read": "Leer Evento Electoral",
                 "election-event-write": "Editar Evento Electoral",
@@ -3162,24 +3272,68 @@ const galegoTranslation: TranslationType = {
         },
         keysGeneration: {
             ...englishTranslation.translations.keysGeneration,
+            startStep: {
+                ...englishTranslation.translations.keysGeneration.startStep,
+                one: "<strong>Descarga</strong> o ficheiro de custodia.",
+                sealedTwo:
+                    "Garda dúas copias do teu <strong>ficheiro de custodia</strong> en lugares seguros distintos.",
+                sealedThree:
+                    "<strong>Volve cargalo</strong> e inicia sesión de novo co teu segundo factor; o teu servidor custodio abre as claves e crea unha proba de custodia asinada. Completa calquera sinatura de aprobación requirida.",
+            },
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
+                subtitle:
+                    "Garda este ficheiro de custodia para confirmar a custodia e para os recontos futuros:",
+                downloaded: "Ficheiro de custodia descargado correctamente.",
+                sealing:
+                    "O teu ficheiro de custodia estase a preparar. A descarga comezará en canto estea listo…",
+                sealingTimeout:
+                    "O teu ficheiro de custodia aínda non está listo. Volve tentar a descarga nuns minutos.",
                 title: "Descargar ficheiro de custodia",
                 downloadButton: "Descargar ficheiro de custodia",
                 confirmdDialog: {
                     ...englishTranslation.translations.keysGeneration.downloadStep.confirmdDialog,
+                    sealedDescription:
+                        "Garda dúas copias do ficheiro de custodia en lugares seguros distintos. Sen el, o teu custodio non poderá participar nun reconto.",
                     title: "Gardar o ficheiro de custodia",
                 },
             },
             checkStep: {
                 ...englishTranslation.translations.keysGeneration.checkStep,
                 subtitle: "Carga o ficheiro de custodia gardado ou unha proba de custodia asinada:",
+                sealedSubtitle: "Carga o ficheiro de custodia gardado:",
                 required: "É necesario confirmar a custodia",
                 reconfirmButton: "Confirmar de novo a custodia (opcional)",
                 reconfirmDescription:
                     "A túa custodia xa está confirmada. Esta confirmación adicional é opcional.",
             },
             serverCustody: {
+                stepUpRedirect: "Levámoste a iniciar sesión de novo co teu segundo factor…",
+                stepUpRequired:
+                    "Inicia sesión de novo co teu segundo factor para abrir o teu ficheiro de custodia.",
+                signInAgain:
+                    "O teu inicio de sesión xa non permite abrir o teu ficheiro de custodia. Inicia sesión de novo para continuar.",
+                signInAgainButton: "Iniciar sesión de novo",
+                fileRefused:
+                    "O HSM negouse a abrir este ficheiro para ti. Comproba que é o ficheiro de custodia do teu custodio.",
+                fileDamaged:
+                    "Este ficheiro de custodia está danado ou non se creou para as claves do teu custodio. Carga unha das túas copias gardadas.",
+                keysNotHeld:
+                    "O teu servidor custodio non ten as claves que precisa este paso. Pídelle a un operador que o revise.",
+                hsmUnavailable:
+                    "O HSM non puido abrir agora o teu ficheiro de custodia. Téntao de novo nuns minutos.",
+                wrongFile:
+                    "Este non é o ficheiro de custodia do teu custodio para esta cerimonia de claves.",
+                custodyMismatch:
+                    "Este ficheiro non corresponde ao xeito en que o teu custodio garda as claves. Carga o ficheiro de custodia que descargaches na cerimonia de claves.",
+                sealedKeysPending:
+                    "O teu ficheiro de custodia aínda se está a preparar. Téntao de novo nun minuto.",
+                sealedDownloadInstructions:
+                    "Este ficheiro de custodia contén as claves do teu custodio, cifradas polo HSM da plataforma. Non serve sen ese HSM e sen o teu inicio de sesión co segundo factor. Garda dúas copias en lugares seguros distintos; sen el, o teu custodio non poderá participar nun reconto.",
+                sealedUploadInstructions:
+                    "Carga o teu ficheiro de custodia gardado. Iniciarás sesión de novo co teu segundo factor; despois a plataforma abrirao e confirmará a túa custodia.",
+                sealedTallyInstructions:
+                    "Carga o ficheiro de custodia gardado durante a cerimonia de claves. Iniciarás sesión de novo co teu segundo factor; despois a plataforma abrirao para este reconto.",
                 recoveryInstructions:
                     "Se importou este evento electoral ou perdeu o ficheiro gardado, descargue aquí o ficheiro de custodia actual. Gárdeo e logo cárgueo a continuación.",
                 fileFormat: "Formato admitido: JSON",
@@ -3787,7 +3941,7 @@ const galegoTranslation: TranslationType = {
                 error_preview: "Erro ao previsualizar a publicación",
                 diff: "Renderizar todos os cambios pode facer que a páxina non responda. ¿Estás seguro de que queres continuar?",
                 confirmation:
-                    "A acción que estás a piques de realizar é sensible e require confirmación. Por favor, introduce o teu contrasinal para continuar con {{action}}.",
+                    "A acción que estás a piques de realizar é sensible e require confirmación. Por favor, inicia sesión de novo co teu segundo factor para continuar con {{action}}.",
                 stopSealNotYet:
                     "Estás a piques de deter o período de votación. {{holding}} ¿Estás seguro de que queres continuar?",
                 sealHolding_one:
@@ -4247,6 +4401,7 @@ const galegoTranslation: TranslationType = {
                     title: "Aquí non hai nada",
                     text: "As inscricións con este estado aparecerán aquí. Probe con outra busca ou outro estado.",
                 },
+                reference: "Referencia {{reference}}",
                 searchHelp:
                     "Un nome, un correo electrónico ou un número de identificación, ou a referencia de soporte que se lle deu ao votante, como Q5KW-8RFX.",
                 referenceError: "Non se puido buscar a referencia de soporte.",
@@ -4350,6 +4505,9 @@ const galegoTranslation: TranslationType = {
                 compareJoint:
                     "Para permisos de conducir, libretas de mariño e pasaportes lidos polo escáner, o nome e o segundo nome compáranse xuntos.",
                 applicationId: "ID da solicitude",
+                supportReference: "Referencia de soporte",
+                enrolledVoter: "Votante inscrito",
+                openVoter: "Amosar este votante na lapela Votantes",
                 copy: "Copiar",
                 copied: "Copiado",
                 approve: "Aprobar a inscrición",
@@ -5257,7 +5415,7 @@ const galegoTranslation: TranslationType = {
                 register: "Rexistrar a miña chave de sinatura",
                 phase: {
                     "setup-available":
-                        "Configura a túa chave de sinatura para este posto. Primeiro verifica o contrasinal e o código dun só uso.",
+                        "Configura a túa chave de sinatura para este posto. Primeiro verifica o teu segundo factor.",
                     "waiting-for-setup-gold":
                         "Continúa o inicio de sesión para verificar a túa identidade nesta configuración.",
                     "setup-confirmation-required":
@@ -5270,6 +5428,7 @@ const galegoTranslation: TranslationType = {
                         "Un administrador debe revisar esta configuración. Non se rexistrou ningunha aprobación.",
                 },
             },
+            serverHeld: englishTranslation.translations.signing.serverHeld,
             operational: englishTranslation.translations.signing.operational,
             terms: {
                 post: "Posto",
@@ -5597,6 +5756,7 @@ const galegoTranslation: TranslationType = {
                 statusCount: "{{status}} · {{count}} de {{total}}",
                 expires: "Caduca {{time}}",
                 lastSignatureBy: "{{name}}, {{time}}",
+                serverHeldKey: "Coa chave gardada no servidor",
                 empty: "Aínda non hai solicitudes de sinatura.",
                 columns: {
                     request: "Solicitude",
@@ -6435,8 +6595,24 @@ const galegoTranslation: TranslationType = {
             needsSavingAgain: "Hai que volver gardar a configuración.",
             needsSavingAgainHelp:
                 "Copiouse do almacenamento anterior e non superou as comprobacións que fai un gardado. Corrixa os problemas que se mostran e volva gardala.",
+            missingTemplates: {
+                title: "Algunhas mensaxes non chegarán aos votantes",
+                channel:
+                    "{{channel}} só envía modelos aprobados e non ten ningún para: {{messages}}. Os votantes que usan {{channel}} non recibirán estas mensaxes.",
+                help: "Engada un modelo para cada unha en Modelos aprobados, ou un predeterminado para o propósito. O predeterminado úsase para cada mensaxe sen modelo propio, así que os seus marcadores deben servir para todas elas.",
+            },
         },
         messaging: {
+            providerChoice: {
+                accountsSimulated:
+                    "As contas marcadas como Provedor simulado envían mensaxes simuladas.",
+                fake: "Provedor simulado",
+                useFake: "Usar o provedor simulado",
+                useReal: "Usar o provedor real",
+                forced: "Esta instalación simula todas as mensaxes",
+                switchNeedsCredentials: "O cambio require credenciais",
+                keepCurrent: "Manter o provedor actual",
+            },
             channel: {
                 EMAIL: "Correo electrónico",
                 SMS: "SMS",
@@ -6486,6 +6662,7 @@ const galegoTranslation: TranslationType = {
                 NEEDS_APPROVED_TEMPLATE: "Precisa un modelo aprobado",
                 UNSUPPORTED_PROVIDER: "Provedor non compatible: substitúa esta conta",
                 CALLBACK_NOT_CONFIGURED: "Enderezo de retorno non configurado",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Esta instalación non ten un provedor simulado",
                 REPORT_CREDENTIALS_MISSING: "Credenciais de informes non xeradas",
             },
             readiness: {
@@ -6701,6 +6878,7 @@ const galegoTranslation: TranslationType = {
                 NOT_SUBSCRIBED: "A aplicación non está subscrita á páxina",
                 NUMBER_STATUS_NOT_READ: "Non se puido ler o estado do número",
                 CALLBACK_NOT_CONFIGURED: "Enderezo de retorno non configurado",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Esta instalación non ten un provedor simulado",
                 UNSUPPORTED_PROVIDER: "Provedor non compatible: substitúa esta conta",
                 CREDENTIALS_FOLLOW_ENDPOINT: "Volva introducir as credenciais para o novo enderezo",
                 NO_CONTACT_CHANNEL: "Sen canle de contacto",
@@ -6900,6 +7078,9 @@ const galegoTranslation: TranslationType = {
                 cancel: "Cancelar",
                 close: "Pechar",
                 channelHelp: "Non se pode cambiar despois de crear a conta.",
+                saveAnyway: "Gardar igualmente",
+                saveAnywayHelp:
+                    "Gardar igualmente garda as novas credenciais sen comprobalas co provedor. A conta queda como está ata que se volva comprobar: compróbea cando se poida contactar co provedor.",
             },
             field: {
                 name: "Nome da conta",

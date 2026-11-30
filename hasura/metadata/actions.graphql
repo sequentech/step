@@ -16,6 +16,7 @@ type Mutation {
     ): PluginsRouteOutput!
     request_server_custody(object: jsonb!): jsonb!
     submit_trustee_action_result(result: jsonb!): TrusteeReportOutput!
+    register_trustee_keys(registration: jsonb!): TrusteeKeysRegistrationOutput!
 }
 
 type Query {
@@ -75,6 +76,10 @@ type TrusteeReportOutput {
     accepted: Boolean!
 }
 
+type TrusteeKeysRegistrationOutput {
+    status: String!
+}
+
 type Query {
     get_ballot_files_urls(election_event_id: String!): jsonb!
 }
@@ -106,6 +111,7 @@ type Mutation {
     readiness_check(
         official_event_id: String!
         tested_event_id: String!
+        comparison: ReadinessComparison
     ): jsonb!
 }
 
@@ -329,6 +335,18 @@ type Mutation {
 
 type Mutation {
     delete_tenant(tenant_id: String!): DeleteTenant
+}
+
+type Query {
+    tenant_reset_preview(tenant_id: String!): jsonb!
+}
+
+type Mutation {
+    reset_tenant(
+        tenant_id: String!
+        confirmation: String!
+        erase_ballots_confirmation: String
+    ): jsonb!
 }
 
 type Mutation {
@@ -792,6 +810,7 @@ type Mutation {
 type Mutation {
     apply_configuration_package(
         encrypted_payload_sha256: String
+        keep_messaging_providers: [String!]
         preview_task_id: uuid
         tenant_id: String!
         document_id: String!
@@ -842,6 +861,13 @@ type Mutation {
         ballot_id: String!
         content: String!
     ): ReceiveBallotOutput
+}
+
+type Mutation {
+    issue_voter_credential(
+        election_id: uuid!
+        voter_signing_pk: String!
+    ): IssueVoterCredentialOutput
 }
 
 type Mutation {
@@ -1122,6 +1148,17 @@ enum ReportEncryptionPolicy {
     configured_password
 }
 
+"""
+Absent or production is the strict check that alone can sign ReadinessVerified.
+The rehearsal modes are read-only comparisons and never write.
+"""
+enum ReadinessComparison {
+    production
+    rehearsal_ert_stl
+    rehearsal_official_ert
+    rehearsal_official_stl
+}
+
 enum OrderDirection {
     asc
     desc
@@ -1192,6 +1229,7 @@ input CreateElectionEventInput {
     annotations: jsonb
     tenant_id: String!
     name: String!
+    external_id: String
     description: String
     presentation: jsonb
     bulletin_board_reference: jsonb
@@ -1786,6 +1824,10 @@ type InsertCastVoteOutput {
     voter_id_string: String
     election_event_id: uuid!
     ballot_id: String
+}
+
+type IssueVoterCredentialOutput {
+    voter_credential: jsonb!
 }
 
 type ReceiveBallotOutput {
@@ -2843,6 +2885,14 @@ type Mutation {
 }
 
 type Mutation {
+    signingApproveServerHeld(request_id: uuid!): SigningApproveOutput!
+}
+
+type Query {
+    signingServerHeldSigning: SigningServerHeldSigningOutput!
+}
+
+type Mutation {
     signingOpenFailure(
         request_id: uuid!
         file_name: String!
@@ -2912,6 +2962,10 @@ type SigningApproveOutput {
 
 type SigningRequestIdOutput {
     request_id: uuid!
+}
+
+type SigningServerHeldSigningOutput {
+    availability: String!
 }
 
 type SigningExportOutput {
@@ -3120,6 +3174,7 @@ type Mutation {
         provider_approval: String
         is_default: Boolean
         credentials: jsonb
+        credentials_check: String
     ): MessagingAccountOutput
 }
 
@@ -3256,6 +3311,9 @@ type MessagingAccountChangeImpactOutput {
 
 type MessagingCallbackStatusOutput {
     accounts: [MessagingAccountCallbackStatus!]!
+    fake_provider_available: Boolean!
+    provider_policy: String!
+    simulated_channels: [String!]
 }
 
 type MessagingFakeProviderMessagesOutput {

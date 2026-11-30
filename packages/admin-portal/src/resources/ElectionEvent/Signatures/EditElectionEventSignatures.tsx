@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-import React, {useContext} from "react"
+import React, {useContext, useEffect} from "react"
 import {AuthContext} from "@/providers/AuthContextProvider"
+import {useOptionalSigningRequest} from "@/hooks/useSignedAction"
 import {SettingsContext} from "@/providers/SettingsContextProvider"
 import {localOfficerSettings} from "@/lib/signing/localInitializeOfficerApi"
 import {directHsmApprovalBuild} from "@/lib/signing/operationalApprovalPolicy"
@@ -27,6 +28,10 @@ export const EditElectionEventSignatures: React.FC = () => {
     const access = useSignaturesAccess()
     const auth = useContext(AuthContext)
     const {globalSettings} = useContext(SettingsContext)
+    const checkServerHeldSigning = useOptionalSigningRequest()?.checkServerHeldSigning
+    useEffect(() => {
+        checkServerHeldSigning?.()
+    }, [checkServerHeldSigning])
     const localOfficerReturn =
         access.certificatesRegister &&
         Boolean(localOfficerSettings(window.location.origin, auth.tenantId, globalSettings))

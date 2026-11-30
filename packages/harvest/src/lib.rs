@@ -71,7 +71,15 @@ pub async fn rocket() -> rocket::Rocket<rocket::Build> {
     dotenv().ok();
     init_log_with_filter(true, services::request_logging::enabled);
 
+    let dispatcher = windmill::services::messaging::dispatch::Dispatcher::global()
+        .await
+        .expect("Verify messaging provider configuration before starting Harvest");
+
     let services = HarvestServices::production();
+    routes::fake_provider::warn_if_unmounted(
+        services.messaging_fake_provider_routes,
+        dispatcher.endpoints.fake_provider.as_deref(),
+    );
     let policy =
         services.databases.hasura().await.get().await.expect(
             "The shared operational signing database must be available",
@@ -181,6 +189,7 @@ fn build_application_with(
                 routes::ballot_checks::locate_ballot,
                 routes::insert_cast_vote::insert_cast_vote,
                 routes::receive_ballot::receive_ballot,
+                routes::voter_credential::issue_voter_credential,
                 routes::audit_ballot::audit_ballot,
                 routes::cast_ballot::cast_ballot,
                 routes::fetch_document::fetch_document,
@@ -214,6 +223,8 @@ fn build_application_with(
                 routes::insert_election_event::import_election_event_f,
                 routes::delete_election_event::delete_election_event_f,
                 routes::delete_tenant::delete_tenant_f,
+                routes::reset_tenant::tenant_reset_preview,
+                routes::reset_tenant::reset_tenant_f,
                 routes::import_tenant_config::import_tenant_config_route,
                 routes::apply_configuration_package::apply_configuration_package_route,
                 routes::export_tenant_config::export_tenant_config_route,
@@ -281,6 +292,7 @@ fn build_application_with(
                 routes::trustee_boards::list_trustee_boards,
                 routes::trustee_updates::trustee_event_updates,
                 routes::trustee_updates::request_server_custody,
+                routes::trustee_updates::register_trustee_keys,
                 routes::trustee_updates::submit_trustee_action_result,
                 routes::trustee_boards::report_trustee_board,
                 routes::b4::board_messages,
@@ -372,6 +384,8 @@ fn build_application_with(
                 routes::get_certificate_authorities_pem::get_cas_pem,
                 routes::signing::get_signing_request,
                 routes::signing::approve_signing_request,
+                routes::signing::approve_signing_request_server_held,
+                routes::signing::server_held_signing,
                 routes::signing::report_signing_open_failure,
                 routes::signing::handover_signing_request,
                 routes::signing::cancel_signing_request,

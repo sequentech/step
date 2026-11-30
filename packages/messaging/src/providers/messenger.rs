@@ -290,6 +290,7 @@ mod tests {
             id: "ms-1".to_string(),
             channel: MessageChannel::MESSENGER,
             sender: AccountSender::MESSENGER_SEND_API {
+                provider_endpoint: Default::default(),
                 page_id: "page-1".to_string(),
                 page_name: Some("COMELEC".to_string()),
                 page_username: None,

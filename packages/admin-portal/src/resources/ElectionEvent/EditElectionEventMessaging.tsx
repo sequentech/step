@@ -58,6 +58,7 @@ import {IVoterCounts} from "@/queries/GetMessagingVoterCounts"
 import {useMessagingVoterCounts} from "@/hooks/useMessagingVoterCounts"
 import {useFormatCount} from "@/services/messagingFormat"
 import {MessagingVoterCountStatus} from "@/components/MessagingVoterCountStatus"
+import {FakeProviderBadge} from "@/components/FakeProviderBadge"
 import {IPermissions} from "@/types/keycloak"
 import {
     EDeliveryFeedback,
@@ -80,11 +81,14 @@ import {
     accountCapabilities,
     accountDeliveryFeedback,
     accountIdentity,
+    accountRoutingBlocker,
+    usesFakeProvider,
     accountSummary,
     defaultTemplateButtons,
     deliverySummary,
     purposeReadiness,
     validateEventMessagingConfig,
+    missingTemplates,
 } from "@/services/messaging"
 import {TemplateButtonsInput} from "@/components/TemplateButtonsInput"
 import {
@@ -280,6 +284,11 @@ export const MessagingChannels: React.FC<MessagingChannelsProps> = ({
                                 ) : (
                                     <Helper>{t("messagingEvent.noAccount")}</Helper>
                                 )}
+                                {account &&
+                                    usesFakeProvider(
+                                        account.sender,
+                                        account.provider_deployment
+                                    ) && <FakeProviderBadge sx={{mt: 1}} />}
                                 {entry?.out_of_window === EOutOfWindowPolicy.UTILITY_MESSAGES ? (
                                     <Typography
                                         variant="caption"
@@ -296,17 +305,23 @@ export const MessagingChannels: React.FC<MessagingChannelsProps> = ({
                             </TableCell>
                             {MESSAGE_PURPOSES.map((purpose) => {
                                 const enabled = entry?.purposes.includes(purpose) ?? false
-                                const blockers = account
-                                    ? purposeReadiness(
-                                          account.provider,
-                                          capabilities,
-                                          account.provider_approval,
-                                          account.status,
-                                          purpose,
-                                          null,
-                                          accountIdentity(account.sender)
-                                      ).blockers
-                                    : []
+                                const routing = account && accountRoutingBlocker(account)
+                                const blockers = routing
+                                    ? [routing]
+                                    : account
+                                      ? purposeReadiness(
+                                            account.provider,
+                                            capabilities,
+                                            account.provider_approval,
+                                            account.status,
+                                            purpose,
+                                            null,
+                                            accountIdentity(
+                                                account.sender,
+                                                account.provider_deployment
+                                            )
+                                        ).blockers
+                                      : []
                                 const blocked = !account || blockers.length > 0
                                 return (
                                     <TableCell key={purpose} sx={{verticalAlign: "top"}}>
@@ -1320,6 +1335,40 @@ export const MigratedConfigNotice: React.FC<{updatedBy?: string | null}> = ({upd
     )
 }
 
+/**
+ * What voters on a channel that sends only approved templates won't get: the
+ * sign-in pages' messages it has no template for. Shown whether or not the
+ * tab is being edited, so nobody has to send each message to find out.
+ */
+export const MissingTemplatesNotice: React.FC<{
+    config: IEventMessagingConfig
+    accounts: IMessagingAccount[]
+}> = ({config, accounts}) => {
+    const {t} = useTranslation()
+    const missing = missingTemplates(config, accounts)
+    if (!missing.length) return null
+    const label = (key: string) =>
+        Object.prototype.hasOwnProperty.call(MESSAGE_TYPE_LABELS, key)
+            ? t(`messagingEvent.messageTypes.${MESSAGE_TYPE_LABELS[key]}`)
+            : key
+    return (
+        <Alert severity="warning" data-testid="missing-templates">
+            <strong>{t("messagingEvent.missingTemplates.title")}</strong>
+            {missing.map(({channel, keys}) => (
+                <Box key={channel} component="p" sx={{margin: 0, marginTop: 1}}>
+                    {t("messagingEvent.missingTemplates.channel", {
+                        channel: t(`messaging.channel.${channel}`),
+                        messages: keys.map(label).join(", "),
+                    })}
+                </Box>
+            ))}
+            <Box component="p" sx={{margin: 0, marginTop: 1}}>
+                {t("messagingEvent.missingTemplates.help")}
+            </Box>
+        </Alert>
+    )
+}
+
 const sameErrors = (a: IMessagingConfigError, b: IMessagingConfigError) =>
     JSON.stringify(a) === JSON.stringify(b)
 
@@ -1495,6 +1544,7 @@ export const EditElectionEventMessaging: React.FC = () => {
             <Helper>{t("messagingEvent.intro")}</Helper>
             {!canEdit ? <Alert severity="info">{t("messagingEvent.readOnly")}</Alert> : null}
             <MigratedConfigNotice updatedBy={updatedBy} />
+            <MissingTemplatesNotice config={config} accounts={accounts} />
             <MessagingErrors errors={general} />
             <Section title={t("messagingEvent.sections.channels")} id="messaging-channels">
                 <MessagingChannels

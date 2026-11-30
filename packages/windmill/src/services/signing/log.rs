@@ -60,6 +60,19 @@ pub struct Actor {
     pub username: String,
 }
 
+/// The person a step is about, besides its actor: the voter an enrollment
+/// approval admits. The step's SYSTEM entry names them, so the step shows in
+/// their own logs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StepSubject {
+    pub user_id: String,
+    /// `None` when the account's username couldn't be read.
+    pub username: Option<String>,
+}
+
+/// The key of an outbox row's body that holds its [`StepSubject`].
+const SUBJECT: &str = "subject";
+
 /// What the SYSTEM entry of a step reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SystemOutcome {
@@ -116,6 +129,37 @@ pub async fn stage_step(
     step: &LogStep,
     step_id: Uuid,
 ) -> Result<Uuid> {
+    stage_entries(hasura_transaction, step, step_id, None).await
+}
+
+/// [`stage`] for a step about `subject`, whom its SYSTEM entry names.
+#[instrument(skip(hasura_transaction, step, subject), fields(kind = %step.kind), err)]
+pub async fn stage_about(
+    hasura_transaction: &Transaction<'_>,
+    step: &LogStep,
+    subject: &StepSubject,
+) -> Result<Uuid> {
+    stage_entries(hasura_transaction, step, Uuid::new_v4(), Some(subject)).await
+}
+
+/// The body of a step's outbox rows.
+fn step_body(step: &LogStep, subject: Option<&StepSubject>) -> Value {
+    let mut body = json!({
+        "description": step.description,
+        "details": step.details,
+    });
+    if let Some(subject) = subject {
+        body[SUBJECT] = json!(subject);
+    }
+    body
+}
+
+async fn stage_entries(
+    hasura_transaction: &Transaction<'_>,
+    step: &LogStep,
+    step_id: Uuid,
+    subject: Option<&StepSubject>,
+) -> Result<Uuid> {
     lock_signing_event(
         hasura_transaction,
         step.scope.tenant_id,
@@ -128,10 +172,7 @@ pub async fn stage_step(
         .await
         .context("Error reading the time of the signing step")?
         .try_get(0)?;
-    let body = json!({
-        "description": step.description,
-        "details": step.details,
-    });
+    let body = step_body(step, subject);
     let entry = |event_type, log_type, user: Option<&Actor>| NewSigningLogOutboxEntry {
         tenant_id: step.scope.tenant_id,
         election_event_id: step.scope.election_event_id,
@@ -216,11 +257,23 @@ fn details(row: &SigningLogOutboxRow) -> Result<Value> {
         .ok_or_else(|| anyhow!("signing log row {} has no details", row.id))
 }
 
-/// Only USER entries name their person.
+/// The person an entry names: a USER entry its actor, a SYSTEM entry the
+/// person its step is about, if any.
 fn person(row: &SigningLogOutboxRow) -> (Option<&str>, Option<&str>) {
     match row.event_type {
         StatementEventType::USER => (row.user_id.as_deref(), row.username.as_deref()),
-        StatementEventType::SYSTEM => (None, None),
+        StatementEventType::SYSTEM => {
+            let subject = |key: &str| {
+                row.body
+                    .get(SUBJECT)
+                    .and_then(|subject| subject.get(key))
+                    .and_then(Value::as_str)
+            };
+            match subject("user_id") {
+                Some(user_id) => (Some(user_id), subject("username")),
+                None => (None, None),
+            }
+        }
     }
 }
 
@@ -238,7 +291,7 @@ pub fn outbox_entry(row: &SigningLogOutboxRow) -> Result<SigningLogEntry> {
 }
 
 /// The signed message of an outbox row. Its statement timestamp is when the
-/// step happened. Only USER entries name their person.
+/// step happened. It names the person [`person`] finds.
 pub fn outbox_message(row: &SigningLogOutboxRow, sd: &SigningData) -> Result<Message> {
     let timestamp = Timestamp::try_from(row.occurred_at.timestamp())
         .with_context(|| format!("signing log row {} happened before 1970", row.id))?;

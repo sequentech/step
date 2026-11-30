@@ -6,7 +6,7 @@
 // open), never on the device or browser name, so the same code serves
 // Android, iOS and iPadOS, and computers with external webcams.
 
-import {CameraFacing} from "./camera"
+import {CameraFacing, facingOf, keepNormalField, trackFacing} from "./camera"
 
 export {CameraFacing}
 
@@ -89,18 +89,6 @@ export function browserPermissions(): PermissionsLike | null {
 const FACING_MODES: Record<CameraFacing, string> = {
     [CameraFacing.Front]: "user",
     [CameraFacing.Rear]: "environment",
-}
-
-/** The facing of a `facingMode` value; null for side cameras and anything else. */
-export function facingOf(value: unknown): CameraFacing | null {
-    switch (value) {
-        case "user":
-            return CameraFacing.Front
-        case "environment":
-            return CameraFacing.Rear
-        default:
-            return null
-    }
 }
 
 function opposite(facing: CameraFacing): CameraFacing {
@@ -215,12 +203,12 @@ export function stopStream(stream: MediaStream) {
 }
 
 function cameraOf(stream: MediaStream, request: CameraRequest): Camera {
-    const settings = stream.getVideoTracks()[0]?.getSettings() ?? {}
+    const track = stream.getVideoTracks()[0]
+    const settings = track?.getSettings() ?? {}
     const deviceId =
         settings.deviceId ?? (request.kind === CameraRequestKind.Device ? request.deviceId : "")
     const facing =
-        facingOf(settings.facingMode) ??
-        (request.kind === CameraRequestKind.Facing ? request.facing : null)
+        trackFacing(track) ?? (request.kind === CameraRequestKind.Facing ? request.facing : null)
     return {deviceId, facing}
 }
 
@@ -421,6 +409,12 @@ export class CameraSession {
                 }
                 continue
             }
+            if (this.closed || generation !== this.generation) {
+                stopStream(stream)
+                return null
+            }
+            const track = stream.getVideoTracks()[0]
+            if (track !== undefined) await keepNormalField(track)
             if (this.closed || generation !== this.generation) {
                 stopStream(stream)
                 return null

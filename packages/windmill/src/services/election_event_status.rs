@@ -487,6 +487,15 @@ async fn update_event_voting_status_impl(
         board_posts.push((channel, elections_ids));
     }
 
+    if matches!(*new_status, VotingStatus::OPEN | VotingStatus::CLOSED) && !board_posts.is_empty() {
+        finish_cast_vote_key_for_status_change(
+            hasura_transaction,
+            &election_event,
+            *new_status == VotingStatus::OPEN,
+        )
+        .await?;
+    }
+
     save_event_voting_status(
         hasura_transaction,
         tenant_id,
@@ -761,6 +770,15 @@ pub async fn change_election_voting_status(
         }
     }
 
+    if matches!(new_status, VotingStatus::OPEN | VotingStatus::CLOSED) {
+        finish_cast_vote_key_for_status_change(
+            hasura_transaction,
+            &election_event,
+            new_status == VotingStatus::OPEN,
+        )
+        .await?;
+    }
+
     status.close_early_voting_if_online_status_change(channel, new_status.clone());
     status.set_status_by_channel(channel, new_status.clone());
 
@@ -791,6 +809,23 @@ pub async fn change_election_voting_status(
     }
 
     Ok(true)
+}
+
+async fn finish_cast_vote_key_for_status_change(
+    hasura_transaction: &Transaction<'_>,
+    event: &ElectionEvent,
+    opening: bool,
+) -> Result<()> {
+    use super::cast_vote_seal::verified_publication::{
+        complete_for_status_change, CastVoteKeyPending,
+    };
+
+    match complete_for_status_change(hasura_transaction, event, opening).await {
+        Err(error) if error.is::<CastVoteKeyPending>() => {
+            Err(VotingTransitionError(error.to_string()).into())
+        }
+        outcome => outcome,
+    }
 }
 
 /// Why a channel of a Post can't change to a voting status now.
@@ -1132,14 +1167,7 @@ pub async fn lock_status_rows(
     let tenant = uuid::Uuid::parse_str(tenant_id)?;
     let event = uuid::Uuid::parse_str(election_event_id)?;
     let election = election_id.map(uuid::Uuid::parse_str).transpose()?;
-    hasura_transaction
-        .query(
-            "SELECT id FROM sequent_backend.election_event
-             WHERE tenant_id = $1 AND id = $2 FOR NO KEY UPDATE",
-            &[&tenant, &event],
-        )
-        .await
-        .context("Error locking the election event")?;
+    lock_status_event(hasura_transaction, tenant_id, election_event_id).await?;
     hasura_transaction
         .query(
             "SELECT id FROM sequent_backend.election
@@ -1150,6 +1178,27 @@ pub async fn lock_status_rows(
         )
         .await
         .context("Error locking the elections")?;
+    Ok(())
+}
+
+/// Locks the event row for a change of its status, `FOR NO KEY UPDATE`:
+/// the first lock of [`lock_status_rows`], for a writer of the event's
+/// status alone.
+pub async fn lock_status_event(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+) -> Result<()> {
+    let tenant = uuid::Uuid::parse_str(tenant_id)?;
+    let event = uuid::Uuid::parse_str(election_event_id)?;
+    hasura_transaction
+        .query(
+            "SELECT id FROM sequent_backend.election_event
+             WHERE tenant_id = $1 AND id = $2 FOR NO KEY UPDATE",
+            &[&tenant, &event],
+        )
+        .await
+        .context("Error locking the election event")?;
     Ok(())
 }
 

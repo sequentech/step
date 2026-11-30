@@ -292,6 +292,40 @@ class MessageOTPChannelFlowTest {
     verify(sms, never()).send(eq(PHONE), anyString(), anyList(), any(), any(), any());
   }
 
+  /**
+   * An email code harvest carries is the realm's code email: the subject, text and HTML Keycloak's
+   * own email would have, with the realm's display name.
+   */
+  @Test
+  void anEmailCodeHandedToHarvestIsTheRealmsCodeEmail() throws Exception {
+    when(sender.getChannels()).thenReturn(Set.of(MessageChannel.EMAIL, MessageChannel.SMS));
+    FakeEmailTheme.install(
+        session,
+        Map.of(Utils.SEND_CODE_EMAIL_SUBJECT, "{0}: your code"),
+        "realmName",
+        "code",
+        "ttl");
+    recorded(MessageChannel.EMAIL, null);
+    authenticator.authenticate(context);
+
+    String code = notes.get(Utils.CODE);
+    String minutes = String.valueOf(Long.parseLong(configMap.get(Utils.CODE_TTL)) / 60);
+    SendMessageRequest request = sentRequest();
+    assertEquals(MessageChannel.EMAIL, request.channel());
+    assertEquals(EMAIL, request.destination());
+    assertEquals("Synthetic Commission: your code", request.content().subject());
+    assertEquals(
+        String.join(" ", "text/send-code-email.ftl", "Synthetic Commission", code, minutes),
+        request.content().text());
+    assertEquals(
+        String.join(" ", "html/send-code-email.ftl", "Synthetic Commission", code, minutes),
+        request.content().html());
+    assertEquals(code, request.content().code());
+    assertEquals(List.of(code, minutes), request.content().templateParameters());
+    verify(session, never()).getProvider(org.keycloak.email.EmailTemplateProvider.class);
+    verify(session, never()).getProvider(org.keycloak.email.EmailSenderProvider.class);
+  }
+
   @Test
   void aChannelParameterCannotChooseAnotherChannel() throws Exception {
     recorded(MessageChannel.WHATSAPP, WHATSAPP);

@@ -766,7 +766,7 @@ export function sealRecord(
             username: approval.person.username,
             display_name: displayName(approval.person),
             signed_at: approval.signedAt,
-            certificate_fingerprint: approval.fingerprint,
+            certificate_sha256: approval.fingerprint,
             certificate_subject: approval.subject,
             certificate_cn: approval.commonName,
         })),

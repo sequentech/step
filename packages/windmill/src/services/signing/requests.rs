@@ -10,10 +10,11 @@
 //! Every step takes the event's signing lock before the request's row lock
 //! (see [`lock_signing_event`]).
 
+use super::actions::voter::{admitted_voter, approval_log_details, voter_approval};
 use super::approve::{log_step_refusal, DocumentSigner, RefusedStep};
 use super::custody_proofs::{custody_proof_labels, CustodyProofLabels};
 use super::executors::SigningExecutorRegistry;
-use super::log::{stage, Actor, LogStep, SystemOutcome};
+use super::log::{stage, stage_about, Actor, LogStep, SystemOutcome};
 use super::operational_policy::local_scope::{request_mode_and_latch, DirectProtocol};
 use super::operational_policy::{
     lock_signing_policy, require_legacy_request, LegacySigningBlocked, OperationalSigningMode,
@@ -69,10 +70,14 @@ pub fn request_details(request: &SigningRequestRow) -> Map<String, Value> {
     details.insert("action".into(), json!(request.action.to_string()));
     details.insert("request_id".into(), json!(request.id));
     details.insert("code".into(), json!(request.code));
+    if let Some(approval) = voter_approval(request) {
+        details.extend(approval_log_details(&approval));
+    }
     details
 }
 
-/// Stages a step of `request` with the request's details plus `extra`.
+/// Stages a step of `request` with the request's details plus `extra`. The
+/// steps of a voter approval are about the voter it admits.
 pub async fn stage_request_step(
     hasura_transaction: &Transaction<'_>,
     request: &SigningRequestRow,
@@ -86,23 +91,27 @@ pub async fn stage_request_step(
     if let Value::Object(extra) = extra {
         details.extend(extra);
     }
-    stage(
-        hasura_transaction,
-        &LogStep {
-            kind,
-            user,
-            system,
-            scope: log_scope(
-                request.tenant_id,
-                request.election_event_id,
-                request.election_id,
-                request.area_id,
-            ),
-            description,
-            details: Value::Object(details),
-        },
-    )
-    .await
+    let step = LogStep {
+        kind,
+        user,
+        system,
+        scope: log_scope(
+            request.tenant_id,
+            request.election_event_id,
+            request.election_id,
+            request.area_id,
+        ),
+        description,
+        details: Value::Object(details),
+    };
+    match voter_approval(request) {
+        Some(approval) => {
+            let voter =
+                admitted_voter(request.tenant_id, request.election_event_id, &approval).await;
+            stage_about(hasura_transaction, &step, &voter).await
+        }
+        None => stage(hasura_transaction, &step).await,
+    }
 }
 
 /// The person who started a request, who is logged for what happens to it
@@ -694,7 +703,7 @@ pub async fn get_panel(
         .filter(|signer| signer.eligible_for(request.permission_label.as_deref()))
         .filter(
             |signer| match (request.action.is_trustee(), &trustee_name) {
-                (true, Some(trustee)) => signer.username == *trustee,
+                (true, Some(trustee)) => signer.trustee.as_ref() == Some(trustee),
                 _ => true,
             },
         )

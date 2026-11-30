@@ -10,6 +10,13 @@
 //! ([`SourceSchema`]). The workbook may be a full one, for one dump, or a
 //! defaults workbook without an `Elections` sheet, whose elections and areas are
 //! derived from the SQL so that one workbook serves any dump.
+//!
+//! In a full PostQualification workbook, `Elections.election_post` selects the
+//! exact SQL polling place. An area may use `Areas.source_name` for the raw
+//! historical lookup (barangay, or municipality when the barangay is the post)
+//! and `description` for that exact polling place. Its `name` can then be the
+//! reviewed jurisdiction or `JURISDICTION - POST`, independently of the SQL
+//! spelling. Without `source_name` the legacy name-based join is unchanged.
 
 use super::{
     problem::{Code, Problem, Report},
@@ -27,9 +34,12 @@ use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 mod defaults;
 #[path = "historical_schema.rs"]
 mod schema;
+#[path = "historical_sql_columns.rs"]
+mod sql_columns;
 pub use schema::SourceSchema;
+pub(crate) use sql_columns::SqlColumnCredentials;
 
-pub const PROFILE: &str = "legacy-seat-v1";
+pub use super::historical_locations::PROFILE;
 /// The default language of the built-in event and election templates, used for
 /// a row whose workbook sets none.
 const TEMPLATE_LANGUAGE: &str = "en";
@@ -357,13 +367,22 @@ pub fn adapt(
     xlsx: &[u8],
     options: &HistoricalOptions,
 ) -> Result<Adapted, Refused> {
+    adapt_with_sql_column_credentials(sql, xlsx, options, None)
+}
+
+pub(crate) fn adapt_with_sql_column_credentials(
+    sql: &[u8],
+    xlsx: &[u8],
+    options: &HistoricalOptions,
+    credentials: Option<&SqlColumnCredentials>,
+) -> Result<Adapted, Refused> {
     let mut summary = Summary {
         profile: PROFILE.into(),
         sql_sha256: format!("{:x}", Sha256::digest(sql)),
         workbook_sha256: format!("{:x}", Sha256::digest(xlsx)),
         ..Summary::default()
     };
-    let dump = read_mysql_dump(sql).map_err(|e| {
+    let mut dump = read_mysql_dump(sql).map_err(|e| {
         fail(
             summary.clone(),
             Problem::error(
@@ -389,6 +408,11 @@ pub fn adapt(
                 .count()
         })
         .sum();
+    let mut workbook = read_workbook(xlsx, &summary)?;
+    if let Some(sheet) = workbook.take_sheet(sql_columns::SHEET_KEY) {
+        sql_columns::decrypt(&mut dump, &sheet, credentials)
+            .map_err(|problem| fail(summary.clone(), problem))?;
+    }
     if options.connection_charset == ConnectionCharsetPolicy::RequireLossless {
         let report = replaced_characters(&dump);
         if !report.problems.is_empty() {
@@ -407,7 +431,6 @@ pub fn adapt(
         check_mail_office_decision(options, &summary)
             .map_err(|problem| fail(summary.clone(), problem))?;
     }
-    let workbook = read_workbook(xlsx, &summary)?;
     let (workbook, derived) = if defaults::is_defaults(&workbook) {
         summary.defaults_workbook = true;
         let derived = defaults::derive(&dump, &workbook).map_err(|p| {
@@ -597,8 +620,9 @@ impl<'a> Data<'a> {
         index: Option<usize>,
         budget: &mut super::workbook_photo::SqlBudget,
     ) -> Result<Option<super::workbook_photo::PreparedPhoto>, Problem> {
-        let Some(SqlValue::Bytes(raw)) =
-            index.and_then(|i| self.table.rows[row].get(i))
+        let Some(raw) = index
+            .and_then(|i| self.table.rows[row].get(i))
+            .and_then(SqlValue::as_bytes)
         else {
             return Ok(None);
         };
@@ -647,15 +671,18 @@ impl<'a> Data<'a> {
                     "source column is absent",
                 )
             })?;
-        let value = self.table.rows.get(row).and_then(|r| r.get(index));
-        let Some(SqlValue::Bytes(bytes)) = value else {
-            return Err(problem(
-                self.name,
-                row,
-                column,
-                Code::MissingField,
-                "source value is null",
-            ));
+        let bytes = match self.table.rows.get(row).and_then(|r| r.get(index)) {
+            Some(SqlValue::DecryptedText(text)) => return Ok(text.clone()),
+            Some(SqlValue::Bytes(bytes)) => bytes,
+            Some(SqlValue::Null) | None => {
+                return Err(problem(
+                    self.name,
+                    row,
+                    column,
+                    Code::MissingField,
+                    "source value is null",
+                ));
+            }
         };
         // mysqldump converts every value to its connection charset, so that is
         // what the bytes are in; the declared column charset only describes
@@ -1017,6 +1044,79 @@ fn workbook_index(
         }
     }
     Ok(index)
+}
+/// A historical full workbook can state a display name independently of SQL.
+/// The post is part of that lookup: the same raw area can serve two posts.
+/// Without a source_name the original, exact name-only contract still applies.
+#[derive(Default)]
+struct FullAreaIndex {
+    named: BTreeMap<String, usize>,
+    qualified: BTreeMap<String, BTreeMap<String, usize>>,
+}
+impl FullAreaIndex {
+    fn new(rows: &[Row], schema: SourceSchema) -> Result<Self, Problem> {
+        let mut out = Self::default();
+        for (i, r) in rows.iter().enumerate() {
+            let name = text(r, "name")?;
+            let qualified = r.get("source_name").is_some();
+            let (duplicate, column) = if qualified {
+                let origin = r.origin(Some("source_name"));
+                if schema != SourceSchema::PostQualification {
+                    return Err(Problem::error(
+                        Code::InvalidValue,
+                        origin.to_string(),
+                        "source_name requires a full post-qualification workbook",
+                    ).at(&origin));
+                }
+                let post = text(r, "description")?;
+                if let Some((_, label)) = name.split_once(" - ") {
+                    if format_embassy(label) != format_embassy(&post) {
+                        let origin = r.origin(Some("name"));
+                        return Err(Problem::error(
+                            Code::ConflictingColumns, origin.to_string(),
+                            "the post in the area display name differs from description",
+                        ).at(&origin));
+                    }
+                }
+                (
+                    out.qualified
+                        .entry(text(r, "source_name")?)
+                        .or_default()
+                        .insert(post, i)
+                        .is_some(),
+                    "source_name",
+                )
+            } else {
+                (out.named.insert(name, i).is_some(), "name")
+            };
+            if duplicate {
+                let origin = r.origin(Some(column));
+                return Err(Problem::error(
+                    Code::DuplicateId,
+                    origin.to_string(),
+                    "workbook area lookup value is duplicated",
+                )
+                .at(&origin));
+            }
+        }
+        Ok(out)
+    }
+    fn lookup(
+        &self,
+        source: &str,
+        post: &str,
+    ) -> Result<Option<usize>, Problem> {
+        let qualified =
+            self.qualified.get(source).and_then(|posts| posts.get(post));
+        match (qualified, self.named.get(source)) {
+            (Some(_), Some(_)) => Err(Problem::error(
+                Code::ConflictingColumns,
+                "sheet Areas column source_name",
+                "a qualified source_name/post and a legacy name both match this precinct",
+            )),
+            (a,b) => Ok(a.or(b).copied()),
+        }
+    }
 }
 fn historical_annotations(
     row: &mut Row,
@@ -1493,10 +1593,7 @@ fn map(
             for (i, row) in table.rows.iter().enumerate() {
                 let values: Vec<Vec<u8>> = columns
                     .iter()
-                    .filter_map(|&c| match &row[c] {
-                        SqlValue::Null => None,
-                        SqlValue::Bytes(b) => Some(b.clone()),
-                    })
+                    .filter_map(|&c| row[c].as_bytes().map(<[u8]>::to_vec))
                     .collect();
                 if values.len() == columns.len() && !seen.insert(values) {
                     return Err(problem(
@@ -1691,8 +1788,8 @@ fn map(
         .count();
     let arows = workbook.rows("areas");
     let ai = match derived {
-        Some(_) => BTreeMap::new(),
-        None => workbook_index(arows, "name")?,
+        Some(_) => FullAreaIndex::default(),
+        None => FullAreaIndex::new(arows, summary.source_schema)?,
     };
     summary.area_workbook_rows = arows.iter().map(|r| r.number).collect();
     summary.precincts = (0..populations.table.rows.len())
@@ -1722,10 +1819,10 @@ fn map(
                     .get(&pop)
                     .map(|&i| vec![arows[i].number])
                     .unwrap_or_default(),
-                None => arows
-                    .iter()
-                    .filter(|r| r.text("name") == Some(&name))
-                    .map(|r| r.number)
+                None => ai
+                    .lookup(&name, &centers.text(center, "POLLING_PLACE")?)?
+                    .map(|i| arows[i].number)
+                    .into_iter()
                     .collect(),
             };
             Ok(PrecinctSummary {
@@ -1944,8 +2041,9 @@ fn map(
             summary.excluded_precinct_rows += 1;
             continue;
         };
+        let automatic = ai.lookup(&area_name, &post)?;
         if !area_associations.contains_key(&pop)
-            && !ai.contains_key(&area_name)
+            && automatic.is_none()
             && options.precinct_coverage == PostCoverage::WorkbookPostsOnly
         {
             if let Some(key) = &precinct_key {
@@ -1955,10 +2053,28 @@ fn map(
             continue;
         }
         let mut area = if let Some(&index) = area_associations.get(&pop) {
+            if arows[index].get("source_name").is_some()
+                && automatic != Some(index)
+            {
+                return Err(Problem::error(
+                    Code::ConflictingColumns,
+                    "historical decisions areaMappings",
+                    "explicit area mapping disagrees with source_name and post",
+                )
+                .into());
+            }
             arows[index].clone()
         } else {
-            sheet_row(arows, &ai, &area_name, "Areas", "name")?.clone()
+            let index = automatic.ok_or_else(|| {
+                Problem::error(
+                    Code::DanglingReference,
+                    "sheet Areas column name",
+                    "source value has no supplemental workbook match",
+                )
+            })?;
+            arows[index].clone()
         };
+        area.cells.retain(|(column, _)| column != "source_name");
         // Names are workbook lookup keys only. Stable ids come from source codes.
         let area_id =
             format!("barangay:{}", barangays.text(bgy, "ID_BARANGAY")?);
@@ -2485,90 +2601,16 @@ struct VoterArea {
     embassy: String,
 }
 
-/// Title-case one word the way Python's `str.title()` does: the first letter after
-/// any non-letter is upper-cased, the rest lower-cased.
-fn title_word(word: &str) -> String {
-    let mut out = String::with_capacity(word.len());
-    let mut prev_alpha = false;
-    for c in word.chars() {
-        if c.is_alphabetic() {
-            if prev_alpha {
-                out.extend(c.to_lowercase());
-            } else {
-                out.extend(c.to_uppercase());
-            }
-            prev_alpha = true;
-        } else {
-            out.push(c);
-            prev_alpha = false;
-        }
-    }
-    out
-}
-
-/// Format a country/embassy label exactly as the janitor's `get_embassy` does, so a
-/// derived voter attribute matches the registration option list built from the same
-/// areas: drop parenthetical segments, title-case every word, upper-case the last
-/// word when it is at most three characters, and keep `D.C./DC/SAR/ROC` upper-cased.
-fn format_embassy(value: &str) -> String {
-    let mut without_parens = String::with_capacity(value.len());
-    let mut depth = 0u32;
-    for c in value.chars() {
-        match c {
-            '(' => depth += 1,
-            ')' if depth > 0 => depth -= 1,
-            _ if depth == 0 => without_parens.push(c),
-            _ => {}
-        }
-    }
-    let words: Vec<&str> = without_parens.split_whitespace().collect();
-    let Some((last, head)) = words.split_last() else {
-        return String::new();
-    };
-    let mut out: Vec<String> = head.iter().map(|w| place_word(w)).collect();
-    out.push(if last.chars().count() <= 3 {
-        last.to_uppercase()
-    } else {
-        title_word(last)
-    });
-    out.join(" ")
-}
-
-/// Words a place name keeps in capitals.
-const SPECIAL: [&str; 4] = ["D.C.", "DC", "SAR", "ROC"];
-
-fn place_word(word: &str) -> String {
-    if SPECIAL.contains(&word.to_uppercase().as_str()) {
-        word.to_uppercase()
-    } else {
-        title_word(word)
-    }
-}
-
-/// A place as a voter reads it: `ABU DHABI` is `Abu Dhabi`, every word title-cased
-/// the way [`format_embassy`] does all but a post's last one.
-fn format_place(value: &str) -> String {
-    value
-        .split_whitespace()
-        .map(place_word)
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
+use super::historical_locations::{format_embassy, format_place, location};
 /// Derive the canonical `(country, embassy)` attribute values from a resolved area
 /// row, matching the registration option lists (`gen_keycloak_context`): the embassy
 /// is `format_embassy(area.description)` and the country is
 /// `format_embassy(area.name)` up to a dash, joined to the embassy with `/`.
 fn voter_location(area: &Row) -> (String, String) {
-    let embassy = format_embassy(
-        area.get("description")
-            .and_then(Value::as_str)
-            .unwrap_or(""),
-    );
-    let country_head =
-        format_embassy(area.get("name").and_then(Value::as_str).unwrap_or(""));
-    let country_head = country_head.split('-').next().unwrap_or("").trim();
-    (format!("{country_head}/{embassy}"), embassy)
+    location(
+        area.text("name").unwrap_or(""),
+        area.text("description").unwrap_or(""),
+    )
 }
 
 type VoterLocation = (String, String, String);
@@ -2753,7 +2795,8 @@ impl VoterAreaIndex {
 ///   is the middle name — an explicit, documented mapping);
 /// - `suffix` ← `SUFFIX`;
 /// - `dateOfBirth` ← `DOBYEAR`/`DOBMONTH`/`DOBDAY` composed as `yyyy-MM-dd` (the
-///   Scanovate store format); a partial date stays blank, never guessed;
+///   Scanovate store format); when all three parts are absent the date stays blank;
+/// - `sex` ← `SEX` when supplied, as the `M` or `F` code read by reporting;
 /// - `country`/`embassy` are the display values the registration selects use and the
 ///   matrix compares, derived from the voter's resolved area the same way the option
 ///   lists are (`embassy = format_embassy(area.description)`,
@@ -2903,17 +2946,12 @@ fn source_voter_row(
             optional("DOBMONTH")?,
             optional("DOBDAY")?,
         );
-        let date_of_birth = compose_date_of_birth(&dob_year, &dob_month, &dob_day)
-            .map_err(|()| {
-                problem(
-                    "voters",
-                    v,
-                    "DOBYEAR",
-                    Code::InvalidValue,
-                    "voter date of birth is incomplete or is not a real calendar date",
-                )
-            })?
-            .unwrap_or_default();
+        let date_of_birth =
+            compose_date_of_birth(&dob_year, &dob_month, &dob_day)
+                .map_err(|(column, reason)| {
+                    problem("voters", v, column, Code::InvalidValue, reason)
+                })?
+                .unwrap_or_default();
         let mut columns = vec![
             ("username", json!(username)),
             ("area.external_id", json!(area.external_id)),
@@ -2944,6 +2982,19 @@ fn source_voter_row(
             ("source_country", json!(country)),
             ("source_embassy", json!(embassy)),
         ];
+        match optional("SEX")?.trim() {
+            "" => {}
+            sex @ ("M" | "F") => columns.push(("sex", json!(sex))),
+            _ => {
+                return Err(problem(
+                    "voters",
+                    v,
+                    "SEX",
+                    Code::InvalidValue,
+                    "voter sex must be M or F when supplied",
+                ));
+            }
+        }
         // Legacy only: a post-qualification dump has neither column, and an
         // always-blank one would only be dropped again with a warning.
         if precinct_column.is_some() {
@@ -2962,25 +3013,47 @@ fn source_voter_row(
 /// Compose a `dateOfBirth` in the `yyyy-MM-dd` form the Scanovate authenticator
 /// stores (`storeDateFormat`) and the approval matrix compares.
 ///
-/// `Ok(None)` when no part is supplied (the census leaves it unset); `Ok(Some(..))`
-/// for a real calendar date validated by `chrono`; `Err(())` when the source supplies
-/// an incomplete or impossible date (e.g. month 99), so the caller raises a visible
-/// per-row problem rather than silently emitting a blank or wrong identity value.
+/// If all parts are absent the census leaves the date unset. A partially
+/// supplied or invalid date reports the source column and a safe explanation.
 fn compose_date_of_birth(
     year: &str,
     month: &str,
     day: &str,
-) -> Result<Option<String>, ()> {
-    let (y, m, d) = (year.trim(), month.trim(), day.trim());
-    if y.is_empty() && m.is_empty() && d.is_empty() {
+) -> Result<Option<String>, (&'static str, &'static str)> {
+    let (year, month, day) = (year.trim(), month.trim(), day.trim());
+    if year.is_empty() && month.is_empty() && day.is_empty() {
         return Ok(None);
     }
-    match (y.parse::<i32>(), m.parse::<u32>(), d.parse::<u32>()) {
-        (Ok(y), Ok(m), Ok(d)) => chrono::NaiveDate::from_ymd_opt(y, m, d)
-            .map(|date| Some(date.format("%Y-%m-%d").to_string()))
-            .ok_or(()),
-        _ => Err(()),
+    let part_error = |text: &str, column: &'static str| {
+        let reason = if text.is_empty() {
+            "voter date of birth component is missing"
+        } else {
+            "voter date of birth component must be numeric"
+        };
+        (column, reason)
+    };
+    let year = year
+        .parse::<i32>()
+        .map_err(|_| part_error(year, "DOBYEAR"))?;
+    if !(1..=9999).contains(&year) {
+        return Err((
+            "DOBYEAR",
+            "voter date of birth year must be between 1 and 9999",
+        ));
     }
+    let month = month
+        .parse::<u32>()
+        .map_err(|_| part_error(month, "DOBMONTH"))?;
+    if !(1..=12).contains(&month) {
+        return Err((
+            "DOBMONTH",
+            "voter date of birth month must be between 1 and 12",
+        ));
+    }
+    let day = day.parse::<u32>().map_err(|_| part_error(day, "DOBDAY"))?;
+    chrono::NaiveDate::from_ymd_opt(year, month, day)
+        .map(|date| Some(date.format("%Y-%m-%d").to_string()))
+        .ok_or(("DOBDAY", "voter date of birth is not a real calendar date"))
 }
 
 /// A timezone-less date at the reviewed UTC offset. There is no implicit one.

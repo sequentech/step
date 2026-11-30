@@ -20,6 +20,7 @@ use sequent_core::types::permissions::Permissions;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use tracing::instrument;
 use windmill::services::celery_app::get_celery_app;
 use windmill::services::import::configuration_package_apply::ApplyMode;
@@ -41,6 +42,8 @@ pub struct ApplyConfigurationPackageInput {
     /// Exact successful preview for portal-managed package application.
     #[serde(default)]
     preview_task_id: Option<String>,
+    #[serde(default)]
+    keep_messaging_providers: Option<BTreeSet<String>>,
     /// Digest of the authenticated inner ZIP; also requests signed-only admission.
     #[serde(default)]
     encrypted_payload_sha256: Option<String>,
@@ -94,7 +97,9 @@ fn managed_preview_operator_binding(
     }
     let preview_task = match mode {
         ApplyMode::Preview => current_task,
-        ApplyMode::Apply => confirmed_preview?,
+        // Without a confirmed preview this only authenticates the request for
+        // a historical result. Windmill still requires the named Preview to submit.
+        ApplyMode::Apply => confirmed_preview.unwrap_or(current_task),
     };
     let preview = parse_uuid_v4(preview_task).ok()?;
     if preview.to_string() != preview_task {
@@ -192,6 +197,9 @@ pub async fn apply_configuration_package_route(
         mode: input.mode,
         requirements: input.requirements.unwrap_or_default(),
         preview_task_id: input.preview_task_id,
+        keep_messaging_providers: input
+            .keep_messaging_providers
+            .unwrap_or_default(),
         encrypted_payload_sha256: input.encrypted_payload_sha256,
         managed_preview_operator_binding: operator_binding,
         portable_messaging_authorized,
@@ -260,7 +268,12 @@ mod tests {
             stamp(&claims, ApplyMode::Apply, second, Some(first)),
             Some(preview)
         );
-        assert!(stamp(&claims, ApplyMode::Apply, second, None).is_none());
+        // An unconfirmed request can identify this operator for a historical receipt.
+        // It has no preview_task_id and cannot pass a submitting Apply's confirmation.
+        assert_eq!(
+            stamp(&claims, ApplyMode::Apply, second, None),
+            stamp(&claims, ApplyMode::Preview, second, None)
+        );
         claims.iss = format!(
             "https://login.example/realms/tenant-{tenant}-event-sample"
         );

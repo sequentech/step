@@ -80,7 +80,244 @@ const englishTranslation = {
             },
         },
         configurationPackage: {
+            reset: {
+                title: "Danger zone",
+                explain:
+                    "Reset returns this tenant to what it was before its first configuration package: its election events, voters, imported settings, staff accounts and the files they use are deleted, so the package and its roster can be imported again. The tenant's own log and the record of this reset are kept.",
+                unfinished:
+                    "A reset of this tenant did not finish. The tenant takes no changes until it does: run the reset again to finish it.",
+                noBaselineHint:
+                    "Reset is available for tenants that had no election event when their first configuration package was uploaded, after resets were introduced.",
+                open: "Reset tenant…",
+                finish: "Finish the reset…",
+                dialogTitle: "Reset the tenant",
+                loading: "Checking what a reset would delete…",
+                running:
+                    "Resetting the tenant. This can take a few minutes; keep this window open to see the result.",
+                succeeded:
+                    "The tenant was reset. You can import the configuration package and its roster again.",
+                failed: "The reset did not finish. The tenant stays locked until a reset finishes: run it again.",
+                previewFailed: "Could not read what a reset would delete.",
+                retry: "Try again",
+                unknown:
+                    "The reset's progress can't be read, so whether it finished is unknown. Check again, or close and reopen this page.",
+                checkAgain: "Check again",
+                willDelete:
+                    "This deletes {{events}} election event(s) and {{rows}} stored record(s), with their voters, ballots, logs, files and sign-in realms. It cannot be undone.",
+                keeps: "Kept: the tenant itself, its own log, its signing setup and the staff accounts and settings it had before its first configuration package.",
+                freshLogin: "Sign in again to confirm it is you before resetting.",
+                signIn: "Sign in again",
+                erasePhrase: "Ballots were cast or sealed. To erase them too, type {{phrase}}",
+                confirmLabel: "Type {{slug}} to confirm",
+                confirm: "Reset tenant",
+                cancel: "Cancel",
+                close: "Close",
+                noTask: "The server did not return the reset task.",
+                refusal: {
+                    disabled: "Resets are turned off in this deployment.",
+                    super_admin_tenant:
+                        "The administration tenant can't be reset while other tenants exist.",
+                    no_baseline:
+                        "No pre-import state was recorded for this tenant: its first configuration package was imported before resets existed, or it already had an election event then.",
+                    nothing_to_reset: "Nothing was imported into this tenant yet.",
+                    task_running: "Wait for the running task to finish: {{name}}.",
+                    voting_open: "Voting is open in {{event}}. Close it first.",
+                    locked_down: "{{event}} is locked down.",
+                    ballots:
+                        "Ballots were cast ({{cast}}) or sealed ({{sealed}}). This deployment doesn't allow erasing them.",
+                    ballots_overridable:
+                        "Ballots were cast ({{cast}}) or sealed ({{sealed}}). Type the phrase below to erase them too.",
+                },
+            },
+            sectionResults: "Section results",
+            hub: {
+                recovery: {
+                    title: "This import stopped partway and can be continued",
+                    remaining: "Left to apply: {{sections}}.",
+                    explain:
+                        "Fix the cause, then Preview remaining changes: the same signed package is previewed again with its original requirements. Preview rechecks sections already applied; sections that still match are skipped.",
+                    previewRemaining: "Preview remaining changes",
+                    continue: "Continue this import",
+                    chooseSame: "Choose the same file again. It must be the package this run used:",
+                    locked: "Requirements locked to the original run",
+                    wrongFile:
+                        "This is not the package this run used, so nothing was submitted. Choose the same file again.",
+                    confirmKeep:
+                        "Apply skips sections that still match. Review any drift the new Preview found before continuing.",
+                    partial: "Partly updated since by an unfinished run (task {{taskId}}).",
+                    blocked: {
+                        unsettled:
+                            "An earlier submission of this run is not settled yet. Wait for it before continuing.",
+                        rosterChanged:
+                            "Signing trust changed since this run began, so it cannot be continued.",
+                        requirementsUnknown:
+                            "This run's original requirements are not recorded here. Continue it from the browser that started it.",
+                    },
+                },
+                trustLabel: "Signing",
+                trustChecking: "Checking signer trust…",
+                trustBlocked: "Imports blocked",
+                trustManaged: "Roster active · generation {{generation}}",
+                trustPinned: "Site-pinned roster",
+                trustLegacy: "Certificate trust",
+                stagesLabel: "Run stages",
+                currentRun: "Current run",
+                lastRun: "Last run",
+                noRun: "No run is being followed in this browser.",
+                sectionsHeading: "Sections · in apply order",
+                sectionOf: "Section {{n}} of {{total}}",
+                sectionNotInRun: "The run being shown has no record for this section.",
+                requirementsHelp:
+                    "What this package must carry. A required section that is missing blocks the preview; an optional one is applied if present. Changing these clears the current preview.",
+                signerRoster: "Signer roster",
+                rosterBinding: "Generation {{generation}} · {{approvals}} approvals",
+                confirmOrder: "These sections change, one at a time, in this order:",
+                confirmPartial:
+                    "If a section fails, the ones before it stay applied and the rest do not start.",
+                historyOutcome: "Outcome",
+                historicalBlockers:
+                    "From the earlier preview, which used other requirements. Preview again to see what blocks the requirements selected now.",
+                historicalSections: "As found by the earlier preview, with other requirements.",
+                appliedNotConfirmed: "Recorded as applied, but the task did not succeed",
+                staleReason:
+                    "This preview is out of date: the requirements, document or signing trust changed. Preview again before applying.",
+                historyStarted: "Started",
+                noAccess: {
+                    title: "You can't import configuration packages on this tenant.",
+                    missing: "Missing grants: {{permissions}}. Ask a tenant administrator.",
+                },
+                rail: {
+                    label: "Configuration package",
+                    overview: "Overview",
+                    sections: "Sections · in apply order",
+                    trust: "Signing trust",
+                    history: "History",
+                },
+                badge: {
+                    applied: "Applied",
+                    unchanged: "No change",
+                    willChange: "Will change",
+                    blocked: "Blocked",
+                    missing: "Missing",
+                    notInPackage: "Not in package",
+                    failed: "Failed",
+                    notConfirmed: "Not confirmed",
+                    applying: "Applying",
+                    waiting: "Waiting",
+                    notStarted: "Not started",
+                    notRun: "Not run",
+                },
+                stages: {package: "Package", preview: "Preview", review: "Review", apply: "Apply"},
+                stageState: {
+                    done: "Done",
+                    current: "Now",
+                    running: "Running",
+                    blocked: "Blocked",
+                    stale: "Out of date",
+                    attention: "Needs attention",
+                    pending: "—",
+                },
+                receipt: {
+                    title: "On this tenant",
+                    sha: "Package SHA-256",
+                    applied: "Applied",
+                    by: "By",
+                    task: "Task",
+                    loading: "Loading…",
+                    none: "No applied package among the last 10 runs.",
+                },
+                actions: {
+                    importPackage: "Import package",
+                    importAnother: "Import another",
+                    reviewAndApply: "Review and apply",
+                    importFixed: "Import fixed package",
+                    changeRequirements: "Change requirements",
+                    previewAgain: "Preview again",
+                    previewAgainSame: "Preview again with these requirements",
+                    openTrust: "Set up signing trust",
+                    checkAgain: "Check again",
+                    doneRequirements: "Done",
+                    more: "More actions",
+                    documentId: "Preview an uploaded document by ID",
+                    stopFollowing: "Stop following this run",
+                    history: "History and receipts",
+                },
+            },
+            workflow: {
+                missingSection: "Required section missing: {{section}}.",
+                missingCensus: "The package is missing the required census.",
+                previewRefusalWithoutDetails:
+                    "The platform refused the preview without recording a specific reason. Check the result before trying again.",
+                censusRequired: "Census required",
+                censusOptional: "Census optional",
+                steps: {
+                    upload: "Upload",
+                    preview: "Preview",
+                    review: "Review",
+                    apply: "Apply",
+                },
+                phases: {
+                    waitingForTrust: {
+                        title: "Checking signer trust",
+                        help: "Import becomes available once this tenant's signer roster has loaded.",
+                    },
+                    trustBlocked: {
+                        title: "Import is unavailable",
+                        help: "The signer roster does not currently allow imports for this tenant. The signer roster shows what is missing.",
+                    },
+                    choose: {
+                        title: "Upload a package to preview",
+                        help: "Choose a ZIP or password-encrypted EZIP exported by Election Architect.",
+                    },
+                    starting: {
+                        title: "Starting…",
+                        help: "Asking the platform to create the task.",
+                    },
+                    previewing: {
+                        title: "Previewing the package",
+                        help: "The platform is comparing the package with this tenant. A preview changes nothing.",
+                    },
+                    previewBlocked: {
+                        title: "The preview found blockers",
+                        help: "Read any recorded blockers below before previewing again.",
+                    },
+                    previewAgain: {
+                        title: "Preview again before applying",
+                        help: "You need a current preview matching the requirements, signer trust and any entered SHA-256. Upload the package again, or open Advanced options to preview an existing ZIP by its document ID.",
+                    },
+                    review: {
+                        title: "Review the proposed changes",
+                        help: "Check each section the preview would change. Nothing changes until you select Apply and confirm.",
+                    },
+                    applying: {
+                        title: "Applying the package",
+                        help: "The platform previews the package again first and stops at any blocker. Section states update in the result as tasks settle.",
+                    },
+                    complete: {
+                        title: "Package applied",
+                        help: "This run recorded the package as applied. The result and the earlier applications keep the record.",
+                    },
+                    attention: {
+                        title: "Check the result before doing anything else",
+                        help: "Read the message and any recorded result before continuing. If the outcome is uncertain, check earlier applications; some sections may already have been applied.",
+                    },
+                },
+                optionsSummary: "{{selected}} of {{available}} sections required",
+                evidence: "Recorded package members ({{count}})",
+                noHistory: "No earlier applications are recorded for this tenant.",
+                trust: "Signer trust for this tenant",
+                result: "Result of this run",
+            },
             roster: {
+                steps: {
+                    label: "Roster import steps",
+                    choose: "Choose file",
+                    verify: "Verify",
+                    activate: "Activate",
+                },
+                activeSummary:
+                    "Active. Each package needs at least {{approvals}} distinct approvals, plus a separate final signer.",
+                fingerprint: "Show roster fingerprint (SHA-256)",
                 title: "Architect signer roster",
                 loading: "Checking receiver trust…",
                 active: "Active roster: {{hash}}. The receiver requires at least {{approvals}} distinct approvals and a separate final signer.",
@@ -151,6 +388,7 @@ const englishTranslation = {
             sections: {
                 "tenant-configuration": "Tenant configuration",
                 "tenant-settings": "Tenant settings",
+                "message-templates": "Message templates",
                 "messaging-accounts": "Messaging accounts",
                 "role-permissions": "Role permissions",
                 "admin-accounts": "Administrator accounts",
@@ -191,8 +429,7 @@ const englishTranslation = {
             documentId: "Or an uploaded document id",
             preview: "Preview",
             apply: "Apply",
-            blocked:
-                "The preview found blockers: fix the package or the tenant, then preview again.",
+            blocked: "Apply is blocked. Fix the package or the tenant, then preview again:",
             noTask: "The platform returned no task.",
             mode: {preview: "Preview", apply: "Application"},
             task: "Task {{taskId}}",
@@ -217,8 +454,21 @@ const englishTranslation = {
             applyRechecks:
                 "Applying previews the package again on the platform before anything changes, and stops at any blocker.",
             earlierApplied: "Applied by an earlier run",
+            previouslyApplied:
+                "Task {{taskId}} already applied this package to election event {{electionEventId}}. This request made no changes.",
+            previouslyAppliedReplay:
+                "Task {{taskId}} already applied this package to election event {{electionEventId}}. This signed revision can be imported only once.",
             earlierTasks: "Tasks begun for this section: {{tasks}}",
             inFlight: "A submission is not settled yet (task {{taskId}})",
+            retryRequirements: {
+                refused:
+                    "This preview used different requirements from the original import. This retry changed nothing.",
+                original: "Originally required sections: {{sections}}",
+                none: "None",
+                required: "Census: required",
+                optional: "Census: optional",
+                preview: "Preview with original requirements",
+            },
             stoppedWithoutRecord:
                 "Stopped without a record: sections may have been applied by this or earlier runs; preview again to see the tenant's state",
             lastLog: "Last message: {{message}}",
@@ -318,7 +568,7 @@ const englishTranslation = {
             systemKey: "Election event log key",
             boxKey: "Ballot box key",
             userLogs:
-                "A voter's own entries: sign-ins and messages. Their ballots are in the log under a pseudonym, so they never appear here; only a logged resolution links the two.",
+                "A voter's own entries: sign-ins, messages and the approval of their enrollment. Their ballots are in the log under a pseudonym, so they never appear here; only a logged resolution links the two.",
             ballotSection: "Ballot and pseudonym",
             admin: {
                 voterKey: "Voter key",
@@ -424,10 +674,57 @@ const englishTranslation = {
             noDetail: "The server reported no further detail for this check.",
             reasons: "Why it failed",
             noArea: "no or an unknown area",
+            rehearsal: {
+                label: "Comparison",
+                readOnly:
+                    "Read-only rehearsal comparison. Nothing is written to either event and no readiness is recorded.",
+                modes: {
+                    production: "Production readiness (signed)",
+                    rehearsal_ert_stl: "Rehearsal: ERT and STL (read-only)",
+                    rehearsal_official_ert: "Rehearsal: official and ERT (read-only)",
+                    rehearsal_official_stl: "Rehearsal: official and STL (read-only)",
+                },
+                roles: {
+                    official: "Official event",
+                    tested: "Tested event",
+                    ert: "ERT event",
+                    stl: "STL event",
+                },
+                verdicts: {
+                    consistent:
+                        "Rehearsal comparison consistent. This is not a readiness verification.",
+                    inconsistent:
+                        "Rehearsal comparison inconsistent. Resolve the findings and run it again.",
+                    not_verified:
+                        "Not verified. The available evidence cannot prove this comparison.",
+                },
+                chips: {
+                    consistent: "Consistent",
+                    inconsistent: "Inconsistent",
+                    not_verified: "Not verified",
+                },
+                checks: {
+                    configuration: "Same approved signed configuration, separately imported",
+                    own_census: "Each event’s own certified census",
+                    census_subset: "STL census is a subset of the official census",
+                    lifecycle: "Lifecycle: official untouched, rehearsals closed",
+                    seal: "Each rehearsal’s own publication and seals",
+                },
+                findings: {
+                    revision_not_distinct:
+                        "Both events carry package revision {{revision}}; each needs its own separately imported revision.",
+                    subset_area_exceeds:
+                        "The STL census has {{stl}} voters in {{area}}, more than the {{official}} of the official certified census.",
+                    subset_not_verified:
+                        "Subset not verified: certified voter imports record only file hashes and counts by area. There is no stable voter identity, certified membership record or approved selection of STL voters to prove each STL voter is an official voter.",
+                },
+            },
             eventRoles: {
                 official: "official",
                 tested: "tested",
                 both: "both",
+                ert: "ERT",
+                stl: "STL",
             },
             scope: {
                 event: "The {{event}} event",
@@ -1312,6 +1609,7 @@ const englishTranslation = {
                 PseudonymResolved: "Pseudonym resolved",
                 ForensicRead: "Forensic read",
                 CastVoteSealKeyPublished: "Cast ballot encryption key published",
+                BallotDatabaseSealed: "Ballot database sealed",
             },
             signingActivity: {
                 row: {
@@ -1324,6 +1622,7 @@ const englishTranslation = {
                     expired: "Signature request expired for {{action}}",
                     rejected: "Signature rejected",
                     progress: "({{approved}} of {{required}})",
+                    reference: "reference {{reference}}",
                 },
             },
             scheduledOutcome: {
@@ -1619,8 +1918,7 @@ const englishTranslation = {
                     "Voting closed at {{closed}}. The ballot boxes are sealed when the grace period ends, at {{deadline}}.",
                 sealed: "Voting closed at {{closed}}. The ballot boxes are sealed: no ballot can be added, changed or deleted.",
                 failed: "Voting closed at {{closed}}. A ballot box could not be sealed: it stays locked, and the incident is in the logs.",
-                closedBySignatures:
-                    "Closed by {{names}} with their certificates, signing code {{code}}.",
+                closedBySignatures: "Closed by the signatures of {{names}}, signing code {{code}}.",
                 closedByUser: "Closed by {{username}}.",
                 closedBySchedule: "Closed by the scheduled close of polls.",
                 column: {
@@ -1835,6 +2133,7 @@ const englishTranslation = {
                 },
                 name: "Name",
                 alias: "Alias",
+                externalId: "External ID",
                 description: "Description",
                 startDateTime: "Start Date and Time",
                 endDateTime: "End Date and Time",
@@ -1913,6 +2212,11 @@ const englishTranslation = {
                     scheduledEnd: "End of lockdown scheduled for {{date}}.",
                     endScheduled: "An end of lockdown is scheduled.",
                     noScheduledEnd: "No end of lockdown is scheduled.",
+                    scheduleEnd: "Schedule end of lockdown",
+                    replaceEnd: "Replace scheduled end",
+                    cancelEnd: "Cancel scheduled end",
+                    ambiguousEnd: "The pending end of lockdown is invalid or ambiguous.",
+                    cancelInvalidEnds: "Cancel all pending lockdown ends",
                     banner: "This election event is in lockdown.",
                     policyLabel: "Lockdown Status",
                     helperText:
@@ -2745,6 +3049,7 @@ const englishTranslation = {
                 "tenant-read": "Read Tenant",
                 "tenant-write": "Edit Tenant",
                 "tenant-delete": "Delete Tenant",
+                "tenant-reset": "Reset the tenant to before its first configuration package",
                 "election-event-create": "Create Election Event",
                 "election-event-read": "Read Election Event",
                 "election-event-write": "Edit Election Event",
@@ -3459,6 +3764,30 @@ const englishTranslation = {
         },
         keysGeneration: {
             serverCustody: {
+                stepUpRedirect: "Taking you to sign in again with your second factor…",
+                stepUpRequired: "Sign in again with your second factor to open your custody file.",
+                signInAgain:
+                    "Your sign-in no longer allows opening your custody file. Sign in again to continue.",
+                signInAgainButton: "Sign in again",
+                fileRefused:
+                    "The HSM refused to open this file for you. Check that it is your trustee's custody file.",
+                fileDamaged:
+                    "This custody file is damaged or was not made for your trustee's keys. Upload one of your saved copies.",
+                keysNotHeld:
+                    "Your trustee server does not hold the keys this step needs. Ask an operator to check it.",
+                hsmUnavailable:
+                    "The HSM could not open your custody file right now. Try again in a few minutes.",
+                wrongFile: "This is not your trustee's custody file for this key ceremony.",
+                custodyMismatch:
+                    "This file does not match how your trustee keeps its keys. Upload the custody file you downloaded in the key ceremony.",
+                sealedKeysPending:
+                    "Your custody file is still being prepared. Try again in a minute.",
+                sealedDownloadInstructions:
+                    "This custody file holds your trustee's keys, encrypted by the platform's HSM. It is useless without that HSM and a sign-in with your second factor. Keep two copies in separate safe places; without it your trustee cannot take part in a tally.",
+                sealedUploadInstructions:
+                    "Upload your saved custody file. You will sign in again with your second factor, then the platform opens it and confirms your custody.",
+                sealedTallyInstructions:
+                    "Upload the custody file saved during the key ceremony. You will sign in again with your second factor, then the platform opens it for this tally.",
                 recoveryInstructions:
                     "If you imported this election event or lost the saved file, download its current custody file here. Save it, then upload it below.",
                 fileFormat: "Supported format: JSON",
@@ -3555,8 +3884,16 @@ const englishTranslation = {
                 one: "<strong>Download</strong> the custody file.",
                 two: "Keep copies of your <strong>custody file</strong>. Trustee recovery backups are managed separately.",
                 three: "<strong>Upload</strong> the saved custody file. Your server or browser trustee creates a signed custody proof; complete any required approval signature.",
+                sealedTwo:
+                    "Keep two copies of your <strong>custody file</strong> in separate safe places.",
+                sealedThree:
+                    "<strong>Upload</strong> it back and sign in again with your second factor; your trustee server opens the keys and creates a signed custody proof. Complete any required approval signature.",
             },
             downloadStep: {
+                sealing:
+                    "Your custody file is being prepared. The download starts as soon as it is ready…",
+                sealingTimeout:
+                    "Your custody file is not ready yet. Try the download again in a few minutes.",
                 title: "Download Custody File",
                 subtitle: "Save this custody file for custody confirmation and future tallies:",
                 downloadButton: "Download Custody File",
@@ -3567,6 +3904,8 @@ const englishTranslation = {
                 unavailable:
                     "The custody file is no longer available because the ceremony has moved on.",
                 confirmdDialog: {
+                    sealedDescription:
+                        "Keep two copies of the custody file in separate safe places. Without it, your trustee cannot take part in a tally.",
                     ok: "Confirm Saved Copies and Continue",
                     cancel: "Go Back",
                     title: "Save Your Custody File",
@@ -3584,6 +3923,7 @@ const englishTranslation = {
                 reconfirmDescription:
                     "Your custody is already confirmed. This additional confirmation is optional.",
                 subtitle: "Upload your saved custody file or a signed custody proof:",
+                sealedSubtitle: "Upload your saved custody file:",
                 errorUploading: "Invalid signed custody proof, please try again",
                 errorEmptyFile: "File empty or not found",
                 verified: "Trustee custody confirmed successfully.",
@@ -4103,7 +4443,7 @@ const englishTranslation = {
                 error_preview: "Error previewing publication",
                 diff: "Rendering all changes might make the page unresponsive. Are you sure you want to continue?",
                 confirmation:
-                    "The action you are about to perform is sensitive and requires confirmation. Please enter your password to proceed with {{action}}.",
+                    "The action you are about to perform is sensitive and requires confirmation. Please sign in again with your second factor to proceed with {{action}}.",
                 stopSealNotYet:
                     "You are about to stop voting period. {{holding}} Are you sure you want to continue?",
                 sealHolding_one:
@@ -4561,6 +4901,7 @@ const englishTranslation = {
                     title: "Nothing here",
                     text: "Enrollments with this status will appear here. Try another search or status.",
                 },
+                reference: "Reference {{reference}}",
                 searchHelp:
                     "A name, email or ID number, or the support reference the voter was given, such as Q5KW-8RFX.",
                 referenceError: "The support reference could not be looked up.",
@@ -4660,6 +5001,9 @@ const englishTranslation = {
                 compareJoint:
                     "For driver's licenses, seafarer's books and passports read by the scanner, first and middle name are compared together.",
                 applicationId: "Application ID",
+                supportReference: "Support reference",
+                enrolledVoter: "Enrolled voter",
+                openVoter: "Show this voter in the Voters tab",
                 copy: "Copy",
                 copied: "Copied",
                 approve: "Approve enrollment",
@@ -5567,7 +5911,7 @@ const englishTranslation = {
                 register: "Register my signing key",
                 phase: {
                     "setup-available":
-                        "Set up your signing key for this Post. First verify your password and one-time code.",
+                        "Set up your signing key for this Post. First verify your second factor.",
                     "waiting-for-setup-gold":
                         "Continue signing in to verify your identity for this setup.",
                     "setup-confirmation-required":
@@ -5579,6 +5923,16 @@ const englishTranslation = {
                     "setup-recovery-required":
                         "Setup needs an administrator’s review. No approval has been recorded.",
                 },
+            },
+            serverHeld: {
+                note: "The server signs with the signing key it holds for you. Before it signs, you sign in again with your second factor.",
+                signingIn: "Signing in…",
+                signedWithKey: "With your server-held signing key",
+                freshLogin:
+                    "The server needs a more recent sign-in with your second factor. Sign again to sign in once more.",
+                forbidden:
+                    "This server doesn't sign with server-held keys. Close the request and open it again.",
+                signInError: "The sign-in couldn't start. Try again.",
             },
             operational: {
                 signingAs: "Signing with your HSM key as {{name}}",
@@ -5944,6 +6298,7 @@ const englishTranslation = {
                 statusCount: "{{status}} · {{count}} of {{total}}",
                 expires: "Expires {{time}}",
                 lastSignatureBy: "{{name}}, {{time}}",
+                serverHeldKey: "With the server-held key",
                 empty: "No signing requests yet.",
                 columns: {
                     request: "Request",
@@ -6779,8 +7134,23 @@ const englishTranslation = {
             needsSavingAgain: "Configuration needs saving again.",
             needsSavingAgainHelp:
                 "It was copied from the earlier storage and didn't pass the checks a save makes. Fix the problems shown, then save it again.",
+            missingTemplates: {
+                title: "Some messages can't reach voters",
+                channel:
+                    "{{channel}} sends only approved templates and has none for: {{messages}}. Voters who use {{channel}} won't get these messages.",
+                help: "Add a template for each under Approved templates, or a default for the purpose. A default is used for every message without its own, so its placeholders must fit each of them.",
+            },
         },
         messaging: {
+            providerChoice: {
+                accountsSimulated: "Accounts marked Fake provider send simulated messages.",
+                fake: "Fake provider",
+                useFake: "Use the fake provider",
+                useReal: "Use the real provider",
+                forced: "This deployment simulates every message",
+                switchNeedsCredentials: "Switch needs credentials",
+                keepCurrent: "Keep the current provider",
+            },
             channel: {
                 EMAIL: "Email",
                 SMS: "SMS",
@@ -6830,6 +7200,7 @@ const englishTranslation = {
                 NEEDS_APPROVED_TEMPLATE: "Needs approved template",
                 UNSUPPORTED_PROVIDER: "Unsupported provider: replace this account",
                 CALLBACK_NOT_CONFIGURED: "Callback address not configured",
+                FAKE_PROVIDER_NOT_CONFIGURED: "This deployment has no fake provider",
                 REPORT_CREDENTIALS_MISSING: "Report credentials not generated",
             },
             readiness: {
@@ -7046,6 +7417,7 @@ const englishTranslation = {
                 NOT_SUBSCRIBED: "The app is not subscribed to the Page",
                 NUMBER_STATUS_NOT_READ: "The number's status couldn't be read",
                 CALLBACK_NOT_CONFIGURED: "Callback address not configured",
+                FAKE_PROVIDER_NOT_CONFIGURED: "This deployment has no fake provider",
                 UNSUPPORTED_PROVIDER: "Unsupported provider: replace this account",
                 CREDENTIALS_FOLLOW_ENDPOINT: "Enter the credentials again for the new address",
                 NO_CONTACT_CHANNEL: "No contact channel",
@@ -7242,6 +7614,9 @@ const englishTranslation = {
                 cancel: "Cancel",
                 close: "Close",
                 channelHelp: "Cannot be changed after the account is created.",
+                saveAnyway: "Save anyway",
+                saveAnywayHelp:
+                    "Save anyway stores the new credentials without checking them with the provider. The account stays as it is until it is checked again: check it once the provider can be reached.",
             },
             field: {
                 name: "Account name",

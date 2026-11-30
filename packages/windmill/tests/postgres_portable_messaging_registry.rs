@@ -11,8 +11,8 @@ mod schema;
 use deadpool_postgres::Transaction;
 use sequent_core::election_config::portable_messaging::PortableMessagingAccounts;
 use sequent_core::types::messaging::{
-    AccountCheck, AccountLimits, EventMessagingConfig, MessageChannel, ProviderApproval,
-    ReadinessPolicy,
+    AccountCheck, AccountLimits, EventMessagingConfig, MessageChannel, MessagingProvider,
+    ProviderApproval, ReadinessPolicy,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -24,8 +24,9 @@ use windmill::services::audit_log::{self, AdminAction, AuditActor};
 use windmill::services::messaging::{
     config::{
         import_event_messaging_config, preflight_import_event_messaging_config, ImportOutcome,
-        MessagingConfigPermission,
+        MessagingConfigPermission, ProviderReadiness,
     },
+    dispatch::account_for,
     portable_registry::{self, RegistryAction},
 };
 use windmill::services::task_audit;
@@ -114,9 +115,15 @@ async fn portable_registry_preview_apply_and_rebind_never_send_or_modify_existin
         .existing_fingerprint
         .is_none()
         && binding.account_id != other_preview.bindings[reference].account_id));
-    let projected = portable_registry::account_summaries(&tx, tenant, &definitions, &preview)
-        .await
-        .unwrap();
+    let projected = portable_registry::account_summaries(
+        &tx,
+        tenant,
+        &definitions,
+        &preview,
+        &Default::default(),
+    )
+    .await
+    .unwrap();
     assert_eq!(projected.len(), 5);
     assert!(projected
         .iter()
@@ -132,9 +139,17 @@ async fn portable_registry_preview_apply_and_rebind_never_send_or_modify_existin
     tx.commit().await.unwrap();
 
     let tx = client.transaction().await.unwrap();
-    let installed = portable_registry::apply(&tx, tenant, SHA, &definitions, &preview, None)
-        .await
-        .unwrap();
+    let installed = portable_registry::apply(
+        &tx,
+        tenant,
+        SHA,
+        &definitions,
+        &preview,
+        None,
+        &Default::default(),
+    )
+    .await
+    .unwrap();
     assert!(installed.bindings.iter().all(|(reference, binding)| binding
         .existing_fingerprint
         .is_some()
@@ -152,9 +167,17 @@ async fn portable_registry_preview_apply_and_rebind_never_send_or_modify_existin
     let mut would_send = bound.clone();
     would_send["channels"][4]["purposes"] = json!(["OTP", "NOTICE"]);
     assert!(matches!(
-        import_event_messaging_config(&tx, &tenant, &event, &bound, &Default::default(), denied)
-            .await
-            .unwrap(),
+        import_event_messaging_config(
+            &tx,
+            &tenant,
+            &event,
+            &bound,
+            &Default::default(),
+            denied,
+            &ProviderReadiness::REQUIRED
+        )
+        .await
+        .unwrap(),
         ImportOutcome::NotImported(_)
     ));
     assert!(matches!(
@@ -164,7 +187,8 @@ async fn portable_registry_preview_apply_and_rebind_never_send_or_modify_existin
             &event,
             &would_send,
             &Default::default(),
-            approved
+            approved,
+            &ProviderReadiness::REQUIRED
         )
         .await
         .unwrap(),
@@ -181,13 +205,21 @@ async fn portable_registry_preview_apply_and_rebind_never_send_or_modify_existin
         &bound,
         &Default::default(),
         approved,
+        &ProviderReadiness::REQUIRED,
     )
     .await
     .unwrap();
-    let imported =
-        import_event_messaging_config(&tx, &tenant, &event, &bound, &Default::default(), approved)
-            .await
-            .unwrap();
+    let imported = import_event_messaging_config(
+        &tx,
+        &tenant,
+        &event,
+        &bound,
+        &Default::default(),
+        approved,
+        &ProviderReadiness::REQUIRED,
+    )
+    .await
+    .unwrap();
     let ImportOutcome::Imported(public) = imported else {
         panic!("unchecked account selections should import without any sendable purposes");
     };
@@ -227,15 +259,37 @@ async fn portable_registry_preview_apply_and_rebind_never_send_or_modify_existin
                     && account.status == AccountCheck::default()
             })
     }));
+    // The package names the account of each channel in the event's
+    // configuration, so email and SMS go through its AWS accounts, though
+    // neither is the tenant's default: never the deployment's own sender.
+    for (channel, provider) in [
+        (MessageChannel::EMAIL, MessagingProvider::AWS_SES),
+        (MessageChannel::SMS, MessagingProvider::AWS_SNS),
+    ] {
+        let account = account_for(&tx, &tenant, Some(&persisted), channel)
+            .await
+            .unwrap()
+            .expect("the package's account for the channel");
+        assert_eq!((account.channel, account.provider), (channel, provider));
+        assert!(before.iter().any(|imported| imported.id == account.id));
+    }
     // A repeated apply after a fresh preview reuses all five actual rows.
     let repeated = portable_registry::plan(&tx, tenant, SHA, &definitions)
         .await
         .unwrap();
     assert_eq!(repeated, installed);
     assert_eq!(
-        portable_registry::apply(&tx, tenant, SHA, &definitions, &repeated, None)
-            .await
-            .unwrap(),
+        portable_registry::apply(
+            &tx,
+            tenant,
+            SHA,
+            &definitions,
+            &repeated,
+            None,
+            &Default::default()
+        )
+        .await
+        .unwrap(),
         repeated
     );
     assert_eq!(list_messaging_accounts(&tx, &tenant).await.unwrap(), before);
@@ -268,13 +322,19 @@ async fn portable_registry_preview_apply_and_rebind_never_send_or_modify_existin
     tx.commit().await.unwrap();
 
     let tx = client.transaction().await.unwrap();
-    assert!(
-        portable_registry::apply(&tx, second, SHA, &definitions, &other_preview, None)
-            .await
-            .unwrap_err()
-            .to_string()
-            .contains("preview the configuration package again")
-    );
+    assert!(portable_registry::apply(
+        &tx,
+        second,
+        SHA,
+        &definitions,
+        &other_preview,
+        None,
+        &Default::default()
+    )
+    .await
+    .unwrap_err()
+    .to_string()
+    .contains("preview the configuration package again"));
     assert_eq!(
         list_messaging_accounts(&tx, &second).await.unwrap(),
         vec![donor.clone()]
@@ -286,9 +346,17 @@ async fn portable_registry_preview_apply_and_rebind_never_send_or_modify_existin
         .await
         .unwrap();
     assert_eq!(fresh.bindings["package:email"].account_id, donor.id);
-    let second_installed = portable_registry::apply(&tx, second, SHA, &definitions, &fresh, None)
-        .await
-        .unwrap();
+    let second_installed = portable_registry::apply(
+        &tx,
+        second,
+        SHA,
+        &definitions,
+        &fresh,
+        None,
+        &Default::default(),
+    )
+    .await
+    .unwrap();
     let second_accounts = list_messaging_accounts(&tx, &second).await.unwrap();
     assert_eq!(second_accounts.len(), 5);
     assert_eq!(
@@ -368,9 +436,17 @@ async fn portable_registry_preview_apply_and_rebind_never_send_or_modify_existin
         next.bind(&config()).unwrap(),
         installed.bind(&config()).unwrap()
     );
-    let result = portable_registry::apply(&tx, tenant, &next_digest, &revised, &next, None)
-        .await
-        .unwrap();
+    let result = portable_registry::apply(
+        &tx,
+        tenant,
+        &next_digest,
+        &revised,
+        &next,
+        None,
+        &Default::default(),
+    )
+    .await
+    .unwrap();
     assert!(!result.needs_apply());
     assert_eq!(
         get_messaging_event_config(&tx, &tenant, &event)

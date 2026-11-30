@@ -24,6 +24,7 @@ pub mod tally_sheet_import;
 pub mod tally_sheets;
 #[cfg(feature = "reports")]
 pub mod templates;
+pub mod trustee_keys;
 pub mod voter_channel;
 
 pub mod to_map;

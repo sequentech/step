@@ -22,9 +22,18 @@ export enum ITrusteeStatus {
     HALTED = "HALTED",
 }
 
+/** Where a trustee's keys are kept. A ceremony that doesn't say keeps them self-held. */
+export enum ETrusteeKeysCustody {
+    /** The trustee's server keeps its keys itself. */
+    SELF_HELD = "SELF_HELD",
+    /** The trustee's keys are sealed by the platform's HSM, and the member keeps the file. */
+    HSM_SEALED = "HSM_SEALED",
+}
+
 export interface ITrustee {
     name: string
     status: ITrusteeStatus
+    keys_custody?: ETrusteeKeysCustody
 }
 
 export interface ICeremonyStatus {

@@ -22,6 +22,7 @@ use crate::services::external::utils::{
 };
 use crate::services::pg_lock::PgLock;
 use crate::services::receive_ballot::must_be_received;
+use crate::services::voter_credentials::{check_cast_credential, BallotCredentialScope};
 use anyhow::{anyhow, Context, Result};
 use base64::{engine::general_purpose, Engine as _};
 use chrono::{DateTime, Duration, Local};
@@ -68,8 +69,7 @@ use strum_macros::Display;
 use tracing::{debug, error, info, instrument, trace};
 use uuid::Uuid;
 use voting_crypto::hash::{hash_to_array, Hash, HashWrapper};
-use voting_crypto::signing::Signature;
-use voting_crypto::signing::VerificationKey;
+use voting_crypto::voter_key::{VoterSignature, VoterVerificationKey};
 use voting_crypto::RecordSerialize;
 use voting_crypto::RistrettoCtx;
 
@@ -292,6 +292,7 @@ fn skip_or_propagate(cast_vote_err: CastVoteError) -> Result<InsertCastVoteResul
         | CastVoteError::BallotIdMismatch(_)
         | CastVoteError::BallotNotReceived
         | CastVoteError::BallotCastSignatureFailed(_)
+        | CastVoteError::BallotVoterCredentialFailed(_)
         | CastVoteError::BallotAlreadyCast
         | CastVoteError::BallotAudited => Ok(InsertCastVoteResult::SkipRetryFailure(cast_vote_err)),
         _ => Err(cast_vote_err),
@@ -364,6 +365,10 @@ pub enum CastVoteError {
     #[serde(rename = "ballot_voter_signature_required")]
     #[strum(to_string = "ballot_voter_signature_required")]
     BallotVoterSignatureRequired,
+    /// The event requires voter credentials, and the ballot's is missing,
+    /// or not one for its voter and key, signed by the published issuer.
+    #[serde(rename = "ballot_voter_credential_failed")]
+    BallotVoterCredentialFailed(String),
     #[serde(rename = "ballot_style_mismatch")]
     BallotStyleMismatch(String),
     #[serde(rename = "ballot_not_received")]
@@ -570,7 +575,7 @@ pub(crate) async fn try_cast(
             sealed_received_hashes(key, &row_scope, format, &received.received_ballot, voter_id)
         }
         _ => {
-            crate::services::receive_ballot::check_published_ballot(
+            let ballot_style = crate::services::receive_ballot::check_published_ballot(
                 &hasura_transaction,
                 tenant_id,
                 election_event_id,
@@ -593,7 +598,7 @@ pub(crate) async fn try_cast(
             )
             .await?;
 
-            if is_multi_contest {
+            let checked = if is_multi_contest {
                 deserialize_and_check_multi_ballot(
                     &input,
                     voter_id,
@@ -607,7 +612,30 @@ pub(crate) async fn try_cast(
                     &ballot_tracker_policy,
                     &published_ballot_styles,
                 )
-            }
+            };
+            // A received ballot's credential was checked when the ballot box
+            // received it.
+            let voter_signing_policy = presentation
+                .voter_signing_policy
+                .clone()
+                .unwrap_or_default();
+            checked.and_then(|hashes| {
+                if received_cast.is_none() {
+                    check_cast_credential(
+                        &voter_signing_policy,
+                        voting_channel,
+                        ballot_style.voter_credential_issuer.as_ref(),
+                        &BallotCredentialScope {
+                            tenant_id,
+                            election_event_id,
+                            ballot_identity: voter_id,
+                            now: chrono::Utc::now().timestamp(),
+                        },
+                        &input.content,
+                    )?;
+                }
+                Ok(hashes)
+            })
         }
     };
 
@@ -870,7 +898,7 @@ pub fn deserialize_and_check_ballot(
     (
         PseudonymHash,
         CastVoteHash,
-        Option<(VerificationKey, Signature)>,
+        Option<(VoterVerificationKey, VoterSignature)>,
     ),
     CastVoteError,
 > {
@@ -938,7 +966,7 @@ pub fn deserialize_and_check_multi_ballot(
     (
         PseudonymHash,
         CastVoteHash,
-        Option<(VerificationKey, Signature)>,
+        Option<(VoterVerificationKey, VoterSignature)>,
     ),
     CastVoteError,
 > {
@@ -1012,7 +1040,7 @@ fn sealed_received_hashes(
     (
         PseudonymHash,
         CastVoteHash,
-        Option<(VerificationKey, Signature)>,
+        Option<(VoterVerificationKey, VoterSignature)>,
     ),
     CastVoteError,
 > {
@@ -1048,9 +1076,9 @@ fn sealed_received_hashes(
         .map_err(|_| refused("The sealed cast-vote hash is not a hash"))?;
     let pseudonym = hash_voter_id(voter_id)
         .map_err(|error| CastVoteError::SerializeVoterIdFailed(error.to_string()))?;
-    let verification_key = VerificationKey::from_b64_string(&received.voter_signing_pk)
+    let verification_key = VoterVerificationKey::from_b64_string(&received.voter_signing_pk)
         .map_err(|error| CastVoteError::BallotVoterSignatureFailed(error.to_string()))?;
-    let signature = Signature::from_b64_string(&received.voter_ballot_signature)
+    let signature = VoterSignature::from_b64_string(&received.voter_ballot_signature)
         .map_err(|error| CastVoteError::BallotVoterSignatureFailed(error.to_string()))?;
     Ok((
         PseudonymHash(HashWrapper::new(pseudonym)),
@@ -1078,7 +1106,7 @@ struct BallotToAccept<'a> {
     voter_country: &'a Option<String>,
     username: &'a Option<String>,
     user_agent: &'a Option<String>,
-    voter_signature_data: &'a Option<(VerificationKey, Signature)>,
+    voter_signature_data: &'a Option<(VoterVerificationKey, VoterSignature)>,
     is_early_voting_area: bool,
     pseudonym_hash: &'a PseudonymHash,
     ballot_hash: &'a CastVoteHash,
@@ -1117,6 +1145,17 @@ async fn accept_into_ballot_box(
     let election_id = input.election_id.to_string();
     let area_uuid = parse_uuid_v4(ids.area_id)
         .map_err(|e| CastVoteError::UuidParseFailed(e.to_string(), "area_id".to_string()))?;
+    // Shared with a tenant reset: held until the ballot is stored, so a reset
+    // claims the tenant only once no ballot is between this check and its
+    // ballot box, and counts every ballot accepted before it.
+    if crate::postgres::tenant_reset::hold_against_reset(&hasura_transaction, ids.tenant_id)
+        .await
+        .map_err(|e| CastVoteError::CheckStatusFailed(format!("{e:#}")))?
+    {
+        return Err(CastVoteError::CheckStatusFailed(
+            "The tenant is being reset".to_string(),
+        ));
+    }
     let effective_voting_channel = check_status(
         ids.tenant_id,
         ids.election_event_id,
@@ -1149,10 +1188,6 @@ async fn accept_into_ballot_box(
     )
     .await
     .map_err(|e| CastVoteError::CheckRevotesFailed(e.to_string()))?;
-    hasura_transaction
-        .commit()
-        .await
-        .map_err(|e| CastVoteError::CommitFailed(e.to_string()))?;
 
     let voter_signature: Option<Vec<u8>> = voter_signature_data
         .as_ref()
@@ -1179,39 +1214,49 @@ async fn accept_into_ballot_box(
         allowed_votes,
     };
     let _phase = CastVotePhase::start("accept");
-    let (outcome, receipt) = match received {
-        Some(received) => {
-            let forensic = election_event
-                .get_presentation()
-                .map_err(|_| CastVoteError::CheckStatusFailed("Invalid privacy policy".into()))?
-                .unwrap_or_default()
-                .network_data_policy
-                .unwrap_or_default();
-            let network = if crate::services::vote_privacy::identity_mode(election_event)
-                .map_err(|_| CastVoteError::BallotSignFailed("Invalid privacy policy".into()))?
-                == sequent_core::types::vote_privacy::BallotIdentity::Pseudonym
-                && forensic == sequent_core::types::vote_privacy::NetworkDataPolicy::ForensicStore
-            {
-                voter_ip
-                    .as_deref()
-                    .map(|ip| (ip, voter_country.as_deref(), user_agent.as_deref()))
-            } else {
-                None
-            };
-            let (outcome, cast_at, receipt) =
-                crate::services::cast_ballot::accept_received_cast_with_network(
-                    &accept, received, network,
-                )
-                .await?;
-            (outcome, Some((cast_at, receipt)))
-        }
-        None => (
-            accept_ballot(&accept)
-                .await
-                .map_err(|e| CastVoteError::InsertFailed(format!("{e:#}")))?,
-            None,
-        ),
-    };
+    let stored = async {
+        Ok::<_, CastVoteError>(match received {
+            Some(received) => {
+                let forensic = election_event
+                    .get_presentation()
+                    .map_err(|_| CastVoteError::CheckStatusFailed("Invalid privacy policy".into()))?
+                    .unwrap_or_default()
+                    .network_data_policy
+                    .unwrap_or_default();
+                let network = if crate::services::vote_privacy::identity_mode(election_event)
+                    .map_err(|_| CastVoteError::BallotSignFailed("Invalid privacy policy".into()))?
+                    == sequent_core::types::vote_privacy::BallotIdentity::Pseudonym
+                    && forensic
+                        == sequent_core::types::vote_privacy::NetworkDataPolicy::ForensicStore
+                {
+                    voter_ip
+                        .as_deref()
+                        .map(|ip| (ip, voter_country.as_deref(), user_agent.as_deref()))
+                } else {
+                    None
+                };
+                let (outcome, cast_at, receipt) =
+                    crate::services::cast_ballot::accept_received_cast_with_network(
+                        &accept, received, network,
+                    )
+                    .await?;
+                (outcome, Some((cast_at, receipt)))
+            }
+            None => (
+                accept_ballot(&accept)
+                    .await
+                    .map_err(|e| CastVoteError::InsertFailed(format!("{e:#}")))?,
+                None,
+            ),
+        })
+    }
+    .await;
+    // Stored or refused: a reset waiting for the tenant may claim it now.
+    hasura_transaction
+        .commit()
+        .await
+        .map_err(|e| CastVoteError::CommitFailed(e.to_string()))?;
+    let (outcome, receipt) = stored?;
     match outcome {
         AcceptOutcome::Accepted { id, .. } => {
             let accepted_at = receipt

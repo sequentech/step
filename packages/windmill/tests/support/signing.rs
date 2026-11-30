@@ -75,7 +75,11 @@ pub struct World {
 
 /// A new world whose Post carries `label`.
 pub async fn world(label: &str) -> World {
-    let pool = schema::pool().await;
+    world_in(schema::pool().await, label).await
+}
+
+/// A new world in a caller-provided fixture database.
+pub async fn world_in(pool: Pool, label: &str) -> World {
     let tenant = Uuid::new_v4();
     let event = Uuid::new_v4();
     let post = Uuid::new_v4();
@@ -250,6 +254,19 @@ impl World {
             .execute(sql, params)
             .await
             .unwrap();
+    }
+
+    /// Sets the event's Ballot Box Seal Policy to Do not seal, for tests of
+    /// voting transitions that closing under the seal would refuse.
+    pub async fn do_not_seal(&self) {
+        self.execute(
+            "UPDATE sequent_backend.election_event
+             SET presentation = jsonb_set(COALESCE(presentation, '{}'::jsonb),
+                 '{ballot_box_seal_policy}', '\"do-not-seal\"'::jsonb, true)
+             WHERE id = $1",
+            &[&self.event],
+        )
+        .await;
     }
 
     pub async fn request(&self, id: Uuid) -> SigningRequestRow {

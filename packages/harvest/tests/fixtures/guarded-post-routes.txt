@@ -112,6 +112,7 @@
 /insert-cast-vote
 /insert-election-event
 /insert-tenant
+/issue-voter-credential
 /custody-proof-signature-status
 /limit-access-by-countries
 /list-cast-vote-messages
@@ -169,6 +170,7 @@
 /refresh-results-publication-index
 /reject-application-email-in-use
 /render-document-pdf
+/reset-tenant
 /resolve-results-publication
 /resolve-voter-pseudonym
 /authorize-tally-custody
@@ -193,12 +195,14 @@
 /tally-public-verification-transcript
 /trustee/action-result
 /trustee/boards/report
+/trustee/register-keys
 /trustee/request-server-custody
 /task-queues/dead-letters
 /task-queues/messages
 /task-queues/overview
 /task-queues/query
 /task-queues/throughput
+/tenant-reset-preview
 /update-election-voting-status
 /update-event-voting-status
 /update-realm-attributes
@@ -209,6 +213,8 @@
 /verify-application
 /signing-requests/get
 /signing-requests/approve
+/signing-requests/approve-server-held
+/signing-requests/server-held-signing
 /signing-requests/open-failures
 /signing-requests/handover
 /signing-requests/cancel

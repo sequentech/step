@@ -41,6 +41,7 @@ fn entry() -> SidecarEntry {
         nonce: "07".repeat(32),
         aws_access_key_id: KEY_ID.into(),
         aws_secret_access_key: SECRET.into(),
+        infobip_api_key: None,
     }
 }
 
@@ -144,9 +145,17 @@ async fn delivered_keys_install_once_for_the_uploader_and_keep_the_account_prist
     assert!(!format!("{staged:?}").contains(SECRET));
 
     // Apply: the account and its two vault credentials in one transaction.
-    let installed = portable_registry::apply(&tx, tenant, &sha, &definitions, &plan, Some(&staged))
-        .await
-        .unwrap();
+    let installed = portable_registry::apply(
+        &tx,
+        tenant,
+        &sha,
+        &definitions,
+        &plan,
+        Some(&staged),
+        &Default::default(),
+    )
+    .await
+    .unwrap();
     discard(&tx, &tenant, &document).await.unwrap();
     tx.commit().await.unwrap();
 
@@ -280,9 +289,15 @@ async fn delivered_keys_install_once_for_the_uploader_and_keep_the_account_prist
         RegistryAction::Replace
     );
     assert_eq!(preview.bindings["package:email"].account_id, original.id);
-    let projected = portable_registry::account_summaries(&tx, tenant, &replacement, &preview)
-        .await
-        .unwrap();
+    let projected = portable_registry::account_summaries(
+        &tx,
+        tenant,
+        &replacement,
+        &preview,
+        &Default::default(),
+    )
+    .await
+    .unwrap();
     assert_eq!(projected[0].check, AccountCheck::default());
     assert_eq!(
         list_messaging_accounts(&tx, &tenant).await.unwrap()[0].status,
@@ -298,9 +313,17 @@ async fn delivered_keys_install_once_for_the_uploader_and_keep_the_account_prist
             .as_deref()
             == Some(SECRET)
     );
-    let no_keys = portable_registry::apply(&tx, tenant, next_sha, &replacement, &preview, None)
-        .await
-        .unwrap_err();
+    let no_keys = portable_registry::apply(
+        &tx,
+        tenant,
+        next_sha,
+        &replacement,
+        &preview,
+        None,
+        &Default::default(),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(no_keys.to_string(), NOT_ACCEPTED);
     tx.rollback().await.unwrap();
 
@@ -315,9 +338,17 @@ async fn delivered_keys_install_once_for_the_uploader_and_keep_the_account_prist
     .unwrap();
     tx.commit().await.unwrap();
     let tx = client.transaction().await.unwrap();
-    let stale = portable_registry::apply(&tx, tenant, next_sha, &replacement, &preview, None)
-        .await
-        .unwrap_err();
+    let stale = portable_registry::apply(
+        &tx,
+        tenant,
+        next_sha,
+        &replacement,
+        &preview,
+        None,
+        &Default::default(),
+    )
+    .await
+    .unwrap_err();
     assert!(stale
         .to_string()
         .contains("preview the configuration package again"));
@@ -356,10 +387,17 @@ async fn delivered_keys_install_once_for_the_uploader_and_keep_the_account_prist
         )
         .await
         .unwrap();
-        let after =
-            portable_registry::apply(&tx, tenant, next_sha, &replacement, &plan, staged.as_ref())
-                .await
-                .unwrap();
+        let after = portable_registry::apply(
+            &tx,
+            tenant,
+            next_sha,
+            &replacement,
+            &plan,
+            staged.as_ref(),
+            &Default::default(),
+        )
+        .await
+        .unwrap();
         discard(&tx, &tenant, &replacement_document).await.unwrap();
         assert_eq!(
             after.bindings["package:email"].action,
@@ -431,4 +469,49 @@ async fn delivered_keys_install_once_for_the_uploader_and_keep_the_account_prist
             .unwrap(),
         replay,
     );
+
+    let mut proposed = serde_json::to_value(&replacement).unwrap();
+    proposed["accounts"][0]["sender"]["provider_endpoint"] = serde_json::json!("FAKE_PROVIDER");
+    proposed["accounts"][0]["sender"]["region"] = serde_json::json!("eu-west-1");
+    proposed["accounts"][0]["name"] = serde_json::json!("Renamed synthetic email");
+    let proposed = parse(&serde_json::to_vec(&proposed).unwrap()).unwrap();
+    let proposed_sha = "dc".repeat(32);
+    let reference = "package:email".to_owned();
+    let keep = std::collections::BTreeSet::from([reference.clone()]);
+    let preview =
+        portable_registry::plan_with_credentials(&tx, tenant, &proposed_sha, &proposed, &keep)
+            .await
+            .unwrap();
+    assert_eq!(preview.provider_confirmations(), keep);
+    assert_eq!(preview.bindings[&reference].action, RegistryAction::Replace);
+    assert!(portable_registry::apply(
+        &tx,
+        tenant,
+        &proposed_sha,
+        &proposed,
+        &preview,
+        None,
+        &Default::default(),
+    )
+    .await
+    .unwrap()
+    .provider_confirmations()
+    .is_empty());
+    let retained = list_messaging_accounts(&tx, &tenant).await.unwrap();
+    assert_eq!(retained[0].name, "Renamed synthetic email");
+    assert_eq!(retained[0].sender, account.sender);
+    assert_eq!(retained[0].credentials, account.credentials);
+    assert_eq!(
+        read_secret(
+            &tx,
+            &tenant_text,
+            None,
+            &credential_secret_key(&account.id, CredentialName::AWS_SECRET_ACCESS_KEY),
+        )
+        .await
+        .unwrap()
+        .as_deref(),
+        Some(entry.aws_secret_access_key.as_str()),
+    );
+    tx.rollback().await.unwrap();
 }

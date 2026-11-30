@@ -561,9 +561,10 @@ pub fn build_from_historical(
     // Optional `{ tenantPackage?, requirements? }`. Given, the output also
     // carries the delivery and its coverage.
     package_request: JsValue,
+    column_credentials: Option<JsValue>,
 ) -> Result<JsValue, JsError> {
     use crate::election_config::historical::{
-        adapt, HistoricalOptions, Summary,
+        adapt_with_sql_column_credentials, HistoricalOptions, Summary,
     };
     use crate::election_config::package_contract::{Coverage, Requirements};
     use crate::election_config::tenant_package;
@@ -601,7 +602,13 @@ pub fn build_from_historical(
                 |error| JsError::new(&format!("bad package request: {error}")),
             )?)
         };
-    let adapted = match adapt(sql, workbook, &decisions) {
+    let credentials = historical_sql_column_credentials(column_credentials)?;
+    let adapted = match adapt_with_sql_column_credentials(
+        sql,
+        workbook,
+        &decisions,
+        credentials.as_ref(),
+    ) {
         Ok(adapted) => adapted,
         Err(refused) => {
             return to_js(&HistoricalOutput {
@@ -1705,6 +1712,24 @@ pub fn open_file(
 
 /// A historical source, converted and opened in the wizard rather than built.
 ///
+#[cfg(all(
+    feature = "election_config_xlsx",
+    feature = "election_config_archive"
+))]
+fn historical_sql_column_credentials(
+    value: Option<JsValue>,
+) -> Result<
+    Option<crate::election_config::historical::SqlColumnCredentials>,
+    JsError,
+> {
+    value
+        .map(serde_wasm_bindgen::from_value)
+        .transpose()
+        .map_err(|_| {
+            JsError::new("historical SQL column credentials are invalid")
+        })
+}
+
 /// The same conversion `buildFromHistorical` runs, read back as a plan the way
 /// a dropped workbook is, so every screen can review and change it before the
 /// wizard builds the delivery. A refused conversion answers like an unreadable
@@ -1718,8 +1743,11 @@ pub fn open_from_historical(
     sql: &[u8],
     workbook: &[u8],
     decisions: JsValue,
+    column_credentials: Option<JsValue>,
 ) -> Result<OpenedConfiguration, JsError> {
-    use crate::election_config::historical::{adapt, HistoricalOptions};
+    use crate::election_config::historical::{
+        adapt_with_sql_column_credentials, HistoricalOptions,
+    };
     use crate::election_config::plan_from_workbook::plan_from_workbook;
     let decisions: HistoricalOptions =
         serde_wasm_bindgen::from_value(decisions)
@@ -1731,7 +1759,13 @@ pub fn open_from_historical(
         sources: None,
         record: None,
     };
-    let adapted = match adapt(sql, workbook, &decisions) {
+    let credentials = historical_sql_column_credentials(column_credentials)?;
+    let adapted = match adapt_with_sql_column_credentials(
+        sql,
+        workbook,
+        &decisions,
+        credentials.as_ref(),
+    ) {
         Ok(adapted) => adapted,
         Err(refusal) => return Ok(refused(refusal.report)),
     };

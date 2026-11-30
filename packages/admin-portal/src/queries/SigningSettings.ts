@@ -250,6 +250,7 @@ export const GET_SIGNING_REQUESTS = gql`
                 username
                 display_name
                 signed_at
+                member_key_id
             }
         }
     }

@@ -10,7 +10,7 @@ use super::configuration_package_apply::SectionPreview;
 use anyhow::{anyhow, Context, Result};
 use sequent_core::election_config::tenant_package::{TenantConfiguration, TrusteePublic};
 use sequent_core::types::hasura::core::{Tenant, Trustee};
-use sequent_core::types::permissions::RealmRolePolicy;
+use sequent_core::types::permissions::{Permissions, RealmRolePolicy};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -44,10 +44,18 @@ pub fn read_group_roles(csv_bytes: &[u8]) -> Result<Vec<GroupRoles>> {
     Ok(rows)
 }
 
+/// Whether an import must leave `role` on a group that has it. `tenant-reset`
+/// belongs to the receiving tenant: a package can grant it, but revoking it
+/// would take away the right to reset the very import that revoked it.
+pub fn kept_on_import(role: &str) -> bool {
+    role == Permissions::TENANT_RESET.to_string()
+}
+
 /// The role section's changes. `current` maps each existing group to the
 /// realm roles assigned to it; `realm_roles` are the roles the realm defines.
 /// Like the importer, a listed group gets exactly its roles (additions and
-/// removals) and groups not listed are left alone.
+/// removals, except roles [`kept_on_import`]) and groups not listed are left
+/// alone.
 pub fn role_changes(
     wanted: &[GroupRoles],
     current: &BTreeMap<String, BTreeSet<String>>,
@@ -88,7 +96,10 @@ pub fn role_changes(
             }
             Some(assigned) => {
                 let add: Vec<&String> = row.roles.difference(assigned).collect();
-                let remove: Vec<&String> = assigned.difference(&row.roles).collect();
+                let remove: Vec<&String> = assigned
+                    .difference(&row.roles)
+                    .filter(|role| !kept_on_import(role))
+                    .collect();
                 let action = if add.is_empty() && remove.is_empty() {
                     "unchanged"
                 } else {
@@ -733,7 +744,24 @@ pub fn admin_detail_problems(
                     continue;
                 }
                 if admin_field_differs(existing, field, value) {
-                    blockers.push(format!("administrator '{}' existing field '{}' differs; reconcile explicitly before applying", row.username, field));
+                    if field == "trustee" && !value.is_empty() {
+                        let current = existing.fields.get("trustee");
+                        let unassigned =
+                            current.is_none_or(|values| values.iter().all(String::is_empty));
+                        if unassigned {
+                            blockers.push(format!(
+                                "administrator '{}' already exists without an assigned trustee; edit the user, select the approved entity in Acted trustee, then preview again",
+                                row.username,
+                            ));
+                        } else {
+                            blockers.push(format!(
+                                "administrator '{}' has a different trustee assignment; the package will not replace it. Verify Acted trustee on that user before previewing again",
+                                row.username,
+                            ));
+                        }
+                    } else {
+                        blockers.push(format!("administrator '{}' existing field '{}' differs; reconcile explicitly before applying", row.username, field));
+                    }
                 }
             }
         }

@@ -42,6 +42,7 @@ mod realm;
 mod tables;
 
 pub use realm::PARAM_LOGIN_CUSTOM_CSS;
+pub use realm::PARAM_MAX_RECEIVER_REUSE;
 pub use tables::{
     CommunicationTemplate, JsonTable, PlainTable, VOTER_LEADING_COLUMNS,
 };
@@ -160,6 +161,7 @@ pub const HANDLED_PARAMETERS: &[&str] = &[
     realm::PARAM_LOGIN_CUSTOM_CSS,
     realm::PARAM_EVENT_REALM,
     realm::PARAM_EVENT_REALM_SOURCE_ID,
+    realm::PARAM_MAX_RECEIVER_REUSE,
 ];
 
 /// Fields of a base entity that describe *that* event rather than the platform's
@@ -470,7 +472,13 @@ pub fn build(
         options.base_export.as_ref(),
     )
     .map_err(Report::from_problem)?;
-    Builder::new(workbook, templates, options, sources)?.build()
+    let mut bundle =
+        Builder::new(workbook, templates, options, sources)?.build()?;
+    // A site with no Internet would show an empty space for these.
+    for problem in super::page_images::check(workbook) {
+        bundle.warnings.push(problem);
+    }
+    Ok(bundle)
 }
 
 struct Builder<'a> {
@@ -614,7 +622,7 @@ impl<'a> Builder<'a> {
         let event = self.build_election_event(&elections);
         // After the event, because a stale base event id is swapped out of the
         // realm's URLs and that id comes from the base export.
-        let realm = self.build_realm();
+        let realm = self.build_realm(&event, &areas);
         let admin_realm_patch = self.admin_realm_patch();
         // Validate the effective realm after explicit overrides; a standalone
         // patch is checked too, before any artifact can carry a placeholder.

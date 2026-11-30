@@ -35,6 +35,8 @@ import {Tabs} from "@/components/Tabs"
 import {useNavigate, useLocation} from "react-router-dom"
 import {useAliasRenderer} from "@/hooks/useAliasRenderer"
 import {LOGS_TAB_ID} from "@/components/logs/messagingLogFilters"
+import {VOTERS_TAB_ID, VOTER_LINK_PARAM, voterInLink} from "../User/voterLink"
+import {KEYS_TAB_ID, TALLY_TAB_ID} from "@/services/trusteeKeysStepUp"
 import {showMessagingTab} from "./messagingTabAccess"
 import {LockdownBanner} from "./LockdownBanner"
 import {ElectionEventDataTab} from "./ElectionEventDataTab"
@@ -109,14 +111,17 @@ const LocalizationTab: React.FC = () => (
     </Suspense>
 )
 
-const VotersTab: React.FC = () => {
-    const record = useRecordContext<Sequent_Backend_Election_Event>()
-    return (
-        <Suspense fallback={<div>Loading Voters...</div>}>
-            <EditElectionEventUsers />
-        </Suspense>
-    )
-}
+const VotersTab: React.FC<{
+    linkedVoter?: string | null
+    onLinkedVoterHandled?: () => void
+}> = ({linkedVoter, onLinkedVoterHandled}) => (
+    <Suspense fallback={<div>Loading Voters...</div>}>
+        <EditElectionEventUsers
+            linkedVoter={linkedVoter}
+            onLinkedVoterHandled={onLinkedVoterHandled}
+        />
+    </Suspense>
+)
 
 const MessagingTab: React.FC = () => {
     const {t} = useTranslation()
@@ -257,6 +262,10 @@ export const ElectionEventTabs: React.FC = () => {
             return baseUrl.searchParams.get("tallySheetImportId")
         }
     )
+    // A link to a voter (an approved enrollment's) names them; kept past the URL cleanup below.
+    const [pendingLinkedVoter, setPendingLinkedVoter] = useState<string | null>(() =>
+        voterInLink(window.location.search)
+    )
     const [selectedTab, setSelectedTab] = useState(() => {
         const baseUrl = new URL(window.location.href)
         return Number.parseInt(baseUrl.searchParams.get("tabIndex") ?? "0")
@@ -266,6 +275,19 @@ export const ElectionEventTabs: React.FC = () => {
         const searchParams = new URLSearchParams(location.search)
         if (searchParams.has("tallySheetImportId")) {
             searchParams.delete("tallySheetImportId")
+            const search = searchParams.toString()
+            navigate(
+                {pathname: location.pathname, search: search ? `?${search}` : ""},
+                {replace: true}
+            )
+        }
+    }, [location.pathname, location.search, navigate])
+
+    const clearPendingLinkedVoter = useCallback(() => {
+        setPendingLinkedVoter(null)
+        const searchParams = new URLSearchParams(location.search)
+        if (searchParams.has(VOTER_LINK_PARAM)) {
+            searchParams.delete(VOTER_LINK_PARAM)
             const search = searchParams.toString()
             navigate(
                 {pathname: location.pathname, search: search ? `?${search}` : ""},
@@ -288,12 +310,13 @@ export const ElectionEventTabs: React.FC = () => {
     }, [loadedChildren])
 
     // Clean URL on mount
+    const recordId = record?.id
     useEffect(() => {
-        if (record) {
+        if (recordId) {
             const basePath = location.pathname.split("/").slice(0, 3).join("/")
             navigate(basePath)
         }
-    }, [location.pathname, navigate, record])
+    }, [location.pathname, navigate, recordId])
 
     // Permission checks
     const isElectionEventLocked =
@@ -438,7 +461,15 @@ export const ElectionEventTabs: React.FC = () => {
 
         // Voters
         if (showVoters) {
-            result.push({label: t("electionEventScreen.tabs.voters"), component: VotersTab})
+            result.push({
+                id: VOTERS_TAB_ID,
+                label: t("electionEventScreen.tabs.voters"),
+                component: VotersTab,
+                props: {
+                    linkedVoter: pendingLinkedVoter,
+                    onLinkedVoterHandled: clearPendingLinkedVoter,
+                },
+            })
         }
 
         // Messaging
@@ -454,6 +485,7 @@ export const ElectionEventTabs: React.FC = () => {
         // Keys
         if (showKeys) {
             result.push({
+                id: KEYS_TAB_ID,
                 label: t("electionEventScreen.tabs.keys"),
                 component: KeysTab,
                 props: {showKeysList},
@@ -478,7 +510,7 @@ export const ElectionEventTabs: React.FC = () => {
         // Tally
         if (showTally) {
             result.push({
-                id: "tally",
+                id: TALLY_TAB_ID,
                 label: t("electionEventScreen.tabs.tally"),
                 component: TallyTab,
                 action: () => setTallyId(null),
@@ -577,6 +609,8 @@ export const ElectionEventTabs: React.FC = () => {
         setTallyId,
         pendingTallySheetImportId,
         clearPendingTallySheetImportId,
+        pendingLinkedVoter,
+        clearPendingLinkedVoter,
     ])
 
     const localOfficerTabIndex = tabs.findIndex((tab) => tab.id === "signatures")
@@ -604,6 +638,21 @@ export const ElectionEventTabs: React.FC = () => {
             setSelectedTab(logsTabIndex)
         }
     }, [location.search, logsTabIndex])
+    const votersTabIndex = tabs.findIndex((tab) => tab.id === VOTERS_TAB_ID)
+
+    // An approved enrollment links to its voter with `tabId=voters` and the voter.
+    useEffect(() => {
+        if (votersTabIndex < 0) {
+            return
+        }
+        const voter = voterInLink(location.search)
+        if (new URLSearchParams(location.search).get("tabId") === VOTERS_TAB_ID || voter) {
+            setSelectedTab(votersTabIndex)
+        }
+        if (voter) {
+            setPendingLinkedVoter(voter)
+        }
+    }, [location.search, votersTabIndex])
     const publishTabIndex = tabs.findIndex((tab) => tab.id === "publish")
 
     // Publish's re-authentication returns with `tabId=publish`: tab positions depend on permissions.
@@ -613,6 +662,19 @@ export const ElectionEventTabs: React.FC = () => {
             setSelectedTab(publishTabIndex)
         }
     }, [location.search, publishTabIndex])
+
+    const keysTabIndex = tabs.findIndex((tab) => tab.id === KEYS_TAB_ID)
+    const tallyTabIndex = tabs.findIndex((tab) => tab.id === TALLY_TAB_ID)
+
+    // The trustee keys sign-in returns with `tabId=keys` or `tabId=tally`, where the upload resumes.
+    useEffect(() => {
+        const tabId = new URLSearchParams(location.search).get("tabId")
+        if (tabId === KEYS_TAB_ID && keysTabIndex >= 0) {
+            setSelectedTab(keysTabIndex)
+        } else if (tabId === TALLY_TAB_ID && tallyTabIndex >= 0) {
+            setSelectedTab(tallyTabIndex)
+        }
+    }, [location.search, keysTabIndex, tallyTabIndex])
 
     useEffect(() => {
         const searchParams = new URLSearchParams(location.search)

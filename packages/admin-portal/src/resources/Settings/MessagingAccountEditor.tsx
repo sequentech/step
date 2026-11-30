@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-import React, {useMemo, useState} from "react"
+import React, {useId, useMemo, useState} from "react"
 import {useMutation, useQuery} from "@apollo/client"
 import {useNotify} from "react-admin"
 import {useTranslation} from "react-i18next"
@@ -29,28 +29,39 @@ import AddIcon from "@mui/icons-material/Add"
 import ContentCopyIcon from "@mui/icons-material/ContentCopy"
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline"
 import {ChannelLabel} from "@sequentech/ui-essentials"
+import {FakeProviderBadge} from "@/components/FakeProviderBadge"
 import {IPermissions} from "@/types/keycloak"
 import {
+    ECredentialsCheck,
     EApprovalSource,
     ECredentialName,
     EMessageChannel,
     EMessagePurpose,
     EMessagingProvider,
     EProviderApproval,
+    EProviderEndpoint,
     EViberContentMode,
     IMessagingAccount,
+    IMessagingProviderDeployment,
     MESSAGE_CHANNELS,
     MESSAGE_PURPOSES,
 } from "@/types/messaging"
 import {
     accountApproval,
+    deploymentSimulates,
     hasWebhook,
     isMetaProvider,
     isUnsupportedProvider,
+    providerCanUseFake,
     typedCredentials,
+    usesFakeProvider,
     usesInfobipReports,
 } from "@/services/messaging"
-import {actionRefusalReason, reasonText} from "@/services/messagingReasons"
+import {
+    actionRefusalReason,
+    CANDIDATE_REFUSED_REASON,
+    reasonText,
+} from "@/services/messagingReasons"
 import {UPSERT_MESSAGING_ACCOUNT} from "@/queries/UpsertMessagingAccount"
 import {REPLACE_MESSAGING_ACCOUNT_CREDENTIALS} from "@/queries/ReplaceMessagingAccountCredentials"
 import {
@@ -793,6 +804,7 @@ export interface IMessagingAccountEditorProps {
     /** The account to edit; a new account when absent. */
     account?: IMessagingAccount
     canWrite: boolean
+    deployment?: IMessagingProviderDeployment | null
     /** The callback the save that created this account returned. */
     initialCallback?: ICallbackResult | null
     /** Called after anything was saved, so the list can be read again. */
@@ -808,12 +820,15 @@ export interface IMessagingAccountEditorProps {
 export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
     account,
     canWrite,
+    deployment,
     initialCallback,
     onChanged,
     onCreated,
     onClose,
 }) => {
     const {t} = useTranslation()
+    const nameId = useId()
+    const fakeProviderId = `${nameId}-fake-provider`
     const notify = useNotify()
     const [values, setValues] = useState<IAccountFormValues>(() =>
         account
@@ -824,19 +839,58 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
     const [saving, setSaving] = useState(false)
     /** Why the last save was refused, as the backend said it. */
     const [refusal, setRefusal] = useState<string | null>(null)
+    /** The last save was refused because the provider's check refused the typed credentials. */
+    const [checkRefused, setCheckRefused] = useState(false)
     // Once a new account is created, saving again updates it: never a second account.
     const [savedId, setSavedId] = useState<string | null>(account?.id ?? null)
     const [upsertAccount] = useMutation<IUpsertMessagingAccountResult>(UPSERT_MESSAGING_ACCOUNT, {
         context: WRITE_ROLE,
     })
     const originalForm = useMemo(() => (account ? formFromAccount(account) : undefined), [account])
-    const errors = submitted ? validateAccountForm(values, originalForm) : {}
+    const errors = submitted ? validateAccountForm(values, originalForm, account?.credentials) : {}
     // Credentials that would go to a new address unless entered again.
-    const reenter = credentialsToReenter(originalForm, values)
+    const reenter = credentialsToReenter(originalForm, values, account?.credentials)
     const endpoint = endpointField(values.provider)
     // A removed provider's account can only be replaced: nothing is edited or saved.
     const unsupported = isUnsupportedProvider(values.provider)
     const disabled = !canWrite || saving || unsupported
+    const providerDeployment = deployment ?? account?.provider_deployment
+    const forcedFake = deploymentSimulates(values.provider, providerDeployment)
+    const supportsFake = providerCanUseFake(values.provider)
+    const fake = account
+        ? usesFakeProvider(account.sender, providerDeployment)
+        : supportsFake &&
+          (forcedFake || values.providerEndpoint === EProviderEndpoint.FAKE_PROVIDER)
+    const selectEndpoint = (providerEndpoint: EProviderEndpoint) => {
+        setValues((current) => ({...current, providerEndpoint, credentials: {}}))
+        setRefusal(null)
+        setCheckRefused(false)
+    }
+    const providerActions =
+        supportsFake && providerDeployment?.fake_provider_available ? (
+            <Box sx={{display: "flex", flexWrap: "wrap", gap: 1}}>
+                <Button
+                    variant="outlined"
+                    disabled={
+                        disabled || values.providerEndpoint === EProviderEndpoint.FAKE_PROVIDER
+                    }
+                    onClick={() => selectEndpoint(EProviderEndpoint.FAKE_PROVIDER)}
+                >
+                    {t("messaging.providerChoice.useFake")}
+                </Button>
+                <Button
+                    variant="outlined"
+                    disabled={
+                        disabled ||
+                        forcedFake ||
+                        values.providerEndpoint === EProviderEndpoint.PROVIDER
+                    }
+                    onClick={() => selectEndpoint(EProviderEndpoint.PROVIDER)}
+                >
+                    {t("messaging.providerChoice.useReal")}
+                </Button>
+            </Box>
+        ) : null
     const channelName = t(`messaging.channel.${values.channel}`)
     const needsApproval = requiresProviderApproval(values.provider, values.channel)
     const original = originalForm?.sender
@@ -877,10 +931,11 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
     const setLimit = (key: keyof IAccountFormValues["limits"], value: string) =>
         setValues({...values, limits: {...values.limits, [key]: value}})
 
-    const save = async () => {
+    const save = async (credentialsCheck: ECredentialsCheck = ECredentialsCheck.REQUIRED) => {
         setSubmitted(true)
         setRefusal(null)
-        if (Object.keys(validateAccountForm(values, originalForm)).length) {
+        setCheckRefused(false)
+        if (Object.keys(validateAccountForm(values, originalForm, account?.credentials)).length) {
             return
         }
         setSaving(true)
@@ -889,7 +944,7 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
             // One call: the account and the credentials typed with it are
             // stored in one transaction, or neither is.
             const {data} = await upsertAccount({
-                variables: upsertAccountVariables(savedId, values),
+                variables: upsertAccountVariables(savedId, values, credentialsCheck),
             })
             const saved = data?.upsert_messaging_account
             const id = saved?.id ?? savedId
@@ -906,6 +961,7 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
             onClose()
         } catch (error) {
             const reason = actionRefusalReason(error)
+            setCheckRefused(!!reason?.includes(CANDIDATE_REFUSED_REASON))
             setRefusal(
                 reason
                     ? t("messagingAccounts.save.refused", {reason: reasonText(t, reason)})
@@ -981,34 +1037,63 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
                 </Box>
             )}
 
-            <TextField
-                label={t("messagingAccounts.field.name")}
-                value={values.name}
-                disabled={disabled}
-                required
-                error={!!errors.name}
-                helperText={errorText("name")}
-                onChange={(event) => setValues({...values, name: event.target.value})}
-                fullWidth
-            />
-            {senderFields(values.provider).map(({key, required}) => (
+            <Box sx={{display: "flex", flexWrap: "wrap", alignItems: "flex-start", gap: 1}}>
                 <TextField
-                    key={`${values.provider}-${key}`}
-                    label={t(`messagingAccounts.field.${key}`)}
-                    value={values.sender[key] ?? ""}
+                    id={nameId}
+                    label={t("messagingAccounts.field.name")}
+                    value={values.name}
                     disabled={disabled}
-                    required={required}
-                    error={!!fieldError(key)}
-                    helperText={
-                        fieldError(key) ??
-                        (FIELDS_WITH_HELP.has(key)
-                            ? t(`messagingAccounts.fieldHelp.${key}`)
-                            : undefined)
+                    required
+                    error={!!errors.name}
+                    helperText={errorText("name")}
+                    onChange={(event) => setValues({...values, name: event.target.value})}
+                    sx={{flex: "1 1 10rem"}}
+                    slotProps={
+                        fake
+                            ? {
+                                  htmlInput: {
+                                      "aria-describedby": errors.name
+                                          ? `${nameId}-helper-text ${fakeProviderId}`
+                                          : fakeProviderId,
+                                  },
+                              }
+                            : undefined
                     }
-                    onChange={(event) => setSender(key, event.target.value)}
-                    fullWidth
                 />
+                {fake && <FakeProviderBadge id={fakeProviderId} sx={{mt: 2, flexShrink: 0}} />}
+            </Box>
+            {forcedFake && <Alert severity="warning">{t("messaging.providerChoice.forced")}</Alert>}
+            {fake && providerDeployment && !providerDeployment.fake_provider_available && (
+                <Alert severity="warning">
+                    {t("messaging.blocker.FAKE_PROVIDER_NOT_CONFIGURED")}
+                </Alert>
+            )}
+            {senderFields(values.provider).map(({key, required}) => (
+                <React.Fragment key={`${values.provider}-${key}`}>
+                    <TextField
+                        label={t(`messagingAccounts.field.${key}`)}
+                        value={values.sender[key] ?? ""}
+                        disabled={disabled}
+                        required={required}
+                        error={!!fieldError(key)}
+                        helperText={
+                            fieldError(key) ??
+                            (FIELDS_WITH_HELP.has(key)
+                                ? t(`messagingAccounts.fieldHelp.${key}`)
+                                : undefined)
+                        }
+                        onChange={(event) => setSender(key, event.target.value)}
+                        fullWidth
+                    />
+                    {key === endpoint && providerActions}
+                </React.Fragment>
             ))}
+            {!endpoint && providerActions}
+            {!endpoint && reenter.length > 0 && (
+                <Alert severity="warning">
+                    {t("messagingAccounts.error.CREDENTIALS_FOLLOW_ENDPOINT")}
+                </Alert>
+            )}
             {pageChanged && (
                 <Alert severity="warning">
                     {t("messagingAccounts.warning.pageChange", {
@@ -1183,11 +1268,34 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
                 />
             )}
 
-            {refusal ? <Alert severity="error">{refusal}</Alert> : null}
+            {refusal ? (
+                <Alert
+                    severity="error"
+                    action={
+                        checkRefused && canWrite ? (
+                            <Button
+                                color="inherit"
+                                size="small"
+                                disabled={saving}
+                                onClick={() => save(ECredentialsCheck.SKIPPED)}
+                            >
+                                {t("messagingAccounts.editor.saveAnyway")}
+                            </Button>
+                        ) : undefined
+                    }
+                >
+                    {refusal}
+                    {checkRefused ? (
+                        <Box component="span" sx={{display: "block", marginTop: 1}}>
+                            {t("messagingAccounts.editor.saveAnywayHelp")}
+                        </Box>
+                    ) : null}
+                </Alert>
+            ) : null}
 
             <Box sx={{display: "flex", gap: 2}}>
                 {canWrite && !unsupported && (
-                    <Button variant="contained" disabled={saving} onClick={save}>
+                    <Button variant="contained" disabled={saving} onClick={() => save()}>
                         {t("messagingAccounts.editor.save")}
                     </Button>
                 )}

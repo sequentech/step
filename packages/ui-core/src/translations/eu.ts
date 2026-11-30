@@ -650,6 +650,12 @@ const basqueTranslation: TranslationType = {
                         text: "Beste bertsio nagusi bat — fitxategia {{found}} bertsiotik dator, plataforma honen {{current}} bertsioaz bestelako bertsio nagusi batetik. Desberdintasun horrek ez du inportazioa blokeatzen, eta fitxategiaren gainerako egiaztapenek bere horretan jarraitzen dute; bertsio honek onartzen ez dituen ezarpenak agian ez dira inportatuko.",
                     },
                 },
+                "historical": {
+                    "sql-column-credentials-required": {
+                        lead: "SQL zutabeen pasahitza falta da",
+                        text: "SQL zutabeen pasahitza falta da — EncryptedSqlColumns orriak SQL zutabe zifratuak zerrendatzen ditu, eta horiek irakurtzeko SQL zutabeen pasahitza eta IV partekatua behar dira. Sartu biak.",
+                    },
+                },
                 "identifier": {
                     duplicate: {
                         lead: "Identifikatzailea bi aldiz",

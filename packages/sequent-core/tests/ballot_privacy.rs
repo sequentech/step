@@ -146,6 +146,7 @@ fn fixture_for_format(multi: bool) -> (BallotPrivacyTrust, BallotPrivacyProof) {
             ballot_style_hash: ballot.ballot_style_hash,
             voter_signing_pk: Some(signed.public_key.clone()),
             voter_ballot_signature: Some(signed.signature.clone()),
+            voter_credential: None,
         };
         (hash, signed, serde_json::to_string(&encrypted).unwrap())
     };

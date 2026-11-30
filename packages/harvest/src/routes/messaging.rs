@@ -32,8 +32,8 @@ use sequent_core::types::messaging::{
     CreateMessengerLinkResponse, CredentialName, EventMessagingConfig,
     MessageAttemptState, MessageChannel, MessageContent, MessagePurpose,
     MessageReason, MessagingProvider, MessengerLinkRequest,
-    MessengerLinkStatus, ProviderApproval, ReadinessPolicy, SendMessageRequest,
-    SendMessageResponse, REALM_ATTR_MESSAGING,
+    MessengerLinkStatus, ProviderApproval, ProviderEndpoint, ReadinessPolicy,
+    SendMessageRequest, SendMessageResponse, REALM_ATTR_MESSAGING,
 };
 use sequent_core::types::permissions::Permissions;
 use sequent_core::types::voter_channel::{voter_channel, VoterChannel};
@@ -44,8 +44,8 @@ use std::str::FromStr;
 use tracing::{error, info, instrument, warn};
 use uuid::Uuid;
 use windmill::postgres::messaging::{
-    account_endpoint, check_account_update, get_messaging_account,
-    identity_changed, insert_messaging_account,
+    check_account_update, endpoint_changed, get_messaging_account,
+    identity_changed, insert_messaging_account, lock_messaging_account,
     update_messaging_account_reentering, AccountSettings, MessagingAccount,
 };
 use windmill::services::messaging::accounts::{
@@ -53,9 +53,9 @@ use windmill::services::messaging::accounts::{
     candidate_check_needed, candidate_refusal, check_account, check_candidate,
     delete_account, entered_credentials, generate_report_credentials,
     messenger_page_change_impact, replace_checked_credentials,
-    replace_credentials, store_candidate_check, CredentialsOutcome,
-    DeleteOutcome, StoredCheck, ACCOUNT_IN_USE_REASON,
-    CANDIDATE_REFUSED_REASON, CHECK_DROPPED_REASON,
+    replace_credentials, store_candidate_check, CheckOutcome, CredentialsCheck,
+    CredentialsOutcome, DeleteOutcome, StoredCheck, ACCOUNT_IN_USE_REASON,
+    CANDIDATE_REFUSED_REASON, CHECK_DROPPED_REASON, PACKAGE_CHECK_KEPT_REASON,
 };
 use windmill::services::messaging::audit::post_attempt_outcomes_or_warn;
 use windmill::services::messaging::config::{
@@ -879,6 +879,9 @@ pub struct UpsertMessagingAccountInput {
     /// Credentials entered with the change. Needed when the address the
     /// credentials are sent to changes (`ENDPOINT_CREDENTIALS_REASON`).
     credentials: Option<HashMap<String, String>>,
+    /// Whether typed credentials replacing stored ones are checked with the
+    /// provider first. Absent: they are.
+    credentials_check: Option<CredentialsCheck>,
 }
 
 #[derive(Serialize, Debug)]
@@ -951,6 +954,15 @@ pub async fn upsert_messaging_account(
         readiness: ReadinessPolicy::PROVIDER_CHECK,
         is_default: input.is_default.unwrap_or(false),
     };
+    if settings.sender.provider_endpoint()
+        == Some(ProviderEndpoint::FAKE_PROVIDER)
+    {
+        dispatcher()
+            .await?
+            .endpoints
+            .fake_address_for(&settings.sender)
+            .map_err(bad_request)?;
+    }
     let mut client = db_client(services).await?;
     let tx = client.transaction().await.map_err(|e| internal(e.into()))?;
     audit::act_for(&tx, &claims).await?;
@@ -978,9 +990,19 @@ pub async fn upsert_messaging_account(
         entered_credentials(&current, &values).map_err(bad_request)?;
         // A candidate check against a new address answers only "didn't
         // connect": what an address answered isn't shown (R5-04).
-        let new_address = account_endpoint(&current.sender)
-            != account_endpoint(&settings.sender);
-        if candidate_check_needed(&current, &values) {
+        let new_address = endpoint_changed(&current.sender, &settings.sender);
+        let credentials_check = input.credentials_check.unwrap_or_default();
+        if candidate_check_needed(&current, &values)
+            && credentials_check == CredentialsCheck::SKIPPED
+        {
+            warn!(
+                account = %id,
+                "credentials replaced without a check, as the administrator chose"
+            );
+        }
+        if candidate_check_needed(&current, &values)
+            && credentials_check == CredentialsCheck::REQUIRED
+        {
             let check = check_candidate(
                 &tx,
                 &current,
@@ -1000,6 +1022,18 @@ pub async fn upsert_messaging_account(
                 .into());
             }
             candidate_check = Some(check);
+        }
+        let locked = lock_messaging_account(&tx, &tenant_id, &id)
+            .await
+            .map_err(internal)?
+            .ok_or_else(unknown_account)?;
+        if locked.sender != current.sender
+            || locked.credentials != current.credentials
+        {
+            return Err(bad_request(
+                "The messaging account changed while saving. Reload it and try again.",
+            )
+            .into());
         }
     }
     let account = match id {
@@ -1027,9 +1061,14 @@ pub async fn upsert_messaging_account(
     // The candidate's check describes the account as saved: it is its
     // status, and readiness comes from it again.
     if let Some(check) = &candidate_check {
-        store_candidate_check(&tx, &account, check.clone())
-            .await
-            .map_err(internal)?;
+        store_candidate_check(
+            &tx,
+            &account,
+            check.clone(),
+            &dispatcher().await?.endpoints,
+        )
+        .await
+        .map_err(internal)?;
     }
     tx.commit().await.map_err(|e| internal(e.into()))?;
     kick_audit_log_outbox();
@@ -1150,9 +1189,9 @@ async fn recheck_after_identity_change(
     }
     .await;
     match result {
-        Ok(Some(StoredCheck { check, stored })) => info!(
+        Ok(Some(StoredCheck { check, outcome })) => info!(
             account = %account_id,
-            stored,
+            ?outcome,
             connected = check.connected,
             reason = check.reason.as_deref().unwrap_or("-"),
             "account checked after its identity changed"
@@ -1330,6 +1369,10 @@ pub struct AccountCallbackStatus {
 #[derive(Serialize, Debug, PartialEq, Eq)]
 pub struct CallbackStatusOutput {
     accounts: Vec<AccountCallbackStatus>,
+    fake_provider_available: bool,
+    provider_policy: String,
+    /// Channels simulated whatever their accounts' choice.
+    simulated_channels: Vec<MessageChannel>,
 }
 
 /// For the event tab, Logs and Settings (`messaging-config-read` or
@@ -1358,7 +1401,15 @@ pub async fn messaging_callback_status(
             .await
             .map_err(internal)?;
     tx.commit().await.map_err(|e| internal(e.into()))?;
+    let endpoints = &dispatcher().await?.endpoints;
     Ok(Json(CallbackStatusOutput {
+        fake_provider_available: endpoints.fake_provider.is_some(),
+        provider_policy: endpoints.policy.to_string(),
+        simulated_channels: endpoints
+            .simulated_channels
+            .iter()
+            .copied()
+            .collect(),
         accounts: accounts
             .iter()
             .map(|account| {
@@ -1495,8 +1546,21 @@ pub async fn check_messaging_account(
             .ok_or_else(unknown_account)?;
     // Saved meanwhile with another identity or credentials: the result
     // describes what the account no longer is, and wasn't stored.
-    if !checked.stored {
-        return Err((Status::Conflict, CHECK_DROPPED_REASON.to_string()).into());
+    match checked.outcome {
+        CheckOutcome::STORED => {}
+        CheckOutcome::ACCOUNT_CHANGED => {
+            return Err(
+                (Status::Conflict, CHECK_DROPPED_REASON.to_string()).into()
+            );
+        }
+        // Offline: the account is left ready, as its package declared it.
+        CheckOutcome::PROVIDER_UNREACHABLE => {
+            return Err((
+                Status::ServiceUnavailable,
+                PACKAGE_CHECK_KEPT_REASON.to_string(),
+            )
+                .into());
+        }
     }
     let status = checked.check;
     let readiness = get_messaging_account(&tx, &tenant_id, &id)

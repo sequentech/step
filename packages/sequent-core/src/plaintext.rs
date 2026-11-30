@@ -571,6 +571,7 @@ mod acclaimed_contest_set_tests {
             area_annotations: None,
             multi_contest_encoding_mode: None,
             ballot_box_key: None,
+            voter_credential_issuer: None,
         }
     }
 

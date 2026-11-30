@@ -7,7 +7,7 @@
 
 use super::config::account_summary;
 use crate::postgres::messaging::{
-    account_endpoint, check_account_update, empty_status, insert_messaging_account_with_id,
+    account_endpoint, check_account_update, insert_messaging_account_with_id,
     update_messaging_account_reentering, AccountSettings, MessagingAccount,
 };
 use crate::services::import::configuration_package_credentials::{
@@ -17,7 +17,8 @@ use anyhow::{anyhow, ensure, Context, Result};
 use chrono::{TimeZone, Utc};
 use deadpool_postgres::Transaction;
 use sequent_core::election_config::portable_messaging::{
-    PortableMessagingAccount, PortableMessagingAccounts, REF_PREFIX,
+    DeliveredCredentialKind, PortableMessagingAccount, PortableMessagingAccounts, PortableSender,
+    REF_PREFIX,
 };
 use sequent_core::types::messaging::{
     AccountCheck, AccountLimits, AccountSender, AccountSummary, CredentialName, ProviderApproval,
@@ -53,6 +54,9 @@ pub struct PortableRegistryPlan {
     pub tenant_id: Uuid,
     pub package_sha256: String,
     pub bindings: BTreeMap<String, PortableRegistryBinding>,
+    /// References reviewed with their current destination and credentials.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub keep_provider: BTreeSet<String>,
 }
 
 impl PortableRegistryPlan {
@@ -88,18 +92,32 @@ impl PortableRegistryPlan {
             .values()
             .any(|binding| binding.action != RegistryAction::Reuse)
     }
+
+    pub fn provider_confirmations(&self) -> BTreeSet<String> {
+        self.keep_provider
+            .iter()
+            .filter(|reference| self.bindings[*reference].action != RegistryAction::Reuse)
+            .cloned()
+            .collect()
+    }
 }
 
 /// The only vault credential names a delivery may install: an explicitly
-/// signed AWS pair. An omitted commitment never deletes or changes local keys.
-fn installed_credential_names(definition: &PortableMessagingAccount) -> BTreeSet<CredentialName> {
-    if definition.credential_commitment.is_some() {
-        BTreeSet::from([
+/// signed AWS pair, or an explicitly signed Infobip API key. An omitted
+/// commitment never deletes or changes local credentials.
+pub(crate) fn installed_credential_names(
+    definition: &PortableMessagingAccount,
+) -> BTreeSet<CredentialName> {
+    if definition.credential_commitment.is_none() {
+        return BTreeSet::new();
+    }
+    match definition.sender.delivered_credential() {
+        Some(DeliveredCredentialKind::AWS_KEY_PAIR) => BTreeSet::from([
             CredentialName::AWS_ACCESS_KEY_ID,
             CredentialName::AWS_SECRET_ACCESS_KEY,
-        ])
-    } else {
-        BTreeSet::new()
+        ]),
+        Some(DeliveredCredentialKind::API_KEY) => BTreeSet::from([CredentialName::API_KEY]),
+        None => BTreeSet::new(),
     }
 }
 
@@ -213,6 +231,7 @@ fn settings(definition: &PortableMessagingAccount) -> Result<AccountSettings> {
 fn replacement_settings(
     definition: &PortableMessagingAccount,
     current: &MessagingAccount,
+    keep_provider: bool,
 ) -> Result<AccountSettings> {
     let reference = definition.reference_key();
     let mut next = settings(definition)?;
@@ -220,7 +239,39 @@ fn replacement_settings(
         current.channel == next.channel && current.provider == next.sender.provider(),
         "portable messaging reference {reference} is bound to a different provider or channel; choose a different reference"
     );
+    if keep_provider {
+        if let Some(endpoint) = current.sender.provider_endpoint() {
+            next.sender.set_provider_endpoint(endpoint);
+        }
+        match (&current.sender, &mut next.sender) {
+            (
+                AccountSender::VIBER_INFOBIP {
+                    base_url: saved, ..
+                },
+                AccountSender::VIBER_INFOBIP { base_url, .. },
+            )
+            | (
+                AccountSender::WHATSAPP_INFOBIP {
+                    base_url: saved, ..
+                },
+                AccountSender::WHATSAPP_INFOBIP { base_url, .. },
+            ) => base_url.clone_from(saved),
+            (
+                AccountSender::AWS_SES { region: saved, .. },
+                AccountSender::AWS_SES { region, .. },
+            )
+            | (
+                AccountSender::AWS_SNS { region: saved, .. },
+                AccountSender::AWS_SNS { region, .. },
+            ) => region.clone_from(saved),
+            _ => (),
+        }
+    }
     let same_identity = current.sender.identity() == next.sender.identity();
+    let same_sender = current.sender.identity()
+        == next
+            .sender
+            .identity_for_endpoint(current.sender.provider_endpoint().unwrap_or_default());
     match (&current.sender, &mut next.sender) {
         (
             AccountSender::AWS_SES {
@@ -233,7 +284,7 @@ fn replacement_settings(
             },
         ) => {
             ensure!(
-                same_identity || saved.is_none(),
+                same_sender || saved.is_none(),
                 "portable messaging reference {reference} cannot move a sender with a tenant-managed notification topic"
             );
             notification_topic_arn.clone_from(saved);
@@ -253,7 +304,7 @@ fn replacement_settings(
             AccountSender::MESSENGER_SEND_API { api_base_url, .. },
         ) => {
             ensure!(
-                same_identity || saved.is_none(),
+                same_sender || saved.is_none(),
                 "portable messaging reference {reference} cannot move a sender with a tenant-managed API endpoint"
             );
             api_base_url.clone_from(saved);
@@ -261,17 +312,35 @@ fn replacement_settings(
         (
             AccountSender::VIBER_INFOBIP {
                 approved_templates: saved,
+                content_mode: saved_mode,
                 ..
             },
             AccountSender::VIBER_INFOBIP {
-                approved_templates, ..
+                approved_templates,
+                content_mode,
+                ..
             },
         ) => {
-            ensure!(
-                same_identity || saved.is_empty(),
-                "portable messaging reference {reference} cannot move a sender with tenant-managed template approvals"
-            );
-            approved_templates.clone_from(saved);
+            // What the package declares is the package's; what it leaves
+            // out stays as the tenant set it.
+            let PortableSender::VIBER_INFOBIP {
+                content_mode: declared_mode,
+                approved_templates: declared,
+                ..
+            } = &definition.sender
+            else {
+                unreachable!("a Viber account is declared as Viber");
+            };
+            if declared.is_none() {
+                ensure!(
+                    same_sender || saved.is_empty(),
+                    "portable messaging reference {reference} cannot move a sender with tenant-managed template approvals"
+                );
+                approved_templates.clone_from(saved);
+            }
+            if declared_mode.is_none() {
+                *content_mode = *saved_mode;
+            }
         }
         _ => {}
     }
@@ -282,7 +351,12 @@ fn replacement_settings(
     } else {
         ProviderApproval::PENDING
     };
-    check_account_update(current, &next, &installed_credential_names(definition)).map_err(|_| {
+    let entered = if keep_provider {
+        BTreeSet::new()
+    } else {
+        installed_credential_names(definition)
+    };
+    check_account_update(current, &next, &entered).map_err(|_| {
         anyhow!("portable messaging reference {reference} requires a separate tenant account change before importing")
     })?;
     Ok(next)
@@ -314,10 +388,29 @@ fn plan_from_registry(
     existing: &[MessagingAccount],
     ownership: &Ownership,
 ) -> Result<PortableRegistryPlan> {
+    plan_with_unavailable_credentials(
+        tenant,
+        package_sha,
+        definitions,
+        existing,
+        ownership,
+        &BTreeSet::new(),
+    )
+}
+
+fn plan_with_unavailable_credentials(
+    tenant: Uuid,
+    package_sha: &str,
+    definitions: &PortableMessagingAccounts,
+    existing: &[MessagingAccount],
+    ownership: &Ownership,
+    unavailable: &BTreeSet<String>,
+) -> Result<PortableRegistryPlan> {
     package_digest(package_sha)?;
     definitions.validate()?;
     let mut bindings = BTreeMap::new();
     let mut bound_ids = BTreeSet::new();
+    let mut keep_provider = BTreeSet::new();
     for definition in &definitions.accounts {
         let reference = definition.reference_key();
         let wanted = settings(definition)?;
@@ -358,7 +451,13 @@ fn plan_from_registry(
         }
         let (id, action, fingerprint) = match (owner, exact) {
             (Some(owner), Some(account)) => {
-                let next = replacement_settings(definition, account)?;
+                let keep = account.sender.provider_endpoint() != wanted.sender.provider_endpoint()
+                    && (definition.credential_commitment.is_none()
+                        || unavailable.contains(&reference));
+                if keep {
+                    keep_provider.insert(reference.clone());
+                }
+                let next = replacement_settings(definition, account, keep)?;
                 let same = account.name == next.name && account.sender == next.sender;
                 // A legacy receiver derived its ID from these exact bytes.
                 // Backfilled rows have no prior applied-package receipt.
@@ -367,9 +466,12 @@ fn plan_from_registry(
                     && account.created_at == account.updated_at
                     && has_pair(account, definition);
                 let action = if same
-                    && (legacy_retry
-                        || keys_already_installed(definition, account, owner, package_sha)?)
-                {
+                    && if keep {
+                        owner.applied_package_sha256.as_deref() == Some(package_sha)
+                    } else {
+                        legacy_retry
+                            || keys_already_installed(definition, account, owner, package_sha)?
+                    } {
                     RegistryAction::Reuse
                 } else {
                     RegistryAction::Replace
@@ -388,7 +490,7 @@ fn plan_from_registry(
                     definition.credential_commitment.is_none()
                         || (account.id == incoming_id && account.created_at == account.updated_at
                             && has_pair(account, definition)),
-                    "portable messaging reference {reference} already exists on this tenant; its AWS keys are managed here, not by a package"
+                    "portable messaging reference {reference} already exists on this tenant; its credentials are managed here, not by a package"
                 );
                 (
                     account.id,
@@ -420,6 +522,7 @@ fn plan_from_registry(
         tenant_id: tenant,
         package_sha256: package_sha.to_owned(),
         bindings,
+        keep_provider,
     })
 }
 
@@ -476,9 +579,55 @@ pub async fn plan(
     package_sha: &str,
     definitions: &PortableMessagingAccounts,
 ) -> Result<PortableRegistryPlan> {
+    plan_with_credentials(tx, tenant, package_sha, definitions, &BTreeSet::new()).await
+}
+
+pub async fn plan_with_credentials(
+    tx: &Transaction<'_>,
+    tenant: Uuid,
+    package_sha: &str,
+    definitions: &PortableMessagingAccounts,
+    unavailable: &BTreeSet<String>,
+) -> Result<PortableRegistryPlan> {
     let existing = list_registry_accounts(tx, &tenant).await?;
     let ownership = list_ownership(tx, &tenant).await?;
-    plan_from_registry(tenant, package_sha, definitions, &existing, &ownership)
+    plan_with_unavailable_credentials(
+        tenant,
+        package_sha,
+        definitions,
+        &existing,
+        &ownership,
+        unavailable,
+    )
+}
+
+/// Per account reference (`package:<ref>`), the check its package declares
+/// ([`PortableMessagingAccount::declared_check`]): what an account the
+/// package creates or replaces is taken to be, without asking its provider.
+/// An account without one is stored unchecked.
+pub type DeclaredChecks = BTreeMap<String, AccountCheck>;
+
+fn declared_status(
+    declared: &DeclaredChecks,
+    definition: &PortableMessagingAccount,
+) -> AccountCheck {
+    declared
+        .get(&definition.reference_key())
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn replacement_status(
+    declared: &DeclaredChecks,
+    definition: &PortableMessagingAccount,
+    wanted: &AccountSender,
+    kept: Option<&MessagingAccount>,
+) -> AccountCheck {
+    match kept {
+        Some(current) if current.sender.identity() == wanted.identity() => current.status.clone(),
+        Some(_) => AccountCheck::default(),
+        None => declared_status(declared, definition),
+    }
 }
 
 fn fresh_account(tenant: Uuid, id: Uuid, wanted: AccountSettings) -> MessagingAccount {
@@ -509,16 +658,18 @@ pub async fn account_summaries(
     tenant: Uuid,
     definitions: &PortableMessagingAccounts,
     expected: &PortableRegistryPlan,
+    declared: &DeclaredChecks,
 ) -> Result<Vec<AccountSummary>> {
     let mut existing = list_registry_accounts(tx, &tenant).await?;
     let ownership = list_ownership(tx, &tenant).await?;
     ensure!(
-        plan_from_registry(
+        plan_with_unavailable_credentials(
             tenant,
             &expected.package_sha256,
             definitions,
             &existing,
-            &ownership
+            &ownership,
+            &expected.keep_provider
         )? == *expected,
         CHANGED
     );
@@ -527,23 +678,27 @@ pub async fn account_summaries(
         match binding.action {
             RegistryAction::Reuse => {}
             RegistryAction::Create => {
-                existing.push(fresh_account(
-                    tenant,
-                    binding.account_id,
-                    settings(definition)?,
-                ));
+                let mut account = fresh_account(tenant, binding.account_id, settings(definition)?);
+                account.status = declared_status(declared, definition);
+                existing.push(account);
             }
             RegistryAction::Replace => {
                 let account = existing
                     .iter_mut()
                     .find(|a| a.id == binding.account_id)
                     .context(CHANGED)?;
-                let wanted = replacement_settings(definition, account)?;
+                let keep = expected.keep_provider.contains(&definition.reference_key());
+                let wanted = replacement_settings(definition, account, keep)?;
+                account.status = replacement_status(
+                    declared,
+                    definition,
+                    &wanted.sender,
+                    keep.then_some(&*account),
+                );
                 account.name = wanted.name;
                 account.sender = wanted.sender;
                 account.provider_approval = wanted.provider_approval;
                 account.readiness = wanted.readiness;
-                account.status = AccountCheck::default();
             }
         }
     }
@@ -589,75 +744,104 @@ pub async fn apply(
     definitions: &PortableMessagingAccounts,
     expected: &PortableRegistryPlan,
     credentials: Option<&StagedCredentials>,
+    declared: &DeclaredChecks,
 ) -> Result<PortableRegistryPlan> {
     lock_registry(tx).await?;
     let existing = list_registry_accounts(tx, &tenant).await?;
     let owners = list_ownership(tx, &tenant).await?;
-    let current = plan_from_registry(tenant, package_sha, definitions, &existing, &owners)?;
+    let current = plan_with_unavailable_credentials(
+        tenant,
+        package_sha,
+        definitions,
+        &existing,
+        &owners,
+        &expected.keep_provider,
+    )?;
     ensure!(current == *expected, CHANGED);
     // Resolve all required verified input before the first write.
-    let mut pairs = BTreeMap::new();
+    let mut delivered = BTreeMap::new();
     for definition in &definitions.accounts {
         let reference = definition.reference_key();
         if definition.credential_commitment.is_some()
             && current.bindings[&reference].action != RegistryAction::Reuse
+            && !current.keep_provider.contains(&reference)
         {
-            let pair = credentials
+            let credential = credentials
                 .and_then(|staged| staged.get(&reference))
                 .ok_or_else(|| anyhow!(package_credentials::NOT_ACCEPTED))?;
-            pairs.insert(reference, pair);
+            delivered.insert(reference, credential);
         }
     }
     for definition in &definitions.accounts {
         let reference = definition.reference_key();
         let binding = &current.bindings[&reference];
         let id = &binding.account_id;
+        let keep = current.keep_provider.contains(&reference);
+        let prior = existing.iter().find(|account| account.id == *id);
+        let wanted;
         match binding.action {
             RegistryAction::Reuse => continue,
             RegistryAction::Create => {
+                wanted = settings(definition)?;
                 insert_messaging_account_with_id(
                     tx,
                     &tenant,
                     *id,
-                    &settings(definition)?,
+                    &wanted,
                     &messaging::link::new_reference(),
                 )
                 .await?;
             }
             RegistryAction::Replace => {
-                let account = existing.iter().find(|a| a.id == *id).context(CHANGED)?;
-                update_messaging_account_reentering(
-                    tx,
-                    &tenant,
-                    id,
-                    &replacement_settings(definition, account)?,
-                    &installed_credential_names(definition),
-                )
-                .await?
-                .context(CHANGED)?;
-                // The prior sender's approval/check never becomes evidence
-                // for the replacement. Keep safety history, not readiness.
-                let changed = tx
-                    .execute(
-                        "UPDATE sequent_backend.messaging_account
-                     SET status = jsonb_set($3::jsonb, '{details,number_changes}',
-                             COALESCE(status#>'{details,number_changes}', '[]'::jsonb)),
-                         readiness = 'PROVIDER_CHECK', updated_at = now()
-                     WHERE tenant_id = $1 AND id = $2",
-                        &[&tenant, id, &empty_status()?],
-                    )
-                    .await?;
-                ensure!(changed == 1, CHANGED);
+                let account = prior.context(CHANGED)?;
+                wanted = replacement_settings(definition, account, keep)?;
+                let entered = if keep {
+                    BTreeSet::new()
+                } else {
+                    installed_credential_names(definition)
+                };
+                update_messaging_account_reentering(tx, &tenant, id, &wanted, &entered)
+                    .await?
+                    .context(CHANGED)?;
             }
         }
-        if let Some(pair) = pairs.get(&reference) {
-            package_credentials::install(tx, &tenant, id, pair).await?;
+        // Keep the tenant's check when retaining the provider and identity.
+        // Otherwise only the package's declaration can evidence readiness.
+        let preserve_check =
+            keep && prior.is_some_and(|row| row.sender.identity() == wanted.sender.identity());
+        let status = serde_json::to_value(replacement_status(
+            declared,
+            definition,
+            &wanted.sender,
+            prior.filter(|_| keep),
+        ))?;
+        let changed = tx
+            .execute(
+                "UPDATE sequent_backend.messaging_account
+                 SET status = CASE WHEN $4 THEN status
+                     ELSE jsonb_set($3::jsonb, '{details,number_changes}',
+                         COALESCE(status#>'{details,number_changes}', '[]'::jsonb)) END,
+                     readiness = 'PROVIDER_CHECK', updated_at = now()
+                 WHERE tenant_id = $1 AND id = $2",
+                &[&tenant, id, &status, &preserve_check],
+            )
+            .await?;
+        ensure!(changed == 1, CHANGED);
+        if let Some(credential) = delivered.get(&reference) {
+            package_credentials::install(tx, &tenant, id, credential).await?;
         }
         remember_install(tx, &tenant, id, &reference, package_sha).await?;
     }
     let applied = list_registry_accounts(tx, &tenant).await?;
     let owners = list_ownership(tx, &tenant).await?;
-    let installed = plan_from_registry(tenant, package_sha, definitions, &applied, &owners)?;
+    let installed = plan_with_unavailable_credentials(
+        tenant,
+        package_sha,
+        definitions,
+        &applied,
+        &owners,
+        &current.keep_provider,
+    )?;
     ensure!(!installed.needs_apply(), CHANGED);
     for definition in &definitions.accounts {
         let reference = definition.reference_key();
@@ -673,8 +857,9 @@ pub async fn apply(
             .find(|a| a.id == before.account_id)
             .context(CHANGED)?;
         let prior = existing.iter().find(|a| a.id == before.account_id);
+        let keep = current.keep_provider.contains(&reference);
         let wanted = match prior {
-            Some(prior) => replacement_settings(definition, prior)?,
+            Some(prior) => replacement_settings(definition, prior, keep)?,
             None => settings(definition)?,
         };
         ensure!(
@@ -684,9 +869,20 @@ pub async fn apply(
                 && row.readiness == wanted.readiness
                 && row.is_default == wanted.is_default
                 && row.limits == wanted.limits
-                && row.status == AccountCheck::default()
+                && row.status == {
+                    let mut status = replacement_status(
+                        declared,
+                        definition,
+                        &wanted.sender,
+                        prior.filter(|_| keep),
+                    );
+                    status.details.number_changes = prior
+                        .map(|prior| prior.status.details.number_changes.clone())
+                        .unwrap_or_default();
+                    status
+                }
                 && prior.is_none_or(|prior| row.created_at == prior.created_at)
-                && (definition.credential_commitment.is_some()
+                && ((!keep && definition.credential_commitment.is_some())
                     || prior.map_or_else(
                         || row.credentials.is_empty(),
                         |prior| row.credentials == prior.credentials
@@ -722,7 +918,14 @@ pub async fn require_installed(
         .await
         .context("The destination messaging accounts cannot be locked")?;
     ensure!(locked.len() == ids.len(), CHANGED);
-    let current = plan(tx, tenant, package_sha, definitions).await?;
+    let current = plan_with_credentials(
+        tx,
+        tenant,
+        package_sha,
+        definitions,
+        &expected.keep_provider,
+    )
+    .await?;
     ensure!(current == *expected, CHANGED);
     Ok(current)
 }
@@ -785,6 +988,41 @@ mod tests {
                 "sender":{"provider":"AWS_SES","from_address":"demo@example.invalid","region":"us-east-1"}
             }]
         })).unwrap()
+    }
+
+    #[test]
+    fn a_switch_without_delivered_credentials_previews_keeping_the_current_provider() {
+        let current = with_account(Uuid::from_u128(43), &definitions());
+        let mut document = serde_json::to_value(definitions()).unwrap();
+        document["accounts"][0]["name"] = json!("Renamed");
+        document["accounts"][0]["sender"]["provider_endpoint"] = json!("FAKE_PROVIDER");
+        let incoming: PortableMessagingAccounts = serde_json::from_value(document).unwrap();
+        let owners = owner(&current, Some(OTHER_SHA));
+        let plan = plan_from_registry(
+            current.tenant_id,
+            SHA,
+            &incoming,
+            &[current.clone()],
+            &owners,
+        )
+        .unwrap();
+        let reference = incoming.accounts[0].reference_key();
+        assert_eq!(
+            plan.provider_confirmations(),
+            BTreeSet::from([reference.clone()])
+        );
+        assert_eq!(plan.bindings[&reference].action, RegistryAction::Replace);
+        let next = replacement_settings(&incoming.accounts[0], &current, true).unwrap();
+        assert_eq!(next.name, "Renamed");
+        assert_eq!(next.sender, current.sender);
+        let mut committed = incoming;
+        committed.accounts[0].credential_commitment = Some("a".repeat(64));
+        assert!(
+            plan_from_registry(current.tenant_id, SHA, &committed, &[current], &owners)
+                .unwrap()
+                .provider_confirmations()
+                .is_empty()
+        );
     }
 
     fn with_account(id: Uuid, definitions: &PortableMessagingAccounts) -> MessagingAccount {
@@ -1030,6 +1268,148 @@ mod tests {
             plan_from_registry(tenant, SHA, &defs, &[row], &owners)
                 .unwrap()
                 .bindings["package:email"]
+                .action,
+            RegistryAction::Replace
+        );
+    }
+
+    fn infobip(sender: Value) -> PortableMessagingAccounts {
+        serde_json::from_value(json!({
+            "format":"sequent.tenant-messaging-accounts/1",
+            "accounts":[{"reference":"infobip","name":"Demo Infobip","sender":sender}]
+        }))
+        .unwrap()
+    }
+
+    fn viber(extra: Value) -> PortableMessagingAccounts {
+        let mut sender = json!({"provider":"VIBER_INFOBIP",
+            "base_url":"https://abc-1.api.infobip.com","sender":"Demo"});
+        for (k, v) in extra.as_object().unwrap() {
+            sender[k] = v.clone();
+        }
+        infobip(sender)
+    }
+
+    #[test]
+    fn each_committed_account_installs_only_its_own_kind_of_credential() {
+        let whatsapp = infobip(json!({"provider":"WHATSAPP_INFOBIP",
+            "base_url":"https://abc-1.api.infobip.com","sender_number":"447796344125"}));
+        let mut committed = whatsapp.clone();
+        committed.accounts[0].credential_commitment = Some("ab".repeat(32));
+        assert_eq!(
+            installed_credential_names(&committed.accounts[0]),
+            BTreeSet::from([CredentialName::API_KEY])
+        );
+        let mut viber = viber(json!({}));
+        viber.accounts[0].credential_commitment = Some("ab".repeat(32));
+        assert_eq!(
+            installed_credential_names(&viber.accounts[0]),
+            BTreeSet::from([CredentialName::API_KEY])
+        );
+        let mut aws = definitions();
+        aws.accounts[0].credential_commitment = Some("ab".repeat(32));
+        assert_eq!(
+            installed_credential_names(&aws.accounts[0]),
+            BTreeSet::from([
+                CredentialName::AWS_ACCESS_KEY_ID,
+                CredentialName::AWS_SECRET_ACCESS_KEY
+            ])
+        );
+        // Without a commitment nothing is installed, and nothing removed.
+        assert!(installed_credential_names(&whatsapp.accounts[0]).is_empty());
+    }
+
+    #[test]
+    fn whatsapp_through_infobip_is_created_from_its_declaration() {
+        let tenant = Uuid::from_u128(42);
+        let defs = infobip(json!({"provider":"WHATSAPP_INFOBIP",
+            "base_url":"https://abc-1.api.infobip.com","sender_number":"447796344125",
+            "display_name":"Demo Elections"}));
+        let wanted = settings(&defs.accounts[0]).unwrap();
+        assert_eq!(
+            wanted.channel,
+            sequent_core::types::messaging::MessageChannel::WHATSAPP
+        );
+        assert_eq!(
+            wanted.sender.provider(),
+            sequent_core::types::messaging::MessagingProvider::WHATSAPP_INFOBIP
+        );
+        let plan = plan_from_accounts(tenant, SHA, &defs, &[]).unwrap();
+        assert_eq!(
+            plan.bindings["package:infobip"].action,
+            RegistryAction::Create
+        );
+        // Without a key, an existing account of the same number is reused.
+        let existing = with_account(Uuid::from_u128(30), &defs);
+        let reused = plan_from_accounts(tenant, SHA, &defs, &[existing.clone()]).unwrap();
+        assert_eq!(
+            reused.bindings["package:infobip"].action,
+            RegistryAction::Reuse
+        );
+        assert_eq!(reused.bindings["package:infobip"].account_id, existing.id);
+    }
+
+    #[test]
+    fn viber_keeps_its_own_mode_and_approvals_unless_the_package_declares_them() {
+        use sequent_core::types::messaging::{MessagePurpose, ViberContentMode};
+        let tenant = Uuid::from_u128(42);
+        let plain = viber(json!({}));
+        let mut row = with_account(Uuid::from_u128(31), &plain);
+        let entered = BTreeMap::from([(
+            MessagePurpose::OTP,
+            BTreeMap::from([("en".to_string(), "entered-here".to_string())]),
+        )]);
+        if let AccountSender::VIBER_INFOBIP {
+            content_mode,
+            approved_templates,
+            ..
+        } = &mut row.sender
+        {
+            *content_mode = ViberContentMode::FREE_TEXT;
+            *approved_templates = entered.clone();
+        }
+        let owners: Ownership = BTreeMap::from([(
+            "package:infobip".into(),
+            ManagedAccount {
+                account_id: row.id,
+                applied_package_sha256: Some(SHA.into()),
+                credential_metadata: Some(json!({})),
+            },
+        )]);
+        let sender_of = |defs: &PortableMessagingAccounts| {
+            replacement_settings(&defs.accounts[0], &row, false)
+                .unwrap()
+                .sender
+        };
+        // Silent: the receiver's mode and approvals stay, so nothing changes.
+        assert_eq!(sender_of(&plain), row.sender);
+        assert_eq!(
+            plan_from_registry(tenant, OTHER_SHA, &plain, &[row.clone()], &owners)
+                .unwrap()
+                .bindings["package:infobip"]
+                .action,
+            RegistryAction::Reuse
+        );
+        // Declared: the package's own mode and approvals replace them.
+        let declared = viber(json!({"content_mode":"APPROVED_TEMPLATES",
+            "approved_templates":{"OTP":{"en":"from-package"},"NOTICE":{"en":"notice"}}}));
+        let AccountSender::VIBER_INFOBIP {
+            content_mode,
+            approved_templates,
+            ..
+        } = sender_of(&declared)
+        else {
+            panic!("VIBER_INFOBIP");
+        };
+        assert_eq!(content_mode, ViberContentMode::APPROVED_TEMPLATES);
+        assert_eq!(
+            approved_templates[&MessagePurpose::OTP]["en"],
+            "from-package"
+        );
+        assert_eq!(
+            plan_from_registry(tenant, OTHER_SHA, &declared, &[row.clone()], &owners)
+                .unwrap()
+                .bindings["package:infobip"]
                 .action,
             RegistryAction::Replace
         );

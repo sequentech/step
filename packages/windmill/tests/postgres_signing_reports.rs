@@ -22,16 +22,21 @@ use async_trait::async_trait;
 use deadpool_postgres::Transaction;
 use lopdf::content::{Content, Operation};
 use lopdf::{dictionary, Document, Object, Stream};
+use sequent_core::election_config::ReportType;
 use sequent_core::signing::{
     CancelReason, DocumentKind, DocumentRevisionState, RequesterSigning, SigningAction,
     SigningRequestStatus,
 };
+use sequent_core::types::ceremonies::{TallyExecutionStatus, TallyType};
 use sequent_core::types::permissions::Permissions;
 use serde_json::{json, Value};
 use signing::*;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
+use windmill::postgres::election_initialization::{
+    insert_initialization_report_coverage, list_election_initializations,
+};
 use windmill::postgres::signing::*;
 use windmill::postgres::signing_document_revision::{
     insert_document_revision, NewDocumentRevision,
@@ -300,7 +305,7 @@ impl ReportPublisher for Publications {
 
 struct ReleaseEffects {
     documents: Arc<Documents>,
-    publications: Arc<Publications>,
+    publications: Arc<dyn ReportPublisher>,
 }
 
 #[async_trait]
@@ -320,6 +325,51 @@ impl SignedActionEffects for ReleaseEffects {
             progress,
         )
         .await
+    }
+}
+
+/// [`Publications`], which also names a released tally report in its results
+/// row, as the stored reports do.
+struct ToResultRows(Arc<Publications>);
+
+#[async_trait]
+impl ReportPublisher for ToResultRows {
+    async fn publish(
+        &self,
+        tx: &Transaction<'_>,
+        request: &SigningRequestRow,
+        release: &ReportRelease,
+        pdf: &[u8],
+    ) -> anyhow::Result<ReleasedDocument> {
+        let released = self.0.publish(tx, request, release, pdf).await?;
+        if let ReleaseTarget::TallyResult {
+            results_event_id,
+            election_id,
+            area_id,
+            ..
+        } = &release.target
+        {
+            set_result_pdf(
+                tx,
+                request.tenant_id,
+                request.election_event_id,
+                *results_event_id,
+                *election_id,
+                *area_id,
+                released.document_id,
+            )
+            .await?;
+        }
+        Ok(released)
+    }
+
+    async fn mail(
+        &self,
+        email: &ReportEmail,
+        released: &ReleasedDocument,
+        content: &[u8],
+    ) -> anyhow::Result<()> {
+        self.0.mail(email, released, content).await
     }
 }
 
@@ -494,17 +544,18 @@ struct Signed {
     task: SignedActionTask,
 }
 
+/// A report signed by every signer `preset` requires, in a new world.
 async fn signed(preset: &Preset, publications_before: Option<&Publications>) -> Signed {
-    signed_to(preset, publications_before, None).await
+    signed_to(world(preset.label).await, preset, publications_before, None).await
 }
 
-/// [`signed`], released to `target` when given.
+/// [`signed`] in `w`, released to `target` when given.
 async fn signed_to(
+    w: World,
     preset: &Preset,
     publications_before: Option<&Publications>,
     target: Option<ReleaseTarget>,
 ) -> Signed {
-    let w = world(preset.label).await;
     w.rule(ACTION, preset.required, RequesterSigning::NotAllowed, None)
         .await;
     let documents = Arc::new(Documents::default());
@@ -1459,6 +1510,8 @@ async fn the_tally_renders_and_holds_its_reports_and_keeps_no_unsigned_copy() {
     }
 }
 
+/// A signed tally report is published to the results row its release
+/// targets, with the signed bytes.
 #[tokio::test]
 async fn a_tally_report_is_released_to_its_results_row() {
     let _turn = HELD_MAILS.lock().await;
@@ -1469,7 +1522,13 @@ async fn a_tally_report_is_released_to_its_results_row() {
         area_id: None,
         report_type: "INITIALIZATION_REPORT".into(),
     };
-    let s = signed_to(preset, None, Some(target.clone())).await;
+    let s = signed_to(
+        world(preset.label).await,
+        preset,
+        None,
+        Some(target.clone()),
+    )
+    .await;
     let publications = Arc::new(Publications::new(s.documents.clone(), false));
     let effects = ReleaseEffects {
         documents: s.documents.clone(),
@@ -1484,6 +1543,135 @@ async fn a_tally_report_is_released_to_its_results_row() {
     assert_eq!(published.len(), 1);
     assert_eq!(published[0].0.target, target);
     assert_eq!(published[0].1, signed_bytes(usize::from(preset.required)));
+}
+
+/// The initialization report a completed tally of `w`'s Post holds for its
+/// signatures: its results carry the report's hash and only its JSON. The
+/// tally session and its results.
+async fn held_initialization_report(w: &World) -> (Uuid, Uuid) {
+    let (keys, session, results) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let mut client = w.pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    tx.execute(
+        "INSERT INTO sequent_backend.keys_ceremony
+         (id, tenant_id, election_event_id, trustee_ids, threshold)
+         VALUES ($1, $2, $3, '{}', 1)",
+        &[&keys, &w.tenant, &w.event],
+    )
+    .await
+    .unwrap();
+    tx.execute(
+        "INSERT INTO sequent_backend.tally_session
+         (id, tenant_id, election_event_id, keys_ceremony_id, threshold, election_ids, area_ids,
+          tally_type, execution_status, is_execution_completed)
+         VALUES ($1, $2, $3, $4, 1, $5, $6, $7, $8, true)",
+        &[
+            &session,
+            &w.tenant,
+            &w.event,
+            &keys,
+            &vec![w.post],
+            &vec![w.area],
+            &TallyType::INITIALIZATION_REPORT.to_string(),
+            &TallyExecutionStatus::SUCCESS.to_string(),
+        ],
+    )
+    .await
+    .unwrap();
+    insert_initialization_report_coverage(
+        &tx,
+        w.tenant,
+        w.event,
+        session,
+        &[(w.post.to_string(), vec![w.area.to_string()])]
+            .into_iter()
+            .collect(),
+    )
+    .await
+    .unwrap();
+    tx.execute(
+        "INSERT INTO sequent_backend.results_event (id, tenant_id, election_event_id)
+         VALUES ($1, $2, $3)",
+        &[&results, &w.tenant, &w.event],
+    )
+    .await
+    .unwrap();
+    tx.execute(
+        "INSERT INTO sequent_backend.tally_session_execution
+         (id, tenant_id, election_event_id, current_message_id, tally_session_id, results_event_id)
+         VALUES ($1, $2, $3, 0, $4, $5)",
+        &[&Uuid::new_v4(), &w.tenant, &w.event, &session, &results],
+    )
+    .await
+    .unwrap();
+    tx.execute(
+        "INSERT INTO sequent_backend.results_election
+         (id, tenant_id, election_event_id, results_event_id, election_id, total_voters_percent,
+          annotations, documents)
+         VALUES ($1, $2, $3, $4, $5, 0, $6, $7)",
+        &[
+            &Uuid::new_v4(),
+            &w.tenant,
+            &w.event,
+            &results,
+            &w.post,
+            &json!({"results_hash": "post-results-hash"}),
+            &json!({"json": "post-results.json"}),
+        ],
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    (session, results)
+}
+
+/// The tally left its Post waiting for the signed initialization report:
+/// releasing it initializes the Post with the released PDF.
+#[tokio::test]
+async fn a_released_initialization_report_initializes_its_post() {
+    let preset = &PRESETS[0];
+    let w = world(preset.label).await;
+    let (session, results_event_id) = held_initialization_report(&w).await;
+    let target = ReleaseTarget::TallyResult {
+        results_event_id,
+        election_id: w.post,
+        area_id: None,
+        report_type: ReportType::INITIALIZATION_REPORT.to_string(),
+    };
+    let s = signed_to(w, preset, None, Some(target)).await;
+    let effects = ReleaseEffects {
+        documents: s.documents.clone(),
+        publications: Arc::new(ToResultRows(Arc::new(Publications::new(
+            s.documents.clone(),
+            false,
+        )))),
+    };
+    let mut client = s.w.pool.get().await.unwrap();
+    let run = run_dispatched(&mut client, &effects, &NoSeal, &s.task)
+        .await
+        .unwrap();
+    let RunOutcome::Executed(result) = run else {
+        panic!("{run:?}");
+    };
+    let released: Uuid = result["document_id"].as_str().unwrap().parse().unwrap();
+    let tx = client.transaction().await.unwrap();
+    let rows = list_election_initializations(&tx, s.w.tenant, s.w.event)
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].tally_session_id, session);
+    assert_eq!(rows[0].results_event_id, Some(results_event_id));
+    assert_eq!(rows[0].report_hash.as_deref(), Some("post-results-hash"));
+    assert_eq!(rows[0].document_id, Some(released));
+    let initialized: Option<bool> = tx
+        .query_one(
+            "SELECT initialization_report_generated FROM sequent_backend.election WHERE id = $1",
+            &[&s.w.post],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(initialized, Some(true));
 }
 
 #[tokio::test]

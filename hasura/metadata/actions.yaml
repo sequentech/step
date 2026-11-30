@@ -249,6 +249,20 @@ actions:
       permissions:
           - role: trustee-ceremony
       comment: Record an authenticated trustee's halt report
+    - name: register_trustee_keys
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/trustee/register-keys
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input.registration}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: trustee-ceremony
+      comment: Register the public keys of a sealed trustee runner's identity
     - name: get_ballot_files_urls
       definition:
           type: query
@@ -742,6 +756,35 @@ actions:
       permissions:
           - role: admin-user
       comment: delete_tenant
+    - name: tenant_reset_preview
+      definition:
+          kind: ""
+          type: query
+          handler: http://{{HARVEST_DOMAIN}}/tenant-reset-preview
+          forward_client_headers: true
+          timeout: 60
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: tenant-reset
+    - name: reset_tenant
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/reset-tenant
+          forward_client_headers: true
+          timeout: 60
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: tenant-reset
     - name: delete_permission
       definition:
           kind: synchronous
@@ -2150,6 +2193,20 @@ actions:
       permissions:
           - role: user
       comment: receive_ballot
+    - name: issue_voter_credential
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/issue-voter-credential
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: user
+      comment: issue_voter_credential
     - name: audit_ballot
       definition:
           kind: synchronous
@@ -3026,6 +3083,56 @@ actions:
           - role: sign-key-ceremony
           - role: sign-tally-key
       comment: Sign a signing request with a staff certificate
+    - name: signingApproveServerHeld
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/signing-requests/approve-server-held
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: admin-user
+          - role: sign-initialize-voting
+          - role: sign-open-voting
+          - role: sign-close-voting
+          - role: sign-generate-election-returns
+          - role: sign-generate-reports
+          - role: sign-transmit-results
+          - role: sign-approve-voter
+          - role: sign-authorize-manual-verification
+          - role: sign-approve-configuration
+          - role: sign-key-ceremony
+          - role: sign-tally-key
+      comment: Sign a signing request with the signer's server-held key, right after their sign-in
+    - name: signingServerHeldSigning
+      definition:
+          type: query
+          handler: http://{{HARVEST_DOMAIN}}/signing-requests/server-held-signing
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: admin-user
+          - role: sign-initialize-voting
+          - role: sign-open-voting
+          - role: sign-close-voting
+          - role: sign-generate-election-returns
+          - role: sign-generate-reports
+          - role: sign-transmit-results
+          - role: sign-approve-voter
+          - role: sign-authorize-manual-verification
+          - role: sign-approve-configuration
+          - role: sign-key-ceremony
+          - role: sign-tally-key
+      comment: Whether this server signs with signers' server-held keys
     - name: signingOpenFailure
       definition:
           kind: synchronous
@@ -3373,6 +3480,21 @@ custom_types:
               - description: null
                 is_deprecated: null
                 value: configured_password
+        - name: ReadinessComparison
+          description: Absent or production is the strict check that alone can sign ReadinessVerified. The rehearsal modes are read-only comparisons and never write.
+          values:
+              - description: null
+                is_deprecated: null
+                value: production
+              - description: null
+                is_deprecated: null
+                value: rehearsal_ert_stl
+              - description: null
+                is_deprecated: null
+                value: rehearsal_official_ert
+              - description: null
+                is_deprecated: null
+                value: rehearsal_official_stl
         - name: OrderDirection
           values:
               - description: null
@@ -3462,6 +3584,7 @@ custom_types:
         - name: TallyVerificationBoardsOutput
         - name: TallyVerificationTranscript
         - name: TrusteeReportOutput
+        - name: TrusteeKeysRegistrationOutput
         - name: MonitoringSnapshot
         - name: MonitoringDashboardSummary
         - name: MonitoringPresetName
@@ -3545,6 +3668,7 @@ custom_types:
         - name: AuthorizeTallyCustodyOutput
         - name: CustodyProofSignatureStatusOutput
         - name: InsertCastVoteOutput
+        - name: IssueVoterCredentialOutput
         - name: ReceiveBallotOutput
         - name: AuditBallotOutput
         - name: CastBallotOutput
@@ -3628,6 +3752,7 @@ custom_types:
         - name: SigningGetRequestOutput
         - name: SigningApproveOutput
         - name: SigningRequestIdOutput
+        - name: SigningServerHeldSigningOutput
         - name: SigningExportOutput
         - name: SigningPutRuleOutput
         - name: SigningRuleCapacityOutput

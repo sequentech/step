@@ -86,6 +86,16 @@ const meta = {
     },
     beforeEach: async ({args}) => {
         graphql = graphqlBoundary({
+            GetMessagingCallbackStatus: () => ({
+                data: {
+                    messaging_callback_status: {
+                        fake_provider_available: true,
+                        provider_policy: "ANY",
+                        simulated_channels: [],
+                        accounts: [],
+                    },
+                },
+            }),
             GetMessagingAccountSummaries: () => ({
                 data: {
                     sequent_backend_messaging_account: args.withAccount

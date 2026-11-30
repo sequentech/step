@@ -26,6 +26,9 @@ use super::direct_actions::{self, VerifiedActionProof};
 use super::direct_initialize::{self, VerifiedDirectProof};
 use super::executors::{ExecutionOutcome, PostCommit, SigningExecutorRegistry};
 use super::log::{Actor, SystemOutcome};
+use super::member_keys::{
+    member_key, sign_checked, LoginRefusal, MemberKeyPurpose, MemberKeyService, MemberLogin,
+};
 use super::operational_approval::{OperationalApprovalInput, OperationalEvidence};
 use super::operational_policy::local_scope::request_mode_and_latch;
 use super::operational_policy::{signing_mode, OperationalSigningMode};
@@ -197,6 +200,9 @@ pub enum SignRefusal {
     /// The document signature doesn't fit the action, or this server
     /// can't take signatures of its document.
     Document,
+    /// A server-held key's signature without the member's recent `gold-mfa`
+    /// step-up sign-in.
+    FreshLogin,
 }
 
 /// The step of a request a refusal refused, as its log entry names it.
@@ -260,6 +266,46 @@ pub async fn approve_operational(
         now,
     )
     .await
+}
+
+/// A signature by the caller's server-held key ([`super::member_keys`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerHeldInput {
+    pub request_id: Uuid,
+    /// The caller's sign-in, as their token states it.
+    pub login: MemberLogin,
+}
+
+/// Records `caller`'s signature of a request with their server-held key,
+/// which `keys` holds; their first signature makes it. It signs only right
+/// after their `gold-mfa` step-up sign-in, and only an action
+/// without a document. Owns its transaction on `client`.
+#[instrument(skip(client, services, keys, input), fields(request_id = %input.request_id), err)]
+pub async fn approve_server_held(
+    client: &mut Client,
+    services: &SigningServices,
+    keys: &dyn MemberKeyService,
+    caller: &SigningCaller,
+    tenant_id: Uuid,
+    input: &ServerHeldInput,
+    now: DateTime<Utc>,
+) -> SigningResult<ApproveOutcome> {
+    let mut transaction = client
+        .transaction()
+        .await
+        .context("Error starting the approval")?;
+    attribute_approval(&transaction, caller, tenant_id).await?;
+    let step = approve_server_held_in(
+        &mut transaction,
+        services,
+        keys,
+        caller,
+        tenant_id,
+        input,
+        now,
+    )
+    .await?;
+    finish_approval(transaction, step).await
 }
 
 #[derive(Clone, Copy)]
@@ -871,79 +917,17 @@ async fn approve_in(
         }
     };
 
-    // Every counted signature's certificate, and this one, still active:
-    // share-locked in id order, so a revocation waits for this step.
-    let mut certificate_ids: Vec<Uuid> = approvals
-        .iter()
-        .filter_map(|approval| approval.certificate_id)
-        .chain(std::iter::once(certificate_id))
-        .collect();
-    certificate_ids.sort();
-    certificate_ids.dedup();
-    for id in certificate_ids {
-        let locked = lock_staff_certificate_for_share(transaction, tenant_id, event_id, id).await?;
-        let active = locked
-            .as_ref()
-            .is_some_and(|row| row.status == StaffCertificateStatus::Active);
-        if !active && id != certificate_id {
-            // A signature it counts no longer stands: the request ends, as
-            // the officer who revoked the key would have ended it. The
-            // registration keeps the officer's id and display name.
-            let officer = locked
-                .as_ref()
-                .and_then(|row| {
-                    row.revoked_by.as_ref().map(|user_id| Actor {
-                        user_id: user_id.clone(),
-                        username: row
-                            .revoked_by_name
-                            .clone()
-                            .unwrap_or_else(|| user_id.clone()),
-                    })
-                })
-                .unwrap_or_else(|| caller.actor());
-            cancel_request(
-                transaction,
-                &request,
-                CancelReason::CertificateRevoked,
-                officer,
-                None,
-            )
-            .await?;
-            return Ok(Step::Refused(SigningError::Closed {
-                status: SigningRequestStatus::Cancelled,
-                message: format!(
-                    "Signing request {} was cancelled: the certificate of a signature it counted was revoked.",
-                    request.code
-                ),
-            }));
-        }
-        let refusal = match &locked {
-            Some(row) if row.status != StaffCertificateStatus::Active => Some((
-                CertificateCheckId::NotRevoked,
-                "This certificate was revoked.",
-            )),
-            Some(row) if row.user_id != caller.user_id => Some((
-                CertificateCheckId::Registered,
-                "This certificate is not registered to you.",
-            )),
-            Some(_) => None,
-            None => Some((
-                CertificateCheckId::Registered,
-                "This certificate is not registered to you.",
-            )),
-        }
-        .filter(|_| id == certificate_id);
-        if let Some((check, detail)) = refusal {
-            return refuse(
-                transaction,
-                &request,
-                caller,
-                check,
-                detail.into(),
-                Some(&certificate),
-            )
-            .await;
-        }
+    // Every counted signature's certificate, and this one, still active.
+    if let Some(step) = counted_certificates(
+        transaction,
+        &request,
+        caller,
+        &approvals,
+        Some((certificate_id, &certificate)),
+    )
+    .await?
+    {
+        return Ok(step);
     }
 
     // 5. The approval and its document signature, together: when either is
@@ -1009,6 +993,319 @@ async fn approve_in(
             "algorithm": input.algorithm.to_string(),
             "revocation_status": verification.revocation_status.to_string(),
             "checks": verification.checks,
+            "count": count,
+            "required": required,
+        }),
+    )
+    .await?;
+    advance_approval(transaction, services, &request, caller, count).await
+}
+
+/// Share-locks the certificates of the signatures the request counts, and
+/// the caller's `own`, in id order, so a revocation waits for this step. A
+/// revoked one the request counts cancels the request; `own` revoked, or
+/// not the caller's, refuses the signature. `None` when the signature may
+/// go on.
+async fn counted_certificates(
+    transaction: &Transaction<'_>,
+    request: &SigningRequestRow,
+    caller: &SigningCaller,
+    approvals: &[SigningApprovalRow],
+    own: Option<(Uuid, &CertificateIdentity)>,
+) -> SigningResult<Option<Step>> {
+    let tenant_id = request.tenant_id;
+    let event_id = request.election_event_id;
+    let own_id = own.map(|(id, _)| id);
+    let mut certificate_ids: Vec<Uuid> = approvals
+        .iter()
+        .filter_map(|approval| approval.certificate_id)
+        .chain(own_id)
+        .collect();
+    certificate_ids.sort();
+    certificate_ids.dedup();
+    for id in certificate_ids {
+        let locked = lock_staff_certificate_for_share(transaction, tenant_id, event_id, id).await?;
+        let active = locked
+            .as_ref()
+            .is_some_and(|row| row.status == StaffCertificateStatus::Active);
+        if !active && Some(id) != own_id {
+            // A signature it counts no longer stands: the request ends, as
+            // the officer who revoked the key would have ended it. The
+            // registration keeps the officer's id and display name.
+            let officer = locked
+                .as_ref()
+                .and_then(|row| {
+                    row.revoked_by.as_ref().map(|user_id| Actor {
+                        user_id: user_id.clone(),
+                        username: row
+                            .revoked_by_name
+                            .clone()
+                            .unwrap_or_else(|| user_id.clone()),
+                    })
+                })
+                .unwrap_or_else(|| caller.actor());
+            cancel_request(
+                transaction,
+                request,
+                CancelReason::CertificateRevoked,
+                officer,
+                None,
+            )
+            .await?;
+            return Ok(Some(Step::Refused(SigningError::Closed {
+                status: SigningRequestStatus::Cancelled,
+                message: format!(
+                    "Signing request {} was cancelled: the certificate of a signature it counted was revoked.",
+                    request.code
+                ),
+            })));
+        }
+        let Some((_, certificate)) = own.filter(|(own_id, _)| *own_id == id) else {
+            continue;
+        };
+        let refusal = match &locked {
+            Some(row) if row.status != StaffCertificateStatus::Active => Some((
+                CertificateCheckId::NotRevoked,
+                "This certificate was revoked.",
+            )),
+            Some(row) if row.user_id != caller.user_id => Some((
+                CertificateCheckId::Registered,
+                "This certificate is not registered to you.",
+            )),
+            Some(_) => None,
+            None => Some((
+                CertificateCheckId::Registered,
+                "This certificate is not registered to you.",
+            )),
+        };
+        if let Some((check, detail)) = refusal {
+            return refuse(
+                transaction,
+                request,
+                caller,
+                check,
+                detail.into(),
+                Some(certificate),
+            )
+            .await
+            .map(Some);
+        }
+    }
+    Ok(None)
+}
+
+async fn approve_server_held_in(
+    transaction: &mut Transaction<'_>,
+    services: &SigningServices,
+    keys: &dyn MemberKeyService,
+    caller: &SigningCaller,
+    tenant_id: Uuid,
+    input: &ServerHeldInput,
+    now: DateTime<Utc>,
+) -> SigningResult<Step> {
+    let blocked = |error: super::operational_policy::LegacySigningBlocked| {
+        SigningError::Forbidden(error.to_string())
+    };
+    if super::operational_policy::direct_hsm_approval_build() {
+        return Err(Ingress::method_denied());
+    }
+    let found = read_request(transaction, tenant_id, input.request_id).await?;
+    let authorization = sign_refusal(transaction, caller, &found).await?;
+    let (_, direct) = request_mode_and_latch(transaction, &found)
+        .await
+        .map_err(blocked)?;
+    if direct.is_some() {
+        return Err(Ingress::method_denied());
+    }
+
+    // 1. Who may sign, and right after signing in.
+    let request = relock(transaction, &found).await?;
+    let (_, direct) = request_mode_and_latch(transaction, &request)
+        .await
+        .map_err(blocked)?;
+    if direct.is_some() {
+        return Err(Ingress::method_denied());
+    }
+    if let Some((refused, message)) = authorization {
+        return refusal(
+            transaction,
+            &request,
+            caller,
+            &refused.to_string(),
+            message,
+            None,
+            SigningError::Forbidden(message.into()),
+        )
+        .await;
+    }
+    if let Err(refused) = input.login.check(now) {
+        let message = match refused {
+            LoginRefusal::NotMultiFactor => {
+                "Sign in again with your second factor to sign with your server-held key."
+            }
+            LoginRefusal::Stale => "Sign in again to sign with your server-held key.",
+        };
+        return refusal(
+            transaction,
+            &request,
+            caller,
+            &SignRefusal::FreshLogin.to_string(),
+            message,
+            None,
+            SigningError::invalid(InvalidReason::FreshLogin, message),
+        )
+        .await;
+    }
+    let event_id = request.election_event_id;
+
+    // 2. Only a waiting request within its time takes signatures.
+    if request.status != SigningRequestStatus::Waiting {
+        let message = format!(
+            "Signing request {} is {}; it takes no more signatures.",
+            request.code, request.status
+        );
+        return refusal(
+            transaction,
+            &request,
+            caller,
+            &SignRefusal::NotWaiting.to_string(),
+            &message,
+            None,
+            SigningError::Closed {
+                status: request.status,
+                message: message.clone(),
+            },
+        )
+        .await;
+    }
+    if is_overdue(transaction, &request).await? {
+        if let Some(expired) = expire_request(transaction, &request).await? {
+            let message = format!(
+                "Signing request {} expired; it takes no more signatures.",
+                request.code
+            );
+            return refusal(
+                transaction,
+                &expired,
+                caller,
+                &SignRefusal::Expired.to_string(),
+                &message,
+                None,
+                SigningError::Closed {
+                    status: SigningRequestStatus::Expired,
+                    message: message.clone(),
+                },
+            )
+            .await;
+        }
+    }
+    let approvals = list_signing_approvals(transaction, tenant_id, event_id, request.id).await?;
+    if approvals.iter().any(SigningApprovalRow::is_direct_demo) {
+        return Err(Ingress::method_denied());
+    }
+    if approvals
+        .iter()
+        .any(|approval| approval.user_id == caller.user_id)
+    {
+        return refuse(
+            transaction,
+            &request,
+            caller,
+            CertificateCheckId::AlreadySigned,
+            "You already signed this request.".into(),
+            None,
+        )
+        .await;
+    }
+    if request.action.document() != DocumentKind::NoDocument {
+        let message =
+            "This action also signs a document, which a server-held key doesn't sign yet.";
+        return refusal(
+            transaction,
+            &request,
+            caller,
+            &SignRefusal::Document.to_string(),
+            message,
+            None,
+            SigningError::invalid(InvalidReason::Document, message),
+        )
+        .await;
+    }
+    if let Some(step) =
+        counted_certificates(transaction, &request, caller, &approvals, None).await?
+    {
+        return Ok(step);
+    }
+
+    // 3. The member's key signs the request's payload.
+    let key = member_key(transaction, keys, tenant_id, &caller.user_id).await?;
+    if approvals
+        .iter()
+        .any(|approval| approval.spki_sha256 == key.spki_sha256)
+    {
+        return refuse(
+            transaction,
+            &request,
+            caller,
+            CertificateCheckId::AlreadySigned,
+            "This key already signed this request.".into(),
+            None,
+        )
+        .await;
+    }
+    let payload_signature = sign_checked(
+        keys,
+        &caller.user_id,
+        MemberKeyPurpose::Approval,
+        &key,
+        request.canonical_payload.as_bytes(),
+        Some(&request.id.to_string()),
+    )
+    .await?;
+    let recorded = insert_server_held_approval(
+        transaction,
+        &NewServerHeldApproval {
+            tenant_id,
+            election_event_id: event_id,
+            request_id: request.id,
+            user_id: caller.user_id.clone(),
+            username: caller.username.clone(),
+            display_name: Some(caller.display_name.clone()),
+            auth_time: input.login.auth_time,
+            member_key_id: key.id,
+            spki_sha256: key.spki_sha256.clone(),
+            payload_signature: payload_signature.clone(),
+        },
+    )
+    .await?;
+    if recorded.is_none() {
+        return refuse(
+            transaction,
+            &request,
+            caller,
+            CertificateCheckId::AlreadySigned,
+            "You already signed this request.".into(),
+            None,
+        )
+        .await;
+    }
+    let count = approvals.len() as i64 + 1;
+    let required = request.required;
+    stage_request_step(
+        transaction,
+        &request,
+        SigningStatementKind::SigningRequestSigned,
+        caller.actor(),
+        SystemOutcome::Info,
+        format!(
+            "Signature by a server-held key on {}: {} of {}",
+            request.code, count, required
+        ),
+        json!({
+            "server_held_key": { "spki_sha256": key.spki_sha256 },
+            "signature": BASE64.encode(&payload_signature),
+            "algorithm": SignatureAlgorithm::EcdsaP256Sha256.to_string(),
+            "auth_time": input.login.auth_time,
             "count": count,
             "required": required,
         }),

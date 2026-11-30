@@ -17,14 +17,65 @@ use crate::postgres::messaging::{
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
 use sequent_core::types::messaging::{
-    AccountSummary, DeliveryFeedback, EventMessagingConfig, MessageChannel, MessagingConfigError,
-    ProviderCapabilities, PublicMessagingChannels, ReadinessBlocker,
+    AccountSummary, DeliveryFeedback, EventMessagingConfig, MessageChannel, MessagePurpose,
+    MessagingConfigError, ProviderCapabilities, PublicMessagingChannels, ReadinessBlocker,
     EVENT_MESSAGING_CONFIG_VERSION, MESSAGING_CONFIG_ANNOTATION,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use tracing::warn;
 use uuid::Uuid;
+
+/// What an event's messaging settings must already have from their
+/// accounts' providers when they are stored.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ProviderReadiness {
+    /// Every enabled purpose ready and every bound template approved: what
+    /// saving the event's Messaging tab requires.
+    #[default]
+    REQUIRED,
+    /// On these channels, the accounts a configuration package delivers may
+    /// still wait for what they need (an approved template, a callback
+    /// address): the settings are stored as signed, and sends through them
+    /// wait until the account is ready. Nothing else is relaxed.
+    AWAITED(BTreeSet<MessageChannel>),
+}
+
+impl ProviderReadiness {
+    /// The channel and purpose `error` waits on, when this readiness lets
+    /// it wait. A removed provider or a purpose the provider can't carry
+    /// never gets ready, so it never waits.
+    pub fn awaited(
+        &self,
+        error: &MessagingConfigError,
+    ) -> Option<(MessageChannel, MessagePurpose)> {
+        let ProviderReadiness::AWAITED(channels) = self else {
+            return None;
+        };
+        match error {
+            MessagingConfigError::PURPOSE_NOT_READY {
+                channel,
+                purpose,
+                blockers,
+            } if channels.contains(channel)
+                && !blockers.iter().any(|blocker| {
+                    matches!(
+                        blocker,
+                        ReadinessBlocker::UNSUPPORTED_PROVIDER
+                            | ReadinessBlocker::UNSUPPORTED_PURPOSE
+                    )
+                }) =>
+            {
+                Some((*channel, *purpose))
+            }
+            MessagingConfigError::TEMPLATE_NOT_APPROVED {
+                channel, purpose, ..
+            } if channels.contains(channel) => Some((*channel, *purpose)),
+            _ => None,
+        }
+    }
+}
 
 /// What the configuration knows of `account`, with the callback blockers
 /// of `MESSAGING_WEBHOOKS_PUBLIC_URL`.
@@ -64,7 +115,13 @@ pub fn account_summary_with(
         provider_approval: account.provider_approval,
         readiness: account.readiness,
         check: account.status.clone(),
-        identity: Some(account.sender.identity()),
+        identity: Some(
+            super::dispatch::Dispatcher::configured_endpoints()
+                .map(|endpoints| super::accounts::check_identity(&account.sender, endpoints))
+                .unwrap_or_else(|| account.sender.identity()),
+        ),
+        routing_blocker: super::dispatch::Dispatcher::configured_endpoints()
+            .and_then(|endpoints| super::accounts::routing_blocker(&account.sender, endpoints)),
         public_label: account.sender.public_label(),
         messenger_page: account.sender.messenger_page(),
         callback_blockers: vec![],
@@ -280,7 +337,14 @@ pub(crate) async fn preview_import_event_messaging_config(
 ) -> Result<Vec<MessagingConfigError>> {
     let parsed = imported_messaging_config(config, replacement_map, permission)
         .map_err(anyhow::Error::msg)?;
-    event_messaging_import_errors(tx, tenant_id, elections, &parsed).await
+    event_messaging_import_errors(
+        tx,
+        tenant_id,
+        elections,
+        &parsed,
+        &ProviderReadiness::REQUIRED,
+    )
+    .await
 }
 
 async fn event_messaging_import_errors(
@@ -288,6 +352,7 @@ async fn event_messaging_import_errors(
     tenant_id: &Uuid,
     elections: &[String],
     parsed: &EventMessagingConfig,
+    readiness: &ProviderReadiness,
 ) -> Result<Vec<MessagingConfigError>> {
     let accounts: Vec<AccountSummary> = list_messaging_accounts(tx, tenant_id)
         .await?
@@ -297,7 +362,10 @@ async fn event_messaging_import_errors(
     Ok(parsed
         .validate(&tenant_id.to_string(), &accounts, elections)
         .err()
-        .unwrap_or_default())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|error| readiness.awaited(error).is_none())
+        .collect())
 }
 
 /// Check the typed settings of a signed V2 event before provisioning its
@@ -310,11 +378,13 @@ pub async fn preflight_import_event_messaging_config(
     config: &Value,
     replacement_map: &std::collections::HashMap<String, String>,
     permission: MessagingConfigPermission,
+    readiness: &ProviderReadiness,
 ) -> Result<()> {
     let parsed = imported_messaging_config(config, replacement_map, permission)
         .map_err(anyhow::Error::msg)?;
     lock_referenced_accounts(tx, tenant_id, &parsed).await?;
-    let errors = event_messaging_import_errors(tx, tenant_id, elections, &parsed).await?;
+    let errors =
+        event_messaging_import_errors(tx, tenant_id, elections, &parsed, readiness).await?;
     if !errors.is_empty() {
         return Err(anyhow!(
             "{NOT_IMPORTED}: {}",
@@ -327,8 +397,9 @@ pub async fn preflight_import_event_messaging_config(
 /// Stores an imported event's configuration only as
 /// `update_event_messaging_config` would: when the importer holds
 /// `messaging-config-write` and it validates against the importing
-/// tenant's accounts and the new event's elections. Otherwise nothing is
-/// stored and the reason is returned for the import's log.
+/// tenant's accounts and the new event's elections, but for what
+/// `readiness` lets wait. Otherwise nothing is stored and the reason is
+/// returned for the import's log.
 pub async fn import_event_messaging_config(
     tx: &Transaction<'_>,
     tenant_id: &Uuid,
@@ -336,17 +407,20 @@ pub async fn import_event_messaging_config(
     config: &Value,
     replacement_map: &std::collections::HashMap<String, String>,
     permission: MessagingConfigPermission,
+    readiness: &ProviderReadiness,
 ) -> Result<ImportOutcome> {
     let parsed = match imported_messaging_config(config, replacement_map, permission) {
         Ok(parsed) => parsed,
         Err(reason) => return Ok(ImportOutcome::NotImported(reason)),
     };
-    match save_event_messaging_config_as(
+    match save_checked(
         tx,
         tenant_id,
         election_event_id,
         &parsed,
         Some(IMPORTED_BY),
+        webhooks_public_url().as_deref(),
+        readiness,
     )
     .await?
     {
@@ -622,6 +696,27 @@ pub async fn save_event_messaging_config_with(
     updated_by: Option<&str>,
     component_url: Option<&str>,
 ) -> Result<SaveOutcome> {
+    save_checked(
+        tx,
+        tenant_id,
+        election_event_id,
+        config,
+        updated_by,
+        component_url,
+        &ProviderReadiness::REQUIRED,
+    )
+    .await
+}
+
+async fn save_checked(
+    tx: &Transaction<'_>,
+    tenant_id: &Uuid,
+    election_event_id: &Uuid,
+    config: &EventMessagingConfig,
+    updated_by: Option<&str>,
+    component_url: Option<&str>,
+    readiness: &ProviderReadiness,
+) -> Result<SaveOutcome> {
     if !event_exists(tx, tenant_id, election_event_id).await? {
         return Ok(SaveOutcome::UnknownEvent);
     }
@@ -633,7 +728,14 @@ pub async fn save_event_messaging_config_with(
         .collect();
     let labels = election_labels(tx, tenant_id, election_event_id).await?;
     let elections: Vec<String> = labels.keys().cloned().collect();
-    if let Err(errors) = config.validate(&tenant_id.to_string(), &accounts, &elections) {
+    let errors: Vec<MessagingConfigError> = config
+        .validate(&tenant_id.to_string(), &accounts, &elections)
+        .err()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|error| readiness.awaited(error).is_none())
+        .collect();
+    if !errors.is_empty() {
         return Ok(SaveOutcome::Invalid(errors));
     }
     let stored = serde_json::to_value(config)?;
@@ -668,6 +770,7 @@ mod tests {
             identity: None,
             public_label: None,
             messenger_page: None,
+            routing_blocker: None,
             callback_blockers: vec![],
         }
     }
@@ -721,12 +824,14 @@ mod tests {
         use crate::postgres::messaging::{endpoint_change_refusal, ENDPOINT_CREDENTIALS_REASON};
         use sequent_core::types::messaging::{AccountSender, CredentialName};
         let viber = |base_url: &str| AccountSender::VIBER_INFOBIP {
+            provider_endpoint: Default::default(),
             base_url: base_url.to_string(),
             sender: "Elections".to_string(),
             content_mode: Default::default(),
             approved_templates: Default::default(),
         };
         let whatsapp = |api_base_url: Option<&str>| AccountSender::WHATSAPP_CLOUD_API {
+            provider_endpoint: Default::default(),
             business_account_id: "waba".to_string(),
             phone_number_id: "pn".to_string(),
             display_phone_number: "+63".to_string(),
@@ -756,6 +861,42 @@ mod tests {
                 "{current:?} -> {next:?}"
             );
         }
+    }
+
+    #[test]
+    fn switching_an_aws_account_requires_both_keys_even_when_the_region_is_unchanged() {
+        use crate::postgres::messaging::{endpoint_change_refusal, ENDPOINT_CREDENTIALS_REASON};
+        use sequent_core::types::messaging::{AccountSender, CredentialName};
+
+        let real: AccountSender = serde_json::from_value(json!({
+            "provider": "AWS_SNS", "sender_id": "Elections", "region": "us-east-1"
+        }))
+        .unwrap();
+        let fake: AccountSender = serde_json::from_value(json!({
+            "provider": "AWS_SNS", "sender_id": "Elections", "region": "us-east-1",
+            "provider_endpoint": "FAKE_PROVIDER"
+        }))
+        .unwrap();
+        let id_only = BTreeSet::from([CredentialName::AWS_ACCESS_KEY_ID]);
+        let pair = BTreeSet::from([
+            CredentialName::AWS_ACCESS_KEY_ID,
+            CredentialName::AWS_SECRET_ACCESS_KEY,
+        ]);
+        for (current, next) in [(&real, &fake), (&fake, &real)] {
+            assert_eq!(
+                endpoint_change_refusal(current, next, &BTreeSet::new()),
+                Some(ENDPOINT_CREDENTIALS_REASON)
+            );
+            assert_eq!(
+                endpoint_change_refusal(current, next, &id_only),
+                Some(ENDPOINT_CREDENTIALS_REASON)
+            );
+            assert_eq!(endpoint_change_refusal(current, next, &pair), None);
+        }
+        assert_eq!(
+            endpoint_change_refusal(&real, &real, &BTreeSet::new()),
+            None
+        );
     }
 
     #[test]

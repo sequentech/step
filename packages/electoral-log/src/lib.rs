@@ -4,6 +4,7 @@
 #[cfg(feature = "native")]
 pub mod adapters;
 pub mod cast_vote_seal;
+pub mod database_seal;
 pub mod domain;
 pub mod messages;
 #[cfg(feature = "native")]

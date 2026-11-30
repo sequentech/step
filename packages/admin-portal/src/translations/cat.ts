@@ -71,7 +71,60 @@ const catalanTranslation: TranslationType = {
                 "no-tenant": "El fitxer ha d'indicar el seu tenant (tenant_id).",
             },
         },
-        configurationPackage: englishTranslation.translations.configurationPackage,
+        configurationPackage: {
+            ...englishTranslation.translations.configurationPackage,
+            reset: {
+                title: "Zona de perill",
+                explain:
+                    "Restablir torna aquest llogater a com era abans del seu primer paquet de configuració: se n'eliminen els esdeveniments electorals, votants, ajustos importats, comptes de personal i els fitxers que fan servir, perquè es puguin tornar a importar el paquet i la seva llista de signants. Es conserven el registre propi del llogater i la constància d'aquest restabliment.",
+                unfinished:
+                    "Un restabliment d'aquest llogater no va acabar. El llogater no admet canvis fins que acabi: torneu-lo a executar per acabar-lo.",
+                noBaselineHint:
+                    "El restabliment està disponible per als llogaters que no tenien cap esdeveniment electoral quan es va pujar el seu primer paquet de configuració, després d'introduir aquesta funció.",
+                open: "Restablir llogater…",
+                finish: "Acabar el restabliment…",
+                dialogTitle: "Restablir el llogater",
+                loading: "Comprovant què eliminaria un restabliment…",
+                running:
+                    "Restablint el llogater. Pot trigar uns minuts; manteniu aquesta finestra oberta per veure'n el resultat.",
+                succeeded:
+                    "El llogater s'ha restablert. Podeu tornar a importar el paquet de configuració i la seva llista de signants.",
+                failed: "El restabliment no va acabar. El llogater continua bloquejat fins que n'acabi un: torneu-lo a executar.",
+                previewFailed: "No s'ha pogut llegir què esborraria un restabliment.",
+                retry: "Torna-ho a provar",
+                unknown:
+                    "No es pot llegir el progrés del restabliment, així que no se sap si ha acabat. Torna-ho a comprovar, o tanca i torna a obrir aquesta pàgina.",
+                checkAgain: "Torna a comprovar",
+                willDelete:
+                    "S'eliminaran {{events}} esdeveniment(s) electoral(s) i {{rows}} registre(s), amb els seus votants, paperetes, registres, fitxers i dominis d'accés. No es pot desfer.",
+                keeps: "Es conserva: el mateix llogater, el seu registre, la seva configuració de signatura i els comptes de personal i ajustos que tenia abans del primer paquet de configuració.",
+                freshLogin:
+                    "Torneu a iniciar la sessió per confirmar la vostra identitat abans de restablir.",
+                signIn: "Tornar a iniciar la sessió",
+                erasePhrase:
+                    "S'han emès o segellat paperetes. Per esborrar-les també, escriviu {{phrase}}",
+                confirmLabel: "Escriviu {{slug}} per confirmar",
+                confirm: "Restablir llogater",
+                cancel: "Cancel·lar",
+                close: "Tancar",
+                noTask: "El servidor no ha retornat la tasca de restabliment.",
+                refusal: {
+                    disabled: "Els restabliments estan desactivats en aquest desplegament.",
+                    super_admin_tenant:
+                        "El llogater d'administració no es pot restablir mentre hi hagi altres llogaters.",
+                    no_baseline:
+                        "No es va registrar l'estat previ a la importació d'aquest llogater: el seu primer paquet de configuració es va importar abans que existissin els restabliments, o ja tenia aleshores un esdeveniment electoral.",
+                    nothing_to_reset: "Encara no s'ha importat res en aquest llogater.",
+                    task_running: "Espereu que acabi la tasca en curs: {{name}}.",
+                    voting_open: "La votació és oberta a {{event}}. Tanqueu-la primer.",
+                    locked_down: "{{event}} està bloquejat.",
+                    ballots:
+                        "S'han emès ({{cast}}) o segellat ({{sealed}}) paperetes. Aquest desplegament no permet esborrar-les.",
+                    ballots_overridable:
+                        "S'han emès ({{cast}}) o segellat ({{sealed}}) paperetes. Escriviu la frase de sota per esborrar-les també.",
+                },
+            },
+        },
         ballotPrivacy: englishTranslation.translations.ballotPrivacy,
         readiness: {
             close: "Tanca",
@@ -99,10 +152,57 @@ const catalanTranslation: TranslationType = {
             noDetail: "El servidor no ha donat més detalls sobre aquesta comprovació.",
             reasons: "Per què ha fallat",
             noArea: "cap àrea o una àrea desconeguda",
+            rehearsal: {
+                label: "Comparació",
+                readOnly:
+                    "Comparació d’assaig només de lectura. No s’escriu res a cap esdeveniment ni es registra preparació.",
+                modes: {
+                    production: "Preparació de producció (signada)",
+                    rehearsal_ert_stl: "Assaig: ERT i STL (només lectura)",
+                    rehearsal_official_ert: "Assaig: oficial i ERT (només lectura)",
+                    rehearsal_official_stl: "Assaig: oficial i STL (només lectura)",
+                },
+                roles: {
+                    official: "Esdeveniment oficial",
+                    tested: "Esdeveniment de prova",
+                    ert: "Esdeveniment ERT",
+                    stl: "Esdeveniment STL",
+                },
+                verdicts: {
+                    consistent:
+                        "Comparació d’assaig coherent. No és una verificació de preparació.",
+                    inconsistent:
+                        "Comparació d’assaig incoherent. Resoleu les troballes i torneu-la a executar.",
+                    not_verified:
+                        "No verificat. L’evidència disponible no pot provar aquesta comparació.",
+                },
+                chips: {
+                    consistent: "Coherent",
+                    inconsistent: "Incoherent",
+                    not_verified: "No verificat",
+                },
+                checks: {
+                    configuration: "Mateixa configuració signada aprovada, importada per separat",
+                    own_census: "Cens certificat propi de cada esdeveniment",
+                    census_subset: "El cens STL és un subconjunt del cens oficial",
+                    lifecycle: "Cicle de vida: oficial intacte, assajos tancats",
+                    seal: "Publicació i segells propis de cada assaig",
+                },
+                findings: {
+                    revision_not_distinct:
+                        "Tots dos esdeveniments tenen la revisió de paquet {{revision}}; cadascun necessita la seva pròpia revisió importada per separat.",
+                    subset_area_exceeds:
+                        "El cens STL té {{stl}} votants a {{area}}, més que els {{official}} del cens oficial certificat.",
+                    subset_not_verified:
+                        "Subconjunt no verificat: les importacions certificades només registren hashes de fitxer i recomptes per àrea. No hi ha identitat estable de votant, registre certificat de pertinença ni selecció aprovada de votants STL que provi que cada votant STL és votant oficial.",
+                },
+            },
             eventRoles: {
                 official: "oficial",
                 tested: "de prova",
                 both: "tots dos",
+                ert: "ERT",
+                stl: "STL",
             },
             scope: {
                 event: "L'esdeveniment {{event}}",
@@ -1067,6 +1167,7 @@ const catalanTranslation: TranslationType = {
                 PseudonymResolved: "Pseudònim resolt",
                 ForensicRead: "Lectura forense",
                 CastVoteSealKeyPublished: "Publicació de la clau de xifratge dels vots emesos",
+                BallotDatabaseSealed: "Base de dades de vots segellada",
             },
             signingActivity: {
                 row: {
@@ -1079,6 +1180,7 @@ const catalanTranslation: TranslationType = {
                     expired: "La sol·licitud de signatura per a {{action}} ha caducat",
                     rejected: "S’ha rebutjat la signatura",
                     progress: "({{approved}} de {{required}})",
+                    reference: "referència {{reference}}",
                 },
             },
             scheduledOutcome: {
@@ -1299,7 +1401,7 @@ const catalanTranslation: TranslationType = {
                 sealed: "La votació s'ha tancat a les {{closed}}. Les urnes estan segellades: no es pot afegir, canviar ni esborrar cap papereta.",
                 failed: "La votació s'ha tancat a les {{closed}}. Una urna no s'ha pogut segellar: continua bloquejada i la incidència consta als registres.",
                 closedBySignatures:
-                    "Tancada per {{names}} amb els seus certificats, codi de signatura {{code}}.",
+                    "Tancada amb les signatures de {{names}}, codi de signatura {{code}}.",
                 closedByUser: "Tancada per {{username}}.",
                 closedBySchedule: "Tancada pel tancament programat de la votació.",
                 column: {
@@ -1524,6 +1626,7 @@ const catalanTranslation: TranslationType = {
                 },
                 name: "Nom",
                 alias: "Àlies",
+                externalId: "ID extern",
                 description: "Descripció",
                 startDateTime: "Data i hora d'inici",
                 endDateTime: "Data i hora de finalització",
@@ -1598,6 +1701,11 @@ const catalanTranslation: TranslationType = {
                     },
                 },
                 lockdownState: {
+                    scheduleEnd: "Programa el final del bloqueig",
+                    replaceEnd: "Substitueix el final programat",
+                    cancelEnd: "Cancel·la el final programat",
+                    ambiguousEnd: "El final del bloqueig pendent no és vàlid o és ambigu.",
+                    cancelInvalidEnds: "Cancel·la tots els finals de bloqueig pendents",
                     since: "Bloquejat des de {{date}}.",
                     scheduledEnd: "Final del bloqueig programat per a {{date}}.",
                     endScheduled: "Hi ha un final del bloqueig programat.",
@@ -2448,6 +2556,8 @@ const catalanTranslation: TranslationType = {
                 "tenant-read": "Llegir Inquilí",
                 "tenant-write": "Editar Inquilí",
                 "tenant-delete": "Esborrar llogater",
+                "tenant-reset":
+                    "Restablir el llogater a abans del seu primer paquet de configuració",
                 "election-event-create": "Crear Esdeveniment Electoral",
                 "election-event-read": "Llegir Esdeveniment Electoral",
                 "election-event-write": "Editar Esdeveniment Electoral",
@@ -3180,24 +3290,68 @@ const catalanTranslation: TranslationType = {
         },
         keysGeneration: {
             ...englishTranslation.translations.keysGeneration,
+            startStep: {
+                ...englishTranslation.translations.keysGeneration.startStep,
+                one: "<strong>Descarrega</strong> el fitxer de custòdia.",
+                sealedTwo:
+                    "Desa dues còpies del teu <strong>fitxer de custòdia</strong> en llocs segurs diferents.",
+                sealedThree:
+                    "<strong>Carrega’l</strong> de nou i torna a iniciar sessió amb el segon factor; el teu servidor custodi obre les claus i crea una prova de custòdia signada. Completa qualsevol signatura d’aprovació necessària.",
+            },
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
+                subtitle:
+                    "Desa aquest fitxer de custòdia per confirmar la custòdia i per als recomptes futurs:",
+                downloaded: "Fitxer de custòdia descarregat correctament.",
+                sealing:
+                    "S’està preparant el teu fitxer de custòdia. La descàrrega començarà quan estigui a punt…",
+                sealingTimeout:
+                    "El teu fitxer de custòdia encara no està a punt. Torna a provar la descàrrega d’aquí a uns minuts.",
                 title: "Descarregar fitxer de custòdia",
                 downloadButton: "Descarregar fitxer de custòdia",
                 confirmdDialog: {
                     ...englishTranslation.translations.keysGeneration.downloadStep.confirmdDialog,
+                    sealedDescription:
+                        "Desa dues còpies del fitxer de custòdia en llocs segurs diferents. Sense ell, el teu custodi no podrà participar en un recompte.",
                     title: "Desar el fitxer de custòdia",
                 },
             },
             checkStep: {
                 ...englishTranslation.translations.keysGeneration.checkStep,
                 subtitle: "Carrega el fitxer de custòdia desat o una prova de custòdia signada:",
+                sealedSubtitle: "Carrega el fitxer de custòdia desat:",
                 required: "Cal confirmar la custòdia",
                 reconfirmButton: "Tornar a confirmar la custòdia (opcional)",
                 reconfirmDescription:
                     "La teva custòdia ja està confirmada. Aquesta confirmació addicional és opcional.",
             },
             serverCustody: {
+                stepUpRedirect: "Et portem a iniciar sessió de nou amb el segon factor…",
+                stepUpRequired:
+                    "Torna a iniciar sessió amb el segon factor per obrir el teu fitxer de custòdia.",
+                signInAgain:
+                    "El teu inici de sessió ja no permet obrir el teu fitxer de custòdia. Torna a iniciar sessió per continuar.",
+                signInAgainButton: "Torna a iniciar sessió",
+                fileRefused:
+                    "L’HSM s’ha negat a obrir aquest fitxer per a tu. Comprova que és el fitxer de custòdia del teu custodi.",
+                fileDamaged:
+                    "Aquest fitxer de custòdia està malmès o no es va crear per a les claus del teu custodi. Carrega una de les còpies desades.",
+                keysNotHeld:
+                    "El teu servidor custodi no té les claus que necessita aquest pas. Demana a un operador que el revisi.",
+                hsmUnavailable:
+                    "L’HSM no ha pogut obrir ara el teu fitxer de custòdia. Torna-ho a provar d’aquí a uns minuts.",
+                wrongFile:
+                    "Aquest no és el fitxer de custòdia del teu custodi per a aquesta cerimònia de claus.",
+                custodyMismatch:
+                    "Aquest fitxer no correspon a com desa les claus el teu custodi. Carrega el fitxer de custòdia que vas descarregar a la cerimònia de claus.",
+                sealedKeysPending:
+                    "El teu fitxer de custòdia encara s’està preparant. Torna-ho a provar d’aquí a un minut.",
+                sealedDownloadInstructions:
+                    "Aquest fitxer de custòdia conté les claus del teu custodi, xifrades per l’HSM de la plataforma. No serveix sense aquest HSM i sense el teu inici de sessió amb el segon factor. Desa’n dues còpies en llocs segurs diferents; sense ell, el teu custodi no podrà participar en un recompte.",
+                sealedUploadInstructions:
+                    "Carrega el fitxer de custòdia desat. Tornaràs a iniciar sessió amb el segon factor; després la plataforma l’obrirà i confirmarà la custòdia.",
+                sealedTallyInstructions:
+                    "Carrega el fitxer de custòdia desat durant la cerimònia de claus. Tornaràs a iniciar sessió amb el segon factor; després la plataforma l’obrirà per a aquest recompte.",
                 recoveryInstructions:
                     "Si heu importat aquest esdeveniment electoral o heu perdut el fitxer desat, descarregueu aquí el fitxer de custòdia actual. Deseu-lo i després carregueu-lo a continuació.",
                 fileFormat: "Format admès: JSON",
@@ -3799,7 +3953,7 @@ const catalanTranslation: TranslationType = {
                 error_preview: "S'ha produït un error en visualitzar la publicació",
                 diff: "Renderitzar tots els canvis podria fer que la pàgina no respongui. Esteu segur que voleu continuar?",
                 confirmation:
-                    "L'acció que esteu a punt de realitzar és sensible i requereix confirmació. Introduïu la vostra contrasenya per continuar amb {{action}}.",
+                    "L'acció que esteu a punt de realitzar és sensible i requereix confirmació. Torneu a iniciar la sessió amb el segon factor per continuar amb {{action}}.",
                 stopSealNotYet:
                     "Esteu a punt de detenir el període de votació. {{holding}} Esteu segur que voleu continuar?",
                 sealHolding_one:
@@ -4267,6 +4421,7 @@ const catalanTranslation: TranslationType = {
                     title: "Aquí no hi ha res",
                     text: "Les inscripcions amb aquest estat apareixeran aquí. Proveu una altra cerca o un altre estat.",
                 },
+                reference: "Referència {{reference}}",
                 searchHelp:
                     "Un nom, un correu electrònic o un número d'identificació, o la referència de suport que es va donar al votant, com ara Q5KW-8RFX.",
                 referenceError: "No s'ha pogut cercar la referència de suport.",
@@ -4370,6 +4525,9 @@ const catalanTranslation: TranslationType = {
                 compareJoint:
                     "Per a permisos de conduir, llibretes de mariner i passaports llegits per l'escàner, el nom i el segon nom es comparen junts.",
                 applicationId: "ID de la sol·licitud",
+                supportReference: "Referència de suport",
+                enrolledVoter: "Votant inscrit",
+                openVoter: "Mostra aquest votant a la pestanya Votants",
                 copy: "Copia",
                 copied: "Copiat",
                 approve: "Aprova la inscripció",
@@ -5284,7 +5442,7 @@ const catalanTranslation: TranslationType = {
                 register: "Registra la meva clau de signatura",
                 phase: {
                     "setup-available":
-                        "Configura la clau de signatura d’aquest lloc. Primer verifica la contrasenya i el codi d’un sol ús.",
+                        "Configura la clau de signatura d’aquest lloc. Primer verifica el segon factor.",
                     "waiting-for-setup-gold":
                         "Continua iniciant la sessió per verificar la teva identitat en aquesta configuració.",
                     "setup-confirmation-required":
@@ -5297,6 +5455,7 @@ const catalanTranslation: TranslationType = {
                         "Un administrador ha de revisar aquesta configuració. No s’ha registrat cap aprovació.",
                 },
             },
+            serverHeld: englishTranslation.translations.signing.serverHeld,
             operational: englishTranslation.translations.signing.operational,
             terms: {
                 post: "Lloc",
@@ -5625,6 +5784,7 @@ const catalanTranslation: TranslationType = {
                 statusCount: "{{status}} · {{count}} de {{total}}",
                 expires: "Caduca {{time}}",
                 lastSignatureBy: "{{name}}, {{time}}",
+                serverHeldKey: "Amb la clau guardada al servidor",
                 empty: "Encara no hi ha sol·licituds de signatura.",
                 columns: {
                     request: "Sol·licitud",
@@ -6472,8 +6632,24 @@ const catalanTranslation: TranslationType = {
             needsSavingAgain: "Cal tornar a desar la configuració.",
             needsSavingAgainHelp:
                 "Es va copiar de l'emmagatzematge anterior i no va superar les comprovacions que fa un desament. Corregiu els problemes que es mostren i torneu-la a desar.",
+            missingTemplates: {
+                title: "Alguns missatges no arribaran als votants",
+                channel:
+                    "{{channel}} només envia plantilles aprovades i no en té cap per a: {{messages}}. Els votants que fan servir {{channel}} no rebran aquests missatges.",
+                help: "Afegiu una plantilla per a cadascun a Plantilles aprovades, o una de predeterminada per al propòsit. La predeterminada s'utilitza per a cada missatge sense plantilla pròpia, de manera que els seus marcadors han de servir per a tots.",
+            },
         },
         messaging: {
+            providerChoice: {
+                accountsSimulated:
+                    "Els comptes marcats com a Proveïdor simulat envien missatges simulats.",
+                fake: "Proveïdor simulat",
+                useFake: "Fes servir el proveïdor simulat",
+                useReal: "Fes servir el proveïdor real",
+                forced: "Aquest desplegament simula tots els missatges",
+                switchNeedsCredentials: "El canvi requereix credencials",
+                keepCurrent: "Mantén el proveïdor actual",
+            },
             channel: {
                 EMAIL: "Correu electrònic",
                 SMS: "SMS",
@@ -6523,6 +6699,7 @@ const catalanTranslation: TranslationType = {
                 NEEDS_APPROVED_TEMPLATE: "Necessita una plantilla aprovada",
                 UNSUPPORTED_PROVIDER: "Proveïdor no compatible: substituïu aquest compte",
                 CALLBACK_NOT_CONFIGURED: "Adreça de retorn no configurada",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Aquest desplegament no té cap proveïdor simulat",
                 REPORT_CREDENTIALS_MISSING: "Credencials d'informes no generades",
             },
             readiness: {
@@ -6741,6 +6918,7 @@ const catalanTranslation: TranslationType = {
                 NOT_SUBSCRIBED: "L'aplicació no està subscrita a la pàgina",
                 NUMBER_STATUS_NOT_READ: "No s'ha pogut llegir l'estat del número",
                 CALLBACK_NOT_CONFIGURED: "Adreça de retorn no configurada",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Aquest desplegament no té cap proveïdor simulat",
                 UNSUPPORTED_PROVIDER: "Proveïdor no compatible: substituïu aquest compte",
                 CREDENTIALS_FOLLOW_ENDPOINT:
                     "Torneu a introduir les credencials per a la nova adreça",
@@ -6945,6 +7123,9 @@ const catalanTranslation: TranslationType = {
                 cancel: "Cancel·la",
                 close: "Tanca",
                 channelHelp: "No es pot canviar després de crear el compte.",
+                saveAnyway: "Desa igualment",
+                saveAnywayHelp:
+                    "Desa igualment desa les noves credencials sense comprovar-les amb el proveïdor. El compte queda com està fins que es torni a comprovar: comproveu-lo quan es pugui contactar amb el proveïdor.",
             },
             field: {
                 name: "Nom del compte",

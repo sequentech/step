@@ -10,6 +10,7 @@ import {
     EMessagePurpose,
     EMessagingProvider,
     EProviderApproval,
+    EProviderEndpoint,
     EReadinessPolicy,
     IMessagingAccount,
 } from "@/types/messaging"
@@ -107,7 +108,7 @@ export const whatsappAccount = (): IMessagingAccount => ({
     is_default: true,
 })
 
-export const viberAccount = (): IMessagingAccount => ({
+export const viberAccount = (providerEndpoint?: EProviderEndpoint): IMessagingAccount => ({
     ...base,
     id: VIBER_ACCOUNT_ID,
     channel: EMessageChannel.VIBER,
@@ -117,6 +118,7 @@ export const viberAccount = (): IMessagingAccount => ({
         provider: EMessagingProvider.VIBER_INFOBIP,
         base_url: "https://council.api.infobip.admin-story.invalid",
         sender: "Council",
+        provider_endpoint: providerEndpoint,
         approved_templates: {OTP: {en: "88213", es: "88214"}, NOTICE: {en: "88215"}},
     },
     credentials: {API_KEY: {replaced_at: FIXED_TIME}},

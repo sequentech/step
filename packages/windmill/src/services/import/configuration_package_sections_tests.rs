@@ -75,6 +75,39 @@ fn matching_groups_need_nothing() {
 }
 
 #[test]
+fn an_import_never_takes_tenant_reset_away() {
+    // The admin group was granted tenant-reset on the receiving tenant; a
+    // package exported without it must leave it, or the import would revoke
+    // the right to reset itself.
+    let wanted = vec![GroupRoles {
+        group: "admin".into(),
+        roles: set(&["tally"]),
+    }];
+    let current = BTreeMap::from([("admin".to_string(), set(&["tally", "tenant-reset"]))]);
+    let preview = role_changes(&wanted, &current, &realm_roles());
+    assert!(!preview.needs_apply);
+    assert_eq!(preview.changes[0]["action"], "unchanged");
+    assert_eq!(preview.changes[0]["remove"], json!([]));
+
+    let current = BTreeMap::from([(
+        "admin".to_string(),
+        set(&["election-event-write", "tenant-reset"]),
+    )]);
+    let preview = role_changes(&wanted, &current, &realm_roles());
+    assert_eq!(
+        preview.changes[0],
+        json!({"group": "admin", "action": "update", "add": ["tally"], "remove": ["election-event-write"]})
+    );
+}
+
+#[test]
+fn only_tenant_reset_is_kept_on_import() {
+    assert!(kept_on_import("tenant-reset"));
+    assert!(!kept_on_import("tenant-delete"));
+    assert!(!kept_on_import("tally"));
+}
+
+#[test]
 fn an_unknown_role_blocks_before_any_group_changes() {
     // The importer would fail on this row after changing earlier groups; the
     // preview stops the whole section first.
@@ -1069,4 +1102,93 @@ fn verified_admin_names_are_advisory_only_and_blank_or_equivalent_values_are_unc
 
     current.get_mut("admin").unwrap().service_account = true;
     assert!(admin_profile_updates(&changed, &current, true).is_empty());
+}
+
+#[test]
+fn trustee_assignment_diagnostics_distinguish_new_unassigned_and_different_users() {
+    use super::super::import_users::{GroupAssignmentPolicy, ImportUsersPrivileges};
+    let rows = [AdminRow {
+        username: "trustee1".into(),
+        group: "trustee".into(),
+        fields: BTreeMap::from([("trustee".into(), "trustee1".into())]),
+    }];
+    let allowed = ImportUsersPrivileges {
+        group_assignment: GroupAssignmentPolicy::AnyGroup,
+        ..Default::default()
+    };
+    let trustees = set(&["trustee1"]);
+
+    assert!(admin_detail_problems(&rows, &BTreeMap::new(), &trustees, &allowed, true).is_empty());
+    for verified in [false, true] {
+        let mut current = BTreeMap::from([("trustee1".into(), ExistingAdmin::default())]);
+        for values in [None, Some(BTreeSet::new()), Some(set(&[""]))] {
+            if let Some(values) = values {
+                current
+                    .get_mut("trustee1")
+                    .unwrap()
+                    .fields
+                    .insert("trustee".into(), values);
+            }
+            let problems = admin_detail_problems(&rows, &current, &trustees, &allowed, verified);
+            assert_eq!(problems.len(), 1);
+            assert!(problems[0].contains("without an assigned trustee"));
+            assert!(problems[0].contains("Acted trustee"));
+        }
+
+        current
+            .get_mut("trustee1")
+            .unwrap()
+            .fields
+            .insert("trustee".into(), set(&["trustee2"]));
+        let problems = admin_detail_problems(&rows, &current, &trustees, &allowed, verified);
+        assert_eq!(problems.len(), 1);
+        assert!(problems[0].contains("will not replace it"));
+
+        current
+            .get_mut("trustee1")
+            .unwrap()
+            .fields
+            .insert("trustee".into(), set(&["trustee1"]));
+        assert!(admin_detail_problems(&rows, &current, &trustees, &allowed, verified).is_empty());
+    }
+}
+
+#[test]
+fn sbei_members_act_only_for_a_registered_trustee_and_keep_their_assignment() {
+    use super::super::import_users::{GroupAssignmentPolicy, ImportUsersPrivileges};
+    let members = ["sbei-bangkok-3", "sbei-tokyo-3"];
+    let rows = members.map(|username| AdminRow {
+        username: username.into(),
+        group: "sbei".into(),
+        fields: BTreeMap::from([("trustee".into(), "trustee3".into())]),
+    });
+    let allowed = ImportUsersPrivileges {
+        group_assignment: GroupAssignmentPolicy::AnyGroup,
+        ..Default::default()
+    };
+    let registered = set(&["trustee1", "trustee3"]);
+    assert!(admin_detail_problems(&rows, &BTreeMap::new(), &registered, &allowed, true).is_empty());
+
+    let problems =
+        admin_detail_problems(&rows, &BTreeMap::new(), &set(&["trustee1"]), &allowed, true);
+    assert_eq!(problems.len(), 2);
+    for (problem, member) in problems.iter().zip(members) {
+        assert!(problem.contains(member) && problem.contains("unregistered trustee"));
+    }
+
+    let assigned = ExistingAdmin {
+        fields: BTreeMap::from([("trustee".into(), set(&["trustee3"]))]),
+        ..Default::default()
+    };
+    let current = members
+        .map(|username| (username.to_owned(), assigned.clone()))
+        .into();
+    assert!(admin_detail_problems(&rows, &current, &registered, &allowed, true).is_empty());
+
+    let current = BTreeMap::from([(members[0].into(), ExistingAdmin::default())]);
+    let problems = admin_detail_problems(&rows, &current, &registered, &allowed, true);
+    assert_eq!(problems.len(), 1);
+    assert!(
+        problems[0].contains(members[0]) && problems[0].contains("without an assigned trustee")
+    );
 }

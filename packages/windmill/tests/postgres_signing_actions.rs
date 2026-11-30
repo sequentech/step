@@ -127,7 +127,7 @@ async fn persisted_post_without_runtime_never_proceeds_or_presses_other_posts_in
     use windmill::services::signing::operational_device::installed_profile;
     use windmill::services::signing::operational_policy::{signing_mode, OperationalSigningMode};
 
-    let w = world("scope-no-runtime").await;
+    let w = world_in(schema::isolated_pool().await, "scope-no-runtime").await;
     let who = caller("operator", &[], &[]);
     let other = Uuid::new_v4();
     let t = w.tenant.to_string();
@@ -259,6 +259,7 @@ async fn with_the_rules_off_every_action_runs_as_today() {
 async fn opening_and_closing_sign_their_channels_and_each_one_s_status_before() {
     for (label, required) in PRESETS {
         let w = world(label).await;
+        w.do_not_seal().await;
         let who = starter(&w);
         w.rule(
             SigningAction::OpenVoting,
@@ -387,6 +388,7 @@ async fn opening_waits_for_a_required_initialization_report() {
 #[tokio::test]
 async fn while_closing_needs_signatures_voting_closed_under_signatures_is_not_reopened() {
     let w = world("closed-post").await;
+    w.do_not_seal().await;
     let who = starter(&w);
     set_post_status(&w, json!({"voting_status": "CLOSED"})).await;
     let reopen = || {
