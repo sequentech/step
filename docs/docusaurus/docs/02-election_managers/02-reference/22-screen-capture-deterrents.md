@@ -28,7 +28,7 @@ needs outside the Voting Portal.
 | [Display-capture permission policy](#display-capture-permission-policy) | Always on | The portal's pages, and frames inside them, cannot start a screen capture through the browser. | Stop captures made by the operating system, other applications, other websites or extensions. |
 | [Notice](#notice) | `warn`, `warn-and-mask` | Tells the voter, before the ballot and while voting, that the ballot is secret and must not be captured. | Stop a voter who decides to capture it. |
 | [Reminders](#reminders) | `warn`, `warn-and-mask` | Repeats the notice after a PrintScreen key press and when the voter returns to a hidden page. | Detect screenshot shortcuts that the operating system handles itself. |
-| [Watermark](#watermark) | `warn`, `warn-and-mask` | Writes the rule over the ballot and review screens, so that it is part of any capture of them. | Survive cropping or editing. By design, it identifies no one. |
+| [Watermark](#watermark) | `warn`, `warn-and-mask` | Writes the rule over the ballot and review screens, so that it is part of any capture of them. | Survive cropping or editing, or tell who took a capture: by design, it identifies no one. |
 | [Cover](#cover-while-the-page-is-hidden-or-unfocused) | `warn-and-mask` | Hides the ballot while the page is hidden or the window does not have the focus. | Hide the ballot from a capture that leaves the focus on the page. |
 | [Print block](#print-block) | `warn-and-mask` | The ballot and review screens print only a line saying that printing the ballot is not allowed. | Stop a screenshot or photo from being printed later. |
 | [Clipboard overwrite](#clipboard-overwrite-after-printscreen) | `warn-and-mask` | Replaces the screenshot that a PrintScreen key press can put on the clipboard. | Remove a screenshot saved as a file, or one taken afterwards. |
@@ -64,10 +64,10 @@ Whatever the policy, the Voting Portal's pages are served with this HTTP respons
 Permissions-Policy: display-capture=()
 ```
 
-Browsers that enforce it refuse the Screen Capture API (`getDisplayMedia()`), which is how a
-web page asks to record the screen, a window or a tab, to the portal's pages and to any frame
-embedded in them. A script injected into the portal, or a page framed by it, cannot start a
-recording of the ballot from inside the portal. The portal never captures the display itself,
+Browsers that enforce the header do not let the portal's pages, or any frame embedded in them,
+use the Screen Capture API (`getDisplayMedia()`), which is how a web page asks to record the
+screen, a window or a tab. A script injected into the portal, or a page framed by it, cannot
+start a recording of the ballot from inside the portal. The portal never captures the display itself,
 so none of its features are affected. The header does not restrict the camera or the
 microphone.
 
