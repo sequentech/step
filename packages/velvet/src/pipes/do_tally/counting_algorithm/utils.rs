@@ -272,6 +272,7 @@ mod tests {
             }),
             multi_contest_encoding_mode: None,
             ballot_box_key: None,
+            voter_credential_issuer: None,
         }
     }
 

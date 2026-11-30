@@ -456,6 +456,7 @@ fn cases() -> Vec<Case> {
         case!(Admin, "/insert-election-event", {"tenant_id": TENANT_ID, "name": "test-event"}, [ELECTION_EVENT_CREATE], BACKEND, UNAUTHORIZED),
         // The task row is written before the permission check.
         case!(SuperAdmin, "/insert-tenant", {"slug": "test-slug"}, [TENANT_CREATE], BACKEND, BACKEND),
+        case!(Voter, "/issue-voter-credential", {"election_id": ELECTION_ID, "voter_signing_pk": "test-key"}, [CAST_VOTE], BACKEND, UNAUTHORIZED_JSON),
         case!(Admin, "/limit-access-by-countries", {"voting_countries": [], "enroll_countries": []}, [CLOUDFLARE_WRITE], BACKEND, UNAUTHORIZED_JSON),
         case!(Voter, "/list-cast-vote-messages", {"tenant_id": TENANT_ID, "election_event_id": EVENT_ID, "election_id": ELECTION_ID, "ballot_id": "test-ballot-id"}, [CAST_VOTE], BACKEND, UNAUTHORIZED_JSON),
         // Either ceremony permission is enough.

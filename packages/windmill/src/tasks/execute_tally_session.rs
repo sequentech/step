@@ -1951,6 +1951,7 @@ mod tests {
             description: None,
             public_key: None,
             ballot_box_key: None,
+            voter_credential_issuer: None,
             area_id: "area".to_string(),
             area_presentation: None,
             contests: vec![contest],

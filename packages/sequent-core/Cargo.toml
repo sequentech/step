@@ -191,6 +191,7 @@ rcgen = { version = "0.14", default-features = false, features = ["crypto", "rin
 ring = "0.17"
 
 [dev-dependencies]
+p256 = { version = "=0.14.0-rc.9", features = ["ecdsa"] }
 # Capture application logs in credential-confidentiality regressions.
 tracing-subscriber = "0.3"
 ptree = "0.5"

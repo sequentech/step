@@ -101,6 +101,7 @@ pub(crate) fn ballot(seed: &str) -> (String, String, Vec<u8>) {
         ballot_style_hash: seed.to_string(),
         voter_signing_pk: None,
         voter_ballot_signature: None,
+        voter_credential: None,
     })
     .unwrap();
     let hashes = computed_hashes(&content, "hashable-ballot").unwrap();

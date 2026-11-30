@@ -393,6 +393,7 @@ pub fn get_writein_ballot_style() -> BallotStyle {
         election_dates: None,
         multi_contest_encoding_mode: None,
         ballot_box_key: None,
+        voter_credential_issuer: None,
         contests: vec![Contest {
             external_id: None,
             created_at: None,
