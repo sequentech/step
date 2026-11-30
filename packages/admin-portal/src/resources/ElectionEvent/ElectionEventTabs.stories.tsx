@@ -5,7 +5,12 @@ import React from "react"
 import {atViewport} from "../../../../test-support/storybook/viewport"
 import type {StoryObj} from "@storybook/react-vite"
 import {expect, userEvent, waitFor, within} from "storybook/test"
-import {RecordContextProvider, ResourceContextProvider, ShowBase} from "react-admin"
+import {
+    RecordContextProvider,
+    ResourceContextProvider,
+    ShowBase,
+    type GetListParams,
+} from "react-admin"
 import {
     EElectionEventLockedDown,
     ENetworkDataPolicy,
@@ -35,6 +40,7 @@ import {
     recordsOrPending,
 } from "./__stories__/ElectionEventFixture"
 import {logsFilterSearch} from "@/components/logs/messagingLogFilters"
+import {voterLinkSearch} from "@/resources/User/voterLink"
 import {EMessageChannel} from "@/types/messaging"
 import {IPermissions} from "@/types/keycloak"
 import {jsonEditorDefects} from "./__stories__/IvrFixture"
@@ -636,6 +642,33 @@ export const Voters: Story = {
         reads: ["getList user"],
         operations: ["GetUserProfileConfiguration"],
     }),
+}
+
+/** The filter of the Voters list's latest read. */
+const latestVotersFilter = () => {
+    const reads = data.calls.filter((call) => call.method === "getList" && call.args[0] === "user")
+    return (reads[reads.length - 1]?.args[1] as GetListParams | undefined)?.filter
+}
+
+/** An approved enrollment links to its voter: the Voters tab opens filtered to them. */
+export const VoterLinkedByUsername: Story = {
+    parameters: {
+        router: {
+            path: "/sequent_backend_election_event/:id/*",
+            initialEntries: [
+                `/sequent_backend_election_event/${EVENT_ID}${voterLinkSearch("alice.example")}`,
+            ],
+        },
+        widgets: ["VotersTab"],
+    },
+    play: async ({canvasElement}) => {
+        const tab = await within(canvasElement).findByRole("tab", {name: "Voters"})
+        await waitFor(() => expect(tab).toHaveAttribute("aria-selected", "true"))
+        await waitFor(
+            () => expect(latestVotersFilter()).toMatchObject({username: {IsLike: "alice.example"}}),
+            {timeout: LAZY_LOAD_MS}
+        )
+    },
 }
 
 export const Messaging: Story = {

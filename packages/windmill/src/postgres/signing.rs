@@ -1619,7 +1619,8 @@ impl TryFrom<Row> for SigningLogOutboxRow {
     }
 }
 
-/// One entry of a step. USER entries name their user; SYSTEM entries don't.
+/// One entry of a step. USER entries name their user; a SYSTEM entry's body
+/// may name the person its step is about.
 #[derive(Debug, Clone)]
 pub struct NewSigningLogOutboxEntry {
     pub tenant_id: Uuid,

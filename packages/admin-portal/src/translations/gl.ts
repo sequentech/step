@@ -1097,6 +1097,7 @@ const galegoTranslation: TranslationType = {
                     expired: "Caducou a solicitude de sinatura para {{action}}",
                     rejected: "Rexeitouse a sinatura",
                     progress: "({{approved}} de {{required}})",
+                    reference: "referencia {{reference}}",
                 },
             },
             scheduledOutcome: {
@@ -4389,6 +4390,7 @@ const galegoTranslation: TranslationType = {
                     title: "Aquí non hai nada",
                     text: "As inscricións con este estado aparecerán aquí. Probe con outra busca ou outro estado.",
                 },
+                reference: "Referencia {{reference}}",
                 searchHelp:
                     "Un nome, un correo electrónico ou un número de identificación, ou a referencia de soporte que se lle deu ao votante, como Q5KW-8RFX.",
                 referenceError: "Non se puido buscar a referencia de soporte.",
@@ -4492,6 +4494,9 @@ const galegoTranslation: TranslationType = {
                 compareJoint:
                     "Para permisos de conducir, libretas de mariño e pasaportes lidos polo escáner, o nome e o segundo nome compáranse xuntos.",
                 applicationId: "ID da solicitude",
+                supportReference: "Referencia de soporte",
+                enrolledVoter: "Votante inscrito",
+                openVoter: "Amosar este votante na lapela Votantes",
                 copy: "Copiar",
                 copied: "Copiado",
                 approve: "Aprobar a inscrición",
