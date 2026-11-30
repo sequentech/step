@@ -47,9 +47,21 @@ the transfer is sealed before GraphQL:
 [HTTP log context](https://github.com/hasura/graphql-engine/blob/v2.33.1/server/src-lib/Hasura/Server/Logging.hs#L581-L589)
 and [error serialization](https://github.com/hasura/graphql-engine/blob/v2.33.1/server/lib/hasura-base/src/Hasura/Base/Error.hs#L193-L209).
 
-Apply the database migration and Hasura metadata and finish rolling Harvest
-before serving the new Admin Portal. Older portals keep their existing
-first-party route for legacy staging; ordinary ZIPs do not request a key.
-There is no automatic fallback or replay of the transfer. Before rolling
-back past this protocol, clear pending sealed staging documents; the
-migration refuses to drop the marker while such documents exist.
+## Rollout order
+
+1. Start the new **Hasura** image and let its CLI-migrations entrypoint apply
+   the schema and metadata. Verify the staging columns and the GraphQL action
+   are ready. The normal baked Hasura image does this on startup; a Step PR
+   merge alone does not deploy the image.
+2. Complete the **Harvest** and **Windmill** upgrade. Even the new legacy
+   handler reads the new staging columns, so do not roll it before the
+   migration is applied.
+3. Serve the new **Admin Portal** only after the Harvest webhook is ready.
+   Older portals continue to use the existing first-party route for legacy
+   staging. Ordinary ZIPs do not request keys.
+
+If the release would update all services together, use readiness-gated
+GitOps sync waves or stage the rollouts in that order. Do not infer the
+sequence from one image-tag bump. There is no automatic plaintext fallback.
+Before rolling back the database migration, clear pending sealed staging
+documents; the migration refuses to drop the marker while any remain.
