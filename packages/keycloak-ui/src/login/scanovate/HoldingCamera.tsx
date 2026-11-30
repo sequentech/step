@@ -279,19 +279,26 @@ export function HoldingCamera(props: {
         <>
             <div className="scanovate-holding">
                 {/* Kept playing under the preview, so that taking it again is instant. */}
-                <video
-                    ref={videoRef}
-                    aria-label={cameraLabel.text}
-                    lang={cameraLabel.lang}
-                    hidden={photo !== null || switching}
-                    className={mirrorsPreview(camera) ? "mirrored" : undefined}
-                    autoPlay
-                    muted
-                    playsInline
-                    onLoadedData={(event) => {
-                        if (showsLiveCamera(event.currentTarget)) setReady(true)
-                    }}
-                />
+                <div
+                    className={
+                        mirrorsPreview(camera)
+                            ? "scanovate-holding-view mirrored"
+                            : "scanovate-holding-view"
+                    }
+                >
+                    <video
+                        ref={videoRef}
+                        aria-label={cameraLabel.text}
+                        lang={cameraLabel.lang}
+                        hidden={photo !== null || switching}
+                        autoPlay
+                        muted
+                        playsInline
+                        onLoadedData={(event) => {
+                            if (showsLiveCamera(event.currentTarget)) setReady(true)
+                        }}
+                    />
+                </div>
                 {photo !== null && (
                     <img src={photo.url} alt={photoLabel.text} lang={photoLabel.lang} />
                 )}
