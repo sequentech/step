@@ -126,6 +126,12 @@ Some design decisions to be aware of:
   4 and shares the card, progress bar and header of the identity verification
   pages; so do the pages that end an enrollment (enrolled, manual verification
   required, disapproved, already validated), with every step done.
+- **Outlines for the photo holding the document.** Over the camera, a faint
+  oval shows where the face goes and, next to it, the outline of the document
+  at the size of a real one held next to that face: a passport's photo page,
+  or a card for the document types that are cards (`driversLicense`,
+  `philSysID`, `iBP`). They are drawn over the camera only, so neither the
+  photo nor the samples of the stillness check include them.
 - **The camera steps share one layout.** The document scan, the face check
   and the photo holding the document each cover the whole window, so the
   camera is what the voter sees from the start of a step and the layout

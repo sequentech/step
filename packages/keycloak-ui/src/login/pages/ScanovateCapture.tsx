@@ -171,6 +171,7 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
                     key={state.attempt}
                     text={text}
                     holding={scanovate.holding}
+                    documentType={scanovate.documentType}
                     dispatch={dispatch}
                 />
             </CaptureWindow>

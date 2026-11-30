@@ -17,6 +17,7 @@ import {
     type Camera,
     type OpenedCamera,
 } from "./cameraSession"
+import {HoldingGuide} from "./HoldingGuide"
 import {takePhoto, uploadHoldingPhoto} from "./holding"
 import {
     SAMPLE_HEIGHT,
@@ -90,6 +91,7 @@ const SAMPLE_INTERVAL_MS = 100
 export function HoldingCamera(props: {
     text: Text
     holding: ScanovateHolding
+    documentType: string
     dispatch: Dispatch<CaptureEvent>
 }) {
     const {text, holding, dispatch} = props
@@ -306,6 +308,7 @@ export function HoldingCamera(props: {
                 {photo !== null && (
                     <img src={photo.url} alt={photoLabel.text} lang={photoLabel.lang} />
                 )}
+                {ready && photo === null && <HoldingGuide documentType={props.documentType} />}
             </div>
             <button
                 type="button"
