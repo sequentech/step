@@ -75,18 +75,97 @@ export type ServerUnwrapReply =
     | {ok: true; sha256: string}
     | {ok: false; reason: "insecure" | "decrypt" | "mismatch" | "refused" | "unavailable"}
 
-// A plain fetch, not Apollo: no cache, automatic replay or operation state
-// captures the transfer password. Only this mutation receives the password.
+export interface PackageUnwrapRecipient {
+    kty: string
+    crv: string
+    kid: string
+    x: string
+    y: string
+}
+
+const UNWRAP_TYPE = "sequent-configuration-package-unlock+jwe"
+const COORDINATE = /^[A-Za-z0-9_-]{43}$/
+const COMPACT_JWE = /^[A-Za-z0-9_-]+\.\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/
+declare const transferBrand: unique symbol
+export type SealedPackageTransfer = string & {[transferBrand]: true}
+
+/** Use the fresh recipient issued for precisely this protected upload. */
+export const sealPackageTransfer = async (
+    recipient: PackageUnwrapRecipient,
+    documentId: string,
+    password: string,
+    expectedSha256?: string
+): Promise<SealedPackageTransfer> => {
+    if (
+        recipient.kty !== "EC" ||
+        recipient.crv !== "P-256" ||
+        recipient.kid !== documentId ||
+        !COORDINATE.test(recipient.x) ||
+        !COORDINATE.test(recipient.y)
+    ) {
+        throw new Error("Invalid configuration package recipient")
+    }
+
+    const passwordBytes = new TextEncoder().encode(password)
+    if (passwordBytes.length > 1024 || !password.trim()) {
+        passwordBytes.fill(0)
+        throw new Error("Invalid configuration package transfer password")
+    }
+    try {
+        // Encoding UTF-8 keeps even an input of 1,024 control bytes
+        // comfortably within the action's bounded body.
+        const password_b64 = btoa(String.fromCharCode(...passwordBytes))
+            .replace(/\+/g, "-")
+            .replace(/\//g, "_")
+            .replace(/=+$/, "")
+        const privateTransfer = new TextEncoder().encode(
+            JSON.stringify({
+                document_id: documentId,
+                password_b64,
+                expected_sha256: expectedSha256,
+            })
+        )
+        try {
+            // Load JOSE only for V2 and never pass through extra JWK fields.
+            const {CompactEncrypt, importJWK} = await import("jose")
+            const publicKey = await importJWK(
+                {
+                    kty: "EC",
+                    crv: "P-256",
+                    x: recipient.x,
+                    y: recipient.y,
+                },
+                "ECDH-ES"
+            )
+            const transfer = await new CompactEncrypt(privateTransfer)
+                .setProtectedHeader({
+                    typ: UNWRAP_TYPE,
+                    alg: "ECDH-ES",
+                    enc: "A256GCM",
+                    kid: documentId,
+                })
+                .encrypt(publicKey)
+            if (transfer.length > 7000 || !COMPACT_JWE.test(transfer))
+                throw new Error("Invalid sealed configuration package transfer")
+            return transfer as SealedPackageTransfer
+        } finally {
+            privateTransfer.fill(0)
+        }
+    } finally {
+        passwordBytes.fill(0)
+    }
+}
+
+// A plain fetch, not Apollo: avoid cache or automatic replay even for the
+// encrypted transfer. Only ciphertext enters the GraphQL mutation.
 const UNWRAP_MUTATION = `
     mutation UnwrapConfigurationPackage(
         $documentId: String!
-        $password: String!
-        $expectedSha256: String
+        $sealedTransfer: String!
     ) {
         unwrap_configuration_package(
             document_id: $documentId
-            password: $password
-            expected_sha256: $expectedSha256
+            sealed_transfer: $sealedTransfer
         ) {
             sha256
             failure
@@ -99,10 +178,9 @@ const UNWRAP_MUTATION = `
 export const unwrapOnServer = async (
     hasuraUrl: string | undefined,
     documentId: string,
-    password: string,
+    sealedTransfer: SealedPackageTransfer,
     token: string | undefined,
     signal: AbortSignal,
-    expectedSha256?: string,
     fetchImpl: typeof fetch = (...args) => fetch(...args),
     secure: boolean = globalThis.isSecureContext === true,
     origin: string = globalThis.location?.origin ?? ""
@@ -110,6 +188,8 @@ export const unwrapOnServer = async (
     const target = secureUnwrapEndpoint(hasuraUrl, secure, origin)
     if (!target) return {ok: false, reason: "insecure"}
     if (!token) return {ok: false, reason: "refused"}
+    if (sealedTransfer.length > 7000 || !COMPACT_JWE.test(sealedTransfer))
+        return {ok: false, reason: "decrypt"}
     try {
         const response = await fetchImpl(target.href, {
             method: "POST",
@@ -121,7 +201,7 @@ export const unwrapOnServer = async (
             body: JSON.stringify({
                 operationName: "UnwrapConfigurationPackage",
                 query: UNWRAP_MUTATION,
-                variables: {documentId, password, expectedSha256},
+                variables: {documentId, sealedTransfer},
             }),
             credentials: "omit",
             cache: "no-store",

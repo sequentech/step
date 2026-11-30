@@ -6,8 +6,8 @@
 //! keys) that travel beside a signed delivery.
 //!
 //! Stage: the browser puts the still-encrypted V2 `.ezip` in protected
-//! staging. The synchronous Hasura action forwards the document and transfer
-//! password to Harvest, where the verified subject recorded at staging may
+//! staging. The synchronous Hasura action forwards a sealed transfer to
+//! Harvest, where the verified subject recorded at staging may
 //! unwrap it once (the legacy first-party route shares the same checks)
 //! ([`lock_staging`]). [`unwrap_delivery`] decrypts it server side;
 //! [`stage_unwrapped`] stores the sidecar in the tenant vault, bound to the
@@ -143,17 +143,20 @@ fn may_unwrap(uploaded_by: Option<&str>, already_unwrapped: bool, actor: &str) -
     Ok(())
 }
 
-/// Lock this tenant's own protected staging row for the intake transaction,
-/// for the verified subject that staged it, before it is unwrapped.
-pub async fn lock_staging(
+const SEALED_TRANSPORT: &str = "jwe-v1";
+pub const UNWRAP_KEY_UNAVAILABLE: &str =
+    "This encrypted upload has no active unwrap key. Upload the package again.";
+
+async fn lock_staging_row(
     tx: &Transaction<'_>,
     tenant: &Uuid,
     document_id: &Uuid,
     actor: &str,
-) -> Result<()> {
+) -> Result<deadpool_postgres::tokio_postgres::Row> {
     let row = tx
         .query_opt(
-            "SELECT uploaded_by, unwrapped_id IS NOT NULL
+            "SELECT COALESCE(unwrap_owner, uploaded_by), unwrapped_id IS NOT NULL, unwrap_transport,
+                    unwrap_key_ciphertext, unwrap_key_expires_at
              FROM sequent_backend.configuration_package_staging
              WHERE tenant_id = $1 AND document_id = $2 FOR UPDATE",
             &[tenant, document_id],
@@ -161,7 +164,70 @@ pub async fn lock_staging(
         .await?
         .ok_or_else(|| anyhow!(NOT_STAGING))?;
     let uploaded_by: Option<String> = row.try_get(0)?;
-    may_unwrap(uploaded_by.as_deref(), row.try_get(1)?, actor)
+    may_unwrap(uploaded_by.as_deref(), row.try_get(1)?, actor)?;
+    Ok(row)
+}
+
+fn check_unwrap_transport(staged: Option<&str>, expected: Option<&str>) -> Result<()> {
+    ensure!(staged == expected, UNWRAP_KEY_UNAVAILABLE);
+    Ok(())
+}
+
+/// Lock a legacy staging row. Issuance permanently marks the new transport,
+/// even after key expiry, so legacy callers can't downgrade a sealed upload.
+pub async fn lock_staging(
+    tx: &Transaction<'_>,
+    tenant: &Uuid,
+    document_id: &Uuid,
+    actor: &str,
+) -> Result<()> {
+    let row = lock_staging_row(tx, tenant, document_id, actor).await?;
+    check_unwrap_transport(row.try_get(2)?, None)
+}
+
+/// Install an already encrypted, short-lived recipient key in the same
+/// transaction that creates this actor's protected upload. No API or task row
+/// can read it, and no replica-local key state is required. Move the owner
+/// out of the legacy slot so even old binaries refuse an Action upload.
+pub async fn stage_unwrap_key(
+    tx: &Transaction<'_>,
+    tenant: &Uuid,
+    document_id: &Uuid,
+    actor: &str,
+    ciphertext: &[u8],
+    expires_at: DateTime<Utc>,
+) -> Result<()> {
+    let updated = tx
+        .execute(
+            "UPDATE sequent_backend.configuration_package_staging
+             SET unwrap_transport = $4, unwrap_owner = uploaded_by, uploaded_by = NULL,
+                 unwrap_key_ciphertext = $5, unwrap_key_expires_at = $6
+             WHERE tenant_id = $1 AND document_id = $2 AND uploaded_by = $3
+               AND unwrapped_id IS NULL AND unwrap_transport IS NULL",
+            &[tenant, document_id, &actor, &SEALED_TRANSPORT, &ciphertext, &expires_at],
+        )
+        .await?;
+    ensure!(updated == 1, UNWRAP_KEY_UNAVAILABLE);
+    Ok(())
+}
+
+/// Check the same actor and tenant before returning even the encrypted key.
+/// It is cleared only on successful publication; a refusal rolls back.
+pub async fn lock_staging_sealed(
+    tx: &Transaction<'_>,
+    tenant: &Uuid,
+    document_id: &Uuid,
+    actor: &str,
+    now: DateTime<Utc>,
+) -> Result<(Vec<u8>, DateTime<Utc>)> {
+    let row = lock_staging_row(tx, tenant, document_id, actor).await?;
+    check_unwrap_transport(row.try_get(2)?, Some(SEALED_TRANSPORT))?;
+    let expires_at = row.try_get::<_, Option<DateTime<Utc>>>(4)?
+        .filter(|expires_at| *expires_at > now)
+        .ok_or_else(|| anyhow!(UNWRAP_KEY_UNAVAILABLE))?;
+    let ciphertext = row.try_get::<_, Option<Vec<u8>>>(3)?
+        .ok_or_else(|| anyhow!(UNWRAP_KEY_UNAVAILABLE))?;
+    Ok((ciphertext, expires_at))
 }
 
 /// Store the sidecar once per staging document (caller holds the lock).
@@ -212,6 +278,28 @@ pub async fn sweep_expired(
         clear_expired(tx, tenant, &document_id).await?;
     }
     Ok(expired.len())
+}
+
+/// Sweep only the encrypted keys for abandoned uploads, not the marker.
+pub async fn sweep_expired_unwrap_keys(
+    tx: &Transaction<'_>,
+    now: DateTime<Utc>,
+    limit: i64,
+) -> Result<u64> {
+    Ok(tx.execute(
+        "WITH expired AS (
+            SELECT tenant_id, document_id
+            FROM sequent_backend.configuration_package_staging
+            WHERE unwrap_key_expires_at <= $1
+            ORDER BY unwrap_key_expires_at, tenant_id, document_id
+            LIMIT $2 FOR UPDATE SKIP LOCKED
+         )
+         UPDATE sequent_backend.configuration_package_staging AS staged
+         SET unwrap_key_ciphertext = NULL, unwrap_key_expires_at = NULL
+         FROM expired
+         WHERE staged.tenant_id = expired.tenant_id AND staged.document_id = expired.document_id",
+        &[&now, &limit],
+    ).await?)
 }
 
 /// The scheduled, tenant-independent sweep: at most `limit` expired rows

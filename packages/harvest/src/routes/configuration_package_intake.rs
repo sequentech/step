@@ -4,8 +4,8 @@
 
 //! Intake of an encrypted configuration package that carries messaging
 //! credentials (`.ezip` V2). The synchronous Hasura action forwards the
-//! signed-in user's bearer and the transfer password to an internal webhook.
-//! Do not enable request/variable logging or tracing for this operation.
+//! signed-in user's bearer and a document-bound encrypted transfer to an
+//! internal webhook. The transfer password never enters GraphQL in plaintext.
 //! The old first-party route remains for older Admin Portal builds.
 //!
 //! The browser has already put the encrypted bytes in this tenant's
@@ -24,6 +24,7 @@
 //! Hasura on the internal network, not exposed in the browser's ingress.
 //! The legacy direct route also requires its first-party transport guard.
 
+use super::configuration_package_seal::{self, secret_string};
 use crate::services::audit;
 use crate::services::authorization::authorize;
 use deadpool_postgres::Client as DbClient;
@@ -111,7 +112,7 @@ impl<'r> FromRequest<'r> for FirstParty {
 #[serde(deny_unknown_fields)]
 pub struct UnwrapInput {
     document_id: String,
-    #[serde(deserialize_with = "read_password")]
+    #[serde(deserialize_with = "secret_string")]
     password: Zeroizing<String>,
     /// The operator's optional SHA-256 of the inner signed ZIP. Checked
     /// after decryption, before anything is staged or replaced.
@@ -119,10 +120,16 @@ pub struct UnwrapInput {
     expected_sha256: Option<String>,
 }
 
-fn read_password<'de, D: serde::Deserializer<'de>>(
-    decoder: D,
-) -> Result<Zeroizing<String>, D::Error> {
-    String::deserialize(decoder).map(Zeroizing::new)
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SealedUnwrapInput {
+    document_id: String,
+    sealed_transfer: String,
+}
+
+enum Transport {
+    Legacy(Zeroizing<String>, Option<String>),
+    Sealed(String),
 }
 
 impl fmt::Debug for UnwrapInput {
@@ -167,15 +174,18 @@ impl From<Result<UnwrapOutput, (Status, String)>> for UnwrapActionOutput {
             },
             Err((status, _)) => Self {
                 sha256: None,
-                failure: Some(match status {
-                    Status::Conflict => UnwrapFailure::Mismatch,
-                    Status::BadRequest | Status::PayloadTooLarge => {
-                        UnwrapFailure::Decrypt
-                    }
-                    Status::Unauthorized | Status::Forbidden => {
-                        UnwrapFailure::Refused
-                    }
-                    _ => UnwrapFailure::Unavailable,
+                failure: Some(if status == Status::Conflict {
+                    UnwrapFailure::Mismatch
+                } else if status == Status::BadRequest
+                    || status == Status::PayloadTooLarge
+                {
+                    UnwrapFailure::Decrypt
+                } else if status == Status::Unauthorized
+                    || status == Status::Forbidden
+                {
+                    UnwrapFailure::Refused
+                } else {
+                    UnwrapFailure::Unavailable
                 }),
             },
         }
@@ -204,6 +214,7 @@ fn refusal(error: &anyhow::Error) -> (Status, String) {
         package_credentials::NOT_V2,
         package_credentials::ALREADY_STAGED,
         package_credentials::NOT_STAGING,
+        package_credentials::UNWRAP_KEY_UNAVAILABLE,
         package_credentials::MISMATCH,
     ];
     if public.contains(&message.as_str()) {
@@ -231,7 +242,9 @@ const MALFORMED: &str = "The request is not a valid package unwrap request.";
 /// Parse the request body without any error that could carry its bytes:
 /// Rocket's `Json` guard logs a failed parse with the raw body (`{:?}` of
 /// `Error::Parse(&raw, _)`), which here would include the password.
-fn parse_input(bytes: &[u8]) -> Result<UnwrapInput, (Status, String)> {
+fn parse_input<T: serde::de::DeserializeOwned>(
+    bytes: &[u8],
+) -> Result<T, (Status, String)> {
     if bytes.is_empty() || bytes.len() > MAX_BODY_BYTES {
         return Err((Status::BadRequest, MALFORMED.into()));
     }
@@ -254,7 +267,16 @@ pub async fn unwrap_configuration_package(
     // Raw and unparsed: `Data` never fails as a guard, so nothing logs it.
     body: Data<'_>,
 ) -> Result<Json<UnwrapOutput>, (Status, String)> {
-    unwrap_staged_package(&claims, body).await.map(Json)
+    unwrap_staged_package(&claims, body, |raw| {
+        let UnwrapInput {
+            document_id,
+            password,
+            expected_sha256,
+        } = parse_input(raw)?;
+        Ok((document_id, Transport::Legacy(password, expected_sha256)))
+    })
+    .await
+    .map(Json)
 }
 
 /// The internal Hasura webhook. Hasura's role grant alone is insufficient:
@@ -266,12 +288,21 @@ pub async fn unwrap_configuration_package_action(
     claims: JwtClaims,
     body: Data<'_>,
 ) -> Json<UnwrapActionOutput> {
-    Json(unwrap_staged_package(&claims, body).await.into())
+    let outcome = unwrap_staged_package(&claims, body, |raw| {
+        let SealedUnwrapInput {
+            document_id,
+            sealed_transfer,
+        } = parse_input(raw)?;
+        Ok((document_id, Transport::Sealed(sealed_transfer)))
+    })
+    .await;
+    Json(outcome.into())
 }
 
 async fn unwrap_staged_package(
     claims: &JwtClaims,
     body: Data<'_>,
+    parse: impl FnOnce(&[u8]) -> Result<(String, Transport), (Status, String)>,
 ) -> Result<UnwrapOutput, (Status, String)> {
     let tenant_id = claims.hasura_claims.tenant_id.clone();
     // Authorize before the body is even read.
@@ -286,11 +317,7 @@ async fn unwrap_staged_package(
     if !complete {
         return Err((Status::PayloadTooLarge, MALFORMED.into()));
     }
-    let UnwrapInput {
-        document_id,
-        password,
-        expected_sha256,
-    } = parse_input(&raw)?;
+    let (document_id, transport) = parse(&raw)?;
     drop(raw);
     let tenant = uuid::Uuid::parse_str(&tenant_id).map_err(internal)?;
     let document = uuid::Uuid::parse_str(&document_id).map_err(|_| {
@@ -317,14 +344,38 @@ async fn unwrap_staged_package(
         .map_err(internal)?;
     // Only the verified user that staged this upload (the same JWT-derived
     // ID the audit actor and Apply's task carry), and only once.
-    package_credentials::lock_staging(
-        &tx,
-        &tenant,
-        &document,
-        &claims.hasura_claims.user_id,
-    )
-    .await
-    .map_err(|error| refusal(&error))?;
+    let actor = &claims.hasura_claims.user_id;
+    let (password, expected_sha256) = match transport {
+        Transport::Legacy(password, expected_sha256) => {
+            package_credentials::lock_staging(&tx, &tenant, &document, actor)
+                .await
+                .map_err(|error| refusal(&error))?;
+            (password, expected_sha256)
+        }
+        Transport::Sealed(compact) => {
+            let (key, expiry) = package_credentials::lock_staging_sealed(
+                &tx,
+                &tenant,
+                &document,
+                actor,
+                chrono::Utc::now(),
+            )
+            .await
+            .map_err(|error| refusal(&error))?;
+            let transfer = configuration_package_seal::open_transfer(
+                &compact,
+                &key,
+                &tenant,
+                &document,
+                actor,
+                expiry,
+                chrono::Utc::now(),
+            )
+            .await
+            .map_err(|_| (Status::BadRequest, MALFORMED.into()))?;
+            (transfer.password, transfer.expected_sha256)
+        }
+    };
     let staged = Zeroizing::new(
         documents::read_protected_configuration_package(
             &tx,
@@ -389,6 +440,18 @@ async fn unwrap_staged_package(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn action_input_cannot_carry_a_legacy_plaintext_password() {
+        let json = serde_json::json!({
+            "document_id": "00000000-0000-4000-8000-000000000007",
+            "password": "synthetic-transfer-password",
+            "sealed_transfer": "synthetic-jwe",
+        });
+        let body = serde_json::to_vec(&json).unwrap();
+        let refusal = parse_input::<SealedUnwrapInput>(&body).err().unwrap();
+        assert_eq!(refusal, (Status::BadRequest, MALFORMED.into()));
+    }
 
     #[test]
     fn action_returns_only_a_hash_or_a_fixed_failure() {
@@ -489,7 +552,7 @@ mod tests {
         let good = format!(
             "{{\"document_id\":\"00000000-0000-4000-8000-000000000007\",\"password\":\"{SENTINEL}\"}}"
         );
-        assert!(parse_input(good.as_bytes()).is_ok());
+        assert!(parse_input::<UnwrapInput>(good.as_bytes()).is_ok());
         let oversize = format!(
             "{{\"document_id\":\"d\",\"password\":\"{SENTINEL}{}\"}}",
             "x".repeat(MAX_BODY_BYTES)
@@ -503,7 +566,7 @@ mod tests {
             String::new(),
             oversize,
         ] {
-            let refused = match parse_input(malformed.as_bytes()) {
+            let refused = match parse_input::<UnwrapInput>(malformed.as_bytes()) {
                 Ok(_) => panic!("a malformed body was accepted"),
                 Err(refused) => refused,
             };

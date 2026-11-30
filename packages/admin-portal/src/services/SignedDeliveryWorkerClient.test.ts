@@ -7,12 +7,14 @@ import {
     secureUnwrapEndpoint,
     signedDeliveryVersion,
     unwrapOnServer,
+    type SealedPackageTransfer,
 } from "./SignedDeliveryWorkerClient"
 
 /** fetch's options, derived from fetch itself (no DOM global for lint). */
 type FetchInit = NonNullable<Parameters<typeof globalThis.fetch>[1]>
 
 const PASSWORD = "synthetic transfer password"
+const SEALED = "header..iv.ciphertext.tag" as SealedPackageTransfer
 const SHA = "ab".repeat(32)
 const DOCUMENT = "00000000-0000-4000-8000-000000000007"
 const PORTAL = "https://admin.example.invalid"
@@ -70,31 +72,37 @@ describe("server unwrap of packages with messaging credentials", () => {
         const fetchImpl = jest.fn()
         const signal = new AbortController().signal
         expect(
-            await unwrapOnServer(
-                HASURA,
-                DOCUMENT,
-                PASSWORD,
-                "t",
-                signal,
-                undefined,
-                fetchImpl,
-                false,
-                PORTAL
-            )
+            await unwrapOnServer(HASURA, DOCUMENT, SEALED, "t", signal, fetchImpl, false, PORTAL)
         ).toEqual({ok: false, reason: "insecure"})
         expect(
             await unwrapOnServer(
                 HASURA,
                 DOCUMENT,
-                PASSWORD,
+                SEALED,
                 undefined,
                 signal,
-                undefined,
                 fetchImpl,
                 true,
                 PORTAL
             )
         ).toEqual({ok: false, reason: "refused"})
+        expect(fetchImpl).not.toHaveBeenCalled()
+    })
+
+    it("never fetches when its input is not a compact JWE", async () => {
+        const fetchImpl = jest.fn()
+        expect(
+            await unwrapOnServer(
+                HASURA,
+                DOCUMENT,
+                PASSWORD as SealedPackageTransfer,
+                "t",
+                new AbortController().signal,
+                fetchImpl,
+                true,
+                PORTAL
+            )
+        ).toEqual({ok: false, reason: "decrypt"})
         expect(fetchImpl).not.toHaveBeenCalled()
     })
 
@@ -104,10 +112,9 @@ describe("server unwrap of packages with messaging credentials", () => {
         const reply = await unwrapOnServer(
             HASURA,
             DOCUMENT,
-            PASSWORD,
+            SEALED,
             "token",
             signal,
-            SHA,
             fetchImpl,
             true,
             PORTAL
@@ -122,19 +129,20 @@ describe("server unwrap of packages with messaging credentials", () => {
             cache: "no-store",
             redirect: "error",
             referrerPolicy: "no-referrer",
-            signal,
             headers: {
                 "Authorization": "Bearer token",
                 "Content-Type": "application/json",
                 "x-hasura-role": "tenant-write",
             },
         })
+        expect(init.signal).toBe(signal)
         expect(JSON.parse(init.body as string)).toMatchObject({
             operationName: "UnwrapConfigurationPackage",
             query: expect.stringContaining("unwrap_configuration_package"),
-            variables: {documentId: DOCUMENT, password: PASSWORD, expectedSha256: SHA},
+            variables: {documentId: DOCUMENT, sealedTransfer: SEALED},
         })
-        expect(JSON.parse(init.body as string).query).not.toContain(PASSWORD)
+        expect(init.body).not.toContain(PASSWORD)
+        expect(JSON.parse(init.body as string).query).not.toContain("$password")
     })
 
     it("stops on a redirect without a second request or direct-route fallback", async () => {
@@ -146,10 +154,9 @@ describe("server unwrap of packages with messaging credentials", () => {
             await unwrapOnServer(
                 HASURA,
                 DOCUMENT,
-                PASSWORD,
+                SEALED,
                 "t",
                 new AbortController().signal,
-                undefined,
                 fetchImpl as unknown as typeof fetch,
                 true,
                 PORTAL
@@ -189,10 +196,9 @@ describe("server unwrap of packages with messaging credentials", () => {
             const reply = await unwrapOnServer(
                 HASURA,
                 DOCUMENT,
-                PASSWORD,
+                SEALED,
                 "t",
                 signal,
-                undefined,
                 fetchImpl,
                 true,
                 PORTAL
