@@ -45,6 +45,7 @@ const backendReasons = (): string[] => {
         constant("windmill/src/services/messaging/accounts.rs", "REPORT_CREDENTIALS_MISSING"),
         constant("windmill/src/services/messaging/accounts.rs", "CALLBACK_NOT_HTTPS"),
         constant("windmill/src/services/messaging/accounts.rs", "CANDIDATE_REFUSED_REASON"),
+        constant("windmill/src/services/messaging/accounts.rs", "REAL_CREDENTIALS_CHECK_REASON"),
         constant("windmill/src/services/messaging/accounts.rs", "ACCOUNT_IN_USE_REASON"),
         constant("windmill/src/services/messaging/accounts.rs", "NUMBER_CHANGED_REASON"),
         constant("windmill/src/postgres/messaging.rs", "IDENTITY_CHANGED_REASON"),

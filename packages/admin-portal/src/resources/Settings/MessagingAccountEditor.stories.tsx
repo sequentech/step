@@ -214,7 +214,10 @@ export const SavedFakeProvider: Story = {
         const name = canvas.getByRole("textbox", {name: "Account name"})
         await expect(name).toHaveAccessibleDescription("Fake provider")
         await expect(canvas.getByText("Fake provider", {exact: true})).toBeVisible()
-        await userEvent.click(canvas.getByRole("button", {name: "Use the real provider"}))
+        const toggle = canvas.getByRole("switch", {name: "Use the fake provider"})
+        await expect(toggle).toBeChecked()
+        await userEvent.click(toggle)
+        await expect(toggle).not.toBeChecked()
         await expect(name).toHaveAccessibleDescription("Fake provider")
         await expect(canvas.getByText("Fake provider", {exact: true})).toBeVisible()
     },
@@ -229,7 +232,9 @@ export const ForcedFakeProvider: Story = {
         await expect(
             canvas.getByRole("textbox", {name: "Account name"})
         ).toHaveAccessibleDescription("Fake provider")
-        await expect(canvas.getByRole("button", {name: "Use the real provider"})).toBeDisabled()
+        const toggle = canvas.getByRole("switch", {name: "Use the fake provider"})
+        await expect(toggle).toBeChecked()
+        await expect(toggle).toBeDisabled()
     },
 }
 

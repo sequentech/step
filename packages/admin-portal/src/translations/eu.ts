@@ -6622,7 +6622,6 @@ const basqueTranslation: TranslationType = {
                     "Hornitzaile simulatua etiketa duten kontuek simulatutako mezuak bidaltzen dituzte.",
                 fake: "Hornitzaile simulatua",
                 useFake: "Erabili hornitzaile simulatua",
-                useReal: "Erabili benetako hornitzailea",
                 forced: "Inplementazio honek mezu guztiak simulatzen ditu",
                 switchNeedsCredentials: "Aldaketak kredentzialak behar ditu",
                 keepCurrent: "Mantendu uneko hornitzailea",
@@ -6882,6 +6881,8 @@ const basqueTranslation: TranslationType = {
                 },
             },
             reason: {
+                REAL_CREDENTIALS_CHECK:
+                    "Benetako kredentzialak benetako hornitzailearekin soilik egiazta daitezke",
                 CANDIDATE_REFUSED:
                     "Kredentzial berriek ez dute konektatu: aurrekoak mantentzen dira",
                 ACCOUNT_IN_USE:

@@ -67,6 +67,7 @@ export const KNOWN_REASONS: Record<string, string> = {
     // Account checks and changes (windmill::services::messaging::accounts,
     // windmill::postgres::messaging, the provider checks)
     [CANDIDATE_REFUSED_REASON]: "CANDIDATE_REFUSED",
+    "Real credentials can only be checked with the real provider": "REAL_CREDENTIALS_CHECK",
     "Used by an election event's messaging settings: remove it there first": "ACCOUNT_IN_USE",
     "A voter changed their WhatsApp number: ask them to verify their contact again":
         "NUMBER_CHANGED",

@@ -6607,7 +6607,6 @@ const galegoTranslation: TranslationType = {
                     "As contas marcadas como Provedor simulado envían mensaxes simuladas.",
                 fake: "Provedor simulado",
                 useFake: "Usar o provedor simulado",
-                useReal: "Usar o provedor real",
                 forced: "Esta instalación simula todas as mensaxes",
                 switchNeedsCredentials: "O cambio require credenciais",
                 keepCurrent: "Manter o provedor actual",
@@ -6865,6 +6864,8 @@ const galegoTranslation: TranslationType = {
                 },
             },
             reason: {
+                REAL_CREDENTIALS_CHECK:
+                    "As credenciais reais só se poden comprobar co provedor real",
                 CANDIDATE_REFUSED: "As novas credenciais non conectaron: mantéñense as anteriores",
                 ACCOUNT_IN_USE:
                     "Úsana os axustes de mensaxería dun evento electoral: quítea de alí primeiro",

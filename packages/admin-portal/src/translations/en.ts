@@ -7155,7 +7155,6 @@ const englishTranslation = {
                 accountsSimulated: "Accounts marked Fake provider send simulated messages.",
                 fake: "Fake provider",
                 useFake: "Use the fake provider",
-                useReal: "Use the real provider",
                 forced: "This deployment simulates every message",
                 switchNeedsCredentials: "Switch needs credentials",
                 keepCurrent: "Keep the current provider",
@@ -7414,6 +7413,8 @@ const englishTranslation = {
                 },
             },
             reason: {
+                REAL_CREDENTIALS_CHECK:
+                    "Real credentials can only be checked with the real provider",
                 CANDIDATE_REFUSED: "The new credentials didn't connect: the previous ones are kept",
                 ACCOUNT_IN_USE:
                     "Used by an election event's messaging settings: remove it there first",

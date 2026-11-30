@@ -56,12 +56,12 @@ backend becomes reachable.
   retry them.
 - `MESSAGING_FAKE_PROVIDER_URL` is the optional simulator base URL. Use the
   same value in Harvest, Windmill and beat. Step appends the provider's
-  `meta`, `infobip` or `aws` path.
+  `meta`, `infobip` or `aws` path. Requests to this URL use
+  account-specific simulator credentials derived from the deployment's
+  vault key.
 - `MESSAGING_PROVIDERS` defaults to `ANY`. Each account uses its selected
   provider. Set `FAKE_ONLY` explicitly on all three services to require the
-  simulator. It needs a fake provider URL and replaces the outbound
-  credentials of real accounts with simulator credentials derived from
-  the deployment's vault key.
+  simulator. It needs a fake provider URL.
 - `MESSAGING_SIMULATED_CHANNELS` lists channels, comma separated, whose
   messages always use the simulator, as `FAKE_ONLY` does for every channel.
   For example `WHATSAPP,VIBER,MESSENGER` keeps email and SMS on their

@@ -6644,7 +6644,6 @@ const catalanTranslation: TranslationType = {
                     "Els comptes marcats com a Proveïdor simulat envien missatges simulats.",
                 fake: "Proveïdor simulat",
                 useFake: "Fes servir el proveïdor simulat",
-                useReal: "Fes servir el proveïdor real",
                 forced: "Aquest desplegament simula tots els missatges",
                 switchNeedsCredentials: "El canvi requereix credencials",
                 keepCurrent: "Mantén el proveïdor actual",
@@ -6903,6 +6902,8 @@ const catalanTranslation: TranslationType = {
                 },
             },
             reason: {
+                REAL_CREDENTIALS_CHECK:
+                    "Les credencials reals només es poden comprovar amb el proveïdor real",
                 CANDIDATE_REFUSED:
                     "Les noves credencials no s'han connectat: es mantenen les anteriors",
                 ACCOUNT_IN_USE:

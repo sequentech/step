@@ -7080,7 +7080,6 @@ const spanishTranslation: TranslationType = {
                     "Las cuentas marcadas como Proveedor simulado envían mensajes simulados.",
                 fake: "Proveedor simulado",
                 useFake: "Usar el proveedor simulado",
-                useReal: "Usar el proveedor real",
                 forced: "Este despliegue simula todos los mensajes",
                 switchNeedsCredentials: "El cambio requiere credenciales",
                 keepCurrent: "Mantener el proveedor actual",
@@ -7340,6 +7339,8 @@ const spanishTranslation: TranslationType = {
                 },
             },
             reason: {
+                REAL_CREDENTIALS_CHECK:
+                    "Las credenciales reales solo se pueden comprobar con el proveedor real",
                 CANDIDATE_REFUSED:
                     "Las nuevas credenciales no conectaron: se mantienen las anteriores",
                 ACCOUNT_IN_USE:

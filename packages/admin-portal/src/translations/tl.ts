@@ -6745,7 +6745,6 @@ const tagalogTranslation: TranslationType = {
                     "Ang mga account na may label na Simuladong provider ay nagpapadala ng mga simuladong mensahe.",
                 fake: "Simuladong provider",
                 useFake: "Gamitin ang simuladong provider",
-                useReal: "Gamitin ang tunay na provider",
                 forced: "Sini-simulate ng deployment na ito ang lahat ng mensahe",
                 switchNeedsCredentials: "Kailangan ng mga kredensyal para lumipat",
                 keepCurrent: "Panatilihin ang kasalukuyang provider",
@@ -7005,6 +7004,8 @@ const tagalogTranslation: TranslationType = {
                 },
             },
             reason: {
+                REAL_CREDENTIALS_CHECK:
+                    "Sa tunay na provider lamang masusuri ang tunay na mga kredensyal",
                 CANDIDATE_REFUSED:
                     "Hindi nakakonekta ang mga bagong credential: pinanatili ang mga dati",
                 ACCOUNT_IN_USE:

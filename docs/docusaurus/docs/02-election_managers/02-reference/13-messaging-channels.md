@@ -812,20 +812,21 @@ limit, or a code that expired first) aren't counted. No prices are shown.
 
 ## Choose a real or fake provider
 
-In **Settings > Messaging**, open an account and use **Use the fake provider**
-or **Use the real provider** next to its provider address. AWS accounts show
-the controls in their sender settings. The controls appear when the deployment
-has a simulator. Step keeps the real address, and changing the choice requires
-the credentials for the selected destination again. Check the connection
-before sending. A previous check applies only to the destination it tested.
+In **Settings > Messaging**, open an account, flip **Use the fake provider**,
+and save. The switch appears when the deployment has a simulator. Step keeps
+the account's real address and credentials in both modes. The simulator uses
+automatically generated credentials, and switching back uses the saved real
+credentials. A connection check applies only to the destination it tested.
+Checking a replacement for a real credential requires the real provider.
+While simulation is active, **Save anyway** can store the replacement for
+the next real connection check.
 
 Accounts that use the simulator show a **Fake provider** badge beside their
 name in Settings and in the edit drawer. The drawer shows the saved provider
 while a change is pending. The badge also identifies simulated routes in the
 election's channels and message previews. Messages from those accounts are
 simulated, including on production deployments. A deployment configured to
-simulate every Step message shows a warning and disables the real-provider
-button.
+simulate the account's messages shows a warning and locks the switch on.
 
 ## Sent messages
 

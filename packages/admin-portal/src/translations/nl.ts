@@ -6665,7 +6665,6 @@ const dutchTranslation: TranslationType = {
                     "Accounts met het label Simulatieprovider versturen gesimuleerde berichten.",
                 fake: "Simulatieprovider",
                 useFake: "Gebruik de simulatieprovider",
-                useReal: "Gebruik de echte provider",
                 forced: "Deze implementatie simuleert alle berichten",
                 switchNeedsCredentials: "Voor de overstap zijn inloggegevens nodig",
                 keepCurrent: "Huidige provider behouden",
@@ -6927,6 +6926,8 @@ const dutchTranslation: TranslationType = {
                 },
             },
             reason: {
+                REAL_CREDENTIALS_CHECK:
+                    "Echte inloggegevens kunnen alleen bij de echte provider worden gecontroleerd",
                 CANDIDATE_REFUSED:
                     "De nieuwe inloggegevens maakten geen verbinding: de vorige blijven in gebruik",
                 ACCOUNT_IN_USE:

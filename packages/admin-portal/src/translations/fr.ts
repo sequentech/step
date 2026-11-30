@@ -6686,7 +6686,6 @@ const frenchTranslation: TranslationType = {
                     "Les comptes marqués Fournisseur simulé envoient des messages simulés.",
                 fake: "Fournisseur simulé",
                 useFake: "Utiliser le fournisseur simulé",
-                useReal: "Utiliser le fournisseur réel",
                 forced: "Ce déploiement simule tous les messages",
                 switchNeedsCredentials: "Le changement exige des identifiants",
                 keepCurrent: "Conserver le fournisseur actuel",
@@ -6946,6 +6945,8 @@ const frenchTranslation: TranslationType = {
                 },
             },
             reason: {
+                REAL_CREDENTIALS_CHECK:
+                    "Les identifiants réels ne peuvent être vérifiés qu’avec le fournisseur réel",
                 CANDIDATE_REFUSED:
                     "Les nouveaux identifiants ne se sont pas connectés : les précédents sont conservés",
                 ACCOUNT_IN_USE:

@@ -847,9 +847,9 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
         context: WRITE_ROLE,
     })
     const originalForm = useMemo(() => (account ? formFromAccount(account) : undefined), [account])
-    const errors = submitted ? validateAccountForm(values, originalForm, account?.credentials) : {}
+    const errors = submitted ? validateAccountForm(values, originalForm) : {}
     // Credentials that would go to a new address unless entered again.
-    const reenter = credentialsToReenter(originalForm, values, account?.credentials)
+    const reenter = credentialsToReenter(originalForm, values)
     const endpoint = endpointField(values.provider)
     // A removed provider's account can only be replaced: nothing is edited or saved.
     const unsupported = isUnsupportedProvider(values.provider)
@@ -862,34 +862,32 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
         : supportsFake &&
           (forcedFake || values.providerEndpoint === EProviderEndpoint.FAKE_PROVIDER)
     const selectEndpoint = (providerEndpoint: EProviderEndpoint) => {
-        setValues((current) => ({...current, providerEndpoint, credentials: {}}))
+        setValues((current) => ({...current, providerEndpoint}))
         setRefusal(null)
         setCheckRefused(false)
     }
     const providerActions =
         supportsFake && providerDeployment?.fake_provider_available ? (
-            <Box sx={{display: "flex", flexWrap: "wrap", gap: 1}}>
-                <Button
-                    variant="outlined"
-                    disabled={
-                        disabled || values.providerEndpoint === EProviderEndpoint.FAKE_PROVIDER
-                    }
-                    onClick={() => selectEndpoint(EProviderEndpoint.FAKE_PROVIDER)}
-                >
-                    {t("messaging.providerChoice.useFake")}
-                </Button>
-                <Button
-                    variant="outlined"
-                    disabled={
-                        disabled ||
-                        forcedFake ||
-                        values.providerEndpoint === EProviderEndpoint.PROVIDER
-                    }
-                    onClick={() => selectEndpoint(EProviderEndpoint.PROVIDER)}
-                >
-                    {t("messaging.providerChoice.useReal")}
-                </Button>
-            </Box>
+            <FormControlLabel
+                control={
+                    <Switch
+                        checked={
+                            forcedFake ||
+                            values.providerEndpoint === EProviderEndpoint.FAKE_PROVIDER
+                        }
+                        disabled={disabled || forcedFake}
+                        onChange={(event) =>
+                            selectEndpoint(
+                                event.target.checked
+                                    ? EProviderEndpoint.FAKE_PROVIDER
+                                    : EProviderEndpoint.PROVIDER
+                            )
+                        }
+                        slotProps={{input: {role: "switch"}}}
+                    />
+                }
+                label={t("messaging.providerChoice.useFake")}
+            />
         ) : null
     const channelName = t(`messaging.channel.${values.channel}`)
     const needsApproval = requiresProviderApproval(values.provider, values.channel)
@@ -935,7 +933,7 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
         setSubmitted(true)
         setRefusal(null)
         setCheckRefused(false)
-        if (Object.keys(validateAccountForm(values, originalForm, account?.credentials)).length) {
+        if (Object.keys(validateAccountForm(values, originalForm)).length) {
             return
         }
         setSaving(true)
@@ -1089,11 +1087,6 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
                 </React.Fragment>
             ))}
             {!endpoint && providerActions}
-            {!endpoint && reenter.length > 0 && (
-                <Alert severity="warning">
-                    {t("messagingAccounts.error.CREDENTIALS_FOLLOW_ENDPOINT")}
-                </Alert>
-            )}
             {pageChanged && (
                 <Alert severity="warning">
                     {t("messagingAccounts.warning.pageChange", {
