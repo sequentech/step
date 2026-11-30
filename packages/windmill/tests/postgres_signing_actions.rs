@@ -651,7 +651,12 @@ async fn save_rule(w: &World, action: SigningAction, signatures: Option<u16>) {
 async fn a_configuration_version_signs_each_rule_before_and_after() {
     for (label, required) in PRESETS {
         let w = world(label).await;
-        let who = caller("configuration-manager", &[Permissions::PUBLISH_WRITE], &[]);
+        // Reaches the Post, whose own publication it also starts.
+        let who = caller(
+            "configuration-manager",
+            &[Permissions::PUBLISH_WRITE],
+            &[w.label.as_str()],
+        );
         // Changed before the last publication: not part of this version.
         save_rule(&w, SigningAction::OpenVoting, Some(5)).await;
         w.execute(
@@ -709,7 +714,12 @@ async fn a_configuration_version_signs_each_rule_before_and_after() {
 #[tokio::test]
 async fn a_new_publication_cancels_what_it_supersedes() {
     let w = world("supersede-post").await;
-    let who = caller("configuration-manager", &[Permissions::PUBLISH_WRITE], &[]);
+    // Reaches the Post, whose own publication it also starts.
+    let who = caller(
+        "configuration-manager",
+        &[Permissions::PUBLISH_WRITE],
+        &[w.label.as_str()],
+    );
     w.rule(
         SigningAction::ApproveConfiguration,
         2,
