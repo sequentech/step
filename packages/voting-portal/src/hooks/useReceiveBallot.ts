@@ -46,6 +46,8 @@ interface IReceiveBallotParams {
     isMultiContest: boolean
     // Nothing reaches the ballot box: a demo ballot, or no ballot at all.
     skip: boolean
+    // The ballot is still to be signed with the browser's key.
+    awaitingSignature?: boolean
 }
 
 export const isReceivedAtReview = (ballotStyle?: IBallotStyle): boolean =>
@@ -63,6 +65,7 @@ export const useReceiveBallot = ({
     ballotHash,
     isMultiContest,
     skip,
+    awaitingSignature = false,
 }: IReceiveBallotParams): IReceiveBallotState => {
     const {t} = useTranslation()
     const dispatch = useAppDispatch()
@@ -78,6 +81,7 @@ export const useReceiveBallot = ({
     useEffect(() => {
         if (
             !required ||
+            awaitingSignature ||
             !ballotStyle ||
             !auditableBallot ||
             !ballotHash ||
@@ -157,7 +161,7 @@ export const useReceiveBallot = ({
             dispatch(setReceivedBallot({electionId: ballotStyle.election_id, receivedBallot}))
         }
         send()
-    }, [required, ballotStyle, auditableBallot, ballotHash, receivedBallotId])
+    }, [required, awaitingSignature, ballotStyle, auditableBallot, ballotHash, receivedBallotId])
 
     if (!required) {
         return {status: EReceiveBallotStatus.NOT_REQUIRED}

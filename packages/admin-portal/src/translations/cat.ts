@@ -1810,6 +1810,7 @@ const catalanTranslation: TranslationType = {
                     "policyLabel": "Política de Signatura de Votants",
                     "no-signature": "Sense signatura",
                     "with-signature": "Amb signatura",
+                    "with-credential": "Amb signatura i credencial del votant",
                 },
                 receiptsPolicy: {
                     "policyLabel": "Rebuts signats per l'urna",

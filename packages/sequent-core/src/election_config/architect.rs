@@ -3652,6 +3652,7 @@ fn event_sheet(
     columns.push("presentation.show_cast_vote_logs".to_string());
     columns.push("presentation.ceremonies_policy".to_string());
     columns.push("presentation.electoral_log_signer_policy".to_string());
+    columns.push("presentation.voter_signing_policy".to_string());
     columns
         .push("presentation.language_conf.enabled_language_codes".to_string());
     columns
@@ -3688,6 +3689,11 @@ fn event_sheet(
     // refuses to make their boards rather than sign them in software.
     row.push(Cell::text(
         crate::ballot::ElectoralLogSignerPolicy::EXTERNAL.to_string(),
+    ));
+    // And they take only ballots signed by a key the voter's browser keeps,
+    // which a credential the installation's HSM signs binds to the voter.
+    row.push(Cell::text(
+        crate::ballot::VoterSigningPolicy::WITH_CREDENTIAL.to_string(),
     ));
     // A plan that chose no language leaves both blank: the event then takes
     // the template's, and the voter realm keeps the locales it already has,

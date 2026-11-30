@@ -23,6 +23,9 @@ import {
     verifyAuditableMultiBallotCiphertext,
     ICountingAlgorithm,
     isPreferential,
+    IVoterCredential,
+    IVoterCredentialIssuer,
+    verifyVoterCredential,
 } from "@sequentech/ui-core"
 
 export interface IConfirmationBallot {
@@ -57,6 +60,13 @@ export interface IBallotService {
     verifyAuditableBallotCiphertext: (auditableBallot: IAuditableSingleBallot) => boolean
     verifyAuditableMultiBallotCiphertext: (auditableBallot: IAuditableMultiBallot) => boolean
     isPreferential: (countingAlgorithm?: ICountingAlgorithm) => boolean
+    verifyVoterCredential: (
+        credential: IVoterCredential,
+        issuer: IVoterCredentialIssuer,
+        tenantId: string,
+        electionEventId: string,
+        voterSigningPk: string
+    ) => boolean
 }
 
 export const provideBallotService = (): IBallotService => ({
@@ -73,4 +83,5 @@ export const provideBallotService = (): IBallotService => ({
     verifyAuditableBallotCiphertext,
     verifyAuditableMultiBallotCiphertext,
     isPreferential,
+    verifyVoterCredential,
 })

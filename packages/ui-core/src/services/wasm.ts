@@ -52,6 +52,10 @@ import {
     sign_ballot_cast_js,
     forget_voter_signing_key_js,
     verify_cast_receipt_js,
+    ballot_voter_signing_bytes_js,
+    multi_ballot_voter_signing_bytes_js,
+    cast_statement_bytes_js,
+    verify_voter_credential_js,
     normalize_ballot_id_js,
     get_default_duplicated_rank_policy_js,
     get_default_preference_gaps_policy_js,
@@ -83,6 +87,8 @@ import {
     ISlateCoverage,
     ISlate,
     ISlateChoices,
+    IVoterCredential,
+    IVoterCredentialIssuer,
 } from ".."
 import {SLATES_ANNOTATION} from "../types/Slates"
 
@@ -458,6 +464,66 @@ export const forgetVoterSigningKey = (electionId: string): void => {
         forget_voter_signing_key_js(electionId)
     } catch (error) {
         console.log(error)
+    }
+}
+
+// What a key the browser keeps signs for a ballot, in base64.
+export const ballotVoterSigningBytes = (
+    ballotId: string,
+    electionId: string,
+    auditableBallot: IAuditableSingleBallot
+): string => {
+    try {
+        return ballot_voter_signing_bytes_js(ballotId, electionId, auditableBallot)
+    } catch (error) {
+        console.log(error)
+        throw error
+    }
+}
+
+export const multiBallotVoterSigningBytes = (
+    ballotId: string,
+    electionId: string,
+    auditableBallot: IAuditableMultiBallot
+): string => {
+    try {
+        return multi_ballot_voter_signing_bytes_js(ballotId, electionId, auditableBallot)
+    } catch (error) {
+        console.log(error)
+        throw error
+    }
+}
+
+// What a key the browser keeps signs to cast a received ballot, in base64.
+export const castStatementBytes = (electionId: string, ballotId: string): string => {
+    try {
+        return cast_statement_bytes_js(electionId, ballotId)
+    } catch (error) {
+        console.log(error)
+        throw error
+    }
+}
+
+// Throws unless the published issuer signed the credential for the event and
+// the key.
+export const verifyVoterCredential = (
+    credential: IVoterCredential,
+    issuer: IVoterCredentialIssuer,
+    tenantId: string,
+    electionEventId: string,
+    voterSigningPk: string
+): boolean => {
+    try {
+        return verify_voter_credential_js(
+            credential,
+            issuer,
+            tenantId,
+            electionEventId,
+            voterSigningPk
+        )
+    } catch (error) {
+        console.log(error)
+        throw error
     }
 }
 

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {createSlice, PayloadAction} from "@reduxjs/toolkit"
 import {RootState} from "../store"
-import {IAuditableBallot} from "@sequentech/ui-core"
+import {IAuditableBallot, IVoterCredential} from "@sequentech/ui-core"
 
 export interface AuditableBallotEntry {
     auditableBallot?: IAuditableBallot
@@ -42,6 +42,29 @@ export const auditableBallotsSlice = createSlice({
 
             return state
         },
+        // Adds the voter's signature and credential to the ballot under review,
+        // unless it has been replaced or audited meanwhile.
+        setBallotVoterSignature: (
+            state,
+            action: PayloadAction<{
+                electionId: string
+                ballotHash: string
+                voterSigningPk: string
+                voterBallotSignature: string
+                voterCredential: IVoterCredential
+            }>
+        ) => {
+            const ballot = state[action.payload.electionId]
+            if (
+                !ballot?.auditableBallot ||
+                ballot.auditableBallot.ballot_hash !== action.payload.ballotHash ||
+                ballot.auditStatus === EBallotAuditStatus.AUDITED
+            )
+                return
+            ballot.auditableBallot.voter_signing_pk = action.payload.voterSigningPk
+            ballot.auditableBallot.voter_ballot_signature = action.payload.voterBallotSignature
+            ballot.auditableBallot.voter_credential = action.payload.voterCredential
+        },
         markBallotAudited: (
             state,
             action: PayloadAction<{electionId: string; ballotHash: string}>
@@ -58,8 +81,12 @@ export const auditableBallotsSlice = createSlice({
     },
 })
 
-export const {setAuditableBallot, markBallotAudited, clearAuditableBallot} =
-    auditableBallotsSlice.actions
+export const {
+    setAuditableBallot,
+    setBallotVoterSignature,
+    markBallotAudited,
+    clearAuditableBallot,
+} = auditableBallotsSlice.actions
 
 export const selectAuditableBallot = (electionId: string) => (state: RootState) =>
     state.auditableBallots[electionId]?.auditStatus === EBallotAuditStatus.AUDITED
