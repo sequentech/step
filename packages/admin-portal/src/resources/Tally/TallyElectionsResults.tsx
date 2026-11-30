@@ -131,6 +131,7 @@ const GeneralInformationCharts: React.FC<GeneralInformationChartsProps> = ({
                 border: "1px solid #cccccc99",
                 boxSizing: "border-box",
                 width: "100%",
+                maxWidth: {xs: "100%", md: TALLY_RESULTS_PIE_PANEL_WIDTH},
             }}
         >
             <CardChart title={election_name} collapsible={true}>
