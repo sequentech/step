@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Signing API Contract | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4488/docs/developers/signing/signing_api"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Signing API Contract | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4488/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4488/docs/developers/signing/signing_api"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4488/docs/developers/signing/signing_api" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4488/docs/developers/signing/signing_api" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"API contract","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4488/docs/developers/signing/signing_api"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4488/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4488/assets/js/runtime~main.ab79f5cc.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4488/assets/js/runtime~main.893520d2.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4488/assets/js/main.08c31791.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -37,7 +37,10 @@ file. Harvest keeps each member&#x27;s key as the signing service hands it out, 
 it with the member&#x27;s first such signature; the service signs the canonical payload, and
 Harvest checks the signature against the member&#x27;s public key before recording it. The
 approval has <code>member_key_id</code> and no certificate, and its <code>SigningRequestSigned</code> entry carries
-<code>server_held_key.spki_sha256</code>, the signature and <code>auth_time</code>.</p>
+<code>server_held_key.spki_sha256</code>, the signature and <code>auth_time</code>. Harvest reaches the
+service with <code>SIGNING_HSM_URL</code>, <code>SIGNING_HSM_CA</code>, <code>SIGNING_HSM_CLIENT_CERT</code> and
+<code>SIGNING_HSM_CLIENT_KEY</code>; with no URL, <code>signingServerHeldSigning</code> answers <code>not-configured</code> and
+<code>signingApproveServerHeld</code> is <code>forbidden</code>.</p>
 <p>With a document, the canonical payload names its SHA-256 (<code>document_sha256</code> for a PDF,
 <code>eml_sha256</code> for a transmission&#x27;s EML), so the key&#x27;s signature covers those exact bytes.
 Harvest reads the document again before signing and refuses one whose SHA-256 isn&#x27;t the
@@ -49,9 +52,7 @@ kind of signature: after a certificate signed it, a server-held key is <code>inv
 <code>document</code>, and so is a certificate after a server-held key. A member key disabled with
 <code>signingDisableMemberKey</code> (below) signs nothing (<code>signing-refused</code>, check <code>not-revoked</code>), and
 disabling it cancels the waiting requests it signed (<code>certificate-revoked</code>); a member with no
-key is <code>not-found</code>, and a key already disabled a <code>conflict</code>. Harvest reaches the service with <code>SIGNING_HSM_URL</code>, <code>SIGNING_HSM_CA</code>, <code>SIGNING_HSM_CLIENT_CERT</code> and
-<code>SIGNING_HSM_CLIENT_KEY</code>; with no URL, <code>signingServerHeldSigning</code> answers <code>not-configured</code> and
-<code>signingApproveServerHeld</code> is <code>forbidden</code>.</p>
+key is <code>not-found</code>, and a key already disabled a <code>conflict</code>.</p>
 <p><code>signingPdfPrepare</code> gives the same answer again for the same signer, certificate and latest
 revision; another certificate on the same revision within a few seconds is a <code>conflict</code>.
 Its refusals are logged like the approve step&#x27;s.</p>
