@@ -47,8 +47,12 @@ Design**, with the **Screen-capture deterrents** select:
 | **Notice, reminders and watermark; the ballot is covered when the window is not in use and does not print** | `warn-and-mask` | Everything in `warn`, plus the cover, the print block and the clipboard overwrite. |
 
 The value is stored in the event's presentation as `screen_capture_policy`. An event that does
-not have the field behaves as `disabled`, so existing events do not change. Events built in
-Election Architect start with `warn-and-mask`.
+not have the field behaves as `disabled`, so existing events do not change.
+
+New configurations built in Election Architect start with `warn-and-mask`, unless the
+workbook's `ElectionEvent` sheet gives another value in a `presentation.screen_capture_policy`
+column. An existing event reopened in Election Architect keeps its own value, or `disabled` if
+it has none.
 
 The change reaches voters with the next publication of the event.
 
