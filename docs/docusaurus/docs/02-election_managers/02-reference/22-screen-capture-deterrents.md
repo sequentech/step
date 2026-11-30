@@ -134,17 +134,17 @@ With `warn-and-mask`, the ballot and review screens are covered while the page i
 window does not have the focus. The cover says why the ballot is hidden, and the ballot comes
 back when the voter returns to the page.
 
-Many capture tools take the focus from the browser window before they capture, such as
-screen-clipping tools, the controls of screen recorders and remote-assistance applications.
-With the cover, what they capture is the cover. On phones and tablets, the application
-switcher shows a snapshot of each application's last screen. With the cover, the snapshot
-shows the cover instead of the ballot.
+A capture started from another application's window, such as a clipping tool that the voter
+clicks to start, takes the focus from the browser first, so it captures the cover. So does
+anything that records or shares the screen while the voter is using another window. On phones
+and tablets, the application switcher shows a snapshot of each application's last screen. With
+the cover, the snapshot shows the cover instead of the ballot.
 
 What it cannot do:
 
-- A capture that leaves the focus on the page, such as a full-screen screenshot taken with a
-  key press, or a recording started before the voter returned to the ballot, captures the
-  ballot.
+- A capture that leaves the focus on the page captures the ballot. Examples are a full-screen
+  screenshot taken with a key press, a clipping tool that freezes the screen as it starts, and
+  a recording that goes on after the voter returns to the page.
 - The application switcher's snapshot is best effort. It shows the cover only if the browser
   paints the cover before the operating system takes the snapshot, which depends on the browser
   and the operating system.
@@ -179,8 +179,9 @@ put there.
 
 What it cannot do: it is best effort. It works only where the browser passes the key press to
 the page and lets the page write to the clipboard. It does not remove a screenshot that the
-operating system saved as a file, or one placed on the clipboard after the page wrote to it,
-such as by a clipping tool that waits for the voter to select an area.
+operating system saved as a file, one kept in the operating system's clipboard history, or one
+placed on the clipboard after the page wrote to it, such as by a clipping tool that waits for
+the voter to select an area.
 
 ---
 
@@ -204,8 +205,9 @@ capture that is printed later.
 With every control on, a voter who wants a record of their ballot can still make one, with a
 second device or with the operating system's screenshot function. The deterrents make
 capturing the ballot a deliberate act rather than a casual one, and make sure that every voter
-has been told that the ballot is secret. They do not make a capture impossible. Nor do they
-address someone watching the voter in person.
+has been told that the ballot is secret. They do not make a capture impossible. Software on the
+voter's device, installed with or without the voter's knowledge, can still capture the screen.
+Nor do the deterrents address someone watching the voter in person.
 
 Measures outside the Voting Portal reduce these risks:
 
