@@ -12,6 +12,7 @@ import {loadCore} from "@sequentech/ui-test-kit/wasm/node"
 import type {IDecodedVoteContest} from "sequent-core"
 import {EElectionEventContestEncryptionPolicy} from "@sequentech/ui-core"
 import {verifierServices, eventPath, serveVerifier, routeVerifier} from "./fixtures"
+import {withVoterCredentials} from "../../../voting-portal/test/journeys/credential"
 
 const test = votingTest.extend<{}, {verifierDist: Awaited<ReturnType<typeof serveDist>>}>({
     verifierDist: [
@@ -98,3 +99,62 @@ for (const policy of [
         }
     })
 }
+
+test("with voter credentials, the audit download's signature and credential verify in the production verifier", async ({
+    page,
+    context,
+    portal,
+    verifierDist,
+}) => {
+    const credentials = withVoterCredentials(portal)
+    await page.goto(`${portal.origin}${votingEventPath}?lang=en`)
+    await page.getByRole("button", {name: /click to vote/i}).click()
+    await page.getByRole("button", {name: "Start Voting", exact: true}).click()
+    await page.getByRole("checkbox", {name: /Alice Example/}).check()
+    await page.getByRole("button", {name: "Next", exact: true}).click()
+    const hash = (await page.getByText(/^Your Ballot ID:/).textContent())?.match(
+        /[0-9a-f]{64}/
+    )?.[0]
+    expect(hash).toMatch(/^[0-9a-f]{64}$/)
+    const audit = page.getByRole("button", {name: "Audit ballot", exact: true})
+    await expect(audit).toBeEnabled()
+    await audit.click()
+    await page.getByRole("button", {name: "Yes, discard my ballot to audit"}).click()
+    const downloading = page.waitForEvent("download")
+    await page.getByRole("button", {name: "Download", exact: true}).click()
+    const download = await downloading
+    const bytes = await readFile((await download.path())!)
+    const ballot = JSON.parse(bytes.toString())
+    expect(ballot.voter_credential).toEqual(credentials.issued[0])
+    const core = await loadCore()
+    expect(core.verify_ballot_signature_js(hash, IDS.election, ballot)).toBe(true)
+    expect(
+        core.verify_voter_credential_js(
+            ballot.voter_credential,
+            credentials.issuer,
+            IDS.tenant,
+            IDS.event,
+            ballot.voter_signing_pk
+        )
+    ).toBe(true)
+    expect(portal.graphql.callsTo("InsertCastVote")).toEqual([])
+
+    const verifier = verifierServices(verifierDist.origin)
+    const unroute = await routeVerifier(context, verifier)
+    try {
+        verifier.publishedStyles.push(portal.data.ballot)
+        await page.goto(`${verifier.origin}${eventPath}`)
+        await page.getByTestId("drop-input-file").setInputFiles({
+            name: download.suggestedFilename(),
+            mimeType: "application/json",
+            buffer: bytes,
+        })
+        await page.getByRole("textbox", {name: "Ballot ID", exact: true}).fill(hash!)
+        await page.getByRole("button", {name: "Next", exact: true}).click()
+        await expect(page.getByRole("heading", {name: "Verify your ballot selections"})).toBeVisible()
+        await expect(page.getByText("Alice Example", {exact: true})).toBeVisible()
+    } finally {
+        await unroute()
+        expect(verifier.violations.list(), "unexpected verifier requests").toEqual([])
+    }
+})
