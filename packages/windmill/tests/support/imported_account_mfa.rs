@@ -48,7 +48,9 @@ fn fresh_tenant_imports_enroll_people_not_existing_machine_accounts() {
             )
             .await
             .unwrap();
-        client.execute("INSERT INTO required_action_provider VALUES ($1,'CONFIGURE_TOTP',true),($2,'CONFIGURE_TOTP',true)",
+        // The authenticator app's own set-up is enabled too, as in a tenant
+        // realm: the import still gives the chooser, never that set-up.
+        client.execute("INSERT INTO required_action_provider VALUES ($1,'mfa-method-selector',true),($2,'mfa-method-selector',true),($1,'CONFIGURE_TOTP',true)",
             &[&realm, &other]).await.unwrap();
         client
             .execute(
@@ -73,7 +75,7 @@ fn fresh_tenant_imports_enroll_people_not_existing_machine_accounts() {
         ] {
             // A provider enabled only in a different realm must not count.
             pool.get().await.unwrap().execute(
-                "UPDATE required_action_provider SET enabled=$2 WHERE realm_id=$1",
+                "UPDATE required_action_provider SET enabled=$2 WHERE realm_id=$1 AND alias='mfa-method-selector'",
                 &[&realm, &provider_enabled],
             ).await.unwrap();
             let mut csv_file = NamedTempFile::new().unwrap();
@@ -93,16 +95,16 @@ fn fresh_tenant_imports_enroll_people_not_existing_machine_accounts() {
             .collect::<Vec<_>>();
         let expected = [
             ("already-enrolled", "UPDATE_PASSWORD", "otp", false),
-            ("member", "CONFIGURE_TOTP", "password", false),
+            ("member", "mfa-method-selector", "password", false),
             ("no-enabled-provider", "", "password", false),
             (
                 "service-account-lookalike",
-                "CONFIGURE_TOTP",
+                "mfa-method-selector",
                 "password",
                 false,
             ),
             ("service-account-trustee1", "", "", true),
-            ("trustee1", "CONFIGURE_TOTP", "password", false),
+            ("trustee1", "mfa-method-selector", "password", false),
         ];
         assert_eq!(
             results,

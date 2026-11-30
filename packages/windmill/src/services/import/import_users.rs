@@ -49,10 +49,11 @@ pub static HEADER_RE: LazyLock<Regex> =
 static PBKDF2_ITERATIONS: LazyLock<NonZeroU32> =
     LazyLock::new(|| NonZeroU32::new(27_500).expect("PBKDF2_ITERATIONS must be non-zero"));
 const NUMBER_OF_ITERATIONS_COL_NAME: &str = "num_of_iterations";
-/// Keycloak's required action that has an account set up an authenticator
-/// app. Every tenant realm account signs in with a password and a second
-/// factor, so a tenant account this import writes gets it (meta#15413).
-const CONFIGURE_TOTP_ACTION: &str = "CONFIGURE_TOTP";
+/// The required action that has an account choose its second factor among
+/// those its realm enables (the MFA method selector Keycloak extension).
+/// Every tenant realm account signs in with a password and a second factor,
+/// so a tenant account this import writes gets it (meta#15413, meta#15418).
+const MFA_METHOD_SELECTOR_ACTION: &str = "mfa-method-selector";
 const SALT_COL_NAME: &str = "password_salt";
 const HASHED_PASSWORD_COL_NAME: &str = "hashed_password";
 const PASSWORD_COL_NAME: &str = "password";
@@ -700,7 +701,7 @@ fn get_insert_user_query(
                 FROM new_user nu
                 JOIN required_action_provider rap ON
                     rap.realm_id = '{realm_id}'
-                    AND rap.alias = '{CONFIGURE_TOTP_ACTION}'
+                    AND rap.alias = '{MFA_METHOD_SELECTOR_ACTION}'
                     AND rap.enabled
                 )
                 "#
@@ -1419,11 +1420,11 @@ mod tests {
         .expect("query builds")
     }
 
-    /// A tenant realm account the import writes sets up an authenticator at
-    /// its first sign-in: one Configure OTP row per new account, only when
-    /// the realm has the action enabled. Voters get no required action.
+    /// A tenant realm account the import writes chooses its second factor at
+    /// its first sign-in: one MFA method selector row per new account, only
+    /// when the realm has the action enabled. Voters get no required action.
     #[test]
-    fn tenant_accounts_set_up_an_authenticator_and_voters_do_not() {
+    fn tenant_accounts_choose_a_second_factor_and_voters_do_not() {
         let columns = [
             USERNAME_COL_NAME,
             EMAIL_COL_NAME,
@@ -1445,7 +1446,11 @@ mod tests {
             tenant.contains(&format!("rap.realm_id = '{REALM_ID}'")),
             "{tenant}"
         );
-        assert!(tenant.contains("rap.alias = 'CONFIGURE_TOTP'"), "{tenant}");
+        assert!(
+            tenant.contains("rap.alias = 'mfa-method-selector'"),
+            "{tenant}"
+        );
+        assert!(!tenant.contains("CONFIGURE_TOTP"), "{tenant}");
         assert!(tenant.contains("AND rap.enabled"), "{tenant}");
         assert!(tenant.contains("FROM new_user nu"), "{tenant}");
         // The password credential is still written, and nothing else changes.
