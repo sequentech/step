@@ -38,6 +38,8 @@ import {
 } from "../store/castVotes/sessionBallotData"
 import {EReceiveBallotStatus} from "../hooks/useReceiveBallot"
 import type {IReceiveBallotState} from "../hooks/useReceiveBallot"
+import {EVoterCredentialStatus} from "../hooks/useVoterCredential"
+import type {IVoterCredentialState} from "../hooks/useVoterCredential"
 import VotingScreen from "./VotingScreen"
 import StartScreen from "./StartScreen"
 import AuditScreen from "./AuditScreen"
@@ -191,6 +193,10 @@ jest.mock("../hooks/useReceiveBallot", () => ({
         return mockReceiveBallotState
     },
 }))
+jest.mock("../hooks/useVoterCredential", () => ({
+    ...jest.requireActual("../hooks/useVoterCredential"),
+    useVoterCredential: () => mockVoterCredentialState,
+}))
 jest.mock("../hooks/useCastReceivedBallot", () => ({
     signReceivedCast: (...args: unknown[]) => mockSignReceivedCast(...args),
     useCastReceivedBallot: () => mockCastReceivedBallot,
@@ -233,6 +239,7 @@ const mockSignReceivedCast = jest.fn()
 const mockCastReceivedBallot = jest.fn()
 const mockForgetVoterSigningKey = jest.fn()
 let mockReceiveBallotState: IReceiveBallotState
+let mockVoterCredentialState: IVoterCredentialState
 const routeAction = jest.fn(() => null)
 let mockEmptyHashTranslation = false
 let mockUserId = "voter-1"
@@ -374,6 +381,7 @@ beforeEach(() => {
     mockVoterContext = {loading: false}
     mockElectionQueryData = undefined
     mockReceiveBallotState = {status: EReceiveBallotStatus.NOT_REQUIRED}
+    mockVoterCredentialState = {status: EVoterCredentialStatus.NOT_REQUIRED}
     sessionStorage.clear()
     setUpState()
 })
@@ -1111,6 +1119,33 @@ describe("ballot received by the ballot box at review", () => {
         expect(mockInsertCastVote).not.toHaveBeenCalled()
     })
 
+    it.each([
+        ["is being signed", {status: EVoterCredentialStatus.PENDING}],
+        [
+            "could not be signed",
+            {status: EVoterCredentialStatus.FAILED, errorMsg: "reviewScreen.error.CAST_VOTE"},
+        ],
+    ])("cannot cast or audit a ballot that %s with a credential", (_case, credential) => {
+        mockDisableAuth = false
+        mockVoterCredentialState = credential
+        renderRoute(<ReviewScreen />, "review")
+
+        expect(screen.getByRole("button", {name: "reviewScreen.castBallotButton"})).toBeDisabled()
+        expect(screen.getByRole("button", {name: "reviewScreen.auditButton"})).toBeDisabled()
+        expect(mockReceiveBallotParams).toHaveBeenLastCalledWith(
+            expect.objectContaining({awaitingSignature: true})
+        )
+    })
+
+    it("casts and audits a ballot once it is signed with a credential", () => {
+        mockDisableAuth = false
+        mockVoterCredentialState = {status: EVoterCredentialStatus.SIGNED}
+        renderRoute(<ReviewScreen />, "review")
+
+        expect(screen.getByRole("button", {name: "reviewScreen.castBallotButton"})).toBeEnabled()
+        expect(screen.getByRole("button", {name: "reviewScreen.auditButton"})).toBeEnabled()
+    })
+
     it("shows the ballot box's Ballot ID once received and casts it by signature", async () => {
         receiveAtReview()
         const {container} = renderRoute(<ReviewScreen />, "review")
@@ -1230,6 +1265,7 @@ describe("ballot received by the ballot box at review", () => {
             ballotHash: BALLOT_ID,
             isMultiContest: false,
             skip: false,
+            awaitingSignature: false,
         })
     })
 

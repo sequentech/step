@@ -2303,6 +2303,7 @@ const englishTranslation = {
                     "policyLabel": "Voter Signing Policy",
                     "no-signature": "No signature",
                     "with-signature": "With signature",
+                    "with-credential": "With signature and voter credential",
                 },
                 receiptsPolicy: {
                     "policyLabel": "Receipts signed by the ballot box",
