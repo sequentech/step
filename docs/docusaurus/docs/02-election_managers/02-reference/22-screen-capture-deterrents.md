@@ -166,8 +166,8 @@ What it cannot do:
   gets the ballot back by returning to the page.
 
 When the portal runs in a frame inside another page, as the voter preview embedded in Election
-Architect does, the cover follows only the page being hidden, not the focus: a frame loses the
-focus whenever the page around it is used.
+Architect does, the cover and the reminder on returning follow only the page being hidden, not
+the focus: a frame loses the focus whenever the page around it is used.
 
 ### Print block
 
