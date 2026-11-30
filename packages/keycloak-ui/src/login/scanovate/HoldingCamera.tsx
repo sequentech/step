@@ -17,16 +17,9 @@ import {
     type Camera,
     type OpenedCamera,
 } from "./cameraSession"
+import {HoldingGuide} from "./HoldingGuide"
 import {takePhoto, uploadHoldingPhoto} from "./holding"
-import {
-    SAMPLE_HEIGHT,
-    SAMPLE_WIDTH,
-    STILL,
-    grayscale,
-    secondsLeft,
-    trackStillness,
-    type Stillness,
-} from "./stillness"
+import {STILL, sampler, secondsLeft, trackStillness, type Stillness} from "./stillness"
 import {CameraSwitch} from "./parts"
 import type {Text} from "./text"
 import {CaptureProblem} from "./types"
@@ -90,6 +83,7 @@ const SAMPLE_INTERVAL_MS = 100
 export function HoldingCamera(props: {
     text: Text
     holding: ScanovateHolding
+    documentType: string
     dispatch: Dispatch<CaptureEvent>
 }) {
     const {text, holding, dispatch} = props
@@ -214,11 +208,8 @@ export function HoldingCamera(props: {
     useEffect(() => {
         const video = videoRef.current
         if (!ready || photo !== null || video === null) return
-        const sampler = document.createElement("canvas")
-        sampler.width = SAMPLE_WIDTH
-        sampler.height = SAMPLE_HEIGHT
-        const context = sampler.getContext("2d", {willReadFrequently: true})
-        if (context === null) {
+        const sample = sampler()
+        if (sample === null) {
             dispatch({type: "problem", problem: CaptureProblem.Camera})
             return
         }
@@ -232,11 +223,9 @@ export function HoldingCamera(props: {
             ) {
                 return
             }
-            context.drawImage(video, 0, 0, SAMPLE_WIDTH, SAMPLE_HEIGHT)
-            const sample = grayscale(context.getImageData(0, 0, SAMPLE_WIDTH, SAMPLE_HEIGHT).data)
             const step = trackStillness(
                 stillness,
-                sample,
+                sample(video),
                 performance.now(),
                 holding.seconds * 1000
             )
@@ -306,6 +295,7 @@ export function HoldingCamera(props: {
                 {photo !== null && (
                     <img src={photo.url} alt={photoLabel.text} lang={photoLabel.lang} />
                 )}
+                {ready && photo === null && <HoldingGuide documentType={props.documentType} />}
             </div>
             <button
                 type="button"

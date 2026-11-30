@@ -12,24 +12,38 @@
 mod schema;
 
 use deadpool_postgres::Transaction;
+use sequent_core::ballot::ElectionEventStatus;
 use sequent_core::election_config::ReportType;
 use sequent_core::signing::SigningAction;
-use sequent_core::types::ceremonies::TallyExecutionStatus;
+use sequent_core::types::ceremonies::{
+    TallyCeremonyStatus, TallyExecutionStatus, TallyRunReason, TallyType,
+};
 use serde_json::json;
+use std::time::Duration;
+use tokio::sync::oneshot;
 use uuid::Uuid;
+use windmill::adapters::tally_execution::{PgTallyExecution, TallyExecutionLogs};
+use windmill::domain::tally_execution::ExecutionConclusion;
+use windmill::ports::tally_execution::{ExecutionLedger, ExecutionRecord, ExecutionScope};
 use windmill::postgres::election::get_elections;
-use windmill::postgres::election_event::get_election_event_by_id;
+use windmill::postgres::election_event::{get_election_event_by_id, update_election_event_status};
 use windmill::postgres::election_initialization::list_election_initializations;
 use windmill::postgres::signing_report_release::{insert_tally_hold, set_result_pdf, TallyHoldRow};
-use windmill::services::election_event_status::TransitionRefusal;
+use windmill::services::ceremonies::tally_execution::persist_execution_with;
+use windmill::services::election_event_status::{get_election_event_status, TransitionRefusal};
 use windmill::services::initialization_record::{
     record_released_initialization, stage_initialization_log, store_initialization,
     InitializationRecord, INITIALIZATION_AREA_IDS_ANNOTATION,
 };
 use windmill::services::initialization_scope::initialization_refusals;
+use windmill::types::error::{Error, Result};
+
+/// How long a test waits for another connection to act.
+const WAIT: Duration = Duration::from_secs(10);
 
 /// One event with Post `p1` (countries `a` and `b`) and Post `p2` (country
 /// `c`), both requiring their initialization report.
+#[derive(Clone, Copy)]
 struct World {
     tenant: Uuid,
     event: Uuid,
@@ -38,6 +52,29 @@ struct World {
     a: Uuid,
     b: Uuid,
     c: Uuid,
+}
+
+/// The tally's ledger, except that completing the session does nothing: it
+/// posts to the electoral log, which needs the event's board, and locks
+/// neither the event nor a Post.
+struct Ledger<'a>(PgTallyExecution<'a>);
+
+impl ExecutionLedger for Ledger<'_> {
+    async fn insert(&self, scope: &ExecutionScope, record: ExecutionRecord) -> Result<()> {
+        self.0.insert(scope, record).await
+    }
+    async fn await_input(&self, scope: &ExecutionScope) -> Result<()> {
+        self.0.await_input(scope).await
+    }
+    async fn complete(&self, _scope: &ExecutionScope) -> Result<()> {
+        Ok(())
+    }
+    async fn refresh_event_status(&self, scope: &ExecutionScope) -> Result<()> {
+        self.0.refresh_event_status(scope).await
+    }
+    async fn mark_initialization(&self, scope: &ExecutionScope, election_id: &str) -> Result<()> {
+        self.0.mark_initialization(scope, election_id).await
+    }
 }
 
 async fn execute(
@@ -164,6 +201,35 @@ impl World {
         filtered: bool,
         hash: &str,
     ) -> (Uuid, Uuid) {
+        let session = self.session(tx, post, areas, filtered).await;
+        let (results, document) = self.results(tx, post, hash).await;
+        execute(
+            tx,
+            "INSERT INTO sequent_backend.tally_session_execution
+                 (id, tenant_id, election_event_id, tally_session_id, current_message_id,
+                  results_event_id)
+             VALUES ($1, $2, $3, $4, 1, $5)",
+            &[
+                &Uuid::new_v4(),
+                &self.tenant,
+                &self.event,
+                &session,
+                &results,
+            ],
+        )
+        .await;
+        (session, document)
+    }
+
+    /// An initialization report tally of `post` covering `areas`,
+    /// area-filtered when `filtered`, before it has results.
+    async fn session(
+        &self,
+        tx: &Transaction<'_>,
+        post: Uuid,
+        areas: &[Uuid],
+        filtered: bool,
+    ) -> Uuid {
         let session = Uuid::new_v4();
         let keys = Uuid::new_v4();
         execute(
@@ -212,19 +278,12 @@ impl World {
         )
         .await
         .unwrap();
-        let (_, document) = self.run(tx, session, post, hash).await;
-        (session, document)
+        session
     }
 
-    /// A run of `session` whose new results carry the report of `post` with
-    /// `hash` and a PDF. The results' id and the PDF's.
-    async fn run(
-        &self,
-        tx: &Transaction<'_>,
-        session: Uuid,
-        post: Uuid,
-        hash: &str,
-    ) -> (Uuid, Uuid) {
+    /// Results of `post` whose report carries `hash`: the results event and
+    /// the report's document.
+    async fn results(&self, tx: &Transaction<'_>, post: Uuid, hash: &str) -> (Uuid, Uuid) {
         let results = Uuid::new_v4();
         execute(
             tx,
@@ -251,6 +310,51 @@ impl World {
             ],
         )
         .await;
+        (results, document)
+    }
+
+    /// Completes `session`'s report of `post`, whose results are `results`,
+    /// as its tally does.
+    async fn complete(
+        &self,
+        tx: &Transaction<'_>,
+        session: Uuid,
+        results: Uuid,
+        post: Uuid,
+    ) -> Result<()> {
+        persist_execution_with(
+            &Ledger(PgTallyExecution { transaction: tx }),
+            &TallyExecutionLogs,
+            &ExecutionScope {
+                tenant_id: self.tenant.to_string(),
+                election_event_id: self.event.to_string(),
+                tally_session_id: session.to_string(),
+            },
+            ExecutionRecord {
+                current_message_id: 1,
+                status: TallyCeremonyStatus::default(),
+                results_event_id: Some(results.to_string()),
+                session_ids: None,
+                documents: None,
+                run_reason: TallyRunReason::NORMAL,
+            },
+            ExecutionConclusion::Completed,
+            TallyType::INITIALIZATION_REPORT,
+            vec![post.to_string()],
+        )
+        .await
+    }
+
+    /// A run of `session` whose new results carry the report of `post` with
+    /// `hash` and a PDF. The results' id and the PDF's.
+    async fn run(
+        &self,
+        tx: &Transaction<'_>,
+        session: Uuid,
+        post: Uuid,
+        hash: &str,
+    ) -> (Uuid, Uuid) {
+        let (results, document) = self.results(tx, post, hash).await;
         self.execution(tx, session, Some(results)).await;
         (results, document)
     }
@@ -574,6 +678,309 @@ async fn a_country_added_after_a_post_report_waits_under_post_and_country() {
 fn sorted(mut items: Vec<(String, &'static str)>) -> Vec<(String, &'static str)> {
     items.sort();
     items
+}
+
+/// The server process of `client`'s connection.
+async fn backend_pid(client: &tokio_postgres::Client) -> i32 {
+    client
+        .query_one("SELECT pg_backend_pid()", &[])
+        .await
+        .unwrap()
+        .get(0)
+}
+
+/// Returns once the server process `pid` waits for a lock, observed from
+/// `observer`'s connection. Fails if `task` finishes first.
+async fn until_waiting<T>(
+    observer: &tokio_postgres::Client,
+    pid: i32,
+    task: &tokio::task::JoinHandle<T>,
+) {
+    loop {
+        assert!(!task.is_finished(), "finished without waiting for a lock");
+        let waiting: bool = observer
+            .query_one("SELECT cardinality(pg_blocking_pids($1)) > 0", &[&pid])
+            .await
+            .unwrap()
+            .get(0);
+        if waiting {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+}
+
+/// Two sessions of one Post, one country each, complete at once, each after
+/// writing its results, which reference the Post: a `FOR KEY SHARE` lock on
+/// its row until the tally commits. `b` completes first: it updates the
+/// event's status and records `b`. `a` completes before `b` commits, so it
+/// waits for `b`'s lock on the event, then records `a` and initializes the
+/// Post. Neither may wait for the other's results, which made PostgreSQL
+/// stop `a` as a deadlock.
+#[tokio::test]
+async fn two_reports_of_a_post_completing_at_once_record_one_after_the_other() {
+    let pool = schema::pool().await;
+    let mut setup = pool.get().await.unwrap();
+    let tx = setup.transaction().await.unwrap();
+    let world = World::new(&tx, "post-and-country").await;
+    execute(
+        &tx,
+        "UPDATE sequent_backend.election_event SET status = $1 WHERE id = $2",
+        &[
+            &serde_json::to_value(ElectionEventStatus::default()).unwrap(),
+            &world.event,
+        ],
+    )
+    .await;
+    let session_a = world.session(&tx, world.p1, &[world.a], true).await;
+    let session_b = world.session(&tx, world.p1, &[world.b], true).await;
+    tx.commit().await.unwrap();
+
+    let observer = pool.get().await.unwrap();
+    let mut client_a = pool.get().await.unwrap();
+    let mut client_b = pool.get().await.unwrap();
+    let pid_a = backend_pid(&client_a).await;
+    let pid_b = backend_pid(&client_b).await;
+    // If the two wait for each other, `a` is the one PostgreSQL stops, at
+    // its event status update.
+    client_b
+        .batch_execute("SET deadlock_timeout = '1min'")
+        .await
+        .unwrap();
+
+    let (written_a, results_a) = oneshot::channel();
+    let (start_a, started_a) = oneshot::channel::<()>();
+    let tally_a = tokio::spawn(async move {
+        let tx = client_a.transaction().await.unwrap();
+        let (results, _) = world.results(&tx, world.p1, "hash-a").await;
+        written_a.send(()).unwrap();
+        started_a.await.unwrap();
+        let completion = world.complete(&tx, session_a, results, world.p1).await;
+        if completion.is_ok() {
+            tx.commit().await.unwrap();
+        }
+        completion
+    });
+    tokio::time::timeout(WAIT, results_a)
+        .await
+        .unwrap()
+        .unwrap();
+
+    let (completed_b, mut completion_b) = oneshot::channel();
+    let (commit_b, committed_b) = oneshot::channel::<()>();
+    let tally_b = tokio::spawn(async move {
+        let tx = client_b.transaction().await.unwrap();
+        let (results, _) = world.results(&tx, world.p1, "hash-b").await;
+        let completion = world.complete(&tx, session_b, results, world.p1).await;
+        let _ = completed_b.send(());
+        committed_b.await.unwrap();
+        if completion.is_ok() {
+            tx.commit().await.unwrap();
+        }
+        completion
+    });
+    tokio::time::timeout(WAIT, async {
+        tokio::select! {
+            completed = &mut completion_b => completed.unwrap(),
+            () = until_waiting(&observer, pid_b, &tally_b) => {}
+        }
+    })
+    .await
+    .expect("`b` must complete, or wait for `a`'s results");
+
+    start_a.send(()).unwrap();
+    tokio::time::timeout(WAIT, until_waiting(&observer, pid_a, &tally_a))
+        .await
+        .expect("`a` must wait for `b`'s lock on the event");
+    commit_b.send(()).unwrap();
+    let outcome_a = tokio::time::timeout(WAIT, tally_a).await.unwrap().unwrap();
+    let outcome_b = tokio::time::timeout(WAIT, tally_b).await.unwrap().unwrap();
+    outcome_b.expect("`b` completes");
+    outcome_a.expect("`a` completes after `b`");
+
+    let tx = setup.transaction().await.unwrap();
+    let mut rows: Vec<(Option<Uuid>, Uuid, Option<String>)> =
+        list_election_initializations(&tx, world.tenant, world.event)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|row| (row.area_id, row.tally_session_id, row.report_hash))
+            .collect();
+    rows.sort();
+    let mut expected = vec![
+        (Some(world.a), session_a, Some("hash-a".to_string())),
+        (Some(world.b), session_b, Some("hash-b".to_string())),
+    ];
+    expected.sort();
+    assert_eq!(rows, expected);
+    assert!(world.initialized(&tx, world.p1).await);
+}
+
+/// A tally's event status update that PostgreSQL stops as a deadlock fails
+/// with the server's SQLSTATE, detail, hint and context, the message the
+/// tally session logs: they tell what the tally waited for.
+#[tokio::test]
+async fn a_deadlocked_event_status_update_keeps_the_postgres_details() {
+    let pool = schema::pool().await;
+    let mut setup = pool.get().await.unwrap();
+    let tx = setup.transaction().await.unwrap();
+    let world = World::new(&tx, "post").await;
+    let status = serde_json::to_value(ElectionEventStatus::default()).unwrap();
+    execute(
+        &tx,
+        "UPDATE sequent_backend.election_event SET status = $1 WHERE id = $2",
+        &[&status, &world.event],
+    )
+    .await;
+    tx.commit().await.unwrap();
+
+    let observer = pool.get().await.unwrap();
+    let mut tally = pool.get().await.unwrap();
+    let mut other = pool.get().await.unwrap();
+    let pid_other = backend_pid(&other).await;
+    other
+        .batch_execute("SET deadlock_timeout = '1min'")
+        .await
+        .unwrap();
+    let tally = tally.transaction().await.unwrap();
+    tally
+        .query_one(
+            "SELECT id FROM sequent_backend.election WHERE id = $1 FOR KEY SHARE",
+            &[&world.p1],
+        )
+        .await
+        .unwrap();
+    let (locked, event_locked) = oneshot::channel();
+    let other = tokio::spawn(async move {
+        let tx = other.transaction().await.unwrap();
+        tx.query_one(
+            "SELECT id FROM sequent_backend.election_event WHERE id = $1 FOR NO KEY UPDATE",
+            &[&world.event],
+        )
+        .await
+        .unwrap();
+        locked.send(()).unwrap();
+        tx.query_one(
+            "SELECT id FROM sequent_backend.election WHERE id = $1 FOR UPDATE",
+            &[&world.p1],
+        )
+        .await
+        .map(|_| ())
+    });
+    tokio::time::timeout(WAIT, event_locked)
+        .await
+        .unwrap()
+        .unwrap();
+    tokio::time::timeout(WAIT, until_waiting(&observer, pid_other, &other))
+        .await
+        .expect("the other transaction must wait for the tally's results");
+
+    let error: Error = update_election_event_status(
+        &tally,
+        &world.tenant.to_string(),
+        &world.event.to_string(),
+        status,
+    )
+    .await
+    .unwrap_err()
+    .into();
+    let message = error.full_message();
+    assert!(
+        message.starts_with(
+            "Error running the update_election_event_status query: \
+             ERROR 40P01: deadlock detected\nDETAIL: Process "
+        ),
+        "{message}"
+    );
+    assert!(
+        message.contains("\nHINT: See server log for query details."),
+        "{message}"
+    );
+    assert!(
+        message.contains("\nCONTEXT: while locking tuple ")
+            && message.ends_with(" in relation \"election_event\""),
+        "{message}"
+    );
+    tokio::time::timeout(WAIT, other)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+}
+
+/// A tally completing while a change of the event's status is uncommitted,
+/// here the publication of its ballots, waits for it, then writes back the
+/// changed status. Reading the status before locking the event wrote back
+/// the one from before the change.
+#[tokio::test]
+async fn a_tally_writes_back_the_event_status_a_change_committed_while_it_waited() {
+    let pool = schema::pool().await;
+    let mut setup = pool.get().await.unwrap();
+    let tx = setup.transaction().await.unwrap();
+    let world = World::new(&tx, "post").await;
+    execute(
+        &tx,
+        "UPDATE sequent_backend.election_event SET status = $1 WHERE id = $2",
+        &[
+            &serde_json::to_value(ElectionEventStatus::default()).unwrap(),
+            &world.event,
+        ],
+    )
+    .await;
+    tx.commit().await.unwrap();
+
+    let observer = pool.get().await.unwrap();
+    let mut publisher = pool.get().await.unwrap();
+    let mut tally = pool.get().await.unwrap();
+    let pid_tally = backend_pid(&tally).await;
+    let publication = publisher.transaction().await.unwrap();
+    update_election_event_status(
+        &publication,
+        &world.tenant.to_string(),
+        &world.event.to_string(),
+        serde_json::to_value(ElectionEventStatus {
+            is_published: Some(true),
+            ..ElectionEventStatus::default()
+        })
+        .unwrap(),
+    )
+    .await
+    .unwrap();
+
+    let refresh = tokio::spawn(async move {
+        let tx = tally.transaction().await.unwrap();
+        let refreshed = PgTallyExecution { transaction: &tx }
+            .refresh_event_status(&ExecutionScope {
+                tenant_id: world.tenant.to_string(),
+                election_event_id: world.event.to_string(),
+                tally_session_id: Uuid::new_v4().to_string(),
+            })
+            .await;
+        if refreshed.is_ok() {
+            tx.commit().await.unwrap();
+        }
+        refreshed
+    });
+    tokio::time::timeout(WAIT, until_waiting(&observer, pid_tally, &refresh))
+        .await
+        .expect("the tally must wait for the publication");
+    publication.commit().await.unwrap();
+    tokio::time::timeout(WAIT, refresh)
+        .await
+        .unwrap()
+        .unwrap()
+        .expect("the tally refreshes the event's status");
+
+    let tx = setup.transaction().await.unwrap();
+    let event = get_election_event_by_id(&tx, &world.tenant.to_string(), &world.event.to_string())
+        .await
+        .unwrap();
+    assert_eq!(
+        get_election_event_status(event.status)
+            .unwrap()
+            .is_published,
+        Some(true)
+    );
 }
 
 #[tokio::test]

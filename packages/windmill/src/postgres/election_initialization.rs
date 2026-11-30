@@ -141,6 +141,10 @@ pub async fn list_election_initializations(
 
 /// Locks a Post's row until the transaction ends, so that two reports of
 /// the Post completing at once record its countries one after the other.
+/// `FOR NO KEY UPDATE`, which the foreign-key checks of a tally's results
+/// (`FOR KEY SHARE`) don't block: the other report's tally holds those
+/// until it commits, and may be waiting for this transaction's lock on the
+/// event.
 #[instrument(skip(hasura_transaction), err)]
 pub async fn lock_post_for_initialization(
     hasura_transaction: &Transaction<'_>,
@@ -152,7 +156,7 @@ pub async fn lock_post_for_initialization(
         .query_opt(
             "SELECT id FROM sequent_backend.election
              WHERE tenant_id = $1 AND election_event_id = $2 AND id = $3
-             FOR UPDATE",
+             FOR NO KEY UPDATE",
             &[&tenant_id, &election_event_id, &election_id],
         )
         .await

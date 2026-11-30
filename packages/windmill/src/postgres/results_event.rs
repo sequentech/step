@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, Local};
 use deadpool_postgres::Transaction;
 use sequent_core::serialization::deserialize_with_path::deserialize_value;
@@ -141,6 +141,8 @@ pub async fn get_results_event_by_id(
         .ok_or(anyhow!("Results event {results_event_id} not found"))
 }
 
+/// Inserts the results event `results_id`, to which a tally's results
+/// belong.
 #[instrument(err, skip(hasura_transaction), ret)]
 pub async fn insert_results_event(
     hasura_transaction: &Transaction<'_>,
@@ -174,7 +176,7 @@ pub async fn insert_results_event(
             ],
         )
         .await
-        .map_err(|err| anyhow!("Error inserting row: {}", err))?;
+        .context("Error inserting the results_event row")?;
 
     let values: Vec<ResultsEvent> = rows
         .into_iter()

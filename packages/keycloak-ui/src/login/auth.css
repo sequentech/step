@@ -1105,6 +1105,46 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
     background: #43e3a1;
     transition: width 100ms linear;
 }
+/*
+ * Where the face and the document go (HoldingGuide): thin, faint outlines
+ * between the title and the status. A dark halo keeps them in sight on a light
+ * background.
+ */
+.sequent-auth .scanovate-holding-guide {
+    position: absolute;
+    top: 32%;
+    left: 7%;
+    width: 86%;
+    height: 46%;
+    overflow: visible;
+    fill: none;
+    stroke: rgba(255, 255, 255, 0.8);
+    stroke-width: 2px;
+    filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, 0.55));
+    pointer-events: none;
+    animation: scanovate-holding-guide-in 0.4s ease-out;
+}
+.sequent-auth .scanovate-holding-guide-detail {
+    stroke: rgba(255, 255, 255, 0.55);
+    stroke-width: 1.5px;
+}
+@keyframes scanovate-holding-guide-in {
+    from {
+        opacity: 0;
+    }
+}
+/* A phone held sideways: the title and the status take more of the height. */
+@media (max-height: 500px) {
+    .sequent-auth .scanovate-holding-guide {
+        top: 36%;
+        height: 40%;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .sequent-auth .scanovate-holding-guide {
+        animation: none;
+    }
+}
 .sequent-auth .scanovate-holding-actions {
     width: min(420px, calc(100% - 32px));
     padding: 16px;
