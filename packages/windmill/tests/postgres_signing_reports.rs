@@ -27,7 +27,7 @@ use sequent_core::signing::{
     CancelReason, DocumentKind, DocumentRevisionState, RequesterSigning, SigningAction,
     SigningRequestStatus,
 };
-use sequent_core::types::ceremonies::TallyType;
+use sequent_core::types::ceremonies::{TallyExecutionStatus, TallyType};
 use sequent_core::types::permissions::Permissions;
 use serde_json::{json, Value};
 use signing::*;
@@ -1545,7 +1545,7 @@ async fn a_tally_report_is_released_to_its_results_row() {
     assert_eq!(published[0].1, signed_bytes(usize::from(preset.required)));
 }
 
-/// The initialization report a tally of `w`'s Post holds for its
+/// The initialization report a completed tally of `w`'s Post holds for its
 /// signatures: its results carry the report's hash and only its JSON. The
 /// tally session and its results.
 async fn held_initialization_report(w: &World) -> (Uuid, Uuid) {
@@ -1563,8 +1563,8 @@ async fn held_initialization_report(w: &World) -> (Uuid, Uuid) {
     tx.execute(
         "INSERT INTO sequent_backend.tally_session
          (id, tenant_id, election_event_id, keys_ceremony_id, threshold, election_ids, area_ids,
-          tally_type)
-         VALUES ($1, $2, $3, $4, 1, $5, $6, $7)",
+          tally_type, execution_status, is_execution_completed)
+         VALUES ($1, $2, $3, $4, 1, $5, $6, $7, $8, true)",
         &[
             &session,
             &w.tenant,
@@ -1573,6 +1573,7 @@ async fn held_initialization_report(w: &World) -> (Uuid, Uuid) {
             &vec![w.post],
             &vec![w.area],
             &TallyType::INITIALIZATION_REPORT.to_string(),
+            &TallyExecutionStatus::SUCCESS.to_string(),
         ],
     )
     .await

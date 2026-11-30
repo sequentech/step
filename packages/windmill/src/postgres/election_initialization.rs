@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use deadpool_postgres::Transaction;
 use sequent_core::election_config::ReportType;
-use sequent_core::types::ceremonies::TallyType;
+use sequent_core::types::ceremonies::{TallyExecutionStatus, TallyType};
 use tokio_postgres::Row;
 use tracing::instrument;
 use uuid::Uuid;
@@ -305,10 +305,12 @@ pub async fn post_report_is_held(
         .is_some())
 }
 
-/// The initialization report tally whose execution produced a results
-/// event, if one did.
+/// The completed initialization report tally whose newest results are
+/// `results_event_id`, if there is one. Results of a tally that is still
+/// running or being recounted, or that a later run superseded, prove no
+/// initialization.
 #[instrument(skip(hasura_transaction), err)]
-pub async fn find_initialization_report_session(
+pub async fn find_completed_initialization_report_session(
     hasura_transaction: &Transaction<'_>,
     tenant_id: Uuid,
     election_event_id: Uuid,
@@ -316,21 +318,28 @@ pub async fn find_initialization_report_session(
 ) -> Result<Option<Uuid>> {
     hasura_transaction
         .query_opt(
-            "SELECT execution.tally_session_id
-             FROM sequent_backend.tally_session_execution execution
-             JOIN sequent_backend.tally_session session
-                 ON session.tenant_id = execution.tenant_id
-                    AND session.election_event_id = execution.election_event_id
-                    AND session.id = execution.tally_session_id
-             WHERE execution.tenant_id = $1 AND execution.election_event_id = $2
-                 AND execution.results_event_id = $3 AND session.tally_type = $4
-             ORDER BY execution.created_at DESC NULLS LAST
+            "SELECT session.id
+             FROM sequent_backend.tally_session session
+             WHERE session.tenant_id = $1 AND session.election_event_id = $2
+                 AND session.tally_type = $4 AND session.execution_status = $5
+                 AND session.is_execution_completed
+                 AND $3 = (
+                     SELECT newest.results_event_id
+                     FROM sequent_backend.tally_session_execution newest
+                     WHERE newest.tenant_id = session.tenant_id
+                         AND newest.election_event_id = session.election_event_id
+                         AND newest.tally_session_id = session.id
+                         AND newest.results_event_id IS NOT NULL
+                     ORDER BY newest.created_at DESC NULLS LAST
+                     LIMIT 1
+                 )
              LIMIT 1",
             &[
                 &tenant_id,
                 &election_event_id,
                 &results_event_id,
                 &TallyType::INITIALIZATION_REPORT.to_string(),
+                &TallyExecutionStatus::SUCCESS.to_string(),
             ],
         )
         .await

@@ -15,7 +15,9 @@ use deadpool_postgres::Transaction;
 use sequent_core::ballot::ElectionEventStatus;
 use sequent_core::election_config::ReportType;
 use sequent_core::signing::SigningAction;
-use sequent_core::types::ceremonies::{TallyCeremonyStatus, TallyRunReason, TallyType};
+use sequent_core::types::ceremonies::{
+    TallyCeremonyStatus, TallyExecutionStatus, TallyRunReason, TallyType,
+};
 use serde_json::json;
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -343,7 +345,58 @@ impl World {
         .await
     }
 
-    /// Makes the report of `post` in `session`'s results the one a tally
+    /// A run of `session` whose new results carry the report of `post` with
+    /// `hash` and a PDF. The results' id and the PDF's.
+    async fn run(
+        &self,
+        tx: &Transaction<'_>,
+        session: Uuid,
+        post: Uuid,
+        hash: &str,
+    ) -> (Uuid, Uuid) {
+        let (results, document) = self.results(tx, post, hash).await;
+        self.execution(tx, session, Some(results)).await;
+        (results, document)
+    }
+
+    /// A new execution of `session`, with `results` or none, timed as the
+    /// worker times them, so it is the newest even in this transaction.
+    async fn execution(&self, tx: &Transaction<'_>, session: Uuid, results: Option<Uuid>) {
+        execute(
+            tx,
+            "INSERT INTO sequent_backend.tally_session_execution
+                 (id, tenant_id, election_event_id, tally_session_id, current_message_id,
+                  results_event_id, created_at)
+             VALUES ($1, $2, $3, $4, 1, $5, clock_timestamp())",
+            &[
+                &Uuid::new_v4(),
+                &self.tenant,
+                &self.event,
+                &session,
+                &results,
+            ],
+        )
+        .await;
+    }
+
+    /// Sets `session` to `status`, completed or not, as its tally or a
+    /// recount leaves it.
+    async fn set_status(&self, tx: &Transaction<'_>, session: Uuid, status: TallyExecutionStatus) {
+        execute(
+            tx,
+            "UPDATE sequent_backend.tally_session
+             SET execution_status = $2, is_execution_completed = $3
+             WHERE id = $1",
+            &[
+                &session,
+                &status.to_string(),
+                &(status == TallyExecutionStatus::SUCCESS),
+            ],
+        )
+        .await;
+    }
+
+    /// Makes the report of `post` in `session`'s newest results the one a tally
     /// leaves when its rule needs signatures: the hash of its JSON results
     /// stays, its only document is that JSON, and it is held for the signed
     /// PDF. The results' id.
@@ -351,7 +404,9 @@ impl World {
         let results: Uuid = tx
             .query_one(
                 "SELECT results_event_id FROM sequent_backend.tally_session_execution
-                 WHERE tally_session_id = $1",
+                 WHERE tally_session_id = $1 AND results_event_id IS NOT NULL
+                 ORDER BY created_at DESC
+                 LIMIT 1",
                 &[&session],
             )
             .await
@@ -1011,6 +1066,9 @@ async fn the_released_signed_report_initializes_the_post_it_left_waiting() {
         .await;
     let results = world.hold(&tx, session, world.p1).await;
     world.store(&tx, session, world.p1).await;
+    world
+        .set_status(&tx, session, TallyExecutionStatus::SUCCESS)
+        .await;
     let signed = Uuid::new_v4();
     set_result_pdf(
         &tx,
@@ -1066,6 +1124,9 @@ async fn a_released_report_of_other_results_initializes_nothing() {
         .report(&tx, world.p1, &[world.a, world.b], false, "hash-1")
         .await;
     let results = world.hold(&tx, session, world.p1).await;
+    world
+        .set_status(&tx, session, TallyExecutionStatus::SUCCESS)
+        .await;
     execute(
         &tx,
         "UPDATE sequent_backend.tally_session SET tally_type = 'ELECTORAL_RESULTS'
@@ -1100,6 +1161,91 @@ async fn a_released_report_of_other_results_initializes_nothing() {
             .is_empty()
     );
     assert!(!world.initialized(&tx, world.p1).await);
+}
+
+/// Only the newest results of a completed tally prove its initialization: a
+/// report released while a recount runs, or one the recount superseded,
+/// initializes nothing, and the recount's own released report does.
+#[tokio::test]
+async fn only_the_released_report_of_the_completed_tally_initializes_the_post() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let world = World::new(&tx, "post").await;
+    let (session, _) = world
+        .report(&tx, world.p1, &[world.a, world.b], false, "hash-1")
+        .await;
+    let first = world.hold(&tx, session, world.p1).await;
+    world.store(&tx, session, world.p1).await;
+    world
+        .set_status(&tx, session, TallyExecutionStatus::SUCCESS)
+        .await;
+    set_result_pdf(
+        &tx,
+        world.tenant,
+        world.event,
+        first,
+        world.p1,
+        None,
+        Uuid::new_v4(),
+    )
+    .await
+    .unwrap();
+    world.execution(&tx, session, None).await;
+    world
+        .set_status(&tx, session, TallyExecutionStatus::IN_PROGRESS)
+        .await;
+    assert_eq!(
+        record_released_initialization(&tx, world.tenant, world.event, first, world.p1)
+            .await
+            .unwrap(),
+        None
+    );
+
+    world.run(&tx, session, world.p1, "hash-2").await;
+    let second = world.hold(&tx, session, world.p1).await;
+    world.store(&tx, session, world.p1).await;
+    world
+        .set_status(&tx, session, TallyExecutionStatus::SUCCESS)
+        .await;
+    assert_eq!(
+        record_released_initialization(&tx, world.tenant, world.event, first, world.p1)
+            .await
+            .unwrap(),
+        None
+    );
+    assert!(
+        list_election_initializations(&tx, world.tenant, world.event)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(!world.initialized(&tx, world.p1).await);
+
+    let signed = Uuid::new_v4();
+    set_result_pdf(
+        &tx,
+        world.tenant,
+        world.event,
+        second,
+        world.p1,
+        None,
+        signed,
+    )
+    .await
+    .unwrap();
+    let record = record_released_initialization(&tx, world.tenant, world.event, second, world.p1)
+        .await
+        .unwrap();
+    let Some(InitializationRecord::Recorded(rows)) = record else {
+        panic!("the recount's released report recorded nothing: {record:?}");
+    };
+    assert_eq!(rows.len(), 2);
+    for row in &rows {
+        assert_eq!(row.results_event_id, Some(second));
+        assert_eq!(row.report_hash.as_deref(), Some("hash-2"));
+        assert_eq!(row.document_id, Some(signed));
+    }
+    assert!(world.initialized(&tx, world.p1).await);
 }
 
 /// The entries go through the signing log outbox once each, after the
