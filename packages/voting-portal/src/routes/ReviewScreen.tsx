@@ -101,6 +101,8 @@ import {ReviewContestFooter} from "../components/ReviewSummary/ReviewContestFoot
 import {ReviewSelectionSummary} from "../components/ReviewSummary/ReviewSelectionSummary"
 import UnfilledContestsDialog from "../components/UnfilledContestsDialog/UnfilledContestsDialog"
 import {getUnfilledContests, IUnfilledContest} from "../services/UnfilledContests"
+import {CaptureNotice} from "../components/CaptureProtection/CaptureNotice"
+import {CaptureGuard} from "../components/CaptureProtection/CaptureGuard"
 
 const StyledButton = styled(Button)`
     display: flex;
@@ -1167,13 +1169,18 @@ export const ReviewScreen: React.FC = () => {
                 errorSelectionState={errorSelectionState}
                 isDeclineToVote={isDeclineToVote}
                 isBlankBallot={isBlankBallot}
+                // The capture notice goes where the ballot screen has it, just before the
+                // contests.
                 summary={
-                    reviewSummary ? (
-                        <ReviewSelectionSummary
-                            summary={reviewSummary}
-                            defaultLanguage={defaultLanguageCode}
-                        />
-                    ) : undefined
+                    <>
+                        <CaptureNotice />
+                        {reviewSummary ? (
+                            <ReviewSelectionSummary
+                                summary={reviewSummary}
+                                defaultLanguage={defaultLanguageCode}
+                            />
+                        ) : null}
+                    </>
                 }
                 renderContestFooter={(contest) => {
                     const count = reviewSummary?.contests[contest.id]
@@ -1204,6 +1211,7 @@ export const ReviewScreen: React.FC = () => {
                     )
                 }
             >
+                <CaptureGuard />
                 <BallotIdHelpDialog
                     className="review-ballot-id-help-dialog"
                     handleClose={handleCloseDialogIdHelp}

@@ -151,6 +151,25 @@ const tagalogTranslation: TranslationType = {
                     "Ipinapakita ng pahinang ito ang mga dokumentong tutulong sa iyong bumoto. Gamitin ang Tab key upang lumipat sa mga ito at pindutin ang Enter sa button ng isang dokumento upang buksan ito. Gamitin ang button para bumalik sa listahan ng mga halalan.",
             },
         },
+        captureProtection: {
+            notice: {
+                title: "Lihim ang iyong balota",
+                text: "Huwag kumuha ng screenshot, screen recording, litrato o print ng iyong balota, at huwag itong ipakita kaninuman.",
+            },
+            reminders: {
+                screenshot:
+                    "Pakiusap, huwag kumuha ng screenshot ng iyong balota. Lihim ito: huwag itong kunan o ipakita kaninuman.",
+                print: "Hindi pinapayagan ang pag-print ng iyong balota. Lihim ito: huwag itong kunan o ipakita kaninuman.",
+                return: "Maligayang pagbabalik. Tandaan na lihim ang iyong balota: huwag itong kunan, litratuhan o ipakita kaninuman.",
+            },
+            close: "Isara",
+            watermark: "Lihim na balota · huwag kunan",
+            cover: {
+                title: "Nakatago ang iyong balota",
+                text: "Nananatili itong nakatago habang hindi ginagamit ang window na ito, at muling lalabas pagbalik mo.",
+            },
+            printBlocked: "Hindi pinapayagan ang pag-print ng balota.",
+        },
         a11y: {
             skipToContent: "Lumaktaw sa pangunahing nilalaman",
             helpAbout: "Tulong tungkol sa {{topic}}",
