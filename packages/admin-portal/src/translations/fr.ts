@@ -1689,6 +1689,15 @@ const frenchTranslation: TranslationType = {
                             "Enregistrements téléversés, ou la voix du navigateur à défaut",
                     },
                 },
+                screenCapturePolicy: {
+                    policyLabel: "Mesures contre la capture d'écran",
+                    options: {
+                        "disabled": "Aucune",
+                        "warn": "Avis, rappels et filigrane",
+                        "warn-and-mask":
+                            "Avis, rappels et filigrane ; le bulletin est masqué quand la fenêtre n'est pas utilisée et ne s'imprime pas",
+                    },
+                },
                 showCastVoteLogs: {
                     policyLabel: "Afficher les logs de vote",
                     options: {
