@@ -70,6 +70,7 @@ import {
 } from "./approvalReview"
 import {Muted} from "./approvalStyles"
 import {useSupportReferenceSearch} from "./useSupportReferenceSearch"
+import {useSupportReference} from "./useSupportReference"
 
 const StyledChip = styled(Chip)`
     margin: 4px;
@@ -128,6 +129,17 @@ const PostCell: React.FC<{record: Sequent_Backend_Applications}> = ({record}) =>
             {data.country && data.country !== post && <Muted>{data.country}</Muted>}
         </>
     )
+}
+
+/** The support reference the voter was given for this application. */
+const ReferenceLine: React.FC<{applicationId: Identifier}> = ({applicationId}) => {
+    const {t} = useTranslation()
+    const reference = useSupportReference(String(applicationId))
+    return reference ? (
+        <Muted sx={{display: "block", whiteSpace: "nowrap"}}>
+            {t("approvalsScreen.list.reference", {reference})}
+        </Muted>
+    ) : null
 }
 
 const ApprovalsList = ({
@@ -283,6 +295,7 @@ const ApprovalsList = ({
                             {applicantName(record) || t("approvalsScreen.list.unnamed")}
                         </CellTitle>
                         <Muted>{applicantData(record).email}</Muted>
+                        <ReferenceLine applicationId={record.id} />
                     </>
                 )}
             />

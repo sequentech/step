@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import {SigningAction} from "@/lib/signing/types"
+import {normalizeSupportReference} from "@/resources/Approvals/supportReference"
 import type {TFunction} from "i18next"
 import type {ILogMessage} from "./logMessage"
 
@@ -17,6 +18,12 @@ const decodeDetails = (value: string): Record<string, unknown> | null => {
     } catch {
         return null
     }
+}
+
+/** The support reference a voter approval's details name, when well formed. */
+const supportReference = (details: Record<string, unknown>): string | null => {
+    const value = details.support_reference
+    return typeof value === "string" && normalizeSupportReference(value) === value ? value : null
 }
 
 const signingKinds = new Set([
@@ -87,32 +94,40 @@ export const signingActivityDescription = (
         return ` ${t(`${row}.progress`, {approved: count, required})}`
     }
 
-    switch (kind) {
-        case "SigningRequestCreated":
-            return describe("created")
-        case "SigningRequestSigned":
-            return describe("approved") + progress(false)
-        case "SigningRequestCompleted":
-            return describe("quorum") + progress(true)
-        case "SigningActionExecuted":
-            // A USER record is informational even when the SYSTEM effect failed.
-            // Use the recorded request status, not the log severity or quorum count.
-            if (details.status === "executed" && head.log_type === "INFO") {
-                return describe("completed")
-            }
-            if (
-                details.status === "failed" &&
-                ((head.event_type === "USER" && head.log_type === "INFO") ||
-                    (head.event_type === "SYSTEM" && head.log_type === "ERROR"))
-            ) {
-                return describe("failed")
-            }
-            return null
-        case "SigningRequestCancelled":
-            return describe("cancelled")
-        case "SigningRequestExpired":
-            return describe("expired")
-        default:
-            return null
+    const sentence = (): string | null => {
+        switch (kind) {
+            case "SigningRequestCreated":
+                return describe("created")
+            case "SigningRequestSigned":
+                return describe("approved") + progress(false)
+            case "SigningRequestCompleted":
+                return describe("quorum") + progress(true)
+            case "SigningActionExecuted":
+                // A USER record is informational even when the SYSTEM effect failed.
+                // Use the recorded request status, not the log severity or quorum count.
+                if (details.status === "executed" && head.log_type === "INFO") {
+                    return describe("completed")
+                }
+                if (
+                    details.status === "failed" &&
+                    ((head.event_type === "USER" && head.log_type === "INFO") ||
+                        (head.event_type === "SYSTEM" && head.log_type === "ERROR"))
+                ) {
+                    return describe("failed")
+                }
+                return null
+            case "SigningRequestCancelled":
+                return describe("cancelled")
+            case "SigningRequestExpired":
+                return describe("expired")
+            default:
+                return null
+        }
     }
+    const described = sentence()
+    // Support finds an enrollment's approval by the reference its voter was given.
+    const reference = actionId === SigningAction.ApproveVoter ? supportReference(details) : null
+    return described && reference
+        ? `${described} · ${t(`${row}.reference`, {reference})}`
+        : described
 }

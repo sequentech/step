@@ -568,7 +568,7 @@ const englishTranslation = {
             systemKey: "Election event log key",
             boxKey: "Ballot box key",
             userLogs:
-                "A voter's own entries: sign-ins and messages. Their ballots are in the log under a pseudonym, so they never appear here; only a logged resolution links the two.",
+                "A voter's own entries: sign-ins, messages and the approval of their enrollment. Their ballots are in the log under a pseudonym, so they never appear here; only a logged resolution links the two.",
             ballotSection: "Ballot and pseudonym",
             admin: {
                 voterKey: "Voter key",
@@ -1622,6 +1622,7 @@ const englishTranslation = {
                     expired: "Signature request expired for {{action}}",
                     rejected: "Signature rejected",
                     progress: "({{approved}} of {{required}})",
+                    reference: "reference {{reference}}",
                 },
             },
             scheduledOutcome: {
@@ -3752,8 +3753,8 @@ const englishTranslation = {
         },
         keysGeneration: {
             serverCustody: {
-                stepUpRedirect: "Taking you to sign in again with your password…",
-                stepUpRequired: "Sign in again with your password to open your custody file.",
+                stepUpRedirect: "Taking you to sign in again with your second factor…",
+                stepUpRequired: "Sign in again with your second factor to open your custody file.",
                 signInAgain:
                     "Your sign-in no longer allows opening your custody file. Sign in again to continue.",
                 signInAgainButton: "Sign in again",
@@ -3771,11 +3772,11 @@ const englishTranslation = {
                 sealedKeysPending:
                     "Your custody file is still being prepared. Try again in a minute.",
                 sealedDownloadInstructions:
-                    "This custody file holds your trustee's keys, encrypted by the platform's HSM. It is useless without that HSM and a sign-in with your password. Keep two copies in separate safe places; without it your trustee cannot take part in a tally.",
+                    "This custody file holds your trustee's keys, encrypted by the platform's HSM. It is useless without that HSM and a sign-in with your second factor. Keep two copies in separate safe places; without it your trustee cannot take part in a tally.",
                 sealedUploadInstructions:
-                    "Upload your saved custody file. You will sign in again with your password, then the platform opens it and confirms your custody.",
+                    "Upload your saved custody file. You will sign in again with your second factor, then the platform opens it and confirms your custody.",
                 sealedTallyInstructions:
-                    "Upload the custody file saved during the key ceremony. You will sign in again with your password, then the platform opens it for this tally.",
+                    "Upload the custody file saved during the key ceremony. You will sign in again with your second factor, then the platform opens it for this tally.",
                 recoveryInstructions:
                     "If you imported this election event or lost the saved file, download its current custody file here. Save it, then upload it below.",
                 fileFormat: "Supported format: JSON",
@@ -3875,7 +3876,7 @@ const englishTranslation = {
                 sealedTwo:
                     "Keep two copies of your <strong>custody file</strong> in separate safe places.",
                 sealedThree:
-                    "<strong>Upload</strong> it back and sign in again with your password; your trustee server opens the keys and creates a signed custody proof. Complete any required approval signature.",
+                    "<strong>Upload</strong> it back and sign in again with your second factor; your trustee server opens the keys and creates a signed custody proof. Complete any required approval signature.",
             },
             downloadStep: {
                 sealing:
@@ -4431,7 +4432,7 @@ const englishTranslation = {
                 error_preview: "Error previewing publication",
                 diff: "Rendering all changes might make the page unresponsive. Are you sure you want to continue?",
                 confirmation:
-                    "The action you are about to perform is sensitive and requires confirmation. Please enter your password to proceed with {{action}}.",
+                    "The action you are about to perform is sensitive and requires confirmation. Please sign in again with your second factor to proceed with {{action}}.",
                 stopSealNotYet:
                     "You are about to stop voting period. {{holding}} Are you sure you want to continue?",
                 sealHolding_one:
@@ -4889,6 +4890,7 @@ const englishTranslation = {
                     title: "Nothing here",
                     text: "Enrollments with this status will appear here. Try another search or status.",
                 },
+                reference: "Reference {{reference}}",
                 searchHelp:
                     "A name, email or ID number, or the support reference the voter was given, such as Q5KW-8RFX.",
                 referenceError: "The support reference could not be looked up.",
@@ -4988,6 +4990,9 @@ const englishTranslation = {
                 compareJoint:
                     "For driver's licenses, seafarer's books and passports read by the scanner, first and middle name are compared together.",
                 applicationId: "Application ID",
+                supportReference: "Support reference",
+                enrolledVoter: "Enrolled voter",
+                openVoter: "Show this voter in the Voters tab",
                 copy: "Copy",
                 copied: "Copied",
                 approve: "Approve enrollment",
@@ -5895,7 +5900,7 @@ const englishTranslation = {
                 register: "Register my signing key",
                 phase: {
                     "setup-available":
-                        "Set up your signing key for this Post. First verify your password and one-time code.",
+                        "Set up your signing key for this Post. First verify your second factor.",
                     "waiting-for-setup-gold":
                         "Continue signing in to verify your identity for this setup.",
                     "setup-confirmation-required":
@@ -5909,11 +5914,11 @@ const englishTranslation = {
                 },
             },
             serverHeld: {
-                note: "The server signs with the signing key it holds for you. Before it signs, you sign in again with your password.",
+                note: "The server signs with the signing key it holds for you. Before it signs, you sign in again with your second factor.",
                 signingIn: "Signing in…",
                 signedWithKey: "With your server-held signing key",
                 freshLogin:
-                    "The server needs a more recent sign-in with your password. Sign again to sign in once more.",
+                    "The server needs a more recent sign-in with your second factor. Sign again to sign in once more.",
                 forbidden:
                     "This server doesn't sign with server-held keys. Close the request and open it again.",
                 signInError: "The sign-in couldn't start. Try again.",

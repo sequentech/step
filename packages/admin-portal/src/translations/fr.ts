@@ -1106,6 +1106,7 @@ const frenchTranslation: TranslationType = {
                     expired: "Demande de signature expirée pour {{action}}",
                     rejected: "Signature rejetée",
                     progress: "({{approved}} sur {{required}})",
+                    reference: "référence {{reference}}",
                 },
             },
             scheduledOutcome: {
@@ -3296,7 +3297,7 @@ const frenchTranslation: TranslationType = {
                 sealedTwo:
                     "Conservez deux copies de votre <strong>fichier de garde</strong> dans des lieux sûrs distincts.",
                 sealedThree:
-                    "<strong>Importez-le</strong> de nouveau et reconnectez-vous avec votre mot de passe ; votre serveur dépositaire ouvre les clés et crée une preuve de garde signée. Effectuez toute signature d’approbation requise.",
+                    "<strong>Importez-le</strong> de nouveau et reconnectez-vous avec votre second facteur ; votre serveur dépositaire ouvre les clés et crée une preuve de garde signée. Effectuez toute signature d’approbation requise.",
             },
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
@@ -3327,9 +3328,10 @@ const frenchTranslation: TranslationType = {
                     "Votre garde est déjà confirmée. Cette confirmation supplémentaire est facultative.",
             },
             serverCustody: {
-                stepUpRedirect: "Redirection vers une nouvelle connexion avec votre mot de passe…",
+                stepUpRedirect:
+                    "Redirection vers une nouvelle connexion avec votre second facteur…",
                 stepUpRequired:
-                    "Reconnectez-vous avec votre mot de passe pour ouvrir votre fichier de garde.",
+                    "Reconnectez-vous avec votre second facteur pour ouvrir votre fichier de garde.",
                 signInAgain:
                     "Votre connexion ne permet plus d’ouvrir votre fichier de garde. Reconnectez-vous pour continuer.",
                 signInAgainButton: "Se reconnecter",
@@ -3348,11 +3350,11 @@ const frenchTranslation: TranslationType = {
                 sealedKeysPending:
                     "Votre fichier de garde est encore en préparation. Réessayez dans une minute.",
                 sealedDownloadInstructions:
-                    "Ce fichier de garde contient les clés de votre dépositaire, chiffrées par le HSM de la plateforme. Il est inutilisable sans ce HSM et sans votre connexion avec mot de passe. Conservez deux copies dans des lieux sûrs distincts ; sans lui, votre dépositaire ne peut pas participer à un dépouillement.",
+                    "Ce fichier de garde contient les clés de votre dépositaire, chiffrées par le HSM de la plateforme. Il est inutilisable sans ce HSM et sans votre connexion avec le second facteur. Conservez deux copies dans des lieux sûrs distincts ; sans lui, votre dépositaire ne peut pas participer à un dépouillement.",
                 sealedUploadInstructions:
-                    "Importez votre fichier de garde enregistré. Vous vous reconnecterez avec votre mot de passe, puis la plateforme l’ouvrira et confirmera votre garde.",
+                    "Importez votre fichier de garde enregistré. Vous vous reconnecterez avec votre second facteur, puis la plateforme l’ouvrira et confirmera votre garde.",
                 sealedTallyInstructions:
-                    "Importez le fichier de garde conservé lors de la cérémonie des clés. Vous vous reconnecterez avec votre mot de passe, puis la plateforme l’ouvrira pour ce dépouillement.",
+                    "Importez le fichier de garde conservé lors de la cérémonie des clés. Vous vous reconnecterez avec votre second facteur, puis la plateforme l’ouvrira pour ce dépouillement.",
                 recoveryInstructions:
                     "Si vous avez importé cet événement électoral ou perdu le fichier enregistré, téléchargez ici son fichier de garde actuel. Enregistrez-le, puis téléversez-le ci-dessous.",
                 fileFormat: "Format accepté : JSON",
@@ -3960,7 +3962,7 @@ const frenchTranslation: TranslationType = {
                 error_preview: "Erreur lors de l'aperçu de la publication",
                 diff: "Afficher tous les changements pourrait rendre la page non réactive. Êtes-vous sûr de vouloir continuer ?",
                 confirmation:
-                    "L'action que vous êtes sur le point d'effectuer est sensible et nécessite une confirmation. Veuillez entrer votre mot de passe pour continuer avec {{action}}.",
+                    "L'action que vous êtes sur le point d'effectuer est sensible et nécessite une confirmation. Veuillez vous reconnecter avec votre second facteur pour continuer avec {{action}}.",
                 stopSealNotYet:
                     "Vous êtes sur le point d'arrêter la période de vote. {{holding}} Êtes-vous sûr de vouloir continuer ?",
                 sealHolding_one:
@@ -4429,6 +4431,7 @@ const frenchTranslation: TranslationType = {
                     title: "Rien ici",
                     text: "Les inscriptions ayant ce statut apparaîtront ici. Essayez une autre recherche ou un autre statut.",
                 },
+                reference: "Référence {{reference}}",
                 searchHelp:
                     "Un nom, une adresse e-mail ou un numéro d'identité, ou la référence d'assistance donnée à l'électeur, par exemple Q5KW-8RFX.",
                 referenceError: "La référence d'assistance n'a pas pu être recherchée.",
@@ -4534,6 +4537,9 @@ const frenchTranslation: TranslationType = {
                 compareJoint:
                     "Pour les permis de conduire, les livrets de marin et les passeports lus par le scanner, le prénom et le deuxième prénom sont comparés ensemble.",
                 applicationId: "ID de la demande",
+                supportReference: "Référence d'assistance",
+                enrolledVoter: "Électeur inscrit",
+                openVoter: "Afficher cet électeur dans l'onglet Électeurs",
                 copy: "Copier",
                 copied: "Copié",
                 approve: "Approuver l'inscription",
@@ -5461,7 +5467,7 @@ const frenchTranslation: TranslationType = {
                 register: "Enregistrer ma clé de signature",
                 phase: {
                     "setup-available":
-                        "Configurez votre clé de signature pour ce poste. Vérifiez d’abord votre mot de passe et le code à usage unique.",
+                        "Configurez votre clé de signature pour ce poste. Vérifiez d’abord votre second facteur.",
                     "waiting-for-setup-gold":
                         "Poursuivez la connexion pour vérifier votre identité avant la configuration.",
                     "setup-confirmation-required":

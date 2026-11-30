@@ -1097,6 +1097,7 @@ const basqueTranslation: TranslationType = {
                     expired: "Sinadura-eskaera iraungi da: {{action}}",
                     rejected: "Sinadura baztertu da",
                     progress: "({{approved}} / {{required}})",
+                    reference: "erreferentzia: {{reference}}",
                 },
             },
             scheduledOutcome: {
@@ -3256,7 +3257,7 @@ const basqueTranslation: TranslationType = {
                 sealedTwo:
                     "Gorde zure <strong>zaintza-fitxategiaren</strong> bi kopia leku seguru desberdinetan.",
                 sealedThree:
-                    "<strong>Kargatu</strong> berriro fitxategia eta hasi saioa berriz pasahitzarekin; zure zaindariaren zerbitzariak gakoak irekitzen ditu eta sinatutako zaintza-froga sortzen du. Egin eskatzen den onarpen-sinadura, halakorik bada.",
+                    "<strong>Kargatu</strong> berriro fitxategia eta hasi saioa berriz bigarren faktorearekin; zure zaindariaren zerbitzariak gakoak irekitzen ditu eta sinatutako zaintza-froga sortzen du. Egin eskatzen den onarpen-sinadura, halakorik bada.",
             },
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
@@ -3286,9 +3287,9 @@ const basqueTranslation: TranslationType = {
                     "Zure zaintza dagoeneko berretsita dago. Berrespen gehigarri hau aukerakoa da.",
             },
             serverCustody: {
-                stepUpRedirect: "Saioa berriro hastera zaramatzagu, pasahitzarekin…",
+                stepUpRedirect: "Saioa berriro hastera zaramatzagu, bigarren faktorearekin…",
                 stepUpRequired:
-                    "Hasi saioa berriro pasahitzarekin, zure zaintza-fitxategia irekitzeko.",
+                    "Hasi saioa berriro bigarren faktorearekin, zure zaintza-fitxategia irekitzeko.",
                 signInAgain:
                     "Zure saioak ez du jada zure zaintza-fitxategia irekitzen uzten. Hasi saioa berriro jarraitzeko.",
                 signInAgainButton: "Hasi saioa berriro",
@@ -3307,11 +3308,11 @@ const basqueTranslation: TranslationType = {
                 sealedKeysPending:
                     "Zure zaintza-fitxategia prestatzen ari dira oraindik. Saiatu berriro minutu bat barru.",
                 sealedDownloadInstructions:
-                    "Zaintza-fitxategi honek zure zaindariaren gakoak ditu, plataformaren HSMak zifratuta. Ez du balio HSM hori gabe eta pasahitzarekin hasitako zure saioa gabe. Gorde bi kopia leku seguru desberdinetan; hura gabe zure zaindariak ezin izango du zenbaketa batean parte hartu.",
+                    "Zaintza-fitxategi honek zure zaindariaren gakoak ditu, plataformaren HSMak zifratuta. Ez du balio HSM hori gabe eta bigarren faktorearekin hasitako zure saioa gabe. Gorde bi kopia leku seguru desberdinetan; hura gabe zure zaindariak ezin izango du zenbaketa batean parte hartu.",
                 sealedUploadInstructions:
-                    "Kargatu gordetako zaintza-fitxategia. Saioa berriro hasiko duzu pasahitzarekin; ondoren plataformak fitxategia irekiko du eta zure zaintza berretsiko du.",
+                    "Kargatu gordetako zaintza-fitxategia. Saioa berriro hasiko duzu bigarren faktorearekin; ondoren plataformak fitxategia irekiko du eta zure zaintza berretsiko du.",
                 sealedTallyInstructions:
-                    "Kargatu gakoen zeremonian gordetako zaintza-fitxategia. Saioa berriro hasiko duzu pasahitzarekin; ondoren plataformak fitxategia irekiko du zenbaketa honetarako.",
+                    "Kargatu gakoen zeremonian gordetako zaintza-fitxategia. Saioa berriro hasiko duzu bigarren faktorearekin; ondoren plataformak fitxategia irekiko du zenbaketa honetarako.",
                 recoveryInstructions:
                     "Hauteskunde-ekitaldi hau inportatu baduzu edo gordetako fitxategia galdu baduzu, deskargatu hemen egungo zaintza-fitxategia. Gorde eta gero igo behean.",
                 fileFormat: "Onartutako formatua: JSON",
@@ -3914,7 +3915,7 @@ const basqueTranslation: TranslationType = {
                 error_preview: "Errorea argitalpena aurreikusterakoan",
                 diff: "Aldaketa guztiak errendatzeak orria erantzunik gabe utzi dezake. Ziur zaude jarraitu nahi duzula?",
                 confirmation:
-                    "Egiteko saiatzen ari zaren ekintza sentikorra da eta berrespena behar du. Mesedez, sartu zure pasahitza {{action}} ekintzarekin jarraitzeko.",
+                    "Egiteko saiatzen ari zaren ekintza sentikorra da eta berrespena behar du. Mesedez, hasi saioa berriro bigarren faktorearekin {{action}} ekintzarekin jarraitzeko.",
                 stopSealNotYet:
                     "Bozketa aldia gelditzera zoaz. {{holding}} Ziur zaude jarraitu nahi duzula?",
                 sealHolding_one:
@@ -4377,6 +4378,7 @@ const basqueTranslation: TranslationType = {
                     title: "Ez dago ezer hemen",
                     text: "Egoera hau duten izen-emateak hemen agertuko dira. Saiatu beste bilaketa edo egoera batekin.",
                 },
+                reference: "Erreferentzia: {{reference}}",
                 searchHelp:
                     "Izen bat, helbide elektroniko bat edo identifikazio-zenbaki bat, edo hautesleari emandako laguntza-erreferentzia, adibidez Q5KW-8RFX.",
                 referenceError: "Ezin izan da laguntza-erreferentzia bilatu.",
@@ -4482,6 +4484,9 @@ const basqueTranslation: TranslationType = {
                 compareJoint:
                     "Gidabaimenetan, itsasgizon-liburuetan eta eskanerrak irakurritako pasaporteetan, izena eta bigarren izena batera alderatzen dira.",
                 applicationId: "Eskaeraren IDa",
+                supportReference: "Laguntza-erreferentzia",
+                enrolledVoter: "Izena emandako hautesle",
+                openVoter: "Erakutsi hautesle hau Bozkatzaileak fitxan",
                 copy: "Kopiatu",
                 copied: "Kopiatuta",
                 approve: "Onartu izen-ematea",
@@ -5397,7 +5402,7 @@ const basqueTranslation: TranslationType = {
                 register: "Erregistratu nire sinadura-gakoa",
                 phase: {
                     "setup-available":
-                        "Konfiguratu postu honetako sinadura-gakoa. Lehenik, egiaztatu pasahitza eta erabilera bakarreko kodea.",
+                        "Konfiguratu postu honetako sinadura-gakoa. Lehenik, egiaztatu bigarren faktorea.",
                     "waiting-for-setup-gold":
                         "Jarraitu saioa hasten konfigurazio honetarako zure identitatea egiaztatzeko.",
                     "setup-confirmation-required":

@@ -448,6 +448,28 @@ export const voterName = (voter: IRegistryVoter): string =>
         .filter((part) => part)
         .join(" ") || text(voter.username)
 
+/** "Juan Dela Cruz (jdelacruz)", or the username of a voter without a name. */
+export const voterNameAndUsername = (voter: IRegistryVoter): string => {
+    const name = voterName(voter)
+    const username = text(voter.username)
+    return !username || name === username ? name : `${name} (${username})`
+}
+
+/** An application stored under no voter yet. */
+const NO_APPLICANT = "null"
+
+/** The voter an approved application enrolled; `null` until one is. */
+export const enrolledVoterId = (
+    application: IApplication & {applicant_id?: string | null}
+): string | null => {
+    const id = text(application.applicant_id)
+    return String(application.status ?? "").toUpperCase() === IApplicationsStatus.ACCEPTED &&
+        id &&
+        id !== NO_APPLICANT
+        ? id
+        : null
+}
+
 /** "the first name is “Juan Carlos” on the enrollment and “Juan” in the registry". */
 export function differenceText(
     detail: IComparedDetail,

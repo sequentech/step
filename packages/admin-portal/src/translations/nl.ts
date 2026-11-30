@@ -1108,6 +1108,7 @@ const dutchTranslation: TranslationType = {
                     expired: "Handtekeningverzoek verlopen voor {{action}}",
                     rejected: "Handtekening geweigerd",
                     progress: "({{approved}} van {{required}})",
+                    reference: "referentie {{reference}}",
                 },
             },
             scheduledOutcome: {
@@ -3277,7 +3278,7 @@ const dutchTranslation: TranslationType = {
                 sealedTwo:
                     "Bewaar twee kopieën van uw <strong>bewaringsbestand</strong> op verschillende veilige plaatsen.",
                 sealedThree:
-                    "<strong>Upload</strong> het bestand weer en meld u opnieuw aan met uw wachtwoord; uw trusteeserver opent de sleutels en maakt een ondertekend bewijs van bewaring. Voltooi een eventueel vereiste goedkeuringshandtekening.",
+                    "<strong>Upload</strong> het bestand weer en meld u opnieuw aan met uw tweede factor; uw trusteeserver opent de sleutels en maakt een ondertekend bewijs van bewaring. Voltooi een eventueel vereiste goedkeuringshandtekening.",
             },
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
@@ -3308,9 +3309,10 @@ const dutchTranslation: TranslationType = {
                     "Uw bewaring is al bevestigd. Deze aanvullende bevestiging is optioneel.",
             },
             serverCustody: {
-                stepUpRedirect: "U wordt doorgestuurd om opnieuw aan te melden met uw wachtwoord…",
+                stepUpRedirect:
+                    "U wordt doorgestuurd om opnieuw aan te melden met uw tweede factor…",
                 stepUpRequired:
-                    "Meld u opnieuw aan met uw wachtwoord om uw bewaringsbestand te openen.",
+                    "Meld u opnieuw aan met uw tweede factor om uw bewaringsbestand te openen.",
                 signInAgain:
                     "Met uw aanmelding kan uw bewaringsbestand niet meer worden geopend. Meld u opnieuw aan om verder te gaan.",
                 signInAgainButton: "Opnieuw aanmelden",
@@ -3329,11 +3331,11 @@ const dutchTranslation: TranslationType = {
                 sealedKeysPending:
                     "Uw bewaringsbestand wordt nog voorbereid. Probeer het over een minuut opnieuw.",
                 sealedDownloadInstructions:
-                    "Dit bewaringsbestand bevat de sleutels van uw trustee, versleuteld door de HSM van het platform. Zonder die HSM en uw aanmelding met wachtwoord is het onbruikbaar. Bewaar twee kopieën op verschillende veilige plaatsen; zonder dit bestand kan uw trustee niet aan een telling deelnemen.",
+                    "Dit bewaringsbestand bevat de sleutels van uw trustee, versleuteld door de HSM van het platform. Zonder die HSM en uw aanmelding met de tweede factor is het onbruikbaar. Bewaar twee kopieën op verschillende veilige plaatsen; zonder dit bestand kan uw trustee niet aan een telling deelnemen.",
                 sealedUploadInstructions:
-                    "Upload uw opgeslagen bewaringsbestand. U meldt zich opnieuw aan met uw wachtwoord; daarna opent het platform het bestand en bevestigt het uw bewaring.",
+                    "Upload uw opgeslagen bewaringsbestand. U meldt zich opnieuw aan met uw tweede factor; daarna opent het platform het bestand en bevestigt het uw bewaring.",
                 sealedTallyInstructions:
-                    "Upload het bewaringsbestand dat u tijdens de sleutelceremonie hebt bewaard. U meldt zich opnieuw aan met uw wachtwoord; daarna opent het platform het bestand voor deze telling.",
+                    "Upload het bewaringsbestand dat u tijdens de sleutelceremonie hebt bewaard. U meldt zich opnieuw aan met uw tweede factor; daarna opent het platform het bestand voor deze telling.",
                 recoveryInstructions:
                     "Als u deze verkiezing hebt geïmporteerd of het opgeslagen bestand kwijt bent, download dan hier het huidige bewaringsbestand. Sla het op en upload het hieronder.",
                 fileFormat: "Ondersteund formaat: JSON",
@@ -3939,7 +3941,7 @@ const dutchTranslation: TranslationType = {
                 error_preview: "Fout bij voorbeeldweergave publicatie",
                 diff: "Het weergeven van alle wijzigingen kan de pagina traag maken. Weet u zeker dat u wilt doorgaan?",
                 confirmation:
-                    "De actie die u gaat uitvoeren is gevoelig en vereist bevestiging. Voer uw wachtwoord in om door te gaan met {{action}}.",
+                    "De actie die u gaat uitvoeren is gevoelig en vereist bevestiging. Meld u opnieuw aan met uw tweede factor om door te gaan met {{action}}.",
                 stopSealNotYet:
                     "U staat op het punt de stemperiode te stoppen. {{holding}} Weet u zeker dat u wilt doorgaan?",
                 sealHolding_one:
@@ -4401,6 +4403,7 @@ const dutchTranslation: TranslationType = {
                     title: "Hier staat niets",
                     text: "Inschrijvingen met deze status verschijnen hier. Probeer een andere zoekopdracht of status.",
                 },
+                reference: "Referentie {{reference}}",
                 searchHelp:
                     "Een naam, e-mailadres of identiteitsnummer, of de ondersteuningsreferentie die de kiezer kreeg, zoals Q5KW-8RFX.",
                 referenceError: "De ondersteuningsreferentie kon niet worden opgezocht.",
@@ -4506,6 +4509,9 @@ const dutchTranslation: TranslationType = {
                 compareJoint:
                     "Bij rijbewijzen, zeemansboekjes en door de scanner gelezen paspoorten worden voornaam en tweede naam samen vergeleken.",
                 applicationId: "Aanvraag-ID",
+                supportReference: "Ondersteuningsreferentie",
+                enrolledVoter: "Ingeschreven kiezer",
+                openVoter: "Deze kiezer tonen op het tabblad Kiezers",
                 copy: "Kopiëren",
                 copied: "Gekopieerd",
                 approve: "Inschrijving goedkeuren",
@@ -5434,7 +5440,7 @@ const dutchTranslation: TranslationType = {
                 register: "Mijn ondertekeningssleutel registreren",
                 phase: {
                     "setup-available":
-                        "Stel uw ondertekeningssleutel voor deze post in. Verifieer eerst uw wachtwoord en eenmalige code.",
+                        "Stel uw ondertekeningssleutel voor deze post in. Verifieer eerst uw tweede factor.",
                     "waiting-for-setup-gold":
                         "Ga verder met aanmelden om uw identiteit voor deze instelling te verifiëren.",
                     "setup-confirmation-required":

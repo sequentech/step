@@ -90,7 +90,7 @@ export const Sealed: Story = {
         expect(canvas.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
             "Download the custody file.",
             "Keep two copies of your custody file in separate safe places.",
-            "Upload it back and sign in again with your password; your trustee server opens the keys and creates a signed custody proof. Complete any required approval signature.",
+            "Upload it back and sign in again with your second factor; your trustee server opens the keys and creates a signed custody proof. Complete any required approval signature.",
         ])
         expect(args.goNext).not.toHaveBeenCalled()
         expect(graphql.calls).toEqual([])

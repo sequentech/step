@@ -24,8 +24,10 @@ use crate::postgres::signing_actions::{
     ApplicationForSigning,
 };
 use crate::services::application::{confirm_application, get_group_names};
-use crate::services::database::get_keycloak_pool;
+use crate::services::database::{get_keycloak_pool, try_get_keycloak_pool};
+use crate::services::messaging::insights::support_reference;
 use crate::services::signing::guard::{GuardOutcome, GuardRequest, RequestScope};
+use crate::services::signing::log::StepSubject;
 use crate::services::signing::requests::cancel_request;
 use crate::services::signing::{InvalidReason, SigningCaller, SigningError, SigningResult};
 use crate::services::users::check_is_user_verified;
@@ -35,8 +37,13 @@ use deadpool_postgres::Transaction;
 use sequent_core::services::keycloak::{get_event_realm, get_tenant_realm};
 use sequent_core::signing::{ApplicationDecision, CancelReason, SigningAction};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
+use std::time::Duration;
+use tracing::warn;
 use uuid::Uuid;
+
+/// How long a log step waits for Keycloak to name the voter it is about.
+const VOTER_LOOKUP_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// What an approve-voter request signs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +61,74 @@ pub struct VoterApprovalSubject {
     pub reason: String,
     /// The registry record: "Last, First (username)".
     pub registry_record: String,
+}
+
+/// What an approve-voter request signs, `None` for any other request.
+pub fn voter_approval(request: &SigningRequestRow) -> Option<VoterApprovalSubject> {
+    if request.action != SigningAction::ApproveVoter {
+        return None;
+    }
+    match subject_of(request) {
+        Ok(subject) => Some(subject),
+        Err(error) => {
+            warn!(request_id = %request.id,
+                "Could not read what an approve-voter request signs: {error:#}");
+            None
+        }
+    }
+}
+
+/// What the steps of a voter approval log besides the request's details: the
+/// application, and the support reference its voter was given for it.
+pub fn approval_log_details(subject: &VoterApprovalSubject) -> Map<String, Value> {
+    let mut details = Map::new();
+    details.insert("application_id".into(), json!(subject.application_id));
+    if let Ok(application_id) = Uuid::parse_str(&subject.application_id) {
+        details.insert(
+            "support_reference".into(),
+            json!(support_reference(&application_id)),
+        );
+    }
+    details
+}
+
+/// The voter a voter approval admits, whom its steps' SYSTEM entries name:
+/// the registry record it signs, with the username Keycloak has for it.
+pub async fn admitted_voter(
+    tenant_id: Uuid,
+    election_event_id: Uuid,
+    subject: &VoterApprovalSubject,
+) -> StepSubject {
+    let realm = get_event_realm(&tenant_id.to_string(), &election_event_id.to_string());
+    let lookup = async {
+        let mut client = try_get_keycloak_pool()
+            .await?
+            .get()
+            .await
+            .map_err(|error| anyhow!("Error getting the Keycloak client: {error:?}"))?;
+        let transaction = client.transaction().await?;
+        let names =
+            registry_user_names(&transaction, &realm, &subject.applicant_registry_id).await?;
+        transaction.rollback().await?;
+        Ok::<_, anyhow::Error>(names.and_then(|(_, _, username)| username))
+    };
+    let username = match tokio::time::timeout(VOTER_LOOKUP_TIMEOUT, lookup).await {
+        Ok(Ok(username)) => username,
+        Ok(Err(error)) => {
+            warn!(%tenant_id, %election_event_id,
+                "Could not read the username of the voter a signing step is about: {error:#}");
+            None
+        }
+        Err(_) => {
+            warn!(%tenant_id, %election_event_id,
+                "Timed out reading the username of the voter a signing step is about");
+            None
+        }
+    };
+    StepSubject {
+        user_id: subject.applicant_registry_id.clone(),
+        username,
+    }
 }
 
 /// How a registry record reads.

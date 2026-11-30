@@ -44,11 +44,14 @@ const isLike = (value: unknown): value is {IsLike: string} =>
 
 /**
  * Whether a registry voter passes a lookup as the users service answers it:
- * `{IsLike}` finds the text inside a column, and `attributes` compares each
- * attribute's value.
+ * `{IsLike}` finds the text inside a column, `attributes` compares each
+ * attribute's value, and `user_ids` keeps the voters it names.
  */
 function voterMatches(voter: RaRecord, filter: Record<string, unknown> = {}) {
     return Object.entries(filter).every(([key, expected]) => {
+        if (key === "user_ids" && Array.isArray(expected)) {
+            return expected.includes(voter.id)
+        }
         if (isLike(expected)) {
             return String(voter[key] ?? "")
                 .toLowerCase()
@@ -69,9 +72,13 @@ export function withServiceFilters(provider: DataProvider): DataProvider {
         ...provider,
         getList: async (resource: string, params: GetListParams) => {
             if (resource === "user") {
-                const page = await provider.getList(resource, params)
-                const data = page.data.filter((voter) => voterMatches(voter, params.filter))
-                return {data, total: data.length}
+                const all = await provider.getList(resource, {
+                    ...params,
+                    pagination: {page: 1, perPage: Number.MAX_SAFE_INTEGER},
+                })
+                const data = all.data.filter((voter) => voterMatches(voter, params.filter))
+                const {page = 1, perPage = data.length} = params.pagination ?? {}
+                return {data: data.slice((page - 1) * perPage, page * perPage), total: data.length}
             }
             const page = await provider.getList(resource, {
                 ...params,
