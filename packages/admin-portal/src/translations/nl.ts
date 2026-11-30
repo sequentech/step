@@ -1686,6 +1686,15 @@ const dutchTranslation: TranslationType = {
                             "Geüploade opnamen, of de stem van de browser waar er geen is",
                     },
                 },
+                screenCapturePolicy: {
+                    policyLabel: "Maatregelen tegen schermopnames",
+                    options: {
+                        "disabled": "Geen",
+                        "warn": "Melding, herinneringen en watermerk",
+                        "warn-and-mask":
+                            "Melding, herinneringen en watermerk; het stembiljet wordt afgedekt als het venster niet in gebruik is en wordt niet afgedrukt",
+                    },
+                },
                 showCastVoteLogs: {
                     policyLabel: "Logboeken stemmen tonen",
                     options: {

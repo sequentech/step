@@ -1695,6 +1695,15 @@ const tagalogTranslation: TranslationType = {
                             "Mga in-upload na recording, o ang boses ng browser kung wala",
                     },
                 },
+                screenCapturePolicy: {
+                    policyLabel: "Mga hakbang laban sa screen capture",
+                    options: {
+                        "disabled": "Wala",
+                        "warn": "Paalala, mga pagpapaalala at watermark",
+                        "warn-and-mask":
+                            "Paalala, mga pagpapaalala at watermark; tinatakpan ang balota kapag hindi ginagamit ang window at hindi ito naipi-print",
+                    },
+                },
                 showCastVoteLogs: {
                     policyLabel: "Patakaran sa Ipakita ng mga Log ng Pagboto",
                     options: {

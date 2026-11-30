@@ -70,6 +70,7 @@ import {
     isValidChecksAvailableUntil,
     EVoterAccessibilitySettingsPolicy,
     EAudioInstructionsPolicy,
+    EScreenCapturePolicy,
     EElectionEventDecodedBallots,
     EElectionEventCeremoniesPolicy,
     EElectionEventAutomaticRecountPolicy,
@@ -892,6 +893,13 @@ export const EditElectionEventDataForm: React.FC<{
         return Object.values(EAudioInstructionsPolicy).map((value) => ({
             id: value,
             name: t(`electionEventScreen.field.audioInstructionsPolicy.options.${value}`),
+        }))
+    }
+
+    const screenCapturePolicyChoices = (): Array<EnumChoice<EScreenCapturePolicy>> => {
+        return Object.values(EScreenCapturePolicy).map((value) => ({
+            id: value,
+            name: t(`electionEventScreen.field.screenCapturePolicy.options.${value}`),
         }))
     }
 
@@ -1749,6 +1757,16 @@ export const EditElectionEventDataForm: React.FC<{
                             }
                             label={String(
                                 t("electionEventScreen.field.audioInstructionsPolicy.policyLabel")
+                            )}
+                        />
+                        <SelectInput
+                            disabled={!canEdit}
+                            source="presentation.screen_capture_policy"
+                            choices={screenCapturePolicyChoices()}
+                            validate={required()}
+                            defaultValue={EScreenCapturePolicy.DISABLED}
+                            label={String(
+                                t("electionEventScreen.field.screenCapturePolicy.policyLabel")
                             )}
                         />
                         <FormDataConsumer>

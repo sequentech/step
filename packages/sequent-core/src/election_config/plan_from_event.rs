@@ -34,12 +34,14 @@ use super::architect::{
     PlannedElection, PlannedIvr, PlannedVoter, Translated, BLUEPRINT_VERSION,
 };
 use super::build::{
-    IVR_CONFIG_COLUMN, IVR_I18N_COLUMN, IVR_PHONE_COLUMN, IVR_PROMPTS_COLUMN,
+    named_presentation_value, BALLOT_IDENTITY_KEY, IVR_CONFIG_COLUMN,
+    IVR_I18N_COLUMN, IVR_PHONE_COLUMN, IVR_PROMPTS_COLUMN,
 };
 use super::plan_from_workbook::ReadPlan;
 use super::policy::{Behaviour, Overrides};
 use super::problem::{Code, Problem, Report};
 use super::validate::ALLOW_EARLY_VOTING;
+use crate::ballot::SCREEN_CAPTURE_POLICY_KEY;
 use crate::types::ceremonies::CeremoniesPolicy;
 use crate::util::version::VERSION_KEY;
 
@@ -182,13 +184,7 @@ pub fn plan_from_event(document: &Value) -> Result<ReadPlan, Report> {
     // no base export, and would then build as a new, pseudonymous event.
     // Identity is immutable, and an event that names none predates the
     // setting: the platform reads that absence as voter-id.
-    let mode = presentation
-        .get("ballot_identity")
-        .filter(|mode| match mode {
-            Value::Null => false,
-            Value::String(text) => !text.trim().is_empty(),
-            _ => true,
-        })
+    let mode = named_presentation_value(&presentation, BALLOT_IDENTITY_KEY)
         .cloned()
         .unwrap_or_else(|| {
             serde_json::json!(
@@ -196,8 +192,22 @@ pub fn plan_from_event(document: &Value) -> Result<ReadPlan, Report> {
             )
         });
     plan.columns
-        .entry("presentation.ballot_identity".to_string())
+        .entry(format!("presentation.{BALLOT_IDENTITY_KEY}"))
         .or_insert(mode);
+
+    // The event's screen-capture deterrents, stated on its row for the same
+    // reason: rebuilt as a new event, it would get the deterrents a new
+    // configuration starts with. An event that names none predates the
+    // setting, and the platform reads that absence as disabled.
+    let screen_capture =
+        named_presentation_value(&presentation, SCREEN_CAPTURE_POLICY_KEY)
+            .cloned()
+            .unwrap_or_else(|| {
+                serde_json::json!(crate::ballot::ScreenCapturePolicy::Disabled)
+            });
+    plan.columns
+        .entry(format!("presentation.{SCREEN_CAPTURE_POLICY_KEY}"))
+        .or_insert(screen_capture);
 
     if plan.external_id.is_empty() {
         // **Derived rather than left blank.** An export without one is ordinary —
