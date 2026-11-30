@@ -45,7 +45,7 @@ use windmill::services::signing::actions::voter::{
     approve, cancel_for_rejection, gate_voter_approval, VoterApprover,
 };
 use windmill::services::signing::actions::voting::scheduled_change_needs_signatures;
-use windmill::services::signing::actions::{EffectProgress, EffectRefused};
+use windmill::services::signing::actions::{executors, EffectProgress, EffectRefused};
 use windmill::services::signing::guard::GuardOutcome;
 use windmill::services::signing::log::{stage, LogScope, LogStep, SystemOutcome};
 use windmill::services::signing::{InvalidReason, SigningCaller, SigningError, SigningResult};
@@ -709,6 +709,78 @@ async fn a_configuration_version_signs_each_rule_before_and_after() {
             .await;
         assert_eq!(request.config_revision.as_deref(), Some("1"));
     }
+}
+
+#[tokio::test]
+async fn only_the_posts_own_people_start_and_sign_its_configuration_version() {
+    let w = world("madrid-pe").await;
+    w.rule(
+        SigningAction::ApproveConfiguration,
+        2,
+        RequesterSigning::Allowed,
+        None,
+    )
+    .await;
+    publication(&w, true, true, Some(w.post)).await;
+    let current = publication(&w, false, true, Some(w.post)).await;
+
+    // Publishing one election, but not this Post's: refused at the start.
+    let outsider = caller(
+        "outsider",
+        &[Permissions::PUBLISH_ELECTION_WRITE],
+        &["other-post"],
+    );
+    assert!(matches!(
+        publication_gate(&w, &outsider, &current.to_string()).await,
+        Err(SigningError::Forbidden(_))
+    ));
+    assert_eq!(request_count(&w).await, 0);
+
+    // The Post's own publisher starts it, for the Post.
+    let who = caller(
+        "board-member",
+        &[Permissions::PUBLISH_ELECTION_WRITE],
+        &[w.label.as_str()],
+    );
+    let id = waiting_id(publication_gate(&w, &who, &current.to_string()).await);
+    assert_eq!(w.request(id).await.election_id, Some(w.post));
+
+    // A configuration signer of another Post can't sign it.
+    let certificate = cert_with_pem(
+        "other-signer",
+        "other-signer",
+        "other-signer",
+        &real_pem("Other SBEI"),
+    );
+    w.register("other-signer", &certificate, None).await;
+    let other_signer = caller(
+        "other-signer",
+        &[SigningAction::ApproveConfiguration.sign_permission()],
+        &["other-post"],
+    );
+    let dispatched = Dispatched::default();
+    let services = services(
+        FakeVerifier::knowing(&[&certificate]),
+        executors(std::sync::Arc::new(dispatched.clone())),
+    );
+    assert!(matches!(
+        w.sign(&services, &other_signer, id, &certificate, at(1))
+            .await,
+        Err(SigningError::Forbidden(_))
+    ));
+    assert!(w.approvals(id).await.is_empty());
+
+    // The Post's own signers can.
+    sign_all(
+        &w,
+        SigningAction::ApproveConfiguration,
+        id,
+        2,
+        "sbei",
+        &dispatched,
+    )
+    .await;
+    assert_eq!(w.approvals(id).await.len(), 2);
 }
 
 #[tokio::test]
