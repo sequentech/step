@@ -11,9 +11,10 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 The ballot screen and the review screen of the Voting Portal show how the voter is voting. A
 screenshot, a screen recording or a printout of them can be shown to someone else as proof of
-a vote, which is what vote buying and coercion rely on. The screen-capture deterrents remind
-every voter that the ballot is secret, mark the ballot screens with that rule, and close the
-ways of capturing or printing the ballot that a web page can close.
+a vote, which is what vote buying and coercion rely on. At `warn`, the screen-capture
+deterrents tell the voter the ballot is secret and mark the ballot screens with that rule. At
+`warn-and-mask` they also cover the ballot while the window is not in use and keep it off
+paper.
 
 A web page cannot prevent every capture. This page describes what each control does, what it
 cannot do and the risks that remain, so that an election authority can decide what else it
@@ -23,15 +24,15 @@ needs outside the Voting Portal.
 
 ## Summary
 
-| Control | Policy | What it does | What it cannot do |
-|---|---|---|---|
-| [Display-capture permission policy](#display-capture-permission-policy) | Always on | The portal's pages, and frames inside them, cannot start a screen capture through the browser. | Stop captures made by the operating system, other applications, other websites or extensions. |
-| [Notice](#notice) | `warn`, `warn-and-mask` | Tells the voter, before the ballot and while voting, that the ballot is secret and must not be captured. | Stop a voter who decides to capture it. |
-| [Reminders](#reminders) | `warn`, `warn-and-mask` | Reminds the voter after a PrintScreen key press and on returning to the page. | Detect screenshot shortcuts that the operating system handles itself. |
-| [Watermark](#watermark) | `warn`, `warn-and-mask` | Writes the rule over the ballot and review screens, so that it is part of any capture of them. | Survive cropping or editing, or tell who took a capture: by design, it identifies no one. |
-| [Cover](#cover-while-the-page-is-hidden-or-unfocused) | `warn-and-mask` | Hides the ballot while the page is hidden or the window does not have the focus. | Hide the ballot from a capture taken while the page still has the focus. |
-| [Print block](#print-block) | `warn-and-mask` | The ballot and review screens print only a line saying that printing the ballot is not allowed. | Stop a screenshot or photo from being printed later. |
-| [Clipboard overwrite](#clipboard-overwrite-after-printscreen) | `warn-and-mask` | Empties the clipboard after a PrintScreen key press, removing the screenshot the key can put there. | Remove a screenshot saved as a file, or one taken afterwards. |
+| Control                                                                 | Policy                  | What it does                                                                                             | What it cannot do                                                                             |
+| ----------------------------------------------------------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| [Display-capture permission policy](#display-capture-permission-policy) | Always on               | The portal's pages, and frames inside them, cannot start a screen capture through the browser.           | Stop captures made by the operating system, other applications, other websites or extensions. |
+| [Notice](#notice)                                                       | `warn`, `warn-and-mask` | Tells the voter, before the ballot and while voting, that the ballot is secret and must not be captured. | Stop a voter who decides to capture it.                                                       |
+| [Reminders](#reminders)                                                 | `warn`, `warn-and-mask` | Reminds the voter after a PrintScreen key press and on returning to the page.                            | Detect screenshot shortcuts that the operating system handles itself.                         |
+| [Watermark](#watermark)                                                 | `warn`, `warn-and-mask` | Writes the rule over the ballot and review screens, so that it is part of any capture of them.           | Survive cropping or editing, or tell who took a capture: by design, it identifies no one.     |
+| [Cover](#cover-while-the-page-is-hidden-or-unfocused)                   | `warn-and-mask`         | Hides the ballot while the page is hidden or the window does not have the focus.                         | Hide the ballot from a capture taken while the page still has the focus.                      |
+| [Print block](#print-block)                                             | `warn-and-mask`         | The ballot and review screens print only a line saying that printing the ballot is not allowed.          | Stop a screenshot or photo from being printed later.                                          |
+| [Clipboard overwrite](#clipboard-overwrite-after-printscreen)           | `warn-and-mask`         | Empties the clipboard after a PrintScreen key press, removing the screenshot the key can put there.      | Remove a screenshot saved as a file, or one taken afterwards.                                 |
 
 ---
 
@@ -40,19 +41,34 @@ needs outside the Voting Portal.
 The deterrents are configured per election event, in **Election Event → Data → Ballot
 Design**, with the **Screen-capture deterrents** select:
 
-| Choice | Wire value | Behavior |
-|---|---|---|
-| **None** (default) | `disabled` | None of the controls below, except the display-capture permission policy, which is always on. |
-| **Notice, reminders and watermark** | `warn` | The notice, the reminders and the watermark. |
-| **Notice, reminders and watermark; the ballot is covered when the window is not in use and does not print** | `warn-and-mask` | Everything in `warn`, plus the cover, the print block and the clipboard overwrite. |
+| Choice                                                                                                      | Wire value      | Behavior                                                                                      |
+| ----------------------------------------------------------------------------------------------------------- | --------------- | --------------------------------------------------------------------------------------------- |
+| **None**                                                                                                    | `disabled`      | None of the controls below, except the display-capture permission policy, which is always on. |
+| **Notice, reminders and watermark**                                                                         | `warn`          | The notice, the reminders and the watermark.                                                  |
+| **Notice, reminders and watermark; the ballot is covered when the window is not in use and does not print** | `warn-and-mask` | Everything in `warn`, plus the cover, the print block and the clipboard overwrite.            |
 
-The value is stored in the event's presentation as `screen_capture_policy`. An event that does
-not have the field behaves as `disabled`, so existing events do not change.
+The value is stored in the event's presentation as `screen_capture_policy`. The valid values
+are `disabled`, `warn` and `warn-and-mask`. An event without the field behaves as `disabled`.
 
-New configurations built in Election Architect start with `warn-and-mask`, unless the
-workbook's `ElectionEvent` sheet gives another value in a `presentation.screen_capture_policy`
-column. An existing event reopened in Election Architect keeps its own value, or `disabled` if
-it has none.
+The default depends on how the event was made:
+
+- Older events, and events created in any way other than Election Architect, stay `disabled`.
+  In the Admin Portal, the event's data tab saves `disabled` the first time the event is saved
+  without a value.
+- A new configuration built in Election Architect starts with `warn-and-mask`, unless its
+  workbook names a value.
+- An existing event reopened in Election Architect keeps its value. One with no value comes
+  back as an explicit `disabled`, which means the same.
+
+A workbook names a value in either of these places. To turn the deterrents off, the value is
+`disabled`:
+
+- on the `ElectionEvent` sheet, in a `presentation.screen_capture_policy` column;
+- on the `Parameters` sheet, in a row with the key
+  `election_event.presentation.screen_capture_policy`. This row is applied after the
+  `ElectionEvent` row, so it wins over it.
+
+Election Architect refuses any other value, such as `mask` or `WARN`.
 
 The change reaches voters with the next publication of the event.
 
@@ -75,11 +91,11 @@ start a recording of the ballot from inside the portal. The portal never capture
 itself, so none of its features are affected. The header does not restrict the camera or the
 microphone.
 
-The portal's container image and its development server send the header, and a reverse proxy
-in front of the portal can send it as well. A proxy that replaces the `Permissions-Policy`
-header, or adds one of its own, must keep `display-capture=()` in it. The voter enrollment
-pages send the same directive, and their identity checks still use the camera. To check what a
-deployment sends:
+The portal's container image sends the header, and a reverse proxy in front of the portal can
+send it as well. A proxy that replaces the `Permissions-Policy` header, or adds one of its own,
+must keep `display-capture=()` in it. The identity provider's voter enrollment pages send the
+same directive, and their identity checks still use the camera. To check what a deployment
+sends:
 
 ```sh
 curl -sI https://voting.example.com/ | grep -i permissions-policy
@@ -148,10 +164,10 @@ while the browser window does not have the focus. The cover says why the ballot 
 the ballot comes back when the voter returns to the page.
 
 A capture started from another application's window, such as a clipping tool that the voter
-clicks to start, takes the focus from the browser first, so it captures the cover. So does
-anything that records or shares the screen while the voter is using another window. On phones
-and tablets, the application switcher shows a snapshot of each application's last screen. With
-the cover, the snapshot shows the cover instead of the ballot.
+clicks to start, takes the focus from the browser first, so it normally captures the cover. So
+does anything that records or shares the screen while the voter is using another window. On
+phones and tablets, the application switcher shows a snapshot of each application's last
+screen. With the cover, the snapshot shows the cover instead of the ballot.
 
 What it cannot do:
 
@@ -165,9 +181,9 @@ What it cannot do:
   notification the voter opens, or an assistive tool that runs in its own window. The voter
   gets the ballot back by returning to the page.
 
-When the portal runs in a frame inside another page, as the voter preview embedded in Election
-Architect does, the cover and the reminder on returning follow only the page being hidden, not
-the focus: a frame loses the focus whenever the page around it is used.
+In a frame, such as the voter preview embedded in Election Architect, the cover and the return
+reminder follow only whether the page is hidden. A frame loses the focus whenever the page
+around it is used.
 
 ### Print block
 
@@ -178,8 +194,8 @@ With `warn-and-mask`:
 - Printing those screens from the browser's menu prints only a line saying that printing the
   ballot is not allowed. Saving them as PDF through the print dialog gives the same line.
 
-The audit screen still prints. An audited ballot can never be cast, so its printout does not
-show how the voter voted.
+The audit screen still prints. Its ballot is discarded to be audited and can never be cast, so
+the printout is no proof of how the voter voted.
 
 What it cannot do: it covers the browser's print function. It does not stop a screenshot or a
 photo of the screen from being printed later, and it does not cover other ways of copying the
@@ -203,44 +219,43 @@ language in the event's
 [Localization](./02-election-event/04-election_management_election-event_localization.md) tab,
 with the **Voting portal** scope and these keys:
 
-| Key | Where | English text |
-|---|---|---|
-| `captureProtection.notice.title` | Notice, heading | Your ballot is secret |
-| `captureProtection.notice.text` | Notice | Don't take screenshots, screen recordings, photos or prints of your ballot, and don't show it to anyone. |
-| `captureProtection.reminders.screenshot` | Reminder after PrintScreen | Please don't take screenshots of your ballot. It's secret: don't capture it or show it to anyone. |
-| `captureProtection.reminders.return` | Reminder on returning to the page | Welcome back. Remember that your ballot is secret: don't capture it, photograph it or show it to anyone. |
-| `captureProtection.reminders.print` | Reminder after Ctrl+P or Cmd+P | Printing your ballot isn't allowed. It's secret: don't capture it or show it to anyone. |
-| `captureProtection.close` | Reminder, close button | Close |
-| `captureProtection.watermark` | Watermark | Secret ballot · do not capture |
-| `captureProtection.cover.title` | Cover, heading | Your ballot is hidden |
-| `captureProtection.cover.text` | Cover | It stays hidden while this window isn't in use, and shows again when you come back. |
-| `captureProtection.printBlocked` | Printed page | Printing the ballot isn't allowed. |
+| Key                                      | Where                             | English text                                                                                             |
+| ---------------------------------------- | --------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `captureProtection.notice.title`         | Notice, heading                   | Your ballot is secret                                                                                    |
+| `captureProtection.notice.text`          | Notice                            | Don't take screenshots, screen recordings, photos or prints of your ballot, and don't show it to anyone. |
+| `captureProtection.reminders.screenshot` | Reminder after PrintScreen        | Please don't take screenshots of your ballot. It's secret: don't capture it or show it to anyone.        |
+| `captureProtection.reminders.return`     | Reminder on returning to the page | Welcome back. Remember that your ballot is secret: don't capture it, photograph it or show it to anyone. |
+| `captureProtection.reminders.print`      | Reminder after Ctrl+P or Cmd+P    | Printing your ballot isn't allowed. It's secret: don't capture it or show it to anyone.                  |
+| `captureProtection.close`                | Reminder, close button            | Close                                                                                                    |
+| `captureProtection.watermark`            | Watermark                         | Secret ballot · do not capture                                                                           |
+| `captureProtection.cover.title`          | Cover, heading                    | Your ballot is hidden                                                                                    |
+| `captureProtection.cover.text`           | Cover                             | It stays hidden while this window isn't in use, and shows again when you come back.                      |
+| `captureProtection.printBlocked`         | Printed page                      | Printing the ballot isn't allowed.                                                                       |
 
 ---
 
-## Limits
+## Remaining risks and what reduces them
 
 A web page runs inside the browser, and the browser runs inside the operating system. The
-Voting Portal controls only what happens inside its own pages. It cannot stop:
+Voting Portal controls only what happens inside its own pages. It has no control over:
 
-- screenshots and screen recordings made by the operating system or by other applications;
+- screenshots and screen recordings made by the operating system or by other applications,
+  including software installed on the voter's device with or without the voter's knowledge;
 - a photo or video of the screen taken with a second device, such as another phone;
 - remote-desktop, screen-sharing and remote-assistance tools that run outside the browser;
 - browser extensions and developer tools, which can read and copy the page;
-- browsers that ignore the `Permissions-Policy` header.
+- browsers that ignore the `Permissions-Policy` header;
+- the deterrents themselves, which run in the voter's browser and can be removed by whoever
+  controls it;
+- someone watching the voter in person.
 
-The cover and the clipboard overwrite are best effort, and how well they work varies with the
-browser and the operating system. The print block covers the browser's print function, not a
-capture that is printed later.
+With every control on, a voter who wants a record of their ballot can still make one. The
+deterrents remind the voter and stop some incidental captures, such as one taken while the
+window is not in use, or a printout. They do not make a deliberate capture harder.
 
-## Remaining risks and what reduces them
-
-With every control on, a voter who wants a record of their ballot can still make one, with a
-second device or with the operating system's screenshot function. The deterrents make
-capturing the ballot a deliberate act rather than a casual one, and make sure that every voter
-has been told that the ballot is secret. They do not make a capture impossible. Software on the
-voter's device, installed with or without the voter's knowledge, can still capture the screen.
-Nor do the deterrents address someone watching the voter in person.
+The review screen shows the Ballot ID above the selections, so a capture of it links them to a
+ballot in the ballot box. Setting the election's **Audit Button Display Options** to **Not
+Show** hides it, and also turns off voter audit.
 
 Measures outside the Voting Portal reduce these risks:
 
@@ -262,26 +277,22 @@ ballot it would work the other way. A capture showing the voter's name, an ident
 Ballot ID or a session reference proves that the image comes from that voter's ballot, which
 makes it better evidence for whoever is buying or coercing the vote. The secrecy of the vote
 depends on voters being unable to prove how they voted, so the watermark only states the rule,
-and it is the same for every voter.
+and it is the same for every voter. The watermark does not hide the Ballot ID that the review
+screen shows: see [remaining risks](#remaining-risks-and-what-reduces-them).
 
 ## Why there is no monitoring
 
-The Voting Portal does not report capture-related events, such as PrintScreen key presses or
-the page being hidden, to the server, and it does not count them. Any report sent from the
-voter's browser would either travel in the voter's authenticated session, and so name the
-voter, or, if sent anonymously, its network address and timing could still link it to the
-voter. Counting only aggregate numbers would need a separate collection service that accepts
-reports without authentication, with its own controls against abuse, since anyone could send it
-reports. Such counts would also be weak evidence: a key press does not show that a capture was
-made, and pages are hidden for many ordinary reasons.
+The portal reports and counts nothing about capture events. A report from the voter's browser
+could identify the voter, and the events are weak evidence.
 
 ## Accessibility
 
 - The notice is part of the page: a screen reader reaches it in reading order, without
   interrupting the voter.
-- A reminder is announced by screen readers when it appears, and again each time it is
-  repeated. It stays until the voter closes it, with its close button or the Escape key; a
-  click elsewhere on the page does not close it.
+- A reminder is announced by screen readers when it appears. The reminder on returning to the
+  page is a status announcement, read without interrupting the voter. A reminder stays until
+  the voter closes it, with its close button or the Escape key; a click elsewhere on the page
+  does not close it.
 - The watermark is hidden from assistive technology, so screen readers do not read it out on
   every screen. It does not take pointer input or the keyboard focus.
 - The cover follows the focus of the browser window. An assistive tool that opens its own
