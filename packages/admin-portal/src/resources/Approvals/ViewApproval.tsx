@@ -247,6 +247,7 @@ const AdmittedVoterLink: React.FC<{electionEventId: string; voterId: string}> = 
                 component={RouterLink}
                 to={{search: voterLinkSearch(voter.username)}}
                 title={String(t("approvalsScreen.review.openVoter"))}
+                color="inherit"
                 sx={{fontWeight: 600}}
             >
                 {name === voter.username ? name : `${name} (${voter.username})`}

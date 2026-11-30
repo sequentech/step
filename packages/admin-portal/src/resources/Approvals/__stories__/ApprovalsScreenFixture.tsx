@@ -72,9 +72,13 @@ export function withServiceFilters(provider: DataProvider): DataProvider {
         ...provider,
         getList: async (resource: string, params: GetListParams) => {
             if (resource === "user") {
-                const page = await provider.getList(resource, params)
-                const data = page.data.filter((voter) => voterMatches(voter, params.filter))
-                return {data, total: data.length}
+                const all = await provider.getList(resource, {
+                    ...params,
+                    pagination: {page: 1, perPage: Number.MAX_SAFE_INTEGER},
+                })
+                const data = all.data.filter((voter) => voterMatches(voter, params.filter))
+                const {page = 1, perPage = data.length} = params.pagination ?? {}
+                return {data: data.slice((page - 1) * perPage, page * perPage), total: data.length}
             }
             const page = await provider.getList(resource, {
                 ...params,

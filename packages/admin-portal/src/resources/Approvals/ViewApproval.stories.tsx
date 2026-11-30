@@ -120,7 +120,9 @@ export const OneDetailDiffers: Story = {
     play: async ({canvasElement, args}) => {
         const canvas = within(canvasElement)
         await expect(await opened(canvasElement, "Alice Example")).toBeVisible()
-        await expect(canvas.getByText(/^alice@example\.test · Applied Jan 15, 2026/)).toBeVisible()
+        await expect(
+            canvas.getByText(/^alice@example\.test · Reference FHYM-ZSN0 · Applied Jan 15, 2026/)
+        ).toBeVisible()
         await expect(canvas.getByText(/ · Waiting \d+ (day|days)$/)).toBeVisible()
         await expect(canvas.getByText("Needs review")).toBeVisible()
         expect(reads("getOne", "sequent_backend_applications")[0].args[1]).toMatchObject({
@@ -688,6 +690,13 @@ export const ApprovedEnrollment: Story = {
         expect(canvas.queryByRole("button", {name: "Continue"})).toBeNull()
         expect(canvas.queryByRole("button", {name: "Approve enrollment"})).toBeNull()
         expect(canvas.queryByText(/Waiting/)).toBeNull()
+        // The code the voter was given to quote to support.
+        await expect(
+            canvas.getByText(
+                "bob@example.test · Reference 9WBC-1CCH · Applied Jan 12, 2026, 9:30 AM"
+            )
+        ).toBeVisible()
+        await expect(canvas.getByRole("row", {name: "Support reference 9WBC-1CCH"})).toBeVisible()
         // The enrolled voter opens the Voters tab filtered to them.
         const voter = await canvas.findByRole("link", {name: "Robert Example (bob.example)"})
         expect(voter).toHaveAttribute(

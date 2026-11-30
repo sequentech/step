@@ -135,7 +135,11 @@ const PostCell: React.FC<{record: Sequent_Backend_Applications}> = ({record}) =>
 const ReferenceLine: React.FC<{applicationId: Identifier}> = ({applicationId}) => {
     const {t} = useTranslation()
     const reference = useSupportReference(String(applicationId))
-    return reference ? <Muted>{t("approvalsScreen.list.reference", {reference})}</Muted> : null
+    return reference ? (
+        <Muted sx={{display: "block", whiteSpace: "nowrap"}}>
+            {t("approvalsScreen.list.reference", {reference})}
+        </Muted>
+    ) : null
 }
 
 const ApprovalsList = ({
