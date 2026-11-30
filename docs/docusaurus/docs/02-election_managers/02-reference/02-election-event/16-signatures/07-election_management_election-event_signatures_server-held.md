@@ -92,6 +92,5 @@ signed a document shows the name on their key's certificate.
 | This server doesn't sign with server-held keys. Close the request and open it again. | The server no longer signs with server-held keys. | Open the request again: it offers the certificate file. |
 | The sign-in couldn't start. Try again. | The browser couldn't keep the signature during the sign-in, or the sign-in page didn't open. | Select **Sign** again. |
 | Your server-held signing key is disabled: you can't sign with it. | An administrator disabled your key. | Ask an administrator; other signers sign the request. |
-| Only the Post's members in its transmission configuration sign its transmission. | You are not among the members the transmission configuration names. | Another member signs, or the configuration is corrected. |
-| The transmission configuration pins another certificate to you. | The configuration names the certificate you signed with before, not your key's. | The configuration is updated with your key's certificate, or another member signs. |
+| The Post's transmission configuration doesn't let you sign this transmission with your server-held signing key. | The configuration doesn't name you, or it pins another certificate to you, such as a certificate file you signed with before. | Another member signs, or the configuration is updated with you and your key's certificate. |
 | You have already signed this request. | You already signed it. | Nothing: the next signer signs. |
