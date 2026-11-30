@@ -762,7 +762,14 @@ command = "cargo test --locked -p harvest --bin harvest -- request_boundaries er
 focus = ["cargo", "test", "--locked", "-p", "harvest"]
 workflows = ["tests.yml"]
 actions = ["setup-rust-tests", "setup-rust-cache"]
-paths = ["scripts/dev/rust_cache.py", "scripts/dev/ci_dependencies.py"]
+# Harvest CI opens a JWE from this client. The exact jose pin lives in
+# the manifest; don't rebuild Rust for unrelated changes to the shared lock.
+paths = [
+    "scripts/dev/rust_cache.py",
+    "scripts/dev/ci_dependencies.py",
+    "packages/admin-portal/src/services/SignedDeliveryWorkerClient.ts",
+    "packages/admin-portal/package.json",
+]
 [checks.env]
 KEYCLOAK_DB__HOST = "127.0.0.1"
 HASURA_DB__HOST = "127.0.0.1"

@@ -218,6 +218,44 @@ jobs:
           TEST_SCRIPT: ${{ matrix.script }}
         run: bash -euo pipefail -c "$TEST_SCRIPT"
 
+      - name: Set up Node for the package unwrap interoperability test
+        if: matrix.service == 'harvest'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.22.0'
+
+      - name: Install the locked browser cryptography dependency
+        if: matrix.service == 'harvest'
+        shell: bash
+        run: |
+          # Only jose is needed to call the real Admin Portal TypeScript client.
+          # Use the same exact dependency and integrity as the workspace build.
+          npm install --global --ignore-scripts yarn@1.22.22
+          fixture="$(mktemp -d "$RUNNER_TEMP/package-unwrap-jose.XXXXXXXX")"
+          node --eval '
+            const {jose} = require("./packages/admin-portal/package.json").dependencies;
+            if (!/^\d+\.\d+\.\d+$/.test(jose)) throw new Error("jose must be pinned");
+            process.stdout.write(JSON.stringify({private: true, dependencies: {jose}}));
+          ' > "$fixture/package.json"
+          cp packages/yarn.lock "$fixture/yarn.lock"
+          yarn --cwd "$fixture" install --frozen-lockfile --ignore-scripts --non-interactive
+          mkdir -p packages/admin-portal/node_modules
+          ln -s "$fixture/node_modules/jose" packages/admin-portal/node_modules/jose
+
+      - name: Verify Admin Portal WebCrypto to Harvest package unwrap
+        if: matrix.service == 'harvest'
+        shell: bash
+        working-directory: packages/harvest
+        env:
+          PROTOC: "/usr/bin/protoc"
+          CARGO_BUILD_JOBS: ${{ matrix.build_jobs || 4 }}
+        run: |
+          cargo test --locked --lib \
+            routes::configuration_package_seal::tests::admin_portal_jwe_opens_in_harvest_at_the_full_password_limit \
+            -- --ignored --exact --color never | tee "$RUNNER_TEMP/package-unwrap-interop.log"
+          # An empty Cargo filter is successful unless we require a result.
+          grep --quiet '^test result: ok\. 1 passed; 0 failed;' "$RUNNER_TEMP/package-unwrap-interop.log"
+
       # The operational signing candidate modules are off by default; compile
       # them here so they cannot drift from the default build unnoticed.
       - name: Check the operational signing candidate features
