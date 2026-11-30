@@ -179,6 +179,15 @@ impl World {
         tx.commit().await.unwrap();
     }
 
+    /// Requires every action's rule, with `signatures` each, as on an event
+    /// whose Sheet requires every row; committed.
+    pub async fn require_every_rule(&self, signatures: u16) {
+        for action in SigningAction::iter() {
+            self.rule(action, signatures, RequesterSigning::NotAllowed, None)
+                .await;
+        }
+    }
+
     /// Runs the guard at `now`, committed.
     pub async fn guard(
         &self,

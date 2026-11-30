@@ -1898,11 +1898,13 @@ async fn a_released_initialization_report_initializes_its_post() {
 }
 
 /// Signed by server-held keys, the initialization report initializes its
-/// Post with the report exactly as it was held.
+/// Post with the report exactly as it was held, on an event that requires
+/// signatures for every action.
 #[tokio::test]
 async fn an_initialization_report_signed_by_server_held_keys_initializes_its_post() {
     let preset = &PRESETS[0];
     let w = world(preset.label).await;
+    w.require_every_rule(2).await;
     let (session, results_event_id) = held_initialization_report(&w).await;
     let target = ReleaseTarget::TallyResult {
         results_event_id,
