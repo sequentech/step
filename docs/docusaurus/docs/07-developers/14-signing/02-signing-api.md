@@ -65,7 +65,7 @@ download (RFC 3339); `registered`, the registration date, or null on first use;
 file. Harvest keeps each member's key as the signing service hands it out, wrapped, and makes
 it with the member's first such signature; the service signs the canonical payload, and
 Harvest checks the signature against the member's public key before recording it. The
-approval has `member_key_id` and no certificate, and its `SigningRequestSigned` entry carries
+approval has `member_key_id`, and its `SigningRequestSigned` entry carries
 `server_held_key.spki_sha256`, the signature and `auth_time`. Harvest reaches the
 service with `SIGNING_HSM_URL`, `SIGNING_HSM_CA`, `SIGNING_HSM_CLIENT_CERT` and
 `SIGNING_HSM_CLIENT_KEY`; with no URL, `signingServerHeldSigning` answers `not-configured` and
@@ -77,11 +77,31 @@ one whose SHA-256 isn't the request's. A PDF that server-held keys sign gets no 
 signature: it is released exactly as held, once its release finds each approval valid under
 its member's key and the PDF's SHA-256 unchanged. One PDF takes one kind of signature: after
 a certificate signed it, a server-held key is `invalid` with reason `document`, and so is a
-certificate after a server-held key. A transmission's members sign it with their
-certificates: a server-held key is `invalid` with reason `document` there too. A member key disabled with
+certificate after a server-held key. For a transmission, the payload names the EML's
+SHA-256 (`eml_sha256`), and the key also signs the EML bytes (purpose
+`step-signing-document`): that signature is the approval's `document_signature`, as on the
+certificate path, and the `SigningRequestSigned` entry's `document_signature.signature`.
+With the Post's transmission configuration, a member outside it, or one it pins another
+certificate to (one their key doesn't have yet included), is `signing-refused` with check
+`registered`, before the signing service is asked anything. A member key disabled with
 `signingDisableMemberKey` (below) signs nothing (`signing-refused`, check `not-revoked`), and
 disabling it cancels the waiting requests it signed (`certificate-revoked`); a member with no
 key is `not-found`, and a key already disabled a `conflict`.
+
+A document signature carries the key's staff certificate. At the member's first one, Harvest
+has the tenant's issuer key in the signing service (`staff-ca/<tenant>`, purpose
+`staff-certificate`) certify the key: the subject's `serialNumber` is the member's user id
+and its commonName their name, valid for at most 1825 days, and the request carries the
+member's step-up token (`official_token`), which the service checks names that member, the
+tenant and one of its trustees. The token comes from the step-up sign-in, which asks for
+the `trustee-keys` scope; the service takes each token once. The issuer's own certificate is
+self-signed, made once per tenant and issuer key version, and kept. The key keeps its
+certificate (`signing_member_key.certificate_pem`, `certificate_chain_pem`,
+`certificate_fingerprint_sha256`), and each document approval has its `certificate_pem`,
+`chain_pem` (the certificate, then the issuer's) and `fingerprint_sha256`; the entry adds
+`server_held_key.certificate_fingerprint_sha256`. Approvals of actions without a document
+carry no certificate. The key's status is its certificate's: a disabled key's certificate is
+no longer valid.
 
 `signingPdfPrepare` gives the same answer again for the same signer, certificate and latest
 revision; another certificate on the same revision within a few seconds is a `conflict`.
@@ -96,7 +116,7 @@ Its refusals are logged like the approve step's.
   a string), `payload_sha256`, `document_sha256`, `requested_by`, `requested_by_name`,
   `cancel_reason`;
 - the rule snapshot;
-- `signers`: `[{user_id, username, display_name, title, is_you, status: signed | not-signed, signed_at?, certificate_cn?}]`;
+- `signers`: `[{user_id, username, display_name, title, is_you, status: signed | not-signed, signed_at?, certificate_cn?}]`; a server-held signature of a document has its key certificate's `certificate_cn`;
 - `document_url`: a short-lived link to the request's own document, the one whose hash the
   payload names (a PDF's base revision with its empty fields, or a transmission's EML). The
   widget downloads it and checks the hash;

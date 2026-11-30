@@ -10,19 +10,27 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 Some servers hold a signing key for each signer. On those servers, a signer signs a
 protected action without a certificate file, such as **Start voting**, **Close voting**,
-the election returns or the reports: the signer checks the request, signs in again with
-their second factor, and the server signs with the key it holds for them.
+the election returns, the reports or the transmission of results: the signer checks the
+request, signs in again with their second factor, and the server signs with the key it
+holds for them.
 
 For an action that signs a PDF, such as the election returns or a report, the key signs
 the PDF's SHA-256, which the dialog shows. A PDF changed by a single byte no longer
 matches that signature. The PDF is released exactly as it was signed, without a signature
-inside it: who signed it, and with which key, is in the request and the signing log.
+inside it: who signed it, with which key and under which certificate, is in the request
+and the signing log.
+
+For the transmission of results, the key signs the request, which names the EML's
+SHA-256, and the EML itself. The transmission package lists each signer with the public
+key of their certificate and that EML signature, as it does for a certificate file, so the
+receiving servers check it the same way. When the Post has a transmission configuration of
+its members, only those members sign, and a member it pins a certificate to signs only
+with that certificate: a server-held key whose certificate is another one can't sign.
 
 The certificate file stays, as described in
 [Signing a protected action](./05-election_management_election-event_signatures_signing.md):
 
 - on a server that doesn't hold signers' keys;
-- for the transmission of results;
 - for a PDF that someone already signed with a certificate file: one PDF carries one kind
   of signature, so the next signers use their certificate file too.
 
@@ -49,6 +57,19 @@ dialog takes you back to the sign-in page by itself, once.
 If someone cancelled the request or changed it while you were signing in, it isn't signed
 on your return: check it again before you sign.
 
+## Certificates of server-held keys
+
+The server's certification authority issues each signer's key a certificate the first time
+the key signs a document: the election returns, a report or the transmission of results.
+It does so with the sign-in the signer made to sign. The certificate names the signer by
+their name and their user id, and is valid for at most five years. Every document the key
+signs afterwards carries the same certificate. A signature for an action without a
+document carries none.
+
+The certification authority certifies only the members who act for one of the tenant's
+trustees. A key's status is its certificate's: once the key is disabled, its certificate is
+no longer valid.
+
 ## Disabled keys
 
 An administrator with the permission to revoke certificates can disable a signer's
@@ -59,9 +80,9 @@ the audit log under the administrator's name.
 
 ## In the Requests tab
 
-A signature made with a server-held key carries no certificate. In the **Requests** tab,
-the last signature of a request made that way shows "With the server-held key" under the
-signer's name.
+In the **Requests** tab, the last signature of a request made with a server-held key shows
+"With the server-held key" under the signer's name. In the request, a signer whose key
+signed a document shows the name on their key's certificate.
 
 ## Problems and what they mean
 
@@ -71,4 +92,6 @@ signer's name.
 | This server doesn't sign with server-held keys. Close the request and open it again. | The server no longer signs with server-held keys. | Open the request again: it offers the certificate file. |
 | The sign-in couldn't start. Try again. | The browser couldn't keep the signature during the sign-in, or the sign-in page didn't open. | Select **Sign** again. |
 | Your server-held signing key is disabled: you can't sign with it. | An administrator disabled your key. | Ask an administrator; other signers sign the request. |
+| Only the Post's members in its transmission configuration sign its transmission. | You are not among the members the transmission configuration names. | Another member signs, or the configuration is corrected. |
+| The transmission configuration pins another certificate to you. | The configuration names the certificate you signed with before, not your key's. | The configuration is updated with your key's certificate, or another member signs. |
 | You have already signed this request. | You already signed it. | Nothing: the next signer signs. |
