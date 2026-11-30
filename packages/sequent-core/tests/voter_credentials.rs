@@ -326,6 +326,15 @@ fn subjects_name_one_identity_in_one_event() {
 }
 
 #[test]
+fn a_subject_is_the_documented_digest() {
+    // The voting portal's credential journeys pin the same vector.
+    assert_eq!(
+        voter_subject(TENANT, EVENT, "pseudonym-1").unwrap(),
+        "5f3b3e9d978fc5b3f3219b574272dce23c5574a8bea615c2e79e228a826e87b6"
+    );
+}
+
+#[test]
 fn credentials_round_trip_through_json() {
     let credential = sign(&issuer_key(), statement());
     let json = serde_json::to_string(&credential).unwrap();
