@@ -38,7 +38,7 @@ To log out:
 3. The voting portal opens the dialog "Are you sure you want to logout?".
 4. Select the button "OK" to log out. Select the button "Close" to stay logged in.
 
-Your session ends at once.
+The voting portal sends your browser to the authentication service you logged in with, to log you out there too. Your session ends when your browser comes back from there to the voting portal.
 
 On the confirmation screen, the button "Finish" also logs you out when there is
 no ballot you can still vote in.

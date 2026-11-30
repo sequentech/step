@@ -104,8 +104,10 @@ authorisation of a security-critical action.
 
 - After 15 minutes without interaction the TOE ends your session in the admin
   portal. Sign in again to continue.
-- To end your session at once, open the account icon in the header, select
-  "Logout" and confirm "Are you sure you want to logout?" with "OK".
+- To end your session, open the account icon in the header, select "Logout"
+  and confirm "Are you sure you want to logout?" with "OK". The admin portal
+  sends your browser to the external authentication server to sign you out
+  there too; your session ends when the browser comes back from there.
 - Log out whenever you stop working with the TOE, even for a short break, and
   lock your workstation when you leave it.
 - If the admin portal shows the dialog "Warning" with "Do you want to stay

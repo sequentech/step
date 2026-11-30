@@ -157,7 +157,10 @@ The TOE measures the used capacity of the audit storage every 30 seconds. Above
 The election board:
 
 1. records the time of the email in the board's minutes;
-2. has the administrators and the operators provide more storage at once; when
+2. has the administrators and the operators provide more storage at once. Extending
+   the storage starts with a backup, which briefly stops the services; in the
+   execution phase the board authorizes that outage and records its authorization
+   in the minutes before the operators begin. When
    fresh measurements show sufficient space, it checks the election event's security
    state and completes board recovery if it shows "Recovery required";
 3. decides under the electoral regulation whether to interrupt the election
@@ -282,8 +285,12 @@ in the same way.
 ## A restore from a backup
 
 A restore replaces the election data, the election execution data and the
-electoral log with the older state of a backup; the operators make backups
-only outside the execution phase. The operators restore a backup only after the
+electoral log with the older state of a backup. The operators make backups
+outside the execution phase; in the execution phase they make one only before
+extending the data file system, once the election board has authorized the
+short outage it causes and recorded that in its minutes
+([Extend the data file system](../../05-reference/06-deployment_guide/11-selftest_handover.md#extend-the-data-file-system)).
+The operators restore a backup only after the
 election board has decided so under the electoral regulation, and they tell the
 administrators and the election board of every restore. The command
 `./deploy restore site.json` refuses a restore while an election event is in the execution phase, and one

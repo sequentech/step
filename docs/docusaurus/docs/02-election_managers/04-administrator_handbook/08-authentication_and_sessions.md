@@ -83,7 +83,9 @@ security-relevant event
   after 15 minutes without interaction; the TOE does not extend a session
   without the user's interaction. The single sign-on session of the TOE ends
   after the same 15 minutes.
-- "Logout" in the account icon's menu ends the session at once.
+- "Logout" in the account icon's menu first sends the browser to the end-session
+  endpoint of the external authentication server; the TOE ends the session and
+  its client sessions when the browser returns from there.
 - Before a sensitive action, and before a board member's authorisation of a
   security-critical action is accepted, the admin portal sends the person to
   the external authentication server for a fresh login, and the TOE accepts

@@ -279,7 +279,8 @@ election event.
 
 Use `./deploy services site.json status` and read the final table's `Use%` and
 `Avail` columns. Check daily during the preparation and execution phases, and arrange
-expansion well before `Use%` reaches 80: above that, voters and trustees are refused.
+expansion well before `Use%` reaches 80: above that, voters and the trustee servers'
+accounts are refused.
 
 An observer in the database's pod measures the file system that holds
 `/var/lib/sequent-data` on C1 every 30 seconds; you do not start it. That file
@@ -288,8 +289,9 @@ It is the partition labelled `SEQUENT_DATA` of C1's data disk if the site
 configuration declares one, and otherwise C1's system partition `SEQUENT_ROOT`.
 Above 80% use, or without a fresh trustworthy observation, voter token issuance,
 refresh and voter operations are refused. In the tenants, the identity service
-also refuses tokens to trustees and to every other account except board members
-and administrators, whose access remains available for recovery. Ask the
+also refuses tokens to the trustee servers' accounts (`trustee1`, `trustee2`) and to
+every other account except board members and administrators, whose access
+remains available for recovery; trustees who are board members can still sign in. Ask the
 administrator to check the security state and the notification delivery; restoring
 capacity may also require the board's protected resumption.
 

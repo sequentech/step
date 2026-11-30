@@ -175,9 +175,11 @@ what is to be signed differs from what the election board decided.
 
 - After 15 minutes without interaction the TOE ends your session in the admin
   portal. Sign in again to continue.
-- To end your session at once, open the account icon in the header, select
-  the entry "Logout" and confirm the question "Are you sure you want to logout?" with the
-  button "OK".
+- To end your session, open the account icon in the header, select the entry
+  "Logout" and confirm the question "Are you sure you want to logout?" with the
+  button "OK". The admin portal sends your browser to the external
+  authentication server to sign you out there too; your session ends when the
+  browser comes back from there.
 - Log out whenever you stop working with the TOE, even for a short break, and
   lock the screen when you leave the workstation.
 - If the admin portal shows the question "Do you want to stay connected to this
