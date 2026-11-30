@@ -194,7 +194,9 @@ the voter to select an area.
 ### Texts
 
 The texts are translated into every language of the Voting Portal. They can be replaced per
-language in the event's **Localization** tab, for the Voting Portal, with these keys:
+language in the event's
+[Localization](./02-election-event/04-election_management_election-event_localization.md) tab,
+with the **Voting portal** scope and these keys:
 
 | Key | English text |
 |---|---|
