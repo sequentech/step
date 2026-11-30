@@ -299,3 +299,32 @@ it.each([
     expect(await screen.findByText("Legacy signing dialog")).toBeTruthy()
     expect(api.approveServerHeld).not.toHaveBeenCalled()
 })
+
+it.each([
+    [
+        "with the certificate its key was issued, for a document",
+        panelFor(
+            "generate-election-returns",
+            {document_sha256: "b".repeat(64)},
+            signedBy({
+                member_key_id: "07000000-0000-4000-8000-000000000007",
+                certificate_subject: "CN=Other, serialNumber=03000000-0000-4000-8000-000000000003",
+                certificate_cn: "Other",
+            })
+        ),
+        true,
+    ],
+    [
+        "without one, for an action without a document",
+        panelFor(
+            "close-voting",
+            {},
+            signedBy({member_key_id: "07000000-0000-4000-8000-000000000007"})
+        ),
+        false,
+    ],
+])("shows who signed with a server-held key %s", async (_label, panel, withCertificate) => {
+    setup({panel})
+    await screen.findByText("Other")
+    expect(screen.queryByText("signing.panel.certificate") !== null).toBe(withCertificate)
+})
