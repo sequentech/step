@@ -2,15 +2,15 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Direct, first-party intake of an encrypted configuration package that
-//! carries messaging credentials (`.ezip` V2). Never a Hasura action: the
-//! transfer password and anything decrypted with it must not become logged
-//! GraphQL variables.
+//! Intake of an encrypted configuration package that carries messaging
+//! credentials (`.ezip` V2). The synchronous Hasura action forwards the
+//! signed-in user's bearer and the transfer password to an internal webhook.
+//! Do not enable request/variable logging or tracing for this operation.
+//! The old first-party route remains for older Admin Portal builds.
 //!
 //! The browser has already put the encrypted bytes in this tenant's
-//! protected staging (`get_upload_url` with `configuration_package`). It
-//! then sends only the staging document ID and the transfer password here,
-//! through the Admin Portal's own origin. Only the verified subject that
+//! protected staging (`get_upload_url` with `configuration_package`).
+//! Only the verified subject that
 //! staged the upload may unwrap it, once. Harvest decrypts server side,
 //! stores the credentials sidecar in the tenant vault (bound to the unwrapped
 //! package and an expiry), writes the signed ZIP to a server-only sibling the
@@ -19,11 +19,10 @@
 //! Apply, with their signature, WebAuthn roster and tenant checks, are
 //! unchanged; they read the published sibling.
 //!
-//! Authentication is the verified bearer guard; authorization is the same
-//! as protected staging plus package messaging provisioning. The transport
-//! must be HTTPS through the first-party proxy, or plain HTTP to loopback.
-//! Browsers can't call this cross-origin: there is no CORS answer, and a
-//! present `Origin` or `Sec-Fetch-Site` must say same origin.
+//! Both routes require independently verified bearer claims and the
+//! protected-staging and messaging permissions. The webhook is reached by
+//! Hasura on the internal network, not exposed in the browser's ingress.
+//! The legacy direct route also requires its first-party transport guard.
 
 use crate::services::audit;
 use crate::services::authorization::authorize;
@@ -112,11 +111,18 @@ impl<'r> FromRequest<'r> for FirstParty {
 #[serde(deny_unknown_fields)]
 pub struct UnwrapInput {
     document_id: String,
-    password: String,
+    #[serde(deserialize_with = "read_password")]
+    password: Zeroizing<String>,
     /// The operator's optional SHA-256 of the inner signed ZIP. Checked
     /// after decryption, before anything is staged or replaced.
     #[serde(default)]
     expected_sha256: Option<String>,
+}
+
+fn read_password<'de, D: serde::Deserializer<'de>>(
+    decoder: D,
+) -> Result<Zeroizing<String>, D::Error> {
+    String::deserialize(decoder).map(Zeroizing::new)
 }
 
 impl fmt::Debug for UnwrapInput {
@@ -133,6 +139,47 @@ pub struct UnwrapOutput {
     /// SHA-256 of the signed ZIP now staged: the `encrypted_payload_sha256`
     /// Preview and Apply check.
     sha256: String,
+}
+
+#[derive(Serialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum UnwrapFailure {
+    Decrypt,
+    Mismatch,
+    Refused,
+    Unavailable,
+}
+
+/// A fixed result, never a webhook error containing a request body. Hasura can
+/// include webhook errors in its diagnostics, especially in developer mode.
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub struct UnwrapActionOutput {
+    sha256: Option<String>,
+    failure: Option<UnwrapFailure>,
+}
+
+impl From<Result<UnwrapOutput, (Status, String)>> for UnwrapActionOutput {
+    fn from(outcome: Result<UnwrapOutput, (Status, String)>) -> Self {
+        match outcome {
+            Ok(output) => Self {
+                sha256: Some(output.sha256),
+                failure: None,
+            },
+            Err((status, _)) => Self {
+                sha256: None,
+                failure: Some(match status {
+                    Status::Conflict => UnwrapFailure::Mismatch,
+                    Status::BadRequest | Status::PayloadTooLarge => {
+                        UnwrapFailure::Decrypt
+                    }
+                    Status::Unauthorized | Status::Forbidden => {
+                        UnwrapFailure::Refused
+                    }
+                    _ => UnwrapFailure::Unavailable,
+                }),
+            },
+        }
+    }
 }
 
 /// Only fixed public refusals reach the caller; anything else is generic.
@@ -207,9 +254,28 @@ pub async fn unwrap_configuration_package(
     // Raw and unparsed: `Data` never fails as a guard, so nothing logs it.
     body: Data<'_>,
 ) -> Result<Json<UnwrapOutput>, (Status, String)> {
+    unwrap_staged_package(&claims, body).await.map(Json)
+}
+
+/// The internal Hasura webhook. Hasura's role grant alone is insufficient:
+/// the forwarded bearer must independently authenticate here, and the core
+/// below checks every required permission before looking at the request body.
+#[instrument(skip_all)]
+#[post("/unwrap-configuration-package", format = "json", data = "<body>")]
+pub async fn unwrap_configuration_package_action(
+    claims: JwtClaims,
+    body: Data<'_>,
+) -> Json<UnwrapActionOutput> {
+    Json(unwrap_staged_package(&claims, body).await.into())
+}
+
+async fn unwrap_staged_package(
+    claims: &JwtClaims,
+    body: Data<'_>,
+) -> Result<UnwrapOutput, (Status, String)> {
     let tenant_id = claims.hasura_claims.tenant_id.clone();
     // Authorize before the body is even read.
-    authorize(&claims, true, Some(tenant_id.clone()), intake_permissions())?;
+    authorize(claims, true, Some(tenant_id.clone()), intake_permissions())?;
     let capped = body
         .open((MAX_BODY_BYTES + 1).bytes())
         .into_bytes()
@@ -226,7 +292,6 @@ pub async fn unwrap_configuration_package(
         expected_sha256,
     } = parse_input(&raw)?;
     drop(raw);
-    let password = Zeroizing::new(password);
     let tenant = uuid::Uuid::parse_str(&tenant_id).map_err(internal)?;
     let document = uuid::Uuid::parse_str(&document_id).map_err(|_| {
         (
@@ -244,7 +309,7 @@ pub async fn unwrap_configuration_package(
     let mut db: DbClient =
         get_hasura_pool().await.get().await.map_err(internal)?;
     let tx = db.transaction().await.map_err(internal)?;
-    audit::act_for(&tx, &claims).await?;
+    audit::act_for(&tx, claims).await?;
     let now = chrono::Utc::now();
     // TTL cleanup: this tenant's expired staged credentials leave the vault.
     package_credentials::sweep_expired(&tx, &tenant, now)
@@ -316,14 +381,43 @@ pub async fn unwrap_configuration_package(
             "could not remove an unwrapped package's encrypted original"
         );
     }
-    Ok(Json(UnwrapOutput {
+    Ok(UnwrapOutput {
         sha256: unwrapped.package_sha256.clone(),
-    }))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn action_returns_only_a_hash_or_a_fixed_failure() {
+        const CANARY: &str = "synthetic-action-transfer-password";
+        let digest = "ab".repeat(32);
+        let success = UnwrapActionOutput::from(Ok(UnwrapOutput {
+            sha256: digest.clone(),
+        }));
+        assert_eq!(
+            serde_json::to_value(success).unwrap(),
+            serde_json::json!({"sha256": digest, "failure": null})
+        );
+        for (status, category) in [
+            (Status::Conflict, "mismatch"),
+            (Status::BadRequest, "decrypt"),
+            (Status::PayloadTooLarge, "decrypt"),
+            (Status::Unauthorized, "refused"),
+            (Status::Forbidden, "refused"),
+            (Status::TooManyRequests, "unavailable"),
+            (Status::InternalServerError, "unavailable"),
+        ] {
+            let refusal =
+                UnwrapActionOutput::from(Err((status, CANARY.into())));
+            assert_eq!(
+                serde_json::to_value(refusal).unwrap(),
+                serde_json::json!({"sha256": null, "failure": category})
+            );
+        }
+    }
 
     #[test]
     fn only_first_party_https_or_loopback_http_is_accepted() {

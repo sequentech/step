@@ -85,6 +85,7 @@ const PEM: &str =
 enum Reply {
     Json(Status),
     Text(Status),
+    UnwrapFailure(&'static str),
 }
 
 /// The first backend call panicked and the catcher answered, or the route
@@ -155,6 +156,7 @@ impl Identity {
 }
 
 const UNWRAP_PATH: &str = "/configuration-package-intake/unwrap";
+const UNWRAP_ACTION_PATH: &str = "/unwrap-configuration-package";
 
 struct Case {
     identity: Identity,
@@ -197,7 +199,19 @@ impl Case {
             tokio::time::timeout(Duration::from_secs(3), request.dispatch())
                 .await
                 .map_err(|_| "no answer within 3 s".to_string())?;
-        reply(&response)
+        let shape = reply(&response)?;
+        if self.path == UNWRAP_ACTION_PATH && shape == Reply::Json(Status::Ok) {
+            let body: Value = response
+                .into_json()
+                .await
+                .ok_or_else(|| "unexpected unwrap action response".to_string())?;
+            return match body.get("failure").and_then(Value::as_str) {
+                Some("decrypt") if body["sha256"].is_null() => Ok(Reply::UnwrapFailure("decrypt")),
+                Some("refused") if body["sha256"].is_null() => Ok(Reply::UnwrapFailure("refused")),
+                _ => Err("unexpected unwrap action result".into()),
+            };
+        }
+        Ok(shape)
     }
 }
 
@@ -440,6 +454,7 @@ fn cases() -> Vec<Case> {
         // package messaging. A well-formed body with UUID tenant and document
         // passes parsing; the first backend call is the database pool.
         case!(UuidTenant, "/configuration-package-intake/unwrap", {"document_id": ELECTION_ID, "password": "synthetic-transfer-password"}, [TENANT_WRITE, USER_WRITE, ROLE_WRITE, TRUSTEE_CREATE, TRUSTEE_WRITE, ELECTION_EVENT_CREATE, MESSAGING_ACCOUNT_READ, MESSAGING_ACCOUNT_WRITE, MESSAGING_CONFIG_WRITE], BACKEND, UNAUTHORIZED),
+        case!(UuidTenant, "/unwrap-configuration-package", {"document_id": "not-a-uuid", "password": "synthetic-transfer-password"}, [TENANT_WRITE, USER_WRITE, ROLE_WRITE, TRUSTEE_CREATE, TRUSTEE_WRITE, ELECTION_EVENT_CREATE, MESSAGING_ACCOUNT_READ, MESSAGING_ACCOUNT_WRITE, MESSAGING_CONFIG_WRITE], Reply::UnwrapFailure("decrypt"), Reply::UnwrapFailure("refused")),
         case!(RosterOperator, "/get-architect-signer-roster-status", {"tenant_id": TENANT_ID}, [TENANT_WRITE, USER_WRITE, ROLE_WRITE, TRUSTEE_CREATE, TRUSTEE_WRITE, ELECTION_EVENT_CREATE], BACKEND, UNAUTHORIZED_JSON),
         case!(RosterOperator, "/get-architect-signer-roster-status", {"tenant_id": OTHER_TENANT_ID}, [TENANT_WRITE, USER_WRITE, ROLE_WRITE, TRUSTEE_CREATE, TRUSTEE_WRITE, ELECTION_EVENT_CREATE], UNAUTHORIZED_JSON, UNAUTHORIZED_JSON),
         case!(RosterOperator, "/preview-architect-signer-roster", {"tenant_id": TENANT_ID, "roster_json": roster_json, "expected_sha256": roster_sha256}, [TENANT_WRITE, USER_WRITE, ROLE_WRITE, TRUSTEE_CREATE, TRUSTEE_WRITE, ELECTION_EVENT_CREATE], FORBIDDEN_JSON, UNAUTHORIZED_JSON),

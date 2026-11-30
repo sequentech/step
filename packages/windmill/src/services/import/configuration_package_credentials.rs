@@ -5,10 +5,10 @@
 //! The receiver half of messaging credentials (AWS key pairs, Infobip API
 //! keys) that travel beside a signed delivery.
 //!
-//! Stage (direct Harvest intake only, never a Hasura action): the browser
-//! puts the still-encrypted V2 `.ezip` in protected staging and sends only
-//! the staging document and its transfer password to Harvest over the
-//! first-party route. Only the subject recorded at staging may unwrap, once
+//! Stage: the browser puts the still-encrypted V2 `.ezip` in protected
+//! staging. The synchronous Hasura action forwards the document and transfer
+//! password to Harvest, where the verified subject recorded at staging may
+//! unwrap it once (the legacy first-party route shares the same checks)
 //! ([`lock_staging`]). [`unwrap_delivery`] decrypts it server side;
 //! [`stage_unwrapped`] stores the sidecar in the tenant vault, bound to the
 //! unwrapped package's SHA-256 and an expiry, and the caller writes the plain

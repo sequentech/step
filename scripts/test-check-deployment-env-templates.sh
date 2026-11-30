@@ -33,7 +33,7 @@ expect() {
     fi
 }
 
-# Any non-comment query-log token outside the development env file fails.
+# The demo transfer password is a GraphQL input. No checked-in template may log it.
 expect 1 .env "${VAR}=startup, http-log, query-log"
 expect 1 .env "${VAR}=\"startup, query-log\""
 expect 1 .env "${VAR}=\"startup\" # query-log is disabled"
@@ -46,11 +46,13 @@ expect 1 Dockerfile "ENV OTHER=startup ${VAR}=query-log"
 expect 1 Dockerfile $'ENV '"${VAR}"$'="startup, \\\n    query-log"'
 expect 1 deployment.yaml $'- name: '"${VAR}"$'\n  value: startup, query-log'
 
-# Comment lines, other log types and the development env file pass.
-expect 0 .devcontainer/.env.development "${VAR}=startup, query-log"
+expect 1 .devcontainer/.env.development "${VAR}=startup, query-log"
+expect 1 .env "${VAR}=startup, action-handler-log"
+
+# Comment lines and other log types pass.
 expect 0 .env "# ${VAR}=startup, query-log"
 expect 0 docker-compose.yml "      # query-log records every request"
-expect 0 packages/admin-portal/src/config.ts "  // query-log stays off outside development"
+expect 0 packages/admin-portal/src/config.ts "  // query-log stays off"
 expect 0 .env "${VAR}=startup, http-log, webhook-log, websocket-log"
 expect 0 .env "${VAR}=query-logs"
 

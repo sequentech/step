@@ -820,6 +820,14 @@ type Mutation {
 }
 
 type Mutation {
+    unwrap_configuration_package(
+        document_id: String!
+        password: String!
+        expected_sha256: String
+    ): UnwrapConfigurationPackageOutput!
+}
+
+type Mutation {
     import_tenant_config(
         tenant_id: String!
         document_id: String!
@@ -2285,6 +2293,18 @@ type SetConfigurationSigningOutput {
 
 type ApplyConfigurationPackageOutput {
     task_execution: tasks_execution_type!
+}
+
+enum ConfigurationPackageUnwrapFailure {
+    decrypt
+    mismatch
+    refused
+    unavailable
+}
+
+type UnwrapConfigurationPackageOutput {
+    sha256: String
+    failure: ConfigurationPackageUnwrapFailure
 }
 
 type ImportTenantOutput {

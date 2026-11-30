@@ -94,7 +94,9 @@ jest.mock("@/providers/AuthContextProvider", () => {
     }
 })
 jest.mock("@/providers/SettingsContextProvider", () => ({
-    SettingsContext: require("react").createContext({globalSettings: {}}),
+    SettingsContext: require("react").createContext({
+        globalSettings: {HASURA_URL: "http://localhost:8080/v1/graphql"},
+    }),
 }))
 jest.mock("@sequentech/ui-core", () =>
     jest.requireActual("../../../../ui-core/src/types/ElectionEventPresentation")
@@ -543,7 +545,7 @@ describe("password-encrypted signed delivery in the real upload drawer", () => {
 })
 
 describe("an encrypted package carrying messaging credentials (V2)", () => {
-    const UNWRAP = "http://localhost/configuration-package-intake/unwrap"
+    const HASURA = "http://localhost:8080/v1/graphql"
     const PASSWORD = "synthetic-v2-transfer-password"
     let secure: PropertyDescriptor | undefined
 
@@ -552,7 +554,15 @@ describe("an encrypted package carrying messaging credentials (V2)", () => {
         Object.defineProperty(window, "isSecureContext", {value: true, configurable: true})
         mockToken.mockReturnValue("synthetic-bearer")
         mockFetch.mockImplementation(async (url: string) =>
-            url === UNWRAP ? {ok: true, status: 200, json: async () => ({sha256: SHA})} : {ok: true}
+            url === HASURA
+                ? {
+                      ok: true,
+                      status: 200,
+                      json: async () => ({
+                          data: {unwrap_configuration_package: {sha256: SHA, failure: null}},
+                      }),
+                  }
+                : {ok: true}
         )
     })
     afterEach(() => {
@@ -590,13 +600,16 @@ describe("an encrypted package carrying messaging credentials (V2)", () => {
             size: file.size,
         })
         expect(mockFetch.mock.calls[0][1].body).toBe(file)
-        // Then the direct same-origin unwrap, with the bearer and the password.
+        // Then Hasura's synchronous action with the signed-in bearer and password.
         const [url, init] = mockFetch.mock.calls[1]
-        expect(url).toBe(UNWRAP)
+        expect(url).toBe(HASURA)
         expect(init).toMatchObject({method: "POST", redirect: "error", credentials: "omit"})
         expect(init.headers.Authorization).toBe("Bearer synthetic-bearer")
-        expect(JSON.parse(init.body)).toEqual({document_id: DOCUMENT_ID, password: PASSWORD})
-        // The password reaches only that request: never GraphQL or storage.
+        expect(JSON.parse(init.body)).toMatchObject({
+            operationName: "UnwrapConfigurationPackage",
+            variables: {documentId: DOCUMENT_ID, password: PASSWORD},
+        })
+        // The password reaches only this one action: never staging, preview or storage.
         expect(JSON.stringify(mockGetUploadUrl.mock.calls)).not.toContain(PASSWORD)
         const preview = await screen.findByRole("button", {
             name: "configurationPackage.preview",
@@ -636,7 +649,15 @@ describe("an encrypted package carrying messaging credentials (V2)", () => {
 
     it("shows a server refusal and previews nothing", async () => {
         mockFetch.mockImplementation(async (url: string) =>
-            url === UNWRAP ? {ok: false, status: 400, json: async () => ({})} : {ok: true}
+            url === HASURA
+                ? {
+                      ok: true,
+                      status: 200,
+                      json: async () => ({
+                          data: {unwrap_configuration_package: {sha256: null, failure: "decrypt"}},
+                      }),
+                  }
+                : {ok: true}
         )
         await selectV2()
         await waitFor(() =>

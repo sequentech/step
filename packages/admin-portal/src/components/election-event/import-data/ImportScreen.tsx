@@ -32,7 +32,7 @@ import {ImportRequestError} from "@/services/ImportRequestError"
 import {
     CREDENTIALS_DELIVERY_VERSION,
     isEncryptedSignedDeliveryFile,
-    passwordTransportAllowed,
+    secureUnwrapEndpoint,
     signedDeliveryVersion,
     unlockSignedDelivery,
     unwrapOnServer,
@@ -53,8 +53,8 @@ interface ImportScreenProps {
     signedDeliveryUpload?: boolean
     /**
      * The signed-in session's access token, from the authenticated caller.
-     * Only for the direct same-origin unwrap of encrypted packages that carry
-     * messaging credentials; without it that unwrap is refused, never tried.
+     * Only for the protected unwrap action for encrypted packages that carry
+     * messaging credentials; without a token that action is never requested.
      */
     getAccessToken?: () => string | undefined
     uploadCallback?: (documentId: string, password?: string, shaField?: string) => Promise<void>
@@ -445,17 +445,8 @@ export const ImportScreenMemo: React.MemoExoticComponent<React.FC<ImportScreenPr
                     if (deliveryVersion.current === CREDENTIALS_DELIVERY_VERSION) {
                         // Messaging credentials are unwrapped by the server only:
                         // check the transport before anything is uploaded.
-                        let target: URL | undefined
-                        try {
-                            target = new URL(globalThis.location.origin)
-                        } catch {
-                            target = undefined
-                        }
-                        if (
-                            !globalThis.isSecureContext ||
-                            !target ||
-                            !passwordTransportAllowed(target)
-                        ) {
+                        const target = secureUnwrapEndpoint(globalSettings.HASURA_URL)
+                        if (!target) {
                             setPasswordError(
                                 String(
                                     t("configurationPackage.encrypted.serverInsecure", {
@@ -495,13 +486,11 @@ export const ImportScreenMemo: React.MemoExoticComponent<React.FC<ImportScreenPr
                                 // The entered digest, if any, is checked by the
                                 // server before it stages anything.
                                 const reply = await unwrapOnServer(
+                                    target.href,
                                     documentId,
                                     transfer,
                                     getAccessToken?.(),
                                     request.signal,
-                                    undefined,
-                                    undefined,
-                                    undefined,
                                     entered || undefined
                                 )
                                 if (!reply.ok) {
