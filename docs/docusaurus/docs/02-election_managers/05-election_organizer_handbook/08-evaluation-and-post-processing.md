@@ -242,8 +242,8 @@ export obsolete for the deletion
 Check the verification data before the election organizer announces the result.
 
 Open the completed results tally from the election event's tab "Tally". In the
-section "Election verification", each listed protocol board represents one batch.
-For every batch, write the full values "Configuration hash" and "Tally ID" of that
+section "Election verification", each listed protocol board holds the counting of one contest in one area.
+For every protocol board, write the full values "Configuration hash" and "Tally ID" of that
 protocol board's section in the board's minutes, then select its button "Download
 verification data". Before the post-processing phase the TOE refuses the download,
 and the admin portal shows the message "Verification data can be downloaded once
@@ -256,10 +256,10 @@ email to the administrators and the board members
 does not export initialization reports or key-ceremony-only data.
 
 Beside it, the button "Download result statement" downloads the result statement
-of that batch's election and area, `result-statement-<protocol-board UUID>.json`,
+of that protocol board's contest, election and area, `result-statement-<protocol-board UUID>.json`,
 under the same conditions: before the post-processing phase the admin portal shows
 the message "The result statement can be downloaded once post-processing has
-started.", and if the TOE has no result statement for the batch it shows "The result
+started.", and if the TOE has no result statement for the protocol board it shows "The result
 statement could not be downloaded.". The TOE writes a result statement when the
 results tally completes, only for an election event whose setting "Contest encryption policy" is "Single
 Contest" and only for a contest counted
@@ -269,7 +269,7 @@ downloaded file, and fetching it again creates `VerificationDataDownloaded`, as 
 the verification data.
 
 Each `verification-<protocol-board UUID>.json` file contains the public protocol
-messages for that batch's key generation, mixing and decryption. Its trusted
+messages for that protocol board's key generation, mixing and decryption. Its trusted
 anchors are the two values written in the board's minutes; do not take them from
 the downloaded file. The displayed value "Tally ID" is that protocol-board UUID written as a complete unsigned decimal
 number, not the tally-session ID. Keep every file paired with its own anchors
@@ -279,12 +279,12 @@ The TOE signs both files when it creates them, with a key that the election
 event's key ceremony vouches for; the election verifier refuses a file that is not
 signed or that was changed after signing.
 
-Verify every expected batch with the election verifier
+Verify every expected protocol board with the election verifier
 ([Running the election verifier](10-election-verifier.md#running-the-election-verifier))
 and hand all files with their anchors to the election organizer, which publishes
 them in the post-processing phase
 ([Publishing the verification data](10-election-verifier.md#publishing-the-verification-data)).
-A successful check of one batch does not verify the complete tally.
+A successful check of one protocol board does not verify the complete tally.
 
 ## Reading the cast votes and the voters' register
 

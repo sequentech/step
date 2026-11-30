@@ -154,8 +154,8 @@ proofs (proofs of a correct shuffle and of a correct decryption).
 When the result has been determined, in the post-processing phase of the
 election, the election organizer:
 
-- publishes one verification file for each part of the count (a count can have
-  several parts, called batches), and with each file two long values that belong
+- publishes one verification file for each part of the count (each part covers
+  one contest in one area), and with each file two long values that belong
   to it, its configuration hash and its Tally ID, at a public place it names to
   the voters (for example its own website);
 - publishes each file's configuration hash and Tally ID a second time on another

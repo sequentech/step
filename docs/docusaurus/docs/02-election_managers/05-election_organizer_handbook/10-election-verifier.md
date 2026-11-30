@@ -33,13 +33,14 @@ can run it on the data that the election organizer publishes.
 
 ## What you need
 
-- The verification data for each batch of the completed tally: the files that
+- The verification data for each protocol board of the completed tally: the files that
   the election board downloads as
   [Downloading the verification data](#downloading-the-verification-data) describes,
   or the copies the election
-  organizer publishes. One file contains one protocol board's batch and its key
-  ceremony evidence; a tally can have several batches.
-- Where the TOE writes one, the result statement of each batch, which the election
+  organizer publishes. One file contains one protocol board, the counting of one
+  contest in one area, and its key ceremony evidence; a tally can have several
+  protocol boards.
+- Where the TOE writes one, the result statement of each protocol board, which the election
   board downloads with its verification data, or the copy the election organizer
   publishes.
 - The full values "Configuration hash" and "Tally ID" of each file, obtained
@@ -75,8 +76,9 @@ In the section "Election verification", for every listed protocol board:
    section and keep the file `result-statement-<protocol-board UUID>.json` with the
    verification data file
    ([Downloading the verification data](08-evaluation-and-post-processing.md#downloading-the-verification-data)).
-4. Repeat for every listed batch. Do not substitute another batch's identifier,
-   even when the batches use the same configuration hash.
+4. Repeat for every listed protocol board. Do not substitute another protocol
+   board's identifier, even when the protocol boards use the same configuration
+   hash.
 
 The displayed value "Tally ID" is the protocol board's identifier written as an
 unsigned decimal number with up to 39 digits. It is **not** the tally-session
@@ -113,15 +115,15 @@ trustee tool (`trustee verify`) with the options you append:
 | Option | Value |
 |---|---|
 | `--transcript` | The verification data file. |
-| `--configuration-hash` | The full configuration hash recorded for this batch: 128 lowercase hexadecimal digits. Required. |
+| `--configuration-hash` | The full configuration hash recorded for this protocol board: 128 lowercase hexadecimal digits. Required. |
 | `--tally-id` | The protocol-board Tally ID for this file, copied from the value "Tally ID" as an unsigned decimal number. The tool also accepts the corresponding protocol-board UUID; the tally-session UUID is not this identifier. Required for every file downloaded by this results-tally procedure: without it the status is `invalid` and the field `detail` reads "tally evidence requires an independently supplied tally identifier", and a different identifier makes the check fail. |
-| `--ballots-hash` | Optional: the hash of the batch of encrypted ballots that entered the counting, if the election organizer publishes it. A different batch makes the check fail. |
+| `--ballots-hash` | Optional: the hash of the list of encrypted ballots that entered the counting on this protocol board, if the election organizer publishes it. A different list makes the check fail. |
 | `--ballot-ciphertext` | Optional, may be repeated: an encrypted ballot to look for among the counted ballots (see [Checking that a ballot was counted](#checking-that-a-ballot-was-counted)). |
-| `--result` | Optional: the batch's result statement file, to check the stored result against the decrypted votes (see [Checking the result](#checking-the-result)). |
+| `--result` | Optional: the protocol board's result statement file, to check the stored result against the decrypted votes (see [Checking the result](#checking-the-result)). |
 
-Run this command separately for every batch, using each file's own anchors.
+Run this command separately for every protocol board, using each file's own anchors.
 A board member keeps the reports and exit codes with the board's minutes. The complete tally is
-not verified until every expected batch has status `verified`; a successful
+not verified until every expected protocol board has status `verified`; a successful
 check of one file does not cover the others.
 
 ## Reading the result
@@ -139,12 +141,12 @@ The tool prints a report in JSON and ends with exit code 0 only if the status is
 | `plaintexts` | The decrypted votes in their encoded form, in the final order of the mixing |
 | `ballot_inclusions` | For each `--ballot-ciphertext`, its hash and how often it occurs among the counted ballots |
 | `transcript_signature` | The check of the file's signature: `verified`, `invalid`, `absent` (the file is not signed) or `not checked` (the key generation did not verify) |
-| `result_check` | `not checked`, or with `--result` the numbers of the contest: `stated` and `counted` for this batch, the stored `result` and its `sum_of_parts` |
+| `result_check` | `not checked`, or with `--result` the numbers of the contest: `stated` and `counted` for this protocol board, the stored `result` and its `sum_of_parts` |
 | `ballot_style_hash` | With `--result`: the hash of the ballot style that the result statement names |
 
 | Status | Exit code | What it means | What to do |
 |---|---|---|---|
-| `verified` | 0 | Every check passed. With the counting, the field `detail` reads "DKG, ballot proofs, ordered shuffles, endorsements, threshold decryption and plaintexts verified". | Compare the field `ballot_count` with the number of votes that the result states as counted for the contest and area of this batch. |
+| `verified` | 0 | Every check passed. With the counting, the field `detail` reads "DKG, ballot proofs, ordered shuffles, endorsements, threshold decryption and plaintexts verified". | Compare the field `ballot_count` with the number of votes that the result states as counted for the contest and area of this protocol board. |
 | `incomplete` | not 0 | The record ends before the counting is complete. The tool ends with the error "public verification incomplete: …". | Check that you have the file of the completed tally. If it persists, report it to the election board. |
 | `invalid` | not 0 | A check failed. The field `detail` says which, for example "invalid shuffle proof", "published plaintexts differ from independently verified decryption", "ballots do not match the trusted batch hash", "verification data are not signed" or "verification-data signature does not verify", and the tool ends with the error "public verification failed: …". | Report it at once to the election board, with the report. The election board treats it as a security-relevant event ([Events in the post-processing phase](11-security-relevant-events.md#events-in-the-post-processing-phase)). |
 
@@ -166,8 +168,8 @@ place prove nothing if that place has been manipulated.
 ## Checking the result
 
 The result statement states, for the contest of one election and area, the
-result that the TOE stored and the counts it is made of: the counts of every
-batch and of every tally sheet. To check it against a batch, add the option
+result that the TOE stored and the counts it is made of: the counts of the
+protocol board of that contest and area. To check it, add the option
 `--result` to the command of
 [Running the election verifier](#running-the-election-verifier), with the
 statement in the same directory:
@@ -184,26 +186,26 @@ The tool checks the result statement only after every other check has passed. Th
 status is `verified` only if all of these hold:
 
 - the statement is signed by the TOE for this election event and was not changed;
-- it names the configuration hash you supplied and the batch of the Tally ID you
-  supplied, and its ballot style carries the election key of this batch;
-- the counts stated for this batch equal the tool's own count of the decrypted
+- it names the configuration hash you supplied and lists the protocol board of
+  the Tally ID you supplied, and its ballot style carries the election key of
+  this protocol board;
+- the counts stated for this protocol board equal the tool's own count of the decrypted
   votes; a vote that cannot be read counts as invalid;
-- the stored result equals the sum of the counts of all batches and tally sheets.
+- the stored result equals the sum of the counts it is made of, which in the
+  evaluated configuration are those of this protocol board.
 
 The field `result_check` then shows the numbers. Otherwise the status is
 `invalid` and the field `detail` names the difference, for example "result
 statement, contest &lt;contest&gt;: batch total_valid_votes stated &lt;a&gt;,
 counted &lt;b&gt;" or "result statement, contest &lt;contest&gt;: result
-blank_votes stated &lt;a&gt;, sum of its parts &lt;b&gt;". A batch that counts
-votes more than once is refused: "result statement, contest &lt;contest&gt;: batch
+blank_votes stated &lt;a&gt;, sum of its parts &lt;b&gt;". A statement for
+voter-weighted voting, which the evaluated configuration excludes, is refused: "result statement, contest &lt;contest&gt;: batch
 &lt;Tally ID&gt; has multiplier &lt;number&gt;; only 1 is checked". Report an
 `invalid` result as the table in
 [Reading the result](#reading-the-result) says.
 
-Check the statement with every batch of the election and area: each run checks
-the counts of its own batch, and only all runs together check every batch. A
-tally sheet's counts are not checked against votes: compare them with the paper
-records.
+In the evaluated configuration a contest in an area has one protocol board, so
+one run checks the whole statement.
 
 The tool ends with an error and prints no report if the file is not a result
 statement it can check: "the result statement is not a signed export", "the result
@@ -260,18 +262,19 @@ The verifier parses the extracted ciphertext and checks its inclusion against
 the independently verified tally; successful JSON extraction is not a
 cryptographic verification.
 
-Several ballots from the same batch can be checked at once by repeating
-the option `--ballot-ciphertext`. If the organizer publishes several batch files and the
+Several ballots from the same protocol board can be checked at once by repeating
+the option `--ballot-ciphertext`. If the organizer publishes the files of several protocol boards and the
 voter does not know which one contains their ballot, first verify every file
-without this option. Then look for the ciphertext in each batch using that
-batch's own configuration hash and Tally ID. Absence from one batch alone does
+without this option. Then look for the ciphertext in each protocol board's file using that
+protocol board's own configuration hash and Tally ID. Absence from one protocol
+board alone does
 not mean the ballot is absent from the complete tally.
 
 The status is `verified` only if the ballot is among the counted ballots and
 every shuffle and decryption proof holds; the field `ballot_inclusions` then shows it
 with at least one occurrence. If the ballot is not among them, the status is
 `invalid` and the field `detail` reads "requested ballot ciphertext is absent from the verified
-tally input". If it is absent from every relevant, otherwise verified batch, report
+tally input". If it is absent from every relevant, otherwise verified protocol board, report
 the problem to the election board. A voter who cannot run the tool can ask an
 observer they trust to run it for them.
 
@@ -279,14 +282,14 @@ observer they trust to run it for them.
 
 In the post-processing phase the election organizer, for each election event:
 
-1. obtains every batch's verification data file and the separately recorded
+1. obtains every protocol board's verification data file and the separately recorded
    anchors from the election board, using
    [Downloading the verification data](#downloading-the-verification-data);
-2. publishes every file, with the batch's result statement where the TOE wrote
+2. publishes every file, with the protocol board's result statement where the TOE wrote
    one, with its board name, full configuration hash and Tally
    ID on a public channel that it names to the voters, for example its own
-   website; make the file-to-batch pairing explicit;
-3. publishes each batch's configuration hash and Tally ID a second time on
+   website; make the pairing of each file with its protocol board explicit;
+3. publishes each protocol board's configuration hash and Tally ID a second time on
    another channel, for example the board's published minutes or an official
    notice, so that voters and observers can take them independently of the
    files;

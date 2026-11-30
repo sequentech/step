@@ -107,10 +107,9 @@ people.
 | maintenance mode | the state after a recoverable failure, on screen the state "Recovery required": voting is stopped until the election board resumes it after a passing self-test. A new election event also shows the state "Recovery required", with the reason "Startup self-tests are required", until voting opens for the first time; that is not a failure ([Maintenance mode at the start](12-modes-and-failures.md#maintenance-mode-at-the-start)) |
 | unrecoverable failure | the state after a failure that cannot be recovered from: voting stays stopped and never resumes, and the election board terminates the election execution ([An unrecoverable failure](12-modes-and-failures.md#an-unrecoverable-failure)) |
 | re-voting | voting again, where only the last vote counts; the field "Number of allowed votes" of an election sets how often a voter may vote |
-| batch | one protocol board's part of a tally; a tally can have several |
-| protocol board | the record of one batch, listed in the section "Election verification" of the results tally |
+| protocol board | the record of the counting of one contest in one area (its key generation, mixing and decryption), listed in the section "Election verification" of the results tally; a tally can have several |
 | bulletin board | the TOE's signed record of the electoral log, the ballot box seals and the trustees' protocol messages |
-| configuration hash and Tally ID of a tally batch (the anchors) | the full value "Configuration hash" and the decimal value "Tally ID" beside that protocol board's button "Download verification data", in the section "Election verification" of the completed results tally on the election event's tab "Tally". This is the protocol-board identifier, not the tally-session ID. |
+| configuration hash and Tally ID of a protocol board (the anchors) | the full value "Configuration hash" and the decimal value "Tally ID" beside that protocol board's button "Download verification data", in the section "Election verification" of the completed results tally on the election event's tab "Tally". This is the protocol-board identifier, not the tally-session ID. |
 | trustee server | the part of the TOE (`braid`) that takes part in the ceremonies for one trustee on the protected server, with that trustee's keys file; one instance per trustee |
 
 ## Conventions
