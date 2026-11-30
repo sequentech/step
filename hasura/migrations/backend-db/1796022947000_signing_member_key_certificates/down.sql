@@ -1,9 +1,8 @@
 -- SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 -- SPDX-License-Identifier: AGPL-3.0-only
 
-DELETE FROM sequent_backend.signing_approval
-WHERE member_key_id IS NOT NULL
-  AND (certificate_pem IS NOT NULL OR document_signature IS NOT NULL);
+-- The earlier check holds for new rows only: the server-held approvals that
+-- carry a certificate or an EML signature stay, as signing evidence.
 ALTER TABLE sequent_backend.signing_approval
     DROP CONSTRAINT signing_approval_evidence,
     ADD CONSTRAINT signing_approval_evidence CHECK ((
@@ -21,7 +20,7 @@ ALTER TABLE sequent_backend.signing_approval
             AND algorithm = 'ecdsa-p256-sha256'
             AND octet_length(payload_signature) BETWEEN 8 AND 72
         END
-    ) IS TRUE);
+    ) IS TRUE) NOT VALID;
 
 DROP TRIGGER IF EXISTS audit_change ON sequent_backend.signing_member_key;
 CREATE TRIGGER audit_change AFTER UPDATE ON sequent_backend.signing_member_key
