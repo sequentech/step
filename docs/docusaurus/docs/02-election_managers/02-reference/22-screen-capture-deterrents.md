@@ -27,11 +27,11 @@ needs outside the Voting Portal.
 |---|---|---|---|
 | [Display-capture permission policy](#display-capture-permission-policy) | Always on | The portal's pages, and frames inside them, cannot start a screen capture through the browser. | Stop captures made by the operating system, other applications, other websites or extensions. |
 | [Notice](#notice) | `warn`, `warn-and-mask` | Tells the voter, before the ballot and while voting, that the ballot is secret and must not be captured. | Stop a voter who decides to capture it. |
-| [Reminders](#reminders) | `warn`, `warn-and-mask` | Repeats the notice after a PrintScreen key press and when the voter returns to a hidden page. | Detect screenshot shortcuts that the operating system handles itself. |
+| [Reminders](#reminders) | `warn`, `warn-and-mask` | Reminds the voter after a PrintScreen key press and when the voter returns to the page. | Detect screenshot shortcuts that the operating system handles itself. |
 | [Watermark](#watermark) | `warn`, `warn-and-mask` | Writes the rule over the ballot and review screens, so that it is part of any capture of them. | Survive cropping or editing, or tell who took a capture: by design, it identifies no one. |
 | [Cover](#cover-while-the-page-is-hidden-or-unfocused) | `warn-and-mask` | Hides the ballot while the page is hidden or the window does not have the focus. | Hide the ballot from a capture that leaves the focus on the page. |
 | [Print block](#print-block) | `warn-and-mask` | The ballot and review screens print only a line saying that printing the ballot is not allowed. | Stop a screenshot or photo from being printed later. |
-| [Clipboard overwrite](#clipboard-overwrite-after-printscreen) | `warn-and-mask` | Replaces the screenshot that a PrintScreen key press can put on the clipboard. | Remove a screenshot saved as a file, or one taken afterwards. |
+| [Clipboard overwrite](#clipboard-overwrite-after-printscreen) | `warn-and-mask` | Empties the clipboard after a PrintScreen key press, removing the screenshot the key can put there. | Remove a screenshot saved as a file, or one taken afterwards. |
 
 ---
 
@@ -101,11 +101,16 @@ What it cannot do: it informs; it does not stop a voter who decides to capture t
 
 ### Reminders
 
-With `warn` or `warn-and-mask`, the notice is repeated as a reminder:
+With `warn` or `warn-and-mask`, a reminder appears at the top of the ballot and review screens:
 
 - after a PrintScreen key press, where the browser passes that key to the page;
 - when the voter comes back to the page after it was hidden, for example after switching to
-  another application or tab.
+  another application or tab. With `warn-and-mask`, also when the browser window gets the
+  focus back;
+- with `warn-and-mask`, after Ctrl+P (Cmd+P on macOS), which no longer opens the print dialog,
+  see the [print block](#print-block).
+
+A reminder stays until the voter closes it.
 
 What they cannot do: a reminder comes after the event and does not undo it. Screenshot
 shortcuts that the operating system handles itself, such as the macOS shortcuts or the button
@@ -114,8 +119,10 @@ combinations of phones and tablets, never reach the page and bring no reminder.
 ### Watermark
 
 With `warn` or `warn-and-mask`, a watermark over the ballot and review screens says that this
-is a secret ballot that must not be captured. It is part of any screenshot or recording of
-those screens, so a capture shown to someone else carries the rule with it.
+is a secret ballot that must not be captured. It is a faint diagonal line of text, repeated
+across the whole window, over the ballot and the page header and under dialogs and reminders.
+It is part of any screenshot or recording of those screens, so a capture shown to someone else
+carries the rule with it.
 
 The watermark is the same for every voter. It never shows the voter's name or identifiers, the
 Ballot ID, the time or anything else that could tie a capture to a voter or to a ballot. See
@@ -130,8 +137,8 @@ image.
 ### Cover while the page is hidden or unfocused
 
 With `warn-and-mask`, the ballot and review screens are covered while the page is hidden
-(another tab or application is in front, or the browser is minimized) or while the browser
-window does not have the focus. The cover says why the ballot is hidden, and the ballot comes
+(another tab or application is in front, the browser is minimized or the screen is locked) or
+while the browser window does not have the focus. The cover says why the ballot is hidden, and the ballot comes
 back when the voter returns to the page.
 
 A capture started from another application's window, such as a clipping tool that the voter
@@ -152,15 +159,16 @@ What it cannot do:
   notification the voter opens, or an assistive tool that runs in its own window. The voter
   gets the ballot back by returning to the page.
 
-In a voter preview embedded in another tool, such as the one in Election Architect, the cover
-does not follow the focus, because the preview frame does not have the focus while the tool
-around it is in use.
+When the portal runs in a frame inside another page, as the voter preview embedded in Election
+Architect does, the cover follows only the page being hidden, not the focus: a frame loses the
+focus whenever the page around it is used.
 
 ### Print block
 
 With `warn-and-mask`:
 
 - On the ballot and review screens, Ctrl+P (Cmd+P on macOS) does not open the print dialog.
+  A reminder says that printing the ballot is not allowed.
 - Printing those screens from the browser's menu prints only a line saying that printing the
   ballot is not allowed. Saving them as PDF through the print dialog gives the same line.
 
@@ -174,8 +182,7 @@ page, such as saving it from the browser's menu or using extensions.
 ### Clipboard overwrite after PrintScreen
 
 With `warn-and-mask`, after a PrintScreen key press on the ballot or review screen, the page
-writes a text to the clipboard, replacing the screenshot that the operating system may have
-put there.
+empties the clipboard, removing the screenshot that the operating system may have put there.
 
 What it cannot do: it is best effort. It works only where the browser passes the key press to
 the page and lets the page write to the clipboard. It does not remove a screenshot that the
@@ -243,8 +250,11 @@ made, and pages are hidden for many ordinary reasons.
 
 ## Accessibility
 
-- The notice and the reminders are announced by screen readers, and the voter can dismiss them,
-  with the keyboard too.
+- The notice is part of the page: a screen reader reaches it in reading order, without
+  interrupting the voter.
+- A reminder is announced by screen readers when it appears, and again each time it is
+  repeated. It stays until the voter closes it, with its close button or the Escape key; a
+  click elsewhere on the page does not close it.
 - The watermark is hidden from assistive technology, so screen readers do not read it out on
   every screen. It does not take pointer input or the keyboard focus.
 - The cover follows the focus of the browser window. An assistive tool that opens its own
