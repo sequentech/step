@@ -149,8 +149,8 @@ Some design decisions to be aware of:
   (`loginCustomCss`), as it does the header. The mark is as wide as what the
   realm puts in it, short of the close button, and the page measures it as
   drawn: the camera switch sits under it, the step's title and instructions
-  below it on a translucent panel, and the page's own messages above it when
-  it is at the bottom. A realm no longer needs to say how tall its mark is
+  below it on a translucent panel (beside it on a phone held sideways), and
+  the page's own messages above it when it is at the bottom. A realm no longer needs to say how tall its mark is
   (`--auth-fullscreen-brand-height` is only used until the page has measured
   it).
 - **Buttons stay in view.** The buttons that move the voter on (Register on

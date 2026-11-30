@@ -1086,6 +1086,33 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
     font-size: 16px;
     line-height: 1.4;
 }
+/*
+ * A phone held sideways has room across and little up and down: the title
+ * goes up beside the mark, between it (or the switch, when the mark is not at
+ * the top) and the close button, and leaves the height to the camera.
+ */
+@media (max-height: 500px) and (min-width: 721px) {
+    .sequent-auth .scanovate-window-heading {
+        top: max(12px, env(safe-area-inset-top));
+        right: 82px;
+        left: max(
+            calc(max(16px, env(safe-area-inset-left)) + 68px),
+            calc(var(--auth-fullscreen-brand-right, 0px) + 12px)
+        );
+        width: fit-content;
+        max-width: none;
+        margin: 0 auto;
+        padding: 8px 16px 10px;
+        transform: none;
+    }
+    .sequent-auth .scanovate-window-heading h1 {
+        font-size: 20px;
+    }
+    .sequent-auth .scanovate-window-heading p {
+        margin-top: 4px;
+        font-size: 14px;
+    }
+}
 .sequent-auth .scanovate-holding-close {
     position: absolute;
     top: 10px;

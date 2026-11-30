@@ -1339,7 +1339,8 @@ async function expectBackdrop(element: Element) {
 /**
  * A realm's tall mark, however the device is held: it holds its text, and
  * the switch, the title and the close button stay clear of it and of each
- * other, with a backdrop behind the title.
+ * other, with a backdrop behind the title. The outlines of where the face and
+ * the ID go keep clear of all of them, and of the status.
  */
 function holdingRealmMarkHeld(width: number, height: number): Story {
     return {
@@ -1367,6 +1368,21 @@ function holdingRealmMarkHeld(width: number, height: number): Story {
             await expect(title.left).toBeGreaterThanOrEqual(0)
             await expect(title.right).toBeLessThanOrEqual(width)
             await expectBackdrop(canvasElement.querySelector(".scanovate-window-heading")!)
+            const guide = await holdingGuide(canvasElement)
+            const status = box(canvasElement, ".scanovate-holding-status")
+            for (const part of ["face", "document"] as const) {
+                const shape = outline(guide, part)
+                for (const [name, other] of Object.entries({title, status, close, mark})) {
+                    await expect(
+                        overlaps(shape, other),
+                        `${part} outline clear of the ${name}`
+                    ).toBe(false)
+                }
+                await expect(
+                    overlaps(shape, switchBox),
+                    `${part} outline clear of the switch`
+                ).toBe(false)
+            }
         },
     }
 }

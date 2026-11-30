@@ -11,21 +11,26 @@
 export const BRAND_TOP = "--auth-fullscreen-brand-top"
 /** How far up from the bottom of the window the mark reaches; 0 when it is not at the bottom. */
 export const BRAND_BOTTOM = "--auth-fullscreen-brand-bottom"
+/** How far from the left of the window the mark reaches, when it is at the top; 0 otherwise. */
+export const BRAND_RIGHT = "--auth-fullscreen-brand-right"
 
-export type BrandReach = {top: number; bottom: number}
+export type BrandReach = {top: number; bottom: number; right: number}
 
 /** How far the mark reaches into the window, from the edge of the half it is in. */
-export function brandReach(box: Pick<DOMRect, "top" | "bottom">, windowHeight: number): BrandReach {
-    if (box.bottom <= box.top) return {top: 0, bottom: 0}
+export function brandReach(
+    box: Pick<DOMRect, "top" | "bottom" | "right">,
+    windowHeight: number
+): BrandReach {
+    if (box.bottom <= box.top) return {top: 0, bottom: 0, right: 0}
     return (box.top + box.bottom) / 2 < windowHeight / 2
-        ? {top: Math.ceil(box.bottom), bottom: 0}
-        : {top: 0, bottom: Math.ceil(windowHeight - box.top)}
+        ? {top: Math.ceil(box.bottom), bottom: 0, right: Math.ceil(box.right)}
+        : {top: 0, bottom: Math.ceil(windowHeight - box.top), right: 0}
 }
 
 /**
- * Keeps how far the mark reaches on `root`, as the BRAND_TOP and BRAND_BOTTOM
- * variables, while the mark changes size (fonts and images load late) and
- * place (a turn of the device). Returns how to stop.
+ * Keeps how far the mark reaches on `root`, as the BRAND_TOP, BRAND_BOTTOM
+ * and BRAND_RIGHT variables, while the mark changes size (fonts and images
+ * load late) and place (a turn of the device). Returns how to stop.
  */
 export function watchBrandReach(
     brand: HTMLElement,
@@ -36,9 +41,10 @@ export function watchBrandReach(
         const box = brand.getBoundingClientRect()
         // What spills out of the mark covers the camera just as much.
         const bottom = Math.max(box.bottom, box.top + brand.scrollHeight)
-        const reach = brandReach({top: box.top, bottom}, host.innerHeight)
+        const reach = brandReach({top: box.top, bottom, right: box.right}, host.innerHeight)
         root.style.setProperty(BRAND_TOP, `${reach.top}px`)
         root.style.setProperty(BRAND_BOTTOM, `${reach.bottom}px`)
+        root.style.setProperty(BRAND_RIGHT, `${reach.right}px`)
     }
     update()
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update)
@@ -51,5 +57,6 @@ export function watchBrandReach(
         host.removeEventListener("orientationchange", update)
         root.style.removeProperty(BRAND_TOP)
         root.style.removeProperty(BRAND_BOTTOM)
+        root.style.removeProperty(BRAND_RIGHT)
     }
 }
