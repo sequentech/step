@@ -48,7 +48,7 @@ fn fresh_tenant_imports_enroll_people_not_existing_machine_accounts() {
             )
             .await
             .unwrap();
-        client.execute("INSERT INTO required_action_provider VALUES ($1,'CONFIGURE_TOTP',true),($2,'CONFIGURE_TOTP',true)",
+        client.execute("INSERT INTO required_action_provider VALUES ($1,'mfa-method-selector',true),($2,'mfa-method-selector',true),($1,'CONFIGURE_TOTP',true),($2,'CONFIGURE_TOTP',true)",
             &[&realm, &other]).await.unwrap();
         client
             .execute(
@@ -67,15 +67,21 @@ fn fresh_tenant_imports_enroll_people_not_existing_machine_accounts() {
         ).await.unwrap();
 
         let tx = client.transaction().await.unwrap();
-        for (provider_enabled, csv, count) in [
-            (true, "username,group_name,trustee,password\nmember,sbei,trustee1,demo-only\ntrustee1,trustee,trustee1,demo-only\nservice-account-lookalike,sbei,,demo-only\n", 3),
-            (false, "username,group_name,trustee,password\nno-enabled-provider,sbei,,demo-only\n", 1),
+        // The selector where the realm has it on, even with the authenticator
+        // app's own set-up on too; that set-up where only it is on; nothing
+        // where neither is.
+        for (selector_enabled, totp_enabled, csv, count) in [
+            (true, true, "username,group_name,trustee,password\nmember,sbei,trustee1,demo-only\ntrustee1,trustee,trustee1,demo-only\nservice-account-lookalike,sbei,,demo-only\n", 3),
+            (false, true, "username,group_name,trustee,password\nno-selector,sbei,,demo-only\n", 1),
+            (false, false, "username,group_name,trustee,password\nno-enabled-provider,sbei,,demo-only\n", 1),
         ] {
             // A provider enabled only in a different realm must not count.
-            pool.get().await.unwrap().execute(
-                "UPDATE required_action_provider SET enabled=$2 WHERE realm_id=$1",
-                &[&realm, &provider_enabled],
-            ).await.unwrap();
+            for (alias, enabled) in [("mfa-method-selector", selector_enabled), ("CONFIGURE_TOTP", totp_enabled)] {
+                pool.get().await.unwrap().execute(
+                    "UPDATE required_action_provider SET enabled=$3 WHERE realm_id=$1 AND alias=$2",
+                    &[&realm, &alias, &enabled],
+                ).await.unwrap();
+            }
             let mut csv_file = NamedTempFile::new().unwrap();
             csv_file.write_all(csv.as_bytes()).unwrap();
             csv_file.rewind().unwrap();
@@ -93,16 +99,17 @@ fn fresh_tenant_imports_enroll_people_not_existing_machine_accounts() {
             .collect::<Vec<_>>();
         let expected = [
             ("already-enrolled", "UPDATE_PASSWORD", "otp", false),
-            ("member", "CONFIGURE_TOTP", "password", false),
+            ("member", "mfa-method-selector", "password", false),
             ("no-enabled-provider", "", "password", false),
+            ("no-selector", "CONFIGURE_TOTP", "password", false),
             (
                 "service-account-lookalike",
-                "CONFIGURE_TOTP",
+                "mfa-method-selector",
                 "password",
                 false,
             ),
             ("service-account-trustee1", "", "", true),
-            ("trustee1", "CONFIGURE_TOTP", "password", false),
+            ("trustee1", "mfa-method-selector", "password", false),
         ];
         assert_eq!(
             results,
