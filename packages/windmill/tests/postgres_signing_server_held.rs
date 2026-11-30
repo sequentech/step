@@ -7,9 +7,8 @@
 //! once, and every refusal is logged and signs nothing. A document action's
 //! payload names its document's SHA-256, checked against the stored bytes
 //! before anyone signs; the member's first document signature certifies
-//! their key, and a transmission's members sign it with their certificates.
-//! A disabled key signs nothing more, and the waiting requests it signed
-//! end.
+//! their key, and a transmission's members sign its EML too. A disabled key
+//! signs nothing more, and the waiting requests it signed end.
 
 #[path = "support/member_keys.rs"]
 mod member_keys;
@@ -21,7 +20,8 @@ mod signing;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use member_keys::{
-    check_member_certificate, sign_server_held as sign, signed_in, step_up_token, FakeKeys,
+    check_member_certificate, sign_server_held as sign, signed_by, signed_in, step_up_token,
+    FakeKeys,
 };
 use sequent_core::signing::{
     CancelReason, CertificateCheckId, DocumentKind, MemberKeyStatus, RequesterSigning,
@@ -745,7 +745,7 @@ async fn a_member_key_is_certified_at_its_first_document_signature() {
 }
 
 #[tokio::test]
-async fn a_transmission_s_members_sign_it_with_their_certificates() {
+async fn a_transmission_s_members_sign_its_eml_with_their_server_held_keys() {
     let action = SigningAction::TransmitResults;
     let w = world("madrid-pe").await;
     w.rule(action, 1, RequesterSigning::NotAllowed, None).await;
@@ -753,7 +753,7 @@ async fn a_transmission_s_members_sign_it_with_their_certificates() {
     let services = services_taking_documents(FakeVerifier::knowing(&[]), vec![executor.clone()]);
     let keys = FakeKeys::default();
     let request = start_with_document(&w, action, "document").await;
-    let refused = sign(
+    sign(
         &w,
         &services,
         &keys,
@@ -762,63 +762,91 @@ async fn a_transmission_s_members_sign_it_with_their_certificates() {
         signed_in(0, at(1)),
         at(1),
     )
-    .await;
-    assert!(
-        matches!(
-            refused,
-            Err(SigningError::Invalid {
-                reason: InvalidReason::Document,
-                ..
-            })
-        ),
-        "{refused:?}"
+    .await
+    .unwrap();
+    assert_eq!(executor.runs(), vec![(request.id, 1)]);
+    // The payload, which names the EML's SHA-256, and the EML itself.
+    let id = Some(request.id.to_string());
+    assert_eq!(
+        keys.signed(),
+        [
+            ("maria".to_string(), MemberKeyPurpose::Approval, id.clone()),
+            ("maria".to_string(), MemberKeyPurpose::Document, id),
+        ]
     );
-    assert_eq!(refusal_checks(&w).await, ["document"]);
-    assert!(keys.created().is_empty() && keys.signed().is_empty());
-    assert!(w.approvals(request.id).await.is_empty());
-    assert!(executor.runs().is_empty());
+    let approval = &w.approvals(request.id).await[0];
+    let (_, point, _) = &member_keys(&w).await[0];
+    let certificate = check_member_certificate(
+        &approval_certificate(approval).expect("the approval's certificate"),
+        "maria",
+        point,
+    );
+    let eml_signature = approval.document_signature.as_deref().unwrap();
+    assert!(signed_by(&certificate, b"document", eml_signature));
+    assert!(!signed_by(&certificate, b"documenT", eml_signature));
+    let (_, details) = &w.entries("SigningRequestSigned").await[0];
+    assert_eq!(
+        details["document_signature"],
+        json!({
+            "kind": "eml",
+            "sha256": sha("document"),
+            "signature": BASE64.encode(eml_signature),
+        })
+    );
+    assert_eq!(
+        details["server_held_key"]["certificate_fingerprint_sha256"],
+        json!(approval.fingerprint_sha256)
+    );
 }
 
 #[tokio::test]
 async fn a_disabled_key_signs_no_document() {
-    let action = SigningAction::GenerateReports;
-    let w = world("madrid-pe").await;
-    w.rule(action, 1, RequesterSigning::NotAllowed, None).await;
-    let executor = Arc::new(FakeExecutor::new(action, FakeBehaviour::Succeed(json!({}))));
-    let services = services_taking_documents(FakeVerifier::knowing(&[]), vec![executor.clone()]);
-    let keys = FakeKeys::default();
-    let mut client = w.pool.get().await.unwrap();
-    let tx = client.transaction().await.unwrap();
-    member_key(&tx, &keys, w.tenant, "maria").await.unwrap();
-    tx.commit().await.unwrap();
-    disable(&w, "maria", "The member left the board.")
-        .await
-        .unwrap();
-    let request = start_with_document(&w, action, "document").await;
-    let refused = sign(
-        &w,
-        &services,
-        &keys,
-        &w.signer("maria", action),
-        request.id,
-        signed_in(0, at(1)),
-        at(1),
-    )
-    .await;
-    assert!(
-        matches!(
-            refused,
-            Err(SigningError::Refused {
-                check: CertificateCheckId::NotRevoked,
-                ..
-            })
-        ),
-        "{refused:?}"
-    );
-    assert!(keys.signed().is_empty() && keys.certified().is_empty());
-    assert_eq!(key_certificate(&w, "maria").await, None);
-    assert!(w.approvals(request.id).await.is_empty());
-    assert!(executor.runs().is_empty());
+    for action in [
+        SigningAction::GenerateReports,
+        SigningAction::TransmitResults,
+    ] {
+        let w = world("madrid-pe").await;
+        w.rule(action, 1, RequesterSigning::NotAllowed, None).await;
+        let executor = Arc::new(FakeExecutor::new(action, FakeBehaviour::Succeed(json!({}))));
+        let services =
+            services_taking_documents(FakeVerifier::knowing(&[]), vec![executor.clone()]);
+        let keys = FakeKeys::default();
+        let mut client = w.pool.get().await.unwrap();
+        let tx = client.transaction().await.unwrap();
+        member_key(&tx, &keys, w.tenant, "maria").await.unwrap();
+        tx.commit().await.unwrap();
+        disable(&w, "maria", "The member left the board.")
+            .await
+            .unwrap();
+        let request = start_with_document(&w, action, "document").await;
+        let refused = sign(
+            &w,
+            &services,
+            &keys,
+            &w.signer("maria", action),
+            request.id,
+            signed_in(0, at(1)),
+            at(1),
+        )
+        .await;
+        assert!(
+            matches!(
+                refused,
+                Err(SigningError::Refused {
+                    check: CertificateCheckId::NotRevoked,
+                    ..
+                })
+            ),
+            "{action}: {refused:?}"
+        );
+        assert!(
+            keys.signed().is_empty() && keys.certified().is_empty(),
+            "{action}"
+        );
+        assert_eq!(key_certificate(&w, "maria").await, None, "{action}");
+        assert!(w.approvals(request.id).await.is_empty());
+        assert!(executor.runs().is_empty());
+    }
 }
 
 #[tokio::test]
