@@ -72,7 +72,8 @@ test("warn-and-mask: the voter is told, the ballot is marked, covered and kept o
     await expect(page.getByRole("note")).toContainText(NOTICE)
 
     await page.getByRole("button", {name: "Start Voting", exact: true}).click()
-    await expect(page.getByRole("note")).toContainText(NOTICE)
+    await expect(page.getByRole("checkbox", {name: /Alice Example/})).toBeVisible()
+    await expect(page.getByRole("note")).toHaveCount(0)
     const watermark = page.locator(".capture-watermark")
     await expect(watermark).toHaveAttribute("aria-hidden", "true")
     await expect(watermark).toHaveCSS("pointer-events", "none")
@@ -87,14 +88,14 @@ test("warn-and-mask: the voter is told, the ballot is marked, covered and kept o
     await setVisibility(page, "visible")
     await expect(page.getByText(COVER)).toHaveCount(0)
     await expect(reminder(page, RETURN_REMINDER)).toBeVisible()
-    await closeReminder(page, RETURN_REMINDER)
+    await expect(reminder(page, RETURN_REMINDER)).toHaveCount(0)
 
     await dispatchOnWindow(page, "blur")
     await expect(page.getByText(COVER)).toBeVisible()
     await dispatchOnWindow(page, "focus")
     await expect(page.getByText(COVER)).toHaveCount(0)
     await expect(reminder(page, RETURN_REMINDER)).toBeVisible()
-    await closeReminder(page, RETURN_REMINDER)
+    await expect(reminder(page, RETURN_REMINDER)).toHaveCount(0)
 
     await page.keyboard.press("PrintScreen")
     await expect(reminder(page, SCREENSHOT_REMINDER)).toBeVisible()
@@ -118,7 +119,7 @@ test("warn-and-mask: the voter is told, the ballot is marked, covered and kept o
 
     await page.getByRole("button", {name: "Next", exact: true}).click()
     await expect(page.getByRole("heading", {name: /^Review your ballot/})).toBeVisible()
-    await expect(page.getByRole("note")).toContainText(NOTICE)
+    await expect(page.getByRole("note")).toHaveCount(0)
     await expect(page.locator(".capture-watermark")).toHaveCount(1)
     await setVisibility(page, "hidden")
     await expect(page.getByText(COVER)).toBeVisible()
@@ -162,14 +163,15 @@ test("warn: the voter is told and reminded, the ballot is marked but neither cov
     await openBallot(page, portal)
     await expect(page.getByRole("note")).toContainText(NOTICE)
     await page.getByRole("button", {name: "Start Voting", exact: true}).click()
-    await expect(page.getByRole("note")).toContainText(NOTICE)
+    await expect(page.getByRole("checkbox", {name: /Alice Example/})).toBeVisible()
+    await expect(page.getByRole("note")).toHaveCount(0)
     await expect(page.locator(".capture-watermark text").first()).toHaveText(WATERMARK)
 
     await setVisibility(page, "hidden")
     await expect(page.getByText(COVER)).toHaveCount(0)
     await setVisibility(page, "visible")
     await expect(reminder(page, RETURN_REMINDER)).toBeVisible()
-    await closeReminder(page, RETURN_REMINDER)
+    await expect(reminder(page, RETURN_REMINDER)).toHaveCount(0)
     await page.keyboard.press("PrintScreen")
     await expect(reminder(page, SCREENSHOT_REMINDER)).toBeVisible()
 

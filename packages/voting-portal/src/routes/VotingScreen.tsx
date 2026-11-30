@@ -60,7 +60,6 @@ import {SlateSelectionChooser} from "../components/SlateChooser/SlateSelectionCh
 import {ESlateBallotTab, SlateBallotTabs} from "../components/SlateChooser/SlateBallotTabs"
 import {SlateApplyAction} from "../components/SlateChooser/SlateApplyAction"
 import {getEditContestId} from "../services/EditContest"
-import {CaptureNotice} from "../components/CaptureProtection/CaptureNotice"
 import {CaptureGuard} from "../components/CaptureProtection/CaptureGuard"
 
 // `StyledTitle`, `ActionsContainer` and `StyledButton` were here. The heading is
@@ -554,7 +553,6 @@ const VotingScreen: React.FC = () => {
                 }
                 description={electionDescription ? stringToHtml(electionDescription) : undefined}
             >
-                <CaptureNotice />
                 <CaptureGuard />
                 <ContestPagination
                     slateChooser={

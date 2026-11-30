@@ -32,6 +32,9 @@ interface IReminder {
 
 export const PRINT_NOTICE_CLASS = "capture-print-notice"
 
+/** The reminder on coming back follows every return to the window, so it is brief. */
+const RETURN_REMINDER_MS = 2000
+
 const PRINT_BLOCK_STYLES = `
     @media print {
         body > *:not(.${PRINT_NOTICE_CLASS}) {
@@ -127,7 +130,7 @@ interface ICaptureReminderProps {
     onClose: () => void
 }
 
-/** Announced when it appears, and it stays until the voter closes it. */
+/** Announced when it appears. It stays until the voter closes it, except the one on coming back. */
 const CaptureReminder: React.FC<ICaptureReminderProps> = ({reminder, onClose}) => {
     const {t} = useTranslation()
     if (reminder === undefined) {
@@ -177,11 +180,14 @@ const ActiveCaptureGuard: React.FC<{policy: EScreenCapturePolicy}> = ({policy}) 
 
     const remind = useCallback(
         (kind: ECaptureReminder) =>
-            setReminder((previous) => ({
-                kind,
-                open: true,
-                sequence: (previous?.sequence ?? 0) + 1,
-            })),
+            setReminder((previous) =>
+                // Coming back doesn't replace a reminder the voter hasn't closed yet.
+                kind === ECaptureReminder.RETURN &&
+                previous?.open &&
+                previous.kind !== ECaptureReminder.RETURN
+                    ? previous
+                    : {kind, open: true, sequence: (previous?.sequence ?? 0) + 1}
+            ),
         []
     )
     const closeReminder = useCallback(
@@ -194,6 +200,14 @@ const ActiveCaptureGuard: React.FC<{policy: EScreenCapturePolicy}> = ({policy}) 
             remind(ECaptureReminder.RETURN)
         }
     }, [returns, remind])
+
+    useEffect(() => {
+        if (reminder?.kind !== ECaptureReminder.RETURN || !reminder.open) {
+            return
+        }
+        const timer = window.setTimeout(closeReminder, RETURN_REMINDER_MS)
+        return () => window.clearTimeout(timer)
+    }, [reminder, closeReminder])
 
     useEffect(() => {
         // The operating system takes most PrintScreen presses before the page sees the
