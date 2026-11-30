@@ -371,6 +371,11 @@ fn valid_installed(config: &Config, installed: &Installed) -> bool {
             .is_ok_and(|candidate| candidate.sha256 == installed.sha256)
 }
 
+fn replaceable_installed(config: &Config, installed: &Installed) -> bool {
+    valid_installed(config, installed)
+        || config.can_replace_previous_origin(installed)
+}
+
 fn ready_status(
     config: &Config,
     installed: Option<&Installed>,
@@ -410,10 +415,20 @@ pub async fn get_architect_signer_roster_status(
     let installed = managed::read(&tx, tenant).await.map_err(internal)?;
     let status = match (deployment, installed.as_ref()) {
         (BrowserPolicy::Managed(config), installed) => {
-            if installed.is_some_and(|row| !valid_installed(&config, row)) {
-                RosterStatus::inactive(Mode::Unavailable)
-            } else {
-                ready_status(&config, installed, can_manage)
+            match installed {
+                Some(row) if !valid_installed(&config, row) => {
+                    if can_manage && config.can_replace_previous_origin(row) {
+                        // Keep the generation for optimistic concurrency but
+                        // never expose the obsolete fingerprint as active.
+                        RosterStatus {
+                            generation: row.generation.to_string(),
+                            ..ready_status(&config, None, true)
+                        }
+                    } else {
+                        RosterStatus::inactive(Mode::Unavailable)
+                    }
+                }
+                _ => ready_status(&config, installed, can_manage),
             }
         }
         (_, Some(_)) => RosterStatus::inactive(Mode::Unavailable),
@@ -444,7 +459,7 @@ pub async fn preview_architect_signer_roster(
     let installed = managed::read(&tx, tenant).await.map_err(internal)?;
     if installed
         .as_ref()
-        .is_some_and(|row| !valid_installed(&config, row))
+        .is_some_and(|row| !replaceable_installed(&config, row))
     {
         return Err(internal("invalid installed trust"));
     }
@@ -481,7 +496,7 @@ pub async fn activate_architect_signer_roster(
     let old = managed::read(&tx, tenant).await.map_err(internal)?;
     if old
         .as_ref()
-        .is_some_and(|row| !valid_installed(&config, row))
+        .is_some_and(|row| !replaceable_installed(&config, row))
     {
         return Err(internal("invalid installed trust"));
     }
