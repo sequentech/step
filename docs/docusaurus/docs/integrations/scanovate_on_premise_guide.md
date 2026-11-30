@@ -763,6 +763,10 @@ How it is done, and its limits:
   in `sequent_video.json`). The front camera the login page chose is shown as
   a mirror, as a selfie camera is: only that video, whose frames, sent to the
   service, stay as the camera gives them. The rear camera shows what it sees.
+  Safari on an iPad or an iPhone mirrors a front camera itself, and the login
+  page leaves it so. There the frames Scanovate's page draws from that camera
+  come mirrored too, which `mirror_buffer`, set for every camera alike, can't
+  undo for one.
 - A front camera usually has a lower resolution and a fixed focus. Scanovate
   advises a rear camera for documents: expect more failed scans, and don't
   relax the document checks to make up for it.
@@ -871,7 +875,10 @@ and a webcam, show as a mirror; the rear camera shows what it sees. The photo
 itself is never mirrored. The side is what the browser tells of the open
 camera: its settings, then its capabilities, then its name ("Front Camera",
 "camera2 1, facing front"). The mirror is on the box around the video, not on
-the video itself, which Safari on an iPad mini showed unmirrored.
+the video itself, so that no style of the video undoes it. Safari on an iPad
+or an iPhone draws a front camera mirrored itself, on screen and on a canvas
+alike: the page adds no mirror there, and turns the photo back, so that it is
+sent as the camera sees it.
 
 An ultra wide front camera, as an iPad with Center Stage has, opens in Safari
 at its whole field, where the voter at a stand is small. Where the browser

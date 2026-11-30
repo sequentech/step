@@ -1054,8 +1054,8 @@ export const HoldingSingleCamera: Story = {
 
 /**
  * Styles that undo any transform of the video itself, as a realm's own styles
- * could, and as Safari on an iPad showed the front camera: the front camera
- * still shows as a mirror, and the rear one as it sees.
+ * could: the front camera still shows as a mirror, and the rear one as it
+ * sees.
  */
 export const HoldingMirrorWithRealmStyles: Story = {
     args: {kcContext: withHolding},
@@ -1080,6 +1080,44 @@ export const HoldingMirrorWithRealmStyles: Story = {
         await waitFor(() => expect(shownMirrored(canvasElement)).toBe(true))
         await userEvent.click(canvas.getByRole("button", {name: "Switch camera"}))
         await waitFor(() => expect(shownMirrored(canvasElement)).toBe(false))
+    },
+}
+
+/** Safari on an iPad, as a page sees it: a Mac's user agent with a touch screen. */
+function asIpadSafari() {
+    const browser = {
+        userAgent:
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15",
+        vendor: "Apple Computer, Inc.",
+        maxTouchPoints: 5,
+    }
+    for (const [name, value] of Object.entries(browser)) {
+        Object.defineProperty(navigator, name, {value, configurable: true})
+    }
+    return () => {
+        for (const name of Object.keys(browser)) Reflect.deleteProperty(navigator, name)
+    }
+}
+
+/**
+ * Safari on an iPad, which draws a front camera mirrored itself: the page adds
+ * no mirror of its own, which would turn it back.
+ */
+export const HoldingFrontCameraMirroredBySafari: Story = {
+    args: {kcContext: withHolding},
+    beforeEach: () => {
+        const restoreBrowser = asIpadSafari()
+        const restore = fakeCameraAndUploads()
+        return () => {
+            restore()
+            restoreBrowser()
+        }
+    },
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await throughScanovate(canvasElement)
+        await expect(await canvas.findByText(/^Hold still: \d$/, {}, {timeout: 5000})).toBeVisible()
+        await expect(shownMirrored(canvasElement)).toBe(false)
     },
 }
 

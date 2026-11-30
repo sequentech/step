@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {afterEach, describe, expect, it} from "vitest"
 import {
+    FrontCameraMirror,
     NORMAL_FIELD_ZOOM,
     facingOf,
     facingOfLabel,
@@ -19,6 +20,7 @@ import {
     canSwitch,
     fallbackRequests,
     holdingCamera,
+    mirroredByBrowser,
     mirrorsPreview,
     switchRequests,
     usableCameras,
@@ -375,6 +377,25 @@ describe("mirrorsPreview", () => {
 
     it("shows the rear camera as it sees", () => {
         expect(mirrorsPreview(BACK)).toBe(false)
+    })
+
+    it("leaves a front camera to a browser that draws it mirrored itself", () => {
+        expect(mirrorsPreview(FRONT, FrontCameraMirror.Browser)).toBe(false)
+        expect(mirrorsPreview(BUILT_IN, FrontCameraMirror.Browser)).toBe(true)
+        expect(mirrorsPreview(BACK, FrontCameraMirror.Browser)).toBe(false)
+    })
+})
+
+describe("mirroredByBrowser", () => {
+    it("tells the front camera a browser draws mirrored itself", () => {
+        expect(mirroredByBrowser(FRONT, FrontCameraMirror.Browser)).toBe(true)
+        expect(mirroredByBrowser(FRONT, FrontCameraMirror.Page)).toBe(false)
+    })
+
+    it("tells no other camera", () => {
+        expect(mirroredByBrowser(BACK, FrontCameraMirror.Browser)).toBe(false)
+        expect(mirroredByBrowser(BUILT_IN, FrontCameraMirror.Browser)).toBe(false)
+        expect(mirroredByBrowser(null, FrontCameraMirror.Browser)).toBe(false)
     })
 })
 

@@ -6,7 +6,14 @@
 // open), never on the device or browser name, so the same code serves
 // Android, iOS and iPadOS, and computers with external webcams.
 
-import {CameraFacing, facingOf, keepNormalField, trackFacing} from "./camera"
+import {
+    CameraFacing,
+    FrontCameraMirror,
+    facingOf,
+    frontCameraMirror,
+    keepNormalField,
+    trackFacing,
+} from "./camera"
 
 export {CameraFacing}
 
@@ -192,10 +199,22 @@ export function videoConstraints(request: CameraRequest): MediaTrackConstraints 
 /**
  * A front camera shows as a mirror, as voters expect; so does a computer's
  * webcam, which tells no side. A rear camera shows what it sees. Only the
- * preview: the photo is never mirrored.
+ * preview: the photo is never mirrored. A browser that mirrors the front
+ * camera itself is left to it.
  */
-export function mirrorsPreview(camera: Camera | null): boolean {
-    return camera?.facing !== CameraFacing.Rear
+export function mirrorsPreview(
+    camera: Camera | null,
+    mirror: FrontCameraMirror = frontCameraMirror(navigator)
+): boolean {
+    return camera?.facing !== CameraFacing.Rear && !mirroredByBrowser(camera, mirror)
+}
+
+/** Whether the browser draws the camera's frames mirrored itself, the photo's too. */
+export function mirroredByBrowser(
+    camera: Camera | null,
+    mirror: FrontCameraMirror = frontCameraMirror(navigator)
+): boolean {
+    return camera?.facing === CameraFacing.Front && mirror === FrontCameraMirror.Browser
 }
 
 export function stopStream(stream: MediaStream) {

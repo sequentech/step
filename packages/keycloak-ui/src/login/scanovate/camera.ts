@@ -244,6 +244,32 @@ export async function keepNormalField(
     }
 }
 
+/** Who shows a front camera as a mirror. */
+export enum FrontCameraMirror {
+    /** The page, with a style: the browser draws every camera as it sees. */
+    Page = "page",
+    /** The browser itself, which draws the frames mirrored, on screen and on a canvas alike. */
+    Browser = "browser",
+}
+
+const APPLE_VENDOR = "Apple Computer, Inc."
+
+/**
+ * Safari's engine draws a front camera's frames mirrored by itself on an iPad
+ * or an iPhone, where every browser runs on it. An iPad asks for pages as a
+ * Mac does, and only its touch screen tells it apart.
+ */
+export function frontCameraMirror(
+    browser: Pick<Navigator, "userAgent" | "vendor" | "maxTouchPoints">
+): FrontCameraMirror {
+    const mobile =
+        /\b(iPad|iPhone|iPod)\b/.test(browser.userAgent) ||
+        (/\bMacintosh\b/.test(browser.userAgent) && browser.maxTouchPoints > 1)
+    return browser.vendor === APPLE_VENDOR && mobile
+        ? FrontCameraMirror.Browser
+        : FrontCameraMirror.Page
+}
+
 const CHOICE = "__sequentDocumentCamera"
 // The streams of a front camera the page opened, which it shows as a mirror.
 const MIRRORED = "__sequentMirroredCameras"
@@ -254,26 +280,32 @@ type ChoosingDevices = MediaDevices & {[CHOICE]?: CameraFacing; [MIRRORED]?: Wea
  * window is out of reach (another origin) or has no camera access.
  */
 export function chooseCamera(target: Window | null | undefined, facing: CameraFacing): boolean {
-    let devices: ChoosingDevices | undefined
+    let browser: Navigator | undefined
     try {
-        devices = target?.navigator.mediaDevices
+        browser = target?.navigator
     } catch {
         return false
     }
-    if (devices === undefined || typeof devices.getUserMedia !== "function") {
+    const devices: ChoosingDevices | undefined = browser?.mediaDevices
+    if (
+        browser === undefined ||
+        devices === undefined ||
+        typeof devices.getUserMedia !== "function"
+    ) {
         return false
     }
     if (devices[CHOICE] === undefined) {
         const chosen = devices
         const open = devices.getUserMedia.bind(devices)
         const mirrored = new WeakSet<object>()
+        const mirror = frontCameraMirror(browser)
         devices[MIRRORED] = mirrored
         devices.getUserMedia = async (constraints?: MediaStreamConstraints) => {
             const choice = chosen[CHOICE] ?? CameraFacing.Rear
             const stream = await open(withFacing(constraints, choice))
             const track = stream.getVideoTracks()[0]
             if (choice === CameraFacing.Front && trackFacing(track) === CameraFacing.Front) {
-                mirrored.add(stream)
+                if (mirror === FrontCameraMirror.Page) mirrored.add(stream)
                 await keepNormalField(track)
             }
             return stream

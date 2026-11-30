@@ -13,6 +13,7 @@ import {
     SwitchOutcome,
     canSwitch,
     holdingCamera,
+    mirroredByBrowser,
     mirrorsPreview,
     type Camera,
     type OpenedCamera,
@@ -204,6 +205,8 @@ export function HoldingCamera(props: {
         }
     }
 
+    const drawnMirrored = mirroredByBrowser(camera)
+
     // Samples the image while there is no photo, and takes it once still.
     useEffect(() => {
         const video = videoRef.current
@@ -234,7 +237,7 @@ export function HoldingCamera(props: {
             if (!step.captured) return
             taking = true
             clearInterval(timer)
-            void takePhoto(video).then((blob) => {
+            void takePhoto(video, drawnMirrored).then((blob) => {
                 if (blob === null) {
                     dispatch({type: "problem", problem: CaptureProblem.Camera})
                     return
@@ -243,7 +246,7 @@ export function HoldingCamera(props: {
             })
         }, SAMPLE_INTERVAL_MS)
         return () => clearInterval(timer)
-    }, [ready, photo, holding.seconds, dispatch])
+    }, [ready, photo, holding.seconds, dispatch, drawnMirrored])
 
     useEffect(() => () => (photo === null ? undefined : URL.revokeObjectURL(photo.url)), [photo])
 

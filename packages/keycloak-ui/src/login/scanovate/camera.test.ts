@@ -4,10 +4,12 @@ import {afterEach, describe, expect, it, vi} from "vitest"
 import {
     CameraChoice,
     CameraFacing,
+    FrontCameraMirror,
     cameraCount,
     canChooseCamera,
     chooseCamera,
     frameDevices,
+    frontCameraMirror,
     mirrorFrontCamera,
     mostCameras,
     otherFacing,
@@ -270,6 +272,37 @@ function framePage(camera: FakeCameraTrack) {
     return {frame, target, zoomed, opened, show, flipped}
 }
 
+const IPAD_SAFARI =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15"
+const IPHONE_CHROME =
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.6778.73 Mobile/15E148 Safari/604.1"
+const ANDROID_CHROME =
+    "Mozilla/5.0 (Linux; Android 14; SM-S928B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+const APPLE = "Apple Computer, Inc."
+
+describe("frontCameraMirror", () => {
+    it("leaves the mirror to Safari's engine on an iPad or an iPhone, which draws it itself", () => {
+        expect(frontCameraMirror({userAgent: IPAD_SAFARI, vendor: APPLE, maxTouchPoints: 5})).toBe(
+            FrontCameraMirror.Browser
+        )
+        expect(
+            frontCameraMirror({userAgent: IPHONE_CHROME, vendor: APPLE, maxTouchPoints: 5})
+        ).toBe(FrontCameraMirror.Browser)
+    })
+
+    it("mirrors with the page everywhere else, a Mac's Safari included", () => {
+        expect(frontCameraMirror({userAgent: IPAD_SAFARI, vendor: APPLE, maxTouchPoints: 0})).toBe(
+            FrontCameraMirror.Page
+        )
+        expect(
+            frontCameraMirror({userAgent: ANDROID_CHROME, vendor: "Google Inc.", maxTouchPoints: 5})
+        ).toBe(FrontCameraMirror.Page)
+        expect(frontCameraMirror({userAgent: IPAD_SAFARI, vendor: "", maxTouchPoints: 5})).toBe(
+            FrontCameraMirror.Page
+        )
+    })
+})
+
 describe("chooseCamera", () => {
     it("has the frame's page open the front camera when it opens the rear one", async () => {
         const {target, getUserMedia, mediaDevices} = frameWindow()
@@ -349,6 +382,21 @@ describe("mirrorFrontCamera", () => {
         const own = page.show(await page.target.navigator.mediaDevices.getUserMedia(scanovateOpen))
         mirrorFrontCamera(page.target)
         expect(page.flipped(own)).toBe(false)
+    })
+
+    it("leaves the mirror to a browser that draws the front camera mirrored itself", async () => {
+        const page = framePage({facingMode: "user", label: "Front Camera"})
+        frames.push(page.frame)
+        Object.defineProperty(page.target.navigator, "userAgent", {value: IPAD_SAFARI})
+        Object.defineProperty(page.target.navigator, "vendor", {value: APPLE})
+        Object.defineProperty(page.target.navigator, "maxTouchPoints", {value: 5})
+        chooseCamera(page.target, CameraFacing.Front)
+        const video = page.show(
+            await page.target.navigator.mediaDevices.getUserMedia(scanovateOpen)
+        )
+        mirrorFrontCamera(page.target)
+        expect(page.flipped(video)).toBe(false)
+        expect(page.target.document.querySelector("style")).toBeNull()
     })
 
     it("turns the mirror off when the page shows another camera", async () => {
