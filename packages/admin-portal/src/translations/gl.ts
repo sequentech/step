@@ -6070,7 +6070,8 @@ const galegoTranslation: TranslationType = {
                 loadError: "Non se puideron cargar as solicitudes que agardan sinaturas.",
                 signedByYou: "Asinada por vostede",
                 open: "Abrir",
-                postNotice: "{{action}} agarda sinaturas ({{count}} de {{total}}, código {{code}}).",
+                postNotice:
+                    "{{action}} agarda sinaturas ({{count}} de {{total}}, código {{code}}).",
                 postNoticeSigned:
                     "{{action}} agarda o resto de sinaturas ({{count}} de {{total}}, código {{code}}). Vostede xa asinou.",
             },

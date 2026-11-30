@@ -220,6 +220,8 @@ fn signing_presets(
         "sign-generate-reports",
         "sign-transmit-results",
         "sign-approve-voter",
+        // A configuration version is co-signed by an election's own members.
+        "sign-approve-configuration",
     ];
     [
         ("tenant realm template", vec![("admin", ALL_SIGNING)]),

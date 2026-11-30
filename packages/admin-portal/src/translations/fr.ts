@@ -6137,7 +6137,8 @@ const frenchTranslation: TranslationType = {
                 loadError: "Les demandes en attente de signatures n'ont pas pu être chargées.",
                 signedByYou: "Signée par vous",
                 open: "Ouvrir",
-                postNotice: "{{action}} attend des signatures ({{count}} sur {{total}}, code {{code}}).",
+                postNotice:
+                    "{{action}} attend des signatures ({{count}} sur {{total}}, code {{code}}).",
                 postNoticeSigned:
                     "{{action}} attend les autres signatures ({{count}} sur {{total}}, code {{code}}). Vous avez signé.",
             },

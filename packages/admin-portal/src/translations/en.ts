@@ -6595,7 +6595,8 @@ const englishTranslation = {
                 loadError: "The requests waiting for signatures couldn't be loaded.",
                 signedByYou: "Signed by you",
                 open: "Open",
-                postNotice: "{{action}} is waiting for signatures ({{count}} of {{total}}, code {{code}}).",
+                postNotice:
+                    "{{action}} is waiting for signatures ({{count}} of {{total}}, code {{code}}).",
                 postNoticeSigned:
                     "{{action}} is waiting for the other signatures ({{count}} of {{total}}, code {{code}}). You have signed.",
             },
