@@ -25,6 +25,7 @@ import org.keycloak.sessions.AuthenticationSessionModel;
 import sequent.keycloak.authenticator.credential.MessageOTPCredentialModel;
 import sequent.keycloak.authenticator.credential.MessageOTPCredentialProvider;
 import sequent.keycloak.authenticator.messaging.CodeChannels;
+import sequent.keycloak.authenticator.messaging.ContactHolders;
 import sequent.keycloak.authenticator.messaging.MessageAttemptState;
 import sequent.keycloak.authenticator.messaging.MessageChannel;
 import sequent.keycloak.authenticator.messaging.MessageReason;
@@ -48,6 +49,7 @@ public class MessageOTPAuthenticator
   public static final String TOO_MANY_ATTEMPTS_KEY = "messageOtp.auth.tooManyAttempts";
 
   public static final String MESSENGER_NOT_CONFIRMED = "Messenger link not confirmed";
+  public static final String CONTACT_IN_USE = "Contact used by another voter";
   public static final String NO_CHANNEL = "No channel to send the code";
   public static final String CODE_NOT_SENT = "Code not sent";
   public static final String INTERNAL_ERROR = "InternalError";
@@ -274,6 +276,25 @@ public class MessageOTPAuthenticator
             return;
           }
 
+          // An enrollment brings a new voter: the contact it proved may already be another
+          // voter's (meta#15452). Asked only now, so only who controls a contact learns it is
+          // taken, and before the identity check, so nobody goes through it for nothing.
+          if (deferredUser && isValid && contactInUse(context, configMap, verifiedChannel)) {
+            log.warn("action(): the enrollment's contact is another voter's; not verified");
+            context.getEvent().error(CONTACT_IN_USE);
+            LoginFormsProvider form =
+                context
+                    .form()
+                    .setError(
+                        context.form().getMessage(ACCOUNT_IN_USE_KEY)
+                            + "<br><br>code_id: "
+                            + sessionId);
+            context.failureChallenge(
+                AuthenticationFlowError.INVALID_CREDENTIALS,
+                codeForm(context, form, configMap, messageCourier, deferredUser, false, false));
+            return;
+          }
+
           // Set email as verified in the auth note only if we actually verified
           // the email or email and/or sms
           if (messageCourier == Utils.MessageCourier.BOTH
@@ -380,6 +401,34 @@ public class MessageOTPAuthenticator
           MessageChannel.parse(authSession.getAuthNote(MessagingAttributes.NOTE_CODE_CHANNEL));
       case BOTH, NONE -> Optional.empty();
     };
+  }
+
+  /**
+   * Whether the contact an enrolling voter just proved is already held by as many voters as the
+   * realm allows ({@code max-receiver-reuse}). Messenger's account is the one {@link
+   * #confirmMessenger} confirmed; the other channels' contact is where the code was sent.
+   */
+  private static boolean contactInUse(
+      AuthenticationFlowContext context,
+      Map<String, String> configMap,
+      Optional<MessageChannel> verifiedChannel) {
+    if (verifiedChannel.isEmpty()) {
+      return false;
+    }
+    AuthenticationSessionModel authSession = context.getAuthenticationSession();
+    MessageChannel channel = verifiedChannel.get();
+    String contact =
+        authSession.getAuthNote(
+            channel == MessageChannel.MESSENGER
+                ? MessagingAttributes.NOTE_VERIFIED_MESSENGER_ID
+                : MessagingAttributes.NOTE_CODE_DESTINATION);
+    return ContactHolders.atLimit(
+        context.getSession(),
+        context.getRealm(),
+        channel,
+        contact,
+        configMap.get(Utils.TEL_USER_ATTRIBUTE),
+        configMap.get(Utils.MAX_RECEIVER_REUSE));
   }
 
   /**
