@@ -748,17 +748,21 @@ How it is done, and its limits:
   reach its window. It changes what that page asks the browser for when it
   opens the camera (`keycloak-ui`, `login/scanovate/camera.ts`): a request
   that names a side gets the front one, as a preference, and no longer
-  requires the rear camera the page picked. Nothing of Scanovate's page is
-  copied or changed. **With Scanovate's pages on another origin the browser
-  allows none of it, and the choice isn't offered.**
+  requires the rear camera the page picked. For the front camera it also adds
+  a style that mirrors that camera's video, and zooms an ultra wide one in
+  (see below). Nothing else of Scanovate's page is copied or changed. **With
+  Scanovate's pages on another origin the browser allows none of it, and the
+  choice isn't offered.**
 - It follows what `version_3.9.0_bec7df8_295` asks the browser for. A later
   version of the page that opens its camera differently would leave the
   choice without effect (the rear camera opens), not break the scan. Check it
   on a tablet with each new OCR image.
-- Each change of camera starts a new Scanovate session with the same token,
-  of which a token allows a few.
-- The preview is not mirrored on a phone or tablet (`mobile` in
-  `sequent_video.json`), with either camera.
+- Each change of camera opens the page again, in the same frame, which starts
+  a new Scanovate session with the same token, of which a token allows a few.
+- On a phone or tablet Scanovate's page shows its camera unmirrored (`mobile`
+  in `sequent_video.json`). The front camera the login page chose is shown as
+  a mirror, as a selfie camera is: only that video, whose frames, sent to the
+  service, stay as the camera gives them. The rear camera shows what it sees.
 - A front camera usually has a lower resolution and a fixed focus. Scanovate
   advises a rear camera for documents: expect more failed scans, and don't
   relax the document checks to make up for it.
@@ -864,7 +868,17 @@ camera isn't asked again by id. If the step's first camera doesn't open
 other side first, rather than leaving the voter without a camera; the switch
 then lets them go back. The front camera,
 and a webcam, show as a mirror; the rear camera shows what it sees. The photo
-itself is never mirrored.
+itself is never mirrored. The side is what the browser tells of the open
+camera: its settings, then its capabilities, then its name ("Front Camera",
+"camera2 1, facing front"). The mirror is on the box around the video, not on
+the video itself, which Safari on an iPad mini showed unmirrored.
+
+An ultra wide front camera, as an iPad with Center Stage has, opens in Safari
+at its whole field, where the voter at a stand is small. Where the browser
+names the camera so ("Front Ultra Wide Camera") and lets the page zoom it, it
+is zoomed in to 2× (`NORMAL_FIELD_ZOOM`), about the field of a phone's front
+camera, for the photo holding the document and for the document scan alike:
+the preview and the photo show the same. Any other camera keeps its field.
 
 The OCR and Liveness Plus pages are Scanovate's, served from their images, and
 open the camera themselves inside the iframe. Their configuration
@@ -911,8 +925,10 @@ are done about it, and one is a setting of the device:
   page that finished (no step is added to the browser's Back), when both
   pages are served from the login page's own origin, as this deployment does.
   The photo holding the document is opened by the login page itself, which is
-  another frame: Safari asks once more there. A retry after a problem, and the
-  camera switch of the document scan, open a new frame.
+  another frame: Safari asks once more there. A retry after a problem opens a
+  new frame. The camera switch of the document scan opens the page again in
+  the same frame, so Safari doesn't ask again for it.
+- Safari asks again after the page is loaded again, whatever the frame.
 - Safari lists all the cameras only to the frame that was allowed one, so the
   login page counts the cameras in Scanovate's frame too before it offers the
   switch of the document scan.

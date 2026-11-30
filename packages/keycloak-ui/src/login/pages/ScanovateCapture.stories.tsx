@@ -254,18 +254,25 @@ export const DocumentStepOtherCamera: Story = {
         // The rear camera is the page's own choice: its camera access is untouched.
         await expect(opensCamera(rear)).toContain("[native code]")
 
+        const rearPage = rear.contentDocument
         await userEvent.click(toFront)
         await expect(await canvas.findByRole("button", {name: "Use the rear camera"})).toBeVisible()
+        // The page opens again in the same frame: Safari keeps the voter's
+        // answer about the camera for the frame, and a new frame asks again.
+        await waitFor(() => expect(rear.contentDocument).not.toBe(rearPage))
         const front = await scanovateFrame(canvasElement, FAKE_OCR)
-        await expect(front).not.toBe(rear)
+        await expect(front).toBe(rear)
         await waitFor(() => expect(opensCamera(front)).not.toContain("[native code]"))
         // The switch is the one of the photo holding the ID, in the same place.
         await expect(toFront).toHaveClass("scanovate-camera-switch")
         await expect(window.localStorage.getItem("sequent.scanovate.documentCamera")).toBe("front")
 
+        const frontPage = front.contentDocument
         await userEvent.click(canvas.getByRole("button", {name: "Use the rear camera"}))
         await canvas.findByRole("button", {name: "Use the front camera"})
+        await waitFor(() => expect(front.contentDocument).not.toBe(frontPage))
         const rearAgain = await scanovateFrame(canvasElement, FAKE_OCR)
+        await expect(rearAgain).toBe(rear)
         await expect(opensCamera(rearAgain)).toContain("[native code]")
         await expect(window.localStorage.getItem("sequent.scanovate.documentCamera")).toBe("rear")
     },
@@ -696,6 +703,21 @@ function liveCameras() {
     ).length
 }
 
+/**
+ * Whether the live camera shows as a mirror, by the transforms on the video
+ * and on every box around it, whichever rule sets them.
+ */
+function shownMirrored(canvasElement: HTMLElement): boolean {
+    let flipped = false
+    let element = canvasElement.querySelector(".scanovate-window video")
+    while (element !== null && element !== canvasElement) {
+        const transform = getComputedStyle(element).transform
+        if (transform !== "none" && new DOMMatrixReadOnly(transform).a < 0) flipped = !flipped
+        element = element.parentElement
+    }
+    return flipped
+}
+
 /** The background colour of a photo, which tells the camera that took it. */
 async function photoColor(blob: Blob): Promise<string> {
     const bitmap = await createImageBitmap(blob)
@@ -893,7 +915,38 @@ export const HoldingSingleCamera: Story = {
         await throughScanovate(canvasElement)
         await expect(await canvas.findByText(/^Hold still: \d$/, {}, {timeout: 5000})).toBeVisible()
         await expect(canvas.queryByRole("button", {name: "Switch camera"})).toBeNull()
-        await expect(canvasElement.querySelector(".scanovate-window video")).toHaveClass("mirrored")
+        await expect(shownMirrored(canvasElement)).toBe(true)
+    },
+}
+
+/**
+ * Styles that undo any transform of the video itself, as a realm's own styles
+ * could, and as Safari on an iPad showed the front camera: the front camera
+ * still shows as a mirror, and the rear one as it sees.
+ */
+export const HoldingMirrorWithRealmStyles: Story = {
+    args: {kcContext: withHolding},
+    beforeEach: () => {
+        const restore = fakeCameraAndUploads(200, true, true, [FRONT_CAMERA, BACK_CAMERA])
+        const style = document.createElement("style")
+        style.textContent = `.sequent-auth .scanovate-holding video {
+                object-fit: contain;
+                visibility: visible;
+                transform: none !important;
+            }`
+        document.head.append(style)
+        return () => {
+            style.remove()
+            restore()
+        }
+    },
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await throughScanovate(canvasElement)
+        await expect(await canvas.findByRole("button", {name: "Switch camera"})).toBeVisible()
+        await waitFor(() => expect(shownMirrored(canvasElement)).toBe(true))
+        await userEvent.click(canvas.getByRole("button", {name: "Switch camera"}))
+        await waitFor(() => expect(shownMirrored(canvasElement)).toBe(false))
     },
 }
 
@@ -911,25 +964,24 @@ function holdingSwitchesBothWays(capabilities: boolean): Story {
         play: async ({canvasElement}) => {
             const canvas = within(canvasElement)
             await throughScanovate(canvasElement)
-            const video = () => canvasElement.querySelector(".scanovate-window video")!
             const switchButton = await canvas.findByRole("button", {name: "Switch camera"})
-            await expect(video()).toHaveClass("mirrored")
+            await expect(shownMirrored(canvasElement)).toBe(true)
             // The switch of the document scan, in the same place.
             await expect(switchButton).toHaveClass("scanovate-camera-switch")
             await expectSwitchInReach(switchButton)
 
             await userEvent.click(switchButton)
-            await waitFor(() => expect(video()).not.toHaveClass("mirrored"))
+            await waitFor(() => expect(shownMirrored(canvasElement)).toBe(false))
             await expect(liveCameras()).toBe(1)
             // The step is the same, with nothing lost: still the holding photo.
             await expect(await heading(canvasElement, "Take a photo holding your ID")).toBeVisible()
 
             await userEvent.click(canvas.getByRole("button", {name: "Switch camera"}))
-            await waitFor(() => expect(video()).toHaveClass("mirrored"))
+            await waitFor(() => expect(shownMirrored(canvasElement)).toBe(true))
             await expect(liveCameras()).toBe(1)
 
             await userEvent.click(canvas.getByRole("button", {name: "Switch camera"}))
-            await waitFor(() => expect(video()).not.toHaveClass("mirrored"))
+            await waitFor(() => expect(shownMirrored(canvasElement)).toBe(false))
             // The camera chosen is kept for the next voter on this device.
             await expect(localStorage.getItem(CameraChoice.Holding)).toBe("rear")
             motion.moving = false
@@ -963,13 +1015,12 @@ export const HoldingStartsWithTheCameraLastChosen: Story = {
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await throughScanovate(canvasElement)
-        const video = () => canvasElement.querySelector(".scanovate-window video")!
         const switchButton = await canvas.findByRole("button", {name: "Switch camera"})
-        await expect(video()).not.toHaveClass("mirrored")
+        await expect(shownMirrored(canvasElement)).toBe(false)
         await expect(liveCameras()).toBe(1)
 
         await userEvent.click(switchButton)
-        await waitFor(() => expect(video()).toHaveClass("mirrored"))
+        await waitFor(() => expect(shownMirrored(canvasElement)).toBe(true))
         await expect(localStorage.getItem(CameraChoice.Holding)).toBe("front")
     },
 }
@@ -1011,7 +1062,7 @@ export const HoldingSwitchesWebcam: Story = {
         motion.moving = false
         await expect(await autoPhoto(canvasElement)).toBeVisible()
         // A webcam tells no side: it shows as a mirror, like the built-in one.
-        await expect(canvasElement.querySelector(".scanovate-window video")).toHaveClass("mirrored")
+        await expect(shownMirrored(canvasElement)).toBe(true)
         await expect(liveCameras()).toBe(1)
         await userEvent.click(canvas.getByRole("button", {name: "Use this photo"}))
         await waitFor(() => expect(submissions).toHaveLength(1))
@@ -1031,7 +1082,7 @@ export const HoldingSwitchFails: Story = {
         await expect(await canvas.findByRole("alert", {}, {timeout: 5000})).toHaveTextContent(
             "The other camera couldn’t be opened. You can carry on with this one."
         )
-        await expect(canvasElement.querySelector(".scanovate-window video")).toHaveClass("mirrored")
+        await expect(shownMirrored(canvasElement)).toBe(true)
         await expect(liveCameras()).toBe(1)
         motion.moving = false
         await expect(await autoPhoto(canvasElement)).toBeVisible()
@@ -1140,11 +1191,7 @@ function holdingSwitchClearOfMark(width: number): Story {
                 )
             ).toBe(false)
             await userEvent.click(switchButton)
-            await waitFor(() =>
-                expect(canvasElement.querySelector(".scanovate-window video")).not.toHaveClass(
-                    "mirrored"
-                )
-            )
+            await waitFor(() => expect(shownMirrored(canvasElement)).toBe(false))
         },
     }
 }
@@ -1165,9 +1212,7 @@ export const HoldingFrontCameraBusy: Story = {
         const canvas = within(canvasElement)
         await throughScanovate(canvasElement)
         await expect(await canvas.findByRole("button", {name: "Switch camera"})).toBeVisible()
-        await expect(canvasElement.querySelector(".scanovate-window video")).not.toHaveClass(
-            "mirrored"
-        )
+        await expect(shownMirrored(canvasElement)).toBe(false)
         await expect(liveCameras()).toBe(1)
         motion.moving = false
         await expect(await autoPhoto(canvasElement)).toBeVisible()

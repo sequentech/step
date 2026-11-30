@@ -1016,9 +1016,15 @@ html[data-a11y-contrast="high"] .sequent-auth :is(a, button, select):focus-visib
 /*
  * A mirror, as voters expect of a front camera (and of a computer's webcam,
  * which tells no side); a rear camera shows what it sees. The photo itself is
- * never mirrored.
+ * never mirrored. The box around the video is mirrored, not the video: Safari
+ * on an iPad showed the front camera unmirrored with the video's own
+ * transform.
  */
-.sequent-auth .scanovate-holding video.mirrored {
+.sequent-auth .scanovate-holding-view {
+    position: absolute;
+    inset: 0;
+}
+.sequent-auth .scanovate-holding-view.mirrored {
     transform: scaleX(-1);
 }
 .sequent-auth .scanovate-holding video[hidden] {
