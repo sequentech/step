@@ -180,7 +180,8 @@ const parseStatus = (status: RosterStatus | null | undefined): RosterStatus | nu
             return rosterStateAllowsImport(status) && !status.can_manage ? status : null
         case "portal_managed":
             return status.required_approvals > 0 &&
-                ((status.generation === "0" && status.active_sha256 === null) ||
+                ((status.active_sha256 === null &&
+                    (status.generation === "0" || status.can_manage)) ||
                     rosterStateAllowsImport(status))
                 ? status
                 : null
@@ -222,6 +223,12 @@ export const useArchitectSignerRoster = (
     }
 }
 
+const rosterNeedsReplacement = (status: RosterStatus | null) =>
+    status?.mode === "portal_managed" &&
+    status.generation !== "0" &&
+    status.active_sha256 === null &&
+    status.can_manage
+
 const RosterSetup: React.FC<{
     tenantId: string
     status: RosterStatus
@@ -247,6 +254,7 @@ const RosterSetup: React.FC<{
     const fileInput = useRef<HTMLInputElement>(null)
     const reviewedHeading = useRef<HTMLHeadingElement>(null)
     const mounted = useRef(true)
+    const manageLabel = rosterNeedsReplacement(status) ? "replace" : "manage"
     const current = useRef(status)
     current.current = status
     useEffect(() => {
@@ -477,7 +485,7 @@ const RosterSetup: React.FC<{
                     setOpen(true)
                 }}
             >
-                {t("configurationPackage.roster.manage")}
+                {t(`configurationPackage.roster.${manageLabel}`)}
             </Button>
             {confirmedSha !== null && confirmedSha === status.active_sha256 && (
                 <Alert severity="success" sx={{mt: 1}}>
@@ -493,7 +501,7 @@ const RosterSetup: React.FC<{
             >
                 <Box sx={{p: 2}} data-testid="signer-roster-drawer">
                     <Typography component="h2" variant="h5" id={dialogId} sx={{mb: 2}}>
-                        {t("configurationPackage.roster.manage")}
+                        {t(`configurationPackage.roster.${manageLabel}`)}
                     </Typography>
                     {/* Choose file, Verify, Activate: where this drawer is, never a gate. */}
                     <Box
@@ -707,9 +715,11 @@ export const ArchitectSignerRoster: React.FC<{
                     : t(
                           loading && status === null
                               ? "configurationPackage.roster.loading"
-                              : status?.mode === "portal_managed"
-                                ? "configurationPackage.roster.noRoster"
-                                : "configurationPackage.roster.unavailable"
+                              : rosterNeedsReplacement(status)
+                                ? "configurationPackage.roster.replacementRequired"
+                                : status?.mode === "portal_managed"
+                                  ? "configurationPackage.roster.noRoster"
+                                  : "configurationPackage.roster.unavailable"
                       )}
             </Typography>
             {ready && (

@@ -184,6 +184,39 @@ impl Config {
         })
     }
 
+    /// An intact roster from another RP/origin can be replaced, but must not
+    /// grant package admission. Corrupt or cross-tenant state is not recoverable
+    /// through this path.
+    pub fn can_replace_previous_origin(&self, installed: &Installed) -> bool {
+        if installed.generation <= 0
+            || installed.generation == i64::MAX
+            || installed.raw.len() > MAX_ROSTER_BYTES
+            || Roster::sha256(&installed.raw) != installed.sha256
+        {
+            return false;
+        }
+        let Ok(previous) = Roster::read(&installed.raw) else {
+            return false;
+        };
+        let [origin] = previous.origins.as_slice() else {
+            return false;
+        };
+        if previous.tenant != self.tenant_id
+            || !host_name(&previous.rp_id)
+            || !exact_https_origin(origin)
+            || (previous.rp_id == self.rp_id && origin == &self.origin)
+        {
+            return false;
+        }
+        let old_scope = Self {
+            tenant_id: self.tenant_id.clone(),
+            rp_id: previous.rp_id,
+            origin: origin.clone(),
+            required: self.required,
+        };
+        old_scope.candidate(installed.raw.as_bytes()).is_ok()
+    }
+
     pub(super) fn active(
         &self,
         installed: Installed,
@@ -368,6 +401,43 @@ mod tests {
         wrong = roster();
         wrong["keys"].as_array_mut().unwrap().remove(1);
         assert!(cfg().candidate(wrong.to_string().as_bytes()).is_err());
+    }
+
+    #[test]
+    fn previous_origin_can_be_replaced_but_cannot_admit_packages() {
+        let installed = |value: Value| {
+            let raw = value.to_string();
+            Installed {
+                sha256: Roster::sha256(&raw),
+                raw,
+                generation: 1,
+                activated_by: "custodian".into(),
+                activated_at: Utc::now(),
+            }
+        };
+        assert!(!cfg().can_replace_previous_origin(&installed(roster())));
+        let mut previous = roster();
+        previous["rp_id"] = json!("architect.old.example");
+        previous["origins"] = json!(["https://architect.old.example:15176"]);
+        let old = installed(previous.clone());
+        assert!(cfg().can_replace_previous_origin(&old));
+        assert!(cfg().active(old).is_err());
+
+        let mut corrupt = installed(previous.clone());
+        corrupt.sha256 = "f".repeat(64);
+        assert!(!cfg().can_replace_previous_origin(&corrupt));
+        let mut corrupt = installed(previous.clone());
+        corrupt.generation = 0;
+        assert!(!cfg().can_replace_previous_origin(&corrupt));
+
+        let mut wrong_tenant = previous.clone();
+        wrong_tenant["tenant"] = json!("00000000-0000-4000-8000-00000000000b");
+        assert!(!cfg().can_replace_previous_origin(&installed(wrong_tenant)));
+        let mut weak = previous.clone();
+        weak["keys"].as_array_mut().unwrap().remove(1);
+        assert!(!cfg().can_replace_previous_origin(&installed(weak)));
+        previous["origins"] = json!(["http://architect.old.example"]);
+        assert!(!cfg().can_replace_previous_origin(&installed(previous)));
     }
 
     #[test]
