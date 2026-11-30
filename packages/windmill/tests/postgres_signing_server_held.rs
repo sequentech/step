@@ -929,9 +929,12 @@ async fn a_certificate_that_does_not_certify_the_key_is_not_kept() {
 
 #[tokio::test]
 async fn a_document_that_is_not_the_one_its_request_names_signs_nothing() {
-    for action in PDF_ACTIONS {
+    let cases = PDF_ACTIONS
+        .into_iter()
+        .flat_map(|action| RULES.map(|rules| (action, rules)));
+    for (action, rules) in cases {
         let w = world("faculty-of-science").await;
-        w.rule(action, 1, RequesterSigning::NotAllowed, None).await;
+        w.require(rules, action, 1).await;
         let executor = Arc::new(FakeExecutor::new(action, FakeBehaviour::Succeed(json!({}))));
         let services =
             services_taking_documents(FakeVerifier::knowing(&[]), vec![executor.clone()]);
@@ -956,9 +959,13 @@ async fn a_document_that_is_not_the_one_its_request_names_signs_nothing() {
                     ..
                 })
             ),
-            "{action}: {refused:?}"
+            "{action}, {rules:?}: {refused:?}"
         );
-        assert_eq!(refusal_checks(&w).await, ["document"], "{action}");
+        assert_eq!(
+            refusal_checks(&w).await,
+            ["document"],
+            "{action}, {rules:?}"
+        );
         assert!(keys.created().is_empty() && keys.signed().is_empty());
         assert!(w.approvals(request.id).await.is_empty());
         assert!(executor.runs().is_empty());

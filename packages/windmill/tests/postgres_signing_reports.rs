@@ -787,53 +787,69 @@ async fn release_in(
 #[tokio::test]
 async fn a_release_signed_by_server_held_keys_refuses_what_is_not_as_signed() {
     let preset = &PRESETS[1];
-    let s = signed_by_keys(preset).await;
-    let request = row_of(&s).await;
-    let publications = Publications::new(s.documents.clone(), false);
-    let code = |error: anyhow::Error| {
-        error
-            .downcast_ref::<EffectRefused>()
-            .map(|refused| refused.code.clone())
-    };
-    let mut client = s.w.pool.get().await.unwrap();
-    let tx = client.transaction().await.unwrap();
-    // The held report's bytes changed in the store: one byte.
-    let base_id = request.document_id.unwrap();
-    let mut changed = BASE.to_vec();
-    changed[0] ^= 1;
-    s.documents.put(base_id, &changed);
-    let error = release_in(&tx, &s, &publications, &request)
+    for rules in RULES {
+        let w = world(preset.label).await;
+        w.require(rules, ACTION, preset.required).await;
+        let s = signed_by_keys_to(w, preset, None).await;
+        let request = row_of(&s).await;
+        let publications = Publications::new(s.documents.clone(), false);
+        let code = |error: anyhow::Error| {
+            error
+                .downcast_ref::<EffectRefused>()
+                .map(|refused| refused.code.clone())
+        };
+        let mut client = s.w.pool.get().await.unwrap();
+        let tx = client.transaction().await.unwrap();
+        // The held report's bytes changed in the store: one byte.
+        let base_id = request.document_id.unwrap();
+        let mut changed = BASE.to_vec();
+        changed[0] ^= 1;
+        s.documents.put(base_id, &changed);
+        let error = release_in(&tx, &s, &publications, &request)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            code(error).as_deref(),
+            Some("revision-changed"),
+            "{rules:?}"
+        );
+        s.documents.put(base_id, BASE);
+        // A signature that doesn't verify under its key.
+        tx.execute(
+            "UPDATE sequent_backend.signing_approval
+             SET payload_signature = (SELECT payload_signature FROM sequent_backend.signing_approval
+                                      WHERE request_id = $1 AND user_id = 'sbei-1')
+             WHERE request_id = $1 AND user_id = 'sbei-0'",
+            &[&request.id],
+        )
         .await
-        .unwrap_err();
-    assert_eq!(code(error).as_deref(), Some("revision-changed"));
-    s.documents.put(base_id, BASE);
-    // A signature that doesn't verify under its key.
-    tx.execute(
-        "UPDATE sequent_backend.signing_approval
-         SET payload_signature = (SELECT payload_signature FROM sequent_backend.signing_approval
-                                  WHERE request_id = $1 AND user_id = 'sbei-1')
-         WHERE request_id = $1 AND user_id = 'sbei-0'",
-        &[&request.id],
-    )
-    .await
-    .unwrap();
-    let error = release_in(&tx, &s, &publications, &request)
+        .unwrap();
+        let error = release_in(&tx, &s, &publications, &request)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            code(error).as_deref(),
+            Some("signature-invalid"),
+            "{rules:?}"
+        );
+        // Fewer signatures than the request needs.
+        tx.execute(
+            "DELETE FROM sequent_backend.signing_approval
+             WHERE request_id = $1 AND user_id = 'sbei-0'",
+            &[&request.id],
+        )
         .await
-        .unwrap_err();
-    assert_eq!(code(error).as_deref(), Some("signature-invalid"));
-    // Fewer signatures than the request needs.
-    tx.execute(
-        "DELETE FROM sequent_backend.signing_approval
-         WHERE request_id = $1 AND user_id = 'sbei-0'",
-        &[&request.id],
-    )
-    .await
-    .unwrap();
-    let error = release_in(&tx, &s, &publications, &request)
-        .await
-        .unwrap_err();
-    assert_eq!(code(error).as_deref(), Some("signatures-missing"));
-    assert!(publications.published.lock().unwrap().is_empty());
+        .unwrap();
+        let error = release_in(&tx, &s, &publications, &request)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            code(error).as_deref(),
+            Some("signatures-missing"),
+            "{rules:?}"
+        );
+        assert!(publications.published.lock().unwrap().is_empty());
+    }
 }
 
 #[tokio::test]
