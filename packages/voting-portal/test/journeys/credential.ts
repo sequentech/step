@@ -1,7 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import {createHash, generateKeyPairSync, sign} from "node:crypto"
+import {
+    createHash,
+    createPublicKey,
+    generateKeyPairSync,
+    sign,
+    verify,
+    type KeyObject,
+} from "node:crypto"
 import {IDS, type Portal} from "./fixtures"
 
 const CREDENTIAL_DOMAIN = "sequent-voter-credential-v1"
@@ -42,10 +49,12 @@ const integer = (bytes: number, value: number) => {
     return buffer
 }
 
-const voterSubject = (ballotIdentity: string) =>
+export const voterSubject = (tenantId: string, electionEventId: string, ballotIdentity: string) =>
     sha256(
         lengthPrefixed(
-            [SUBJECT_DOMAIN, IDS.tenant, IDS.event, ballotIdentity].map((text) => Buffer.from(text))
+            [SUBJECT_DOMAIN, tenantId, electionEventId, ballotIdentity].map((text) =>
+                Buffer.from(text)
+            )
         )
     ).toString("hex")
 
@@ -71,22 +80,83 @@ const signingMessage = ({statement}: Pick<VoterCredential, "statement">) =>
         ),
     ])
 
+const borshString = (text: string) => {
+    const bytes = Buffer.from(text)
+    return Buffer.concat([integer(4, bytes.length), bytes])
+}
+
+export interface CastContent {
+    version: number
+    issue_date: string
+    contests: string[]
+    config: string
+    ballot_style_hash: string
+}
+
+/**
+ * What the voter's key signs for a single-contest ballot, from the content
+ * cast: the Ballot ID, the election and the Borsh record of the ballot, each
+ * preceded by its length as an 8-byte little-endian integer.
+ */
+export const ballotSigningBytes = (ballotId: string, electionId: string, content: CastContent) =>
+    lengthPrefixed([
+        Buffer.from(ballotId),
+        Buffer.from(electionId),
+        Buffer.concat([
+            integer(4, content.version),
+            borshString(content.issue_date),
+            integer(4, content.contests.length),
+            ...content.contests.map(borshString),
+            borshString(content.config),
+            borshString(content.ballot_style_hash),
+        ]),
+    ])
+
+/** Checks an ECDSA P-256 signature, in base64 as ballots carry it. */
+export const verifiesVoterSignature = (
+    voterSigningPk: string,
+    signature: string,
+    message: Buffer
+) =>
+    verify(
+        "sha256",
+        message,
+        {
+            key: createPublicKey({
+                key: Buffer.concat([P256_SPKI_PREFIX, Buffer.from(voterSigningPk, "base64")]),
+                format: "der",
+                type: "spki",
+            }),
+            dsaEncoding: "ieee-p1363",
+        },
+        Buffer.from(signature, "base64")
+    )
+
+const rawPublicKey = (key: KeyObject) =>
+    key.export({format: "der", type: "spki"}).subarray(-32).toString("base64")
+
 /**
  * Turns the voter credential policy on in the portal's election event, as the
  * Election Architect does, with an Ed25519 key of the test in place of the
  * HSM's: every ballot style publishes its public key, and the credential
  * mutation answers with credentials it signs. `hold` keeps each answer back
- * until it resolves.
+ * until it resolves. With `published: "another key"`, the ballot styles
+ * publish a key that signs nothing.
  */
-export function withVoterCredentials(portal: Portal, hold?: Promise<void>) {
+export function withVoterCredentials(
+    portal: Portal,
+    {
+        hold,
+        published = "the signing key",
+    }: {hold?: Promise<void>; published?: "the signing key" | "another key"} = {}
+) {
     const {publicKey, privateKey} = generateKeyPairSync("ed25519")
     const issuer = {
         key_id: "voter-credential/issuer",
         key_version: 1,
-        public_key: publicKey
-            .export({format: "der", type: "spki"})
-            .subarray(-32)
-            .toString("base64"),
+        public_key: rawPublicKey(
+            published === "another key" ? generateKeyPairSync("ed25519").publicKey : publicKey
+        ),
     }
     const issued: VoterCredential[] = []
     Object.assign(portal.data.event.presentation, {voter_signing_policy: "with-credential"})
@@ -104,7 +174,7 @@ export function withVoterCredentials(portal: Portal, hold?: Promise<void>) {
         const statement = {
             tenant_id: IDS.tenant,
             election_event_id: IDS.event,
-            voter_subject: voterSubject(IDS.voter),
+            voter_subject: voterSubject(IDS.tenant, IDS.event, IDS.voter),
             voter_signing_pk: String(variables.voterSigningPk),
             issued_at: issuedAt,
             expires_at: issuedAt + LIFETIME_SECONDS,

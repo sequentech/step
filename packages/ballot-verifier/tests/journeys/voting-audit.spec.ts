@@ -125,6 +125,7 @@ test("with voter credentials, the audit download's signature and credential veri
     const download = await downloading
     const bytes = await readFile((await download.path())!)
     const ballot = JSON.parse(bytes.toString())
+    expect(credentials.issued).toHaveLength(1)
     expect(ballot.voter_credential).toEqual(credentials.issued[0])
     const core = await loadCore()
     expect(core.verify_ballot_signature_js(hash, IDS.election, ballot)).toBe(true)
@@ -155,6 +156,24 @@ test("with voter credentials, the audit download's signature and credential veri
             page.getByRole("heading", {name: "Verify your ballot selections"})
         ).toBeVisible()
         await expect(page.getByText("Alice Example", {exact: true})).toBeVisible()
+
+        // The ballot's own signature still verifies, so only the credential
+        // check can refuse this copy.
+        await page.getByRole("link", {name: "Back", exact: true}).click()
+        const forged = structuredClone(ballot)
+        const signature = Buffer.from(forged.voter_credential.signature, "base64")
+        signature[signature.length - 1] ^= 1
+        forged.voter_credential.signature = signature.toString("base64")
+        await page.getByTestId("drop-input-file").setInputFiles({
+            name: "forged.json",
+            mimeType: "application/json",
+            buffer: Buffer.from(JSON.stringify(forged)),
+        })
+        await expect(page.getByRole("alert")).toBeVisible()
+        await expect(page.getByRole("button", {name: "Next", exact: true})).toBeDisabled()
+        await expect(
+            page.getByRole("heading", {name: "Verify your ballot selections"})
+        ).toHaveCount(0)
     } finally {
         await unroute()
         expect(verifier.violations.list(), "unexpected verifier requests").toEqual([])
