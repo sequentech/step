@@ -250,6 +250,15 @@ it.each([
             signedBy({member_key_id: "07000000-0000-4000-8000-000000000007"})
         ),
     ],
+    ["a transmission", panelFor("transmit-results", {eml_sha256: "c".repeat(64)})],
+    [
+        "a transmission a certificate signed",
+        panelFor(
+            "transmit-results",
+            {eml_sha256: "c".repeat(64)},
+            signedBy({certificate_subject: "CN=Other"})
+        ),
+    ],
 ])("signs %s by its hash once the signer confirms they checked it", async (_label, panel) => {
     const {api} = setup({panel})
     await openDialog()
@@ -284,11 +293,6 @@ it.each([
             {document_sha256: "b".repeat(64)},
             signedBy({certificate_subject: "CN=Other"})
         ),
-        ServerHeldSigningAvailability.Available,
-    ],
-    [
-        "a transmission",
-        panelFor("transmit-results", {eml_sha256: "c".repeat(64)}),
         ServerHeldSigningAvailability.Available,
     ],
     ["a server without the keys", closeVoting, ServerHeldSigningAvailability.NotConfigured],
