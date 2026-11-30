@@ -199,6 +199,25 @@ pub fn plan_from_event(document: &Value) -> Result<ReadPlan, Report> {
         .entry("presentation.ballot_identity".to_string())
         .or_insert(mode);
 
+    // The event's screen-capture deterrents, stated on its row so they win
+    // over the template's default, which is for new configurations. An event
+    // that names none predates the setting, and the platform reads that
+    // absence as disabled.
+    let screen_capture = presentation
+        .get("screen_capture_policy")
+        .filter(|policy| match policy {
+            Value::Null => false,
+            Value::String(text) => !text.trim().is_empty(),
+            _ => true,
+        })
+        .cloned()
+        .unwrap_or_else(|| {
+            serde_json::json!(crate::ballot::ScreenCapturePolicy::Disabled)
+        });
+    plan.columns
+        .entry("presentation.screen_capture_policy".to_string())
+        .or_insert(screen_capture);
+
     if plan.external_id.is_empty() {
         // **Derived rather than left blank.** An export without one is ordinary —
         // the platform keys events by UUID and does not always write the external

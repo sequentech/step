@@ -226,6 +226,37 @@ fn a_column_becomes_a_nested_field() {
 }
 
 #[test]
+fn a_built_event_has_capture_deterrents_unless_its_row_says_otherwise() {
+    let bundle = built(&sound());
+    assert_eq!(
+        bundle.export["election_event"]["presentation"]
+            ["screen_capture_policy"],
+        json!("warn-and-mask")
+    );
+
+    let bundle = built(&with_sheet(
+        "ElectionEvent",
+        vec![
+            vec![
+                text("external_id"),
+                text("presentation.i18n.en.name"),
+                text("presentation.screen_capture_policy"),
+            ],
+            vec![
+                text("union-2027"),
+                text("Union Election 2027"),
+                text("disabled"),
+            ],
+        ],
+    ));
+    assert_eq!(
+        bundle.export["election_event"]["presentation"]
+            ["screen_capture_policy"],
+        json!("disabled")
+    );
+}
+
+#[test]
 fn a_control_column_is_consumed_rather_than_merged() {
     // `election.external_id` names a reference; it must not become a field called
     // `external_id` on an object called `election`.

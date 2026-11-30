@@ -211,6 +211,11 @@ policy_contract!(audio_instructions, AudioInstructionsPolicy,
     Recorded => ("recorded", 1),
     RecordedOrSynthesized => ("recorded-or-synthesized", 2),
 );
+policy_contract!(screen_capture, ScreenCapturePolicy,
+    Disabled => ("disabled", 0),
+    Warn => ("warn", 1),
+    WarnAndMask => ("warn-and-mask", 2),
+);
 policy_contract!(lockdown, LockedDown,
     LOCKED_DOWN => ("locked-down", 0),
     NOT_LOCKED_DOWN => ("not-locked-down", 1),
