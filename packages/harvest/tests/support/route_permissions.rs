@@ -201,13 +201,16 @@ impl Case {
                 .map_err(|_| "no answer within 3 s".to_string())?;
         let shape = reply(&response)?;
         if self.path == UNWRAP_ACTION_PATH && shape == Reply::Json(Status::Ok) {
-            let body: Value = response
-                .into_json()
-                .await
-                .ok_or_else(|| "unexpected unwrap action response".to_string())?;
+            let body: Value = response.into_json().await.ok_or_else(|| {
+                "unexpected unwrap action response".to_string()
+            })?;
             return match body.get("failure").and_then(Value::as_str) {
-                Some("decrypt") if body["sha256"].is_null() => Ok(Reply::UnwrapFailure("decrypt")),
-                Some("refused") if body["sha256"].is_null() => Ok(Reply::UnwrapFailure("refused")),
+                Some("decrypt") if body["sha256"].is_null() => {
+                    Ok(Reply::UnwrapFailure("decrypt"))
+                }
+                Some("refused") if body["sha256"].is_null() => {
+                    Ok(Reply::UnwrapFailure("refused"))
+                }
                 _ => Err("unexpected unwrap action result".into()),
             };
         }

@@ -204,7 +204,14 @@ pub async fn stage_unwrap_key(
                  unwrap_key_ciphertext = $5, unwrap_key_expires_at = $6
              WHERE tenant_id = $1 AND document_id = $2 AND uploaded_by = $3
                AND unwrapped_id IS NULL AND unwrap_transport IS NULL",
-            &[tenant, document_id, &actor, &SEALED_TRANSPORT, &ciphertext, &expires_at],
+            &[
+                tenant,
+                document_id,
+                &actor,
+                &SEALED_TRANSPORT,
+                &ciphertext,
+                &expires_at,
+            ],
         )
         .await?;
     ensure!(updated == 1, UNWRAP_KEY_UNAVAILABLE);
@@ -222,10 +229,12 @@ pub async fn lock_staging_sealed(
 ) -> Result<(Vec<u8>, DateTime<Utc>)> {
     let row = lock_staging_row(tx, tenant, document_id, actor).await?;
     check_unwrap_transport(row.try_get(2)?, Some(SEALED_TRANSPORT))?;
-    let expires_at = row.try_get::<_, Option<DateTime<Utc>>>(4)?
+    let expires_at = row
+        .try_get::<_, Option<DateTime<Utc>>>(4)?
         .filter(|expires_at| *expires_at > now)
         .ok_or_else(|| anyhow!(UNWRAP_KEY_UNAVAILABLE))?;
-    let ciphertext = row.try_get::<_, Option<Vec<u8>>>(3)?
+    let ciphertext = row
+        .try_get::<_, Option<Vec<u8>>>(3)?
         .ok_or_else(|| anyhow!(UNWRAP_KEY_UNAVAILABLE))?;
     Ok((ciphertext, expires_at))
 }
@@ -286,8 +295,9 @@ pub async fn sweep_expired_unwrap_keys(
     now: DateTime<Utc>,
     limit: i64,
 ) -> Result<u64> {
-    Ok(tx.execute(
-        "WITH expired AS (
+    Ok(tx
+        .execute(
+            "WITH expired AS (
             SELECT tenant_id, document_id
             FROM sequent_backend.configuration_package_staging
             WHERE unwrap_key_expires_at <= $1
@@ -298,8 +308,9 @@ pub async fn sweep_expired_unwrap_keys(
          SET unwrap_key_ciphertext = NULL, unwrap_key_expires_at = NULL
          FROM expired
          WHERE staged.tenant_id = expired.tenant_id AND staged.document_id = expired.document_id",
-        &[&now, &limit],
-    ).await?)
+            &[&now, &limit],
+        )
+        .await?)
 }
 
 /// The scheduled, tenant-independent sweep: at most `limit` expired rows

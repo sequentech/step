@@ -693,12 +693,20 @@ async fn sealed_staging_keys_are_owner_bound_consumed_on_publish_and_never_downg
     let owned = staged_row(&tx, &tenant_id, Some("owner")).await;
     let abandoned = staged_row(&tx, &tenant_id, Some("owner")).await;
     let dummy_ciphertext = b"unreadable encrypted recipient fixture";
-    assert!(stage_unwrap_key(&tx, &tenant, &owned, "other", dummy_ciphertext, expires_at).await.is_err());
+    assert!(
+        stage_unwrap_key(&tx, &tenant, &owned, "other", dummy_ciphertext, expires_at)
+            .await
+            .is_err()
+    );
     for staged in [owned, abandoned] {
-        stage_unwrap_key(&tx, &tenant, &staged, "owner", dummy_ciphertext, expires_at).await.unwrap();
+        stage_unwrap_key(&tx, &tenant, &staged, "owner", dummy_ciphertext, expires_at)
+            .await
+            .unwrap();
     }
     assert!(lock_staging(&tx, &tenant, &legacy, "owner").await.is_ok());
-    assert!(lock_staging_sealed(&tx, &tenant, &legacy, "owner", now).await.is_err());
+    assert!(lock_staging_sealed(&tx, &tenant, &legacy, "owner", now)
+        .await
+        .is_err());
     assert!(lock_staging(&tx, &tenant, &owned, "owner").await.is_err());
     let pending = tx.query_one(
         "SELECT uploaded_by, unwrap_owner FROM sequent_backend.configuration_package_staging WHERE document_id = $1",
@@ -707,18 +715,30 @@ async fn sealed_staging_keys_are_owner_bound_consumed_on_publish_and_never_downg
     // A pre-upgrade direct route sees no matching uploader either.
     assert_eq!(pending.get::<_, Option<String>>(0), None);
     assert_eq!(pending.get::<_, String>(1), "owner");
-    assert!(lock_staging_sealed(&tx, &tenant, &owned, "other", now).await.is_err());
-    assert!(lock_staging_sealed(&tx, &Uuid::new_v4(), &owned, "owner", now).await.is_err());
+    assert!(lock_staging_sealed(&tx, &tenant, &owned, "other", now)
+        .await
+        .is_err());
+    assert!(
+        lock_staging_sealed(&tx, &Uuid::new_v4(), &owned, "owner", now)
+            .await
+            .is_err()
+    );
     assert_eq!(
-        lock_staging_sealed(&tx, &tenant, &owned, "owner", now).await.unwrap(),
+        lock_staging_sealed(&tx, &tenant, &owned, "owner", now)
+            .await
+            .unwrap(),
         (dummy_ciphertext.to_vec(), expires_at)
     );
     // A wrong password must not lose the active key; the shared unwrap
     // workflow only changes state when publication succeeds.
-    assert!(lock_staging_sealed(&tx, &tenant, &owned, "owner", now).await.is_ok());
+    assert!(lock_staging_sealed(&tx, &tenant, &owned, "owner", now)
+        .await
+        .is_ok());
 
     let sibling = Uuid::new_v4();
-    publish_unwrapped_pointer(&tx, tenant, owned, sibling, expires_at).await.unwrap();
+    publish_unwrapped_pointer(&tx, tenant, owned, sibling, expires_at)
+        .await
+        .unwrap();
     let on_disk = tx.query_one(
         "SELECT unwrapped_id, unwrap_key_ciphertext, uploaded_by FROM sequent_backend.configuration_package_staging WHERE document_id = $1",
         &[&owned],
@@ -726,14 +746,32 @@ async fn sealed_staging_keys_are_owner_bound_consumed_on_publish_and_never_downg
     assert_eq!(on_disk.get::<_, Option<Uuid>>(0), Some(sibling));
     assert_eq!(on_disk.get::<_, Option<Vec<u8>>>(1), None);
     assert_eq!(on_disk.get::<_, String>(2), "owner");
-    assert!(lock_staging_sealed(&tx, &tenant, &owned, "owner", now).await.is_err());
+    assert!(lock_staging_sealed(&tx, &tenant, &owned, "owner", now)
+        .await
+        .is_err());
 
     assert_eq!(sweep_expired_unwrap_keys(&tx, now, 100).await.unwrap(), 0);
-    assert!(lock_staging_sealed(&tx, &tenant, &abandoned, "owner", expires_at).await.is_err());
-    assert_eq!(sweep_expired_unwrap_keys(&tx, expires_at, 100).await.unwrap(), 1);
-    assert_eq!(sweep_expired_unwrap_keys(&tx, expires_at, 100).await.unwrap(), 0);
+    assert!(
+        lock_staging_sealed(&tx, &tenant, &abandoned, "owner", expires_at)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        sweep_expired_unwrap_keys(&tx, expires_at, 100)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        sweep_expired_unwrap_keys(&tx, expires_at, 100)
+            .await
+            .unwrap(),
+        0
+    );
     // Expired and swept is still sealed-only, not an invitation to downgrade.
-    assert!(lock_staging(&tx, &tenant, &abandoned, "owner").await.is_err());
+    assert!(lock_staging(&tx, &tenant, &abandoned, "owner")
+        .await
+        .is_err());
 }
 
 #[tokio::test]
