@@ -21,6 +21,8 @@ Election events with **No signature** or **With signature** vote as before.
 2. Set **Voter Signing Policy** to **With signature and voter credential**.
 3. Save, then publish the ballots again in the **Publish** tab.
 
+**Voter Signing Policy** is locked while **Receipts signed by the ballot box** is on. In an event that already has receipts on, turn them off, choose the policy, turn them on again, and save.
+
 Publishing puts the credential issuer's public key, `voter_credential_issuer`, in every ballot style of the event. Publishing fails if the installation has no HSM service for voter credentials (see [For operators](#for-operators)).
 
 The policy works with [ballot receipts](./13-ballot-receipts.md). Turning **Receipts signed by the ballot box** on keeps it, and the ballot box checks the signature and the credential when it receives the ballot at review.
@@ -36,9 +38,11 @@ When the review screen opens, the voter's device:
 3. asks the platform for a credential for its public key;
 4. checks that the credential is signed by the issuer the ballot style publishes, for this election event and this key.
 
-Until the device has done this, **Cast ballot** is disabled. If it cannot, the error box shows the network or cast error text and **Cast ballot** stays disabled. Going back to the ballot and continuing tries again.
+Until the device has done this, **Cast ballot** and **Audit ballot** are disabled. If it cannot, the error box shows the network or cast error text and both stay disabled. Going back to the ballot and continuing tries again.
 
-An audited ballot carries the signature and the credential, so the ballot verifier can check them.
+An audited ballot carries the signature and the credential, so the ballot verifier can check them. Auditing also drops the browser's key, so the next ballot is signed with a new one.
+
+Without ballot receipts, the ballot box checks the credential when the ballot is cast. A ballot cast more than 30 minutes after the review screen opened is refused, and going back to the ballot and continuing signs it again.
 
 Demo ballots and elections decided by acclamation send nothing to the ballot box and are not signed.
 

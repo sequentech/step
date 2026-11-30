@@ -577,7 +577,9 @@ const ActionButtons: React.FC<ActionButtonProps> = ({
                 isFullyAcclaimed={isFullyAcclaimed}
                 backComponent={RouterLink}
                 backTo={backNavigateTo}
-                onAudit={() => setAuditBallotHelp(true)}
+                // An audited ballot shows the voter's signature and credential,
+                // so it waits for them as the cast does.
+                onAudit={isAwaitingSignature ? undefined : () => setAuditBallotHelp(true)}
                 // A detected hash mismatch refuses the cast, and so does a ballot
                 // the ballot box has not received; leaving the handler out is
                 // what disables the button.
@@ -1209,7 +1211,8 @@ export const ReviewScreen: React.FC = () => {
                     title={t("reviewScreen.ballotIdHelpDialog.title")}
                     maxWidth="md"
                     middleActions={
-                        auditButtonCfg === EVotingPortalAuditButtonCfg.SHOW_IN_HELP
+                        auditButtonCfg === EVotingPortalAuditButtonCfg.SHOW_IN_HELP &&
+                        !isAwaitingSignature
                             ? [
                                   <AuditButton
                                       key={"audit-button"}
