@@ -568,7 +568,11 @@ fn services_for(
 }
 
 async fn transmission(preset: &Preset) -> Transmission {
-    let w = world(preset.label).await;
+    transmission_in(world(preset.label).await, preset).await
+}
+
+/// The preset's transmission, in `w`.
+async fn transmission_in(w: World, preset: &Preset) -> Transmission {
     w.rule(ACTION, preset.required, RequesterSigning::NotAllowed, None)
         .await;
     let parts = Parts::new(preset.destinations, EML);
@@ -977,12 +981,15 @@ async fn member_point(w: &World, user: &str) -> Vec<u8> {
         .public_point
 }
 
+/// On an event that requires signatures for every action.
 #[tokio::test]
 async fn members_sign_the_transmission_with_their_server_held_keys() {
     for preset in &PRESETS {
         let label = preset.label;
         let required = usize::from(preset.required);
-        let t = transmission(preset).await;
+        let w = world(label).await;
+        w.require_every_rule(preset.required).await;
+        let t = transmission_in(w, preset).await;
         let keys = FakeKeys::default();
         let packages = Arc::new(Packages::new(&t.request, &t.parts, t.sbeis.clone()));
         for i in 0..required {
