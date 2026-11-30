@@ -89,13 +89,13 @@ it**; adjust the groups and rules to the organization's own roles.
 | `sign-generate-election-returns`, `sign-generate-reports`, `sign-transmit-results` | | | | | Yes | |
 | `sign-approve-voter` | | | Yes | | Yes | |
 | `sign-authorize-manual-verification` | | | | | | |
-| `sign-approve-configuration` | Yes | Yes | | | | |
+| `sign-approve-configuration` | Yes | Yes | | | Yes | |
 | `sign-key-ceremony`, `sign-tally-key` | | | | | | Yes |
 
 So the Configuration Manager sees only Protected actions, the Security Officer only
 Certificates, the requests operators (`ofov`) only Requests, and the Auditor all three read
-only. The template's Post board members (`sbei`) sign the Post actions and voter approvals,
-and its trustees their own key steps. The `admin` group holds all 22. The four settings groups also get
+only. The template's Post board members (`sbei`) sign the Post actions, voter approvals and
+configuration versions, and its trustees their own key steps. The `admin` group holds all 22. The four settings groups also get
 `election-event-read`, to reach an election event; the Security Officer also gets what
 opening **Users and Roles** and finding a person take.
 
@@ -108,7 +108,7 @@ The sample template's rules and checks, imported with its election events:
 | Generate other election reports, transmit results | 2 | 2 hours |
 | Approve an enrollment application | 1 | No limit |
 | Authorize manual identity verification | 1 | No limit |
-| Approve a configuration version | 1 | 24 hours |
+| Approve a configuration version | 2 | 24 hours |
 | Confirm and contribute a key share | Each trustee | 1 hour |
 
 The person who starts a request can sign it. Certificates are checked against revocation
