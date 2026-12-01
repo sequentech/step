@@ -3288,21 +3288,6 @@ pub struct ElectionStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lifecycle_windows:
         Option<BTreeMap<LifecycleWindow, LifecycleWindowState>>,
-    /// The last scheduled change applied to each lifecycle window. A change
-    /// scheduled for an earlier time (a stale retry) never overrides it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub lifecycle_window_changes:
-        Option<BTreeMap<LifecycleWindow, LifecycleWindowChange>>,
-}
-
-/// A scheduled change applied to a lifecycle window of an election.
-#[derive(Serialize, Deserialize, JsonSchema, PartialEq, Eq, Debug, Clone)]
-pub struct LifecycleWindowChange {
-    /// The instant the change was scheduled for (not when it ran).
-    pub scheduled_at: DateTime<Utc>,
-    /// The scheduled event that made it.
-    pub scheduled_event_id: String,
-    pub state: LifecycleWindowState,
 }
 
 /// A window the schedule opens and closes for an election.
@@ -3363,7 +3348,6 @@ impl Default for ElectionStatus {
             telephone_voting_period_dates: Default::default(),
             allow_tally: Default::default(),
             lifecycle_windows: None,
-            lifecycle_window_changes: None,
         }
     }
 }

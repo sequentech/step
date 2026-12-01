@@ -23,9 +23,7 @@ use celery::error::TaskError;
 use chrono::{DateTime, Duration, Utc};
 use deadpool_postgres::Transaction;
 use electoral_log::messages::newtypes::SigningStatementKind;
-use sequent_core::ballot::{
-    ElectionStatus, LifecycleWindow, LifecycleWindowChange, LifecycleWindowState,
-};
+use sequent_core::ballot::{ElectionStatus, LifecycleWindow, LifecycleWindowState};
 use sequent_core::serialization::deserialize_with_path::deserialize_value;
 use sequent_core::services::date::ISO8601;
 use sequent_core::types::hasura::core::Election;
@@ -80,6 +78,18 @@ pub fn set_window(
         .insert(window, state)
 }
 
+/// A scheduled change applied to one election's window: what the
+/// `lifecycle_window_change` table keeps as the last one, so a change
+/// scheduled for an earlier time never overrides it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowChange {
+    /// The instant the change was scheduled for (not when it ran).
+    pub scheduled_at: DateTime<Utc>,
+    /// The scheduled event that made it.
+    pub scheduled_event_id: String,
+    pub state: LifecycleWindowState,
+}
+
 /// What a scheduled change does to one election's window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WindowDecision {
@@ -92,14 +102,14 @@ pub enum WindowDecision {
     /// Another change that takes precedence was applied last: this one is
     /// stale (a retry of an older row, or the losing side of a tie) and
     /// does nothing.
-    Superseded(LifecycleWindowChange),
+    Superseded(WindowChange),
 }
 
 /// Whether `change`, by another row, takes precedence over `last`: it is
 /// scheduled later or, at the same time, it closes a window `last` opened.
 /// A close and an open at the same time thus end closed whichever task runs
 /// first (the conservative outcome), never depending on execution order.
-pub fn takes_precedence(change: &LifecycleWindowChange, last: &LifecycleWindowChange) -> bool {
+pub fn takes_precedence(change: &WindowChange, last: &WindowChange) -> bool {
     change.scheduled_at > last.scheduled_at
         || (change.scheduled_at == last.scheduled_at
             && change.state == LifecycleWindowState::CLOSED
@@ -108,35 +118,94 @@ pub fn takes_precedence(change: &LifecycleWindowChange, last: &LifecycleWindowCh
 
 /// Whether `last`, already applied, makes `change` stale. A retry of the
 /// same row is never stale: it is harmless.
-fn supersedes(last: &LifecycleWindowChange, change: &LifecycleWindowChange) -> bool {
+fn supersedes(last: &WindowChange, change: &WindowChange) -> bool {
     last.scheduled_event_id != change.scheduled_event_id && !takes_precedence(change, last)
 }
 
 /// Applies `change` to `window` of `status` unless another row's change that
-/// takes precedence ([`takes_precedence`]) was applied last. Each election
-/// and window is ordered on its own, by the scheduled time, never by when a
-/// task happened to run. `status` is unchanged when the change is superseded.
+/// takes precedence ([`takes_precedence`]) was applied last (`last`). Each
+/// election and window is ordered on its own, by the scheduled time, never by
+/// when a task happened to run. `status` is unchanged when the change is
+/// superseded; otherwise `change` becomes the window's last change.
 pub fn decide_window(
     status: &mut ElectionStatus,
     window: LifecycleWindow,
-    change: LifecycleWindowChange,
+    last: Option<&WindowChange>,
+    change: &WindowChange,
 ) -> WindowDecision {
-    let last = status
-        .lifecycle_window_changes
-        .as_ref()
-        .and_then(|changes| changes.get(&window));
-    if let Some(last) = last.filter(|last| supersedes(last, &change)) {
+    if let Some(last) = last.filter(|last| supersedes(last, change)) {
         return WindowDecision::Superseded(last.clone());
     }
-    let state = change.state;
-    status
-        .lifecycle_window_changes
-        .get_or_insert_with(BTreeMap::new)
-        .insert(window, change);
-    match set_window(status, window, state) {
-        Some(previous) if previous == state => WindowDecision::AlreadyInState,
+    match set_window(status, window, change.state) {
+        Some(previous) if previous == change.state => WindowDecision::AlreadyInState,
         previous => WindowDecision::Changed { previous },
     }
+}
+
+/// The last change applied to `window` of the election, if any.
+async fn last_change(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_id: &str,
+    window: LifecycleWindow,
+) -> AnyhowResult<Option<WindowChange>> {
+    let row = hasura_transaction
+        .query_opt(
+            "SELECT scheduled_at, scheduled_event_id::text, state
+             FROM sequent_backend.lifecycle_window_change
+             WHERE tenant_id = $1 AND election_id = $2 AND window_name = $3",
+            &[
+                &Uuid::parse_str(tenant_id)?,
+                &Uuid::parse_str(election_id)?,
+                &window.to_string(),
+            ],
+        )
+        .await
+        .with_context(|| "Error reading the last lifecycle window change")?;
+    row.map(|row| -> AnyhowResult<WindowChange> {
+        let state: String = row.try_get(2)?;
+        Ok(WindowChange {
+            scheduled_at: row.try_get(0)?,
+            scheduled_event_id: row.try_get(1)?,
+            state: state.parse()?,
+        })
+    })
+    .transpose()
+}
+
+/// Records `change` as the last one applied to `window` of the election.
+async fn record_change(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    election_id: &str,
+    window: LifecycleWindow,
+    change: &WindowChange,
+) -> AnyhowResult<()> {
+    hasura_transaction
+        .execute(
+            "INSERT INTO sequent_backend.lifecycle_window_change
+                 (tenant_id, election_event_id, election_id, window_name, state,
+                  scheduled_at, scheduled_event_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
+             ON CONFLICT (tenant_id, election_id, window_name) DO UPDATE
+             SET election_event_id = EXCLUDED.election_event_id,
+                 state = EXCLUDED.state,
+                 scheduled_at = EXCLUDED.scheduled_at,
+                 scheduled_event_id = EXCLUDED.scheduled_event_id",
+            &[
+                &Uuid::parse_str(tenant_id)?,
+                &Uuid::parse_str(election_event_id)?,
+                &Uuid::parse_str(election_id)?,
+                &window.to_string(),
+                &change.state.to_string(),
+                &change.scheduled_at,
+                &Uuid::parse_str(&change.scheduled_event_id)?,
+            ],
+        )
+        .await
+        .with_context(|| "Error recording the lifecycle window change")?;
+    Ok(())
 }
 
 /// The instant the row is scheduled for, which orders its changes.
@@ -307,12 +376,13 @@ async fn apply_window(
         Some(value) => deserialize_value(value)?,
         None => ElectionStatus::default(),
     };
-    let change = LifecycleWindowChange {
+    let change = WindowChange {
         scheduled_at: scheduled_at(scheduled_event)?,
         scheduled_event_id: scheduled_event.id.clone(),
         state,
     };
-    let previous = match decide_window(&mut status, window, change) {
+    let last = last_change(hasura_transaction, tenant_id, election_id, window).await?;
+    let previous = match decide_window(&mut status, window, last.as_ref(), &change) {
         WindowDecision::Superseded(last) => {
             info!(
                 "Skipping the {window} change of election {election_id} by {}: \
@@ -324,18 +394,28 @@ async fn apply_window(
         WindowDecision::AlreadyInState => {
             info!("The {window} window of election {election_id} is already {state}");
             // Only the record of the last change is written; nothing is logged.
-            update_election_voting_status(
+            record_change(
                 hasura_transaction,
                 tenant_id,
                 election_event_id,
                 election_id,
-                serde_json::to_value(&status)?,
+                window,
+                &change,
             )
             .await?;
             return Ok(());
         }
         WindowDecision::Changed { previous } => previous,
     };
+    record_change(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        election_id,
+        window,
+        &change,
+    )
+    .await?;
     update_election_voting_status(
         hasura_transaction,
         tenant_id,
@@ -888,8 +968,8 @@ mod lifecycle_window_tests {
         );
     }
 
-    fn change(row: &str, at: &str, state: LifecycleWindowState) -> LifecycleWindowChange {
-        LifecycleWindowChange {
+    fn change(row: &str, at: &str, state: LifecycleWindowState) -> WindowChange {
+        WindowChange {
             scheduled_at: DateTime::parse_from_rfc3339(at)
                 .unwrap()
                 .with_timezone(&Utc),
@@ -898,11 +978,30 @@ mod lifecycle_window_tests {
         }
     }
 
-    fn window_of(status: &ElectionStatus, window: LifecycleWindow) -> Option<LifecycleWindowState> {
-        status
-            .lifecycle_windows
-            .as_ref()
-            .and_then(|windows| windows.get(&window).copied())
+    /// One election as the task keeps it: its status, and the last change
+    /// applied to each window (the `lifecycle_window_change` rows).
+    #[derive(Default, Clone, Debug, PartialEq)]
+    struct Post {
+        status: ElectionStatus,
+        last: BTreeMap<LifecycleWindow, WindowChange>,
+    }
+
+    impl Post {
+        fn apply(&mut self, window: LifecycleWindow, change: WindowChange) -> WindowDecision {
+            let last = self.last.get(&window).cloned();
+            let decision = decide_window(&mut self.status, window, last.as_ref(), &change);
+            if !matches!(decision, WindowDecision::Superseded(_)) {
+                self.last.insert(window, change);
+            }
+            decision
+        }
+
+        fn window(&self, window: LifecycleWindow) -> Option<LifecycleWindowState> {
+            self.status
+                .lifecycle_windows
+                .as_ref()
+                .and_then(|windows| windows.get(&window).copied())
+        }
     }
 
     const T1: &str = "2028-03-01T09:00:00+08:00";
@@ -914,38 +1013,38 @@ mod lifecycle_window_tests {
         use LifecycleWindowState::*;
         // The event-wide START (t1) failed for this election; the newer END
         // (t2) then closes it.
-        let mut status = ElectionStatus::default();
+        let mut post = Post::default();
         assert_eq!(
-            decide_window(&mut status, TEST_VOTING, change("end", T2, CLOSED)),
+            post.apply(TEST_VOTING, change("end", T2, CLOSED)),
             WindowDecision::Changed { previous: None }
         );
         // The START's retry comes after: it is superseded and changes nothing.
-        let before = status.clone();
+        let before = post.clone();
         assert_eq!(
-            decide_window(&mut status, TEST_VOTING, change("start", T1, OPEN)),
+            post.apply(TEST_VOTING, change("start", T1, OPEN)),
             WindowDecision::Superseded(change("end", T2, CLOSED))
         );
-        assert_eq!(status, before);
-        assert_eq!(window_of(&status, TEST_VOTING), Some(CLOSED));
+        assert_eq!(post, before);
+        assert_eq!(post.window(TEST_VOTING), Some(CLOSED));
     }
 
     #[test]
     fn a_stale_start_does_not_reopen_a_window_it_opened_and_a_newer_end_closed() {
         use LifecycleWindow::FINAL_TESTING;
         use LifecycleWindowState::*;
-        let mut status = ElectionStatus::default();
-        decide_window(&mut status, FINAL_TESTING, change("start", T1, OPEN));
+        let mut post = Post::default();
+        post.apply(FINAL_TESTING, change("start", T1, OPEN));
         assert_eq!(
-            decide_window(&mut status, FINAL_TESTING, change("end", T2, CLOSED)),
+            post.apply(FINAL_TESTING, change("end", T2, CLOSED)),
             WindowDecision::Changed {
                 previous: Some(OPEN)
             }
         );
         assert!(matches!(
-            decide_window(&mut status, FINAL_TESTING, change("start", T1, OPEN)),
+            post.apply(FINAL_TESTING, change("start", T1, OPEN)),
             WindowDecision::Superseded(_)
         ));
-        assert_eq!(window_of(&status, FINAL_TESTING), Some(CLOSED));
+        assert_eq!(post.window(FINAL_TESTING), Some(CLOSED));
     }
 
     #[test]
@@ -953,18 +1052,18 @@ mod lifecycle_window_tests {
         use LifecycleWindow::*;
         use LifecycleWindowState::*;
         // Election Y got the newer END; election X never did.
-        let mut x = ElectionStatus::default();
-        let mut y = ElectionStatus::default();
-        decide_window(&mut y, TEST_VOTING, change("end", T2, CLOSED));
+        let mut x = Post::default();
+        let mut y = Post::default();
+        y.apply(TEST_VOTING, change("end", T2, CLOSED));
         assert_eq!(
-            decide_window(&mut x, TEST_VOTING, change("start", T1, OPEN)),
+            x.apply(TEST_VOTING, change("start", T1, OPEN)),
             WindowDecision::Changed { previous: None }
         );
-        assert_eq!(window_of(&x, TEST_VOTING), Some(OPEN));
-        assert_eq!(window_of(&y, TEST_VOTING), Some(CLOSED));
+        assert_eq!(x.window(TEST_VOTING), Some(OPEN));
+        assert_eq!(y.window(TEST_VOTING), Some(CLOSED));
         // A newer change of another window doesn't block this one.
         assert_eq!(
-            decide_window(&mut y, READINESS_TEST, change("readiness", T1, OPEN)),
+            y.apply(READINESS_TEST, change("readiness", T1, OPEN)),
             WindowDecision::Changed { previous: None }
         );
     }
@@ -973,36 +1072,33 @@ mod lifecycle_window_tests {
     fn a_newer_change_and_a_retry_of_the_same_row_still_apply() {
         use LifecycleWindow::TEST_VOTING;
         use LifecycleWindowState::*;
-        let mut status = ElectionStatus::default();
-        decide_window(&mut status, TEST_VOTING, change("start", T1, OPEN));
+        let mut post = Post::default();
+        post.apply(TEST_VOTING, change("start", T1, OPEN));
         // The same row again (a retry): harmless, not superseded.
         assert_eq!(
-            decide_window(&mut status, TEST_VOTING, change("start", T1, OPEN)),
+            post.apply(TEST_VOTING, change("start", T1, OPEN)),
             WindowDecision::AlreadyInState
         );
         // Another row opening at the same time doesn't override it.
         assert!(matches!(
-            decide_window(&mut status, TEST_VOTING, change("start-2", T1, OPEN)),
+            post.apply(TEST_VOTING, change("start-2", T1, OPEN)),
             WindowDecision::Superseded(_)
         ));
         assert_eq!(
-            decide_window(&mut status, TEST_VOTING, change("end", T2, CLOSED)),
+            post.apply(TEST_VOTING, change("end", T2, CLOSED)),
             WindowDecision::Changed {
                 previous: Some(OPEN)
             }
         );
         // An already-closed window still records the newer change, so an
         // older one can't override it later.
+        let t3 = "2028-03-06T09:00:00+08:00";
         assert_eq!(
-            decide_window(
-                &mut status,
-                TEST_VOTING,
-                change("end-again", "2028-03-06T09:00:00+08:00", CLOSED)
-            ),
+            post.apply(TEST_VOTING, change("end-again", t3, CLOSED)),
             WindowDecision::AlreadyInState
         );
         assert!(matches!(
-            decide_window(&mut status, TEST_VOTING, change("start", T2, OPEN)),
+            post.apply(TEST_VOTING, change("start", T2, OPEN)),
             WindowDecision::Superseded(_)
         ));
     }
@@ -1021,26 +1117,13 @@ mod lifecycle_window_tests {
         assert!(scheduled_at(&undated).is_err());
     }
 
-    #[test]
-    fn statuses_without_the_record_read_and_write_unchanged() {
-        let legacy: ElectionStatus = serde_json::from_value(
-            json!({"voting_status": "OPEN", "lifecycle_windows": {"TEST_VOTING": "OPEN"}}),
-        )
-        .unwrap();
-        assert_eq!(legacy.lifecycle_window_changes, None);
-        assert!(serde_json::to_value(&legacy)
-            .unwrap()
-            .get("lifecycle_window_changes")
-            .is_none());
-    }
-
-    /// Runs `changes` in order on a fresh status; answers the window's state.
-    fn run(changes: &[LifecycleWindowChange]) -> Option<LifecycleWindowState> {
-        let mut status = ElectionStatus::default();
+    /// Runs `changes` in order on a fresh election; answers the window's state.
+    fn run(changes: &[WindowChange]) -> Option<LifecycleWindowState> {
+        let mut post = Post::default();
         for change in changes {
-            decide_window(&mut status, LifecycleWindow::TEST_VOTING, change.clone());
+            post.apply(LifecycleWindow::TEST_VOTING, change.clone());
         }
-        window_of(&status, LifecycleWindow::TEST_VOTING)
+        post.window(LifecycleWindow::TEST_VOTING)
     }
 
     #[test]
@@ -1060,21 +1143,21 @@ mod lifecycle_window_tests {
             assert_eq!(run(&order), Some(CLOSED), "{order:?}");
         }
         // The close takes over a window the open applied first.
-        let mut status = ElectionStatus::default();
-        decide_window(&mut status, LifecycleWindow::TEST_VOTING, open.clone());
+        let mut post = Post::default();
+        post.apply(LifecycleWindow::TEST_VOTING, open.clone());
         assert_eq!(
-            decide_window(&mut status, LifecycleWindow::TEST_VOTING, close.clone()),
+            post.apply(LifecycleWindow::TEST_VOTING, close.clone()),
             WindowDecision::Changed {
                 previous: Some(OPEN)
             }
         );
         // The open's retry then does nothing.
-        let before = status.clone();
+        let before = post.clone();
         assert_eq!(
-            decide_window(&mut status, LifecycleWindow::TEST_VOTING, open),
+            post.apply(LifecycleWindow::TEST_VOTING, open),
             WindowDecision::Superseded(close)
         );
-        assert_eq!(status, before);
+        assert_eq!(post, before);
     }
 
     #[test]
