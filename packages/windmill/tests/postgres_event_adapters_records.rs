@@ -1091,6 +1091,8 @@ async fn the_post_label_backfill_labels_applications_as_new_ones_are() {
     f.post_for(a, &[australia, vanuatu, shared], "canberra")
         .await;
     f.post_for(a, &[thailand, shared], "bangkok").await;
+    // Pending manual applications of a verified identity whose embassy differs
+    // from the voters list's, as the verification stores them.
     let stored = |area: Uuid, post_option: Option<&'static str>, label: Option<&'static str>| {
         let tx = &tx;
         async move {
@@ -1105,7 +1107,10 @@ async fn the_post_label_backfill_labels_applications_as_new_ones_are() {
                 "applicant",
                 &applicant_data,
                 &None,
-                &annotations(json!({})),
+                &annotations(json!({
+                    "identity-method": "VERIFIED",
+                    "fields_match": {"embassy": false},
+                })),
                 &ApplicationType::MANUAL,
                 &ApplicationStatus::PENDING,
                 &label.map(str::to_string),
@@ -1127,6 +1132,17 @@ async fn the_post_label_backfill_labels_applications_as_new_ones_are() {
     for (area, post_option, label, _) in cases {
         ids.push(stored(area, post_option, label).await);
     }
+    // A distinct historical update timestamp, so a backfill stamping the rows
+    // with this transaction's now() cannot pass unnoticed.
+    tx.batch_execute("ALTER TABLE sequent_backend.applications DISABLE TRIGGER set_sequent_backend_applications_updated_at").await.unwrap();
+    tx.execute(
+        "UPDATE sequent_backend.applications SET updated_at = $3
+         WHERE tenant_id = $1 AND election_event_id = $2",
+        &[&a.tenant, &a.event, &at(1)],
+    )
+    .await
+    .unwrap();
+    tx.batch_execute("ALTER TABLE sequent_backend.applications ENABLE TRIGGER set_sequent_backend_applications_updated_at").await.unwrap();
     let areas = application::get_post_label_areas(&tx, &a.tenant_id(), &a.event_id())
         .await
         .unwrap();
@@ -1141,7 +1157,23 @@ async fn the_post_label_backfill_labels_applications_as_new_ones_are() {
                 application_post_label(&a.event_id(), post_option, Some(&area.to_string()), &areas);
             assert_eq!(backfilled, json!(created), "{post_option:?} in {area}");
         }
+        let updated_at: DateTime<Utc> = scalar(
+            &tx,
+            "SELECT updated_at FROM sequent_backend.applications WHERE id = $1",
+            &[&id],
+        )
+        .await;
+        assert_eq!(updated_at, at(1), "{post_option:?} in {area}");
     }
+    let trigger: String = scalar(
+        &tx,
+        "SELECT tgenabled::text FROM pg_trigger
+         WHERE tgrelid = 'sequent_backend.applications'::regclass
+           AND tgname = 'set_sequent_backend_applications_updated_at'",
+        &[],
+    )
+    .await;
+    assert_eq!(trigger, "O", "the updated_at trigger is enabled again");
     tx.rollback().await.unwrap();
 }
 

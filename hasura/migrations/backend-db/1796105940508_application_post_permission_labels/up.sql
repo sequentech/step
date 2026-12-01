@@ -8,7 +8,12 @@
 -- to (the areas whose name or description equals it, else those whose
 -- description contains it, all voting in one election), failing that of the
 -- only Post its area votes in. Applications without such a Post, or whose
--- Post has no label, stay unlabelled.
+-- Post has no label, stay unlabelled. A label decides nothing about the
+-- application, so its updated_at, which orders a voter's applications,
+-- stays as it was.
+ALTER TABLE sequent_backend.applications
+    DISABLE TRIGGER set_sequent_backend_applications_updated_at;
+
 WITH post_area AS (
     SELECT DISTINCT
         a.tenant_id,
@@ -100,3 +105,6 @@ UPDATE sequent_backend.applications app
    AND app.tenant_id = u.tenant_id
    AND app.election_event_id = u.election_event_id
    AND btrim(coalesce(el.permission_label, '')) <> '';
+
+ALTER TABLE sequent_backend.applications
+    ENABLE TRIGGER set_sequent_backend_applications_updated_at;
