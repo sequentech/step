@@ -13,7 +13,9 @@ use sequent_core::types::permissions::{Permissions, VoterPermissions};
 use std::collections::HashSet;
 use std::env;
 use tracing::{error, info, instrument};
-use windmill::postgres::document::{get_document_post_scope, DocumentPostScope};
+use windmill::postgres::document::{
+    get_document_post_scope, DocumentPostScope,
+};
 use windmill::postgres::election::{
     get_elections_permission_labels, ElectionPermissionLabel,
 };
@@ -108,7 +110,10 @@ pub async fn authorize_document_elections(
     };
     // The scope is of the document row's event, so it has one.
     let Some(event_id) = document.election_event_id.as_deref() else {
-        return Err((Status::Forbidden, DOCUMENT_OUTSIDE_ITS_EVENT.to_string()));
+        return Err((
+            Status::Forbidden,
+            DOCUMENT_OUTSIDE_ITS_EVENT.to_string(),
+        ));
     };
     let Some(election_ids) = election_ids else {
         let event_wide =
