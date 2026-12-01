@@ -662,3 +662,83 @@ async fn an_election_publisher_cannot_generate_the_whole_election_events_publica
     assert_eq!(response.status(), Status::Unauthorized);
     assert!(publication_rows(&services, &event).await.is_empty());
 }
+
+async fn review_as<'c>(
+    client: &'c Client,
+    claims: &Claims,
+    event: &Event,
+    ballot_publication_id: &str,
+) -> LocalResponse<'c> {
+    post(
+        client,
+        "/check-ballot-publication-design",
+        claims,
+        &json!({
+            "election_event_id": event.election_event_id,
+            "ballot_publication_id": ballot_publication_id,
+        }),
+    )
+    .await
+}
+
+/// Whether the publication is still an unpublished draft.
+async fn still_a_draft(services: &Services, event: &Event, id: &str) -> bool {
+    rows::query(
+        &services.hasura,
+        "SELECT published_at IS NULL AND deleted_at IS NULL
+         FROM sequent_backend.ballot_publication
+         WHERE tenant_id = $1 AND election_event_id = $2 AND id = $3",
+        &[
+            &uuid::Uuid::parse_str(&event.tenant_id).unwrap(),
+            &uuid::Uuid::parse_str(&event.election_event_id).unwrap(),
+            &uuid::Uuid::parse_str(id).unwrap(),
+        ],
+    )
+    .await[0]
+        .get(0)
+}
+
+#[rocket::async_test]
+async fn reviewing_a_draft_design_changes_nothing_and_is_not_for_voting() {
+    let services = Services::on_test_database().await;
+    let client = services.client().await;
+    let event = rows::event(&services.hasura).await;
+    let publication =
+        generated_publication(&services.hasura, &event, false).await;
+    let reviewer = Claims::new(&event.tenant_id, USER_ID)
+        .roles([Permissions::PUBLISH_READ]);
+
+    let first =
+        json(review_as(&client, &reviewer, &event, &publication).await).await;
+    assert_eq!(first.0, Status::Ok, "{}", first.1);
+    assert_eq!(first.1["ballot_publication_id"], publication.as_str());
+    assert_eq!(first.1["published"], false);
+    // Not imported from a signed package: nothing to compare.
+    assert_eq!(first.1["signed"], Value::Null);
+    // No ballot with an official key: never for voting.
+    assert_eq!(first.1["official_keys"], false);
+
+    // Reviewing again answers the same and still changes nothing.
+    let second =
+        json(review_as(&client, &reviewer, &event, &publication).await).await;
+    assert_eq!(second, first);
+    assert!(still_a_draft(&services, &event, &publication).await);
+    assert!(services.ledger.tasks().is_empty());
+}
+
+#[rocket::async_test]
+async fn a_design_review_stays_within_the_reviewers_posts() {
+    let services = Services::on_test_database().await;
+    let client = services.client().await;
+    let event = rows::event(&services.hasura).await;
+    let other = event.labelled_election(&services.hasura, "post-b").await;
+    let publication =
+        election_publication(&services.hasura, &event, &other).await;
+
+    let reviewer = Claims::new(&event.tenant_id, USER_ID)
+        .roles([Permissions::PUBLISH_READ])
+        .permission_labels(&["post-a"]);
+    let response = review_as(&client, &reviewer, &event, &publication).await;
+    assert_ne!(response.status(), Status::Ok);
+    assert!(services.ledger.tasks().is_empty());
+}

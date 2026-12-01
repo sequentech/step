@@ -1729,6 +1729,21 @@ actions:
           - role: publish-changes
           - role: publish-read
           - role: admin-user
+    - name: check_ballot_publication_design
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/check-ballot-publication-design
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: publish-read
+          - role: admin-user
+      comment: read-only review of a draft publication against the signed design
     - name: get_manual_verification_pdf
       definition:
           kind: synchronous
@@ -3699,6 +3714,9 @@ custom_types:
         - name: UpdateElectionVotingStatusOutput
         - name: BallotPublicationStyles
         - name: GetBallotPublicationChangesOutput
+        - name: DesignReviewRuntime
+        - name: SignedDesignReview
+        - name: CheckBallotPublicationDesignOutput
         - name: AuthorizeTallyCustodyOutput
         - name: CustodyProofSignatureStatusOutput
         - name: InsertCastVoteOutput

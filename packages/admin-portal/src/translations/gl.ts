@@ -3898,6 +3898,24 @@ const galegoTranslation: TranslationType = {
             forbidden: {
                 header: "Non se pode Publicar ata que a Cerimonia de Chaves estea completa.",
             },
+            designReview: {
+                check: "Comprobar o deseño aprobado",
+                checking: "Comprobando o deseño",
+                failed: "Non se puido comprobar o deseño.",
+                approvedTitle: "Deseño aprobado",
+                approved:
+                    "Todas as papeletas son o deseño aprobado na revisión asinada {{revision}}.",
+                notApprovedTitle: "Non é o deseño aprobado",
+                notApproved:
+                    "Restaure o deseño aprobado, ou faga aprobar e asinar o cambio nunha nova revisión da configuración:",
+                unsigned:
+                    "Este evento non se importou dunha configuración asinada, así que non hai deseño aprobado co que comparar.",
+                notForVotingTitle: "Non apto para votar",
+                keysPending:
+                    "Este borrador é só para revisar o deseño. Aínda non ten claves electorais oficiais: os votantes non poden recibilo e nada se pode emitir, abrir nin escrutar ata que se publique despois da cerimonia de claves.",
+                notPublished:
+                    "Este borrador non está publicado: os votantes non poden recibilo ata que se publique.",
+            },
             skippedElections: {
                 dismiss: "Descartar",
                 title: "Algunhas eleccións seguen pechadas",
