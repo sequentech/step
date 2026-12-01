@@ -655,7 +655,9 @@ fn in_utc(schedule: &str) -> String {
         ("2028-05-09T19:00:00+08:00", "2028-05-09T11:00:00Z"),
     ]
     .iter()
-    .fold(schedule.to_owned(), |text, (local, utc)| text.replace(local, utc))
+    .fold(schedule.to_owned(), |text, (local, utc)| {
+        text.replace(local, utc)
+    })
 }
 
 /// A reimport never undoes the operators' progress: the status, notes and
