@@ -20,6 +20,15 @@ const advance = async (ms: number) => {
     })
 }
 
+/** Shows the page the way a browser returning to the tab does: both events. */
+const show = async () => {
+    setVisibility("visible")
+    await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"))
+        window.dispatchEvent(new Event("focus"))
+    })
+}
+
 beforeEach(() => {
     jest.useFakeTimers({doNotFake: ["queueMicrotask", "nextTick", "setImmediate"]})
     setVisibility("visible")
@@ -93,6 +102,62 @@ describe("useBoundedRefresh", () => {
             window.dispatchEvent(new Event("focus"))
         })
         expect(refresh).not.toHaveBeenCalled()
+    })
+
+    it("makes the next tick wait after a read on showing the page", async () => {
+        const refresh = jest.fn()
+        renderHook(() => useBoundedRefresh(refresh, {refreshMs: MIN_REFRESH_MS}))
+        await advance(MIN_REFRESH_MS)
+        expect(refresh).toHaveBeenCalledTimes(1)
+        // Hidden through the next tick, shown again just before the one after.
+        setVisibility("hidden")
+        await advance(MIN_REFRESH_MS * 2 - 1)
+        await show()
+        expect(refresh).toHaveBeenCalledTimes(2)
+        // That tick is 1 ms after the read on showing: it must not read.
+        await advance(1)
+        expect(refresh).toHaveBeenCalledTimes(2)
+        await advance(MIN_REFRESH_MS - 1)
+        expect(refresh).toHaveBeenCalledTimes(2)
+        await advance(1)
+        expect(refresh).toHaveBeenCalledTimes(3)
+    })
+
+    it("reads once when the page is shown with both events", async () => {
+        const refresh = jest.fn()
+        renderHook(() => useBoundedRefresh(refresh, {refreshMs: MIN_REFRESH_MS}))
+        setVisibility("hidden")
+        await advance(MIN_REFRESH_MS * 3)
+        await show()
+        await show()
+        expect(refresh).toHaveBeenCalledTimes(1)
+    })
+
+    it("keeps every pair of reads at least the floor apart, ticks and shows mixed", async () => {
+        const reads: number[] = []
+        const refresh = jest.fn(() => {
+            reads.push(Date.now())
+        })
+        renderHook(() => useBoundedRefresh(refresh, {refreshMs: 1}))
+        const hidden = async (ms: number) => {
+            setVisibility("hidden")
+            await advance(ms)
+        }
+        await advance(MIN_REFRESH_MS)
+        await hidden(MIN_REFRESH_MS * 2 - 1)
+        await show()
+        await advance(1)
+        await show()
+        await advance(MIN_REFRESH_MS / 2)
+        await show()
+        await hidden(MIN_REFRESH_MS + 1)
+        await show()
+        await advance(MIN_REFRESH_MS - 1)
+        await show()
+        await advance(MIN_REFRESH_MS * 3)
+        expect(reads.length).toBeGreaterThanOrEqual(5)
+        const gaps = reads.slice(1).map((at, index) => at - reads[index])
+        expect(gaps.filter((gap) => gap < MIN_REFRESH_MS)).toEqual([])
     })
 
     it("stops every timer and listener with the component", async () => {

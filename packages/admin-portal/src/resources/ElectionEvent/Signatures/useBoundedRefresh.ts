@@ -19,7 +19,9 @@ const visible = () => typeof document === "undefined" || document.visibilityStat
 /**
  * Calls `refresh` every `refreshMs` (floored at MIN_REFRESH_MS) while the page
  * is visible, and when it is shown again if the last read is at least that
- * old. One read at a time: a tick while one is in flight is skipped. Every
+ * old. Both paths share one bound: no read starts sooner than the interval
+ * after the previous one, so a read on showing the page makes the next tick
+ * wait. One read at a time: a tick while one is in flight is skipped. Every
  * timer and listener goes with the component.
  *
  * Only for reads: it never retries or replays a write.
@@ -38,8 +40,10 @@ export function useBoundedRefresh(
         let active = true
         let inFlight = false
         let last = Date.now()
+        // The bound, for the tick and for showing the page alike.
+        const due = () => Date.now() - last >= interval
         const run = () => {
-            if (!active || inFlight || !visible()) return
+            if (!active || inFlight || !visible() || !due()) return
             inFlight = true
             last = Date.now()
             Promise.resolve()
@@ -51,9 +55,7 @@ export function useBoundedRefresh(
                 })
         }
         const timer = setInterval(run, interval)
-        const onShown = () => {
-            if (Date.now() - last >= interval) run()
-        }
+        const onShown = () => run()
         document.addEventListener("visibilitychange", onShown)
         window.addEventListener("focus", onShown)
         return () => {
