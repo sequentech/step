@@ -1488,7 +1488,7 @@ async fn get_document_with_package_snapshot(
 
     // Before anything in the file is read: a signed configuration package is
     // verified and replaced by its importable archive.
-    let (temp_file, package) = configuration_package::admit_document(
+    let (temp_file, package) = configuration_package::admit_document_as(
         hasura_transaction,
         &object.tenant_id,
         temp_file,
@@ -3188,7 +3188,7 @@ pub async fn process_document(
     }
 
     if let Some(package) = package {
-        configuration_package::record(
+        configuration_package::record_as(
             hasura_transaction,
             &tenant_id,
             &election_event_id,

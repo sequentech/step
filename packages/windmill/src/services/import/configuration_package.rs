@@ -116,11 +116,26 @@ pub async fn tenant_setting(
         .transpose()
 }
 
-/// Admits the file at `temp_file` as `member`: returns the file the importer
-/// reads (the package's importable archive, for a package) and the verified
-/// package.
-#[instrument(skip(hasura_transaction, temp_file), err)]
+/// Admits the file at `temp_file`: returns the file the importer reads (the
+/// package's importable archive, for a package) and the verified package.
 pub async fn admit_document(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    temp_file: NamedTempFile,
+) -> Result<(NamedTempFile, Option<Box<VerifiedPackage>>)> {
+    admit_document_as(
+        hasura_transaction,
+        tenant_id,
+        temp_file,
+        PackageMember::Standalone,
+    )
+    .await
+}
+
+/// Admits the file at `temp_file` as `member` of its package, like
+/// [`admit_document`].
+#[instrument(skip(hasura_transaction, temp_file), err)]
+pub async fn admit_document_as(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     temp_file: NamedTempFile,
@@ -237,10 +252,27 @@ fn import_log_details(package: &VerifiedPackage) -> ConfigurationPackageImportDe
     }
 }
 
-/// Records an imported package as `member`, under its chain key, and keeps
-/// the revocation lists it carried, so a revoked key's packages are refused
-/// from now on.
+/// Records an imported package and keeps the revocation lists it carried,
+/// so a revoked key's packages are refused from now on.
 pub async fn record(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    package: &VerifiedPackage,
+) -> Result<()> {
+    record_as(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        package,
+        PackageMember::Standalone,
+    )
+    .await
+}
+
+/// Records an imported package as `member` of it, under that member's chain
+/// key, like [`record`].
+pub async fn record_as(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     election_event_id: &str,
