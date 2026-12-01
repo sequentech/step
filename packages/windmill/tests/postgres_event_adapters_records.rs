@@ -21,6 +21,7 @@ use windmill::postgres::application::{self, EnrollmentFilters};
 use windmill::postgres::certificate_authority::{self, CertificateAuthorityRecord};
 use windmill::postgres::{phone_blacklist, preview, secret, template};
 use windmill::services::application::ApplicationAnnotations;
+use windmill::services::application_post::{application_post_label, PostLabelArea};
 use windmill::types::application::{ApplicationStatus, ApplicationType};
 
 const BAD_UUID: &str = "not-a-uuid";
@@ -171,6 +172,34 @@ impl<'t, 'c> Fixture<'t, 'c> {
             &[&scope.tenant, &scope.event, &area, &contest],
         )
         .await;
+    }
+
+    /// A new election with `permission_label` whose contest all `areas` vote in.
+    async fn post_for(&self, scope: Scope, areas: &[Uuid], permission_label: &str) -> Uuid {
+        let (election, contest) = (self.id(), self.id());
+        self.execute(
+            "INSERT INTO sequent_backend.election
+                 (id, tenant_id, election_event_id, permission_label)
+             VALUES ($1, $2, $3, $4)",
+            &[&election, &scope.tenant, &scope.event, &permission_label],
+        )
+        .await;
+        self.execute(
+            "INSERT INTO sequent_backend.contest (id, tenant_id, election_event_id, election_id)
+             VALUES ($1, $2, $3, $4)",
+            &[&contest, &scope.tenant, &scope.event, &election],
+        )
+        .await;
+        for area in areas {
+            self.execute(
+                "INSERT INTO sequent_backend.area_contest
+                     (tenant_id, election_event_id, area_id, contest_id)
+                 VALUES ($1, $2, $3, $4)",
+                &[&scope.tenant, &scope.event, area, &contest],
+            )
+            .await;
+        }
+        election
     }
 
     async fn election(&self, scope: Scope, permission_label: Option<&str>) -> Uuid {
@@ -959,6 +988,196 @@ async fn insert_applications_keeps_the_imported_ids_and_timestamps() {
 }
 
 #[tokio::test]
+async fn get_post_label_areas_lists_the_areas_that_vote_with_their_post_labels() {
+    let mut client = connect().await;
+    let tx = client.transaction().await.unwrap();
+    let f = Fixture::new(&tx, line!());
+    let a = f.scope().await;
+    let sibling = f.event_in(a.tenant).await;
+    let vanuatu = f.area(a, "VANUATU - CANBERRA PE", "CANBERRA PE").await;
+    f.area(a, "PERU - LIMA PE", "LIMA PE").await;
+    let canberra = f.post_for(a, &[vanuatu], "canberra").await;
+    let elsewhere = f.area(sibling, "Elsewhere", "Post").await;
+    f.post_for(sibling, &[elsewhere], "elsewhere").await;
+
+    let areas = application::get_post_label_areas(&tx, &a.tenant_id(), &a.event_id())
+        .await
+        .unwrap();
+
+    assert_eq!(
+        areas,
+        vec![PostLabelArea {
+            area_id: vanuatu.to_string(),
+            name: "VANUATU - CANBERRA PE".to_string(),
+            description: Some("CANBERRA PE".to_string()),
+            election_id: canberra.to_string(),
+            permission_label: Some("canberra".to_string()),
+        }]
+    );
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn insert_applications_labels_each_application_with_its_post() {
+    let mut client = connect().await;
+    let tx = client.transaction().await.unwrap();
+    let f = Fixture::new(&tx, line!());
+    let a = f.scope().await;
+    let australia = f.area(a, "AUSTRALIA - CANBERRA PE", "CANBERRA PE").await;
+    let vanuatu = f.area(a, "VANUATU - CANBERRA PE", "CANBERRA PE").await;
+    let thailand = f.area(a, "THAILAND - BANGKOK PE", "BANGKOK PE").await;
+    let unlinked = f.area(a, "PERU - LIMA PE", "LIMA PE").await;
+    f.post_for(a, &[australia, vanuatu], "canberra").await;
+    f.post_for(a, &[thailand], "bangkok").await;
+    let (served, by_area, no_post) = (f.id(), f.id(), f.id());
+    let imported = |id: Uuid, area: Uuid, applicant_data: Value| Application {
+        id: id.to_string(),
+        created_at: Some(local(at(1))),
+        updated_at: Some(local(at(1))),
+        tenant_id: a.tenant_id(),
+        election_event_id: a.event_id(),
+        area_id: Some(area.to_string()),
+        applicant_id: format!("applicant-{id}"),
+        applicant_data,
+        labels: None,
+        annotations: None,
+        verification_type: "MANUAL".to_string(),
+        status: "PENDING".to_string(),
+    };
+
+    application::insert_applications(
+        &tx,
+        &[
+            imported(served, vanuatu, json!({"embassy": "Canberra PE"})),
+            imported(by_area, thailand, json!({})),
+            imported(no_post, unlinked, json!({"embassy": "Lima PE"})),
+        ],
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        application_row(&tx, a, served).await["permission_label"],
+        json!("canberra")
+    );
+    assert_eq!(
+        application_row(&tx, a, by_area).await["permission_label"],
+        json!("bangkok")
+    );
+    assert_eq!(
+        application_row(&tx, a, no_post).await["permission_label"],
+        Value::Null
+    );
+    tx.rollback().await.unwrap();
+}
+
+const POST_LABEL_BACKFILL: &str = include_str!(
+    "../../../hasura/migrations/backend-db/1796105940508_application_post_permission_labels/up.sql"
+);
+
+/// The backfill migration labels the applications stored without a label as
+/// `services::application_post` labels new ones, and keeps existing labels.
+#[tokio::test]
+async fn the_post_label_backfill_labels_applications_as_new_ones_are() {
+    let mut client = connect().await;
+    let tx = client.transaction().await.unwrap();
+    let f = Fixture::new(&tx, line!());
+    let a = f.scope().await;
+    let australia = f.area(a, "AUSTRALIA - CANBERRA PE", "CANBERRA PE").await;
+    let vanuatu = f.area(a, "VANUATU - CANBERRA PE", "CANBERRA PE").await;
+    let thailand = f.area(a, "THAILAND - BANGKOK PE", "BANGKOK PE").await;
+    let unlinked = f.area(a, "PERU - LIMA PE", "LIMA PE").await;
+    let shared = f.area(a, "SHARED - BOTH PE", "BOTH PE").await;
+    f.post_for(a, &[australia, vanuatu, shared], "canberra")
+        .await;
+    f.post_for(a, &[thailand, shared], "bangkok").await;
+    // Pending manual applications of a verified identity whose embassy differs
+    // from the voters list's, as the verification stores them.
+    let stored = |area: Uuid, post_option: Option<&'static str>, label: Option<&'static str>| {
+        let tx = &tx;
+        async move {
+            let applicant_data: HashMap<String, String> = post_option
+                .map(|option| HashMap::from([("embassy".to_string(), option.to_string())]))
+                .unwrap_or_default();
+            application::insert_application(
+                tx,
+                &a.tenant_id(),
+                &a.event_id(),
+                &Some(area),
+                "applicant",
+                &applicant_data,
+                &None,
+                &annotations(json!({
+                    "identity-method": "VERIFIED",
+                    "fields_match": {"embassy": false},
+                })),
+                &ApplicationType::MANUAL,
+                &ApplicationStatus::PENDING,
+                &label.map(str::to_string),
+            )
+            .await
+            .unwrap()
+        }
+    };
+    let cases = [
+        (vanuatu, Some("Canberra PE"), None, Some("canberra")),
+        (australia, Some("canberra"), Some(" "), Some("canberra")),
+        (thailand, None, None, Some("bangkok")),
+        (vanuatu, Some("Lima PE"), None, Some("canberra")),
+        (unlinked, Some("Lima PE"), None, None),
+        (shared, None, None, None),
+        (thailand, Some("Bangkok PE"), Some("kept"), Some("kept")),
+    ];
+    let mut ids = vec![];
+    for (area, post_option, label, _) in cases {
+        ids.push(stored(area, post_option, label).await);
+    }
+    // A distinct historical update timestamp, so a backfill stamping the rows
+    // with this transaction's now() cannot pass unnoticed.
+    tx.batch_execute("ALTER TABLE sequent_backend.applications DISABLE TRIGGER set_sequent_backend_applications_updated_at").await.unwrap();
+    tx.execute(
+        "UPDATE sequent_backend.applications SET updated_at = $3
+         WHERE tenant_id = $1 AND election_event_id = $2",
+        &[&a.tenant, &a.event, &at(1)],
+    )
+    .await
+    .unwrap();
+    tx.batch_execute("ALTER TABLE sequent_backend.applications ENABLE TRIGGER set_sequent_backend_applications_updated_at").await.unwrap();
+    let areas = application::get_post_label_areas(&tx, &a.tenant_id(), &a.event_id())
+        .await
+        .unwrap();
+
+    tx.batch_execute(POST_LABEL_BACKFILL).await.unwrap();
+
+    for (id, (area, post_option, label, expected)) in ids.into_iter().zip(cases) {
+        let backfilled = application_row(&tx, a, id).await["permission_label"].clone();
+        assert_eq!(backfilled, json!(expected), "{post_option:?} in {area}");
+        if label.is_none() {
+            let created =
+                application_post_label(&a.event_id(), post_option, Some(&area.to_string()), &areas);
+            assert_eq!(backfilled, json!(created), "{post_option:?} in {area}");
+        }
+        let updated_at: DateTime<Utc> = scalar(
+            &tx,
+            "SELECT updated_at FROM sequent_backend.applications WHERE id = $1",
+            &[&id],
+        )
+        .await;
+        assert_eq!(updated_at, at(1), "{post_option:?} in {area}");
+    }
+    let trigger: String = scalar(
+        &tx,
+        "SELECT tgenabled::text FROM pg_trigger
+         WHERE tgrelid = 'sequent_backend.applications'::regclass
+           AND tgname = 'set_sequent_backend_applications_updated_at'",
+        &[],
+    )
+    .await;
+    assert_eq!(trigger, "O", "the updated_at trigger is enabled again");
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
 async fn insert_applications_rejects_an_application_without_timestamps() {
     let mut client = connect().await;
     let tx = client.transaction().await.unwrap();
@@ -1005,6 +1224,7 @@ async fn application_adapters_reject_invalid_uuids() {
         assert_invalid_uuid(
             application::get_permission_label_from_post(&tx, "a", "b", tenant, event).await,
         );
+        assert_invalid_uuid(application::get_post_label_areas(&tx, tenant, event).await);
         assert_invalid_uuid(
             application::get_applications(&tx, tenant, event, &area, None, None, None).await,
         );
