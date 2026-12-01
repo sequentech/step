@@ -134,9 +134,13 @@ export function useSigningRequests(electionEventId: string) {
  * action's but a trustee's, whose requests the trustee's ceremony step reads
  * through Harvest.
  */
-export const LISTED_SIGN_PERMISSIONS: IPermissions[] = Object.values(SIGNING_ACTIONS)
-    .filter(({scope}) => scope !== SigningScope.Trustee)
-    .map(({signPermission}) => signPermission)
+export const LISTED_SIGN_PERMISSIONS: IPermissions[] = Array.from(
+    new Set(
+        Object.values(SIGNING_ACTIONS)
+            .filter(({scope}) => scope !== SigningScope.Trustee)
+            .map(({signPermission}) => signPermission)
+    )
+)
 
 /** The permissions the user holds in the selected tenant. */
 const useHolds = () => {
@@ -241,7 +245,7 @@ const EVENT_INFO_ROLES: IPermissions[] = [
     IPermissions.SIGNING_CERTIFICATES_READ,
     IPermissions.SIGNING_REQUESTS_READ,
     IPermissions.SIGNING_RULES_READ,
-    ...Object.values(SIGNING_ACTIONS).map(({signPermission}) => signPermission),
+    ...new Set(Object.values(SIGNING_ACTIONS).map(({signPermission}) => signPermission)),
 ]
 
 /**

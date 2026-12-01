@@ -197,7 +197,12 @@ fn each_signer_reads_the_requests_of_their_action() {
     let reader = grants(&tables["signing_request"], "select_permissions")
         ["signing-requests-read"]
         .clone();
-    for action in SigningAction::iter() {
+    // Once per role: Design Publish is signed under Publish's permission.
+    for action in SigningAction::iter().filter(|action| {
+        SigningAction::iter()
+            .find(|first| first.sign_permission() == action.sign_permission())
+            == Some(*action)
+    }) {
         let role = action.sign_permission().to_string();
         let mut readable = selectable(&tables, &role);
         // Their own registrations: see the next test.
@@ -206,7 +211,16 @@ fn each_signer_reads_the_requests_of_their_action() {
             assert!(readable.is_empty(), "{role} reads {readable:?}");
             continue;
         }
-        let of_the_action = json!({"action": {"_eq": action.to_string()}});
+        // Every action the role signs, and no other.
+        let signed: Vec<String> = SigningAction::iter()
+            .filter(|other| other.sign_permission() == action.sign_permission())
+            .map(|other| other.to_string())
+            .collect();
+        let of_the_action = if signed.len() == 1 {
+            json!({"action": {"_eq": signed[0]}})
+        } else {
+            json!({"action": {"_in": signed}})
+        };
         assert_eq!(
             readable,
             serde_json::from_value::<BTreeMap<String, Value>>(json!({

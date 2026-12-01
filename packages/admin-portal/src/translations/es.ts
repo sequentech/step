@@ -6039,6 +6039,15 @@ const spanishTranslation: TranslationType = {
                     appliesTo: "El evento electoral",
                     description: "Se inicia en Publicar. Publica la versión de configuración.",
                 },
+                "publish-design": {
+                    label: "Publicar el diseño aprobado (no apto para votar)",
+                    short: "Publicación del diseño",
+                    permissionName: "publicar el diseño aprobado",
+                    object: "publicación del diseño",
+                    appliesTo: "El evento electoral o un Puesto",
+                    description:
+                        "Se inicia en Publicar antes de la ceremonia de claves. Registra el diseño aprobado; los votantes no pueden recibirlo y nada se puede emitir, abrir ni escrutar hasta que se publique con claves verificadas.",
+                },
                 "key-ceremony": {
                     label: "Confirmar un fragmento de clave (ceremonia de claves)",
                     short: "Fragmento de clave",

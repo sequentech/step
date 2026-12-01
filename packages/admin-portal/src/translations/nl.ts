@@ -5613,6 +5613,15 @@ const dutchTranslation: TranslationType = {
                     appliesTo: "Het verkiezingsevenement",
                     description: "Gestart in Publiceren. Publiceert de configuratieversie.",
                 },
+                "publish-design": {
+                    label: "Het goedgekeurde ontwerp publiceren (niet om te stemmen)",
+                    short: "Ontwerppublicatie",
+                    permissionName: "het goedgekeurde ontwerp publiceren",
+                    object: "ontwerppublicatie",
+                    appliesTo: "Het verkiezingsevenement of een Post",
+                    description:
+                        "Gestart in Publiceren vóór de sleutelceremonie. Legt het goedgekeurde ontwerp vast; kiezers kunnen het niet ontvangen en er kan niets worden uitgebracht, geopend of geteld tot het met geverifieerde sleutels is gepubliceerd.",
+                },
                 "key-ceremony": {
                     label: "Een sleutelfragment bevestigen (sleutelceremonie)",
                     short: "Sleutelfragment",

@@ -274,6 +274,8 @@ fn scope_matches(
         ConfirmCustodyProof | ContributeCustodyProof => {
             scope.election.is_none() && no_area && scope.trustee.is_some() && anchor_publication
         }
+        // Not offered through the direct HSM path.
+        PublishDesign => false,
     }
 }
 

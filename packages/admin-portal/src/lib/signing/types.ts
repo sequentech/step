@@ -20,6 +20,8 @@ export enum SigningAction {
     ApproveConfiguration = "approve-configuration",
     ConfirmCustodyProof = "key-ceremony",
     ContributeCustodyProof = "tally-key",
+    /** Design Publish: the signed design before keys, not for voting. */
+    PublishDesign = "publish-design",
 }
 
 /** What a request is bound to. Post = election, country = area. */
@@ -156,6 +158,8 @@ export interface ISigningActionInfo {
     mode: ExecutionMode
     document: DocumentKind
     signPermission: IPermissions
+    /** The action whose rule this one applies; it has none of its own to edit. */
+    rulesFrom?: SigningAction
 }
 
 /** The same mapping as `SigningAction`'s helpers in sequent-core, in catalog order. */
@@ -222,6 +226,15 @@ export const SIGNING_ACTIONS: Record<SigningAction, ISigningActionInfo> = {
         mode: ExecutionMode.Deferred,
         document: DocumentKind.NoDocument,
         signPermission: IPermissions.SIGN_APPROVE_CONFIGURATION,
+    },
+    // Signed by Publish's signers under Publish's rule, as its own action.
+    [SigningAction.PublishDesign]: {
+        group: SigningActionGroup.ConfigurationAndKeys,
+        scope: SigningScope.Event,
+        mode: ExecutionMode.Deferred,
+        document: DocumentKind.NoDocument,
+        signPermission: IPermissions.SIGN_APPROVE_CONFIGURATION,
+        rulesFrom: SigningAction.ApproveConfiguration,
     },
     [SigningAction.ConfirmCustodyProof]: {
         group: SigningActionGroup.ConfigurationAndKeys,

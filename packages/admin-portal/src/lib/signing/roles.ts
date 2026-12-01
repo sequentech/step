@@ -26,7 +26,9 @@ export enum SigningOperation {
     Cancel = "cancel",
 }
 
-const SIGN_PERMISSIONS = Object.values(SIGNING_ACTIONS).map((info) => info.signPermission)
+const SIGN_PERMISSIONS = Array.from(
+    new Set(Object.values(SIGNING_ACTIONS).map((info) => info.signPermission))
+)
 
 /**
  * The permission of the route that starts each action, which its requester holds:
@@ -51,6 +53,11 @@ const START_PERMISSIONS: Record<SigningAction, IPermissions | IPermissions[]> = 
     ],
     [SigningAction.ConfirmCustodyProof]: IPermissions.TRUSTEE_CEREMONY,
     [SigningAction.ContributeCustodyProof]: IPermissions.TRUSTEE_CEREMONY,
+    // Started like Publish, from the same publication.
+    [SigningAction.PublishDesign]: [
+        IPermissions.PUBLISH_WRITE,
+        IPermissions.PUBLISH_ELECTION_WRITE,
+    ],
 }
 
 /**

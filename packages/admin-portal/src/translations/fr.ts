@@ -5639,6 +5639,15 @@ const frenchTranslation: TranslationType = {
                     appliesTo: "L'événement électoral",
                     description: "Lancée dans Publier. Publie la version de configuration.",
                 },
+                "publish-design": {
+                    label: "Publier la conception approuvée (pas pour voter)",
+                    short: "Publication de la conception",
+                    permissionName: "publier la conception approuvée",
+                    object: "publication de la conception",
+                    appliesTo: "L'événement électoral ou un Poste",
+                    description:
+                        "Démarrée dans Publier avant la cérémonie des clés. Enregistre la conception approuvée ; les électeurs ne peuvent pas la recevoir et rien ne peut être déposé, ouvert ni dépouillé avant sa publication avec des clés vérifiées.",
+                },
                 "key-ceremony": {
                     label: "Confirmer un fragment de clé (cérémonie des clés)",
                     short: "Fragment de clé",

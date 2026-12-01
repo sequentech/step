@@ -8,15 +8,16 @@
 -- voting, delivery, cast, opening or tally path reads them, and setting them
 -- never sets published_at, so a later valid Publish of the same or a newer
 -- publication remains possible. The signing request that authorized it is
--- recorded; its signatures are bound to the design-publication purpose and
--- can't authorize a live Publish. No role writes these through Hasura.
+-- recorded when Publish's rule needed signatures (none when it didn't); its
+-- signatures are bound to the design-publication purpose and can't
+-- authorize a live Publish. No role writes these through Hasura.
 ALTER TABLE sequent_backend.ballot_publication
     ADD COLUMN design_published_at timestamptz,
     ADD COLUMN design_published_by text,
     ADD COLUMN design_signing_request_id uuid,
     ADD CONSTRAINT ballot_publication_design_published_together CHECK (
         (design_published_at IS NULL) = (design_published_by IS NULL)
-        AND (design_published_at IS NULL) = (design_signing_request_id IS NULL)
+        AND (design_signing_request_id IS NULL OR design_published_at IS NOT NULL)
     );
 
 -- Like published_at, server authority: only the Design Publish execution, in
@@ -46,3 +47,16 @@ $$;
 CREATE TRIGGER guard_design_publication
 BEFORE INSERT OR UPDATE ON sequent_backend.ballot_publication
 FOR EACH ROW EXECUTE FUNCTION sequent_backend.guard_design_publication();
+
+-- The Design Publish protected action. Its requests are its own action, so
+-- their signatures never count for an approve-configuration (Publish)
+-- request. It has no rule of its own: it applies approve-configuration's, so
+-- signing_rule keeps refusing a publish-design row.
+ALTER TABLE sequent_backend.signing_request
+    DROP CONSTRAINT signing_request_action_known,
+    ADD CONSTRAINT signing_request_action_known CHECK (action IN (
+        'initialize-voting', 'open-voting', 'close-voting',
+        'generate-election-returns', 'generate-reports', 'transmit-results',
+        'approve-voter', 'authorize-manual-verification', 'approve-configuration',
+        'key-ceremony', 'tally-key', 'publish-design'
+    ));

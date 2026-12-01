@@ -253,7 +253,10 @@ describe("payloadToSign", () => {
         ])
             expect(reviewedInitializePost({...data.request, ...patch}, view)).toBe(false)
     })
-    it.each(Object.values(SigningAction))("uses one direct reviewer for %s", async (action) => {
+    // Design Publish has no direct HSM path.
+    it.each(
+        Object.values(SigningAction).filter((action) => action !== SigningAction.PublishDesign)
+    )("uses one direct reviewer for %s", async (action) => {
         const post = randomUUID()
         const publication = randomUUID()
         const trustee = randomUUID()

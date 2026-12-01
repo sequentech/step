@@ -112,6 +112,18 @@ async fn published_content_with_algorithm(
     algorithm: DesignDigestAlgorithm,
     change_published_style: impl FnOnce(&mut sequent_core::ballot::BallotStyle),
 ) -> (Content, Uuid) {
+    content_with_algorithm(tx, ids, algorithm, change_published_style, true).await
+}
+
+/// [`published_content_with_algorithm`], with the publication generated but
+/// left unpublished when `published` is false.
+async fn content_with_algorithm(
+    tx: &Transaction<'_>,
+    ids: FixtureIds,
+    algorithm: DesignDigestAlgorithm,
+    change_published_style: impl FnOnce(&mut sequent_core::ballot::BallotStyle),
+    published: bool,
+) -> (Content, Uuid) {
     let (tenant, event) = (ids.tenant.to_string(), ids.event.to_string());
     tx.execute(
         "UPDATE sequent_backend.election_event SET presentation = $2 WHERE id = $1",
@@ -190,7 +202,7 @@ async fn published_content_with_algorithm(
         &event,
         &publication.to_string(),
         true,
-        Some(chrono::Local::now()),
+        published.then(chrono::Local::now),
     )
     .await
     .unwrap()
@@ -1221,5 +1233,187 @@ async fn publication_uses_the_persisted_design_algorithm_without_relaxing_non_me
         assert_eq!(checked.digests.len(), 1);
         assert_eq!(checked.manifest_sha256.len(), 64);
     }
+    tx.rollback().await.unwrap();
+}
+
+async fn design_event(tx: &Transaction<'_>, tenant: Uuid) -> FixtureIds {
+    let ids = FixtureIds {
+        tenant,
+        event: Uuid::new_v4(),
+        election: Uuid::new_v4(),
+        area: Uuid::new_v4(),
+    };
+    tx.execute("INSERT INTO sequent_backend.election_event (id, tenant_id, encryption_protocol, status) VALUES ($1, $2, 'RSA256', '{}'::jsonb)", &[&ids.event, &tenant]).await.unwrap();
+    tx.execute("INSERT INTO sequent_backend.election (id, tenant_id, election_event_id, status) VALUES ($1, $2, $3, '{}'::jsonb)", &[&ids.election, &tenant, &ids.event]).await.unwrap();
+    tx.execute("INSERT INTO sequent_backend.area (id, tenant_id, election_event_id, name) VALUES ($1, $2, $3, 'Area A')", &[&ids.area, &tenant, &ids.event]).await.unwrap();
+    ids
+}
+
+/// The publication's design publication, and whether it was published.
+async fn design_row(
+    tx: &Transaction<'_>,
+    publication: Uuid,
+) -> (
+    Option<chrono::DateTime<chrono::Utc>>,
+    Option<String>,
+    Option<chrono::DateTime<chrono::Utc>>,
+) {
+    let row = tx
+        .query_one(
+            "SELECT design_published_at, design_published_by, published_at
+             FROM sequent_backend.ballot_publication WHERE id = $1",
+            &[&publication],
+        )
+        .await
+        .unwrap();
+    (row.get(0), row.get(1), row.get(2))
+}
+
+/// Design Publish of an event imported from a signed package, before keys,
+/// through the real ballot-style producer: after the schedule locked the
+/// event down and opened enrollment, the generated publication is still the
+/// approved design and is recorded once, without publishing it.
+#[tokio::test]
+async fn design_publish_records_the_signed_design_before_keys_without_publishing() {
+    use sequent_core::ballot::{Enrollment, LockedDown};
+    use windmill::services::signing::actions::design::design_publish;
+    use windmill::services::signing::actions::EffectRefused;
+
+    let mut db = schema::pool().await.get().await.unwrap();
+    let mut tx = db.transaction().await.unwrap();
+    let tenant = Uuid::new_v4();
+    tx.execute(
+        "INSERT INTO sequent_backend.tenant (id, slug) VALUES ($1, $2)",
+        &[&tenant, &format!("design-publish-{tenant}")],
+    )
+    .await
+    .unwrap();
+    let refused_code = |error: anyhow::Error| {
+        error
+            .downcast_ref::<EffectRefused>()
+            .map(|refused| refused.code.clone())
+            .unwrap_or_else(|| format!("not refused: {error:#}"))
+    };
+
+    // Approved, then changed only by the schedule: lockdown and enrollment.
+    let ids = design_event(&tx, tenant).await;
+    let (content, publication) = content_with_algorithm(
+        &tx,
+        ids,
+        DesignDigestAlgorithm::V2,
+        |style| {
+            let presentation = style
+                .election_event_presentation
+                .get_or_insert_with(Default::default);
+            presentation.locked_down = Some(LockedDown::LOCKED_DOWN);
+            presentation.enrollment = Some(Enrollment::ENABLED);
+        },
+        false,
+    )
+    .await;
+    imported_manifest(&tx, ids, 1, content).await;
+
+    let done = design_publish(
+        &tx,
+        tenant,
+        ids.event,
+        &publication.to_string(),
+        None,
+        "officer",
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(done["design_published"], true);
+    assert_eq!(done["already_design_published"], false);
+    assert_eq!(done["for_voting"], false);
+    let (at, by, published_at) = design_row(&tx, publication).await;
+    assert!(at.is_some());
+    assert_eq!(by.as_deref(), Some("officer"));
+    // Not published: no voter receives it, nothing casts, opens or tallies it.
+    assert_eq!(published_at, None);
+
+    // Again: nothing is written a second time.
+    let again = design_publish(
+        &tx,
+        tenant,
+        ids.event,
+        &publication.to_string(),
+        None,
+        "someone-else",
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(again["already_design_published"], true);
+    assert_eq!(design_row(&tx, publication).await.0, at);
+    assert_eq!(
+        design_row(&tx, publication).await.1.as_deref(),
+        Some("officer")
+    );
+
+    // Signatures over another subject (a live Publish's, say) don't apply.
+    let other_subject = json!({"ballot_publication_id": publication.to_string()});
+    let refused = design_publish(
+        &tx,
+        tenant,
+        ids.event,
+        &publication.to_string(),
+        Some(&other_subject),
+        "officer",
+        Some(Uuid::new_v4()),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refused_code(refused), "payload-changed");
+
+    // Only the server, in a trusted write, and once.
+    tx.execute("SELECT set_config('sequent.trusted_write', '', true)", &[])
+        .await
+        .unwrap();
+    for (sql, trusted) in [
+        ("UPDATE sequent_backend.ballot_publication SET design_published_by = 'forged' WHERE id = $1", false),
+        ("UPDATE sequent_backend.ballot_publication SET design_published_by = 'forged' WHERE id = $1", true),
+    ] {
+        let savepoint = tx.savepoint("design_guard").await.unwrap();
+        if trusted {
+            windmill::postgres::trusted_write(&savepoint).await.unwrap();
+        }
+        let error = savepoint.execute(sql, &[&publication]).await.unwrap_err();
+        assert!(error.to_string().contains("Design Publish"), "{error}");
+        savepoint.rollback().await.unwrap();
+    }
+
+    // A genuine unsigned design edit is refused: a new signed revision is
+    // needed.
+    let edited = design_event(&tx, tenant).await;
+    let (content, edited_publication) = content_with_algorithm(
+        &tx,
+        edited,
+        DesignDigestAlgorithm::V2,
+        |style| {
+            style
+                .election_event_annotations
+                .get_or_insert_with(Default::default)
+                .insert("ballot-facing-copy".into(), "changed".into());
+        },
+        false,
+    )
+    .await;
+    imported_manifest(&tx, edited, 2, content).await;
+    let refused = design_publish(
+        &tx,
+        tenant,
+        edited.event,
+        &edited_publication.to_string(),
+        None,
+        "officer",
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refused_code(refused), "design-not-approved");
+    assert_eq!(design_row(&tx, edited_publication).await.0, None);
+
     tx.rollback().await.unwrap();
 }

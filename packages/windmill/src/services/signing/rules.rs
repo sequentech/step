@@ -73,7 +73,9 @@ pub async fn list_rules(
     election_event_id: Uuid,
 ) -> Result<Vec<RuleView>> {
     let saved = list_signing_rules(hasura_transaction, tenant_id, election_event_id).await?;
+    // An action that applies another's rule has no rule of its own to list.
     Ok(SigningAction::iter()
+        .filter(|action| action.rule_action() == *action)
         .map(
             |action| match saved.iter().find(|row| row.rule.action == action) {
                 Some(row) => RuleView {
@@ -457,6 +459,17 @@ pub async fn save_rule(
         ));
     }
     let action = input.action;
+    // Design Publish has no rule of its own: it applies Publish's.
+    if action.rule_action() != action {
+        return Err(SigningError::invalid(
+            InvalidReason::Input,
+            format!(
+                "{} follows the rule of {}; change that rule instead.",
+                action_title(action),
+                action_title(action.rule_action())
+            ),
+        ));
+    }
     let rule = SigningRule {
         action,
         requirement: input.requirement,
@@ -641,10 +654,15 @@ pub async fn save_rule(
     .ok_or_else(|| SigningError::Conflict("Another save came first.".into()))?;
 
     let mut cancelled = vec![];
-    for waiting in
-        list_waiting_signing_requests(hasura_transaction, tenant_id, election_event_id, action)
-            .await?
-    {
+    // The actions that apply this rule: Publish's also governs Design Publish.
+    let mut waiting_requests = vec![];
+    for ruled in SigningAction::iter().filter(|ruled| ruled.rule_action() == action) {
+        waiting_requests.extend(
+            list_waiting_signing_requests(hasura_transaction, tenant_id, election_event_id, ruled)
+                .await?,
+        );
+    }
+    for waiting in waiting_requests {
         let Some(locked) =
             lock_signing_request(hasura_transaction, tenant_id, election_event_id, waiting.id)
                 .await?

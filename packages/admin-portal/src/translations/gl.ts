@@ -5576,6 +5576,15 @@ const galegoTranslation: TranslationType = {
                     appliesTo: "O evento electoral",
                     description: "Iníciase en Publicar. Publica a versión de configuración.",
                 },
+                "publish-design": {
+                    label: "Publicar o deseño aprobado (non apto para votar)",
+                    short: "Publicación do deseño",
+                    permissionName: "publicar o deseño aprobado",
+                    object: "publicación do deseño",
+                    appliesTo: "O evento electoral ou un Posto",
+                    description:
+                        "Iníciase en Publicar antes da cerimonia de claves. Rexistra o deseño aprobado; os votantes non poden recibilo e nada se pode emitir, abrir nin escrutar ata que se publique con claves verificadas.",
+                },
                 "key-ceremony": {
                     label: "Confirmar un fragmento de chave (cerimonia de chaves)",
                     short: "Fragmento de chave",

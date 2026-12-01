@@ -15,7 +15,12 @@ afterEach(() => {
 describe("certificate-free approval build", () => {
     it("never offers P12, the ordinary managed provider, or a no-approval fallback", () => {
         buildProfile.profile = "comelec-demo-direct-hsm"
-        for (const action of Object.values(SigningAction)) {
+        expect(signingExperience("hsm-demo-direct-action", SigningAction.PublishDesign)).toBe(
+            "unavailable"
+        )
+        for (const action of Object.values(SigningAction).filter(
+            (action) => action !== SigningAction.PublishDesign
+        )) {
             expect(signingExperience("hsm-demo-direct-action", action)).toBe("direct")
             for (const mode of [
                 undefined,

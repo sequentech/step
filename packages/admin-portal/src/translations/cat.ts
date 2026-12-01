@@ -5604,6 +5604,15 @@ const catalanTranslation: TranslationType = {
                     appliesTo: "L'esdeveniment electoral",
                     description: "S'inicia a Publicar. Publica la versió de configuració.",
                 },
+                "publish-design": {
+                    label: "Publica el disseny aprovat (no apte per votar)",
+                    short: "Publicació del disseny",
+                    permissionName: "publicar el disseny aprovat",
+                    object: "publicació del disseny",
+                    appliesTo: "L'esdeveniment electoral o un Lloc",
+                    description:
+                        "S'inicia a Publica abans de la cerimònia de claus. Registra el disseny aprovat; els votants no el poden rebre i no es pot emetre, obrir ni escrutar res fins que es publiqui amb claus verificades.",
+                },
                 "key-ceremony": {
                     label: "Confirmar un fragment de clau (cerimònia de claus)",
                     short: "Fragment de clau",

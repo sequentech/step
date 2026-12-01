@@ -6129,6 +6129,15 @@ const englishTranslation = {
                     appliesTo: "The election event",
                     description: "Started in Publish. Publishes the configuration version.",
                 },
+                "publish-design": {
+                    label: "Publish the approved design (not for voting)",
+                    short: "Design publication",
+                    permissionName: "publish the approved design",
+                    object: "design publication",
+                    appliesTo: "The election event or a Post",
+                    description:
+                        "Started in Publish before the keys ceremony. Records the approved design; voters can't receive it and nothing can be cast, opened or tallied until it is published with verified keys.",
+                },
                 "key-ceremony": {
                     label: "Confirm custody (key ceremony)",
                     short: "Custody proof",

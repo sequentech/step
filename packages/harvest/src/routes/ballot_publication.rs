@@ -40,6 +40,10 @@ use windmill::{
     services::signing::actions::configuration::{
         cancel_for_new_publication, gate_publication,
     },
+    services::signing::actions::design::{
+        design_publish, gate_design_publication,
+    },
+    services::signing::actions::EffectRefused,
     services::signing::guard::SigningRequestSummary,
     tasks::audit_log_outbox::kick_audit_log_outbox,
     tasks::signing_log_outbox::kick_signing_log_outbox,
@@ -703,6 +707,153 @@ pub async fn get_ballot_publication_changes(
     .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
 
     Ok(Json(diff))
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct DesignPublishBallotInput {
+    election_event_id: String,
+    ballot_publication_id: String,
+}
+
+#[derive(Serialize, Debug)]
+pub struct DesignPublishBallotOutput {
+    ballot_publication_id: String,
+    /// Recorded now; `false` while it waits for signatures.
+    design_published: bool,
+    /// Never: a design publication is not for voting.
+    for_voting: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signing_request: Option<SigningRequestSummary>,
+}
+
+/// Design Publish: records a generated publication as the event's signed
+/// design before the keys ceremony, **not for voting**.
+///
+/// The same authorization as Publish (its write permission and Post), and
+/// the same signers and rule, but its own protected action over its own
+/// subject: its signatures never authorize a Publish. It sets only the
+/// design_published_* columns. It never publishes, never sets published_at,
+/// emits no ElectionPublished and starts no lifecycle or enrollment sync, so
+/// a later Publish with verified keys stays possible.
+#[instrument(skip(claims, services))]
+#[post("/design-publish-ballot", format = "json", data = "<body>")]
+pub async fn design_publish_ballot(
+    body: Json<DesignPublishBallotInput>,
+    claims: JwtClaims,
+    services: &State<HarvestServices>,
+) -> Result<Json<DesignPublishBallotOutput>, Guarded<JsonError>> {
+    let json_error = |status: Status, message: &str, code: ErrorCode| {
+        ErrorResponse::new(status, message, code)
+    };
+    authorize_publication_write(&claims, true).map_err(
+        |(status, message)| {
+            json_error(status, &message, ErrorCode::Unauthorized)
+        },
+    )?;
+    let input = body.into_inner();
+    let tenant_id = claims.hasura_claims.tenant_id.clone();
+    let user_id = claims.hasura_claims.user_id.clone();
+    let internal = |error: String| {
+        json_error(
+            Status::InternalServerError,
+            &error,
+            ErrorCode::InternalServerError,
+        )
+    };
+
+    let mut hasura_db_client: DbClient = services
+        .databases
+        .hasura()
+        .await
+        .get()
+        .await
+        .map_err(|e| internal(format!("{e:?}")))?;
+    let hasura_transaction = hasura_db_client
+        .transaction()
+        .await
+        .map_err(|e| internal(format!("{e:?}")))?;
+    audit::act_for(&hasura_transaction, &claims)
+        .await
+        .map_err(audit::json_error)?;
+    authorize_publication_target(
+        &hasura_transaction,
+        &claims,
+        &input.election_event_id,
+        &input.ballot_publication_id,
+    )
+    .await
+    .map_err(|(status, message)| {
+        let code = if status == Status::Forbidden {
+            ErrorCode::Unauthorized
+        } else {
+            ErrorCode::InternalServerError
+        };
+        json_error(status, &message, code)
+    })?;
+    let outcome = gate_design_publication(
+        &hasura_transaction,
+        &caller(&claims),
+        &tenant_id,
+        &input.election_event_id,
+        &input.ballot_publication_id,
+    )
+    .await?;
+    if let Some(signing_request) = waiting(outcome) {
+        hasura_transaction
+            .commit()
+            .await
+            .map_err(|e| internal(format!("Commit failed: {e:?}")))?;
+        kick_signing_log_outbox();
+        kick_audit_log_outbox();
+        return Ok(Json(DesignPublishBallotOutput {
+            ballot_publication_id: input.ballot_publication_id,
+            design_published: false,
+            for_voting: false,
+            signing_request: Some(signing_request),
+        }));
+    }
+
+    // Publish's rule needs no signatures: recorded now, by the caller.
+    let (Ok(tenant), Ok(event)) = (
+        uuid::Uuid::parse_str(&tenant_id),
+        uuid::Uuid::parse_str(&input.election_event_id),
+    ) else {
+        return Err(json_error(
+            Status::BadRequest,
+            "The tenant and event must be UUIDs.",
+            ErrorCode::BallotPublicationValidation,
+        )
+        .into());
+    };
+    design_publish(
+        &hasura_transaction,
+        tenant,
+        event,
+        &input.ballot_publication_id,
+        None,
+        &user_id,
+        None,
+    )
+    .await
+    .map_err(|error| match error.downcast_ref::<EffectRefused>() {
+        Some(refused) => json_error(
+            Status::BadRequest,
+            &refused.message,
+            ErrorCode::BallotPublicationValidation,
+        ),
+        None => internal(format!("{error:?}")),
+    })?;
+    hasura_transaction
+        .commit()
+        .await
+        .map_err(|e| internal(format!("Commit failed: {e:?}")))?;
+    kick_audit_log_outbox();
+    Ok(Json(DesignPublishBallotOutput {
+        ballot_publication_id: input.ballot_publication_id,
+        design_published: true,
+        for_voting: false,
+        signing_request: None,
+    }))
 }
 
 #[derive(Serialize, Deserialize, Debug)]

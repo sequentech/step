@@ -5691,6 +5691,15 @@ const tagalogTranslation: TranslationType = {
                     description:
                         "Sinisimulan sa I-publish. Ipina-publish ang bersyon ng configuration.",
                 },
+                "publish-design": {
+                    label: "Ilathala ang inaprubahang disenyo (hindi para sa pagboto)",
+                    short: "Paglalathala ng disenyo",
+                    permissionName: "ilathala ang inaprubahang disenyo",
+                    object: "paglalathala ng disenyo",
+                    appliesTo: "Ang election event o isang Post",
+                    description:
+                        "Sinisimulan sa Publish bago ang key ceremony. Itinatala ang inaprubahang disenyo; hindi ito matatanggap ng mga botante at walang maiboboto, mabubuksan o mabibilang hangga't hindi ito nailalathala gamit ang mga beripikadong key.",
+                },
                 "key-ceremony": {
                     label: "Kumpirmahin ang isang piraso ng susi (seremonya ng mga susi)",
                     short: "Piraso ng susi",
