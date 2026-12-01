@@ -20,10 +20,12 @@ use crate::tasks::scheduled_events::{elections_with_own_row, fires_later};
 use crate::types::error::Result;
 use anyhow::{anyhow, Context, Result as AnyhowResult};
 use celery::error::TaskError;
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Duration, Utc};
 use deadpool_postgres::Transaction;
 use electoral_log::messages::newtypes::SigningStatementKind;
-use sequent_core::ballot::{ElectionStatus, LifecycleWindow, LifecycleWindowState};
+use sequent_core::ballot::{
+    ElectionStatus, LifecycleWindow, LifecycleWindowChange, LifecycleWindowState,
+};
 use sequent_core::serialization::deserialize_with_path::deserialize_value;
 use sequent_core::services::date::ISO8601;
 use sequent_core::types::hasura::core::Election;
@@ -76,6 +78,62 @@ pub fn set_window(
         .lifecycle_windows
         .get_or_insert_with(BTreeMap::new)
         .insert(window, state)
+}
+
+/// What a scheduled change does to one election's window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WindowDecision {
+    /// The window changes from `previous`.
+    Changed {
+        previous: Option<LifecycleWindowState>,
+    },
+    /// The window already has the state; the change is recorded as the last.
+    AlreadyInState,
+    /// Another change, scheduled for the same time or later, was applied
+    /// last: this one is stale (a retry of an older row) and does nothing.
+    Superseded(LifecycleWindowChange),
+}
+
+/// Applies `change` to `window` of `status` unless a change scheduled for
+/// the same time or later by another row was applied last. Each election and
+/// window is ordered on its own, by the scheduled time, never by when a task
+/// happened to run. `status` is unchanged when the change is superseded.
+pub fn decide_window(
+    status: &mut ElectionStatus,
+    window: LifecycleWindow,
+    change: LifecycleWindowChange,
+) -> WindowDecision {
+    let last = status
+        .lifecycle_window_changes
+        .as_ref()
+        .and_then(|changes| changes.get(&window));
+    if let Some(last) = last.filter(|last| {
+        last.scheduled_event_id != change.scheduled_event_id
+            && last.scheduled_at >= change.scheduled_at
+    }) {
+        return WindowDecision::Superseded(last.clone());
+    }
+    let state = change.state;
+    status
+        .lifecycle_window_changes
+        .get_or_insert_with(BTreeMap::new)
+        .insert(window, change);
+    match set_window(status, window, state) {
+        Some(previous) if previous == state => WindowDecision::AlreadyInState,
+        previous => WindowDecision::Changed { previous },
+    }
+}
+
+/// The instant the row is scheduled for, which orders its changes.
+pub fn scheduled_at(scheduled_event: &ScheduledEvent) -> AnyhowResult<DateTime<Utc>> {
+    let date = scheduled_event
+        .cron_config
+        .as_ref()
+        .and_then(|cron| cron.scheduled_date.as_deref())
+        .ok_or_else(|| anyhow!("The scheduled event has no scheduled date"))?;
+    Ok(DateTime::parse_from_rfc3339(date)
+        .with_context(|| format!("Unreadable scheduled date {date}"))?
+        .with_timezone(&Utc))
 }
 
 /// The annotation naming the elections an event-wide window change could not
@@ -234,11 +292,35 @@ async fn apply_window(
         Some(value) => deserialize_value(value)?,
         None => ElectionStatus::default(),
     };
-    let previous = set_window(&mut status, window, state);
-    if previous == Some(state) {
-        info!("The {window} window of election {election_id} is already {state}");
-        return Ok(());
-    }
+    let change = LifecycleWindowChange {
+        scheduled_at: scheduled_at(scheduled_event)?,
+        scheduled_event_id: scheduled_event.id.clone(),
+        state,
+    };
+    let previous = match decide_window(&mut status, window, change) {
+        WindowDecision::Superseded(last) => {
+            info!(
+                "Skipping the {window} change of election {election_id} by {}: \
+                 superseded by {} scheduled for {}",
+                scheduled_event.id, last.scheduled_event_id, last.scheduled_at
+            );
+            return Ok(());
+        }
+        WindowDecision::AlreadyInState => {
+            info!("The {window} window of election {election_id} is already {state}");
+            // Only the record of the last change is written; nothing is logged.
+            update_election_voting_status(
+                hasura_transaction,
+                tenant_id,
+                election_event_id,
+                election_id,
+                serde_json::to_value(&status)?,
+            )
+            .await?;
+            return Ok(());
+        }
+        WindowDecision::Changed { previous } => previous,
+    };
     update_election_voting_status(
         hasura_transaction,
         tenant_id,
@@ -762,4 +844,143 @@ mod lifecycle_window_tests {
             Some(LifecycleWindowState::OPEN)
         );
     }
+
+    fn change(row: &str, at: &str, state: LifecycleWindowState) -> LifecycleWindowChange {
+        LifecycleWindowChange {
+            scheduled_at: DateTime::parse_from_rfc3339(at).unwrap().with_timezone(&Utc),
+            scheduled_event_id: row.into(),
+            state,
+        }
+    }
+
+    fn window_of(status: &ElectionStatus, window: LifecycleWindow) -> Option<LifecycleWindowState> {
+        status
+            .lifecycle_windows
+            .as_ref()
+            .and_then(|windows| windows.get(&window).copied())
+    }
+
+    const T1: &str = "2028-03-01T09:00:00+08:00";
+    const T2: &str = "2028-03-05T09:00:00+08:00";
+
+    #[test]
+    fn a_stale_start_retried_after_a_newer_end_does_not_reopen_the_window() {
+        use LifecycleWindow::TEST_VOTING;
+        use LifecycleWindowState::*;
+        // The event-wide START (t1) failed for this election; the newer END
+        // (t2) then closes it.
+        let mut status = ElectionStatus::default();
+        assert_eq!(
+            decide_window(&mut status, TEST_VOTING, change("end", T2, CLOSED)),
+            WindowDecision::Changed { previous: None }
+        );
+        // The START's retry comes after: it is superseded and changes nothing.
+        let before = status.clone();
+        assert_eq!(
+            decide_window(&mut status, TEST_VOTING, change("start", T1, OPEN)),
+            WindowDecision::Superseded(change("end", T2, CLOSED))
+        );
+        assert_eq!(status, before);
+        assert_eq!(window_of(&status, TEST_VOTING), Some(CLOSED));
+    }
+
+    #[test]
+    fn a_stale_start_does_not_reopen_a_window_it_opened_and_a_newer_end_closed() {
+        use LifecycleWindow::FINAL_TESTING;
+        use LifecycleWindowState::*;
+        let mut status = ElectionStatus::default();
+        decide_window(&mut status, FINAL_TESTING, change("start", T1, OPEN));
+        assert_eq!(
+            decide_window(&mut status, FINAL_TESTING, change("end", T2, CLOSED)),
+            WindowDecision::Changed {
+                previous: Some(OPEN)
+            }
+        );
+        assert!(matches!(
+            decide_window(&mut status, FINAL_TESTING, change("start", T1, OPEN)),
+            WindowDecision::Superseded(_)
+        ));
+        assert_eq!(window_of(&status, FINAL_TESTING), Some(CLOSED));
+    }
+
+    #[test]
+    fn each_election_and_each_window_is_ordered_on_its_own() {
+        use LifecycleWindow::*;
+        use LifecycleWindowState::*;
+        // Election Y got the newer END; election X never did.
+        let mut x = ElectionStatus::default();
+        let mut y = ElectionStatus::default();
+        decide_window(&mut y, TEST_VOTING, change("end", T2, CLOSED));
+        assert_eq!(
+            decide_window(&mut x, TEST_VOTING, change("start", T1, OPEN)),
+            WindowDecision::Changed { previous: None }
+        );
+        assert_eq!(window_of(&x, TEST_VOTING), Some(OPEN));
+        assert_eq!(window_of(&y, TEST_VOTING), Some(CLOSED));
+        // A newer change of another window doesn't block this one.
+        assert_eq!(
+            decide_window(&mut y, READINESS_TEST, change("readiness", T1, OPEN)),
+            WindowDecision::Changed { previous: None }
+        );
+    }
+
+    #[test]
+    fn a_newer_change_and_a_retry_of_the_same_row_still_apply() {
+        use LifecycleWindow::TEST_VOTING;
+        use LifecycleWindowState::*;
+        let mut status = ElectionStatus::default();
+        decide_window(&mut status, TEST_VOTING, change("start", T1, OPEN));
+        // The same row again (a retry): harmless, not superseded.
+        assert_eq!(
+            decide_window(&mut status, TEST_VOTING, change("start", T1, OPEN)),
+            WindowDecision::AlreadyInState
+        );
+        // Another row at the same time doesn't override the one applied.
+        assert!(matches!(
+            decide_window(&mut status, TEST_VOTING, change("end", T1, CLOSED)),
+            WindowDecision::Superseded(_)
+        ));
+        assert_eq!(
+            decide_window(&mut status, TEST_VOTING, change("end", T2, CLOSED)),
+            WindowDecision::Changed {
+                previous: Some(OPEN)
+            }
+        );
+        // An already-closed window still records the newer change, so an
+        // older one can't override it later.
+        assert_eq!(
+            decide_window(&mut status, TEST_VOTING, change("end-again", "2028-03-06T09:00:00+08:00", CLOSED)),
+            WindowDecision::AlreadyInState
+        );
+        assert!(matches!(
+            decide_window(&mut status, TEST_VOTING, change("start", T2, OPEN)),
+            WindowDecision::Superseded(_)
+        ));
+    }
+
+    #[test]
+    fn the_order_is_the_scheduled_time_read_fail_closed() {
+        assert_eq!(
+            scheduled_at(&row(T1, None)).unwrap(),
+            DateTime::parse_from_rfc3339(T1).unwrap().with_timezone(&Utc)
+        );
+        assert!(scheduled_at(&row("not a date", None)).is_err());
+        let mut undated = row(T1, None);
+        undated.cron_config = None;
+        assert!(scheduled_at(&undated).is_err());
+    }
+
+    #[test]
+    fn statuses_without_the_record_read_and_write_unchanged() {
+        let legacy: ElectionStatus = serde_json::from_value(
+            json!({"voting_status": "OPEN", "lifecycle_windows": {"TEST_VOTING": "OPEN"}}),
+        )
+        .unwrap();
+        assert_eq!(legacy.lifecycle_window_changes, None);
+        assert!(serde_json::to_value(&legacy)
+            .unwrap()
+            .get("lifecycle_window_changes")
+            .is_none());
+    }
 }
+
