@@ -302,6 +302,8 @@ const galegoTranslation: TranslationType = {
             copyBallotId: "Copiar o ID da papeleta",
             ballotIdCopied: "ID da papeleta copiado",
             ballotIdCopyError: "Non se puido copiar o ID da papeleta",
+            copyBallotIdShort: "Copiar",
+            ballotIdCopiedShort: "Copiado",
             reviewScreenHelpDialog: {
                 title: "Sobre a pantalla de revisión",
                 content:

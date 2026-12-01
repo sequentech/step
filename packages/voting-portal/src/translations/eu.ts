@@ -303,6 +303,8 @@ const basqueTranslation: TranslationType = {
             copyBallotId: "Kopiatu bozketa IDa",
             ballotIdCopied: "Bozketa IDa kopiatu da",
             ballotIdCopyError: "Ezin izan da bozketa IDa kopiatu",
+            copyBallotIdShort: "Kopiatu",
+            ballotIdCopiedShort: "Kopiatu da",
             reviewScreenHelpDialog: {
                 title: "Berrikuspena pantailari buruz",
                 content:

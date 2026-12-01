@@ -96,4 +96,44 @@ describe("SelectElection", () => {
         expect(markup).toContain("results-button")
         expect(markup).toContain("election-results-button")
     })
+
+    it.each([undefined, ""])(
+        "draws no Ballot Website link at any width without a URL (%j)",
+        (electionHomeUrl) => {
+            const markup = renderToStaticMarkup(
+                <ThemeProvider theme={theme}>
+                    <SelectElection
+                        isActive
+                        isOpen
+                        title="Executive Board"
+                        electionHomeUrl={electionHomeUrl}
+                        hasVoted={false}
+                        isStarted
+                    />
+                </ThemeProvider>
+            )
+
+            expect(markup).not.toContain("election-website")
+            expect(markup).not.toContain("selectElection.electionWebsite")
+        }
+    )
+
+    it("draws the wide and the narrow Ballot Website link when there is a URL", () => {
+        const markup = renderToStaticMarkup(
+            <ThemeProvider theme={theme}>
+                <SelectElection
+                    isActive
+                    isOpen
+                    title="Executive Board"
+                    electionHomeUrl="https://election.example/home"
+                    hasVoted={false}
+                    isStarted
+                />
+            </ThemeProvider>
+        )
+
+        expect(markup).toContain("election-website-desktop")
+        expect(markup).toContain("election-website-mobile")
+        expect(markup.match(/href="https:\/\/election\.example\/home"/g)).toHaveLength(2)
+    })
 })

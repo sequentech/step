@@ -611,7 +611,7 @@ describe("Ballot ID copy visibility", () => {
         )
         expect(row.querySelector(".ballot-id-help-button")).toHaveProperty("tagName", "BUTTON")
         expect(row.querySelector(".ballot-id-value-desktop")).toHaveTextContent(BALLOT_ID)
-        expect(row.querySelector(".ballot-id-value-mobile")).toBeInTheDocument()
+        expect(row.querySelector(".ballot-id-value-mobile")).toBeNull()
         expect(container.querySelector(".finish-button-label")).toHaveTextContent(
             "confirmationScreen.finishButton"
         )
@@ -746,7 +746,9 @@ describe("Ballot ID copy visibility", () => {
         const help = within(screen.getByText(BALLOT_ID).parentElement!).getByRole("button", {
             name: "a11y.helpAbout",
         })
-        expect(getComputedStyle(help).marginLeft).toBe(visible ? "0px" : "16px")
+        const actions = help.closest(".ballot-id-actions")!
+        expect(actions).not.toBeNull()
+        expect(Boolean(actions.querySelector(".hash-copy-button"))).toBe(visible)
     })
 
     it("shows no copy control on either screen for fully acclaimed elections", () => {
@@ -766,11 +768,13 @@ describe("Ballot ID copy visibility", () => {
             const user = userEvent.setup()
             const writeText = jest.spyOn(navigator.clipboard, "writeText").mockResolvedValue()
             renderRoute(<ConfirmationScreen />, "confirmation")
-            await user.click(screen.getByRole("button", {name: "reviewScreen.copyBallotId"}))
+            const copy = screen.getByRole("button", {name: "reviewScreen.copyBallotId"})
+            expect(copy).toHaveTextContent("reviewScreen.copyBallotIdShort")
+            await user.click(copy)
             expect(writeText).toHaveBeenCalledWith(BALLOT_ID)
             expect(
                 screen.getByRole("button", {name: "reviewScreen.ballotIdCopied"})
-            ).toBeInTheDocument()
+            ).toHaveTextContent("reviewScreen.ballotIdCopiedShort")
         }
     )
 })

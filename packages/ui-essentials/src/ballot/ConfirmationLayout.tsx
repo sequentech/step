@@ -9,7 +9,7 @@ import {styled} from "@mui/material/styles"
 import {faCheck, faCircleQuestion} from "@fortawesome/free-solid-svg-icons"
 import React from "react"
 
-import {BallotHashCopyButton} from "../components/BallotHash/BallotHash"
+import {BallotHashCopyButton, BallotHashCopyLabels} from "../components/BallotHash/BallotHash"
 import Icon from "../components/Icon/Icon"
 import DecorativeIconBox from "../components/Icon/DecorativeIconBox"
 import IconButton from "../components/IconButton/IconButton"
@@ -30,7 +30,8 @@ const StyledTitle = styled(Typography)<{component?: React.ElementType}>`
 const BallotIdContainer = styled(Box)`
     display: flex;
     flex-direction: row;
-    gap: 30px;
+    flex-wrap: wrap;
+    gap: 12px 30px;
     margin: 25px 0;
     align-items: center;
 `
@@ -41,10 +42,26 @@ const BallotIdBorder = styled(Box)`
     padding: 10px 12px;
     display: flex;
     flex-direction: row;
+    flex-wrap: wrap;
     justify-content: left;
     align-items: center;
     gap: 10px;
     border-radius: 4px;
+    max-width: 100%;
+`
+
+/**
+ * The copy and help buttons, which wrap together. Below the `sm` breakpoint they
+ * always take the line under the identifier, so the identifier keeps the width.
+ */
+const BallotIdActions = styled(Box)`
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+
+    ${({theme}) => theme.breakpoints.down("sm")} {
+        flex-basis: 100%;
+    }
 `
 
 /**
@@ -63,11 +80,12 @@ const BallotIdBorder = styled(Box)`
  * `component` prop — so the element is plain from the start.
  */
 const BallotIdLink = styled(Link)<{component?: React.ElementType}>`
+    flex: 1 1 0;
+    min-width: 0;
     color: ${({theme}) => theme.palette.brandColor};
     text-decoration: none;
     font-weight: normal;
     overflow-wrap: anywhere;
-    text-overflow: ellipsis;
     &:hover {
         text-decoration: underline;
     }
@@ -110,16 +128,13 @@ export interface IConfirmationLayoutProps {
      * portal offers it unless the event hides auditing altogether
      * (`EVotingPortalAuditButtonCfg.NOT_SHOW`).
      */
-    ballotIdCopyLabels?: {copy: string; copied: string; error: string}
+    ballotIdCopyLabels?: BallotHashCopyLabels
 
     /**
-     * The identifier itself, as the wide layout shows it.
-     *
-     * There is a second, narrow rendering because the raw hash does not fit on a
-     * phone; the portal passes a sentence there and the bare hash here.
+     * The identifier itself, shown whole at every width: a long one wraps under
+     * its heading rather than being cut.
      */
     ballotId: string
-    ballotIdOnPhone?: string
     /**
      * Where the identifier links to. Without it the identifier is a button when
      * `onBallotIdClick` is given, and plain text otherwise.
@@ -162,7 +177,6 @@ export const ConfirmationLayout: React.FC<IConfirmationLayoutProps> = ({
     isFullyAcclaimed = false,
     ballotIdCopyLabels,
     ballotId,
-    ballotIdOnPhone,
     ballotIdHref,
     ballotIdTarget = "_blank",
     onBallotIdClick,
@@ -250,7 +264,6 @@ export const ConfirmationLayout: React.FC<IConfirmationLayoutProps> = ({
                             component="h2"
                             fontSize="1.125rem"
                             fontWeight="bold"
-                            sx={{display: {xs: "none", sm: "block"}}}
                         >
                             {t("confirmationScreen.ballotId")}
                         </Typography>
@@ -277,47 +290,37 @@ export const ConfirmationLayout: React.FC<IConfirmationLayoutProps> = ({
                                         ? undefined
                                         : (ballotIdTarget ?? undefined)
                                 }
-                                sx={{display: {xs: "none", sm: "block"}}}
                                 onClick={onBallotIdClick}
                             >
                                 {ballotId}
                             </BallotIdLink>
-                            <BallotIdLink
-                                component={ballotIdElement}
-                                data-testid="ballot-id"
-                                className="ballot-id-value ballot-id-value-mobile"
-                                href={ballotIdHref}
-                                target={
-                                    ballotIdHref === undefined
-                                        ? undefined
-                                        : (ballotIdTarget ?? undefined)
-                                }
-                                sx={{display: {xs: "block", sm: "none"}}}
-                                onClick={onBallotIdClick}
-                            >
-                                {ballotIdOnPhone ?? ballotId}
-                            </BallotIdLink>
-                            {ballotIdCopyLabels === undefined ? null : (
-                                <BallotHashCopyButton
-                                    hash={ballotId}
-                                    copyLabels={ballotIdCopyLabels}
-                                />
-                            )}
-                            {onBallotIdHelp === undefined ? null : (
-                                <IconButton
-                                    buttonClassName="ballot-id-help-button"
-                                    icon={faCircleQuestion}
-                                    sx={{
-                                        fontSize: "unset",
-                                        lineHeight: "unset",
-                                        marginLeft: ballotIdCopyLabels === undefined ? "16px" : 0,
-                                    }}
-                                    fontSize="1.125rem"
-                                    onClick={onBallotIdHelp}
-                                    ariaLabel={t("a11y.helpAbout", {
-                                        topic: t("confirmationScreen.ballotId"),
-                                    })}
-                                />
+                            {ballotIdCopyLabels === undefined &&
+                            onBallotIdHelp === undefined ? null : (
+                                <BallotIdActions className="ballot-id-actions">
+                                    {ballotIdCopyLabels === undefined ? null : (
+                                        <BallotHashCopyButton
+                                            hash={ballotId}
+                                            copyLabels={ballotIdCopyLabels}
+                                        />
+                                    )}
+                                    {onBallotIdHelp === undefined ? null : (
+                                        <IconButton
+                                            buttonClassName="ballot-id-help-button"
+                                            icon={faCircleQuestion}
+                                            sx={{
+                                                width: "44px",
+                                                height: "44px",
+                                                fontSize: "unset",
+                                                lineHeight: "unset",
+                                            }}
+                                            fontSize="1.125rem"
+                                            onClick={onBallotIdHelp}
+                                            ariaLabel={t("a11y.helpAbout", {
+                                                topic: t("confirmationScreen.ballotId"),
+                                            })}
+                                        />
+                                    )}
+                                </BallotIdActions>
                             )}
                         </BallotIdBorder>
                     </BallotIdContainer>

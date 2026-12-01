@@ -453,7 +453,6 @@ const ConfirmationScreen: React.FC = () => {
             isFullyAcclaimed={isFullyAcclaimed}
             isBlankBallot={isBlankBallot}
             ballotId={ballotId.current ?? ""}
-            ballotIdOnPhone={t("ballotHash", {ballotId: ballotId.current})}
             ballotIdHref={isDemo ? undefined : ballotTrackerUrl}
             ballotIdTarget={isKiosk() ? null : "_blank"}
             onBallotIdClick={handleBallotIdLinkClick}
@@ -464,6 +463,10 @@ const ConfirmationScreen: React.FC = () => {
                           copy: t("reviewScreen.copyBallotId"),
                           copied: t("reviewScreen.ballotIdCopied"),
                           error: t("reviewScreen.ballotIdCopyError"),
+                          short: {
+                              copy: t("reviewScreen.copyBallotIdShort"),
+                              copied: t("reviewScreen.ballotIdCopiedShort"),
+                          },
                       }
                     : undefined
             }
