@@ -16,9 +16,11 @@ use sequent_core::election_config::design::{
     check_approved_designs, DesignDigest, DesignKeys, DesignMismatch, RuntimeBaseline,
 };
 use sequent_core::serialization::deserialize_with_path::deserialize_str;
+use serde::Serialize;
 use tracing::instrument;
 
 use crate::postgres::area::get_event_areas;
+use crate::postgres::ballot_publication::get_ballot_publication_by_id;
 use crate::postgres::ballot_style::get_publication_ballot_styles;
 use crate::postgres::candidate::export_candidates;
 use crate::postgres::configuration_packages::manifest_of_event;
@@ -171,9 +173,133 @@ async fn check_designs(
     }))
 }
 
+/// What Review shows of a generated publication before it is published:
+/// whether its ballots are the signed designs, and whether it could be used
+/// for voting yet. Reading it changes nothing: the publication stays an
+/// unpublished draft, which voters never receive and which nothing casts,
+/// opens or tallies.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DesignReview {
+    pub ballot_publication_id: String,
+    pub published: bool,
+    /// `None` for an event that was not imported from a signed package.
+    pub signed: Option<SignedDesignReview>,
+    /// Whether every ballot style carries an election key that is not the
+    /// demo stand-in. Only Publish verifies it against its key ceremony; a
+    /// draft without official keys is for design review only.
+    pub official_keys: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SignedDesignReview {
+    pub external_id: String,
+    pub revision: u64,
+    pub manifest_sha256: String,
+    /// Every ballot is an approved design.
+    pub approved: bool,
+    pub mismatches: Vec<String>,
+    pub restored: Option<RuntimeBaseline>,
+}
+
+/// Whether every style has a key, and none is the demo stand-in that a style
+/// gets before its election's key ceremony.
+pub fn has_official_keys(styles: &[BallotStyle]) -> bool {
+    !styles.is_empty()
+        && styles
+            .iter()
+            .all(|style| style.public_key.as_ref().is_some_and(|key| !key.is_demo))
+}
+
+/// Reviews a publication's designs against the event's signed configuration.
+/// Read only: the caller rolls its transaction back.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn review_publication_designs(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    ballot_publication_id: &str,
+) -> Result<DesignReview> {
+    let publication = get_ballot_publication_by_id(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        ballot_publication_id,
+    )
+    .await?
+    .ok_or_else(|| anyhow!("Can't find ballot publication {ballot_publication_id}"))?;
+    let styles = get_publication_ballot_styles(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        ballot_publication_id,
+        None,
+    )
+    .await?
+    .into_iter()
+    .filter(|row| row.deleted_at.is_none())
+    .filter_map(|row| row.ballot_eml)
+    .map(|eml| deserialize_str::<BallotStyle>(&eml).map_err(|error| anyhow!("{error}")))
+    .collect::<Result<Vec<_>>>()?;
+    let signed = check_publication_designs(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        ballot_publication_id,
+    )
+    .await?
+    .map(|check| SignedDesignReview {
+        approved: check.mismatches.is_empty(),
+        mismatches: check.mismatches.iter().map(ToString::to_string).collect(),
+        external_id: check.external_id,
+        revision: check.revision,
+        manifest_sha256: check.manifest_sha256,
+        restored: check.restored,
+    });
+    Ok(DesignReview {
+        ballot_publication_id: ballot_publication_id.to_string(),
+        published: publication.published_at.is_some(),
+        signed,
+        official_keys: has_official_keys(&styles),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn style_with_key(key: Option<(&str, bool)>) -> BallotStyle {
+        let mut style: BallotStyle = serde_json::from_value(serde_json::json!({
+            "id": "s",
+            "tenant_id": "t",
+            "election_event_id": "ev",
+            "election_id": "e",
+            "area_id": "a",
+            "contests": []
+        }))
+        .unwrap();
+        style.public_key = key.map(|(public_key, is_demo)| {
+            serde_json::from_value(serde_json::json!({
+                "public_key": public_key,
+                "is_demo": is_demo
+            }))
+            .unwrap()
+        });
+        style
+    }
+
+    #[test]
+    fn the_demo_key_is_never_an_official_one() {
+        let official = style_with_key(Some(("ceremony-key", false)));
+        let demo = style_with_key(Some(("demo-key", true)));
+        let none = style_with_key(None);
+        assert!(has_official_keys(&[official.clone()]));
+        assert!(!has_official_keys(&[demo.clone()]));
+        assert!(!has_official_keys(&[none]));
+        // One election still waiting for its ceremony is enough.
+        assert!(!has_official_keys(&[official, demo]));
+        // A publication with no ballots has nothing to vote with.
+        assert!(!has_official_keys(&[]));
+    }
 
     #[test]
     fn a_publication_logs_the_manifest_and_every_design_it_published() {

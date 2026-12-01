@@ -411,7 +411,7 @@ pub fn versioned(
 ///
 /// Nothing else is: the signing and ceremony policies, the electoral options
 /// and the voter-facing design stay bound to the signed digest.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RuntimeBaseline {
     pub enrollment: Option<Enrollment>,
     pub locked_down: Option<LockedDown>,
