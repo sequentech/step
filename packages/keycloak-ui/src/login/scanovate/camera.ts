@@ -334,11 +334,12 @@ function turningLine(element: Element): number | null {
 
 /**
  * Moves a part of the turned box across to where it is laid out: the box
- * turns about its line, and the part about its own.
+ * turns about its line, and a part turned back turns about its own. The
+ * video, which only the box turns, is kept over its own middle.
  */
-function shiftBack(part: Element, line: number | null): void {
+function shiftBack(part: Element, line: number | null, turned: boolean): void {
     if (!laidOut(part)) return
-    const own = turningLine(part)
+    const own = turned ? turningLine(part) : layoutLeft(part) + part.offsetWidth / 2
     const shift = line === null || own === null ? 0 : Math.round((line - own) * 200) / 100
     const value = `${shift}px`
     if (part.style.getPropertyValue(MIRROR_SHIFT) !== value) {
@@ -391,7 +392,7 @@ export function mirrorFrontCamera(target: Window | null | undefined): void {
             const video = videos.includes(part)
             mark(part, MIRROR_VIDEO, video)
             mark(part, MIRROR_BACK, !video)
-            shiftBack(part, line)
+            shiftBack(part, line, !video)
         }
     }
     const any = boxes.size > 0 || shown.querySelector(`[${MIRROR_SELF}]`) !== null
@@ -414,7 +415,7 @@ function allVideos(
     return found
 }
 
-// The cameras already zoomed in, or left as they were: each is looked at once.
+// The cameras already asked for the zoom: each is asked once.
 const fieldKept = new WeakSet<MediaStreamTrack>()
 
 /**
@@ -435,7 +436,9 @@ export function keepFrameField(target: Window | null | undefined): void {
     if (shown === undefined) return
     for (const video of allVideos(shown)) {
         const track = shownTrack(video)
-        if (track === undefined || fieldKept.has(track)) continue
+        if (track === undefined || fieldKept.has(track) || normalFieldZoom(track) === null) {
+            continue
+        }
         fieldKept.add(track)
         void keepNormalField(track)
     }

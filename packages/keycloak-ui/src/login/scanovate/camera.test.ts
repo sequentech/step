@@ -388,6 +388,7 @@ describe("mirrorFrontCamera", () => {
         expect([video, canvas, card].map(where)).toEqual(before)
         // Over the page's own mirror too, which would otherwise turn it back.
         video.style.transform = "rotate(0deg) scaleX(-1)"
+        video.style.transformOrigin = "0px 0px"
         mirrorFrontCamera(page.target)
         expect(turned(video)).toBe(true)
         expect([video, canvas, card].map(where)).toEqual(before)
@@ -526,6 +527,17 @@ describe("keepFrameField", () => {
         expect(page.zoomed).toEqual([{advanced: [{zoom: 2}]}])
         // How the page opens its camera is left as it is.
         expect(page.target.navigator.mediaDevices.getUserMedia).toBe(opens)
+    })
+
+    it("asks once the camera tells it can zoom", async () => {
+        const camera: FakeCameraTrack = {facingMode: "user", label: "Front Ultra Wide Camera"}
+        const page = framePage(camera)
+        page.show(await page.target.navigator.mediaDevices.getUserMedia({video: true}))
+        keepFrameField(page.target)
+        expect(page.zoomed).toEqual([])
+        camera.zoom = {max: 10}
+        keepFrameField(page.target)
+        expect(page.zoomed).toEqual([{advanced: [{zoom: 2}]}])
     })
 
     it("leaves any other camera, a video it cannot see, and a frame out of reach", async () => {
