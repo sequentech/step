@@ -15,13 +15,16 @@ use rocket::http::Status;
 use rocket::serde::json::Json;
 use rocket::State;
 use sequent_core::services::jwt;
-use sequent_core::types::hasura::core::{TallySession, TasksExecution};
+use sequent_core::types::hasura::core::{
+    Area, Election, ElectionEvent, TallySession, TasksExecution,
+};
 use sequent_core::types::permissions::Permissions;
 use serde::{Deserialize, Serialize};
 use tracing::{info, instrument};
 use uuid::Uuid;
 use windmill::postgres::area::get_areas_by_election_id;
 use windmill::postgres::election::get_election_by_id;
+use windmill::postgres::election_event::get_election_event_by_id;
 use windmill::postgres::tally_session::get_tally_session_by_id_if_exist;
 use windmill::services::consolidation::download_log::{
     record_transmission_download as windmill_record_download, DownloadRefusal,
@@ -37,6 +40,9 @@ use windmill::types::tasks::ETasksExecution;
 use windmill::{
     services::{
         celery_app::get_celery_app,
+        consolidation::transmission_readiness::{
+            live_record_problems, readiness_error,
+        },
         consolidation::send_transmission_package_service::signed_transmission_refusal,
         consolidation::upload_signature_service::upload_transmission_package_signature_service,
     },
@@ -93,7 +99,7 @@ async fn authorize_package_scope(
     claims: &jwt::JwtClaims,
     services: &HarvestServices,
     body: &CreateTransmissionPackageInput,
-) -> Result<(), (Status, String)> {
+) -> Result<(ElectionEvent, Election, Area), (Status, String)> {
     let scope_error = || {
         (
             Status::InternalServerError,
@@ -110,18 +116,20 @@ async fn authorize_package_scope(
         .await
         .map_err(|_| scope_error())?;
     let tx = client.transaction().await.map_err(|_| scope_error())?;
-    get_election_by_id(&tx, tenant_id, event_id, &body.election_id)
-        .await
-        .map_err(|_| scope_error())?
-        .ok_or_else(package_refused)?;
+    let election =
+        get_election_by_id(&tx, tenant_id, event_id, &body.election_id)
+            .await
+            .map_err(|_| scope_error())?
+            .ok_or_else(package_refused)?;
     let areas =
         get_areas_by_election_id(&tx, tenant_id, event_id, &body.election_id)
             .await
             .map_err(|_| scope_error())?;
     let area_id = body.area_id.as_str();
-    if !areas.iter().any(|area| area.id == area_id) {
-        return Err(package_refused());
-    }
+    let area = areas
+        .into_iter()
+        .find(|area| area.id == area_id)
+        .ok_or_else(package_refused)?;
     let tally = get_tally_session_by_id_if_exist(
         &tx,
         tenant_id,
@@ -134,13 +142,17 @@ async fn authorize_package_scope(
     if !tally_covers(&tally, &body.election_id, &body.area_id) {
         return Err(package_refused());
     }
-    let election = [body.election_id.clone()];
-    authorize_election_permission_labels(&tx, claims, event_id, Some(&election))
+    let post = [body.election_id.clone()];
+    authorize_election_permission_labels(&tx, claims, event_id, Some(&post))
         .await
         .map_err(|(status, _)| match status {
             Status::Forbidden => package_refused(),
             _ => scope_error(),
-        })
+        })?;
+    let event = get_election_event_by_id(&tx, tenant_id, event_id)
+        .await
+        .map_err(|_| scope_error())?;
+    Ok((event, election, area))
 }
 
 #[instrument(skip(claims, services))]
@@ -167,7 +179,19 @@ pub async fn create_transmission_package(
         Some(claims.hasura_claims.tenant_id.clone()),
         vec![Permissions::MIRU_CREATE],
     )?;
-    authorize_package_scope(&claims, services, &body).await?;
+    let (event, election, area) =
+        authorize_package_scope(&claims, services, &body).await?;
+    // The live records' MIRU fields, for the caller the Post's scope
+    // allows: every problem now, before a task that would fail on them.
+    // The contests and candidates of the completed tally are checked by
+    // the task.
+    let problems = live_record_problems(&event, &election, &area);
+    if let Some(message) = readiness_error(&problems) {
+        return Ok(Json(CreateTransmissionPackageOutput {
+            task_execution: None,
+            error_msg: Some(message),
+        }));
+    }
 
     // Insert the task execution record
     let task_execution = post(

@@ -88,6 +88,15 @@ impl fmt::Display for Problem {
     }
 }
 
+/// What the package task records when the readiness check fails: the
+/// task log is the tenant's, so it names no Post, contest or candidate. The
+/// details go to the server log, and Create Transmission Package shows the
+/// live records' details to a caller authorized for the Post.
+pub const INCOMPLETE_CONFIGURATION: &str =
+    "The transmission package can't be made: MIRU fields of the Post's \
+     configuration or of its completed tally are missing or unreadable. \
+     Create Transmission Package shows which to a user of that Post.";
+
 /// The operator's error for `problems`, or None when there are none.
 pub fn readiness_error(problems: &[Problem]) -> Option<String> {
     if problems.is_empty() {
@@ -277,6 +286,19 @@ pub fn candidate_problems(candidate: &Candidate) -> Vec<Problem> {
     check(Level::Candidate, &name, annotations.as_ref(), &fields)
 }
 
+/// The problems of the live records one Post/area package reads: the
+/// election event, the election and the area.
+pub fn live_record_problems(
+    event: &ElectionEvent,
+    election: &Election,
+    area: &Area,
+) -> Vec<Problem> {
+    let mut problems = election_event_problems(event);
+    problems.extend(election_problems(election));
+    problems.extend(area_problems(area));
+    problems
+}
+
 /// Every problem of what one Post/area package reads: the live event,
 /// election and area records, and the contests and candidates of the
 /// completed tally's reports for that area.
@@ -286,9 +308,7 @@ pub fn package_problems(
     area: &Area,
     reports: &[ReportData],
 ) -> Vec<Problem> {
-    let mut problems = election_event_problems(event);
-    problems.extend(election_problems(election));
-    problems.extend(area_problems(area));
+    let mut problems = live_record_problems(event, election, area);
     for report in reports {
         if let Some(contest) = &report.contest {
             problems.extend(contest_problems(contest));

@@ -14,7 +14,9 @@ use super::package_manifest::{
     ALL_SERVERS_NAME,
 };
 use super::results_csv::csv_name;
-use super::transmission_readiness::{package_problems, readiness_error};
+use super::transmission_readiness::{
+    package_problems, readiness_error, INCOMPLETE_CONFIGURATION,
+};
 use super::signed_transmission_package::{
     lock_transmission_data, transmission_zone, TallyAnnotations,
 };
@@ -72,7 +74,7 @@ use sequent_core::types::hasura::core::Document;
 use sequent_core::types::results::{ResultDocumentType, ResultDocuments};
 use sequent_core::util::temp_path::*;
 use tempfile::{tempdir, NamedTempFile};
-use tracing::{info, instrument};
+use tracing::{info, instrument, warn};
 use uuid::Uuid;
 use velvet::pipes::generate_reports::ReportData;
 
@@ -469,7 +471,10 @@ pub async fn create_transmission_package_service(
     // completed tally, before any is used: all problems at once.
     let problems = package_problems(&election_event, &election, &area, &reports);
     if let Some(message) = readiness_error(&problems) {
-        return Err(anyhow!(message));
+        // The task log is the tenant's: the details, identifiers and field
+        // names only, go to the server log.
+        warn!("{message}");
+        return Err(anyhow!(INCOMPLETE_CONFIGURATION));
     }
     let election_event_annotations = election_event.get_annotations()?;
     let election_annotations = election.get_annotations()?;
