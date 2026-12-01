@@ -5,7 +5,9 @@ use crate::postgres::election::get_elections_ids;
 use crate::postgres::election_event::delete_election_event as delete_election_event_postgres;
 use crate::services::database::get_hasura_pool;
 use crate::services::delete_election_event::delete_election_event_b3;
-use crate::services::tasks_execution::{update_complete, update_fail};
+use crate::services::tasks_execution::{
+    update_complete_if_in_progress, update_fail_if_in_progress,
+};
 use crate::{
     services::{
         delete_election_event::{
@@ -18,10 +20,11 @@ use crate::{
 };
 use anyhow::{anyhow, Result as AnyhowResult};
 use celery::error::TaskError;
+use celery::task::Task;
 use deadpool_postgres::Client as DbClient;
 use futures::try_join;
 use sequent_core::types::hasura::core::TasksExecution;
-use tracing::{info, instrument};
+use tracing::{info, instrument, warn};
 
 /// Deletes the event's data outside Postgres: the immudb database, the b3
 /// boards, the S3 documents and the Keycloak realm. Each delete succeeds when
@@ -101,28 +104,34 @@ async fn delete_election_event(
 
 /// Acknowledged only after it runs: workers start without `--acks-late`,
 /// so without this a worker killed mid-delete loses the message and the
-/// task stays `IN_PROGRESS`. Running it again is safe, see
-/// [`delete_election_event`].
-#[instrument(err)]
+/// task stays `IN_PROGRESS`. A failed delete is retried by Celery with the
+/// same message, up to `max_retries` times, `min_retry_delay` seconds apart;
+/// only the last attempt marks the task `FAILED`. Running it again is safe,
+/// see [`delete_election_event`]. The task's status is set only while it is
+/// in progress, so a duplicate delivery cannot change how it ended.
+#[instrument(skip(task), err)]
 #[wrap_map_err::wrap_map_err(TaskError)]
-#[celery::task(acks_late = true)]
+#[celery::task(bind = true, acks_late = true, max_retries = 4, min_retry_delay = 60)]
 pub async fn delete_election_event_t(
+    task: &Self,
     tenant_id: String,
     election_event_id: String,
     realm: String,
     task_execution: TasksExecution,
 ) -> Result<()> {
-    let res = delete_election_event(tenant_id, election_event_id, realm).await;
-
-    let _ = match res {
-        Ok(_) => {
-            update_complete(&task_execution, None).await?;
+    match delete_election_event(tenant_id, election_event_id, realm).await {
+        Ok(()) => {
+            update_complete_if_in_progress(&task_execution).await?;
         }
         Err(err) => {
             let error = format!("Error deleting election event: {err}");
-            update_fail(&task_execution, &error).await?;
+            if task.request.retries < task.max_retries().unwrap_or(0) {
+                warn!(retries = task.request.retries, "{error}, retrying");
+                return Err(anyhow!(error).into());
+            }
+            update_fail_if_in_progress(&task_execution, &error).await?;
         }
-    };
+    }
     Ok(())
 }
 
@@ -134,5 +143,11 @@ mod tests {
     #[test]
     fn election_event_deletes_ack_only_after_execution() {
         assert_eq!(delete_election_event_t::DEFAULTS.acks_late, Some(true));
+    }
+
+    #[test]
+    fn failed_election_event_deletes_are_retried() {
+        assert_eq!(delete_election_event_t::DEFAULTS.max_retries, Some(4));
+        assert_eq!(delete_election_event_t::DEFAULTS.min_retry_delay, Some(60));
     }
 }
