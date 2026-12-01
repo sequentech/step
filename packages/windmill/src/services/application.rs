@@ -812,7 +812,9 @@ fn reject_duplicate_identity(
 ) -> ApplicationVerificationResult {
     let user_id = result.user_id.as_deref();
     if result.application_status != ApplicationStatus::ACCEPTED
-        || !holders.iter().any(|holder| Some(holder.as_str()) != user_id)
+        || !holders
+            .iter()
+            .any(|holder| Some(holder.as_str()) != user_id)
     {
         return result;
     }
@@ -839,10 +841,8 @@ async fn reject_duplicate_identities(
         }
         let setting =
             get_realm_attribute(keycloak_transaction, realm, field.policy_attribute()).await?;
-        let policy = DuplicateIdentityPolicy::from_setting(
-            setting.as_deref(),
-            field.policy_attribute(),
-        );
+        let policy =
+            DuplicateIdentityPolicy::from_setting(setting.as_deref(), field.policy_attribute());
         if policy != DuplicateIdentityPolicy::REJECT {
             continue;
         }
@@ -2300,11 +2300,8 @@ mod tests {
                 rejection_reason: Some(ApplicationRejectReason::ALREADY_APPROVED),
                 ..accepted_census_result()
             };
-            let result = reject_duplicate_identity(
-                already_approved,
-                field,
-                &["other-voter".to_string()],
-            );
+            let result =
+                reject_duplicate_identity(already_approved, field, &["other-voter".to_string()]);
             assert_eq!(
                 result.rejection_reason,
                 Some(ApplicationRejectReason::ALREADY_APPROVED)
