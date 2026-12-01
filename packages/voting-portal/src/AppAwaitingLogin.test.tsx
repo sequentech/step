@@ -5,12 +5,13 @@
 import React from "react"
 import {act, render, waitFor} from "@testing-library/react"
 import {ThemeProvider} from "@mui/material/styles"
-import {createMemoryRouter, RouterProvider} from "react-router-dom"
+import {createMemoryRouter, RouterProvider, useRouteError} from "react-router-dom"
 import theme from "../../ui-essentials/src/services/theme"
 import {store} from "./store/store"
 import {IElectionEventPresentation} from "@sequentech/ui-core"
 import {seedElectionEvent} from "./store/electionEvents/electionEventsSlice"
 import App from "./App"
+import {VotingPortalError} from "./services/VotingPortalError"
 
 const mockLoadConfig = jest.fn()
 const mockDispatch = jest.fn()
@@ -34,7 +35,12 @@ jest.mock(
 jest.mock("@sequentech/ui-essentials/public/Sequent_logo.svg", () => "logo", {virtual: true})
 jest.mock("@sequentech/ui-essentials/public/blank_logo.svg", () => "logo", {virtual: true})
 jest.mock("./providers/AuthContextProvider", () => {
-    const auth = {isAuthenticated: false, getExpiry: () => undefined, setTenantEvent: jest.fn()}
+    const auth = {
+        isAuthenticated: false,
+        authInitFailed: false,
+        getExpiry: () => undefined,
+        setTenantEvent: jest.fn(),
+    }
     return {AuthContext: require("react").createContext(auth), mockAuth: auth}
 })
 jest.mock("./providers/SettingsContextProvider", () => {
@@ -65,12 +71,18 @@ const eventConfig = {
     election_event_presentation: {css: eventCss} as IElectionEventPresentation,
 }
 
+const RouteErrorProbe = () => {
+    const error = useRouteError()
+    return <div>{error instanceof VotingPortalError ? `Route error ${error.type}` : "Other"}</div>
+}
+
 const renderApp = () => {
     const router = createMemoryRouter(
         [
             {
                 path: "/tenant/:tenantId/event/:eventId",
                 element: <App />,
+                errorElement: <RouteErrorProbe />,
                 children: [{path: "login", element: <div>Route content</div>}],
             },
         ],
@@ -94,6 +106,7 @@ beforeEach(() => {
     jest.spyOn(window, "scrollTo").mockImplementation(() => {})
     jest.spyOn(console, "error").mockImplementation(() => {})
     mockAuth.isAuthenticated = false
+    mockAuth.authInitFailed = false
     mockSettings.globalSettings.DISABLE_AUTH = false
     mockAuth.setTenantEvent.mockReset()
     mockLoadConfig.mockReset()
@@ -133,6 +146,17 @@ describe("event routes before the voter is logged in", () => {
             expect(view.container.querySelector(".neutral-loader")).not.toBeNull()
             expect(view.queryByText("Default header")).toBeNull()
             expect(view.queryByText("Default footer")).toBeNull()
+        } finally {
+            dispose()
+        }
+    })
+
+    test("show the error page instead of an endless loader when Keycloak cannot start", async () => {
+        mockAuth.authInitFailed = true
+        const {view, dispose} = renderApp()
+        try {
+            await view.findByText("Route error INTERNAL_ERROR")
+            expect(view.container.querySelector(".neutral-loader")).toBeNull()
         } finally {
             dispose()
         }

@@ -51,7 +51,7 @@ const PLATFORM_HEAD_LINKS: PageHeadLink[] = [
 // Relative addresses are served by the portal itself, so any web base will do.
 const RELATIVE_URL_BASE = "https://portal.invalid/"
 
-const isWebUrl = (url: string): boolean => {
+export const isPageIconUrl = (url: string): boolean => {
     try {
         return ["http:", "https:"].includes(new URL(url, RELATIVE_URL_BASE).protocol)
     } catch {
@@ -66,7 +66,7 @@ export const pageHeadLinks = (presentation: Presentation): PageHeadLink[] => {
         return NO_ICON
     }
     const faviconUrl = presentation.favicon_url?.trim()
-    if (faviconUrl && isWebUrl(faviconUrl)) {
+    if (faviconUrl && isPageIconUrl(faviconUrl)) {
         return [{rel: "icon", href: faviconUrl}]
     }
     return hidesPlatformBranding(presentation) ? NO_ICON : PLATFORM_HEAD_LINKS
