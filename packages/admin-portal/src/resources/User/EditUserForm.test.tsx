@@ -182,3 +182,36 @@ it("discards plaintext returned after secret read permission is revoked", async 
     expect(screen.queryByRole("button", {name: REVEAL})).not.toBeInTheDocument()
     expect(mockNotify).not.toHaveBeenCalled()
 })
+describe("identity document on an existing voter", () => {
+    const ID_NUMBER = "sequent.read-only.id-card-number"
+    const idAttributes = [
+        {
+            name: ID_NUMBER,
+            display_name: "ID number",
+            required: {roles: ["user"]},
+            annotations: {"sequent.secret": true},
+        },
+    ]
+    const render_ = (overrides: Record<string, unknown>) =>
+        render(<EditUserForm {...props} userAttributes={idAttributes} {...overrides} />)
+
+    it("does not demand an ID the voter never had, nor read one", () => {
+        render_({record: {id: "voter-a", enabled: true, attributes: {}}})
+        expect(screen.getByLabelText("ID number")).not.toBeRequired()
+        expect(mockReveal).not.toHaveBeenCalled()
+    })
+
+    it("keeps a stored ID hidden and unrequested without demanding its re-entry", () => {
+        render_({
+            record: {id: "voter-a", enabled: true, attributes: {[ID_NUMBER]: ["redacted"]}},
+        })
+        expect(screen.getByLabelText("ID number")).not.toBeRequired()
+        expect(screen.getByLabelText("ID number")).toHaveValue("")
+        expect(mockReveal).not.toHaveBeenCalled()
+    })
+
+    it("still demands the ID for a new voter", () => {
+        render_({createMode: true, record: undefined, id: undefined})
+        expect(screen.getByLabelText(/ID number/)).toBeRequired()
+    })
+})
