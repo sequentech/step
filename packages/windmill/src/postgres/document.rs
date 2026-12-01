@@ -208,6 +208,114 @@ pub async fn get_document(
     Ok(documents.get(0).cloned())
 }
 
+/// The elections (Posts) whose documents `document_id` is, read from the rows
+/// that only the server writes and that reference the document: the results of
+/// a Post (and of its countries and contests), the signing requests and their
+/// PDF revisions, released and held reports, and the initialization record.
+///
+/// Every row is of `tenant_id` and `election_event_id`, which are the
+/// document's own, never a request's. Empty for a document of the whole event
+/// or of the tenant. The document's editable name, labels and annotations
+/// never count: an admin may change them.
+#[instrument(err, skip(hasura_transaction))]
+pub async fn get_document_election_ids(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    document_id: &str,
+) -> Result<Vec<String>> {
+    let tenant = Uuid::parse_str(tenant_id).context("Error parsing tenant_id as UUID")?;
+    let event =
+        Uuid::parse_str(election_event_id).context("Error parsing election_event_id as UUID")?;
+    let document = Uuid::parse_str(document_id).context("Error parsing document_id as UUID")?;
+    // A results row lists its files as {"pdf": id, "html": id, ...}; any key
+    // counts, so a new kind of file is covered too. `documents` that is not
+    // an object lists nothing instead of failing the statement.
+    let statement = hasura_transaction
+        .prepare(
+            r#"
+            WITH listed AS (
+                SELECT r.election_id, r.documents
+                FROM sequent_backend.results_election r
+                WHERE r.tenant_id = $1 AND r.election_event_id = $2
+                UNION ALL
+                SELECT r.election_id, r.documents
+                FROM sequent_backend.results_election_area r
+                WHERE r.tenant_id = $1 AND r.election_event_id = $2
+                UNION ALL
+                SELECT r.election_id, r.documents
+                FROM sequent_backend.results_contest r
+                WHERE r.tenant_id = $1 AND r.election_event_id = $2
+                UNION ALL
+                SELECT r.election_id, r.documents
+                FROM sequent_backend.results_area_contest r
+                WHERE r.tenant_id = $1 AND r.election_event_id = $2
+            )
+            SELECT DISTINCT found.election_id
+            FROM (
+                SELECT l.election_id
+                FROM listed l
+                WHERE EXISTS (
+                    SELECT 1
+                    FROM jsonb_each_text(
+                        CASE WHEN jsonb_typeof(l.documents) = 'object'
+                            THEN l.documents ELSE '{}'::jsonb END
+                    ) f
+                    WHERE f.value = $4
+                )
+                UNION ALL
+                SELECT q.election_id
+                FROM sequent_backend.signing_request q
+                WHERE q.tenant_id = $1 AND q.election_event_id = $2
+                    AND q.document_id = $3
+                UNION ALL
+                SELECT q.election_id
+                FROM sequent_backend.signing_document_revision v
+                JOIN sequent_backend.signing_request q
+                    ON q.tenant_id = v.tenant_id
+                    AND q.election_event_id = v.election_event_id
+                    AND q.id = v.request_id
+                WHERE v.tenant_id = $1 AND v.election_event_id = $2
+                    AND v.document_id = $3
+                UNION ALL
+                SELECT COALESCE(rr.election_id, q.election_id)
+                FROM sequent_backend.signing_report_release rr
+                JOIN sequent_backend.signing_request q
+                    ON q.tenant_id = rr.tenant_id
+                    AND q.election_event_id = rr.election_event_id
+                    AND q.id = rr.request_id
+                WHERE rr.tenant_id = $1 AND rr.election_event_id = $2
+                    AND (rr.document_id = $3 OR rr.released_document_id = $3)
+                UNION ALL
+                SELECT h.election_id
+                FROM sequent_backend.signing_tally_hold h
+                WHERE h.tenant_id = $1 AND h.election_event_id = $2
+                    AND h.base_document_id = $3
+                UNION ALL
+                SELECT i.election_id
+                FROM sequent_backend.election_initialization i
+                WHERE i.tenant_id = $1 AND i.election_event_id = $2
+                    AND i.document_id = $3
+            ) found
+            WHERE found.election_id IS NOT NULL
+            "#,
+        )
+        .await?;
+    let rows = hasura_transaction
+        .query(
+            &statement,
+            &[&tenant, &event, &document, &document.to_string()],
+        )
+        .await
+        .map_err(|err| anyhow!("Error reading the document's elections: {err}"))?;
+    rows.into_iter()
+        .map(|row| -> Result<String> {
+            let election_id: Uuid = row.try_get("election_id")?;
+            Ok(election_id.to_string())
+        })
+        .collect()
+}
+
 /// The file names of `document_ids`, by id, among the event's documents and
 /// the tenant's own, which belong to no event (a candidate's imported image
 /// is one of those). A document of another event, and one without a name,

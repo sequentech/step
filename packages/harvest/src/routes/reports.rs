@@ -5,7 +5,8 @@
 use crate::routes::signing::{signing_failure, SigningReply};
 use crate::services::audit;
 use crate::services::authorization::{
-    authorize, authorize_election_permission_labels,
+    authorize, authorize_document_elections,
+    authorize_election_permission_labels,
 };
 use crate::services::dependencies::HarvestServices;
 use crate::services::signing_http::SigningError as SigningFailure;
@@ -113,6 +114,10 @@ pub async fn render_document_pdf(
             format!("Document not found: {}", document_id),
         ));
     };
+    // A Post's report is rendered only within the caller's Posts, as it is
+    // downloaded.
+    authorize_document_elections(&hasura_transaction, &claims, &found_document)
+        .await?;
 
     if let Some(media_type) = found_document.media_type {
         if "text/html".to_string() != media_type {

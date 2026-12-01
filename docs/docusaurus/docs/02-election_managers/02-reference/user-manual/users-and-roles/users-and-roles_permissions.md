@@ -20,6 +20,10 @@ permission. Trustees work with the key and tally ceremony permissions, and admin
 with the publication permissions and `document-read` and `document-download`, which let them
 download exports. The admin portal runs their requests with those permissions.
 
+Downloading or rendering a Post's report (its election returns, the report of a Post and country, a
+signed report or a Transmission Report) also needs that Post's permission label, as seeing its
+results does. A user without labels gets the reports of Posts without a label and of the whole event.
+
 Tenants created before this change keep the roles they were created with. After upgrading, open
 **Users and Roles** > **Roles**, edit the `trustee` and `admin-lockdown` roles of each tenant, and
 remove the `admin-user` permission from them. Add `document-read` and `document-download` to

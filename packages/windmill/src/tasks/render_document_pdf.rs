@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-use crate::postgres::document::get_document;
+use crate::postgres::document::{get_document, get_document_election_ids};
 use crate::services::ceremonies::velvet_tally::generate_initial_state;
 use crate::services::compress::extract_archive_to_temp_dir;
 use crate::services::consolidation::create_transmission_package_service::download_tally_tar_gz_to_file;
 use crate::services::database::get_hasura_pool;
 use crate::services::documents::{
-    get_document_as_temp_file, upload_and_return_document_with_annotations,
+    get_document_as_temp_file, post_scope, upload_and_return_document_with_annotations,
 };
 use crate::services::reports::generation::{
     attach_report_manifest, manifest_of, manifest_of_document, ReportRequester, WrittenManifest,
@@ -24,7 +24,9 @@ use sequent_core::election_config::manifest::ReportManifest;
 use sequent_core::serialization::deserialize_with_path::deserialize_value;
 use sequent_core::services::pdf::{PdfRenderer, PrintToPdfOptions};
 use sequent_core::temp_path::write_into_named_temp_file;
-use sequent_core::types::hasura::core::{DocumentAnnotations, TasksExecution};
+use sequent_core::types::hasura::core::{
+    Document, DocumentAnnotations, DocumentParticipationScope, TasksExecution,
+};
 use sequent_core::util::path::change_file_extension;
 use std::io::{Read, Seek};
 use tracing::instrument;
@@ -96,6 +98,22 @@ pub fn rendered_pdf_manifest(
     )
 }
 
+/// The Posts whose report `document` is, as the immutable scope its
+/// rendering keeps: downloads recheck it, since no row lists the rendering.
+/// None for a document of no Post.
+async fn rendering_post_scope(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    document: &Document,
+) -> Result<Option<DocumentParticipationScope>> {
+    let Some(event_id) = document.election_event_id.as_deref() else {
+        return Ok(None);
+    };
+    let election_ids =
+        get_document_election_ids(hasura_transaction, tenant_id, event_id, &document.id).await?;
+    Ok(post_scope(event_id, election_ids))
+}
+
 #[instrument(err)]
 pub async fn render_document_pdf_wrap(
     tenant_id: String,
@@ -131,6 +149,14 @@ pub async fn render_document_pdf_wrap(
         return Err(anyhow!("Document not found: {}", document_id));
     };
 
+    let scope = rendering_post_scope(&hasura_transaction, &tenant_id, &document).await?;
+    // A Post's rendering is stored in the Post's event, the one its scope
+    // names, also when the request left the event out.
+    let output_event_id = match &scope {
+        Some(scope) => Some(scope.election_event_id.clone()),
+        None => election_event_id.clone(),
+    };
+
     let mut temp_document = get_document_as_temp_file(&tenant_id, &document).await?;
     temp_document.rewind()?;
     let mut render = String::new();
@@ -151,7 +177,10 @@ pub async fn render_document_pdf_wrap(
 
     // A rendering of a report of a signed configuration is a file of that
     // report: it gets its hash manifest, stored and logged with it.
-    let mut annotations = DocumentAnnotations::default();
+    let mut annotations = DocumentAnnotations {
+        participation_scope: scope,
+        ..Default::default()
+    };
     if let (Some(source), Some(event_id)) = (
         manifest_of_document(document.annotations.as_ref())?,
         election_event_id.as_deref(),
@@ -173,7 +202,7 @@ pub async fn render_document_pdf_wrap(
         file_size,
         "application/pdf",
         &tenant_id,
-        election_event_id.clone(),
+        output_event_id,
         &document_name,
         Some(output_document_id),
         false,

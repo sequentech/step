@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use super::document_visibility::{
-    report_document_name, report_document_purpose, DocumentVisibility,
+    report_document_name, report_document_purpose, report_post_scope, DocumentVisibility,
 };
 use super::generation::{
     attach_report_manifest, bundle, copy_template_data, delivered_manifest, manifest_log,
@@ -1130,6 +1130,12 @@ pub trait TemplateRenderer: Debug {
         } else {
             report_document_purpose(&self.get_report_type(), is_real)
         };
+        annotations.participation_scope = report_post_scope(
+            &self.get_report_type(),
+            is_real,
+            election_event_id,
+            self.get_election_id(),
+        );
 
         // A report whose action needs signatures gets its signature page,
         // and is kept as a signing document only.

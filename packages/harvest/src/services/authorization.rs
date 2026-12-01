@@ -8,10 +8,12 @@ use rocket::response::status::Unauthorized;
 use sequent_core::ballot::{VotingStatus, VotingStatusChannel};
 use sequent_core::services::jwt::{decode_permission_labels, JwtClaims};
 use sequent_core::types::ceremonies::TrusteeKeysCustody;
+use sequent_core::types::hasura::core::Document;
 use sequent_core::types::permissions::{Permissions, VoterPermissions};
 use std::collections::HashSet;
 use std::env;
 use tracing::{error, info, instrument};
+use windmill::postgres::document::get_document_election_ids;
 use windmill::postgres::election::{
     get_elections_permission_labels, ElectionPermissionLabel,
 };
@@ -49,6 +51,45 @@ pub async fn explicit_participation_elections(
         .filter(|election| labels.allows(election.permission_label.as_deref()))
         .map(|election| election.election_id)
         .collect())
+}
+
+/// Refuses a document of elections (Posts) that the caller's permission
+/// labels do not all reach, as Hasura hides those Posts' results rows.
+///
+/// The Posts are read from the server-written rows that list the document,
+/// in the document's own event (from its row, never from the request), and
+/// must all be among the event's elections the caller may see: an id that
+/// is no election of the event fails closed. A document that no Post's rows
+/// list, of the event or of the tenant, is left as it is.
+pub async fn authorize_document_elections(
+    tx: &Transaction<'_>,
+    claims: &JwtClaims,
+    document: &Document,
+) -> Result<(), (Status, String)> {
+    let Some(event_id) = document.election_event_id.as_deref() else {
+        return Ok(());
+    };
+    let election_ids = get_document_election_ids(
+        tx,
+        &claims.hasura_claims.tenant_id,
+        event_id,
+        &document.id,
+    )
+    .await
+    .map_err(|error| (Status::InternalServerError, format!("{error:?}")))?;
+    if election_ids.is_empty() {
+        return Ok(());
+    }
+    let permitted =
+        explicit_participation_elections(tx, claims, event_id).await?;
+    if election_ids.iter().all(|id| permitted.contains(id)) {
+        Ok(())
+    } else {
+        Err((
+            Status::Forbidden,
+            ELECTION_OUTSIDE_PERMISSION_LABELS.to_string(),
+        ))
+    }
 }
 
 fn ensure_elections_permitted(
