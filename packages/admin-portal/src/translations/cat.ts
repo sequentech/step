@@ -5580,14 +5580,6 @@ const catalanTranslation: TranslationType = {
                     description:
                         "A la llista de votants, permet emetre un document amb un enllaç de verificació. No aprova cap sol·licitud d’inscripció.",
                 },
-                "approve-configuration": {
-                    label: "Aprovar una versió de configuració",
-                    short: "Versió de configuració",
-                    permissionName: "aprovar una versió de configuració",
-                    object: "versió de configuració",
-                    appliesTo: "L'esdeveniment electoral",
-                    description: "S'inicia a Publicar. Publica la versió de configuració.",
-                },
                 "change-signing-rules": {
                     label: "Canviar la configuració de les accions protegides",
                     short: "Configuració de les accions protegides",
@@ -5596,6 +5588,14 @@ const catalanTranslation: TranslationType = {
                     appliesTo: "L'esdeveniment electoral",
                     description:
                         "S'inicia a Signatures > Accions protegides. Aplica una vegada el canvi de regla signat; sempre necessita almenys una signatura.",
+                },
+                "approve-configuration": {
+                    label: "Aprovar una versió de configuració",
+                    short: "Versió de configuració",
+                    permissionName: "aprovar una versió de configuració",
+                    object: "versió de configuració",
+                    appliesTo: "L'esdeveniment electoral",
+                    description: "S'inicia a Publicar. Publica la versió de configuració.",
                 },
                 "key-ceremony": {
                     label: "Confirmar un fragment de clau (cerimònia de claus)",

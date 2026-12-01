@@ -5615,14 +5615,6 @@ const frenchTranslation: TranslationType = {
                     description:
                         "Dans la liste des électeurs, permet de délivrer un document contenant un lien de vérification. N’approuve pas de demande d’inscription.",
                 },
-                "approve-configuration": {
-                    label: "Approuver une version de configuration",
-                    short: "Version de configuration",
-                    permissionName: "approuver une version de configuration",
-                    object: "version de configuration",
-                    appliesTo: "L'événement électoral",
-                    description: "Lancée dans Publier. Publie la version de configuration.",
-                },
                 "change-signing-rules": {
                     label: "Modifier les paramètres des actions protégées",
                     short: "Paramètres des actions protégées",
@@ -5631,6 +5623,14 @@ const frenchTranslation: TranslationType = {
                     appliesTo: "L'événement électoral",
                     description:
                         "Lancée depuis Signatures > Actions protégées. Applique une seule fois la modification de règle signée ; elle exige toujours au moins une signature.",
+                },
+                "approve-configuration": {
+                    label: "Approuver une version de configuration",
+                    short: "Version de configuration",
+                    permissionName: "approuver une version de configuration",
+                    object: "version de configuration",
+                    appliesTo: "L'événement électoral",
+                    description: "Lancée dans Publier. Publie la version de configuration.",
                 },
                 "key-ceremony": {
                     label: "Confirmer un fragment de clé (cérémonie des clés)",

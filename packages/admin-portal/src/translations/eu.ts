@@ -5549,15 +5549,6 @@ const basqueTranslation: TranslationType = {
                     description:
                         "Hautesleen zerrendan, egiaztapen-esteka duen dokumentu bat ematea baimentzen du. Ez du inskripzio-eskaerarik onartzen.",
                 },
-                "approve-configuration": {
-                    label: "Konfigurazio-bertsio bat onartu",
-                    short: "Konfigurazio-bertsioa",
-                    permissionName: "konfigurazio-bertsio bat onartu",
-                    object: "konfigurazio-bertsioa",
-                    appliesTo: "Hauteskunde-ekitaldia",
-                    description:
-                        "Argitaratu atalean hasten da. Konfigurazio-bertsioa argitaratzen du.",
-                },
                 "change-signing-rules": {
                     label: "Ekintza babestuen ezarpenak aldatu",
                     short: "Ekintza babestuen ezarpenak",
@@ -5566,6 +5557,15 @@ const basqueTranslation: TranslationType = {
                     appliesTo: "Hauteskunde-gertaera",
                     description:
                         "Sinadurak > Ekintza babestuak atalean hasten da. Sinatutako arau-aldaketa behin aplikatzen du; beti behar du sinadura bat gutxienez.",
+                },
+                "approve-configuration": {
+                    label: "Konfigurazio-bertsio bat onartu",
+                    short: "Konfigurazio-bertsioa",
+                    permissionName: "konfigurazio-bertsio bat onartu",
+                    object: "konfigurazio-bertsioa",
+                    appliesTo: "Hauteskunde-ekitaldia",
+                    description:
+                        "Argitaratu atalean hasten da. Konfigurazio-bertsioa argitaratzen du.",
                 },
                 "key-ceremony": {
                     label: "Giltza-zati bat berretsi (giltzen zeremonia)",

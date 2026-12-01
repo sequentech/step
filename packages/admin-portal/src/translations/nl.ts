@@ -5589,14 +5589,6 @@ const dutchTranslation: TranslationType = {
                     description:
                         "In de kiezerslijst kan een medewerker hiermee een document met een verificatielink uitgeven. Dit keurt geen inschrijvingsaanvraag goed.",
                 },
-                "approve-configuration": {
-                    label: "Een configuratieversie goedkeuren",
-                    short: "Configuratieversie",
-                    permissionName: "een configuratieversie goedkeuren",
-                    object: "configuratieversie",
-                    appliesTo: "Het verkiezingsevenement",
-                    description: "Gestart in Publiceren. Publiceert de configuratieversie.",
-                },
                 "change-signing-rules": {
                     label: "De instellingen van beschermde acties wijzigen",
                     short: "Instellingen van beschermde acties",
@@ -5605,6 +5597,14 @@ const dutchTranslation: TranslationType = {
                     appliesTo: "Het verkiezingsevenement",
                     description:
                         "Gestart in Handtekeningen > Beschermde acties. Past de ondertekende regelwijziging één keer toe; er is altijd minstens één handtekening nodig.",
+                },
+                "approve-configuration": {
+                    label: "Een configuratieversie goedkeuren",
+                    short: "Configuratieversie",
+                    permissionName: "een configuratieversie goedkeuren",
+                    object: "configuratieversie",
+                    appliesTo: "Het verkiezingsevenement",
+                    description: "Gestart in Publiceren. Publiceert de configuratieversie.",
                 },
                 "key-ceremony": {
                     label: "Een sleutelfragment bevestigen (sleutelceremonie)",

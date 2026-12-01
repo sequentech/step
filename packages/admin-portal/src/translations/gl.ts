@@ -5552,14 +5552,6 @@ const galegoTranslation: TranslationType = {
                     description:
                         "Na lista de votantes, permite emitir un documento cunha ligazón de verificación. Non aproba ningunha solicitude de inscrición.",
                 },
-                "approve-configuration": {
-                    label: "Aprobar unha versión de configuración",
-                    short: "Versión de configuración",
-                    permissionName: "aprobar unha versión de configuración",
-                    object: "versión de configuración",
-                    appliesTo: "O evento electoral",
-                    description: "Iníciase en Publicar. Publica a versión de configuración.",
-                },
                 "change-signing-rules": {
                     label: "Cambiar a configuración das accións protexidas",
                     short: "Configuración das accións protexidas",
@@ -5568,6 +5560,14 @@ const galegoTranslation: TranslationType = {
                     appliesTo: "O evento electoral",
                     description:
                         "Iníciase en Sinaturas > Accións protexidas. Aplica unha vez o cambio de regra asinado; sempre precisa polo menos unha sinatura.",
+                },
+                "approve-configuration": {
+                    label: "Aprobar unha versión de configuración",
+                    short: "Versión de configuración",
+                    permissionName: "aprobar unha versión de configuración",
+                    object: "versión de configuración",
+                    appliesTo: "O evento electoral",
+                    description: "Iníciase en Publicar. Publica a versión de configuración.",
                 },
                 "key-ceremony": {
                     label: "Confirmar un fragmento de chave (cerimonia de chaves)",

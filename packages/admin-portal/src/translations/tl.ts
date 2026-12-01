@@ -5666,15 +5666,6 @@ const tagalogTranslation: TranslationType = {
                     description:
                         "Sa listahan ng mga botante, pinapayagan nitong mag-isyu ng dokumentong may link para sa pagpapatunay. Hindi nito inaaprubahan ang aplikasyon sa pagpaparehistro.",
                 },
-                "approve-configuration": {
-                    label: "Aprubahan ang isang bersyon ng configuration",
-                    short: "Bersyon ng configuration",
-                    permissionName: "aprubahan ang isang bersyon ng configuration",
-                    object: "bersyon ng configuration",
-                    appliesTo: "Ang kaganapan sa halalan",
-                    description:
-                        "Sinisimulan sa I-publish. Ipina-publish ang bersyon ng configuration.",
-                },
                 "change-signing-rules": {
                     label: "Baguhin ang mga setting ng mga protektadong aksyon",
                     short: "Mga setting ng mga protektadong aksyon",
@@ -5683,6 +5674,15 @@ const tagalogTranslation: TranslationType = {
                     appliesTo: "Ang election event",
                     description:
                         "Sinisimulan sa Mga Lagda > Mga protektadong aksyon. Inilalapat nang isang beses ang nilagdaang pagbabago ng tuntunin; palaging nangangailangan ng kahit isang lagda.",
+                },
+                "approve-configuration": {
+                    label: "Aprubahan ang isang bersyon ng configuration",
+                    short: "Bersyon ng configuration",
+                    permissionName: "aprubahan ang isang bersyon ng configuration",
+                    object: "bersyon ng configuration",
+                    appliesTo: "Ang kaganapan sa halalan",
+                    description:
+                        "Sinisimulan sa I-publish. Ipina-publish ang bersyon ng configuration.",
                 },
                 "key-ceremony": {
                     label: "Kumpirmahin ang isang piraso ng susi (seremonya ng mga susi)",

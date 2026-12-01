@@ -6105,14 +6105,6 @@ const englishTranslation = {
                     description:
                         "In the Voters list, this allows staff to issue a document with a verification link. It does not approve an enrollment application.",
                 },
-                "approve-configuration": {
-                    label: "Approve a configuration version",
-                    short: "Configuration version",
-                    permissionName: "approve a configuration version",
-                    object: "configuration version",
-                    appliesTo: "The election event",
-                    description: "Started in Publish. Publishes the configuration version.",
-                },
                 "change-signing-rules": {
                     label: "Change the protected actions settings",
                     short: "Protected actions settings",
@@ -6121,6 +6113,14 @@ const englishTranslation = {
                     appliesTo: "The election event",
                     description:
                         "Started in Signatures > Protected actions. Applies the signed rule change once; it always needs at least one signature.",
+                },
+                "approve-configuration": {
+                    label: "Approve a configuration version",
+                    short: "Configuration version",
+                    permissionName: "approve a configuration version",
+                    object: "configuration version",
+                    appliesTo: "The election event",
+                    description: "Started in Publish. Publishes the configuration version.",
                 },
                 "key-ceremony": {
                     label: "Confirm custody (key ceremony)",

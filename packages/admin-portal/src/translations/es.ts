@@ -6015,14 +6015,6 @@ const spanishTranslation: TranslationType = {
                     description:
                         "En la lista de votantes, permite emitir un documento con un enlace de verificación. No aprueba ninguna solicitud de inscripción.",
                 },
-                "approve-configuration": {
-                    label: "Aprobar una versión de configuración",
-                    short: "Versión de configuración",
-                    permissionName: "aprobar una versión de configuración",
-                    object: "versión de configuración",
-                    appliesTo: "El evento electoral",
-                    description: "Se inicia en Publicar. Publica la versión de configuración.",
-                },
                 "change-signing-rules": {
                     label: "Cambiar la configuración de acciones protegidas",
                     short: "Configuración de acciones protegidas",
@@ -6031,6 +6023,14 @@ const spanishTranslation: TranslationType = {
                     appliesTo: "El evento electoral",
                     description:
                         "Se inicia en Firmas > Acciones protegidas. Aplica una vez el cambio de regla firmado; siempre necesita al menos una firma.",
+                },
+                "approve-configuration": {
+                    label: "Aprobar una versión de configuración",
+                    short: "Versión de configuración",
+                    permissionName: "aprobar una versión de configuración",
+                    object: "versión de configuración",
+                    appliesTo: "El evento electoral",
+                    description: "Se inicia en Publicar. Publica la versión de configuración.",
                 },
                 "key-ceremony": {
                     label: "Confirmar un fragmento de clave (ceremonia de claves)",

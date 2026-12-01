@@ -217,19 +217,19 @@ export const SIGNING_ACTIONS: Record<SigningAction, ISigningActionInfo> = {
         document: DocumentKind.NoDocument,
         signPermission: IPermissions.SIGN_AUTHORIZE_MANUAL_VERIFICATION,
     },
-    [SigningAction.ApproveConfiguration]: {
-        group: SigningActionGroup.ConfigurationAndKeys,
-        scope: SigningScope.Event,
-        mode: ExecutionMode.Deferred,
-        document: DocumentKind.NoDocument,
-        signPermission: IPermissions.SIGN_APPROVE_CONFIGURATION,
-    },
     [SigningAction.ChangeSigningRules]: {
         group: SigningActionGroup.ConfigurationAndKeys,
         scope: SigningScope.Event,
         mode: ExecutionMode.Gate,
         document: DocumentKind.NoDocument,
         signPermission: IPermissions.SIGN_CHANGE_SIGNING_RULES,
+    },
+    [SigningAction.ApproveConfiguration]: {
+        group: SigningActionGroup.ConfigurationAndKeys,
+        scope: SigningScope.Event,
+        mode: ExecutionMode.Deferred,
+        document: DocumentKind.NoDocument,
+        signPermission: IPermissions.SIGN_APPROVE_CONFIGURATION,
     },
     [SigningAction.ConfirmCustodyProof]: {
         group: SigningActionGroup.ConfigurationAndKeys,
