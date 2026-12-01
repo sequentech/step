@@ -1812,6 +1812,9 @@ const spanishTranslation: TranslationType = {
             voterEnrollKioskURL: "Kiosk URL de inscripción de votantes",
             showQrCode: "Mostrar código QR: {{link}}",
             closeQrCode: "Cerrar",
+            copyUrl: "Copiar URL: {{link}}",
+            urlCopied: "URL copiada: {{link}}",
+            urlCopyError: "No se pudo copiar la URL: {{link}}",
             ballotBoxes: {
                 show: "Mostrar urnas",
                 loadError:

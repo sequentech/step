@@ -1423,6 +1423,9 @@ const basqueTranslation: TranslationType = {
             voterEnrollKioskURL: "Bozkatzaile Matrikula Kiosko URLa",
             showQrCode: "Erakutsi QR kodea: {{link}}",
             closeQrCode: "Itxi",
+            copyUrl: "Kopiatu URLa: {{link}}",
+            urlCopied: "URLa kopiatu da: {{link}}",
+            urlCopyError: "Ezin izan da URLa kopiatu: {{link}}",
             ballotBoxes: {
                 show: "Erakutsi hautestontziak",
                 loadError:

@@ -1427,6 +1427,9 @@ const catalanTranslation: TranslationType = {
             voterEnrollKioskURL: "Kiosk URL d'inscripció de votants",
             showQrCode: "Mostra el codi QR: {{link}}",
             closeQrCode: "Tanca",
+            copyUrl: "Copia l'URL: {{link}}",
+            urlCopied: "URL copiada: {{link}}",
+            urlCopyError: "No s'ha pogut copiar l'URL: {{link}}",
             ballotBoxes: {
                 show: "Mostra les urnes",
                 loadError:

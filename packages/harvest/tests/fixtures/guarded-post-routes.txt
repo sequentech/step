@@ -17,6 +17,7 @@
 /apply-reconciliation-changes
 /cast-ballot
 /change-application-status
+/check-ballot-publication-design
 /configuration-package-intake/unwrap
 /unwrap-configuration-package
 /confirm-key-custody

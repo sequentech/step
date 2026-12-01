@@ -1430,6 +1430,9 @@ const frenchTranslation: TranslationType = {
             voterEnrollKioskURL: "Kiosk URL d'inscription des électeurs",
             showQrCode: "Afficher le code QR : {{link}}",
             closeQrCode: "Fermer",
+            copyUrl: "Copier l'URL : {{link}}",
+            urlCopied: "URL copiée : {{link}}",
+            urlCopyError: "Impossible de copier l'URL : {{link}}",
             ballotBoxes: {
                 show: "Afficher les urnes",
                 loadError:
