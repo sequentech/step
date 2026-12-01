@@ -5705,6 +5705,8 @@ const dutchTranslation: TranslationType = {
                     "De wijziging is nog niet ondertekend. Pas haar toe zodra ze ondertekend is.",
                 startAgain:
                     "Dit ondertekende verzoek kan de wijziging niet meer toepassen. Sla opnieuw op om een nieuw te starten.",
+                refreshed:
+                    "Deze regel is intussen gewijzigd. De huidige instellingen worden getoond: controleer ze en sla op om een nieuwe ondertekende wijziging te starten.",
                 savedShort_one:
                     "De ondertekeningsregel is opgeslagen. {{posts}} kan het aantal nog niet halen: voeg daar een ondertekenaar toe.",
                 savedShort_other:

@@ -5784,6 +5784,8 @@ const tagalogTranslation: TranslationType = {
                     "Hindi pa napipirmahan ang pagbabago. Ilapat ito kapag napirmahan na.",
                 startAgain:
                     "Hindi na mailalapat ng napirmahang kahilingang ito ang pagbabago. I-save muli para magsimula ng bago.",
+                refreshed:
+                    "Nabago ang patakarang ito habang naghihintay. Ipinapakita ang kasalukuyang mga setting nito: suriin ang mga ito, pagkatapos ay i-save para magsimula ng bagong napirmahang pagbabago.",
                 savedShort_one:
                     "Na-save ang patakaran sa pagpirma. Hindi pa maaabot ng {{posts}} ang bilang: magdagdag ng pumipirma doon.",
                 savedShort_other:

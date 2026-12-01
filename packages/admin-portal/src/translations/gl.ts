@@ -5667,6 +5667,8 @@ const galegoTranslation: TranslationType = {
                 notSignedYet: "O cambio aínda non está asinado. Aplícao cando o estea.",
                 startAgain:
                     "Esta solicitude asinada xa non pode aplicar o cambio. Garda de novo para iniciar outra.",
+                refreshed:
+                    "Esta regra cambiou mentres tanto. Amósase a súa configuración actual: revísaa e garda para iniciar un novo cambio asinado.",
                 savedShort_one:
                     "Gardouse a regra de sinatura. {{posts}} aínda non pode alcanzar o número: engada alí un asinante.",
                 savedShort_other:

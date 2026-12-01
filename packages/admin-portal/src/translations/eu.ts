@@ -5666,6 +5666,8 @@ const basqueTranslation: TranslationType = {
                 notSignedYet: "Aldaketa ez dago oraindik sinatuta. Aplikatu sinatuta dagoenean.",
                 startAgain:
                     "Sinatutako eskaera honek ezin du aldaketa aplikatu. Gorde berriro beste bat hasteko.",
+                refreshed:
+                    "Arau hau bitartean aldatu da. Uneko ezarpenak erakusten dira: berrikusi eta gorde sinatutako aldaketa berri bat hasteko.",
                 savedShort_one:
                     "Sinadura-araua gorde da. {{posts}} ezin da oraindik kopurura iritsi: gehitu sinatzaile bat bertan.",
                 savedShort_other:

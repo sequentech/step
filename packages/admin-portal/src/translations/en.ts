@@ -6218,6 +6218,8 @@ const englishTranslation = {
                 notSignedYet: "The change isn't signed yet. Apply it once it is.",
                 startAgain:
                     "This signed request can no longer apply the change. Save again to start a new one.",
+                refreshed:
+                    "This rule was changed meanwhile. Its current settings are shown: review them, then save to start a new signed change.",
                 savedShort_one:
                     "The signing rule was saved. {{posts}} can't reach the number yet: add a signer there.",
                 savedShort_other:

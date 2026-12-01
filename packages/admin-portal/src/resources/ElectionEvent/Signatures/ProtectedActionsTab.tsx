@@ -288,6 +288,7 @@ export const ProtectedActionsTab: React.FC<ISignaturesSubTabProps> = ({
                         setEditing(null)
                         void reload()
                     }}
+                    onStale={reload}
                 />
             )}
         </Box>

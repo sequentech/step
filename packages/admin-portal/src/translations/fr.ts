@@ -5731,6 +5731,8 @@ const frenchTranslation: TranslationType = {
                     "La modification n'est pas encore signée. Appliquez-la une fois signée.",
                 startAgain:
                     "Cette demande signée ne peut plus appliquer la modification. Enregistrez à nouveau pour en lancer une autre.",
+                refreshed:
+                    "Cette règle a été modifiée entre-temps. Ses paramètres actuels sont affichés : vérifiez-les, puis enregistrez pour lancer une nouvelle modification signée.",
                 savedShort_one:
                     "La règle de signature a été enregistrée. {{posts}} ne peut pas encore atteindre ce nombre : ajoutez-y un signataire.",
                 savedShort_other:

@@ -55,6 +55,7 @@ import {
     sortRolesByName,
     ruleInputOf,
     signingError,
+    SigningErrorCode,
     type ISignaturesAccess,
     type IRuleDraft,
 } from "./signingSettings"
@@ -72,6 +73,8 @@ export interface IRuleDrawerProps {
     lockedDown?: boolean
     onClose: () => void
     onSaved: () => void
+    /** Reloads the rule and its capacity after a save was refused as stale. */
+    onStale?: () => void | Promise<void>
 }
 
 /**
@@ -98,6 +101,7 @@ export const RuleDrawer: React.FC<IRuleDrawerProps> = ({
     lockedDown = false,
     onClose,
     onSaved,
+    onStale,
 }) => {
     const {t, i18n} = useTranslation()
     const notify = useNotify()
@@ -119,6 +123,20 @@ export const RuleDrawer: React.FC<IRuleDrawerProps> = ({
     )
     const [saveError, setSaveError] = useState<string | null>(null)
     const [signedChange, setSignedChange] = useState<ISignedChange | null>(null)
+    // The revision the form was filled from. When a reload brings a newer one (a
+    // change applied meanwhile), the form shows that rule for review and drops the
+    // request: nothing is saved until the user saves again, against that revision.
+    const [shownRevision, setShownRevision] = useState(rule.revision)
+    const [refreshed, setRefreshed] = useState(false)
+    if (rule.revision !== shownRevision) {
+        setShownRevision(rule.revision)
+        setDraft(
+            hsmOnly && !readOnly ? {...initial, requirement: SigningRequirement.Required} : initial
+        )
+        setSignedChange(null)
+        setSaveError(null)
+        setRefreshed(true)
+    }
     const openSigning = useSignedAction()
     const titleId = useId()
     const [putRule, {loading: saving}] = usePutRule()
@@ -202,6 +220,7 @@ export const RuleDrawer: React.FC<IRuleDrawerProps> = ({
     const update = (change: Partial<IRuleDraft>) => {
         setSaveError(null)
         setSignedChange(null)
+        setRefreshed(false)
         setDraft((current) => ({...current, ...change}))
     }
 
@@ -221,9 +240,13 @@ export const RuleDrawer: React.FC<IRuleDrawerProps> = ({
             const {data} = await putRule({variables})
             saved = data?.signingPutRule
         } catch (error) {
-            const retry = pending ? signedChangeRetry(signingError(error)) : SignedChangeRetry.Keep
+            const refusal = signingError(error)
+            const retry = pending ? signedChangeRetry(refusal) : SignedChangeRetry.Keep
             // A request that can never apply is dropped: the next save starts a new one.
             if (retry === SignedChangeRetry.StartNew) setSignedChange(null)
+            // The rule moved on: reload it, so the form shows it for review and the
+            // next save binds its new revision.
+            if (refusal.code === SigningErrorCode.Conflict) void onStale?.()
             setSaveError(
                 retry === SignedChangeRetry.AwaitSignatures
                     ? t("signing.rule.notSignedYet")
@@ -486,6 +509,10 @@ export const RuleDrawer: React.FC<IRuleDrawerProps> = ({
 
                 {!readOnly && pending && (
                     <Alert severity="info">{t("signing.rule.signatureNeeded")}</Alert>
+                )}
+
+                {!readOnly && refreshed && (
+                    <Alert severity="warning">{t("signing.rule.refreshed")}</Alert>
                 )}
 
                 {saveError && <Alert severity="error">{saveError}</Alert>}

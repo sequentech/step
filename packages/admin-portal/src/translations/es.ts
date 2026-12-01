@@ -6130,6 +6130,8 @@ const spanishTranslation: TranslationType = {
                 notSignedYet: "El cambio aún no está firmado. Aplícalo cuando lo esté.",
                 startAgain:
                     "Esta solicitud firmada ya no puede aplicar el cambio. Guarda de nuevo para iniciar otra.",
+                refreshed:
+                    "Esta regla cambió mientras tanto. Se muestra su configuración actual: revísala y guarda para iniciar un nuevo cambio firmado.",
                 savedShort_one:
                     "Se guardó la regla de firma. {{posts}} aún no puede alcanzar el número: añada un firmante allí.",
                 savedShort_other:
