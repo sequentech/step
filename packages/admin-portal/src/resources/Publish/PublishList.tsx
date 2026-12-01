@@ -190,9 +190,13 @@ export const PublishList: React.FC<TPublishList> = ({
                 sort={{field: "created_at", order: "DESC"}}
                 filters={filters}
                 sx={{
-                    flexGrow: 2,
-                    minWidth: 0,
+                    "flexGrow": 2,
+                    "minWidth": 0,
+                    // The history table's own width must not widen the toolbar
+                    // past the panel: the table scrolls inside its card instead.
+                    "& .RaList-main": {minWidth: 0},
                     "& .RaList-actions": {flexWrap: "wrap", minWidth: 0},
+                    "& .RaList-content": {maxWidth: "100%", overflowX: "auto"},
                 }}
                 empty={<Empty />}
                 disableSyncWithLocation
