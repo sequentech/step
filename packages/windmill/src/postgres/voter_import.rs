@@ -59,6 +59,32 @@ pub async fn record_voter_import(
     event: &str,
     task_id: &str,
     actor: Option<&AuditActor>,
+    evidence: VotersImportedEvidence,
+) -> Result<VotersImportedEvidence> {
+    let evidence = stage_voter_import_receipt(tx, tenant, event, actor, evidence).await?;
+    merge_task_execution_annotations(
+        tx,
+        tenant,
+        task_id,
+        &json!({
+            "document_id": evidence.document_id,
+            "voter_import_receipt": evidence,
+        }),
+    )
+    .await?;
+    Ok(evidence)
+}
+
+/// The signed `VotersImported` receipt of one event's census, staged in `tx`
+/// for delivery: what readiness reads as the event's own census evidence.
+/// Called only after the Keycloak transaction committed, so a receipt never
+/// names voters that were rolled back; the caller commits it with the rest
+/// of the import, or not at all.
+pub async fn stage_voter_import_receipt(
+    tx: &Transaction<'_>,
+    tenant: &str,
+    event: &str,
+    actor: Option<&AuditActor>,
     mut evidence: VotersImportedEvidence,
 ) -> Result<VotersImportedEvidence> {
     let actor = actor.cloned().unwrap_or_default();
@@ -94,16 +120,6 @@ pub async fn record_voter_import(
     tx.execute(
         "UPDATE sequent_backend.audit_log_outbox SET details = $1 WHERE id = $2",
         &[&details, &id],
-    )
-    .await?;
-    merge_task_execution_annotations(
-        tx,
-        tenant,
-        task_id,
-        &json!({
-            "document_id": evidence.document_id,
-            "voter_import_receipt": evidence,
-        }),
     )
     .await?;
     Ok(evidence)

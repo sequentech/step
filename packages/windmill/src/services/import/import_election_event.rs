@@ -2233,7 +2233,7 @@ async fn process_voters_file(
     may_write_secret_attributes: bool,
     secret_write_initiator: Option<&ElectoralLogAdminContext>,
     privileges: ImportUsersPrivileges,
-) -> Result<()> {
+) -> Result<super::import_users::ImportedUsersSummary> {
     let separator = if file_name.ends_with(".tsv") {
         b'\t'
     } else {
@@ -2252,9 +2252,26 @@ async fn process_voters_file(
         privileges,
     )
     .await
-    .map_err(|err| anyhow!("Error importing users file: {err}"))?;
+    .map_err(|err| anyhow!("Error importing users file: {err}"))
+}
 
-    Ok(())
+/// The certified receipt of a census imported from a package member.
+pub fn package_census_receipt(
+    document_id: &str,
+    file_name: &str,
+    sha256: String,
+    declared_sha256: Option<String>,
+    counts_by_area: std::collections::BTreeMap<String, u64>,
+) -> sequent_core::types::voter_import::VotersImportedEvidence {
+    sequent_core::types::voter_import::VotersImportedEvidence {
+        import_id: String::new(),
+        document_id: document_id.to_string(),
+        file_name: file_name.to_string(),
+        sha256,
+        declared_sha256,
+        counts_by_area,
+        imported_at: chrono::Utc::now().to_rfc3339(),
+    }
 }
 
 #[instrument(err, skip_all)]
@@ -2728,6 +2745,7 @@ pub async fn process_document(
     member: configuration_package::PackageMember,
 ) -> Result<ImportedElectionEvent> {
     let importer = object.importer.clone();
+    let package_document_id = object.document_id.clone();
     let verified_cast_key =
         crate::services::cast_vote_seal::verified_publication::selected(&tenant_id)?;
     if verified_cast_key {
@@ -2909,8 +2927,12 @@ pub async fn process_document(
                 io::copy(&mut cursor, &mut temp_file)
                     .context("Failed to copy contents of activity logs to temporary file")?;
                 temp_file.as_file_mut().rewind()?;
+                let computed_sha256 =
+                    crate::services::task_audit::file_sha256(temp_file.as_file_mut())?;
+                temp_file.as_file_mut().rewind()?;
 
-                process_voters_file(
+                // Keycloak commits inside, before it returns.
+                let summary = process_voters_file(
                     &hasura_transaction,
                     &temp_file,
                     &file_name,
@@ -2923,6 +2945,34 @@ pub async fn process_document(
                 )
                 .await
                 .context("Failed to import voters")?;
+
+                // This event's own certified census receipt, as the
+                // standalone voter import writes one: the bytes read, the
+                // digest the signed package declares for this member's census
+                // (none without one, which readiness refuses), and the voters
+                // by area. Committed with the rest of the import or not at all.
+                let declared_sha256 = package.as_deref().and_then(|verified| {
+                    configuration_package::declared_census_sha256(
+                        member,
+                        &verified.manifest,
+                        file_name,
+                    )
+                });
+                crate::postgres::voter_import::stage_voter_import_receipt(
+                    hasura_transaction,
+                    &election_event_schema.tenant_id.to_string(),
+                    &election_event_schema.election_event.id,
+                    None,
+                    package_census_receipt(
+                        &package_document_id,
+                        file_name,
+                        computed_sha256,
+                        declared_sha256,
+                        summary.counts_by_area,
+                    ),
+                )
+                .await
+                .context("Failed to record the census receipt")?;
             }
 
             if file_name.contains(&format!("{}", EDocuments::REPORTS.to_file_name())) {

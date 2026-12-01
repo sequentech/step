@@ -91,6 +91,48 @@ pub fn display_name_suffix(member: PackageMember, manifest: &Manifest) -> Option
     }
 }
 
+/// The SHA-256 the signed package declares for `member`'s census
+/// `file_name`: the ERT companion's bound census digest for the ERT event,
+/// and for any other member the signed file entry of that census (at any
+/// depth of the package). `None` when the package declares none, which
+/// readiness reports as an uncertified census rather than trusting the
+/// bytes it was handed.
+pub fn declared_census_sha256(
+    member: PackageMember,
+    manifest: &Manifest,
+    file_name: &str,
+) -> Option<String> {
+    fn find<'a>(
+        files: &'a [sequent_core::election_config::manifest::FileEntry],
+        name: &str,
+    ) -> Vec<&'a sequent_core::election_config::manifest::FileEntry> {
+        let mut found = Vec::new();
+        for file in files {
+            if file.path == name {
+                found.push(file);
+            }
+            found.extend(find(&file.members, name));
+        }
+        found
+    }
+    match member {
+        PackageMember::Companion(CompanionRole::Rehearsal) => {
+            companion_of(&manifest.content.companion_events, CompanionRole::Rehearsal)
+                .and_then(|companion| companion.census.as_ref())
+                .filter(|census| census.member == file_name)
+                .map(|census| census.sha256.clone())
+        }
+        PackageMember::Standalone
+        | PackageMember::Official
+        | PackageMember::Companion(CompanionRole::FinalTest) => {
+            match find(&manifest.content.files, file_name).as_slice() {
+                [one] => Some(one.sha256.clone()),
+                _ => None,
+            }
+        }
+    }
+}
+
 /// The census member the ERT companion's signed declaration names.
 pub fn declared_ert_census(manifest: &Manifest) -> Option<&str> {
     companion_of(&manifest.content.companion_events, CompanionRole::Rehearsal)
@@ -518,6 +560,57 @@ mod tests {
                 "ERT"
             ),
             serde_json::json!({"display_name_suffix": "ERT"})
+        );
+    }
+
+    #[test]
+    fn each_members_census_is_certified_only_by_the_digest_its_package_signs() {
+        let mut with_ert = manifest(serde_json::json!([
+            {
+                "role": "ert",
+                "external_id": "ov-2028-ert",
+                "display_name_suffix": "ERT",
+                "census": {"member": "ert_census-e1.csv", "sha256": "0b".repeat(32)}
+            }
+        ]));
+        with_ert.content.files = serde_json::from_value(serde_json::json!([{
+            "path": "event.zip", "size": 1, "sha256": "cd".repeat(32),
+            "members": [
+                {"path": "export_voters-e1.csv", "size": 1, "sha256": "0a".repeat(32)},
+                {"path": "ert_census-e1.csv", "size": 1, "sha256": "0b".repeat(32)}
+            ]
+        }]))
+        .unwrap();
+        let ert = PackageMember::Companion(CompanionRole::Rehearsal);
+        assert_eq!(
+            declared_census_sha256(ert, &with_ert, "ert_census-e1.csv"),
+            Some("0b".repeat(32))
+        );
+        // Never another member's digest for the ERT event.
+        assert_eq!(
+            declared_census_sha256(ert, &with_ert, "export_voters-e1.csv"),
+            None
+        );
+        for member in [
+            PackageMember::Official,
+            PackageMember::Companion(CompanionRole::FinalTest),
+        ] {
+            assert_eq!(
+                declared_census_sha256(member, &with_ert, "export_voters-e1.csv"),
+                Some("0a".repeat(32))
+            );
+            assert_eq!(
+                declared_census_sha256(member, &with_ert, "missing.csv"),
+                None
+            );
+        }
+        // A census name the package signs twice certifies nothing.
+        with_ert.content.files[0]
+            .members
+            .push(with_ert.content.files[0].members[0].clone());
+        assert_eq!(
+            declared_census_sha256(PackageMember::Official, &with_ert, "export_voters-e1.csv"),
+            None
         );
     }
 
