@@ -132,6 +132,8 @@ const spanishTranslation: TranslationType = {
                     other_tenant: "Inquilino {{tenant}}: {{reason}}",
                     operator_provisioned:
                         "Lo configuró el operador del despliegue ({{tables}}), así que no se puede borrar.",
+                    missing_permission:
+                        "Borrar los demás inquilinos requiere el permiso {{permission}}, que no tiene.",
                     tenants_changed:
                         "Se crearon inquilinos desde que confirmó cuáles borra el restablecimiento. Vuelva a abrir el restablecimiento.",
                     no_baseline:

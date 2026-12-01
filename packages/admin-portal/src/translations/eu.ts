@@ -116,6 +116,8 @@ const basqueTranslation: TranslationType = {
                     other_tenant: "{{tenant}} maizterra: {{reason}}",
                     operator_provisioned:
                         "Hedapenaren operadoreak konfiguratu du ({{tables}}), beraz ezin da ezabatu.",
+                    missing_permission:
+                        "Beste maizterrak ezabatzeko {{permission}} baimena behar da, eta ez duzu.",
                     tenants_changed:
                         "Maizterrak sortu dira berrezartzeak zein ezabatzen dituen berretsi zenuenetik. Ireki berriro berrezartzea.",
                     no_baseline:

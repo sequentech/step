@@ -116,6 +116,8 @@ const tagalogTranslation: TranslationType = {
                     other_tenant: "Tenant {{tenant}}: {{reason}}",
                     operator_provisioned:
                         "Ini-set up ito ng operator ng deployment ({{tables}}), kaya hindi ito mabubura.",
+                    missing_permission:
+                        "Kailangan ang pahintulot na {{permission}} para burahin ang iba pang tenant, at wala ka nito.",
                     tenants_changed:
                         "May mga tenant na nalikha mula nang kumpirmahin mo kung alin ang buburahin ng reset. Buksan muli ang reset.",
                     no_baseline:

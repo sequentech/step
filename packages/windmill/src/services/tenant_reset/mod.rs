@@ -96,6 +96,9 @@ pub enum Refusal {
     /// Tenants were created since the admin confirmed which ones the
     /// super-admin tenant's reset deletes.
     TenantsChanged,
+    /// The admin lacks `permission`, which this reset needs: deleting other
+    /// tenants takes the tenant deletion permission.
+    MissingPermission { permission: String },
     /// The tenant has no baseline: its first package was imported before
     /// resets existed, or while it had an election event, which a baseline
     /// can't hold. What it was before is unknown.
@@ -935,7 +938,7 @@ pub async fn run_reset(
     let mut summary = ResetSummary::default();
 
     // 1. Claim, with the other tenants a super-admin reset deletes.
-    let (manifest, retry, deleted_tenants) = {
+    let (manifest, retry, deleted_tenants, newly_claimed) = {
         let mut client = hasura_client().await?;
         let tx = client.transaction().await?;
         let retry = lock_tenant(&tx, tenant_id).await? == LifecycleState::Resetting;
@@ -979,9 +982,12 @@ pub async fn run_reset(
         .await?;
         // Each tenant to delete takes no new rows from now on either.
         let mut deleted_tenants = unfinished_deleted_tenants(&tx, &tenant).await?;
+        let mut newly_claimed = vec![];
         for (other, slug) in &others {
             let other_id = other.to_string();
-            claim_reset(&tx, &other_id, false).await?;
+            if claim_reset(&tx, &other_id, false).await? == LifecycleState::Active {
+                newly_claimed.push(other_id.clone());
+            }
             let found = DeletedTenant {
                 manifest: compute_manifest(&tx, &other_id, None).await?,
                 tenant_id: other_id,
@@ -997,7 +1003,7 @@ pub async fn run_reset(
         )
         .await?;
         tx.commit().await?;
-        (manifest, retry, deleted_tenants)
+        (manifest, retry, deleted_tenants, newly_claimed)
     };
     summary.election_events = manifest.election_event_ids.len();
 
@@ -1035,8 +1041,10 @@ pub async fn run_reset(
                 let mut client = hasura_client().await?;
                 let tx = client.transaction().await?;
                 set_lifecycle_state(&tx, tenant_id, LifecycleState::Active).await?;
-                for deleted in &deleted_tenants {
-                    set_lifecycle_state(&tx, &deleted.tenant_id, LifecycleState::Active).await?;
+                // Only the tenants this claim marked: one whose own reset
+                // did not finish stays resetting.
+                for other in &newly_claimed {
+                    set_lifecycle_state(&tx, other, LifecycleState::Active).await?;
                 }
                 tx.commit().await?;
             }
@@ -1053,8 +1061,34 @@ pub async fn run_reset(
         {
             let mut client = hasura_client().await?;
             let tx = client.transaction().await?;
+            let other = Uuid::parse_str(&deleted.tenant_id)?;
+            let existed: bool = tx
+                .query_one(
+                    "SELECT EXISTS (SELECT 1 FROM sequent_backend.tenant WHERE id = $1)",
+                    &[&other],
+                )
+                .await?
+                .get(0);
             allow_tenant_reset(&tx, &deleted.tenant_id).await?;
             delete_tenant_rows(&tx, &deleted.tenant_id).await?;
+            // The administration tenant's log records the deletion in the
+            // transaction that does it, as it records a tenant deleted on
+            // its own: an entry exactly when the rows went.
+            if existed {
+                allow_tenant_reset(&tx, tenant_id).await?;
+                let change = task_audit::change(
+                    actor.clone(),
+                    task_audit::target(tenant_id, None)?,
+                    AuditObject::new(task_audit::TENANT, &deleted.tenant_id, Some(&deleted.slug)),
+                    AdminAction::Delete,
+                )
+                .with_extra(json!({
+                    "task_id": task.id,
+                    "election_events": deleted.manifest.election_event_ids,
+                    "deleted_by_reset_of": tenant_id,
+                }));
+                stage(&tx, &change).await?;
+            }
             tx.commit().await?;
         }
         delete_tenant_external_data(&deleted.tenant_id, &deleted.manifest).await?;
@@ -1118,22 +1152,6 @@ pub async fn run_reset(
     let tx = client.transaction().await?;
     // The tenant is still RESETTING: the audit entry needs the reset's leave.
     allow_tenant_reset(&tx, tenant_id).await?;
-    // The super-admin tenant's log records each tenant its reset deleted,
-    // as it records a tenant deleted on its own.
-    for deleted in &deleted_tenants {
-        let change = task_audit::change(
-            actor.clone(),
-            task_audit::target(tenant_id, None)?,
-            AuditObject::new(task_audit::TENANT, &deleted.tenant_id, Some(&deleted.slug)),
-            AdminAction::Delete,
-        )
-        .with_extra(json!({
-            "task_id": task.id,
-            "election_events": deleted.manifest.election_event_ids,
-            "deleted_by_reset_of": tenant_id,
-        }));
-        stage(&tx, &change).await?;
-    }
     let change = task_audit::change(
         actor,
         task_audit::target(tenant_id, None)?,

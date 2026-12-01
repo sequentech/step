@@ -290,3 +290,13 @@ test("the erase phrase also lifts the ballot refusal of a tenant to delete", () 
     type("tenant-reset-phrase", "ERASE BALLOTS")
     expect(confirmButton()).toBeEnabled()
 })
+
+test("without the tenant deletion permission, the reset says so and stays off", () => {
+    mockPreview = preview({refusals: [{kind: "missing_permission", permission: "tenant-delete"}]})
+    openDialog()
+    expect(screen.getByTestId("tenant-reset-refusals")).toHaveTextContent(
+        "configurationPackage.reset.refusal.missing_permission"
+    )
+    type("tenant-reset-confirmation", "acme")
+    expect(confirmButton()).toBeDisabled()
+})

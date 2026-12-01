@@ -122,6 +122,8 @@ const frenchTranslation: TranslationType = {
                     other_tenant: "Locataire {{tenant}} : {{reason}}",
                     operator_provisioned:
                         "L’opérateur du déploiement l’a configuré ({{tables}}), il ne peut donc pas être supprimé.",
+                    missing_permission:
+                        "La suppression des autres locataires demande l’autorisation {{permission}}, que vous n’avez pas.",
                     tenants_changed:
                         "Des locataires ont été créés depuis que vous avez confirmé ceux que la réinitialisation supprime. Rouvrez la réinitialisation.",
                     no_baseline:

@@ -118,6 +118,8 @@ const catalanTranslation: TranslationType = {
                     other_tenant: "Llogater {{tenant}}: {{reason}}",
                     operator_provisioned:
                         "L'operador del desplegament l'ha configurat ({{tables}}), de manera que no es pot esborrar.",
+                    missing_permission:
+                        "Esborrar els altres llogaters requereix el permís {{permission}}, que no teniu.",
                     tenants_changed:
                         "S'han creat llogaters des que heu confirmat quins esborra el restabliment. Torneu a obrir el restabliment.",
                     no_baseline:

@@ -41,6 +41,7 @@ export type Refusal =
     | {kind: "other_tenant"; tenant_id: string; slug: string; refusal: Refusal}
     | {kind: "operator_provisioned"; tables: string[]}
     | {kind: "tenants_changed"}
+    | {kind: "missing_permission"; permission: string}
     | {kind: "no_baseline"}
     | {kind: "nothing_to_reset"}
     | {kind: "task_running"; task_id: string; name: string}
@@ -243,6 +244,12 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
                     t("configurationPackage.reset.refusal.other_tenant", {
                         tenant: r.slug,
                         reason: refusalText(r.refusal),
+                    })
+                )
+            case "missing_permission":
+                return String(
+                    t("configurationPackage.reset.refusal.missing_permission", {
+                        permission: r.permission,
                     })
                 )
             case "operator_provisioned":

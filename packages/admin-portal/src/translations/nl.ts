@@ -121,6 +121,8 @@ const dutchTranslation: TranslationType = {
                     other_tenant: "Tenant {{tenant}}: {{reason}}",
                     operator_provisioned:
                         "De beheerder van de installatie heeft dit ingericht ({{tables}}), dus het kan niet worden verwijderd.",
+                    missing_permission:
+                        "Voor het verwijderen van de andere tenants is de machtiging {{permission}} nodig, die u niet hebt.",
                     tenants_changed:
                         "Er zijn tenants aangemaakt sinds u bevestigde welke het terugzetten verwijdert. Open het terugzetten opnieuw.",
                     no_baseline:

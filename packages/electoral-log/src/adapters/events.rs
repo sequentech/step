@@ -1038,12 +1038,12 @@ impl EventDatabases {
     pub async fn drop_tenant(&self, tenant_id: &str) -> Result<()> {
         self.initialize().await?;
         let tenant = canonical_uuid(tenant_id)?;
+        let pool = format!("{TENANT_POOL_PREFIX}{tenant}");
+        let client = self.locked_client().await?;
         let database = match self.tenant(&tenant).await? {
             Some(entry) => entry.database_name,
             None => self.tenant_database_name(&tenant)?,
         };
-        let pool = format!("{TENANT_POOL_PREFIX}{tenant}");
-        let client = self.locked_client().await?;
         self.act_as_owner(&client).await?;
         self.forget(&pool);
         client

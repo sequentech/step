@@ -118,6 +118,8 @@ const galegoTranslation: TranslationType = {
                     other_tenant: "Inquilino {{tenant}}: {{reason}}",
                     operator_provisioned:
                         "Configurouno o operador do despregamento ({{tables}}), así que non se pode borrar.",
+                    missing_permission:
+                        "Borrar os demais inquilinos require o permiso {{permission}}, que non tes.",
                     tenants_changed:
                         "Creáronse inquilinos desde que confirmaches cales borra o restablecemento. Abre de novo o restablecemento.",
                     no_baseline:

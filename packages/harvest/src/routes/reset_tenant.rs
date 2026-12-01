@@ -108,6 +108,31 @@ fn own_tenant(
     Ok(target.to_string())
 }
 
+/// Whether the admin may delete tenants (`TENANT_DELETE` on their own
+/// tenant), which the administration tenant's reset does: the reset
+/// permission alone doesn't give it.
+fn may_delete_tenants(claims: &JwtClaims) -> bool {
+    authorize(
+        claims,
+        true,
+        Some(claims.hasura_claims.tenant_id.clone()),
+        vec![Permissions::TENANT_DELETE],
+    )
+    .is_ok()
+}
+
+/// What an admin without `TENANT_DELETE` sees of a reset that deletes other
+/// tenants: a refusal, and not those tenants.
+fn without_tenant_deletion(mut preview: Preview) -> Preview {
+    if !preview.tenants_to_delete.is_empty() {
+        preview.tenants_to_delete.clear();
+        preview.refusals.push(Refusal::MissingPermission {
+            permission: Permissions::TENANT_DELETE.to_string(),
+        });
+    }
+    preview
+}
+
 /// The tenant's slug, what the admin types to confirm.
 async fn tenant_slug(tenant_id: &str) -> Result<String, RouteError> {
     let client = get_hasura_pool().await.get().await.map_err(internal)?;
@@ -168,7 +193,11 @@ pub async fn tenant_reset_preview(
 ) -> Result<Json<TenantResetPreviewOutput>, RouteError> {
     let tenant_id = own_tenant(&claims, &body.tenant_id)?;
     let slug = tenant_slug(&tenant_id).await?;
-    let preview = tenant_reset::preview(&tenant_id).await.map_err(internal)?;
+    let mut preview =
+        tenant_reset::preview(&tenant_id).await.map_err(internal)?;
+    if !may_delete_tenants(&claims) {
+        preview = without_tenant_deletion(preview);
+    }
     Ok(Json(TenantResetPreviewOutput {
         preview,
         slug,
@@ -218,6 +247,13 @@ pub async fn reset_tenant_f(
         return Err((
             Status::Conflict,
             serde_json::to_string(&blocking).map_err(internal)?,
+        ));
+    }
+    if !preview.tenants_to_delete.is_empty() && !may_delete_tenants(&claims) {
+        return Err((
+            Status::Forbidden,
+            "Deleting the other tenants needs the tenant deletion permission"
+                .to_string(),
         ));
     }
     let Some(delete_tenants) = confirmed_tenants_to_delete(
@@ -306,6 +342,51 @@ mod tests {
             cast_ballots: 0,
             sealed_ballots: 0,
         }
+    }
+
+    #[test]
+    fn deleting_other_tenants_takes_the_tenant_deletion_permission() {
+        let reset_only = reset_admin(CALLER_TENANT_ID);
+        assert!(!may_delete_tenants(&reset_only));
+        let both = admin_claims(
+            CALLER_TENANT_ID,
+            &[
+                &Permissions::TENANT_RESET.to_string(),
+                &Permissions::TENANT_DELETE.to_string(),
+            ],
+        );
+        assert!(may_delete_tenants(&both));
+    }
+
+    #[test]
+    fn without_the_permission_the_preview_hides_the_tenants_and_refuses() {
+        let preview = Preview {
+            enabled: true,
+            has_baseline: true,
+            baseline_captured_at: None,
+            resetting: false,
+            election_events: vec![],
+            rows: Default::default(),
+            cast_ballots: 0,
+            sealed_ballots: 0,
+            refusals: vec![],
+            erase_ballots_phrase: ERASE_BALLOTS_PHRASE,
+            tenants_to_delete: vec![to_delete("a", "alpha")],
+        };
+        let hidden = without_tenant_deletion(preview.clone());
+        assert!(hidden.tenants_to_delete.is_empty());
+        assert_eq!(
+            hidden.refusals,
+            [Refusal::MissingPermission {
+                permission: "tenant-delete".into()
+            }]
+        );
+        // Nothing to delete: nothing to refuse.
+        let alone = Preview {
+            tenants_to_delete: vec![],
+            ..preview
+        };
+        assert_eq!(without_tenant_deletion(alone.clone()), alone);
     }
 
     #[test]

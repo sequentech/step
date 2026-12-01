@@ -122,6 +122,8 @@ const englishTranslation = {
                     other_tenant: "Tenant {{tenant}}: {{reason}}",
                     operator_provisioned:
                         "The deployment's operator set it up ({{tables}}), so it can't be deleted.",
+                    missing_permission:
+                        "Deleting the other tenants needs the {{permission}} permission, which you don't have.",
                     tenants_changed:
                         "Tenants were created since you confirmed which ones the reset deletes. Open the reset again.",
                     no_baseline:

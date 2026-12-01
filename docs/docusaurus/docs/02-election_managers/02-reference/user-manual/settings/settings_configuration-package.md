@@ -118,6 +118,7 @@ The dialog lists every reason that applies:
 | Tenant *slug*: a reason above. | A tenant that the administration tenant's reset deletes can't be deleted now, for that reason. |
 | Tenant *slug*: the deployment's operator set it up. | The operator provisioned rows for that tenant (such as its signing requirement), which nothing deletes. Ask the operator. |
 | Tenants were created since you confirmed which ones the reset deletes. | Open the reset again and confirm the new list. |
+| Deleting the other tenants needs the tenant-delete permission. | The administration tenant's reset deletes tenants, so it needs the permission that deleting a tenant needs, besides the reset permission. |
 | No pre-import state was recorded for this tenant. | The first package was imported before resets existed, or the tenant already had an election event when its first package was uploaded. Such a tenant can't be reset. |
 | Nothing was imported into this tenant yet. | There is nothing to reset. |
 | Wait for the running task to finish. | Another task of the tenant is running. Try again when it ends. |
