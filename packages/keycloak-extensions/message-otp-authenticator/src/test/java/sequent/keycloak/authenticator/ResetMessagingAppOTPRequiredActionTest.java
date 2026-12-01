@@ -1076,4 +1076,88 @@ class ResetMessagingAppOTPRequiredActionTest {
     verify(email, times(1)).send(any(), eq(NEW_EMAIL), anyString(), anyString(), any());
     verify(email).send(any(), eq(NEW_EMAIL), eq("Synthetic Commission: your code"), any(), any());
   }
+
+  /** A voter with no contact on file yet saves the address, and no old contact gets a notice. */
+  @Test
+  void aVoterWithNoContactYetSavesTheAddressWithoutANotice() throws Exception {
+    EmailSenderProvider email = keycloakEmail();
+    accountEmail(null);
+    when(user.getFirstAttribute(MessageOTPAuthenticator.MOBILE_NUMBER_FIELD)).thenReturn(null);
+    enter(MessageChannel.EMAIL, NEW_EMAIL);
+    submitCode(notes.get(Utils.CODE));
+
+    verify(user).setEmail(NEW_EMAIL);
+    verify(context).success();
+    verify(email, times(1)).send(any(), anyString(), anyString(), anyString(), any());
+  }
+
+  /** A resent email code goes to the entered address again, and that code saves it. */
+  @Test
+  void aResentEmailCodeGoesToTheEnteredAddress() throws Exception {
+    EmailSenderProvider email = keycloakEmail();
+    enter(MessageChannel.EMAIL, NEW_EMAIL);
+
+    resendTimerElapsed();
+    parameters.clear();
+    parameters.putSingle("resend", "true");
+    action.processAction(context);
+
+    verify(email, times(2)).send(any(), eq(NEW_EMAIL), anyString(), anyString(), any());
+    verify(email, never()).send(any(), eq(ACCOUNT_EMAIL), anyString(), anyString(), any());
+    submitCode(notes.get(Utils.CODE));
+    verify(user).setEmail(NEW_EMAIL);
+    verify(context).success();
+  }
+
+  /** After changing the contact, another address gets its own code; the first is never saved. */
+  @Test
+  void anotherAddressAfterChangingTheContactGetsItsOwnCode() throws Exception {
+    EmailSenderProvider email = keycloakEmail();
+    enter(MessageChannel.EMAIL, "first.try@example.test");
+    parameters.clear();
+    parameters.putSingle("changeValue", "true");
+    action.processAction(context);
+    assertNull(notes.get("email"));
+
+    resendTimerElapsed();
+    enter(MessageChannel.EMAIL, NEW_EMAIL);
+    verify(email).send(any(), eq(NEW_EMAIL), anyString(), anyString(), any());
+    submitCode(notes.get(Utils.CODE));
+
+    verify(user).setEmail(NEW_EMAIL);
+    verify(user, never()).setEmail("first.try@example.test");
+    verify(context).success();
+  }
+
+  /** An email entry changed to SMS saves the number and leaves the account's email alone. */
+  @Test
+  void anEmailEntryChangedToSmsSavesNoEmail() throws Exception {
+    keycloakEmail();
+    enter(MessageChannel.EMAIL, NEW_EMAIL);
+    parameters.clear();
+    parameters.putSingle("changeValue", "true");
+    action.processAction(context);
+
+    resendTimerElapsed();
+    enter(MessageChannel.SMS, NEW_NUMBER);
+    submitCode(notes.get(Utils.CODE));
+
+    verifyReplacedWith(MessageChannel.SMS);
+    verify(user).setSingleAttribute(MessagingAttributes.MESSAGE_NUMBER, NEW_NUMBER);
+    verify(user, never()).setEmail(any());
+    verify(user, never()).setEmailVerified(anyBoolean());
+    verify(context).success();
+  }
+
+  /** The address is looked up as saved, in lower case, so another case is the same address. */
+  @Test
+  void anAddressAnotherAccountUsesIsRefusedInAnyCase() throws Exception {
+    keycloakEmail();
+    anotherAccountWith(NEW_EMAIL);
+    enter(MessageChannel.EMAIL, "NEW.Address@EXAMPLE.test");
+    submitCode(notes.get(Utils.CODE));
+
+    verify(form).setError("resetAppOtp.auth.error.maxReceiverReuse");
+    verifyNothingSaved();
+  }
 }
