@@ -99,9 +99,13 @@ async fn delete_election_event(
     .await
 }
 
+/// Acknowledged only after it runs: workers start without `--acks-late`,
+/// so without this a worker killed mid-delete loses the message and the
+/// task stays `IN_PROGRESS`. Running it again is safe, see
+/// [`delete_election_event`].
 #[instrument(err)]
 #[wrap_map_err::wrap_map_err(TaskError)]
-#[celery::task]
+#[celery::task(acks_late = true)]
 pub async fn delete_election_event_t(
     tenant_id: String,
     election_event_id: String,
@@ -120,4 +124,15 @@ pub async fn delete_election_event_t(
         }
     };
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::delete_election_event_t;
+    use celery::task::Task;
+
+    #[test]
+    fn election_event_deletes_ack_only_after_execution() {
+        assert_eq!(delete_election_event_t::DEFAULTS.acks_late, Some(true));
+    }
 }
