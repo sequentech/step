@@ -582,23 +582,14 @@ mod tests {
             serde_json::from_value(value).unwrap()
         };
         let upload = read(json!({"document_id": "d", "name": "Plan"}));
-        assert_eq!(
-            upload.source().unwrap(),
-            PackageSource::Upload("d")
-        );
+        assert_eq!(upload.source().unwrap(), PackageSource::Upload("d"));
         let applied = read(json!({"applied_task_id": "t", "name": "P"}));
-        assert_eq!(
-            applied.source().unwrap(),
-            PackageSource::Applied("t")
-        );
+        assert_eq!(applied.source().unwrap(), PackageSource::Applied("t"));
         // Hasura sends absent optional arguments as null.
         let nulls = read(json!({
             "document_id": null, "applied_task_id": "t", "name": "Plan",
         }));
-        assert_eq!(
-            nulls.source().unwrap(),
-            PackageSource::Applied("t")
-        );
+        assert_eq!(nulls.source().unwrap(), PackageSource::Applied("t"));
         for ambiguous in [
             json!({"name": "Plan"}),
             json!({

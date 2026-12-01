@@ -311,7 +311,10 @@ fn a_document_settings_applied_must_still_hold_that_package() {
     assert!(bound_to_applied(Some(&digest.to_uppercase()), applied).is_ok());
     match bound_to_applied(Some(&digest), b"PK another package") {
         Err(PackageScheduleError::Refused(message)) => {
-            assert!(message.contains("no longer holds the package applied"), "{message}")
+            assert!(
+                message.contains("no longer holds the package applied"),
+                "{message}"
+            )
         }
         other => panic!("expected a refusal, got {other:?}"),
     }
