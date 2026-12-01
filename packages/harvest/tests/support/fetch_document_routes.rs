@@ -12,11 +12,11 @@ use rocket::http::Status;
 use sequent_core::types::permissions::Permissions;
 use serde_json::{json, Value};
 use tokio_postgres::error::SqlState;
-use windmill::postgres::tally_provenance::{self, TallyDocumentProvenance};
 use windmill::postgres::document::{
     self as documents, DocumentPostScope, DocumentScopeError,
 };
 use windmill::postgres::rendered_document_source;
+use windmill::postgres::tally_provenance::{self, TallyDocumentProvenance};
 
 fn reader(event: &Event, permissions: &[Permissions]) -> Claims {
     Claims::new(&event.tenant_id, "document-reader").roles(permissions)
@@ -1179,6 +1179,11 @@ async fn render_and_complete(
     let source = kwargs["document_id"].as_str().expect("a source");
     let mut db = services.hasura.get().await.expect("a connection");
     let tx = db.transaction().await.expect("a transaction");
+    // As the worker does, the source must still be of its event.
+    documents::get_document_post_scope(&tx, &event.tenant_id, source, Some(event_id))
+        .await
+        .expect("the source's scope is read")
+        .expect("the source is of its event");
     // The worker binds the queued tally again, from the tally's records:
     // the results events that list the report, by tenant and id.
     let listed = tally_provenance::get_document_tally_bindings(
@@ -1245,7 +1250,9 @@ async fn a_pdf_rendered_from_a_posts_report_is_fetched_only_within_its_post() {
 /// A render is bound to the results event that lists its report, not to a
 /// newer results event of the report's session, nor to the one a newer
 /// execution of it names; and its PDF is fetched only within the report's
-/// Post.
+/// Post. A regression guard: the newer results event here does not list the
+/// report, so this also held before; a second results event that lists it is
+/// refused, as a_report_two_results_events_list_is_not_rendered checks.
 #[rocket::async_test]
 async fn a_render_uses_its_reports_own_results_and_its_pdf_keeps_its_post() {
     let services = Services::on_test_database().await;

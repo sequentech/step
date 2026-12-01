@@ -263,9 +263,10 @@ pub async fn post_tally_task_impl(
 
     let tally_path: tempfile::TempDir = extract_archive_to_temp_dir(tar_gz_file.path(), false)?;
 
-    // The options of the results event this run holds, which its SQLite
-    // was checked against above: never re-read from the session's last
-    // execution.
+    // The options of the results event this run holds (from the execution
+    // it started from, checked against that execution's SQLite). This is no
+    // stronger than the execution row, which admin-user may edit. Binding it
+    // to tally_results_provenance for tally_session_id is follow-up work.
     let pdf_options = get_results_event_pdf_config(
         &hasura_transaction,
         &tenant_id,

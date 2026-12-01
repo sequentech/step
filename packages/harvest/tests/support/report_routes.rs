@@ -310,7 +310,10 @@ async fn edited_or_fabricated_tally_rows_neither_bind_nor_unbind_a_report() {
 /// The archive a render takes its PDF options from is the results event that
 /// lists the report, as the tally worker recorded it for the report's
 /// session: not a newer results event of that session, nor the one a newer
-/// or fabricated execution of it names.
+/// or fabricated execution of it names. A regression guard: the newer results
+/// event here does not list the report, so this also held before; a second
+/// results event that lists it is refused, as
+/// a_report_two_results_events_list_is_not_rendered checks.
 #[rocket::async_test]
 async fn a_newer_execution_does_not_change_the_results_a_render_uses() {
     let services = Services::on_test_database().await;
