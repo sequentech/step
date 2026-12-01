@@ -300,30 +300,28 @@ impl Client {
     /// Deletes a database if the server has it, loaded or not, and fails if
     /// the delete does. Unlike [`Self::delete_database`], a database left
     /// unloaded by an earlier run that stopped before deleting it is still
-    /// deleted, so running this again finishes the job.
+    /// deleted, so running this again finishes the job. It does not list the
+    /// databases first: while one is unloaded, the server fails to list any.
     #[instrument]
     pub async fn delete_database_if_exists(&mut self, database_name: &str) -> Result<()> {
-        let databases = self.list_databases().await?;
-        let Some(database) = databases
-            .get_ref()
-            .databases
-            .iter()
-            .find(|database| database.name == database_name)
-        else {
-            info!("database {database_name} is already deleted");
-            return Ok(());
-        };
-
-        if database.loaded {
-            let unload_db_request = self
-                .get_request(UnloadDatabaseRequest {
-                    database: database_name.to_string(),
-                })
-                .map_err(|err| anyhow!("Error generating the unload db request: {err:?}"))?;
-            self.client
-                .unload_database(unload_db_request)
-                .await
-                .map_err(|err| anyhow!("Error unloading the database, status = {err:?}"))?;
+        let unload_db_request = self
+            .get_request(UnloadDatabaseRequest {
+                database: database_name.to_string(),
+            })
+            .map_err(|err| anyhow!("Error generating the unload db request: {err:?}"))?;
+        if let Err(err) = self.client.unload_database(unload_db_request).await {
+            match unload_error_outcome(err.message()) {
+                UnloadErrorOutcome::Missing => {
+                    info!("database {database_name} is already deleted");
+                    return Ok(());
+                }
+                UnloadErrorOutcome::AlreadyUnloaded => {
+                    info!("database {database_name} is already unloaded");
+                }
+                UnloadErrorOutcome::Failed => {
+                    return Err(anyhow!("Error unloading the database, status = {err:?}"));
+                }
+            }
         }
 
         let delete_db_request = self
@@ -331,11 +329,15 @@ impl Client {
                 database: database_name.to_string(),
             })
             .map_err(|err| anyhow!("Error generating the delete db request: {err:?}"))?;
-        self.client
-            .delete_database(delete_db_request)
-            .await
-            .map_err(|err| anyhow!("Error deleting the database, status = {err:?}"))?;
-        info!("database {database_name} deleted");
+        match self.client.delete_database(delete_db_request).await {
+            Ok(_) => info!("database {database_name} deleted"),
+            Err(err) if err.message() == DATABASE_DOES_NOT_EXIST => {
+                info!("database {database_name} is already deleted");
+            }
+            Err(err) => {
+                return Err(anyhow!("Error deleting the database, status = {err:?}"));
+            }
+        }
         Ok(())
     }
 
@@ -357,5 +359,47 @@ impl Client {
         debug!("grpc-open-session-response={close_session_response:?}");
         self.session_id = None;
         Ok(())
+    }
+}
+
+/// The server's message for a database it doesn't have.
+const DATABASE_DOES_NOT_EXIST: &str = "database does not exist";
+/// The server's message when unloading a database that is already unloaded.
+const DATABASE_ALREADY_CLOSED: &str = "already closed";
+
+#[derive(Debug, PartialEq, Eq)]
+enum UnloadErrorOutcome {
+    Missing,
+    AlreadyUnloaded,
+    Failed,
+}
+
+/// What an error unloading a database before deleting it means.
+fn unload_error_outcome(message: &str) -> UnloadErrorOutcome {
+    match message {
+        DATABASE_DOES_NOT_EXIST => UnloadErrorOutcome::Missing,
+        DATABASE_ALREADY_CLOSED => UnloadErrorOutcome::AlreadyUnloaded,
+        _ => UnloadErrorOutcome::Failed,
+    }
+}
+
+#[cfg(test)]
+mod delete_database_tests {
+    use super::{unload_error_outcome, UnloadErrorOutcome};
+
+    #[test]
+    fn unload_errors_tell_a_missing_database_from_an_unloaded_one() {
+        assert_eq!(
+            unload_error_outcome("database does not exist"),
+            UnloadErrorOutcome::Missing
+        );
+        assert_eq!(
+            unload_error_outcome("already closed"),
+            UnloadErrorOutcome::AlreadyUnloaded
+        );
+        assert_eq!(
+            unload_error_outcome("permission denied"),
+            UnloadErrorOutcome::Failed
+        );
     }
 }
