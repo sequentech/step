@@ -76,7 +76,10 @@ pub async fn download_recorded_sqlite(
     .await?
     .ok_or_else(|| anyhow!("Can't find document {}", sqlite_document_id))?;
     if document.id != sqlite_document_id {
-        return Err(anyhow!("Document {} is not the recorded SQLite", document.id));
+        return Err(anyhow!(
+            "Document {} is not the recorded SQLite",
+            document.id
+        ));
     }
 
     get_document_as_temp_file(tenant_id, &document).await
