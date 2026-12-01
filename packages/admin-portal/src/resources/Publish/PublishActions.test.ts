@@ -178,7 +178,7 @@ describe("Post publication and voting actions", () => {
         expect(onGenerate).not.toHaveBeenCalled()
     })
 
-    it.each(["OPEN", "PAUSED", "NOT_STARTED"])(
+    it.each(["OPEN", "PAUSED"])(
         "with Seal at close offers stopping a channel the Post doesn't enable that is %s",
         (status) => {
             mockEventPresentation = {ballot_box_seal_policy: "seal-at-close"}
@@ -186,6 +186,33 @@ describe("Post publication and voting actions", () => {
             expect(kioskItem().getAttribute("aria-disabled")).not.toBe("true")
         }
     )
+    it("with Seal at close doesn't offer stopping a channel the Post doesn't enable that never started", () => {
+        mockEventPresentation = {ballot_box_seal_policy: "seal-at-close"}
+        renderPost(info(false, "NOT_STARTED"))
+        expect(kioskItem().getAttribute("aria-disabled")).toBe("true")
+    })
+    it("with Seal at close offers stopping a channel the Post doesn't enable that ran", () => {
+        mockEventPresentation = {ballot_box_seal_policy: "seal-at-close"}
+        renderPost(info(false, "NOT_STARTED"), {
+            electionStatus: {
+                kiosk_voting_period_dates: {first_started_at: "2026-12-01T10:00:00Z"},
+            } as PublishActionsProps["electionStatus"],
+        })
+        expect(kioskItem().getAttribute("aria-disabled")).not.toBe("true")
+    })
+    it("with Seal at close offers stopping an enabled channel that never started", () => {
+        mockEventPresentation = {ballot_box_seal_policy: "seal-at-close"}
+        renderPost(info(true, "NOT_STARTED"))
+        expect(kioskItem().getAttribute("aria-disabled")).not.toBe("true")
+    })
+    it("with Seal at close disables Stop Voting once the only enabled channel is closed", () => {
+        mockEventPresentation = {ballot_box_seal_policy: "seal-at-close"}
+        renderPost(info(false, "NOT_STARTED"), {onlineModeEnabled: info(true, "CLOSED")})
+        const stop = screen.getByRole("button", {
+            name: "publish.action.stopVotingPeriod",
+        }) as HTMLButtonElement
+        expect(stop.disabled).toBe(true)
+    })
     it("with Seal at close doesn't offer stopping a CLOSED channel", () => {
         mockEventPresentation = {ballot_box_seal_policy: "seal-at-close"}
         renderPost(info(false, "CLOSED"))
@@ -206,7 +233,8 @@ describe("Post publication and voting actions", () => {
     })
     it("explains a Stop after which no channel counts for the seal (N2)", () => {
         mockEventPresentation = {ballot_box_seal_policy: "seal-at-close"}
-        renderPost(info(false, "NOT_STARTED"), {onlineModeEnabled: info(false, "NOT_STARTED")})
+        // Open without a start date (none in the status): once CLOSED it no longer counts.
+        renderPost(info(false, "OPEN"), {onlineModeEnabled: info(false, "NOT_STARTED")})
         fireEvent.click(kioskItem())
         const text = screen.getByRole("dialog").textContent ?? ""
         expect(text).toContain("publish.dialog.sealNoChannel")
