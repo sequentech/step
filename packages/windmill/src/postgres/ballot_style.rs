@@ -118,11 +118,12 @@ impl BallotStyleWriter {
         ballot_publication_id: Uuid,
         batch_size: usize,
     ) -> Self {
+        let batch_size = batch_size.max(1);
         BallotStyleWriter {
             tenant_id,
             election_event_id,
             ballot_publication_id,
-            batch_size: batch_size.max(1),
+            batch_size,
             pending: Vec::with_capacity(batch_size),
         }
     }
@@ -337,7 +338,7 @@ mod tests {
 
     const BALLOT_STYLE_TABLE: &str = r#"
         CREATE SCHEMA IF NOT EXISTS sequent_backend;
-        CREATE TABLE sequent_backend.ballot_style (
+        CREATE TABLE IF NOT EXISTS sequent_backend.ballot_style (
             id UUID PRIMARY KEY,
             tenant_id UUID NOT NULL,
             election_event_id UUID NOT NULL,

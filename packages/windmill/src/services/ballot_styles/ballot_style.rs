@@ -482,6 +482,7 @@ fn publication_needs_generation(publication: &BallotPublication) -> AnyhowResult
 #[cfg(test)]
 mod generation_tests {
     use super::*;
+    use std::sync::Once;
 
     fn publication() -> BallotPublication {
         serde_json::from_value(serde_json::json!({
@@ -636,29 +637,41 @@ mod generation_tests {
         assert_eq!(sorted(inputs.keys().copied()), ["e1", "e2"]);
     }
 
-    fn area_styles(event: &Event, area_id: &str) -> Vec<(NewBallotStyle, serde_json::Value)> {
-        if std::env::var("DEMO_PUBLIC_KEY").is_err() {
-            std::env::set_var("DEMO_PUBLIC_KEY", "demo-public-key");
-        }
+    fn voter_event(presentation: serde_json::Value) -> ElectionEvent {
+        row(serde_json::json!({
+            "id": "event", "is_archived": false, "encryption_protocol": "RSA_ElGamal",
+            "presentation": presentation
+        }))
+    }
+
+    fn build_styles(
+        event: &Event,
+        area_id: &str,
+        voter_event: &ElectionEvent,
+    ) -> Result<Vec<NewBallotStyle>> {
+        // Without a keys ceremony every style falls back to this variable.
+        static DEMO_PUBLIC_KEY: Once = Once::new();
+        DEMO_PUBLIC_KEY.call_once(|| std::env::set_var("DEMO_PUBLIC_KEY", "demo-public-key"));
         let index = index(event);
         let area: Area = row(serde_json::json!({ "id": area_id }));
-        let voter_event: ElectionEvent = row(serde_json::json!({
-            "id": "event", "is_archived": false, "encryption_protocol": "RSA_ElGamal"
-        }));
         area_ballot_styles(
             &area,
             &index,
-            &voter_event,
+            voter_event,
             &event.contests,
             &index.election_inputs(&[], &[]),
         )
-        .unwrap()
-        .into_iter()
-        .map(|style| {
-            let eml = serde_json::from_str(&style.ballot_eml).unwrap();
-            (style, eml)
-        })
-        .collect()
+    }
+
+    fn area_styles(event: &Event, area_id: &str) -> Vec<(NewBallotStyle, serde_json::Value)> {
+        build_styles(event, area_id, &voter_event(serde_json::Value::Null))
+            .unwrap()
+            .into_iter()
+            .map(|style| {
+                let eml = serde_json::from_str(&style.ballot_eml).unwrap();
+                (style, eml)
+            })
+            .collect()
     }
 
     fn ids(values: &serde_json::Value) -> Vec<&str> {
@@ -704,6 +717,38 @@ mod generation_tests {
         );
         assert_eq!(ids(&eml["contests"]), ["child-e2"]);
         assert_ne!(styles[0].0.id, styles[1].0.id);
+    }
+
+    #[test]
+    fn an_election_gets_the_public_key_of_its_keys_ceremony() {
+        let mut event = event();
+        event.elections[0].keys_ceremony_id = Some("ceremony".into());
+        let ceremony: KeysCeremony = row(serde_json::json!({
+            "id": "ceremony", "trustee_ids": [], "threshold": 2,
+            "status": {"public_key": "ceremony-key", "logs": [], "trustees": []}
+        }));
+        let inputs = index(&event).election_inputs(&[], &[ceremony]);
+        assert_eq!(inputs["e1"].public_key.as_deref(), Some("ceremony-key"));
+        assert_eq!(inputs["e2"].public_key, None);
+    }
+
+    #[test]
+    fn a_multi_contest_style_over_the_ballot_size_limit_is_an_error() {
+        let mut event = event();
+        if let Some(contest) = event.contests.iter_mut().find(|c| c.id == "leaf-e1") {
+            contest.max_votes = Some(300);
+        }
+        event.candidates.extend((0..300).map(|i| -> Candidate {
+            row(serde_json::json!({"id": format!("many-{i}"), "contest_id": "leaf-e1"}))
+        }));
+        let presentation = serde_json::json!({"contest_encryption_policy": "multiple-contests"});
+        let error = build_styles(&event, "leaf", &voter_event(presentation)).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("exceeding the 29-byte ballot size limit"),
+            "{error}"
+        );
     }
 
     #[test]

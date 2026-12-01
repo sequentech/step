@@ -186,6 +186,69 @@ async fn a_failed_put_fails_without_reading_back() {
     assert_eq!(reads, 0);
 }
 
+/// Records the headers of the request about to be sent, then stops it.
+#[derive(Debug, Default, Clone)]
+struct RequestHeaders(std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>);
+
+impl aws_sdk_s3::config::Intercept for RequestHeaders {
+    fn name(&self) -> &'static str {
+        "RequestHeaders"
+    }
+
+    fn read_before_transmit(
+        &self,
+        context: &aws_sdk_s3::config::interceptors::BeforeTransmitInterceptorContextRef<'_>,
+        _: &aws_sdk_s3::config::RuntimeComponents,
+        _: &mut aws_sdk_s3::config::ConfigBag,
+    ) -> Result<(), aws_sdk_s3::error::BoxError> {
+        if let Ok(mut headers) = self.0.lock() {
+            *headers = context
+                .request()
+                .headers()
+                .iter()
+                .map(|(name, value)| (name.to_lowercase(), value.to_string()))
+                .collect();
+        }
+        Err("request recorded".into())
+    }
+}
+
+/// A PUT that succeeds is not read back, so it must ask the store to check
+/// the body's SHA-256 and to refuse an overwrite.
+#[tokio::test]
+async fn an_upload_sends_its_checksum_and_refuses_to_overwrite() {
+    use aws_sdk_s3::config::{BehaviorVersion, Credentials, Region};
+    use base64::Engine;
+    use sha2::Digest;
+
+    let recorded = RequestHeaders::default();
+    let config = aws_sdk_s3::Config::builder()
+        .behavior_version(BehaviorVersion::latest())
+        .region(Region::new("us-east-1"))
+        .endpoint_url("http://127.0.0.1:1")
+        .force_path_style(true)
+        .credentials_provider(Credentials::new("test", "test", None, None, "test"))
+        .interceptor(recorded.clone())
+        .build();
+    let value = json!({"id": "style"});
+
+    assert!(upload(&Client::from_conf(config), "bucket", "key", &value)
+        .await
+        .is_err());
+
+    let bytes = serde_json::to_vec(&value).unwrap();
+    let checksum = base64::engine::general_purpose::STANDARD.encode(sha2::Sha256::digest(&bytes));
+    let headers = recorded.0.lock().unwrap().clone();
+    let header = |name: &str| {
+        headers
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    };
+    assert_eq!(header("x-amz-checksum-sha256"), Some(checksum.as_str()));
+    assert_eq!(header("if-none-match"), Some("*"));
+}
+
 async fn claim(pool: &Pool, tenant: &str, event: &str, publication: &str) -> Result<PgLock> {
     let lease = PgLock {
         key: format!("create_ballot_style-{tenant}-{event}-{publication}"),
