@@ -20,6 +20,7 @@ use crate::election_config::plan_from_workbook::plan_from_workbook;
 use crate::election_config::problem::{Code, Problem, Report};
 use crate::election_config::sources::Sources;
 use crate::election_config::xlsx::read_xlsx;
+use crate::election_config::xlsx_password::unlock_workbook;
 
 /// What the bytes turned out to be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -149,6 +150,9 @@ fn looks_like_an_event(document: &serde_json::Value) -> bool {
 /// opens depends on it, so a renamed file still opens as what it is.
 pub fn open_named(bytes: &[u8], name: Option<&str>) -> Result<Opened, Report> {
     if !is_zip(bytes) {
+        // A workbook saved with a password is not a zip until it is
+        // decrypted, which takes the password this door is not given.
+        unlock_workbook(bytes, None).map_err(|error| one(error.problem()))?;
         if looks_encrypted(name) {
             return Err(refuse(
                 "this looks like an encrypted election event export. Its \
