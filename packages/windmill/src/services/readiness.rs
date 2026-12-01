@@ -272,7 +272,7 @@ fn complete_designs(approved: &[BallotDesign], published: &[DesignDigest]) -> bo
 
 /// Inspect the active publication and seals of an event in its tested role.
 pub async fn snapshot(tx: &Transaction<'_>, tenant: &str, event_id: &str) -> Result<EventEvidence> {
-    snapshot_for(tx, tenant, event_id, SnapshotScope::Tested, false).await
+    snapshot_for(tx, tenant, event_id, SnapshotScope::Tested, false, false).await
 }
 
 #[derive(Clone, Copy)]
@@ -334,12 +334,18 @@ async fn tested_publication_evidence(
     Ok((publication, expected_boxes))
 }
 
+/// `rehearsal_census`: whether the event's census evidence may be its bound
+/// rehearsal-only receipt. Only the ERT side of a read-only rehearsal passes
+/// it; strict production readiness never does, so the signed pair's receipt
+/// never stands in for an official or final-test event's independent
+/// certification.
 async fn snapshot_for(
     tx: &Transaction<'_>,
     tenant: &str,
     event_id: &str,
     scope: SnapshotScope,
     read_only: bool,
+    rehearsal_census: bool,
 ) -> Result<EventEvidence> {
     let event = election_event::get_election_event_by_id(tx, tenant, event_id).await?;
     let presentation = event.get_presentation()?.unwrap_or_default();
@@ -373,7 +379,10 @@ async fn snapshot_for(
         "SELECT count(*) FROM sequent_backend.tally_session WHERE tenant_id = $1 AND election_event_id = $2",
         &[&Uuid::parse_str(tenant)?, &Uuid::parse_str(event_id)?],
     ).await?.try_get(0)?;
-    let voters = voter_import::latest_voter_import(tx, tenant, event_id).await?;
+    let mut voters = voter_import::latest_voter_import(tx, tenant, event_id).await?;
+    if voters.is_none() && rehearsal_census {
+        voters = bound_rehearsal_receipt(tx, tenant, event_id).await?;
+    }
     let pending_import: bool = tx.query_one(
         "SELECT EXISTS (SELECT 1 FROM sequent_backend.tasks_execution WHERE tenant_id = $1 AND election_event_id = $2 AND type = 'IMPORT_USERS' AND execution_status = 'IN_PROGRESS')",
         &[&Uuid::parse_str(tenant)?, &Uuid::parse_str(event_id)?],
@@ -476,7 +485,7 @@ pub async fn verify(
     actor: &AuditActor,
 ) -> Result<ReadinessReport> {
     let evidence = ReadinessEvidence {
-        official: snapshot_for(tx, tenant, official, SnapshotScope::Official, false)
+        official: snapshot_for(tx, tenant, official, SnapshotScope::Official, false, false)
             .await
             .context(ReadinessStage::OfficialEvidence)?,
         tested: snapshot(tx, tenant, tested)
@@ -537,6 +546,80 @@ async fn lock_read_only(
     Ok(())
 }
 
+/// What a rehearsal-only census receipt signs: its purpose, the event and its
+/// class, the exact package and the roster it imported.
+pub fn rehearsal_receipt_scope(
+    event_id: &str,
+    manifest_sha256: &str,
+    census_member: &str,
+    census_sha256: &str,
+) -> serde_json::Value {
+    serde_json::json!({
+        "purpose": "rehearsal",
+        "event_id": event_id,
+        "event_class": "ert",
+        "manifest_sha256": manifest_sha256,
+        "census_member": census_member,
+        "census_sha256": census_sha256,
+    })
+}
+
+/// Whether a rehearsal-only receipt is this event's: it says it is one, for
+/// this event as an ERT event, from the signed package the event was imported
+/// from (recorded there as that package's ERT companion), for the census
+/// member that package binds and with that member's signed digest, which the
+/// receipt's own declared and computed digests match.
+pub fn rehearsal_receipt_binds(
+    scope: &serde_json::Value,
+    receipt: &sequent_core::types::voter_import::VotersImportedEvidence,
+    event_id: &str,
+    manifest_sha256: &str,
+    role: Option<sequent_core::election_config::companion::CompanionRole>,
+    declared: Option<&sequent_core::election_config::companion::CompanionCensus>,
+) -> bool {
+    let Some(declared) = declared else {
+        return false;
+    };
+    let text = |key: &str| scope.get(key).and_then(serde_json::Value::as_str);
+    role == Some(sequent_core::election_config::companion::CompanionRole::Rehearsal)
+        && text("purpose") == Some("rehearsal")
+        && text("event_class") == Some("ert")
+        && text("event_id") == Some(event_id)
+        && manifest_sha256.len() == 64
+        && text("manifest_sha256") == Some(manifest_sha256)
+        && text("census_member") == Some(declared.member.as_str())
+        && text("census_sha256") == Some(declared.sha256.as_str())
+        && receipt.file_name == declared.member
+        && receipt.declared_sha256.as_deref() == Some(declared.sha256.as_str())
+        && receipt.sha256.eq_ignore_ascii_case(&declared.sha256)
+}
+
+/// The event's rehearsal-only census receipt, if it binds to the event.
+async fn bound_rehearsal_receipt(
+    tx: &Transaction<'_>,
+    tenant: &str,
+    event_id: &str,
+) -> Result<Option<sequent_core::types::voter_import::VotersImportedEvidence>> {
+    use sequent_core::election_config::companion::{companion_of, CompanionRole};
+    let Some((receipt, scope)) =
+        voter_import::latest_rehearsal_voter_import(tx, tenant, event_id).await?
+    else {
+        return Ok(None);
+    };
+    let Some((manifest, manifest_sha256)) =
+        configuration_packages::manifest_of_event(tx, tenant, event_id).await?
+    else {
+        return Ok(None);
+    };
+    let role = configuration_packages::companion_role_of_event(tx, tenant, event_id).await?;
+    let declared = companion_of(&manifest.content.companion_events, CompanionRole::Rehearsal)
+        .and_then(|companion| companion.census.as_ref());
+    Ok(
+        rehearsal_receipt_binds(&scope, &receipt, event_id, &manifest_sha256, role, declared)
+            .then_some(receipt),
+    )
+}
+
 fn rehearsal_scope(role: EventRole) -> SnapshotScope {
     match role {
         EventRole::Official => SnapshotScope::Official,
@@ -567,12 +650,26 @@ pub async fn compare_rehearsal(
         "A rehearsal comparison requires one read-only repeatable-read evidence snapshot"
     );
     let (left, right) = comparison.roles();
-    let reference_evidence = snapshot_for(tx, tenant, reference, rehearsal_scope(left), true)
-        .await
-        .context(ReadinessStage::ReferenceEvidence)?;
-    let compared_evidence = snapshot_for(tx, tenant, compared, rehearsal_scope(right), true)
-        .await
-        .context(ReadinessStage::ComparedEvidence)?;
+    let reference_evidence = snapshot_for(
+        tx,
+        tenant,
+        reference,
+        rehearsal_scope(left),
+        true,
+        left == EventRole::Ert,
+    )
+    .await
+    .context(ReadinessStage::ReferenceEvidence)?;
+    let compared_evidence = snapshot_for(
+        tx,
+        tenant,
+        compared,
+        rehearsal_scope(right),
+        true,
+        right == EventRole::Ert,
+    )
+    .await
+    .context(ReadinessStage::ComparedEvidence)?;
     Ok(evaluate_rehearsal(
         comparison,
         reference_evidence,

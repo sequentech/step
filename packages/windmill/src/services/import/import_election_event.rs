@@ -2946,33 +2946,48 @@ pub async fn process_document(
                 .await
                 .context("Failed to import voters")?;
 
-                // This event's own certified census receipt, as the
-                // standalone voter import writes one: the bytes read, the
-                // digest the signed package declares for this member's census
-                // (none without one, which readiness refuses), and the voters
-                // by area. Committed with the rest of the import or not at all.
-                let declared_sha256 = package.as_deref().and_then(|verified| {
-                    configuration_package::declared_census_sha256(
-                        member,
-                        &verified.manifest,
-                        file_name,
+                // The ERT event's rehearsal-only census receipt: what the
+                // read-only Official vs ERT rehearsal may read as its own
+                // census, bound in the signed statement to this event, its
+                // class, the exact package and the roster read. Strict
+                // production readiness never reads it, so the official event
+                // and its final test still need their independent certified
+                // import; no package receipt is written for them.
+                if member
+                    == configuration_package::PackageMember::Companion(
+                        sequent_core::election_config::companion::CompanionRole::Rehearsal,
                     )
-                });
-                crate::postgres::voter_import::stage_voter_import_receipt(
-                    hasura_transaction,
-                    &election_event_schema.tenant_id.to_string(),
-                    &election_event_schema.election_event.id,
-                    None,
-                    package_census_receipt(
-                        &package_document_id,
-                        file_name,
-                        computed_sha256,
-                        declared_sha256,
-                        summary.counts_by_area,
-                    ),
-                )
-                .await
-                .context("Failed to record the census receipt")?;
+                {
+                    if let Some(verified) = package.as_deref() {
+                        let declared_sha256 = configuration_package::declared_census_sha256(
+                            member,
+                            &verified.manifest,
+                            file_name,
+                        );
+                        let scope = crate::services::readiness::rehearsal_receipt_scope(
+                            &election_event_schema.election_event.id,
+                            &verified.manifest_sha256,
+                            file_name,
+                            declared_sha256.as_deref().unwrap_or_default(),
+                        );
+                        crate::postgres::voter_import::stage_voter_import_receipt(
+                            hasura_transaction,
+                            &election_event_schema.tenant_id.to_string(),
+                            &election_event_schema.election_event.id,
+                            None,
+                            Some(&scope),
+                            package_census_receipt(
+                                &package_document_id,
+                                file_name,
+                                computed_sha256,
+                                declared_sha256,
+                                summary.counts_by_area,
+                            ),
+                        )
+                        .await
+                        .context("Failed to record the ERT census receipt")?;
+                    }
+                }
             }
 
             if file_name.contains(&format!("{}", EDocuments::REPORTS.to_file_name())) {
