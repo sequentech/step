@@ -254,8 +254,14 @@ pub enum TallyFileReference {
     /// No tally row references the document.
     Unreferenced,
     /// An execution of the tenant, or a results event with no recorded
-    /// tally, references the document.
+    /// tally, references the document, and every such row is of the
+    /// document row's event.
     Referenced,
+    /// A row of another event than the document row's (or any row, when the
+    /// document row is of no event) references the document. The document
+    /// row's event is editable by admin-user, so this is denied: moving a
+    /// legacy file to another event must not change who may read it.
+    ReferencedFromAnotherEvent,
 }
 
 /// Why the server-written rows that list a document give it no consistent
@@ -304,6 +310,9 @@ pub fn document_post_scope(
     legacy: LegacyTallyFilePolicy,
 ) -> std::result::Result<DocumentPostScope, DocumentScopeError> {
     let scope = listed_post_scope(document_event_id, listings)?;
+    if tally_file == TallyFileReference::ReferencedFromAnotherEvent {
+        return Err(DocumentScopeError::NotTheDocumentsEvent);
+    }
     let has_posts = matches!(&scope, DocumentPostScope::Posts(posts) if !posts.is_empty());
     if has_posts || tally_file == TallyFileReference::Unreferenced {
         return Ok(scope);
@@ -525,15 +534,22 @@ pub async fn get_document_listings(
 /// or of the `documents` of a results event the tally worker never recorded
 /// (no `tally_results_provenance`). The execution rows are editable by
 /// admin-user, so this is read only to restrict a document (see
-/// [`LegacyTallyFilePolicy`]), never to open one or to give it a Post.
+/// [`LegacyTallyFilePolicy`]), never to open one or to give it a Post. A
+/// reference from a row of another event than `document_event_id` (the
+/// document row's, also editable) is reported apart, and denies.
 #[instrument(err, skip(hasura_transaction))]
 pub async fn get_tally_file_reference(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     document_id: &str,
+    document_event_id: Option<&str>,
 ) -> Result<TallyFileReference> {
     let tenant = Uuid::parse_str(tenant_id).context("Error parsing tenant_id as UUID")?;
     let document = Uuid::parse_str(document_id).context("Error parsing document_id as UUID")?;
+    // An event that is no UUID matches no row's event: any reference is then
+    // from another event, and denies.
+    let document_event: Option<Uuid> =
+        document_event_id.and_then(|id| Uuid::parse_str(id).ok());
     // Values are compared in lower case: matching more only restricts more.
     let statement = hasura_transaction
         .prepare(
@@ -545,16 +561,16 @@ pub async fn get_tally_file_reference(
                 FROM sequent_backend.rendered_document_source rs
                 WHERE rs.tenant_id = $1 AND rs.document_id = $2
             ),
-            subject_text AS (SELECT s.id::text AS id FROM subject s)
-            SELECT EXISTS (
-                SELECT 1
+            subject_text AS (SELECT s.id::text AS id FROM subject s),
+            referencing AS (
+                SELECT x.election_event_id
                 FROM sequent_backend.tally_session_execution x
                 CROSS JOIN LATERAL jsonb_path_query(x.documents, 'strict $.**') v
                 WHERE x.tenant_id = $1
                     AND jsonb_typeof(v) = 'string'
                     AND lower(v #>> '{}') IN (SELECT t.id FROM subject_text t)
-            ) OR EXISTS (
-                SELECT 1
+                UNION ALL
+                SELECT e.election_event_id
                 FROM sequent_backend.results_event e
                 CROSS JOIN LATERAL jsonb_path_query(e.documents, 'strict $.**') v
                 WHERE e.tenant_id = $1
@@ -567,19 +583,27 @@ pub async fn get_tally_file_reference(
                             AND p.election_event_id = e.election_event_id
                             AND p.results_event_id = e.id
                     )
-            ) AS referenced
+            )
+            SELECT
+                EXISTS (SELECT 1 FROM referencing) AS referenced,
+                EXISTS (
+                    SELECT 1
+                    FROM referencing r
+                    WHERE r.election_event_id IS DISTINCT FROM $3::uuid
+                ) AS from_another_event
             "#,
         )
         .await?;
     let row = hasura_transaction
-        .query_one(&statement, &[&tenant, &document])
+        .query_one(&statement, &[&tenant, &document, &document_event])
         .await
         .map_err(|err| anyhow!("Error reading the document's tally references: {err}"))?;
     let referenced: bool = row.try_get("referenced")?;
-    Ok(if referenced {
-        TallyFileReference::Referenced
-    } else {
-        TallyFileReference::Unreferenced
+    let from_another_event: bool = row.try_get("from_another_event")?;
+    Ok(match (referenced, from_another_event) {
+        (_, true) => TallyFileReference::ReferencedFromAnotherEvent,
+        (true, false) => TallyFileReference::Referenced,
+        (false, false) => TallyFileReference::Unreferenced,
     })
 }
 
@@ -597,7 +621,9 @@ pub async fn get_document_post_scope(
     document_event_id: Option<&str>,
 ) -> Result<std::result::Result<DocumentPostScope, DocumentScopeError>> {
     let listings = get_document_listings(hasura_transaction, tenant_id, document_id).await?;
-    let tally_file = get_tally_file_reference(hasura_transaction, tenant_id, document_id).await?;
+    let tally_file =
+        get_tally_file_reference(hasura_transaction, tenant_id, document_id, document_event_id)
+            .await?;
     Ok(document_post_scope(
         document_event_id,
         &listings,
@@ -1127,6 +1153,24 @@ mod document_post_scope_tests {
             assert_eq!(
                 scope_of(Some(EVENT), listings, TallyFileReference::Referenced),
                 Ok(DocumentPostScope::EventWide)
+            );
+        }
+    }
+
+    #[test]
+    fn a_reference_from_another_event_is_denied_whatever_the_listings() {
+        // Listings consistent with the document row's event, with no Post,
+        // a Post, or none at all: a reference from another event denies.
+        let posts = [listing(EVENT, Some(NORTH))];
+        let no_post = [listing(EVENT, None)];
+        for listings in [&[][..], &no_post[..], &posts[..]] {
+            assert_eq!(
+                scope_of(
+                    Some(EVENT),
+                    listings,
+                    TallyFileReference::ReferencedFromAnotherEvent
+                ),
+                Err(DocumentScopeError::NotTheDocumentsEvent)
             );
         }
     }

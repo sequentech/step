@@ -841,6 +841,49 @@ async fn a_legacy_tally_file_only_an_execution_references_is_event_wide() {
     .await;
 }
 
+/// A legacy tally file whose row is moved to another event of the tenant,
+/// where the caller holds every label, is denied: the execution that
+/// references it is of the first event, and the row's event is editable.
+#[rocket::async_test]
+async fn a_legacy_tally_file_moved_to_another_event_is_denied() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let other = rows::event_of(&services.hasura, &event.tenant_id).await;
+    let north = event.labelled_election(&services.hasura, "north").await;
+    event.labelled_election(&services.hasura, "south").await;
+    other.labelled_election(&services.hasura, "north").await;
+    let session = event
+        .tally_session(&services.hasura, &[north.clone()], "SUCCESS")
+        .await;
+    let sqlite = document(&services, &event, None).await;
+    rows::execute(
+        &services.hasura,
+        "UPDATE sequent_backend.tally_session_execution SET documents = $2
+         WHERE tally_session_id = $1",
+        &[&uuid_of(&session), &json!({"sqlite": sqlite})],
+    )
+    .await;
+    assert_event_wide_only(&services, &event, &sqlite).await;
+
+    rows::execute(
+        &services.hasura,
+        "UPDATE sequent_backend.document SET election_event_id = $2
+         WHERE id = $1",
+        &[&uuid_of(&sqlite), &Some(uuid_of(&other.election_event_id))],
+    )
+    .await;
+    assert_eq!(
+        scope_of(&services, &other, &sqlite).await,
+        Err(DocumentScopeError::NotTheDocumentsEvent)
+    );
+    assert_refused_outside_its_event(
+        &services,
+        &other,
+        &request(&other, &sqlite),
+    )
+    .await;
+}
+
 /// An archive of a legacy results event (no provenance) that no results row
 /// gives a Post is for event-wide admins only.
 #[rocket::async_test]

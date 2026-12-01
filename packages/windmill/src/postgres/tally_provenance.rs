@@ -763,8 +763,10 @@ pub const LEGACY_TALLY_POLICY: LegacyTallyPolicy = LegacyTallyPolicy::DefaultPdf
 ///
 /// The execution rows are editable by admin-user, so they are read only to
 /// restrict: removing a reference never opens a file that has provenance,
-/// as its Posts come from server-written rows. Running post-tally again, or
-/// a recount, writes provenance for the files it stores.
+/// as its Posts come from server-written rows. A reference from a row of
+/// another event than the document row's is denied. Post-tally refuses a
+/// legacy session (`LEGACY_POST_TALLY_POLICY`), so a legacy file is
+/// regenerated only by a new tally run, which records its new files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LegacyTallyFilePolicy {
     /// Only callers whose permission labels reach every election of the
