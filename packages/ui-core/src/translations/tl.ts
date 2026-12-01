@@ -771,6 +771,18 @@ const tagalogTranslation: TranslationType = {
                     },
                 },
                 "package": {
+                    "companion-of-companion": {
+                        lead: "Kasama ng isang final test",
+                        text: "Kasama ng isang final test — Pangalan ng final test ang configuration na {{external_id}}, kaya hindi ito puwedeng magdeklara ng kasamang event.",
+                    },
+                    "companion-duplicate-role": {
+                        lead: "Dobleng kasamang event",
+                        text: "Dobleng kasamang event — Higit sa isang {{role}} na kasamang event ang idinedeklara ng configuration.",
+                    },
+                    "companion-external-id": {
+                        lead: "Maling ID ng kasama",
+                        text: "Maling ID ng kasama — Dapat {{expected}} ang ID ng kasamang event, at {{actual}} ang sinasabi ng configuration.",
+                    },
                     "ambiguous-signature-member": {
                         lead: "Hindi malinaw na file ng lagda",
                         text: "Hindi malinaw na file ng lagda — Dapat eksakto ang pangalan ng file ng lagda na {{file}} at nasa pinakapangunahing folder ito ng pakete.",

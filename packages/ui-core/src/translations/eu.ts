@@ -766,6 +766,18 @@ const basqueTranslation: TranslationType = {
                     },
                 },
                 "package": {
+                    "companion-of-companion": {
+                        lead: "Azken proba baten laguntzailea",
+                        text: "Azken proba baten laguntzailea — {{external_id}} konfigurazioak azken proba baten izena du, beraz ezin du gertaera laguntzailerik adierazi.",
+                    },
+                    "companion-duplicate-role": {
+                        lead: "Gertaera laguntzaile bikoiztua",
+                        text: "Gertaera laguntzaile bikoiztua — Konfigurazioak {{role}} gertaera laguntzaile bat baino gehiago adierazten ditu.",
+                    },
+                    "companion-external-id": {
+                        lead: "Laguntzailearen identifikatzaile okerra",
+                        text: "Laguntzailearen identifikatzaile okerra — Gertaera laguntzailearen identifikatzaileak {{expected}} izan behar du, eta konfigurazioak {{actual}} dio.",
+                    },
                     "ambiguous-signature-member": {
                         lead: "Sinadura-fitxategi anbiguoa",
                         text: "Sinadura-fitxategi anbiguoa — {{file}} fitxategiak sinadura-fitxategiaren izen zehatza izan behar du, eta paketearen erroan egon behar du.",

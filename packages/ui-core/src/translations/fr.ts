@@ -772,6 +772,18 @@ const frenchTranslation: TranslationType = {
                     },
                 },
                 "package": {
+                    "companion-of-companion": {
+                        lead: "Accompagnant d’un test final",
+                        text: "Accompagnant d’un test final — La configuration {{external_id}} porte un nom de test final, elle ne peut donc pas déclarer d’événement accompagnant.",
+                    },
+                    "companion-duplicate-role": {
+                        lead: "Événement accompagnant en double",
+                        text: "Événement accompagnant en double — La configuration déclare plus d’un événement accompagnant {{role}}.",
+                    },
+                    "companion-external-id": {
+                        lead: "Identifiant d’accompagnant incorrect",
+                        text: "Identifiant d’accompagnant incorrect — L’identifiant de l’événement accompagnant doit être {{expected}}, et la configuration indique {{actual}}.",
+                    },
                     "ambiguous-signature-member": {
                         lead: "Fichier de signature ambigu",
                         text: "Fichier de signature ambigu — {{file}} doit porter le nom exact du fichier de signature et se trouver à la racine du paquet.",

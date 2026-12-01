@@ -767,6 +767,18 @@ const catalanTranslation: TranslationType = {
                     },
                 },
                 "package": {
+                    "companion-of-companion": {
+                        lead: "Acompanyant d'una prova final",
+                        text: "Acompanyant d'una prova final — La configuració {{external_id}} té nom de prova final, així que no pot declarar un esdeveniment acompanyant.",
+                    },
+                    "companion-duplicate-role": {
+                        lead: "Esdeveniment acompanyant duplicat",
+                        text: "Esdeveniment acompanyant duplicat — La configuració declara més d'un esdeveniment acompanyant {{role}}.",
+                    },
+                    "companion-external-id": {
+                        lead: "Identificador d'acompanyant incorrecte",
+                        text: "Identificador d'acompanyant incorrecte — L'identificador de l'esdeveniment acompanyant ha de ser {{expected}}, i la configuració indica {{actual}}.",
+                    },
                     "ambiguous-signature-member": {
                         lead: "Fitxer de signatura ambigu",
                         text: "Fitxer de signatura ambigu — {{file}} ha de tenir el nom exacte del fitxer de signatura i estar a l'arrel del paquet.",

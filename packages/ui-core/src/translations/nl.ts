@@ -767,6 +767,18 @@ const dutchTranslation: TranslationType = {
                     },
                 },
                 "package": {
+                    "companion-of-companion": {
+                        lead: "Begeleider van een eindtest",
+                        text: "Begeleider van een eindtest — Configuratie {{external_id}} heeft de naam van een eindtest en kan dus geen begeleidend evenement declareren.",
+                    },
+                    "companion-duplicate-role": {
+                        lead: "Dubbel begeleidend evenement",
+                        text: "Dubbel begeleidend evenement — De configuratie declareert meer dan één begeleidend {{role}}-evenement.",
+                    },
+                    "companion-external-id": {
+                        lead: "Verkeerde begeleider-ID",
+                        text: "Verkeerde begeleider-ID — De ID van het begeleidende evenement moet {{expected}} zijn, en de configuratie zegt {{actual}}.",
+                    },
                     "ambiguous-signature-member": {
                         lead: "Onduidelijk ondertekeningsbestand",
                         text: "Onduidelijk ondertekeningsbestand — {{file}} moet de exacte naam van het ondertekeningsbestand hebben en in de hoofdmap van het pakket staan.",

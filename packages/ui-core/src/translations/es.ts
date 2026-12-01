@@ -769,6 +769,18 @@ const spanishTranslation: TranslationType = {
                     },
                 },
                 "package": {
+                    "companion-of-companion": {
+                        lead: "Acompañante de una prueba final",
+                        text: "Acompañante de una prueba final — La configuración {{external_id}} tiene nombre de prueba final, así que no puede declarar un evento acompañante.",
+                    },
+                    "companion-duplicate-role": {
+                        lead: "Evento acompañante duplicado",
+                        text: "Evento acompañante duplicado — La configuración declara más de un evento acompañante {{role}}.",
+                    },
+                    "companion-external-id": {
+                        lead: "Identificador de acompañante incorrecto",
+                        text: "Identificador de acompañante incorrecto — El identificador del evento acompañante debe ser {{expected}}, y la configuración indica {{actual}}.",
+                    },
                     "ambiguous-signature-member": {
                         lead: "Archivo de firma ambiguo",
                         text: "Archivo de firma ambiguo — {{file}} debe usar el nombre exacto del archivo de firma y estar en la raíz del paquete.",
