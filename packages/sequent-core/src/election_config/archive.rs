@@ -94,6 +94,22 @@ pub fn layout(bundle: &Bundle) -> Layout {
         ));
     }
 
+    // The ERT event's own census, beside the official one and named apart from
+    // it: the census rule (`package_contract::is_census_member`) never matches
+    // it, so the official import never reads it, and the importer gives it to
+    // the ERT event alone.
+    if let Some(ert) = bundle.ert_voters.as_ref().filter(|ert| !ert.is_empty())
+    {
+        importable.push(Artifact::csv(
+            member::file_name(
+                super::companion::ERT_CENSUS_MEMBER_STEM,
+                suffix,
+                "csv",
+            ),
+            ert,
+        ));
+    }
+
     // The scheduled-events member is the JSON-in-CSV shape, always written even
     // when empty: the voting window lives here, so an absent file and an empty one
     // should not be told apart by whether the source had a sheet.

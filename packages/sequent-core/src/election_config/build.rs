@@ -405,6 +405,11 @@ pub struct Bundle {
     /// `export_voters-<id>.csv`.
     pub voters: PlainTable,
 
+    /// The ERT event's census, `ert_census-<id>.csv`, from the synthetic
+    /// voters of the `ErtVoters` sheet; `None` without any. Never part of
+    /// `voters`, and named so the official import never reads it.
+    pub ert_voters: Option<PlainTable>,
+
     /// `export_scheduled_events-<id>.csv`, the JSON-in-CSV member.
     ///
     /// Where the voting window actually lives: `scheduled_events` in the JSON
@@ -467,7 +472,6 @@ pub fn build(
     sources: &Sources,
 ) -> Result<Bundle, Report> {
     super::demo_credentials::reject_ordinary_credentials(workbook.sheets())?;
-    reject_unwritten_ert_census(workbook)?;
     super::portable_messaging::validate_workbook_sheets(
         workbook.sheets(),
         options.base_export.as_ref(),
@@ -480,33 +484,6 @@ pub fn build(
         bundle.warnings.push(problem);
     }
     Ok(bundle)
-}
-
-/// The ERT event's synthetic voters are its own census, a signed member of the
-/// package beside the official one. Until this build writes that member, a
-/// workbook carrying them is refused rather than built without them: they are
-/// never dropped, and never merged into the official census.
-pub(crate) fn reject_unwritten_ert_census(
-    workbook: &Workbook,
-) -> Result<(), Report> {
-    let Some(sheet) = workbook.sheet(super::sheet::SHEET_ERT_VOTERS) else {
-        return Ok(());
-    };
-    if sheet.rows.is_empty() {
-        return Ok(());
-    }
-    Err(Report::from_problem(
-        Problem::error(
-            Code::NotApproved,
-            format!("sheet {}", sheet.name),
-            format!(
-                "{} synthetic ERT voter(s) are ready, and this build does not \
-                 yet write the ERT event's census member; nothing was built",
-                sheet.rows.len()
-            ),
-        )
-        .id("ert.census-not-written"),
-    ))
 }
 
 struct Builder<'a> {
@@ -916,6 +893,7 @@ impl<'a> Builder<'a> {
         // Built after the entities, because every one of these resolves an
         // external_id against them.
         let voters = self.build_voters();
+        let ert_voters = self.build_ert_voters();
         let scheduled_events = self.build_scheduled_events();
         let reports = self.build_reports();
         let admin_users = self.build_admin_users();
@@ -954,6 +932,7 @@ impl<'a> Builder<'a> {
             event_external_id: self.event_external_id,
             export,
             voters,
+            ert_voters,
             scheduled_events,
             reports,
             admin_users,

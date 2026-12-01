@@ -6930,26 +6930,69 @@ fn the_comelec_default_path_builds_the_ert_roster_apart_from_the_official_one()
         sheet_rows(&official, "elections").len() * 2
     );
 
-    // Building it stops, explicitly, until the ERT census member is written.
-    let refused = build(
+    // Building it writes the ERT census apart from the official one.
+    let bundle = build(
         &paired,
         &TemplateSet::builtin().unwrap(),
         &BuildOptions::default(),
         &Sources::default(),
     )
-    .unwrap_err();
+    .unwrap();
+    let ert = bundle.ert_voters.as_ref().expect("the ERT census");
+    let username = ert.columns.iter().position(|c| c == "username").unwrap();
     assert_eq!(
-        refused.problems[0].id.as_deref(),
-        Some("ert.census-not-written")
+        ert.rows
+            .iter()
+            .map(|row| row[username].as_str())
+            .collect::<Vec<_>>(),
+        vec!["ert-th-000"]
     );
-    // And so does opening it as an Architect plan: the roster is never lost.
-    let refused =
+    let official_usernames: Vec<&str> = {
+        let at = bundle
+            .voters
+            .columns
+            .iter()
+            .position(|c| c == "username")
+            .unwrap();
+        bundle
+            .voters
+            .rows
+            .iter()
+            .map(|row| row[at].as_str())
+            .collect()
+    };
+    assert!(!official_usernames.contains(&"ert-th-000"));
+    assert_eq!(
+        official_usernames.len(),
+        sheet_rows(&official, "voters").len()
+    );
+    // In the event zip, as its own member the census rule never matches.
+    let layout = archive::layout(&bundle);
+    let names: Vec<&str> =
+        layout.importable.iter().map(|a| a.name.as_str()).collect();
+    let ert_member = format!("ert_census-{}.csv", bundle.event_id);
+    assert!(names.contains(&ert_member.as_str()), "{names:?}");
+    assert!(!crate::election_config::package_contract::is_census_member(
+        &ert_member
+    ));
+    assert_eq!(
+        names
+            .iter()
+            .filter(|name| {
+                crate::election_config::package_contract::is_census_member(name)
+            })
+            .count(),
+        1
+    );
+    // Opened as an Architect plan, the roster is carried, never lost.
+    let read =
         crate::election_config::plan_from_workbook::plan_from_workbook(&paired)
-            .unwrap_err();
-    assert_eq!(
-        refused.problems[0].id.as_deref(),
-        Some("ert.census-not-written")
-    );
+            .unwrap();
+    assert!(read.plan.platform.iter().any(|sheet| {
+        crate::election_config::sheet::normalise_sheet_name(&sheet.name)
+            == "ertvoters"
+            && sheet.rows.len() == 1
+    }));
 }
 
 #[test]

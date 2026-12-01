@@ -82,6 +82,10 @@ const PLATFORM_SHEETS: &[&str] = &[
     "permissions",
     "templates",
     "reports",
+    // The ERT event's synthetic roster, carried whole to the build, which
+    // writes it as the ERT census member. Whether there is an ERT event is the
+    // plan's companion policy, never this sheet.
+    super::sheet::SHEET_ERT_VOTERS,
 ];
 
 /// Read a workbook as a plan.
@@ -91,8 +95,6 @@ const PLATFORM_SHEETS: &[&str] = &[
 /// treat a bad document the same way.
 pub fn plan_from_workbook(workbook: &Workbook) -> Result<ReadPlan, Report> {
     super::demo_credentials::reject_ordinary_credentials(workbook.sheets())?;
-    // A plan has no place for the ERT roster yet; it is refused, never lost.
-    super::build::reject_unwritten_ert_census(workbook)?;
     super::portable_messaging::validate_workbook_sheets(
         workbook.sheets(),
         None,

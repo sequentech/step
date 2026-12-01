@@ -365,3 +365,42 @@ fn a_rehearsal_census_is_one_signed_file_with_its_digest() {
         companion_events(CompanionEventsPolicy::FinalTest, "ov-2028");
     assert!(companion_census_problems(&final_test, &[], "c").is_empty());
 }
+
+#[test]
+fn each_policy_declares_its_roles_and_a_rehearsing_profile_keeps_the_final_test(
+) {
+    type P = CompanionEventsPolicy;
+    assert!(P::None.roles().is_empty());
+    assert_eq!(P::FinalTest.roles(), &[CompanionRole::FinalTest]);
+    assert_eq!(P::Rehearsal.roles(), &[CompanionRole::Rehearsal]);
+    assert_eq!(
+        P::FinalTestAndRehearsal.roles(),
+        &[CompanionRole::FinalTest, CompanionRole::Rehearsal]
+    );
+    assert_eq!(P::None.with_rehearsal(), P::Rehearsal);
+    assert_eq!(P::Rehearsal.with_rehearsal(), P::Rehearsal);
+    assert_eq!(P::FinalTest.with_rehearsal(), P::FinalTestAndRehearsal);
+    assert_eq!(
+        P::FinalTestAndRehearsal.with_rehearsal(),
+        P::FinalTestAndRehearsal
+    );
+    for (policy, written) in [
+        (P::Rehearsal, "ert"),
+        (P::FinalTestAndRehearsal, "final-test-and-ert"),
+        (P::FinalTest, "final-test"),
+    ] {
+        assert_eq!(serde_json::to_value(policy).unwrap(), json!(written));
+        assert_eq!(
+            serde_json::from_value::<CompanionEventsPolicy>(json!(written))
+                .unwrap(),
+            policy
+        );
+    }
+    // Before a census is bound, an ERT companion has none, and is refused.
+    let unbound = companion_events(P::Rehearsal, "ov-2028");
+    assert!(unbound[0].census.is_none());
+    assert_eq!(
+        ids(&companion_problems("ov-2028", &unbound, "c")),
+        vec!["package.companion-census-missing"]
+    );
+}
