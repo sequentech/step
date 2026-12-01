@@ -26,6 +26,13 @@ import {
     type VoterColumnProfile,
 } from "./voterDefaultColumns"
 
+// React Admin's router needs the encoders that jsdom lacks.
+jest.mock("react-admin", () => {
+    const {TextEncoder, TextDecoder} = jest.requireActual("node:util")
+    Object.assign(globalThis, {TextEncoder, TextDecoder})
+    return jest.requireActual("react-admin")
+})
+
 /**
  * The pinned react-admin's own grid, with the users table's column shapes and
  * ListUsers' wiring: the selection is carried in a layout effect and the grid
