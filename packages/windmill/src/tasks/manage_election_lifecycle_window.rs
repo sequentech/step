@@ -600,12 +600,9 @@ async fn apply_event_wide(
         .ok_or_else(|| anyhow!("Missing event processor"))?;
     // Every election's status is read and written below.
     lock_elections(hasura_transaction, tenant_id, election_event_id, None).await?;
-    let rows = find_scheduled_event_by_election_event_id(
-        hasura_transaction,
-        tenant_id,
-        election_event_id,
-    )
-    .await?;
+    let rows =
+        find_scheduled_event_by_election_event_id(hasura_transaction, tenant_id, election_event_id)
+            .await?;
     let own_rows = live_overrides(&rows, tenant_id, election_event_id, &event_processor);
     let retry_only = failed_before(scheduled_event)?;
     let elections = get_elections(hasura_transaction, tenant_id, election_event_id).await?;
@@ -1212,7 +1209,11 @@ mod lifecycle_window_tests {
     #[test]
     fn only_a_post_row_still_to_run_overrides_the_event_wide_change() {
         let processor = EventProcessors::START_TEST_VOTING;
-        let rows = [post_row("ran", true), post_row("live", false), row(T1, None)];
+        let rows = [
+            post_row("ran", true),
+            post_row("live", false),
+            row(T1, None),
+        ];
         let overrides = live_overrides(&rows, "tenant", EVENT, &processor);
         assert_eq!(overrides, HashSet::from(["live".to_string()]));
         // An archived row overrides nothing either.
