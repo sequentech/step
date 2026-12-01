@@ -889,7 +889,9 @@ pub struct NewServerHeldApproval {
     /// DER ECDSA P-256 with SHA-256 of the request's canonical payload.
     pub payload_signature: Vec<u8>,
     pub certificate: Option<MemberKeyCertificate>,
-    /// DER ECDSA P-256 with SHA-256 of a transmission's EML.
+    /// DER ECDSA P-256 with SHA-256 of a transmission's EML or a PDF
+    /// revision's CMS signed attributes. Absent for historical PDF approvals
+    /// that signed only the canonical payload.
     pub document_signature: Option<Vec<u8>>,
 }
 

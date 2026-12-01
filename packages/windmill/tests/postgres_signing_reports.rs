@@ -64,7 +64,11 @@ use windmill::services::signing::certificates::CertificateIdentity;
 use windmill::services::signing::executors::{PostCommit, PostCommitTask};
 use windmill::services::signing::guard::SigningRequestSummary;
 use windmill::services::signing::log::Actor;
-use windmill::services::signing::pdf::{DocumentLink, RevisionStore, SigningBase};
+use windmill::services::signing::pades::{signature_fields, verify_cms, CmsTrust};
+use windmill::services::signing::pdf::{
+    report_signature_page, DocumentLink, PdfDocumentSigner, RevisionStore, SignerTitles,
+    SigningBase,
+};
 use windmill::services::signing::{SigningCaller, SigningError, SigningResult};
 
 /// Two configurations: a Post label, how many sign, whether the report is
@@ -154,9 +158,8 @@ impl RevisionStore for Documents {
     }
 }
 
-/// Stands in for PR 7's PAdES side: each signature adds a signed revision,
-/// stored in `documents`. A server-held key's signature covers the
-/// request's own document, as stored.
+/// Stands in for the PAdES side of the legacy browser-signing tests: each
+/// approval adds a signed revision stored in `documents`.
 struct SignedRevisions(Arc<Documents>);
 
 #[async_trait]
@@ -629,6 +632,20 @@ async fn signed_to(
     }
 }
 
+struct NoSignerTitles;
+
+#[async_trait]
+impl SignerTitles for NoSignerTitles {
+    async fn title(
+        &self,
+        _tenant_id: Uuid,
+        _action: SigningAction,
+        _user_id: &str,
+    ) -> anyhow::Result<Option<String>> {
+        Ok(None)
+    }
+}
+
 /// A held report signed by the server-held keys of every signer `preset`
 /// requires, in a new world, its request completed and its task recorded.
 async fn signed_by_keys(preset: &Preset) -> Signed {
@@ -641,8 +658,17 @@ async fn signed_by_keys_to(w: World, preset: &Preset, target: Option<ReleaseTarg
         .await;
     let documents = Arc::new(Documents::default());
     let base_id = Uuid::new_v4();
-    documents.put(base_id, BASE);
+    let base = {
+        let mut client = w.pool.get().await.unwrap();
+        let tx = client.transaction().await.unwrap();
+        report_signature_page(&tx, w.tenant, w.event, ACTION, &report_pdf("Test report"))
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    documents.put(base_id, &base);
     let mut report = to_sign(&w, preset, base_id);
+    report.base.sha256 = sha256_hex(&base);
     if let Some(target) = target {
         report.release.target = target;
     }
@@ -650,10 +676,15 @@ async fn signed_by_keys_to(w: World, preset: &Preset, target: Option<ReleaseTarg
     let dispatcher = RecordingDispatcher::default();
     let sent = dispatcher.0.clone();
     let services = SigningServices {
-        documents: Arc::new(SignedRevisions(documents.clone())),
+        documents: Arc::new(PdfDocumentSigner::with_titles(
+            documents.clone(),
+            Arc::new(NoSignerTitles),
+        )),
         ..signing::services(FakeVerifier::knowing(&[]), executors(Arc::new(dispatcher)))
     };
     let keys = FakeKeys::default();
+    // OpenSSL verifies the real staff certificate against the wall clock.
+    let now = at(0);
     let mut outcome = None;
     for i in 0..preset.required {
         let signer = w.signer(&format!("sbei-{i}"), ACTION);
@@ -664,17 +695,40 @@ async fn signed_by_keys_to(w: World, preset: &Preset, target: Option<ReleaseTarg
                 &keys,
                 &signer,
                 summary.id,
-                signed_in(0, at(1)),
-                at(1),
+                signed_in(0, now),
+                now,
             )
             .await
             .unwrap(),
         );
+        if i + 1 < preset.required {
+            assert_eq!(
+                outcome.as_ref().unwrap().status,
+                SigningRequestStatus::Waiting
+            );
+            assert!(sent.lock().unwrap().is_empty());
+        }
     }
     assert_eq!(
         outcome.map(|outcome| outcome.status),
         Some(SigningRequestStatus::Completed)
     );
+    if preset.required == 2 {
+        let third = w.signer("sbei-2", ACTION);
+        let refusal = sign_server_held(
+            &w,
+            &services,
+            &keys,
+            &third,
+            summary.id,
+            signed_in(0, at(2)),
+            at(2),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(refusal, SigningError::Closed { .. }));
+        assert_eq!(w.approvals(summary.id).await.len(), 2);
+    }
     let task = {
         let sent = sent.lock().unwrap();
         assert_eq!(sent.len(), 1, "{}", preset.label);
@@ -690,11 +744,10 @@ async fn signed_by_keys_to(w: World, preset: &Preset, target: Option<ReleaseTarg
 }
 
 #[tokio::test]
-async fn a_report_signed_by_server_held_keys_is_released_exactly_as_held() {
+async fn a_report_signed_by_server_held_keys_releases_all_embedded_signatures() {
     let _turn = HELD_MAILS.lock().await;
     for preset in &PRESETS {
         let s = signed_by_keys(preset).await;
-        // No signed revision: the keys signed the report's hash.
         let revisions: i64 =
             s.w.pool
                 .get()
@@ -708,7 +761,7 @@ async fn a_report_signed_by_server_held_keys_is_released_exactly_as_held() {
                 .await
                 .unwrap()
                 .get(0);
-        assert_eq!(revisions, 0);
+        assert_eq!(revisions, i64::from(preset.required));
         let publications = Arc::new(Publications::new(s.documents.clone(), false));
         let effects = ReleaseEffects {
             documents: s.documents.clone(),
@@ -726,23 +779,15 @@ async fn a_report_signed_by_server_held_keys_is_released_exactly_as_held() {
             RunOutcome::NotClaimed
         );
 
-        // The held report, byte for byte, where the report goes.
         let published = publications.published.lock().unwrap().clone();
-        assert_eq!(
-            published,
-            vec![(s.report.release.clone(), BASE.to_vec())],
-            "{}",
-            preset.label
-        );
+        assert_eq!(published.len(), 1);
+        assert_eq!(published[0].0, s.report.release);
+        assert_embedded_signatures(&s, &published[0].1, preset.required).await;
         let row = s.w.request(s.summary.id).await;
         assert_eq!(row.status, SigningRequestStatus::Executed);
         let result = row.execution_result.unwrap();
-        assert_eq!(
-            result["sha256"],
-            json!(sha256_hex(BASE)),
-            "{}",
-            preset.label
-        );
+        assert_eq!(result["sha256"], json!(sha256_hex(&published[0].1)));
+        assert_eq!(result["pdf_signatures_embedded"], json!(true));
         let ReleaseTarget::Report { document_id } = s.report.release.target else {
             unreachable!()
         };
@@ -761,6 +806,94 @@ async fn a_report_signed_by_server_held_keys_is_released_exactly_as_held() {
         .unwrap();
         assert_eq!(again["document_id"], json!(document_id));
         assert_eq!(publications.published.lock().unwrap().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_completed_legacy_detached_report_is_downloadable_but_not_an_embedded_signature() {
+    let preset = &PRESETS[0];
+    let s = signed_by_keys(preset).await;
+    let request = row_of(&s).await;
+    let mut client = s.w.pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    // Model the evidence written by earlier releases: the original approval
+    // signed the canonical payload only and no signed PDF revision was stored.
+    tx.execute(
+        "UPDATE sequent_backend.signing_approval SET document_signature = NULL
+         WHERE request_id = $1",
+        &[&request.id],
+    )
+    .await
+    .unwrap();
+    tx.execute(
+        "DELETE FROM sequent_backend.signing_document_revision
+         WHERE request_id = $1 AND state = 'signed'",
+        &[&request.id],
+    )
+    .await
+    .unwrap();
+    let publications = Publications::new(s.documents.clone(), false);
+    let result = release_in(&tx, &s, &publications, &request).await.unwrap();
+    let published = publications.published.lock().unwrap();
+    assert_eq!(published.len(), 1);
+    assert!(signature_fields(&published[0].1)
+        .unwrap()
+        .iter()
+        .all(|field| !field.signed));
+    assert_eq!(result["sha256"], json!(sha256_hex(&published[0].1)));
+    assert_eq!(result["pdf_signatures_embedded"], json!(false));
+}
+
+async fn assert_embedded_signatures(s: &Signed, pdf: &[u8], required: u16) {
+    let fields = signature_fields(pdf).unwrap();
+    assert_eq!(fields.len(), usize::from(required));
+    assert!(fields.iter().all(|field| field.signed));
+    assert_eq!(
+        pdf.windows(b"/ByteRange".len())
+            .filter(|bytes| *bytes == b"/ByteRange")
+            .count(),
+        usize::from(required)
+    );
+
+    let approvals = s.w.approvals(s.summary.id).await;
+    let client = s.w.pool.get().await.unwrap();
+    let revisions = client
+        .query(
+            "SELECT prepared_for_user, byte_range FROM sequent_backend.signing_document_revision
+             WHERE request_id = $1 AND state = 'signed' ORDER BY revision",
+            &[&s.summary.id],
+        )
+        .await
+        .unwrap();
+    assert_eq!(revisions.len(), usize::from(required));
+    for row in revisions {
+        let user: String = row.get("prepared_for_user");
+        let range: serde_json::Value = row.get("byte_range");
+        let [zero, a, b, c]: [usize; 4] = serde_json::from_value(range).unwrap();
+        assert_eq!(zero, 0);
+        let padded = hex::decode(&pdf[a + 1..b - 1]).unwrap();
+        let length = match padded[1] {
+            short if short < 0x80 => 2 + short as usize,
+            long => {
+                let count = (long & 0x7f) as usize;
+                2 + count
+                    + padded[2..2 + count]
+                        .iter()
+                        .fold(0, |acc, byte| (acc << 8) | *byte as usize)
+            }
+        };
+        let cms = &padded[..length];
+        let mut covered = [&pdf[..a], &pdf[b..b + c]].concat();
+        let approval = approvals
+            .iter()
+            .find(|approval| approval.user_id == user)
+            .unwrap();
+        let cert =
+            openssl::x509::X509::from_pem(approval.certificate_pem.as_ref().unwrap().as_bytes())
+                .unwrap();
+        verify_cms(cms, &covered, &cert, &CmsTrust::SignerOnly).unwrap();
+        covered[0] ^= 1;
+        assert!(verify_cms(cms, &covered, &cert, &CmsTrust::SignerOnly).is_err());
     }
 }
 
@@ -800,11 +933,24 @@ async fn a_release_signed_by_server_held_keys_refuses_what_is_not_as_signed() {
         };
         let mut client = s.w.pool.get().await.unwrap();
         let tx = client.transaction().await.unwrap();
-        // The held report's bytes changed in the store: one byte.
-        let base_id = request.document_id.unwrap();
-        let mut changed = BASE.to_vec();
+        // The latest signed revision changed in the store: one byte.
+        let signed_id: Uuid = tx
+            .query_one(
+                "SELECT document_id FROM sequent_backend.signing_document_revision
+                 WHERE request_id = $1 AND state = 'signed' ORDER BY revision DESC LIMIT 1",
+                &[&request.id],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        let signed = s
+            .documents
+            .load(&tx, s.w.tenant, s.w.event, signed_id)
+            .await
+            .unwrap();
+        let mut changed = signed.clone();
         changed[0] ^= 1;
-        s.documents.put(base_id, &changed);
+        s.documents.put(signed_id, &changed);
         let error = release_in(&tx, &s, &publications, &request)
             .await
             .unwrap_err();
@@ -813,7 +959,7 @@ async fn a_release_signed_by_server_held_keys_refuses_what_is_not_as_signed() {
             Some("revision-changed"),
             "{rules:?}"
         );
-        s.documents.put(base_id, BASE);
+        s.documents.put(signed_id, &signed);
         // A signature that doesn't verify under its key.
         tx.execute(
             "UPDATE sequent_backend.signing_approval
@@ -1941,10 +2087,11 @@ async fn an_initialization_report_signed_by_server_held_keys_initializes_its_pos
     let RunOutcome::Executed(result) = run else {
         panic!("{run:?}");
     };
-    assert_eq!(result["sha256"], json!(sha256_hex(BASE)));
     let published = publications.published.lock().unwrap().clone();
     assert_eq!(published.len(), 1);
-    assert_eq!(published[0].1, BASE.to_vec());
+    assert_embedded_signatures(&s, &published[0].1, preset.required).await;
+    assert_eq!(result["sha256"], json!(sha256_hex(&published[0].1)));
+    assert_eq!(result["pdf_signatures_embedded"], json!(true));
     let released: Uuid = result["document_id"].as_str().unwrap().parse().unwrap();
     let tx = client.transaction().await.unwrap();
     let rows = list_election_initializations(&tx, s.w.tenant, s.w.event)

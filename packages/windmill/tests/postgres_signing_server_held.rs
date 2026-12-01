@@ -551,7 +551,7 @@ const PDF_ACTIONS: [SigningAction; 2] = [
 /// The members' keys sign the reports and the election returns by their
 /// SHA-256, on an event that requires signatures for every action.
 #[tokio::test]
-async fn server_held_keys_sign_a_document_by_its_hash() {
+async fn server_held_keys_sign_both_the_document_and_the_payload_that_names_it() {
     for action in PDF_ACTIONS {
         let w = world("madrid-pe").await;
         w.require_every_rule(2).await;
@@ -589,7 +589,10 @@ async fn server_held_keys_sign_a_document_by_its_hash() {
         let id = Some(request.id.to_string());
         let expected: Vec<_> = ["maria", "jose"]
             .into_iter()
-            .map(|user| (user.to_string(), MemberKeyPurpose::Approval, id.clone()))
+            .flat_map(|user| {
+                [MemberKeyPurpose::Approval, MemberKeyPurpose::Document]
+                    .map(|purpose| (user.to_string(), purpose, id.clone()))
+            })
             .collect();
         assert_eq!(keys.signed(), expected, "{action}");
         let stored = member_keys(&w).await;
@@ -598,7 +601,7 @@ async fn server_held_keys_sign_a_document_by_its_hash() {
             let approval = approvals.iter().find(|a| &a.user_id == user).unwrap();
             assert!(approval.is_server_held());
             assert_eq!(approval.pdf_cms, None);
-            assert_eq!(approval.document_signature, None);
+            assert!(approval.document_signature.is_some());
             assert!(verifies(
                 point,
                 payload.as_bytes(),
@@ -608,11 +611,11 @@ async fn server_held_keys_sign_a_document_by_its_hash() {
 
         // The log names the document each key signed.
         for (_, details) in w.entries("SigningRequestSigned").await {
-            assert_eq!(
-                details["document_signature"],
-                json!({"kind": "pdf", "sha256": sha("document")}),
-                "{action}"
-            );
+            let document = &details["document_signature"];
+            assert_eq!(document["kind"], json!("pdf"), "{action}");
+            assert_eq!(document["sha256"], json!(sha("document")), "{action}");
+            assert_eq!(document["cms_sha256"].as_str().unwrap().len(), 64);
+            assert!(document["revision"].as_i64().unwrap() > 0);
         }
         w.assert_two_entries_per_step().await;
     }
