@@ -1305,7 +1305,10 @@ fn read_schedule(
     for row in &sheet.rows {
         let kind = text(row, "event_type");
         let election = text(row, "election.external_id");
+        // An event-wide ALLOW_INIT_REPORT is carried too: Step applies it to
+        // every election, as it does an event-wide window.
         if is_voting_transition(&kind) && scoped_voting
+            || kind == INIT_REPORT_ACTION
             || is_scoped_action(&kind) && !election.is_empty()
         {
             carried.rows.push(row.clone());
@@ -1425,22 +1428,12 @@ pub(super) fn check_imported_schedule(
             continue;
         }
         let election = text(row, "election.external_id");
-        if election.is_empty() {
-            let message = if is_voting_transition(&kind) {
-                "an event-wide voting transition cannot be mixed with imported per-election transitions"
-            } else {
-                "an initialization report is allowed for one election: choose which"
-            };
-            refuse(
-                report,
-                row,
-                "election.external_id",
-                Code::InvalidValue,
-                message,
-            );
+        if election.is_empty() && is_voting_transition(&kind) {
+            refuse(report, row, "election.external_id", Code::InvalidValue,
+                "an event-wide voting transition cannot be mixed with imported per-election transitions");
             continue;
         }
-        if !known.contains(election.as_str()) {
+        if !election.is_empty() && !known.contains(election.as_str()) {
             refuse(
                 report,
                 row,
@@ -1475,7 +1468,11 @@ pub(super) fn check_imported_schedule(
                 row,
                 "event_type",
                 Code::DuplicateId,
-                format!("{kind} is already scheduled for '{election}'"),
+                if election.is_empty() {
+                    format!("{kind} is already scheduled for the whole event")
+                } else {
+                    format!("{kind} is already scheduled for '{election}'")
+                },
             );
         }
     }
