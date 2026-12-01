@@ -77,9 +77,9 @@ import {
     ESupportMaterialsPolicy,
     getEffectiveSupportMaterialsPolicy,
     DEFAULT_NUMBER_FORMAT_POLICY,
-    isPageIconUrl,
 } from "@sequentech/ui-core"
 import {ListActions} from "@/components/ListActions"
+import {isAcceptedFaviconUrl} from "./faviconUrlValidation"
 import {ImportDataDrawer} from "@/components/election-event/import-data/ImportDataDrawer"
 import {ListSupportMaterials} from "../SupportMaterials/ListSuportMaterial"
 import {useTenantStore} from "@/providers/TenantContextProvider"
@@ -510,6 +510,7 @@ export const EditElectionEventDataForm: React.FC<{
             weighted_voting_policy?: EElectionEventWeightedVotingPolicy
             delegated_voting_policy?: EElectionEventDelegatedVotingPolicy
             decoded_ballot_inclusion_policy?: EElectionEventDecodedBallots
+            favicon_url?: string | null
         }
     }): Record<string, unknown> => {
         const errors: Record<string, unknown> = {}
@@ -524,6 +525,12 @@ export const EditElectionEventDataForm: React.FC<{
                     t("electionEventScreen.field.votingPortalDateTimeFormat.customFormat.invalid")
                 ),
             }
+        }
+
+        if (!isAcceptedFaviconUrl(values?.presentation?.favicon_url)) {
+            presentationErrors.favicon_url = String(
+                t("electionEventScreen.field.faviconUrlInvalid")
+            )
         }
 
         // A voter's weight is applied by counting their ballot more than once, so it has no
@@ -1379,11 +1386,6 @@ export const EditElectionEventDataForm: React.FC<{
                             resettable={true}
                             source={"presentation.favicon_url"}
                             label={String(t("electionEventScreen.field.faviconUrl"))}
-                            validate={(value?: string | null) =>
-                                !value?.trim() || isPageIconUrl(value.trim())
-                                    ? undefined
-                                    : String(t("electionEventScreen.field.faviconUrlInvalid"))
-                            }
                         />
                         <TextInput
                             resettable={true}
