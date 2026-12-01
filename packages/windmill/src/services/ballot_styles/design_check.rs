@@ -12,7 +12,10 @@ use anyhow::{anyhow, Result};
 use deadpool_postgres::Transaction;
 use electoral_log::messages::newtypes::{ConfigurationDesignDigest, PublishedConfiguration};
 use sequent_core::ballot::BallotStyle;
-use sequent_core::election_config::design::{DesignDigest, DesignKeys, DesignMismatch};
+use sequent_core::election_config::design::{
+    BallotDesign, DesignDigest, DesignKeys, DesignMismatch,
+};
+use std::collections::BTreeSet;
 
 use super::runtime_baseline::{check_approved_designs, RuntimeBaseline};
 use sequent_core::serialization::deserialize_with_path::deserialize_str;
@@ -39,9 +42,67 @@ pub struct DesignCheck {
     /// The scheduled enrollment and lockdown values the designs were signed
     /// with, when changes since then had to be put back to match them.
     pub restored: Option<RuntimeBaseline>,
+    /// The approved designs this publication must hold exactly: those of its
+    /// Posts (all of them for an event-wide publication).
+    pub expected: Vec<BallotDesign>,
+    /// Ballot style rows of the publication with no EML, which can't be
+    /// compared with anything.
+    pub unreadable_styles: usize,
+}
+
+/// What keeps a publication from being exactly its Posts' approved designs,
+/// beyond a design that differs ([`DesignCheck::mismatches`]): no approved
+/// design for its Posts, no ballots, a style without EML, an approved ballot
+/// it lacks, or a ballot of another Post. Empty when it covers exactly them.
+pub fn coverage_problems(
+    expected: &[BallotDesign],
+    published: &[DesignDigest],
+    unreadable_styles: usize,
+) -> Vec<String> {
+    let mut problems = Vec::new();
+    if unreadable_styles > 0 {
+        problems.push(format!(
+            "{unreadable_styles} ballot style(s) of the publication have no EML to compare; \
+             generate the publication again"
+        ));
+    }
+    if expected.is_empty() {
+        problems.push(
+            "the signed configuration approves no ballot for this publication's Posts; \
+             have them approved and signed in a new configuration revision"
+                .to_string(),
+        );
+    }
+    if published.is_empty() {
+        problems.push("the publication has no ballots".to_string());
+    }
+    let approved: BTreeSet<(&str, &str)> = expected
+        .iter()
+        .map(|design| (design.area.as_str(), design.election.as_str()))
+        .collect();
+    let present: BTreeSet<(&str, &str)> = published
+        .iter()
+        .map(|digest| (digest.area.as_str(), digest.election.as_str()))
+        .collect();
+    for (area, election) in approved.difference(&present) {
+        problems.push(format!(
+            "the approved ballot of {area} in {election} is not in this publication"
+        ));
+    }
+    for (area, election) in present.difference(&approved) {
+        problems.push(format!(
+            "the ballot of {area} in {election} is not an approved ballot of this publication's Posts"
+        ));
+    }
+    problems
 }
 
 impl DesignCheck {
+    /// [`coverage_problems`] of this check.
+    pub fn coverage_problems(&self) -> Vec<String> {
+        coverage_problems(&self.expected, &self.digests, self.unreadable_styles)
+    }
+
     /// What the publication's electoral log entry says of the configuration:
     /// its revision, the manifest SHA-256 and the digest of each design
     /// published.
@@ -148,7 +209,7 @@ async fn check_designs(
         keys = keys.with_document(document_id, name);
     }
 
-    let styles = get_publication_ballot_styles(
+    let rows: Vec<_> = get_publication_ballot_styles(
         hasura_transaction,
         tenant_id,
         election_event_id,
@@ -158,9 +219,38 @@ async fn check_designs(
     .await?
     .into_iter()
     .filter(|row| matches!(scope, DesignScope::All) || row.deleted_at.is_none())
-    .filter_map(|row| row.ballot_eml)
-    .map(|eml| deserialize_str::<BallotStyle>(&eml).map_err(|error| anyhow!("{error}")))
-    .collect::<Result<Vec<_>>>()?;
+    .collect();
+    // Counted, not skipped silently: the review and Design Publish refuse a
+    // publication with a style they can't compare.
+    let unreadable_styles = rows.iter().filter(|row| row.ballot_eml.is_none()).count();
+    let styles = rows
+        .into_iter()
+        .filter_map(|row| row.ballot_eml)
+        .map(|eml| deserialize_str::<BallotStyle>(&eml).map_err(|error| anyhow!("{error}")))
+        .collect::<Result<Vec<_>>>()?;
+
+    // The approved designs of the publication's Posts.
+    let publication = get_ballot_publication_by_id(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        ballot_publication_id,
+    )
+    .await?
+    .ok_or_else(|| anyhow!("Can't find ballot publication {ballot_publication_id}"))?;
+    let expected: Vec<BallotDesign> = match &publication.election_ids {
+        Some(election_ids) => {
+            let posts: Vec<&str> = election_ids.iter().filter_map(|id| keys.key(id)).collect();
+            manifest
+                .content
+                .ballot_designs
+                .iter()
+                .filter(|design| posts.contains(&design.election.as_str()))
+                .cloned()
+                .collect()
+        }
+        None => manifest.content.ballot_designs.clone(),
+    };
     // Only the event's enrollment and lockdown flags, which scheduled events
     // set after signing, may differ from the signed designs.
     let check = check_approved_designs(
@@ -178,6 +268,8 @@ async fn check_designs(
         manifest_sha256,
         digests: check.digests,
         restored: check.restored,
+        expected,
+        unreadable_styles,
     }))
 }
 
@@ -256,8 +348,13 @@ pub async fn review_publication_designs(
     )
     .await?
     .map(|check| SignedDesignReview {
-        approved: check.mismatches.is_empty(),
-        mismatches: check.mismatches.iter().map(ToString::to_string).collect(),
+        approved: check.mismatches.is_empty() && check.coverage_problems().is_empty(),
+        mismatches: check
+            .mismatches
+            .iter()
+            .map(ToString::to_string)
+            .chain(check.coverage_problems())
+            .collect(),
         external_id: check.external_id,
         revision: check.revision,
         manifest_sha256: check.manifest_sha256,
@@ -309,6 +406,74 @@ mod tests {
         assert!(!has_official_keys(&[]));
     }
 
+    fn approved(area: &str) -> BallotDesign {
+        BallotDesign {
+            area: area.to_string(),
+            election: "post".to_string(),
+            version: 1,
+            sha256: "ab".repeat(32),
+        }
+    }
+
+    fn digest_of(area: &str) -> DesignDigest {
+        DesignDigest {
+            area: area.to_string(),
+            election: "post".to_string(),
+            sha256: "ab".repeat(32),
+        }
+    }
+
+    #[test]
+    fn a_publication_covering_exactly_its_posts_approved_ballots_has_no_problem() {
+        assert!(coverage_problems(
+            &[approved("North"), approved("South")],
+            &[digest_of("South"), digest_of("North")],
+            0
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn coverage_fails_closed() {
+        let only = |problems: Vec<String>, needle: &str| {
+            assert_eq!(problems.len(), 1, "{problems:?}");
+            assert!(problems[0].contains(needle), "{problems:?}");
+        };
+        // An approved ballot of the Post it lacks.
+        only(
+            coverage_problems(
+                &[approved("North"), approved("South")],
+                &[digest_of("North")],
+                0,
+            ),
+            "South in post is not in this publication",
+        );
+        // A ballot outside its Posts' approved ones.
+        only(
+            coverage_problems(
+                &[approved("North")],
+                &[digest_of("North"), digest_of("East")],
+                0,
+            ),
+            "East in post is not an approved ballot",
+        );
+        // A style with no EML, even when the rest is exact.
+        only(
+            coverage_problems(&[approved("North")], &[digest_of("North")], 1),
+            "no EML",
+        );
+        // Nothing approved for its Posts, and nothing published.
+        let problems = coverage_problems(&[], &[], 0);
+        assert!(
+            problems.iter().any(|p| p.contains("approves no ballot")),
+            "{problems:?}"
+        );
+        assert!(
+            problems.iter().any(|p| p.contains("has no ballots")),
+            "{problems:?}"
+        );
+    }
+
     #[test]
     fn a_publication_logs_the_manifest_and_every_design_it_published() {
         let design = |area: &str, byte: &str| DesignDigest {
@@ -323,6 +488,8 @@ mod tests {
             digests: vec![design("Post 1", "cd"), design("Post 2", "ef")],
             mismatches: Vec::new(),
             restored: None,
+            expected: Vec::new(),
+            unreadable_styles: 0,
         }
         .published();
 
