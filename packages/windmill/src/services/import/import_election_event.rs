@@ -1722,7 +1722,6 @@ fn import_tenancy(document: &str, tenant_id: &str) -> Result<super::realm_channe
     })
 }
 
-#[instrument(err, skip_all)]
 /// The event's labels with `display_name_suffix` set, keeping every other
 /// label. Labels that are not an object are replaced.
 pub fn labeled_with_display_suffix(labels: Option<Value>, suffix: &str) -> Value {
@@ -1740,6 +1739,7 @@ pub fn labeled_with_display_suffix(labels: Option<Value>, suffix: &str) -> Value
 /// The event label the Admin Portal appends to the event's name.
 pub const DISPLAY_NAME_SUFFIX_LABEL: &str = "display_name_suffix";
 
+#[instrument(err, skip_all)]
 pub async fn process_election_event_file(
     hasura_transaction: &Transaction<'_>,
     document_type: &String,
