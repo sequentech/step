@@ -1483,6 +1483,77 @@ fn refused(result: Result<PackageSchedule, PackageScheduleError>) -> String {
     }
 }
 
+/// A package application's task row, as the apply task leaves it.
+async fn application(
+    tx: &Transaction<'_>,
+    tenant: &str,
+    status: &str,
+    at: &str,
+    annotations: serde_json::Value,
+) {
+    let at: chrono::DateTime<chrono::Utc> = at.parse().unwrap();
+    tx.execute(
+        "INSERT INTO sequent_backend.tasks_execution
+             (tenant_id, name, type, execution_status, executed_by_user, annotations, created_at)
+         VALUES ($1, 'apply', 'APPLY_CONFIGURATION_PACKAGE', $2, 'admin', $3, $4)",
+        &[&Uuid::parse_str(tenant).unwrap(), &status, &annotations, &at],
+    )
+    .await
+    .unwrap();
+}
+
+/// What a run recorded: the package's digest, the document and the outcome.
+fn applied(document: &str, digest: char, outcome: &str) -> serde_json::Value {
+    json!({
+        "packageSha256": digest.to_string().repeat(64),
+        "documentId": document,
+        "application": {"outcome": outcome},
+    })
+}
+
+/// A plan binds a document to the package a successful Settings application
+/// read from it, the newest one; previews, failures, other documents and
+/// other tenants don't bind it (meta#15513).
+#[tokio::test]
+async fn a_plan_binds_a_document_to_the_package_settings_applied_from_it() {
+    use windmill::services::import::configuration_package_schedule::applied_digest;
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let other = tenant(&tx, "required").await;
+    let owner = tenant(&tx, "required").await;
+    let document = Uuid::new_v4().to_string();
+
+    // Nothing applied yet: the document is verified as an upload. A failed
+    // run and a preview don't bind it either.
+    let found = applied_digest(&tx, &owner, &document).await.unwrap();
+    assert_eq!(found, None);
+    for (status, at, digest, outcome) in [
+        ("FAILED", "2028-01-01T00:00:00Z", 'a', "failed"),
+        ("SUCCESS", "2028-01-02T00:00:00Z", 'b', "previewed"),
+    ] {
+        let annotations = applied(&document, digest, outcome);
+        application(&tx, &owner, status, at, annotations).await;
+    }
+    let found = applied_digest(&tx, &owner, &document).await.unwrap();
+    assert_eq!(found, None);
+
+    // The newest successful application of the document binds it.
+    for (at, digest) in [("2028-01-03T00:00:00Z", 'c'), ("2028-01-04T00:00:00Z", 'd')] {
+        let annotations = applied(&document, digest, "applied");
+        application(&tx, &owner, "SUCCESS", at, annotations).await;
+    }
+    let found = applied_digest(&tx, &owner, &document).await.unwrap();
+    assert_eq!(found, Some("d".repeat(64)));
+
+    // Not another document, nor the same document id in another tenant.
+    let elsewhere = Uuid::new_v4().to_string();
+    let found = applied_digest(&tx, &owner, &elsewhere).await.unwrap();
+    assert_eq!(found, None);
+    let found = applied_digest(&tx, &other, &document).await.unwrap();
+    assert_eq!(found, None);
+    tx.rollback().await.unwrap();
+}
+
 /// The plan's schedule comes from the signed bytes the tenant trusts, within
 /// its import chain. An encrypted delivery staged in Settings is read as its
 /// server-unwrapped signed ZIP once published, and refused before.

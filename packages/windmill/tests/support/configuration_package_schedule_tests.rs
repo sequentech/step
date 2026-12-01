@@ -299,3 +299,21 @@ fn a_plan_follows_the_tenant_import_chain() {
         Err(PackageScheduleError::Refused(_))
     ));
 }
+
+/// A plan made from a document a Settings application read is bound to the
+/// exact package applied (meta#15513): other bytes are refused; a document no
+/// application read is verified as an upload.
+#[test]
+fn a_document_settings_applied_must_still_hold_that_package() {
+    let applied = b"PK signed package as applied";
+    let digest = crate::services::audit_log_export::sha256_hex(applied);
+    assert!(bound_to_applied(Some(&digest), applied).is_ok());
+    assert!(bound_to_applied(Some(&digest.to_uppercase()), applied).is_ok());
+    match bound_to_applied(Some(&digest), b"PK another package") {
+        Err(PackageScheduleError::Refused(message)) => {
+            assert!(message.contains("no longer holds the package applied"), "{message}")
+        }
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+    assert!(bound_to_applied(None, b"PK an ordinary upload").is_ok());
+}

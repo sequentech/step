@@ -26,6 +26,7 @@ use serde_json::Value;
 
 use crate::postgres::configuration_packages;
 use crate::postgres::document::get_document;
+use crate::services::audit_log_export::sha256_hex;
 use crate::services::browser_package_policy::{admit_with_policy, freshness, BrowserPolicy};
 use crate::services::documents::read_configuration_package;
 use crate::services::import::configuration_package::tenant_setting;
@@ -242,7 +243,47 @@ pub async fn package_schedule(
         .map_err(unavailable)?;
     let bytes =
         std::fs::read(file.path()).map_err(|error| unavailable(anyhow::Error::new(error)))?;
+    let applied = applied_digest(tx, tenant_id, document_id)
+        .await
+        .map_err(unavailable)?;
+    bound_to_applied(applied.as_deref(), &bytes)?;
     verified_schedule(tx, tenant_id, &bytes).await
+}
+
+/// The digest of the package a successful Settings application read from
+/// `document_id` (its task row's `packageSha256`), if one did.
+pub async fn applied_digest(
+    tx: &Transaction<'_>,
+    tenant_id: &str,
+    document_id: &str,
+) -> anyhow::Result<Option<String>> {
+    let row = tx
+        .query_opt(
+            "SELECT annotations->>'packageSha256' FROM sequent_backend.tasks_execution
+             WHERE tenant_id = $1 AND type = 'APPLY_CONFIGURATION_PACKAGE'
+               AND execution_status = 'SUCCESS'
+               AND annotations->>'documentId' = $2
+               AND annotations->'application'->>'outcome' = 'applied'
+             ORDER BY created_at DESC LIMIT 1",
+            &[&parse_uuid_v4(tenant_id)?, &document_id],
+        )
+        .await?;
+    Ok(row.and_then(|row| row.get::<_, Option<String>>(0)))
+}
+
+/// A document a Settings application read must still hold exactly the
+/// package it applied: a plan made from it is bound to those bytes. Any other
+/// document is verified as an upload.
+pub fn bound_to_applied(applied: Option<&str>, bytes: &[u8]) -> Result<(), PackageScheduleError> {
+    let Some(digest) = applied else {
+        return Ok(());
+    };
+    if digest.eq_ignore_ascii_case(&sha256_hex(bytes)) {
+        return Ok(());
+    }
+    Err(refused(
+        "This document no longer holds the package applied in Settings. Apply the package again",
+    ))
 }
 
 /// Verifies package `bytes` against the tenant's trust and import chain, as
