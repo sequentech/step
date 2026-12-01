@@ -31,6 +31,8 @@ export interface GlobalSettings {
     ELECTION_EVENT_IMPORT_CONVERTER_BASE_URL?: string
     ACTIVATE_MIRU_EXPORT: boolean
     CUSTOM_URLS_DOMAIN_NAME: string
+    /** Voters tab default columns profile, e.g. "comelec"; empty for none (meta#15530). */
+    VOTER_COLUMNS_PROFILE?: string
 }
 
 interface SettingsContextValues {

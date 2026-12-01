@@ -740,6 +740,41 @@ const spanishTranslation: TranslationType = {
                 rowValid: "Lista",
                 commit: "Crear proyecto",
             },
+            package: {
+                open: "Desde paquete de configuración",
+                title: "Planificar el calendario de un paquete de configuración",
+                help: "Elige el paquete de configuración firmado (.zip). El servidor comprueba su firma y toma de él el calendario, la revisión y el resumen. Importar una revisión posterior actualiza el mismo proyecto: cambian las fechas importadas y se conservan el estado, las notas y las tareas añadidas por personas. No se guarda nada hasta que importes.",
+                nameHelp: "Solo se usa cuando el paquete aún no tiene proyecto.",
+                timezoneHelp: "Solo hace falta si el calendario indica más de una zona horaria.",
+                choose: "Elegir paquete",
+                encrypted: "Es un paquete cifrado (.ezip). Elige el ZIP firmado.",
+                uploadFailed: "No se pudo subir el paquete.",
+                useApplied: "Usar el paquete aplicado en Ajustes",
+                applied: "Aplicado en Ajustes el {{date}} (SHA-256 {{sha}}…)",
+                noneApplied:
+                    "Todavía no se ha aplicado ningún paquete de configuración en Ajustes. Aplíquelo allí primero; los paquetes cifrados se desbloquean allí.",
+                preview: "Vista previa",
+                stale: "Los valores cambiaron. Vuelve a previsualizar antes de importar.",
+                create: "Crea el proyecto «{{name}}» a partir de la revisión {{revision}}.",
+                update: "Actualiza el proyecto «{{name}}» de la revisión {{from}} a la revisión {{revision}}.",
+                noChanges: "El proyecto ya coincide con este paquete; importarlo no cambia nada.",
+                counts: "{{create}} nuevas, {{update}} actualizadas, {{unchanged}} sin cambios, {{delete}} eliminadas.",
+                kept_one: "Se conserva {{count}} tarea añadida por personas.",
+                kept_other: "Se conservan {{count}} tareas añadidas por personas.",
+                source: "Paquete {{key}} · {{sha}}…",
+                invalid: "El calendario no se puede importar:",
+                line: "Línea {{line}}: {{message}}",
+                table: "Cambios del calendario",
+                when: "Cuándo",
+                change: "Cambio",
+                commit: "Importar calendario",
+                changes: {
+                    create: "Nueva",
+                    update: "Actualizada",
+                    unchanged: "Sin cambios",
+                    delete: "Eliminada",
+                },
+            },
             detail: {
                 timezone: "Todas las fechas y horas están en {{timezone}}.",
                 export: "Exportar",
@@ -1777,6 +1812,9 @@ const spanishTranslation: TranslationType = {
             voterEnrollKioskURL: "Kiosk URL de inscripción de votantes",
             showQrCode: "Mostrar código QR: {{link}}",
             closeQrCode: "Cerrar",
+            copyUrl: "Copiar URL: {{link}}",
+            urlCopied: "URL copiada: {{link}}",
+            urlCopyError: "No se pudo copiar la URL: {{link}}",
             ballotBoxes: {
                 show: "Mostrar urnas",
                 loadError:
@@ -2930,6 +2968,8 @@ const spanishTranslation: TranslationType = {
                 "sign-authorize-manual-verification":
                     "Firmar: autorizar la verificación manual de identidad",
                 "sign-approve-configuration": "Firmar: aprobar una versión de configuración",
+                "sign-change-signing-rules":
+                    "Firmar: cambiar la configuración de acciones protegidas",
                 "sign-key-ceremony": "Firmar: confirmar un fragmento de clave",
                 "sign-tally-key": "Firmar: aportar un fragmento de clave",
                 "application-export": "Exportación de Aplicaciones",
@@ -6031,6 +6071,15 @@ const spanishTranslation: TranslationType = {
                     description:
                         "En la lista de votantes, permite emitir un documento con un enlace de verificación. No aprueba ninguna solicitud de inscripción.",
                 },
+                "change-signing-rules": {
+                    label: "Cambiar la configuración de acciones protegidas",
+                    short: "Configuración de acciones protegidas",
+                    permissionName: "cambiar la configuración de acciones protegidas",
+                    object: "cambio de configuración",
+                    appliesTo: "El evento electoral",
+                    description:
+                        "Se inicia en Firmas > Acciones protegidas. Aplica una vez el cambio de regla firmado; siempre necesita al menos una firma.",
+                },
                 "approve-configuration": {
                     label: "Aprobar una versión de configuración",
                     short: "Versión de configuración",
@@ -6113,6 +6162,14 @@ const spanishTranslation: TranslationType = {
                 cancel: "Cancelar",
                 save: "Guardar",
                 saved: "Se guardó la regla de firma.",
+                signatureNeeded:
+                    "Este cambio necesita antes una firma. Cuando esté firmado, aplícalo aquí.",
+                applySigned: "Aplicar el cambio firmado",
+                notSignedYet: "El cambio aún no está firmado. Aplícalo cuando lo esté.",
+                startAgain:
+                    "Esta solicitud firmada ya no puede aplicar el cambio. Guarda de nuevo para iniciar otra.",
+                refreshed:
+                    "Esta regla cambió mientras tanto. Se muestra su configuración actual: revísala y guarda para iniciar un nuevo cambio firmado.",
                 savedShort_one:
                     "Se guardó la regla de firma. {{posts}} aún no puede alcanzar el número: añada un firmante allí.",
                 savedShort_other:

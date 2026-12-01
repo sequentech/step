@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 import React from "react"
-import {fireEvent, render, screen, waitFor} from "@testing-library/react"
+import {act, fireEvent, render, screen, waitFor} from "@testing-library/react"
 import CreateEvent, {EventProcessors, warningParams} from "./CreateScheduledEvent"
 import {adminDateTimeFormat} from "@/components/timezones/timeZoneService"
 
@@ -29,7 +29,14 @@ jest.mock("@apollo/client", () => ({
 jest.mock("react-i18next", () => ({useTranslation: () => ({t: mockT, i18n: {language: "en"}})}))
 jest.mock("@/hooks/useAliasRenderer", () => ({useAliasRenderer: () => () => "El1"}))
 jest.mock("@/providers/TenantContextProvider", () => ({useTenantStore: () => ["tenant"]}))
-jest.mock("@/components/election/SelectElection", () => ({__esModule: true, default: () => null}))
+const mockSelectElection = jest.fn()
+jest.mock("@/components/election/SelectElection", () => ({
+    __esModule: true,
+    default: (props: unknown) => {
+        mockSelectElection(props)
+        return null
+    },
+}))
 jest.mock("react-admin", () => ({
     Create: ({children}: React.PropsWithChildren) => children,
     SimpleForm: ({
@@ -70,6 +77,7 @@ beforeEach(() => {
     mockElectionEvent = undefined
     mockSave.mockClear()
     mockNotify.mockClear()
+    mockSelectElection.mockClear()
 })
 /** The scheduled time, entered as a wall time in the row's zone (UTC: nothing is configured). */
 const enterTime = (local = "2027-01-01T12:00") =>
@@ -99,6 +107,49 @@ it("schedules only the event-wide end from the lockdown banner and shows a serve
             eventProcessor: "END_LOCKDOWN_PERIOD",
         }),
     })
+})
+
+const EVENT_WIDE_WHEN_UNCHOSEN = [
+    EventProcessors.ALLOW_INIT_REPORT,
+    EventProcessors.ALLOW_VOTING_PERIOD_END,
+    EventProcessors.ALLOW_TALLY,
+    EventProcessors.START_READINESS_TEST,
+    EventProcessors.END_FINAL_TESTING,
+    EventProcessors.START_TEST_VOTING,
+]
+it.each(EVENT_WIDE_WHEN_UNCHOSEN)("applies %s to all elections if none is chosen", async (type) => {
+    render(React.createElement(CreateEvent, props))
+    const select = screen.getByRole("combobox", {name: "eventsScreen.eventType.label"})
+    fireEvent.mouseDown(select)
+    const option = await screen.findByRole("option", {name: `eventsScreen.eventType.${type}`})
+    fireEvent.click(option)
+    expect(mockSelectElection).toHaveBeenLastCalledWith(
+        expect.objectContaining({isRequired: false, value: null})
+    )
+    enterTime()
+    fireEvent.click(screen.getByText("Save"))
+    const variables = expect.objectContaining({electionId: null, eventProcessor: type})
+    await waitFor(() => expect(mockSave).toHaveBeenCalledWith({variables}))
+})
+
+it("keeps a chosen election's schedule scoped to that election", async () => {
+    render(React.createElement(CreateEvent, props))
+    const select = screen.getByRole("combobox", {name: "eventsScreen.eventType.label"})
+    fireEvent.mouseDown(select)
+    const option = "eventsScreen.eventType.START_TEST_VOTING"
+    fireEvent.click(await screen.findByRole("option", {name: option}))
+    const [selectProps] = mockSelectElection.mock.calls.slice(-1)[0]
+    act(() => selectProps.onSelectElection("election-1"))
+    expect(mockSelectElection).toHaveBeenLastCalledWith(
+        expect.objectContaining({isRequired: false, value: "election-1"})
+    )
+    enterTime()
+    fireEvent.click(screen.getByText("Save"))
+    const variables = expect.objectContaining({
+        electionId: "election-1",
+        eventProcessor: EventProcessors.START_TEST_VOTING,
+    })
+    await waitFor(() => expect(mockSave).toHaveBeenCalledWith({variables}))
 })
 
 it("keeps the ordinary schedule error message and leaves the editor open on a refusal", async () => {

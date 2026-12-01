@@ -38,6 +38,9 @@ use windmill::postgres::configuration_packages;
 use windmill::postgres::document::get_event_or_tenant_document_names;
 use windmill::postgres::reports::ReportType;
 use windmill::services::import::configuration_package::{admit_document, record};
+use windmill::services::import::configuration_package_schedule::{
+    verified_schedule, PackageSchedule, PackageScheduleError,
+};
 use windmill::services::import::rejection::problems_of;
 use windmill::services::reports::report_variables::{
     configuration_stamp, configuration_stamp_without_template,
@@ -138,8 +141,27 @@ fn package_signed_with_design_algorithm(
     revocation_lists: Vec<String>,
     ballot_design_digest_algorithm: sequent_core::election_config::design::DesignDigestAlgorithm,
 ) -> Vec<u8> {
+    package_of_members(
+        revision,
+        reports,
+        key,
+        revocation_lists,
+        ballot_design_digest_algorithm,
+        &members(),
+    )
+}
+
+/// A package signed with `key` that carries `members`.
+fn package_of_members(
+    revision: u64,
+    reports: Vec<ReportSetting>,
+    key: &Issued,
+    revocation_lists: Vec<String>,
+    ballot_design_digest_algorithm: sequent_core::election_config::design::DesignDigestAlgorithm,
+    members: &[Artifact],
+) -> Vec<u8> {
     let content = Content {
-        files: file_entries(&members()).unwrap(),
+        files: file_entries(members).unwrap(),
         ballot_design_digest_algorithm,
         ballot_designs: Vec::new(),
         reports,
@@ -183,7 +205,7 @@ fn package_signed_with_design_algorithm(
     let bytes = manifest.to_bytes().unwrap();
     package(
         "ov-2028.zip",
-        &members(),
+        members,
         &bytes,
         &key.sign(&bytes),
         &chain(key),
@@ -1418,5 +1440,353 @@ async fn v2_design_algorithm_survives_verified_import_provenance() {
         .unwrap();
     assert_eq!(stored, admitted.manifest);
     assert_eq!(hash, admitted.manifest_sha256);
+    tx.rollback().await.unwrap();
+}
+
+/// A signed package whose event archive carries `schedule` as its
+/// scheduled-events member, as Architect writes it.
+fn scheduled_package(revision: u64, schedule: &str) -> Vec<u8> {
+    let event = zip(&[
+        Artifact {
+            name: "export_election_event-1.json".to_string(),
+            bytes: b"{\"elections\": []}\n".to_vec(),
+        },
+        Artifact {
+            name: "export_scheduled_events-1.csv".to_string(),
+            bytes: schedule.as_bytes().to_vec(),
+        },
+    ])
+    .unwrap();
+    package_of_members(
+        revision,
+        Vec::new(),
+        signing_key(),
+        Vec::new(),
+        Default::default(),
+        &[
+            Artifact {
+                name: "official_election_setup.zip".to_string(),
+                bytes: event,
+            },
+            Artifact {
+                name: "blueprint.json".to_string(),
+                bytes: b"{\"version\":4}".to_vec(),
+            },
+        ],
+    )
+}
+
+fn refused(result: Result<PackageSchedule, PackageScheduleError>) -> String {
+    match result {
+        Err(PackageScheduleError::Refused(message)) => message,
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+/// A package application's task row, as the apply task leaves it.
+async fn application(
+    tx: &Transaction<'_>,
+    tenant: &str,
+    status: &str,
+    at: &str,
+    annotations: serde_json::Value,
+) -> String {
+    let at: chrono::DateTime<chrono::Utc> = at.parse().unwrap();
+    let id: Uuid = tx
+        .query_one(
+            "INSERT INTO sequent_backend.tasks_execution
+                 (tenant_id, name, type, execution_status, executed_by_user, annotations, created_at)
+             VALUES ($1, 'apply', 'APPLY_CONFIGURATION_PACKAGE', $2, 'admin', $3, $4)
+             RETURNING id",
+            &[&Uuid::parse_str(tenant).unwrap(), &status, &annotations, &at],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    id.to_string()
+}
+
+/// What a run recorded: the package's digest, the document and the outcome.
+fn applied(document: &str, digest: char, outcome: &str) -> serde_json::Value {
+    json!({
+        "packageSha256": digest.to_string().repeat(64),
+        "documentId": document,
+        "application": {"outcome": outcome},
+    })
+}
+
+/// A plan binds a document to the package a successful Settings application
+/// read from it, the newest one; previews, failures, other documents and
+/// other tenants don't bind it (meta#15513).
+#[tokio::test]
+async fn a_plan_binds_a_document_to_the_package_settings_applied_from_it() {
+    use windmill::services::import::configuration_package_schedule::applied_digest;
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let other = tenant(&tx, "required").await;
+    let owner = tenant(&tx, "required").await;
+    let document = Uuid::new_v4().to_string();
+
+    // Nothing applied yet: the document is verified as an upload. A failed
+    // run and a preview don't bind it either.
+    let found = applied_digest(&tx, &owner, &document).await.unwrap();
+    assert_eq!(found, None);
+    for (status, at, digest, outcome) in [
+        ("FAILED", "2028-01-01T00:00:00Z", 'a', "failed"),
+        ("SUCCESS", "2028-01-02T00:00:00Z", 'b', "previewed"),
+    ] {
+        let annotations = applied(&document, digest, outcome);
+        application(&tx, &owner, status, at, annotations).await;
+    }
+    let found = applied_digest(&tx, &owner, &document).await.unwrap();
+    assert_eq!(found, None);
+
+    // The newest successful application of the document binds it.
+    for (at, digest) in [("2028-01-03T00:00:00Z", 'c'), ("2028-01-04T00:00:00Z", 'd')] {
+        let annotations = applied(&document, digest, "applied");
+        application(&tx, &owner, "SUCCESS", at, annotations).await;
+    }
+    let found = applied_digest(&tx, &owner, &document).await.unwrap();
+    assert_eq!(found, Some("d".repeat(64)));
+
+    // Not another document, nor the same document id in another tenant.
+    let elsewhere = Uuid::new_v4().to_string();
+    let found = applied_digest(&tx, &owner, &elsewhere).await.unwrap();
+    assert_eq!(found, None);
+    let found = applied_digest(&tx, &other, &document).await.unwrap();
+    assert_eq!(found, None);
+    tx.rollback().await.unwrap();
+}
+
+/// The applied-package mode names a receipt, never a document: the server
+/// takes the document and the package digest from the tenant's own successful
+/// Apply, however many runs came after it, and refuses any other task
+/// (meta#15513).
+#[tokio::test]
+async fn an_applied_receipt_resolves_its_own_document_and_digest() {
+    use windmill::services::import::configuration_package_schedule::{
+        applied_package_schedule, applied_receipt, AppliedReceipt,
+    };
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let other = tenant(&tx, "required").await;
+    let owner = tenant(&tx, "required").await;
+    let document = Uuid::new_v4().to_string();
+    let at = "2028-01-03T00:00:00Z";
+    let annotations = applied(&document, 'c', "applied");
+    let receipt = application(&tx, &owner, "SUCCESS", at, annotations).await;
+    // More than ten newer runs, failed or previews, as Settings' history shows.
+    for day in 4..16 {
+        let at = format!("2028-01-{day:02}T00:00:00Z");
+        let failed = applied(&Uuid::new_v4().to_string(), 'f', "failed");
+        application(&tx, &owner, "FAILED", &at, failed).await;
+    }
+    let found = applied_receipt(&tx, &owner, &receipt).await.unwrap();
+    let expected = AppliedReceipt {
+        document_id: document.clone(),
+        package_sha256: "c".repeat(64),
+    };
+    assert_eq!(found, Some(expected));
+
+    // Receipts that don't bind: a failed run, a preview, another tenant's
+    // receipt, an unknown or malformed id.
+    let at = "2028-02-01T00:00:00Z";
+    let failed = applied(&document, 'a', "failed");
+    let failed = application(&tx, &owner, "FAILED", at, failed).await;
+    let preview = applied(&document, 'b', "previewed");
+    let preview = application(&tx, &owner, "SUCCESS", at, preview).await;
+    let foreign = applied(&document, 'e', "applied");
+    let foreign = application(&tx, &other, "SUCCESS", at, foreign).await;
+    for (tenant_id, task) in [
+        (&owner, failed),
+        (&owner, preview),
+        (&owner, foreign.clone()),
+        (&other, receipt.clone()),
+        (&owner, Uuid::new_v4().to_string()),
+        (&owner, "not-a-task".to_string()),
+    ] {
+        let found = applied_receipt(&tx, tenant_id, &task).await.unwrap();
+        assert_eq!(found, None, "{task}");
+        let outcome = applied_package_schedule(&tx, tenant_id, &task).await;
+        assert!(
+            matches!(outcome, Err(PackageScheduleError::Refused(_))),
+            "{task}: {outcome:?}"
+        );
+    }
+    // The receipt's own tenant reads it.
+    let found = applied_receipt(&tx, &other, &foreign).await.unwrap();
+    assert_eq!(found.unwrap().package_sha256, "e".repeat(64));
+    tx.rollback().await.unwrap();
+}
+
+/// An ordinary upload never reaches a package staged in Settings: the
+/// protected staging object is planned only through the receipt of its
+/// successful application, and is refused before it is read (meta#15513).
+#[tokio::test]
+async fn an_upload_request_cannot_name_a_package_staged_in_settings() {
+    use windmill::services::import::configuration_package_schedule::{
+        package_schedule, staged_in_settings,
+    };
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let other = tenant(&tx, "required").await;
+    let owner = tenant(&tx, "required").await;
+    let staged = Uuid::new_v4();
+    let owner_id = Uuid::parse_str(&owner).unwrap();
+    tx.execute(
+        "INSERT INTO sequent_backend.document (id, tenant_id, name)
+         VALUES ($1, $2, 'delivery.ezip')",
+        &[&staged, &owner_id],
+    )
+    .await
+    .unwrap();
+    tx.execute(
+        "INSERT INTO sequent_backend.configuration_package_staging
+             (tenant_id, document_id)
+         VALUES ($1, $2)",
+        &[&owner_id, &staged],
+    )
+    .await
+    .unwrap();
+    let staged = staged.to_string();
+
+    assert!(staged_in_settings(&tx, &owner, &staged).await.unwrap());
+    let outcome = package_schedule(&tx, &owner, &staged).await;
+    assert!(refused(outcome).contains("uploaded in Settings"));
+    // The same id is no staging object of another tenant.
+    assert!(!staged_in_settings(&tx, &other, &staged).await.unwrap());
+    tx.rollback().await.unwrap();
+}
+
+/// The plan's schedule comes from the signed bytes the tenant trusts, within
+/// its import chain. An encrypted delivery staged in Settings is read as its
+/// server-unwrapped signed ZIP once published, and refused before.
+#[tokio::test]
+async fn a_planned_schedule_is_bound_to_verified_bytes_and_the_tenant_chain() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let tenant = tenant(&tx, "required").await;
+    let header = "id,tenant_id,election_event_id,created_at,stopped_at,archived_at,labels,annotations,event_processor,cron_config,event_payload,task_id\n";
+    let schedule = format!(
+        "{header}\"\"\"e1\"\"\",null,null,null,null,null,null,null,\"\"\"START_VOTING_PERIOD\"\"\",\"{{\"\"cron\"\":null,\"\"scheduled_date\"\":\"\"2028-04-10T08:00:00+08:00\"\"}}\",null,null\n"
+    );
+    let second = scheduled_package(2, &schedule);
+
+    // The handoff: what the reader returns for a staged delivery.
+    let storage = Uuid::new_v4();
+    let unwrapped = Uuid::new_v4();
+    let tenant_uuid = Uuid::parse_str(&tenant).unwrap();
+    assert_eq!(
+        windmill::services::documents::staged_object_key(tenant_uuid, storage, Some(unwrapped)),
+        windmill::services::documents::unwrapped_configuration_package_key(
+            tenant_uuid,
+            storage,
+            unwrapped
+        ),
+    );
+    // Before the server unwraps it, the reader returns the encrypted
+    // original, which is refused; afterwards, the signed ZIP it holds.
+    let encrypted = sequent_core::election_config::encrypted_delivery::encrypt_signed_delivery(
+        &second,
+        "correct horse battery staple",
+    )
+    .unwrap();
+    assert!(refused(verified_schedule(&tx, &tenant, &encrypted).await).contains(".ezip"));
+    let read = verified_schedule(&tx, &tenant, &second).await.unwrap();
+    assert_eq!(read.external_id, "ov-2028");
+    assert_eq!(read.revision, 2);
+    assert_eq!(read.schedule, schedule);
+    assert_eq!(read.manifest_sha256.len(), 64);
+
+    // The established unlock paths for an encrypted delivery (meta#15513),
+    // with synthetic data only. An ordinary .ezip is unlocked in the browser
+    // by this same function (sequent-core's WASM build), which uploads only
+    // the signed ZIP: it plans exactly as the signed delivery does, and a
+    // wrong password unlocks nothing.
+    use sequent_core::election_config::encrypted_delivery::{
+        decrypt_signed_delivery, encrypt_signed_delivery_with_credentials,
+    };
+    use sequent_core::election_config::messaging_credentials::{
+        CredentialSidecar, SidecarEntry, SidecarFormat,
+    };
+    use windmill::services::import::configuration_package_credentials::unwrap_delivery;
+    let password = "correct horse battery staple";
+    let unlocked = decrypt_signed_delivery(&encrypted, password).unwrap();
+    assert_eq!(unlocked, second);
+    assert_eq!(
+        verified_schedule(&tx, &tenant, &unlocked).await.unwrap(),
+        read
+    );
+    let wrong = decrypt_signed_delivery(&encrypted, "not the password");
+    assert!(wrong.is_err());
+    // An .ezip that carries messaging credentials is unwrapped by the server,
+    // which keeps the signed ZIP the staged document then reads as. The
+    // envelope itself is refused; the unwrapped ZIP plans as the delivery.
+    let sidecar = CredentialSidecar {
+        format: SidecarFormat::V1,
+        tenant_id: tenant_uuid.to_string(),
+        accounts: vec![SidecarEntry {
+            reference: "email".into(),
+            nonce: "07".repeat(32),
+            aws_access_key_id: "AKIASYNTHETICEXAMPLE".into(),
+            aws_secret_access_key: "SyntheticSecretValueForTestsOnly00000000".into(),
+            infobip_api_key: None,
+        }],
+    };
+    let credentials = sidecar.to_bytes().unwrap();
+    let wire = encrypt_signed_delivery_with_credentials(&second, &credentials, password);
+    let wire = wire.unwrap();
+    assert!(refused(verified_schedule(&tx, &tenant, &wire).await).contains(".ezip"));
+    let unwrapped = unwrap_delivery(&tenant_uuid, &wire, password).unwrap();
+    assert_eq!(unwrapped.signed_zip, second);
+    let planned = verified_schedule(&tx, &tenant, &unwrapped.signed_zip)
+        .await
+        .unwrap();
+    assert_eq!(planned, read);
+
+    // Reading is not importing: nothing is recorded.
+    assert!(configuration_packages::last_import(&tx, &tenant, "ov-2028")
+        .await
+        .unwrap()
+        .is_none());
+
+    // Once revision 2 is imported, it can be planned again, a later revision
+    // may follow it, and an older one is refused as an import refuses it.
+    let (_, verified) = admit_document(&tx, &tenant, file_of(&second))
+        .await
+        .unwrap();
+    let event = Uuid::new_v4().to_string();
+    record(&tx, &tenant, &event, &verified.unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        verified_schedule(&tx, &tenant, &second)
+            .await
+            .unwrap()
+            .manifest_sha256,
+        read.manifest_sha256
+    );
+    assert_eq!(
+        verified_schedule(&tx, &tenant, &scheduled_package(3, &schedule))
+            .await
+            .unwrap()
+            .revision,
+        3
+    );
+    assert!(matches!(
+        verified_schedule(&tx, &tenant, &scheduled_package(1, &schedule)).await,
+        Err(PackageScheduleError::Refused(_))
+    ));
+
+    // A delivery without a signature is refused even though it is a ZIP.
+    let unsigned = zip(&[Artifact {
+        name: "official_election_setup.zip".to_string(),
+        bytes: b"PK".to_vec(),
+    }])
+    .unwrap();
+    assert!(matches!(
+        verified_schedule(&tx, &tenant, &unsigned).await,
+        Err(PackageScheduleError::Refused(_))
+    ));
     tx.rollback().await.unwrap();
 }

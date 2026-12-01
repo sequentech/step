@@ -19,6 +19,8 @@ let mockDashboard = "overview"
 
 jest.mock("react-admin", () => ({
     useRecordContext: () => mockEvent,
+    // VoterPortalLinks reports Copy URL through react-admin's notifications.
+    useNotify: () => () => undefined,
 }))
 jest.mock("@/providers/TenantContextProvider", () => ({
     useTenantStore: () => [TENANT, () => undefined],

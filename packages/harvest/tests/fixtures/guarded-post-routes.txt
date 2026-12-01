@@ -17,6 +17,7 @@
 /apply-reconciliation-changes
 /cast-ballot
 /change-application-status
+/check-ballot-publication-design
 /configuration-package-intake/unwrap
 /unwrap-configuration-package
 /confirm-key-custody
@@ -159,6 +160,8 @@
 /monitoring/validate-config
 /plugin
 /plugins/execute
+/plugins/projects/schedule-import
+/plugins/projects/schedule-import/preview
 /plugins/state
 /prepare-ballot-publication-preview
 /privacy/sign-in-network
