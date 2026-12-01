@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Electoral Log Design | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4563/docs/developers/electoral-log/electoral-log-design"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Electoral Log Design | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4563/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4563/docs/developers/electoral-log/electoral-log-design"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4563/docs/developers/electoral-log/electoral-log-design" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4563/docs/developers/electoral-log/electoral-log-design" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Design","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4563/docs/developers/electoral-log/electoral-log-design"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4563/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4563/assets/js/runtime~main.4aed2338.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4563/assets/js/runtime~main.57f952a2.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4563/assets/js/main.eda20e6a.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -155,6 +155,18 @@ get the same concise display without changing their signed messages.</p>
 electoral-log readers, including CLI and auditor tools, before enabling writers
 that emit it. Historical <code>ConfigurationPackage</code> bodies keep their original bytes
 and signatures; they have no content hash to display.</p>
+<p>A publication of an event imported from a signed package records the same
+configuration in its <code>PublishedConfiguration</code>: <code>design_digests</code> are the
+<strong>approved</strong> design digests from the manifest, which a verifier compares with
+the package, not the raw digests of the live ballot styles. Scheduled
+enrollment (START/END_ENROLLMENT_PERIOD) and lockdown (START/END_LOCKDOWN_PERIOD)
+change the event presentation&#x27;s <code>enrollment</code> and <code>locked_down</code> after signing.
+The publication check puts only those two event-wide fields back to the values
+that reproduce the approved digests exactly, on copies used for the comparison;
+any other difference refuses the publication and calls for a newly signed
+revision. The published ballots, and every gate that reads the presentation,
+keep the actual values. The signed protected-action publication digest
+(<code>publication_digest_of</code>) still covers the actual data.</p>
 <p>Two different events with identical contents have different delivery IDs, so both are stored.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="65-failures-and-retries">6.5 Failures and retries<a href="#65-failures-and-retries" class="hash-link" aria-label="Direct link to 6.5 Failures and retries" title="Direct link to 6.5 Failures and retries" translate="no">​</a></h3>
 <p>What happens when something fails, from the database outwards:</p>
