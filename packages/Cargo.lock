@@ -57,6 +57,7 @@ dependencies = [
  "cfg-if",
  "cipher 0.4.4",
  "cpufeatures 0.2.17",
+ "zeroize",
 ]
 
 [[package]]
@@ -9496,6 +9497,7 @@ dependencies = [
 name = "sequent-core"
 version = "0.1.0"
 dependencies = [
+ "aes",
  "ammonia",
  "anyhow",
  "async-trait",
@@ -9535,6 +9537,7 @@ dependencies = [
  "printpdf",
  "ptree",
  "quick-error",
+ "quick-xml 0.41.0",
  "rand 0.8.6",
  "rcgen",
  "regex",
@@ -10429,6 +10432,7 @@ dependencies = [
  "uuid",
  "voting-crypto",
  "windmill",
+ "zeroize",
  "zip 2.4.2",
 ]
 

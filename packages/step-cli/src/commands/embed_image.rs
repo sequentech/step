@@ -14,6 +14,7 @@ use anyhow::{anyhow, Context, Result};
 use clap::Args;
 use colored::Colorize;
 use sequent_core::election_config::page_images::{check, embed_image};
+use sequent_core::election_config::problem::Code;
 use sequent_core::election_config::xlsx::read_xlsx;
 use sequent_core::election_config::xlsx_write::write_xlsx;
 use std::fs;
@@ -66,7 +67,17 @@ impl EmbedImage {
             .with_context(|| format!("could not read {}", self.workbook.display()))?;
         let image = fs::read(&self.image)
             .with_context(|| format!("could not read {}", self.image.display()))?;
-        let workbook = read_xlsx(&bytes).map_err(|p| anyhow!("{}: {}", p.path, p.message))?;
+        // This writes the workbook back out, and it would come out without its
+        // password, so an encrypted one is refused rather than unlocked.
+        let workbook = read_xlsx(&bytes).map_err(|p| match p.code {
+            Code::PasswordRequired | Code::UnsupportedEncryption => anyhow!(
+                "{} is encrypted, and this would write it back without its \
+                 password: save a copy without the password, embed the image in \
+                 that, then encrypt the result",
+                self.workbook.display()
+            ),
+            _ => anyhow!("{}: {}", p.path, p.message),
+        })?;
         let (embedded, replaced) = embed_image(&workbook, &self.address, &image)
             .map_err(|p| anyhow!("{}: {}", p.path, p.message))?;
         let written = write_xlsx(&embedded).map_err(|p| anyhow!("{}: {}", p.path, p.message))?;
@@ -195,6 +206,27 @@ mod tests {
         let unwritable = command(dir.path(), SEAL, "no-such-dir/out.xlsx");
         let error = format!("{:#}", unwritable.embed().unwrap_err());
         assert!(error.contains("could not write"), "{error}");
+        assert!(!dir.path().join("out.xlsx").exists());
+    }
+
+    #[test]
+    fn an_encrypted_workbook_is_never_written_back_without_its_password() {
+        let dir = setup();
+        fs::write(
+            dir.path().join("in.xlsx"),
+            include_bytes!(
+                "../../../sequent-core/src/election_config/xlsx_password_fixtures/agile.xlsx"
+            ),
+        )
+        .unwrap();
+        let error = command(dir.path(), SEAL, "out.xlsx")
+            .embed()
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("save a copy without the password"),
+            "{error}"
+        );
         assert!(!dir.path().join("out.xlsx").exists());
     }
 }

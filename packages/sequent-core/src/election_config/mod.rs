@@ -237,6 +237,10 @@ pub mod xlsx;
 #[cfg(feature = "election_config_xlsx")]
 pub mod xlsx_write;
 
+/// Opening an `.xlsx` saved with a password, before it is read.
+#[cfg(feature = "election_config_xlsx")]
+pub mod xlsx_password;
+
 /// Reading a workbook back as a plan — the inverse of `architect::to_workbook`.
 #[cfg(feature = "election_config_templates")]
 pub mod plan_from_workbook;
