@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Tenant Plugins | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4587/docs/developers/admin-portal/tenant_plugins"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Tenant Plugins | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4587/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4587/docs/developers/admin-portal/tenant_plugins"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4587/docs/developers/admin-portal/tenant_plugins" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4587/docs/developers/admin-portal/tenant_plugins" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Tenant Plugins","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4587/docs/developers/admin-portal/tenant_plugins"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4587/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4587/assets/js/runtime~main.a67077bf.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4587/assets/js/runtime~main.f3a2760a.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4587/assets/js/main.e9fb75dc.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -95,6 +95,13 @@ can&#x27;t name them (<code>plugin-not-found</code>). Only host code calls them,
 1 MiB limit and transaction as client operations. The name and timezone are
 the only request values a plan takes; the timezone is needed only when the
 scheduled events don&#x27;t share one. Election names only change task titles.</p>
+<p>In the Admin Portal, <strong>Projects → From configuration package</strong> is shown to
+users with <code>projects-manage</code> and <code>document-upload</code>. It uploads the signed ZIP as a private document
+(<code>document-upload</code>), previews what the import would change (new, updated,
+unchanged and removed tasks, and the tasks people added, which are kept), and
+imports only the previewed values. A <code>.ezip</code> is refused before upload. The
+screen calls the two actions above through <code>PluginHost.uploadDocument</code> and
+<code>PluginHost.packageSchedule</code>, never <code>execute</code>.</p>
 <table><thead><tr><th>Scheduled events</th><th>Planning task</th></tr></thead><tbody><tr><td><code>START_</code>/<code>END_</code> of <code>LOCKDOWN_PERIOD</code>, <code>ENROLLMENT_PERIOD</code>, <code>READINESS_TEST</code>, <code>FINAL_TESTING</code>, <code>TEST_VOTING</code>, <code>VOTING_PERIOD</code>, per election</td><td>One task from the start to the end; a start or end alone is a milestone</td></tr><tr><td><code>ALLOW_INIT_REPORT</code>, <code>ALLOW_VOTING_PERIOD_END</code>, <code>ALLOW_TALLY</code>, per election</td><td>A milestone</td></tr><tr><td><code>CREATE_REPORT</code>, <code>SEND_TEMPLATE</code></td><td>A milestone per scheduled event</td></tr><tr><td>Stopped or archived</td><td>Left out, and listed in the preview</td></tr><tr><td>Unknown processor, cron expression, missing offset, duplicate, end not after start</td><td>An error with the row&#x27;s line; nothing is imported</td></tr></tbody></table>
 <p>The mapping is one way. Tasks are plugin records: they carry no event
 processor, payload or task id, and nothing in the plugin can create, change or
