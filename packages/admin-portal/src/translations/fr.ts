@@ -356,6 +356,42 @@ const frenchTranslation: TranslationType = {
                 rowValid: "Prête",
                 commit: "Créer le projet",
             },
+            package: {
+                open: "Depuis un paquet de configuration",
+                title: "Planifier le calendrier d'un paquet de configuration",
+                help: "Choisissez le paquet de configuration signé (.zip). Le serveur vérifie sa signature et en extrait le calendrier, la révision et l'empreinte. Importer une révision ultérieure met à jour le même projet : les dates importées changent, tandis que le statut, les notes et les tâches ajoutées par des personnes sont conservés. Rien n'est enregistré avant l'import.",
+                nameHelp: "Utilisé uniquement si le paquet n'a pas encore de projet.",
+                timezoneHelp:
+                    "Nécessaire seulement si le calendrier indique plusieurs fuseaux horaires.",
+                choose: "Choisir le paquet",
+                encrypted: "Il s'agit d'un paquet chiffré (.ezip). Choisissez le ZIP signé.",
+                uploadFailed: "Le paquet n'a pas pu être téléversé.",
+                useApplied: "Utiliser le paquet appliqué dans les Paramètres",
+                applied: "Appliqué dans les Paramètres le {{date}} (SHA-256 {{sha}}…)",
+                noneApplied:
+                    "Aucun paquet de configuration n'a encore été appliqué dans les Paramètres. Appliquez-le d'abord là ; les paquets chiffrés y sont déverrouillés.",
+                preview: "Aperçu",
+                stale: "Les valeurs ont changé. Refaites l'aperçu avant d'importer.",
+                create: "Crée le projet « {{name}} » à partir de la révision {{revision}}.",
+                update: "Met à jour le projet « {{name}} » de la révision {{from}} à la révision {{revision}}.",
+                noChanges: "Le projet correspond déjà à ce paquet ; l'importer ne change rien.",
+                counts: "{{create}} nouvelles, {{update}} mises à jour, {{unchanged}} inchangées, {{delete}} supprimées.",
+                kept_one: "{{count}} tâche ajoutée par des personnes est conservée.",
+                kept_other: "{{count}} tâches ajoutées par des personnes sont conservées.",
+                source: "Paquet {{key}} · {{sha}}…",
+                invalid: "Le calendrier ne peut pas être importé :",
+                line: "Ligne {{line}} : {{message}}",
+                table: "Modifications du calendrier",
+                when: "Quand",
+                change: "Modification",
+                commit: "Importer le calendrier",
+                changes: {
+                    create: "Nouvelle",
+                    update: "Mise à jour",
+                    unchanged: "Inchangée",
+                    delete: "Supprimée",
+                },
+            },
             detail: {
                 timezone: "Toutes les dates et heures sont en {{timezone}}.",
                 export: "Exporter",
@@ -1394,6 +1430,9 @@ const frenchTranslation: TranslationType = {
             voterEnrollKioskURL: "Kiosk URL d'inscription des électeurs",
             showQrCode: "Afficher le code QR : {{link}}",
             closeQrCode: "Fermer",
+            copyUrl: "Copier l'URL : {{link}}",
+            urlCopied: "URL copiée : {{link}}",
+            urlCopyError: "Impossible de copier l'URL : {{link}}",
             ballotBoxes: {
                 show: "Afficher les urnes",
                 loadError:
@@ -2557,6 +2596,8 @@ const frenchTranslation: TranslationType = {
                 "sign-authorize-manual-verification":
                     "Signer : autoriser la vérification manuelle de l’identité",
                 "sign-approve-configuration": "Signer : approuver une version de configuration",
+                "sign-change-signing-rules":
+                    "Signer : modifier les paramètres des actions protégées",
                 "sign-key-ceremony": "Signer : confirmer un fragment de clé",
                 "sign-tally-key": "Signer : apporter un fragment de clé",
                 "application-export": "Exportation d'Applications",
@@ -3934,6 +3975,24 @@ const frenchTranslation: TranslationType = {
             },
             forbidden: {
                 header: "Impossible de publier tant que la cérémonie des clés n'est pas terminée.",
+            },
+            designReview: {
+                check: "Vérifier la conception approuvée",
+                checking: "Vérification de la conception",
+                failed: "La conception n'a pas pu être vérifiée.",
+                approvedTitle: "Conception approuvée",
+                approved:
+                    "Chaque bulletin est la conception approuvée dans la révision signée {{revision}}.",
+                notApprovedTitle: "Ce n'est pas la conception approuvée",
+                notApproved:
+                    "Rétablissez la conception approuvée, ou faites approuver et signer la modification dans une nouvelle révision de la configuration :",
+                unsigned:
+                    "Cet événement n'a pas été importé d'une configuration signée : il n'y a pas de conception approuvée à comparer.",
+                notForVotingTitle: "Pas pour voter",
+                keysPending:
+                    "Ce brouillon sert uniquement à revoir la conception. Il n'a pas encore de clés électorales officielles : les électeurs ne peuvent pas le recevoir et rien ne peut être déposé, ouvert ni dépouillé avant sa publication après la cérémonie des clés.",
+                notPublished:
+                    "Ce brouillon n'est pas publié : les électeurs ne peuvent pas le recevoir avant sa publication.",
             },
             skippedElections: {
                 dismiss: "Fermer",
@@ -5618,6 +5677,15 @@ const frenchTranslation: TranslationType = {
                     description:
                         "Dans la liste des électeurs, permet de délivrer un document contenant un lien de vérification. N’approuve pas de demande d’inscription.",
                 },
+                "change-signing-rules": {
+                    label: "Modifier les paramètres des actions protégées",
+                    short: "Paramètres des actions protégées",
+                    permissionName: "modifier les paramètres des actions protégées",
+                    object: "modification des paramètres",
+                    appliesTo: "L'événement électoral",
+                    description:
+                        "Lancée depuis Signatures > Actions protégées. Applique une seule fois la modification de règle signée ; elle exige toujours au moins une signature.",
+                },
                 "approve-configuration": {
                     label: "Approuver une version de configuration",
                     short: "Version de configuration",
@@ -5700,6 +5768,15 @@ const frenchTranslation: TranslationType = {
                 cancel: "Annuler",
                 save: "Enregistrer",
                 saved: "La règle de signature a été enregistrée.",
+                signatureNeeded:
+                    "Cette modification doit d'abord être signée. Une fois signée, appliquez-la ici.",
+                applySigned: "Appliquer la modification signée",
+                notSignedYet:
+                    "La modification n'est pas encore signée. Appliquez-la une fois signée.",
+                startAgain:
+                    "Cette demande signée ne peut plus appliquer la modification. Enregistrez à nouveau pour en lancer une autre.",
+                refreshed:
+                    "Cette règle a été modifiée entre-temps. Ses paramètres actuels sont affichés : vérifiez-les, puis enregistrez pour lancer une nouvelle modification signée.",
                 savedShort_one:
                     "La règle de signature a été enregistrée. {{posts}} ne peut pas encore atteindre ce nombre : ajoutez-y un signataire.",
                 savedShort_other:

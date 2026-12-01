@@ -769,6 +769,18 @@ const englishTranslation = {
                     },
                 },
                 "package": {
+                    "companion-of-companion": {
+                        lead: "Final test with a companion",
+                        text: "Final test with a companion — {{external_id}} is named as a final test, so it can't declare a companion event.",
+                    },
+                    "companion-duplicate-role": {
+                        lead: "Companion declared twice",
+                        text: "Companion declared twice — the configuration declares more than one {{role}} companion event.",
+                    },
+                    "companion-external-id": {
+                        lead: "Wrong companion external ID",
+                        text: "Wrong companion external ID — the companion event must be {{expected}}, and the configuration says {{actual}}.",
+                    },
                     "ambiguous-signature-member": {
                         lead: "Ambiguous signature file",
                         text: "Ambiguous signature file — {{file}} must use the exact signature file name and be at the root of the package.",

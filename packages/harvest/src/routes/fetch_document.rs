@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::services::access::document_extra_permissions;
-use crate::services::authorization::authorize;
+use crate::services::authorization::{authorize, authorize_document_elections};
 use crate::services::dependencies::HarvestServices;
 use crate::types::error_response::{ErrorCode, ErrorResponse, JsonError};
 use anyhow::{anyhow, Result};
@@ -133,6 +133,10 @@ async fn fetch_document_url(
     if !owner_access || document.is_ballot_receipt() {
         return Err((Status::NotFound, DOCUMENT_NOT_FOUND.to_string()));
     }
+    // A Post's document is downloaded only within the caller's Posts. After
+    // the receipt check: a 403 never confirms that a receipt exists.
+    authorize_document_elections(&hasura_transaction, &claims, &document)
+        .await?;
     let legacy_voter_export = document.election_event_id.is_some()
         && document.name.as_deref().is_some_and(|name| {
             name.starts_with("users-export-")

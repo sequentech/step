@@ -561,6 +561,75 @@ async fn kept_rows_go_only_in_their_tenants_reset() {
     assert_eq!(counts.get("monitoring_event"), Some(&1));
 }
 
+/// A tally's provenance refuses DELETE outside the cascade from what it
+/// describes, but goes in its own tenant's reset, which deletes it while
+/// its results event is still there.
+#[tokio::test]
+async fn tally_provenance_goes_only_in_its_tenants_reset() {
+    let pool = schema::pool().await;
+    let mut client = pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let target = tenant(&tx, "target").await;
+    let other = tenant(&tx, "other").await;
+    let event = import(&tx, target).await;
+    let (results, session, post) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    tx.execute(
+        "INSERT INTO sequent_backend.results_event (id, tenant_id, election_event_id) \
+         VALUES ($1, $2, $3)",
+        &[&results, &target, &event],
+    )
+    .await
+    .unwrap();
+    tx.execute(
+        "INSERT INTO sequent_backend.tally_results_provenance \
+         (tenant_id, election_event_id, results_event_id, tally_session_id, election_ids) \
+         VALUES ($1, $2, $3, $4, ARRAY[$5::uuid])",
+        &[&target, &event, &results, &session, &post],
+    )
+    .await
+    .unwrap();
+    let document: Uuid = tx
+        .query_one(
+            "INSERT INTO sequent_backend.document (tenant_id, election_event_id, name) \
+             VALUES ($1, $2, 'results.db') RETURNING id",
+            &[&target, &event],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    tx.execute(
+        "INSERT INTO sequent_backend.tally_document_provenance \
+         (document_id, tenant_id, election_event_id, results_event_id) \
+         VALUES ($1, $2, $3, $4)",
+        &[&document, &target, &event, &results],
+    )
+    .await
+    .unwrap();
+
+    for allowed in [None, Some(other)] {
+        if let Some(tenant) = allowed {
+            allow_tenant_reset(&tx, &tenant.to_string()).await.unwrap();
+        }
+        for table in ["tally_document_provenance", "tally_results_provenance"] {
+            tx.execute("SAVEPOINT s", &[]).await.unwrap();
+            let sql = format!("DELETE FROM sequent_backend.{table} WHERE tenant_id = $1");
+            let deleted = tx.execute(sql.as_str(), &[&target]).await;
+            tx.execute("ROLLBACK TO SAVEPOINT s", &[]).await.unwrap();
+            assert!(
+                deleted.is_err(),
+                "{table} deleted with permission {allowed:?}"
+            );
+        }
+    }
+
+    allow_tenant_reset(&tx, &target.to_string()).await.unwrap();
+    let counts = purge_tenant_rows(&tx, &target.to_string(), None)
+        .await
+        .unwrap();
+    assert_eq!(counts.get("tally_results_provenance"), Some(&1));
+    assert_eq!(counts.get("tally_document_provenance"), Some(&1));
+}
+
 #[tokio::test]
 async fn the_baseline_lock_waits_for_an_event_being_written() {
     let pool = schema::pool().await;

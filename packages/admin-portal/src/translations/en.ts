@@ -871,6 +871,43 @@ const englishTranslation = {
                 rowValid: "Ready",
                 commit: "Create project",
             },
+            package: {
+                open: "From configuration package",
+                title: "Plan a configuration package's schedule",
+                help: "Choose the signed configuration package (.zip). The server checks its signature and takes the schedule, revision and digest from it. Importing a later revision updates the same project: imported dates change, while status, notes and tasks people added are kept. Nothing is saved until you import.",
+                nameHelp: "Used only when the package has no project yet.",
+                timezoneHelp: "Only needed when the schedule names more than one timezone.",
+                choose: "Choose package",
+                encrypted:
+                    "This is an encrypted package (.ezip). Apply it in Settings, then use the package applied there.",
+                uploadFailed: "The package could not be uploaded.",
+                useApplied: "Use the package applied in Settings",
+                applied: "Applied in Settings on {{date}} (SHA-256 {{sha}}…)",
+                noneApplied:
+                    "No configuration package has been applied in Settings yet. Apply it there first; encrypted packages are unlocked there.",
+                preview: "Preview",
+                stale: "The values changed. Preview again before importing.",
+                create: "Creates project “{{name}}” from revision {{revision}}.",
+                update: "Updates project “{{name}}” from revision {{from}} to revision {{revision}}.",
+                noChanges:
+                    "The project already matches this package; importing it changes nothing.",
+                counts: "{{create}} new, {{update}} updated, {{unchanged}} unchanged, {{delete}} removed.",
+                kept_one: "{{count}} task added by people is kept.",
+                kept_other: "{{count}} tasks added by people are kept.",
+                source: "Package {{key}} · {{sha}}…",
+                invalid: "The schedule can't be imported:",
+                line: "Line {{line}}: {{message}}",
+                table: "Schedule changes",
+                when: "When",
+                change: "Change",
+                commit: "Import schedule",
+                changes: {
+                    create: "New",
+                    update: "Updated",
+                    unchanged: "Unchanged",
+                    delete: "Removed",
+                },
+            },
             detail: {
                 timezone: "All dates and times are in {{timezone}}.",
                 export: "Export",
@@ -1912,6 +1949,9 @@ const englishTranslation = {
             voterEnrollKioskURL: "Voter Enroll Kiosk URL",
             showQrCode: "Show QR code: {{link}}",
             closeQrCode: "Close",
+            copyUrl: "Copy URL: {{link}}",
+            urlCopied: "URL copied: {{link}}",
+            urlCopyError: "Couldn't copy the URL: {{link}}",
             ballotBoxes: {
                 show: "Show ballot boxes",
                 loadError:
@@ -3043,6 +3083,7 @@ const englishTranslation = {
                 "sign-authorize-manual-verification":
                     "Sign: authorize manual identity verification",
                 "sign-approve-configuration": "Sign: approve a configuration version",
+                "sign-change-signing-rules": "Sign: change the protected actions settings",
                 "sign-key-ceremony": "Sign: confirm custody",
                 "sign-tally-key": "Sign: authorize tally custody",
                 "application-export": "Application Export",
@@ -4408,6 +4449,23 @@ const englishTranslation = {
             },
             forbidden: {
                 header: "Cannot Publish until the Key Ceremony is completed.",
+            },
+            designReview: {
+                check: "Check approved design",
+                checking: "Checking the design",
+                failed: "The design couldn't be checked.",
+                approvedTitle: "Approved design",
+                approved: "Every ballot is the design approved in signed revision {{revision}}.",
+                notApprovedTitle: "Not the approved design",
+                notApproved:
+                    "Restore the approved design, or have the change approved and signed in a new configuration revision:",
+                unsigned:
+                    "This event wasn't imported from a signed configuration, so there is no approved design to compare with.",
+                notForVotingTitle: "Not for voting",
+                keysPending:
+                    "This draft is for design review only. It has no official election keys yet: voters can't receive it and nothing can be cast, opened or tallied until it is published after the keys ceremony.",
+                notPublished:
+                    "This draft isn't published: voters can't receive it until it is published.",
             },
             skippedElections: {
                 dismiss: "Dismiss",
@@ -6109,6 +6167,15 @@ const englishTranslation = {
                     description:
                         "In the Voters list, this allows staff to issue a document with a verification link. It does not approve an enrollment application.",
                 },
+                "change-signing-rules": {
+                    label: "Change the protected actions settings",
+                    short: "Protected actions settings",
+                    permissionName: "change the protected actions settings",
+                    object: "settings change",
+                    appliesTo: "The election event",
+                    description:
+                        "Started in Signatures > Protected actions. Applies the signed rule change once; it always needs at least one signature.",
+                },
                 "approve-configuration": {
                     label: "Approve a configuration version",
                     short: "Configuration version",
@@ -6190,6 +6257,14 @@ const englishTranslation = {
                 cancel: "Cancel",
                 save: "Save",
                 saved: "The signing rule was saved.",
+                signatureNeeded:
+                    "This change needs a signature first. Once it is signed, apply it here.",
+                applySigned: "Apply signed change",
+                notSignedYet: "The change isn't signed yet. Apply it once it is.",
+                startAgain:
+                    "This signed request can no longer apply the change. Save again to start a new one.",
+                refreshed:
+                    "This rule was changed meanwhile. Its current settings are shown: review them, then save to start a new signed change.",
                 savedShort_one:
                     "The signing rule was saved. {{posts}} can't reach the number yet: add a signer there.",
                 savedShort_other:

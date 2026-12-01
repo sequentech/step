@@ -179,6 +179,32 @@ actions:
               version: 2
       permissions:
           - role: admin-user
+    - name: preview_project_schedule_import
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/plugins/projects/schedule-import/preview
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: admin-user
+    - name: import_project_schedule
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/plugins/projects/schedule-import
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: admin-user
     - name: request_server_custody
       definition:
           kind: synchronous
@@ -1729,6 +1755,21 @@ actions:
           - role: publish-changes
           - role: publish-read
           - role: admin-user
+    - name: check_ballot_publication_design
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/check-ballot-publication-design
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: publish-read
+          - role: admin-user
+      comment: read-only review of a draft publication against the signed design
     - name: get_manual_verification_pdf
       definition:
           kind: synchronous
@@ -2965,6 +3006,7 @@ actions:
           - role: sign-transmit-results
           - role: sign-approve-voter
           - role: sign-authorize-manual-verification
+          - role: sign-change-signing-rules
           - role: sign-approve-configuration
           - role: sign-key-ceremony
           - role: sign-tally-key
@@ -3086,6 +3128,7 @@ actions:
           - role: sign-transmit-results
           - role: sign-approve-voter
           - role: sign-authorize-manual-verification
+          - role: sign-change-signing-rules
           - role: sign-approve-configuration
           - role: sign-key-ceremony
           - role: sign-tally-key
@@ -3112,6 +3155,7 @@ actions:
           - role: sign-transmit-results
           - role: sign-approve-voter
           - role: sign-authorize-manual-verification
+          - role: sign-change-signing-rules
           - role: sign-approve-configuration
           - role: sign-key-ceremony
           - role: sign-tally-key
@@ -3137,6 +3181,7 @@ actions:
           - role: sign-transmit-results
           - role: sign-approve-voter
           - role: sign-authorize-manual-verification
+          - role: sign-change-signing-rules
           - role: sign-approve-configuration
           - role: sign-key-ceremony
           - role: sign-tally-key
@@ -3162,6 +3207,7 @@ actions:
           - role: sign-transmit-results
           - role: sign-approve-voter
           - role: sign-authorize-manual-verification
+          - role: sign-change-signing-rules
           - role: sign-approve-configuration
           - role: sign-key-ceremony
           - role: sign-tally-key
@@ -3187,6 +3233,7 @@ actions:
           - role: sign-transmit-results
           - role: sign-approve-voter
           - role: sign-authorize-manual-verification
+          - role: sign-change-signing-rules
           - role: sign-approve-configuration
           - role: sign-key-ceremony
           - role: sign-tally-key
@@ -3213,6 +3260,7 @@ actions:
           - role: sign-transmit-results
           - role: sign-approve-voter
           - role: sign-authorize-manual-verification
+          - role: sign-change-signing-rules
           - role: sign-approve-configuration
           - role: sign-key-ceremony
           - role: sign-tally-key
@@ -3239,6 +3287,7 @@ actions:
           - role: sign-transmit-results
           - role: sign-approve-voter
           - role: sign-authorize-manual-verification
+          - role: sign-change-signing-rules
           - role: sign-approve-configuration
           - role: sign-key-ceremony
           - role: sign-tally-key
@@ -3251,6 +3300,7 @@ actions:
           - role: publish-election-write
           - role: publish-write
           - role: trustee-ceremony
+          - role: signing-rules-write
       comment: Cancel a waiting signing request
     - name: signingExportRequests
       definition:
@@ -3320,6 +3370,7 @@ actions:
           - role: sign-transmit-results
           - role: sign-approve-voter
           - role: sign-authorize-manual-verification
+          - role: sign-change-signing-rules
           - role: sign-approve-configuration
           - role: sign-key-ceremony
           - role: sign-tally-key
@@ -3699,6 +3750,9 @@ custom_types:
         - name: UpdateElectionVotingStatusOutput
         - name: BallotPublicationStyles
         - name: GetBallotPublicationChangesOutput
+        - name: DesignReviewRuntime
+        - name: SignedDesignReview
+        - name: CheckBallotPublicationDesignOutput
         - name: AuthorizeTallyCustodyOutput
         - name: CustodyProofSignatureStatusOutput
         - name: InsertCastVoteOutput

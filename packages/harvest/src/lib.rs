@@ -171,6 +171,7 @@ fn build_application_with(
             "/",
             routes![
                 routes::ballot_publication::get_ballot_publication_changes,
+                routes::ballot_publication::check_ballot_publication_design,
                 routes::ballot_publication::generate_ballot_publication,
                 routes::ballot_publication::publish_ballot,
                 routes::receipt_document::receipt_document,
@@ -419,6 +420,8 @@ fn build_application_with(
             routes::plugin_platform::tenant_plugins,
             routes::plugin_platform::set_tenant_plugin_state,
             routes::plugin_platform::execute_plugin_operation,
+            routes::plugin_platform::preview_project_schedule_import,
+            routes::plugin_platform::import_project_schedule,
         ])
         .attach(routes::plugin_platform::registry_fairing())
         .manage(LastDatafixAccessToken::init())
