@@ -23,7 +23,9 @@ use windmill::services::schedule_recompute;
 use windmill::services::signing::log::Actor;
 use windmill::tasks::manage_election_allow_tally::manage_election_allow_tally_wrapped;
 use windmill::tasks::manage_election_event_date::manage_election_event_date_wrapped;
-use windmill::tasks::manage_election_lifecycle_window::manage_election_lifecycle_window_wrapped;
+use windmill::tasks::manage_election_lifecycle_window::{
+    manage_election_lifecycle_window_wrapped, FailedElection, FAILED_ELECTIONS_ANNOTATION,
+};
 
 #[derive(Clone, Copy)]
 struct Event {
@@ -765,39 +767,23 @@ async fn saving_a_wall_time_stores_the_instant_in_the_posts_zone_and_answers_war
             saved.scheduled_date
         );
 
-        // Refusals: an instant without an offset, an event-wide window.
-        for (election, processor, input) in [
-            (
-                Some(post_text.as_str()),
-                EventProcessors::END_VOTING_PERIOD,
-                ScheduleInput {
-                    scheduled_date: some("2028-05-08T19:00:00"),
-                    ..Default::default()
-                },
-            ),
-            (
-                None,
-                EventProcessors::START_TEST_VOTING,
-                ScheduleInput {
-                    local_date_time: some("2028-03-01T09:00"),
-                    ..Default::default()
-                },
-            ),
-        ] {
-            let err = save_schedule(
-                &tx,
-                &e.t(),
-                &e.e(),
-                election,
-                &processor,
-                &input,
-                None,
-                &admin(),
-            )
-            .await
-            .unwrap_err();
-            assert!(err.downcast_ref::<InvalidSchedule>().is_some(), "{err:?}");
-        }
+        // Refused: an instant without an offset.
+        let err = save_schedule(
+            &tx,
+            &e.t(),
+            &e.e(),
+            Some(post_text.as_str()),
+            &EventProcessors::END_VOTING_PERIOD,
+            &ScheduleInput {
+                scheduled_date: some("2028-05-08T19:00:00"),
+                ..Default::default()
+            },
+            None,
+            &admin(),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.downcast_ref::<InvalidSchedule>().is_some(), "{err:?}");
         let rows: i64 = tx
             .query_one(
                 "SELECT count(*) FROM sequent_backend.scheduled_event WHERE election_event_id = $1",
@@ -807,6 +793,33 @@ async fn saving_a_wall_time_stores_the_instant_in_the_posts_zone_and_answers_war
             .unwrap()
             .get(0);
         assert_eq!(rows, 2);
+
+        // A window without an election is saved for the whole event.
+        save_schedule(
+            &tx,
+            &e.t(),
+            &e.e(),
+            None,
+            &EventProcessors::START_TEST_VOTING,
+            &ScheduleInput {
+                local_date_time: some("2028-03-01T09:00"),
+                ..Default::default()
+            },
+            None,
+            &admin(),
+        )
+        .await
+        .unwrap();
+        let payload: Value = tx
+            .query_one(
+                "SELECT event_payload FROM sequent_backend.scheduled_event
+                 WHERE election_event_id = $1 AND event_processor = 'START_TEST_VOTING'",
+                &[&e.event],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(payload["election_id"], Value::Null);
         tx.rollback().await.unwrap();
     }
 }
@@ -1061,6 +1074,227 @@ async fn a_lifecycle_window_opens_for_its_post_is_logged_and_marked_done() {
             ("LifecycleWindowChanged".to_owned(), "SYSTEM".to_owned())
         ]
     );
+    tx.rollback().await.unwrap();
+}
+
+/// Runs an event-wide lifecycle window row; answers the elections it failed.
+async fn run_event_wide_window(tx: &Transaction<'_>, e: Event, id: Uuid) -> Vec<FailedElection> {
+    manage_election_lifecycle_window_wrapped(tx, &e.t(), &e.e(), &id.to_string(), None)
+        .await
+        .unwrap()
+}
+
+async fn run_post_window(
+    tx: &Transaction<'_>,
+    e: Event,
+    id: Uuid,
+    post: Uuid,
+) -> Vec<FailedElection> {
+    manage_election_lifecycle_window_wrapped(
+        tx,
+        &e.t(),
+        &e.e(),
+        &id.to_string(),
+        Some(&post.to_string()),
+    )
+    .await
+    .unwrap()
+}
+
+async fn windows(tx: &Transaction<'_>, post: Uuid) -> Value {
+    let election = row(tx, "election", post).await;
+    election["status"]["lifecycle_windows"].clone()
+}
+
+async fn set_status(tx: &Transaction<'_>, post: Uuid, status: Value) {
+    tx.execute(
+        "UPDATE sequent_backend.election SET status = $2 WHERE id = $1",
+        &[&post, &status],
+    )
+    .await
+    .unwrap();
+}
+
+fn event_wide(at: &str) -> (Value, Value) {
+    (json!({"election_id": null}), json!({"scheduled_date": at}))
+}
+
+#[tokio::test]
+async fn an_event_wide_window_changes_each_post_of_its_own_event_only() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let e = event(&tx, "UTC", &["UTC"]).await;
+    let (a, b) = (election(&tx, e, None).await, election(&tx, e, None).await);
+    // A Post with its own row for the change is left to that row.
+    let own = election(&tx, e, None).await;
+    schedule(
+        &tx,
+        e,
+        Some(own),
+        EventProcessors::START_TEST_VOTING,
+        json!({"election_id": own.to_string()}),
+        json!({"scheduled_date": "2099-01-01T00:00:00Z"}),
+    )
+    .await;
+    let other = event(&tx, "UTC", &["UTC"]).await;
+    let outside = election(&tx, other, None).await;
+    let (payload, cron) = event_wide("2026-01-01T00:00:00Z");
+    let id = schedule(
+        &tx,
+        e,
+        None,
+        EventProcessors::START_TEST_VOTING,
+        payload,
+        cron,
+    )
+    .await;
+
+    assert!(run_event_wide_window(&tx, e, id).await.is_empty());
+    for post in [a, b] {
+        assert_eq!(windows(&tx, post).await, json!({"TEST_VOTING": "OPEN"}));
+    }
+    assert_eq!(windows(&tx, own).await, Value::Null);
+    assert_eq!(windows(&tx, outside).await, Value::Null);
+    assert_ne!(
+        row(&tx, "scheduled_event", id).await["stopped_at"],
+        Value::Null
+    );
+    let logged = outbox_kinds(&tx, e)
+        .await
+        .into_iter()
+        .filter(|(kind, _)| kind == "LifecycleWindowChanged")
+        .count();
+    assert_eq!(logged, 4, "USER and SYSTEM for each Post");
+
+    // An event without elections: nothing to change, and the row is done.
+    let empty = event(&tx, "UTC", &["UTC"]).await;
+    let (payload, cron) = event_wide("2026-01-01T00:00:00Z");
+    let id = schedule(
+        &tx,
+        empty,
+        None,
+        EventProcessors::END_TEST_VOTING,
+        payload,
+        cron,
+    )
+    .await;
+    assert!(run_event_wide_window(&tx, empty, id).await.is_empty());
+    assert_ne!(
+        row(&tx, "scheduled_event", id).await["stopped_at"],
+        Value::Null
+    );
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_failed_post_is_retried_alone_and_a_stale_retry_never_reopens_a_newer_close() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let e = event(&tx, "UTC", &["UTC"]).await;
+    let (ok, broken) = (election(&tx, e, None).await, election(&tx, e, None).await);
+    set_status(&tx, broken, json!({"voting_status": "NOT_A_STATUS"})).await;
+    let (payload, cron) = event_wide("2026-01-01T00:00:00Z");
+    let start = schedule(
+        &tx,
+        e,
+        None,
+        EventProcessors::START_TEST_VOTING,
+        payload,
+        cron,
+    )
+    .await;
+
+    // One Post fails: the other is changed, the failure is kept on the row
+    // with its scheduled time, and the row stays due.
+    let failed = run_event_wide_window(&tx, e, start).await;
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert_eq!(failed[0].election_id, broken.to_string());
+    assert_eq!(windows(&tx, ok).await, json!({"TEST_VOTING": "OPEN"}));
+    let row_after = row(&tx, "scheduled_event", start).await;
+    assert_eq!(row_after["stopped_at"], Value::Null);
+    let kept = &row_after["annotations"][FAILED_ELECTIONS_ANNOTATION];
+    assert_eq!(kept["scheduled_date"], json!("2026-01-01T00:00:00Z"));
+    assert_eq!(
+        kept["elections"][0]["election_id"],
+        json!(broken.to_string())
+    );
+
+    // A newer event-wide close runs for both Posts.
+    set_status(&tx, broken, json!({})).await;
+    let (payload, cron) = event_wide("2026-01-02T00:00:00Z");
+    let end = schedule(
+        &tx,
+        e,
+        None,
+        EventProcessors::END_TEST_VOTING,
+        payload,
+        cron,
+    )
+    .await;
+    assert!(run_event_wide_window(&tx, e, end).await.is_empty());
+    for post in [ok, broken] {
+        assert_eq!(windows(&tx, post).await, json!({"TEST_VOTING": "CLOSED"}));
+    }
+
+    // The older opening's retry is superseded: nothing reopens, it is done.
+    let before = row(&tx, "election", broken).await;
+    assert!(run_event_wide_window(&tx, e, start).await.is_empty());
+    assert_eq!(row(&tx, "election", broken).await, before);
+    assert_eq!(windows(&tx, ok).await, json!({"TEST_VOTING": "CLOSED"}));
+    let row_after = row(&tx, "scheduled_event", start).await;
+    assert_ne!(row_after["stopped_at"], Value::Null);
+    assert_eq!(
+        row_after["annotations"][FAILED_ELECTIONS_ANNOTATION],
+        Value::Null
+    );
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_open_and_a_close_at_the_same_time_end_closed_in_either_order() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    for open_first in [true, false] {
+        let e = event(&tx, "UTC", &["UTC"]).await;
+        let post = election(&tx, e, None).await;
+        let (payload, cron) = event_wide("2026-01-01T00:00:00Z");
+        let open = schedule(
+            &tx,
+            e,
+            None,
+            EventProcessors::START_TEST_VOTING,
+            payload,
+            cron,
+        )
+        .await;
+        let close = schedule(
+            &tx,
+            e,
+            Some(post),
+            EventProcessors::END_TEST_VOTING,
+            json!({"election_id": post.to_string()}),
+            json!({"scheduled_date": "2026-01-01T00:00:00Z"}),
+        )
+        .await;
+        if open_first {
+            assert!(run_event_wide_window(&tx, e, open).await.is_empty());
+            assert!(run_post_window(&tx, e, close, post).await.is_empty());
+        } else {
+            assert!(run_post_window(&tx, e, close, post).await.is_empty());
+            assert!(run_event_wide_window(&tx, e, open).await.is_empty());
+        }
+        assert_eq!(
+            windows(&tx, post).await,
+            json!({"TEST_VOTING": "CLOSED"}),
+            "open first: {open_first}"
+        );
+        for id in [open, close] {
+            assert_ne!(
+                row(&tx, "scheduled_event", id).await["stopped_at"],
+                Value::Null
+            );
+        }
+    }
     tx.rollback().await.unwrap();
 }
 
@@ -1350,6 +1584,7 @@ async fn run_lifecycle_task(
             manage_election_event_lockdown_wrapped(tx, e.t(), e.e(), id.to_string()).await
         }
         EventProcessors::START_TEST_VOTING => {
+            // A single-election row never reports failed elections.
             manage_election_lifecycle_window_wrapped(
                 tx,
                 &e.t(),
@@ -1358,6 +1593,7 @@ async fn run_lifecycle_task(
                 Some(&post.to_string()),
             )
             .await
+            .map(|failed| assert!(failed.is_empty(), "{failed:?}"))
         }
         _ => unreachable!("test processor"),
     }
