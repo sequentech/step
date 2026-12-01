@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Configuration Package | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4573/docs/election_managers/reference/user-manual/settings/settings_configuration-package"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Configuration Package | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4573/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4573/docs/election_managers/reference/user-manual/settings/settings_configuration-package"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4573/docs/election_managers/reference/user-manual/settings/settings_configuration-package" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4573/docs/election_managers/reference/user-manual/settings/settings_configuration-package" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Configuration Package","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4573/docs/election_managers/reference/user-manual/settings/settings_configuration-package"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4573/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4573/assets/js/runtime~main.20acd3a1.js" defer="defer"></script>
-<script src="/docusaurus/pr-preview/pr-4573/assets/js/main.75a9a40d.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4573/assets/js/runtime~main.577b5979.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4573/assets/js/main.14c5fdb5.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
 <svg style="display: none;"><defs>
@@ -41,6 +41,19 @@ package again first and stops at any blocker. If a section fails, the sections b
 stay applied and the rest do not start; the page then offers to continue the same import
 once the cause is fixed.</li>
 </ol>
+<p>The package&#x27;s role permissions give each group it lists exactly the permissions it lists, with
+two exceptions the receiving tenant manages itself: <code>tenant-reset</code> (see below), and
+<code>sign-change-signing-rules</code> on the <code>admin</code> group. That permission is the signature that
+Protected Actions settings changes need, and the tenant&#x27;s upgrade gives it to <code>admin</code>. A
+workbook written before it existed has no row for it, so a package can&#x27;t tell whether it was
+left out or revoked: importing one never removes it from <code>admin</code>, and never adds it to any
+group. Any other group gets exactly what the package lists, so leaving it out of another
+group&#x27;s column removes it there.</p>
+<p>A workbook without a <code>sign-change-signing-rules</code> row and a workbook with the row left blank
+for <code>admin</code> make the same package: both mean &quot;not granted to <code>admin</code>&quot;, and both leave an
+existing grant on <code>admin</code> in place. A group listed with no permissions at all loses every
+permission it has except <code>tenant-reset</code> and, on <code>admin</code>, <code>sign-change-signing-rules</code>. A group
+the workbook doesn&#x27;t list is not changed.</p>
 <p><strong>History and receipts</strong> lists earlier runs, and <strong>On this tenant</strong> shows the SHA-256 of the
 package applied, who applied it and the task.</p>
 <p>A signed package revision can be applied to a tenant only once. To import the same package
