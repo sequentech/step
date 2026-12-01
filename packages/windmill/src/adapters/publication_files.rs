@@ -144,10 +144,11 @@ pub struct S3PublicationObjects {
 }
 
 impl PublicationObjects for S3PublicationObjects {
-    /// S3 checks the body against its SHA-256, so a successful PUT stored
-    /// exactly these bytes. Only an object that was already there (a retry
-    /// after a lost PUT response, or anything else) is read back, and it must
-    /// hold the same bytes.
+    /// The PUT carries the body's SHA-256 (`x-amz-checksum-sha256`), so the
+    /// object's integrity relies on the store enforcing that checksum: a
+    /// successful PUT is not read back. Only an object that was already there
+    /// (a retry after a lost PUT response, or anything else) is read back,
+    /// and it must hold the same bytes.
     async fn put_immutable_json(&self, key: &str, value: &Value) -> Result<()> {
         tokio::time::timeout(OBJECT_TIMEOUT, async {
             let bytes = serde_json::to_vec(value)?;

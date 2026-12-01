@@ -2160,6 +2160,61 @@ async fn insert_ballot_styles_writes_every_style_of_the_publication() {
     tx.rollback().await.unwrap();
 }
 
+async fn publication_style_count(tx: &Transaction<'_>, scope: Scope, publication: Uuid) -> i64 {
+    scalar(
+        tx,
+        "SELECT count(*) FROM sequent_backend.ballot_style
+         WHERE tenant_id = $1 AND election_event_id = $2 AND ballot_publication_id = $3",
+        &[&scope.tenant, &scope.event, &publication],
+    )
+    .await
+}
+
+#[tokio::test]
+async fn the_style_writer_inserts_full_batches_and_the_rest_on_finish() {
+    let mut client = connect().await;
+    let tx = client.transaction().await.unwrap();
+    let f = Fixture::new(&tx, line!());
+    let a = f.scope().await;
+    let election = f.election(a).await;
+    let publication = f.publication(a, PublicationRow::default()).await;
+    let mut styles = Vec::new();
+    for _ in 0..5 {
+        let area = f.area(a).await;
+        styles.push(ballot_style::NewBallotStyle {
+            id: f.id(),
+            election_id: election,
+            area_id: area,
+            ballot_eml: format!("{{\"area\": \"{area}\"}}"),
+        });
+    }
+    let mut writer = ballot_style::BallotStyleWriter::new(a.tenant, a.event, publication, 2);
+
+    writer.write(&tx, styles[..3].to_vec()).await.unwrap();
+    assert_eq!(publication_style_count(&tx, a, publication).await, 2);
+    writer.write(&tx, styles[3..].to_vec()).await.unwrap();
+    assert_eq!(publication_style_count(&tx, a, publication).await, 4);
+    writer.finish(&tx).await.unwrap();
+    assert_eq!(publication_style_count(&tx, a, publication).await, 5);
+
+    for style in &styles {
+        let row = tx
+            .query_one(
+                "SELECT election_id, area_id, ballot_eml, status
+                 FROM sequent_backend.ballot_style
+                 WHERE tenant_id = $1 AND election_event_id = $2 AND id = $3",
+                &[&a.tenant, &a.event, &style.id],
+            )
+            .await
+            .unwrap();
+        assert_eq!(row.get::<_, Uuid>(0), election);
+        assert_eq!(row.get::<_, Uuid>(1), style.area_id);
+        assert_eq!(row.get::<_, String>(2), style.ballot_eml);
+        assert_eq!(row.get::<_, Option<String>>(3), None);
+    }
+    tx.rollback().await.unwrap();
+}
+
 #[tokio::test]
 async fn insert_ballot_styles_with_no_styles_writes_nothing() {
     let mut client = connect().await;

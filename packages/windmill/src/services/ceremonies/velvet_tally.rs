@@ -315,7 +315,7 @@ pub fn create_election_configs_blocking(
             .find(|data| data.election_id == election_id);
 
         let election_dates = if let Some(election) = election_opt {
-            let mut dates = get_election_dates(&election, scheduled_events.clone())
+            let mut dates = get_election_dates(&election, &scheduled_events)
                 .map_err(|e| anyhow::anyhow!("Error getting election dates {e}"))?;
             apply_display_voting_close(&mut dates, authoritative_closes.get(&election.id));
             Some(dates)

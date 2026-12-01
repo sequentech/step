@@ -287,7 +287,7 @@ impl NotificationTimeContext {
             .into_iter()
             .map(|election| {
                 let mut dates =
-                    get_election_dates(&election, scheduled_events.clone()).unwrap_or_default();
+                    get_election_dates(&election, &scheduled_events).unwrap_or_default();
                 apply_display_voting_close(&mut dates, closes.get(&election.id));
                 let scheduled_at = |processor: EventProcessors| {
                     dates

@@ -668,7 +668,7 @@ impl OVUsersWhoVotedTemplate {
             check_population(&election_title, accepted, flagged, voter_ids.len())?;
             let records = fetch_voter_records(keycloak_transaction, &realm, &voter_ids).await?;
             posts.push(PostInput {
-                election_dates: get_election_dates(&election, scheduled_events.clone()).ok(),
+                election_dates: get_election_dates(&election, &scheduled_events).ok(),
                 election_id: election.id.clone(),
                 election_external_id: election.external_id.clone().unwrap_or_default(),
                 election_title,

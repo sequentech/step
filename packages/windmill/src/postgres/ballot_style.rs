@@ -41,6 +41,7 @@ impl TryFrom<Row> for BallotStyleWrapper {
 }
 
 /// A generated ballot style, before it is stored.
+#[derive(Debug, Clone)]
 pub struct NewBallotStyle {
     pub id: Uuid,
     pub election_id: Uuid,
@@ -96,6 +97,71 @@ pub async fn insert_ballot_styles(
         ));
     }
     Ok(())
+}
+
+/// Collects the ballot styles of one publication and inserts them
+/// `batch_size` at a time.
+pub struct BallotStyleWriter {
+    tenant_id: Uuid,
+    election_event_id: Uuid,
+    ballot_publication_id: Uuid,
+    batch_size: usize,
+    pending: Vec<NewBallotStyle>,
+}
+
+impl BallotStyleWriter {
+    pub fn new(
+        tenant_id: Uuid,
+        election_event_id: Uuid,
+        ballot_publication_id: Uuid,
+        batch_size: usize,
+    ) -> Self {
+        BallotStyleWriter {
+            tenant_id,
+            election_event_id,
+            ballot_publication_id,
+            batch_size: batch_size.max(1),
+            pending: Vec::with_capacity(batch_size),
+        }
+    }
+
+    /// Queues `styles` and inserts every full batch.
+    pub async fn write(
+        &mut self,
+        hasura_transaction: &Transaction<'_>,
+        styles: Vec<NewBallotStyle>,
+    ) -> Result<()> {
+        self.pending.extend(styles);
+        while self.pending.len() >= self.batch_size {
+            let rest = self.pending.split_off(self.batch_size);
+            let batch = std::mem::replace(&mut self.pending, rest);
+            self.insert(hasura_transaction, &batch).await?;
+        }
+        Ok(())
+    }
+
+    /// Inserts the styles left over from the last full batch.
+    pub async fn finish(self, hasura_transaction: &Transaction<'_>) -> Result<()> {
+        if !self.pending.is_empty() {
+            self.insert(hasura_transaction, &self.pending).await?;
+        }
+        Ok(())
+    }
+
+    async fn insert(
+        &self,
+        hasura_transaction: &Transaction<'_>,
+        styles: &[NewBallotStyle],
+    ) -> Result<()> {
+        insert_ballot_styles(
+            hasura_transaction,
+            self.tenant_id,
+            self.election_event_id,
+            self.ballot_publication_id,
+            styles,
+        )
+        .await
+    }
 }
 
 #[instrument(skip(hasura_transaction), err)]

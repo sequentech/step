@@ -595,7 +595,7 @@ pub async fn manage_dates(
 #[instrument(err, skip_all)]
 pub fn get_election_dates(
     election: &Election,
-    scheduled_events: Vec<ScheduledEvent>,
+    scheduled_events: &[ScheduledEvent],
 ) -> Result<StringifiedPeriodDates> {
     let status: ElectionEventStatus =
         get_election_event_status(election.status.clone()).unwrap_or_default();

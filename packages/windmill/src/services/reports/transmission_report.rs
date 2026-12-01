@@ -210,7 +210,7 @@ impl TemplateRenderer for TransmissionReport {
         )
         .await
         .map_err(|e| anyhow!("Error getting scheduled events by election event_id: {e}"))?;
-        let election_dates = get_election_dates(&election, scheduled_events)
+        let election_dates = get_election_dates(&election, &scheduled_events)
             .map_err(|e| anyhow!("Error getting election dates {e}"))?;
 
         let ballot_box = get_event_ballot_box(

@@ -493,7 +493,7 @@ fn the_dates_in_ballot_styles_use_the_event_wide_close_and_the_posts_own_opening
             at_local("2028-04-01T00:00", dubai),
         ),
     ];
-    let dates = get_election_dates(&election, events)
+    let dates = get_election_dates(&election, &events)
         .unwrap()
         .scheduled_event_dates
         .unwrap();
