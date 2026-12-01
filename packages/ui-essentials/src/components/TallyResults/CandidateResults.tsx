@@ -7,7 +7,7 @@ import {Box, Typography} from "@mui/material"
 import {DataGrid, GridColDef, GridRenderCellParams} from "@mui/x-data-grid"
 import {
     CANDIDATE_CHART_COLORS,
-    DATA_GRID_INITIAL_STATE,
+    CANDIDATE_RESULTS_INITIAL_STATE,
     DATA_GRID_PAGE_SIZE_OPTIONS,
     TALLY_RESULTS_PIE_PANEL_WIDTH,
 } from "./constants"
@@ -215,7 +215,7 @@ export const CandidateResults: React.FC<CandidateResultsProps> = ({
                                     id
                                 )}`
                             }
-                            initialState={DATA_GRID_INITIAL_STATE}
+                            initialState={CANDIDATE_RESULTS_INITIAL_STATE}
                             pageSizeOptions={DATA_GRID_PAGE_SIZE_OPTIONS}
                             disableRowSelectionOnClick
                         />
