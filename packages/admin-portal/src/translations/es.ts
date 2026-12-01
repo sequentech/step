@@ -112,7 +112,7 @@ const spanishTranslation: TranslationType = {
                 willDelete:
                     "Se eliminarán {{events}} evento(s) electoral(es) y {{rows}} registro(s), con sus votantes, papeletas, registros, archivos y dominios de acceso. No se puede deshacer.",
                 keeps: "Se conserva: el propio inquilino, su registro, su configuración de firma y las cuentas de personal y ajustes que tenía antes de su primer paquete de configuración.",
-                gold: "Para restablecer hay que verificar con Gold: confirme con su segundo factor (código de la aplicación de autenticación o llave de acceso) y el restablecimiento empieza en cuanto regrese.",
+                gold: "Para restablecer hay que verificar con Gold: confirme con su segundo factor (código de la aplicación de autenticación o llave de acceso). Cuando regrese, el restablecimiento empieza si aún está permitido.",
                 goldIncomplete:
                     "La verificación con Gold no se completó, así que no se restableció nada. Vuelva a verificar con Gold para restablecer.",
                 confirmWithGold: "Verificar con Gold y restablecer",

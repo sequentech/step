@@ -785,9 +785,8 @@ pub async fn delete_election_event_custom_urls(
 
 /// Deletes custom URLs from Cloudflare (see `tenant_custom_urls`). Without
 /// Cloudflare settings no custom URL could be made, and there is nothing to
-/// delete. Each DNS record goes before its page rule, since an untagged
-/// record is only found through its rule; one already gone counts as
-/// deleted, so a retry finishes what a run left.
+/// delete. One already gone counts as deleted, so a retry finishes what a
+/// run left.
 async fn delete_custom_urls(
     tenant_id: &str,
     election_event_ids: &BTreeSet<String>,
@@ -814,14 +813,25 @@ async fn delete_custom_urls(
         &rules,
         &custom_urls_ip_dns_content(),
     );
+    // A retry must still find what a failed run left: an untagged record
+    // is found through its page rule, so it goes before the rules; a
+    // tagged record names an event the manifest may not have, so it goes
+    // after them.
+    let (tagged, untagged): (Vec<&DnsRecord>, Vec<&DnsRecord>) = records
+        .into_iter()
+        .partition(|record| record.comment.as_deref().is_some_and(|c| !c.is_empty()));
     let mut cleanup = CustomUrlCleanup::default();
-    for record in records {
+    for record in untagged {
         delete_cloudflare_object("dns_records", &record.id).await?;
         cleanup.dns_records_deleted += 1;
     }
     for rule in rules {
         delete_cloudflare_object("pagerules", &rule.id).await?;
         cleanup.page_rules_deleted += 1;
+    }
+    for record in tagged {
+        delete_cloudflare_object("dns_records", &record.id).await?;
+        cleanup.dns_records_deleted += 1;
     }
     Ok(cleanup)
 }

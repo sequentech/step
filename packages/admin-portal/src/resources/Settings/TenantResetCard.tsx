@@ -207,10 +207,19 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
     }, [tenantId, loadPreview])
 
     // It is sent once at most, and a reload never sends it again.
+    // Whichever tenant it was for, a waiting reset is read once: one this
+    // card doesn't resume can't become sendable later.
     useEffect(() => {
-        if (resumed) clearPendingReset()
+        clearPendingReset()
         forgetGoldReturn()
-    }, [resumed])
+    }, [])
+
+    // Closing the dialog cancels the reset waiting to be sent on the Gold
+    // return, also while the new preview is still loading.
+    const closeDialog = () => {
+        setGold("none")
+        setOpen(false)
+    }
 
     // Errors show through `previewError`.
     const reloadPreview = () => {
@@ -312,7 +321,7 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
     // Back from verifying with Gold: send the reset the admin confirmed, once
     // the preview read after the sign-in still allows it.
     useEffect(() => {
-        if (gold !== "returned" || !preview || loading) return
+        if (gold !== "returned" || !open || !preview || loading) return
         if (!auth.isGoldUser()) {
             setGold("incomplete")
             return
@@ -395,7 +404,7 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
 
             <Dialog
                 open={open}
-                onClose={() => phase !== "submitting" && phase !== "running" && setOpen(false)}
+                onClose={() => phase !== "submitting" && phase !== "running" && closeDialog()}
                 aria-labelledby={titleId}
                 maxWidth="sm"
                 fullWidth
@@ -531,7 +540,7 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
                 </DialogContent>
                 <DialogActions>
                     <Button
-                        onClick={() => setOpen(false)}
+                        onClick={closeDialog}
                         disabled={phase === "submitting" || phase === "running"}
                     >
                         {phase === "succeeded" || phase === "failed" || phase === "unknown"

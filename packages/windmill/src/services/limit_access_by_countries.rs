@@ -212,7 +212,7 @@ pub async fn handle_limit_ip_access_by_countries(
 ) -> Result<()> {
     let (zone_id, api_key) = get_cloudflare_vars().map_err(|err| anyhow!("{:?}", err))?;
 
-    info!("zone id: {:?}, api_key: {:?}", &zone_id, &api_key);
+    info!("zone id: {:?}", &zone_id);
 
     let ruleset = get_ruleset_by_phase(&api_key, &zone_id, WAF_RULESET_PHASE)
         .await

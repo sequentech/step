@@ -89,8 +89,9 @@ and expire on their own schedule.
 2. Type the tenant's slug to confirm.
 3. Select **Verify with Gold and reset**. A reset needs a Gold step-up made in the Admin Portal
    less than a minute ago, as publishing does: you confirm with your second factor (the code
-   from your authenticator app, or your passkey), and the reset starts as soon as you are back
-   on this page. An account without a second factor can't get Gold, so it can't reset. If you signed in with Gold within the last minute, the button
+   from your authenticator app, or your passkey). Back on this page, the reset starts if it is
+   still allowed: if, say, voting opened meanwhile, the dialog shows why it can't run. Closing
+   the dialog cancels it. An account without a second factor can't get Gold, so it can't reset. If you signed in with Gold within the last minute, the button
    reads **Reset tenant** and starts the reset straight away.
 4. Keep the window open to follow the reset. When it finishes, the page says the package and
    its roster can be imported again.
@@ -134,3 +135,7 @@ values b4 itself uses:
 | `WBRAID_B4_S3_BUCKET` | `S3_BUCKET_NAME` | The bodies are left in the bucket, and the reset's summary says so. |
 | `WBRAID_B4_S3_ENDPOINT_URL` | `AWS_ENDPOINT_URL` | AWS's own S3 endpoint. |
 | `WBRAID_B4_S3_ACCESS_KEY_ID`, `WBRAID_B4_S3_SECRET_ACCESS_KEY` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Windmill's own AWS credentials, which must be allowed to list and delete those keys. |
+
+Custom URLs (Cloudflare DNS records and page rules) are created by harvest and removed by
+windmill, when an election event is deleted or a tenant is reset. Set `CLOUDFLARE_ZONE` and
+`CLOUDFLARE_API_KEY` on windmill too, with harvest's values; without them, nothing is removed.

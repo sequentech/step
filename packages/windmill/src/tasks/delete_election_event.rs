@@ -22,6 +22,7 @@ use anyhow::{anyhow, Result as AnyhowResult};
 use celery::error::TaskError;
 use futures::join;
 use sequent_core::types::hasura::core::TasksExecution;
+use std::time::Duration;
 use tracing::instrument;
 
 /// The election event's data outside the database: its files, its realm
@@ -34,15 +35,52 @@ async fn delete_election_event_related_data(
     realm: &str,
 ) -> AnyhowResult<()> {
     let (documents, keycloak, custom_urls) = join!(
-        delete_election_event_related_documents(tenant_id, election_event_id),
-        delete_keycloak_realm(realm),
-        delete_election_event_custom_urls(tenant_id, election_event_id),
+        with_retries(|| delete_election_event_related_documents(tenant_id, election_event_id)),
+        with_retries(|| delete_keycloak_realm(realm)),
+        with_retries(|| async move {
+            delete_election_event_custom_urls(tenant_id, election_event_id)
+                .await
+                .map(|_| ())
+        }),
     );
     all_done(vec![
         ("files", documents),
         ("realm", keycloak),
-        ("custom URLs", custom_urls.map(|_| ())),
+        ("custom URLs", custom_urls),
     ])
+}
+
+/// Waits between attempts of a step after the event's deletion committed:
+/// the event can't be deleted again, so a passing outage of S3, Keycloak or
+/// Cloudflare must not leave its data behind.
+const RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(10)];
+
+/// Runs `step`, again after each of `RETRY_DELAYS` while it fails. Every
+/// step is idempotent.
+async fn with_retries<F, Fut>(step: F) -> AnyhowResult<()>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = AnyhowResult<()>>,
+{
+    retry_after(&RETRY_DELAYS, step).await
+}
+
+/// Runs `step`, again after each of `delays` while it fails.
+async fn retry_after<F, Fut>(delays: &[Duration], mut step: F) -> AnyhowResult<()>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = AnyhowResult<()>>,
+{
+    for delay in delays {
+        match step().await {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                tracing::warn!("Retrying after a failed cleanup step: {error:#}");
+                tokio::time::sleep(*delay).await;
+            }
+        }
+    }
+    step().await
 }
 
 /// Ok when every step succeeded, else one error naming each step that failed.
@@ -112,8 +150,10 @@ async fn delete_election_event(
     // Retiring a database can't be rolled back, so it runs once the event's deletion
     // is committed. The database is kept, closed to connections, until it is erased
     // under the retention policy.
-    let retired =
-        retire_election_event_electoral_log(&tenant_id, &election_event_id, retired_at).await;
+    let retired = with_retries(|| {
+        retire_election_event_electoral_log(&tenant_id, &election_event_id, retired_at)
+    })
+    .await;
     all_done(vec![
         ("non-transactional data", related),
         ("electoral-log database", retired),
@@ -182,6 +222,36 @@ pub async fn delete_election_event_t(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const NO_WAIT: [Duration; 2] = [Duration::ZERO; 2];
+
+    #[tokio::test]
+    async fn a_cleanup_step_is_tried_again_after_a_passing_failure() {
+        let mut calls = 0;
+        let result = retry_after(&NO_WAIT, || {
+            calls += 1;
+            let attempt = calls;
+            async move {
+                if attempt < 3 {
+                    Err(anyhow!("Cloudflare 503"))
+                } else {
+                    Ok(())
+                }
+            }
+        })
+        .await;
+        assert!(result.is_ok());
+        assert_eq!(calls, 3);
+
+        let mut calls = 0;
+        let result = retry_after(&NO_WAIT, || {
+            calls += 1;
+            async { Err::<(), _>(anyhow!("still down")) }
+        })
+        .await;
+        assert_eq!(result.unwrap_err().to_string(), "still down");
+        assert_eq!(calls, 3);
+    }
 
     #[test]
     fn every_failed_step_is_reported_and_none_hides_another() {

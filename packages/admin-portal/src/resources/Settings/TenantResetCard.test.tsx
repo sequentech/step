@@ -28,6 +28,7 @@ type Task = {id: string; execution_status: string; annotations: unknown; logs: u
 // null: nothing read yet; []: the task can't be found.
 let mockTasks: Task[] | null
 let mockPreviewError: Error | undefined
+let mockLoading = false
 
 const preview = (over: Partial<TenantResetPreview> = {}): TenantResetPreview => ({
     enabled: true,
@@ -51,7 +52,7 @@ jest.mock("@apollo/client", () => ({
         {
             data: mockPreviewError ? undefined : {tenant_reset_preview: mockPreview},
             error: mockPreviewError,
-            loading: false,
+            loading: mockLoading,
             refetch: mockRefetch,
         },
     ],
@@ -83,6 +84,7 @@ beforeEach(() => {
     mockPreview = preview()
     mockTasks = null
     mockPreviewError = undefined
+    mockLoading = false
     mockLoad.mockResolvedValue({})
     mockRefetch.mockResolvedValue({})
     mockRefetchTask.mockResolvedValue({})
@@ -211,6 +213,24 @@ test("back from Gold, a reset the server now refuses is not sent", async () => {
     mockPreview = preview({refusals: [{kind: "voting_open", election_event_id: "e1"}]})
     render(<TenantResetCard tenantId={TENANT} />)
     expect(await screen.findByTestId("tenant-reset-refusals")).toBeInTheDocument()
+    expect(mockReset).not.toHaveBeenCalled()
+})
+
+test("cancelling while the preview reloads after Gold sends nothing", async () => {
+    savePending()
+    mockLoading = true
+    const {rerender} = render(<TenantResetCard tenantId={TENANT} />)
+    fireEvent.click(screen.getByRole("button", {name: "configurationPackage.reset.cancel"}))
+    mockLoading = false
+    rerender(<TenantResetCard tenantId={TENANT} />)
+    await waitFor(() => expect(mockLoad).toHaveBeenCalled())
+    expect(mockReset).not.toHaveBeenCalled()
+})
+
+test("a waiting reset of another tenant is dropped, not kept for later", () => {
+    savePending({tenantId: "22222222-2222-4222-8222-222222222222"})
+    render(<TenantResetCard tenantId={TENANT} />)
+    expect(window.sessionStorage.getItem(PENDING_RESET_KEY)).toBeNull()
     expect(mockReset).not.toHaveBeenCalled()
 })
 

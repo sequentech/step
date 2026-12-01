@@ -1360,6 +1360,10 @@ services:
       WBRAID_B4_S3_ENDPOINT_URL: ${WBRAID_S3_ENDPOINT_URL}
       WBRAID_B4_S3_ACCESS_KEY_ID: wbraid-dev
       WBRAID_B4_S3_SECRET_ACCESS_KEY: wbraid-dev-storage
+      # Custom URLs, which deleting an election event or resetting a tenant
+      # removes (harvest creates them with the same settings).
+      CLOUDFLARE_ZONE: ${CLOUDFLARE_ZONE}
+      CLOUDFLARE_API_KEY: ${CLOUDFLARE_API_KEY}
       DOC_RENDERER_BACKEND: ${DOC_RENDERER_BACKEND}
       BALLOT_VERIFIER_URL: ${BALLOT_VERIFIER_URL}
       ENV_SLUG: ${ENV_SLUG}

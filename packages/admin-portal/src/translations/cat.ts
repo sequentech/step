@@ -98,7 +98,7 @@ const catalanTranslation: TranslationType = {
                 willDelete:
                     "S'eliminaran {{events}} esdeveniment(s) electoral(s) i {{rows}} registre(s), amb els seus votants, paperetes, registres, fitxers i dominis d'accés. No es pot desfer.",
                 keeps: "Es conserva: el mateix llogater, el seu registre, la seva configuració de signatura i els comptes de personal i ajustos que tenia abans del primer paquet de configuració.",
-                gold: "Per restablir cal verificar amb Gold: confirmeu amb el segon factor (codi de l'aplicació d'autenticació o clau d'accés) i el restabliment comença tan bon punt torneu.",
+                gold: "Per restablir cal verificar amb Gold: confirmeu amb el segon factor (codi de l'aplicació d'autenticació o clau d'accés). Quan torneu, el restabliment comença si encara està permès.",
                 goldIncomplete:
                     "La verificació amb Gold no s'ha completat, de manera que no s'ha restablert res. Torneu a verificar amb Gold per restablir.",
                 confirmWithGold: "Verificar amb Gold i restablir",
