@@ -122,6 +122,7 @@ pub async fn process_record(
             crate::services::initialization_schedule::PENDING_ANNOTATION,
             crate::services::initialization_schedule::WAIT_ANNOTATION,
             crate::services::schedule_recompute::ANNOTATION,
+            crate::tasks::manage_election_lifecycle_window::FAILED_ELECTIONS_ANNOTATION,
         ] {
             annotations.remove(key);
         }

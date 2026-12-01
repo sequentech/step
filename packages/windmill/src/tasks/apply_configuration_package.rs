@@ -54,6 +54,10 @@ use tracing::instrument;
 /// The annotation key a run records its package under, so a later run of the
 /// same package on the same tenant finds it.
 pub const PACKAGE_SHA256_KEY: &str = "packageSha256";
+/// The uploaded document the run read the package from, as the server
+/// received it: the reference a project plan takes an applied package's
+/// schedule from (meta#15513). The plan re-verifies its bytes every time.
+pub const DOCUMENT_ID_KEY: &str = "documentId";
 pub const APPLICATION_KEY: &str = "application";
 /// Set on the task row as soon as its run holds the claim, before anything
 /// else: a redelivery that finds it knows the row is a live run's.
@@ -105,9 +109,21 @@ const STORE_RETRY_REQUIREMENTS: &str = "UPDATE sequent_backend.tasks_execution t
 /// ends, and keeps the run's claim.
 struct TaskRowStore<'a> {
     task: TasksExecution,
+    /// The document the run reads, from the request the server stamped.
+    document_id: &'a str,
     claim: &'a deadpool_postgres::Transaction<'a>,
     logs: tokio::sync::Mutex<Option<serde_json::Value>>,
     retry_document: Option<RetryDocument<'a>>,
+}
+
+/// What a run's task row keeps with its record.
+fn saved_annotations(record: &ApplicationRecord, document_id: &str) -> serde_json::Value {
+    json!({
+        PACKAGE_SHA256_KEY: record.package_sha256,
+        CLAIMED_KEY: true,
+        APPLICATION_KEY: record,
+        DOCUMENT_ID_KEY: document_id,
+    })
 }
 
 /// Identity of the authorized request, not the preceding operator. For
@@ -137,11 +153,7 @@ impl ProgressStore for TaskRowStore<'_> {
             &self.task.id,
             status,
             updated.clone(),
-            json!({
-                PACKAGE_SHA256_KEY: record.package_sha256,
-                CLAIMED_KEY: true,
-                APPLICATION_KEY: record,
-            }),
+            saved_annotations(record, self.document_id),
         )
         .await?;
         *logs = Some(updated);
@@ -869,6 +881,7 @@ async fn execute(
     let prior = prior_record(&body.tenant_id, &package_sha256, &task_execution.id).await?;
     let store = TaskRowStore {
         task: task_execution.clone(),
+        document_id: &body.document_id,
         claim: &claim,
         logs: tokio::sync::Mutex::new(task_execution.logs.clone()),
         retry_document: body
@@ -974,6 +987,16 @@ mod tests {
             "annotations": record.map(|r| json!({APPLICATION_KEY: r})),
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn a_run_keeps_the_document_it_read_with_its_record() {
+        let applied = record(Outcome::Applied);
+        let saved = saved_annotations(&applied, "document-1");
+        assert_eq!(saved[DOCUMENT_ID_KEY], json!("document-1"));
+        assert_eq!(saved[PACKAGE_SHA256_KEY], json!(applied.package_sha256));
+        assert_eq!(saved[APPLICATION_KEY]["outcome"], json!("applied"));
+        assert_eq!(saved[CLAIMED_KEY], json!(true));
     }
 
     fn record(outcome: Outcome) -> ApplicationRecord {

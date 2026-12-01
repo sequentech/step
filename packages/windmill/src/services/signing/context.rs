@@ -306,6 +306,7 @@ impl From<tokio_postgres::Error> for SigningError {
 /// its own translated label (`signing.actions.<id>`).
 pub fn action_title(action: SigningAction) -> &'static str {
     match action {
+        SigningAction::ChangeSigningRules => "Change the protected actions settings",
         SigningAction::InitializeVoting => "Initialize voting",
         SigningAction::OpenVoting => "Open voting",
         SigningAction::CloseVoting => "Close voting",

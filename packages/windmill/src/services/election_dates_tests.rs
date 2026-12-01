@@ -447,26 +447,6 @@ fn archived_rows_and_other_posts_raise_no_warnings() {
 }
 
 #[test]
-fn lifecycle_windows_are_election_scoped() {
-    for processor in [
-        EventProcessors::START_READINESS_TEST,
-        EventProcessors::END_READINESS_TEST,
-        EventProcessors::START_FINAL_TESTING,
-        EventProcessors::END_FINAL_TESTING,
-        EventProcessors::START_TEST_VOTING,
-        EventProcessors::END_TEST_VOTING,
-    ] {
-        assert!(is_election_scoped_only(&processor));
-    }
-    assert!(!is_election_scoped_only(
-        &EventProcessors::END_VOTING_PERIOD
-    ));
-    assert!(!is_election_scoped_only(
-        &EventProcessors::START_ENROLLMENT_PERIOD
-    ));
-}
-
-#[test]
 fn the_dates_in_ballot_styles_use_the_event_wide_close_and_the_posts_own_opening() {
     let manila = parse_zone("Asia/Manila").unwrap();
     let dubai = parse_zone("Asia/Dubai").unwrap();

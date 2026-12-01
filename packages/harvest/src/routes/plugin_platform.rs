@@ -16,11 +16,19 @@ use sequent_plugin_host::{
     postgres::{PluginState, Registry, RoleProvisioner},
     Identity, TENANT_WRITE,
 };
+use sequent_plugin_projects::application::operations::{
+    IMPORT_SCHEDULE, PREVIEW_SCHEDULE_IMPORT,
+};
+use sequent_plugin_projects::application::MANIFEST as PROJECTS;
 use sequent_plugin_projects::Projects;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::Duration;
 use uuid::Uuid;
+use windmill::services::import::configuration_package_schedule::{
+    applied_package_schedule, package_schedule, PackageSchedule,
+    PackageScheduleError,
+};
 use windmill::tasks::audit_log_outbox::kick_audit_log_outbox;
 
 /// Bounds a remote Keycloak failure while the lifecycle row lock is held.
@@ -318,6 +326,169 @@ pub async fn execute_plugin_operation(
     Ok(Json(Output { data }))
 }
 
+/// A schedule import names an uploaded configuration package and nothing it
+/// contains: the schedule, revision and digest are read from the package's
+/// verified bytes, never from the request.
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct PackageScheduleImport {
+    /// The tenant's uploaded configuration package (a signed ZIP).
+    #[serde(default)]
+    document_id: Option<String>,
+    /// Or a successful package application of the tenant in Settings (its
+    /// task id): the server takes the document and the package digest from
+    /// that receipt, never from the request.
+    #[serde(default)]
+    applied_task_id: Option<String>,
+    /// The name of a new project; a reimport keeps the project's own name.
+    name: String,
+    /// The timezone of a new project, where the schedule names several.
+    #[serde(default)]
+    timezone: Option<String>,
+}
+
+/// Where a plan's package comes from: exactly one of an upload or a receipt.
+#[derive(Debug, PartialEq, Eq)]
+enum PackageSource<'a> {
+    Upload(&'a str),
+    Applied(&'a str),
+}
+
+impl PackageScheduleImport {
+    fn source(&self) -> Result<PackageSource<'_>, PluginError> {
+        match (&self.document_id, &self.applied_task_id) {
+            (Some(document), None) => Ok(PackageSource::Upload(document)),
+            (None, Some(task)) => Ok(PackageSource::Applied(task)),
+            _ => Err(PluginError::InvalidInput(
+                "Name either an uploaded package or an applied one".into(),
+            )),
+        }
+    }
+}
+
+/// The host-only operation's input: only the name and timezone come from the
+/// request; everything that binds the plan to the package comes from it.
+fn package_schedule_input(
+    schedule: PackageSchedule,
+    request: &PackageScheduleImport,
+) -> Value {
+    json!({
+        "source": {
+            "key": schedule.external_id,
+            "revision": schedule.revision,
+            "sha256": schedule.manifest_sha256,
+        },
+        "name": request.name,
+        "timezone": request.timezone,
+        "schedule": schedule.schedule,
+        "elections": schedule.elections,
+    })
+}
+
+fn package_error(error: PackageScheduleError) -> ApiError {
+    match error {
+        PackageScheduleError::Refused(message) => {
+            api_error(PluginError::InvalidInput(message))
+        }
+        PackageScheduleError::Unavailable(error) => {
+            unavailable(format!("{error:#}"))
+        }
+    }
+}
+
+/// Verifies the package and runs `operation` with what it carries, in one
+/// transaction. A preview is rolled back; an import commits.
+async fn package_schedule_operation(
+    claims: JwtClaims,
+    request: PackageScheduleImport,
+    registry: &Registry,
+    services: &HarvestServices,
+    operation: &str,
+) -> Result<Json<Output>, ApiError> {
+    let identity = identity(&claims)?;
+    registry
+        .authorize_host(&identity, PROJECTS.id, operation)
+        .map_err(api_error)?;
+    let mut client = services
+        .databases
+        .hasura()
+        .await
+        .get()
+        .await
+        .map_err(unavailable)?;
+    let tx = client.transaction().await.map_err(unavailable)?;
+    audit::act_for(&tx, &claims)
+        .await
+        .map_err(|(_, message)| unavailable(message))?;
+    let tenant_id = identity.tenant_id.to_string();
+    let schedule = match request.source().map_err(api_error)? {
+        PackageSource::Upload(document) => {
+            package_schedule(&tx, &tenant_id, document).await
+        }
+        PackageSource::Applied(task) => {
+            applied_package_schedule(&tx, &tenant_id, task).await
+        }
+    }
+    .map_err(package_error)?;
+    let data = registry
+        .execute_host(
+            &tx,
+            &identity,
+            PROJECTS.id,
+            operation,
+            package_schedule_input(schedule, &request),
+        )
+        .await
+        .map_err(api_error)?;
+    if operation == IMPORT_SCHEDULE {
+        tx.commit().await.map_err(unavailable)?;
+        kick_audit_log_outbox();
+    }
+    // Dropping a preview's transaction rolls it back and releases the import
+    // lock taken to verify the package.
+    Ok(Json(Output { data }))
+}
+
+/// What importing the package's schedule into its project would change.
+#[post(
+    "/plugins/projects/schedule-import/preview",
+    format = "json",
+    data = "<input>"
+)]
+pub async fn preview_project_schedule_import(
+    claims: JwtClaims,
+    input: Json<PackageScheduleImport>,
+    registry: &State<Registry>,
+    services: &State<HarvestServices>,
+) -> Result<Json<Output>, ApiError> {
+    package_schedule_operation(
+        claims,
+        input.into_inner(),
+        registry,
+        services,
+        PREVIEW_SCHEDULE_IMPORT,
+    )
+    .await
+}
+
+/// Imports the package's schedule into its project, or updates it.
+#[post("/plugins/projects/schedule-import", format = "json", data = "<input>")]
+pub async fn import_project_schedule(
+    claims: JwtClaims,
+    input: Json<PackageScheduleImport>,
+    registry: &State<Registry>,
+    services: &State<HarvestServices>,
+) -> Result<Json<Output>, ApiError> {
+    package_schedule_operation(
+        claims,
+        input.into_inner(),
+        registry,
+        services,
+        IMPORT_SCHEDULE,
+    )
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -379,6 +550,120 @@ mod tests {
             "plugin_id": "projects", "state": "on", "expected_version": 0,
         }))
         .is_err());
+    }
+
+    #[test]
+    fn a_schedule_import_names_a_package_and_nothing_it_contains() {
+        let request = json!({"document_id": "d", "name": "Plan"});
+        assert!(
+            serde_json::from_value::<PackageScheduleImport>(request).is_ok()
+        );
+        for field in [
+            "source",
+            "schedule",
+            "elections",
+            "revision",
+            "sha256",
+            "tenant_id",
+        ] {
+            let mut forged = json!({"document_id": "d", "name": "Plan"});
+            forged[field] = json!("forged");
+            assert!(
+                serde_json::from_value::<PackageScheduleImport>(forged)
+                    .is_err(),
+                "{field}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_schedule_import_names_an_upload_or_a_receipt_never_both() {
+        let read = |value: serde_json::Value| -> PackageScheduleImport {
+            serde_json::from_value(value).unwrap()
+        };
+        let upload = read(json!({"document_id": "d", "name": "Plan"}));
+        assert_eq!(upload.source().unwrap(), PackageSource::Upload("d"));
+        let applied = read(json!({"applied_task_id": "t", "name": "P"}));
+        assert_eq!(applied.source().unwrap(), PackageSource::Applied("t"));
+        // Hasura sends absent optional arguments as null.
+        let nulls = read(json!({
+            "document_id": null, "applied_task_id": "t", "name": "Plan",
+        }));
+        assert_eq!(nulls.source().unwrap(), PackageSource::Applied("t"));
+        for ambiguous in [
+            json!({"name": "Plan"}),
+            json!({
+                "document_id": "d", "applied_task_id": "t", "name": "Plan",
+            }),
+        ] {
+            assert!(read(ambiguous).source().is_err());
+        }
+    }
+
+    #[test]
+    fn the_plan_is_bound_to_the_verified_package() {
+        let request: PackageScheduleImport = serde_json::from_value(json!({
+            "document_id": "d", "name": "Plan", "timezone": "Asia/Manila",
+        }))
+        .unwrap();
+        let schedule = PackageSchedule {
+            external_id: "CFG-PH-2028".into(),
+            revision: 7,
+            manifest_sha256: "b".repeat(64),
+            schedule: "id,event_processor,cron_config,event_payload\n".into(),
+            elections: [("e1".to_string(), "Madrid".to_string())].into(),
+        };
+        assert_eq!(
+            package_schedule_input(schedule, &request),
+            json!({
+                "source": {"key": "CFG-PH-2028", "revision": 7, "sha256": "b".repeat(64)},
+                "name": "Plan",
+                "timezone": "Asia/Manila",
+                "schedule": "id,event_processor,cron_config,event_payload\n",
+                "elections": {"e1": "Madrid"},
+            })
+        );
+    }
+
+    #[test]
+    fn only_the_verified_package_route_reaches_schedule_imports() {
+        let registry = registry().unwrap();
+        let claims = tenant_admin(&["admin-user", "projects-manage"]);
+        let manager = identity(&claims).unwrap();
+        for operation in [PREVIEW_SCHEDULE_IMPORT, IMPORT_SCHEDULE] {
+            assert!(matches!(
+                registry.authorize(&manager, PROJECTS.id, operation),
+                Err(PluginError::NotFound)
+            ));
+            assert!(registry
+                .authorize_host(&manager, PROJECTS.id, operation)
+                .is_ok());
+        }
+        let writer =
+            identity(&tenant_admin(&["admin-user", "projects-write"])).unwrap();
+        assert!(matches!(
+            registry.authorize_host(&writer, PROJECTS.id, IMPORT_SCHEDULE),
+            Err(PluginError::Forbidden)
+        ));
+    }
+
+    #[test]
+    fn package_refusals_are_shown_and_storage_failures_are_not() {
+        let refused = package_error(PackageScheduleError::Refused(
+            "A plan's schedule must come from a signed configuration package"
+                .into(),
+        ));
+        assert_eq!(refused.0, Status::BadRequest);
+        assert_eq!(refused.1 .0["extensions"]["code"], "plugin-invalid-input");
+        assert!(refused.1 .0["message"]
+            .as_str()
+            .unwrap()
+            .contains("signed configuration package"));
+        let failed = package_error(PackageScheduleError::Unavailable(
+            anyhow::anyhow!("s3 bucket secret-name"),
+        ));
+        assert_eq!(failed.0, Status::InternalServerError);
+        assert!(!failed.1 .0.to_string().contains("secret-name"));
     }
 
     #[test]
