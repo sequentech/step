@@ -40,6 +40,10 @@ signing_enum! {
         ApproveVoter,
         AuthorizeManualVerification,
         ApproveConfiguration,
+        /// Changing the Protected actions settings themselves: a rule, and
+        /// who can sign it (sequentech/meta#15516). Always needs at least
+        /// one signature; see [`super::settings_gate`].
+        ChangeSigningRules,
         #[serde(rename = "key-ceremony")]
         #[strum(serialize = "key-ceremony")]
         ConfirmCustodyProof,
@@ -114,6 +118,9 @@ impl SigningAction {
             SigningAction::ApproveConfiguration => {
                 Permissions::SIGN_APPROVE_CONFIGURATION
             }
+            SigningAction::ChangeSigningRules => {
+                Permissions::SIGN_CHANGE_SIGNING_RULES
+            }
             SigningAction::ConfirmCustodyProof => {
                 Permissions::SIGN_KEY_CEREMONY
             }
@@ -125,6 +132,7 @@ impl SigningAction {
 
     pub fn scope(&self) -> SigningScope {
         match self {
+            SigningAction::ChangeSigningRules => SigningScope::Event,
             SigningAction::OpenVoting
             | SigningAction::CloseVoting
             | SigningAction::GenerateReports
@@ -142,8 +150,10 @@ impl SigningAction {
         }
     }
 
+    /// `Gate` for the trustee steps and for the settings gate, whose
+    /// route applies the signed change itself, in its own transaction.
     pub fn mode(&self) -> ExecutionMode {
-        if self.is_trustee() {
+        if self.is_trustee() || *self == SigningAction::ChangeSigningRules {
             ExecutionMode::Gate
         } else {
             ExecutionMode::Deferred
@@ -166,6 +176,9 @@ impl SigningAction {
 
     pub fn group(&self) -> SigningActionGroup {
         match self {
+            SigningAction::ChangeSigningRules => {
+                SigningActionGroup::ConfigurationAndKeys
+            }
             SigningAction::InitializeVoting
             | SigningAction::OpenVoting
             | SigningAction::CloseVoting => SigningActionGroup::Voting,
@@ -435,11 +448,22 @@ pub const MAX_EXPIRES_MINUTES: u32 = 525_600;
 
 impl SigningRule {
     pub fn default_for(action: SigningAction) -> Self {
+        // The settings gate is on until someone signs a stronger rule: one
+        // signature, which its requester may give.
+        let gate = action == SigningAction::ChangeSigningRules;
         SigningRule {
             action,
-            requirement: SigningRequirement::NotRequired,
+            requirement: if gate {
+                SigningRequirement::Required
+            } else {
+                SigningRequirement::NotRequired
+            },
             signatures: 1,
-            requester_signing: RequesterSigning::NotAllowed,
+            requester_signing: if gate {
+                RequesterSigning::Allowed
+            } else {
+                RequesterSigning::NotAllowed
+            },
             expires_minutes: Some(DEFAULT_EXPIRES_MINUTES),
             revision: 0,
         }

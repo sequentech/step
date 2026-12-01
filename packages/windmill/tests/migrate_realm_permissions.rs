@@ -70,7 +70,7 @@ fn migrated_labels_in_the_portal() -> BTreeMap<String, String> {
 #[test]
 fn the_migration_adds_release_permissions_with_their_labels() {
     let expected = migrated_labels_in_the_portal();
-    assert_eq!(expected.len(), 30, "{expected:?}");
+    assert_eq!(expected.len(), 31, "{expected:?}");
     let roles: BTreeMap<String, String> = migrated_roles()
         .into_iter()
         .map(|role| (role.name.unwrap(), role.description.unwrap()))
@@ -103,6 +103,7 @@ fn groups_already_granted(realm: &str) -> Vec<Exchange> {
         "messaging-config-read",
         "readiness-check",
         "tenant-reset",
+        "sign-change-signing-rules",
     ];
     vec![
         Exchange::json(
@@ -270,6 +271,7 @@ async fn existing_groups_get_the_release_roles_the_template_gives_them() {
         role("messaging-config-read"),
         role("readiness-check"),
         role("tenant-reset"),
+        role("sign-change-signing-rules"),
         Exchange::json(
             "POST",
             &format!("/admin/realms/{realm}/groups/admin-id/role-mappings/realm"),
@@ -305,6 +307,7 @@ async fn existing_groups_get_the_release_roles_the_template_gives_them() {
                     "messaging-config-read".to_string(),
                     "readiness-check".to_string(),
                     "tenant-reset".to_string(),
+                    "sign-change-signing-rules".to_string(),
                 ],
             },
             GroupGrant {
@@ -337,7 +340,8 @@ async fn existing_groups_get_the_release_roles_the_template_gives_them() {
                     "messaging-config-write",
                     "messaging-config-read",
                     "readiness-check",
-                    "tenant-reset"
+                    "tenant-reset",
+                    "sign-change-signing-rules"
                 ]),
             ),
             (
@@ -397,6 +401,7 @@ fn the_granted_roles_are_the_realm_templates() {
                     role.starts_with("messaging-")
                         || *role == "readiness-check"
                         || *role == "tenant-reset"
+                        || *role == "sign-change-signing-rules"
                 })
                 .map(str::to_string)
                 .collect();

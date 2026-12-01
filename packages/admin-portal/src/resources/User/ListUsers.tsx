@@ -2,7 +2,15 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import React, {ReactElement, useContext, useEffect, useMemo, useRef, useState} from "react"
+import React, {
+    ReactElement,
+    useContext,
+    useEffect,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+} from "react"
 import {
     DatagridConfigurable,
     List,
@@ -27,6 +35,7 @@ import {
     useListContext,
     ReferenceArrayField,
     SingleFieldList,
+    useStoreContext,
 } from "react-admin"
 import {faPlus} from "@fortawesome/free-solid-svg-icons"
 import {useTenantStore} from "@/providers/TenantContextProvider"
@@ -135,6 +144,13 @@ import {useAliasRenderer} from "@/hooks/useAliasRenderer"
 import {GENERATE_VOTER_INFORMATION_LETTER} from "@/queries/VoterInformationLetter"
 import {VoterInformationLetterPasswordAccess} from "@/resources/Tasks/VoterInformationLetterPasswordAccess"
 import {getVoterInformationLetterPasswordPolicyError} from "./editPasswordError"
+import {
+    carryVoterColumnSelection,
+    multivaluedSource,
+    omittedColumns,
+    voterColumnProfile,
+    voterGridKey,
+} from "./voterDefaultColumns"
 
 export const AUTHORIZED_ELECTION_IDS = "authorized-election-ids"
 export const VOTED_CHANNEL = "voted-channel"
@@ -281,6 +297,24 @@ export const ListUsers: React.FC<ListUsersProps> = ({
     const {globalSettings} = useContext(SettingsContext)
     const [isOpenSidebar] = useSidebarState()
     const location = useLocation()
+    const preferenceStore = useStoreContext()
+    // Opt-in per deployment; only an election event's Voters tab (sequentech/meta#15530).
+    const voterColumns = voterColumnProfile(
+        globalSettings.VOTER_COLUMNS_PROFILE,
+        Boolean(electionEventId)
+    )
+    const votersPreferenceKey = getPreferenceKey(location.pathname, "voters")
+    // The grid's own key under a profile (see voterDefaultColumns). The
+    // operator's own selection is carried over in a layout effect, and the grid
+    // and its column chooser mount only after that, so they never read the
+    // profile's key before it holds the selection.
+    const votersGridKey = voterGridKey(votersPreferenceKey, voterColumns)
+    const [carriedTo, setCarriedTo] = useState<string | undefined>(undefined)
+    useLayoutEffect(() => {
+        carryVoterColumnSelection(preferenceStore, votersPreferenceKey, voterColumns)
+        setCarriedTo(votersGridKey)
+    }, [preferenceStore, votersPreferenceKey, voterColumns, votersGridKey])
+    const votersGridReady = !voterColumns || carriedTo === votersGridKey
     const navigate = useNavigate()
     const editRoute = useMatch("/user/:id")
     const routeUserId = !electionEventId ? editRoute?.params.id : undefined
@@ -1228,7 +1262,7 @@ export const ListUsers: React.FC<ListUsersProps> = ({
     const listFields = useMemo(() => {
         const basicInfoFields: UserProfileAttribute[] = []
         const attributesFields: UserProfileAttribute[] = []
-        const omitFields = ["id", "email_verified", "email", "messaging_channel"]
+        const attributeNames: string[] = []
 
         visibleUserAttributes?.forEach((attr) => {
             if (attr.name && userBasicInfo.includes(attr.name)) {
@@ -1239,12 +1273,21 @@ export const ListUsers: React.FC<ListUsersProps> = ({
             ) {
                 // These have dedicated columns instead of generic attribute fields.
             } else {
-                omitFields.push(`attributes['${attr.name}']`)
+                if (attr.name) {
+                    attributeNames.push(attr.name)
+                }
                 attributesFields.push(attr)
             }
         })
+        // A deployment's Voters profile, if any; a saved column selection
+        // still wins (see voterDefaultColumns).
+        const omitFields = omittedColumns(
+            ["id", "email_verified", "email", "messaging_channel"],
+            attributeNames,
+            voterColumns
+        )
         return {basicInfoFields, attributesFields, omitFields}
-    }, [electionEventId, visibleUserAttributes])
+    }, [electionEventId, visibleUserAttributes, voterColumns])
 
     const renderFields = (fields: UserProfileAttribute[]) => {
         const allFields = fields.map((attr) => {
@@ -1275,6 +1318,10 @@ export const ListUsers: React.FC<ListUsersProps> = ({
                 return (
                     <FunctionField
                         key={attr.name}
+                        // A source only under a Voters profile, so it can be
+                        // hidden by default there; elsewhere it renders as before.
+                        source={multivaluedSource(attr.name, voterColumns)}
+                        sortable={false}
                         label={getTranslationLabel(attr.name, attr.display_name, t)}
                         render={(record: IUser, source: string | undefined) => {
                             let value: any =
@@ -1399,11 +1446,11 @@ export const ListUsers: React.FC<ListUsersProps> = ({
 
         return (
             <>
-                {visibleUserAttributes && (
+                {visibleUserAttributes && votersGridReady && (
                     <ThemeProvider theme={selectionTheme}>
                         <DataGridContainerStyle
                             header={ThreeStateDatagridHeader}
-                            preferenceKey={getPreferenceKey(location.pathname, "voters")}
+                            preferenceKey={votersGridKey}
                             omit={listFields.omitFields}
                             isOpenSideBar={isOpenSidebar}
                             bulkActionButtons={<BulkActions />}
@@ -1598,8 +1645,8 @@ export const ListUsers: React.FC<ListUsersProps> = ({
                     empty={hasCustomFilter ? false : <Empty />}
                     actions={
                         <SelectionAwareListActions
-                            withColumns={showVotersColumns}
-                            preferenceKey={getPreferenceKey(location.pathname, "voters")}
+                            withColumns={showVotersColumns && votersGridReady}
+                            preferenceKey={votersGridKey}
                             withFilter={showVotersFilters}
                             withImport={
                                 userType

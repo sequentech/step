@@ -68,7 +68,12 @@ export function rememberApplyForElectionRefresh(scope: ApplyScope, taskId: strin
     window.dispatchEvent(new Event(queuedEvent))
 }
 
-function settle(scope: ApplyScope, taskId: string, imported: boolean) {
+function settle(
+    scope: ApplyScope,
+    taskId: string,
+    imported: boolean,
+    electionEventIds: string[] = []
+) {
     const pending = entries()
     const previous = pending.find((e) => matches(e, scope) && e.taskId === taskId)
     if (previous?.done) return
@@ -76,10 +81,31 @@ function settle(scope: ApplyScope, taskId: string, imported: boolean) {
         ...pending.filter((e) => !matches(e, scope) || e.taskId !== taskId),
         {...scope, taskId, addedAt: Date.now(), done: true},
     ])
-    if (imported) notifyConfigurationPackageElectionImported(scope)
+    if (imported) notifyConfigurationPackageElectionImported({...scope, electionEventIds})
 }
 
 type Task = {id?: string; execution_status?: string; annotations?: unknown}
+
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+
+/**
+ * The events a verified receipt's applied election-event section imported: the
+ * primary's id and each companion's, as Windmill records them in the section's
+ * submission detail. An older receipt without them yields none.
+ */
+export function importedElectionEventIds(annotations: unknown): string[] {
+    const record = (annotations as {application?: {sections?: unknown}} | null)?.application
+    const sections = Array.isArray(record?.sections) ? (record?.sections as any[]) : []
+    const ids = sections
+        .filter((s) => s?.section === "election-event" && s?.status?.state === "applied")
+        .flatMap((s) => {
+            const detail = s?.status?.submission?.detail
+            const companions = Array.isArray(detail?.companionEvents) ? detail.companionEvents : []
+            return [detail?.electionEventId, ...companions.map((c: any) => c?.electionEventId)]
+        })
+        .filter((id): id is string => typeof id === "string" && uuid.test(id))
+    return Array.from(new Set(ids))
+}
 
 /** The Settings status display and persistent menu use the same single claim. */
 export function publishCompletedPackageApply(scope: ApplyScope, id: string, task?: Task) {
@@ -94,7 +120,7 @@ export function publishCompletedPackageApply(scope: ApplyScope, id: string, task
     ) {
         return false
     }
-    settle(scope, id, true)
+    settle(scope, id, true, importedElectionEventIds(task.annotations))
     return true
 }
 

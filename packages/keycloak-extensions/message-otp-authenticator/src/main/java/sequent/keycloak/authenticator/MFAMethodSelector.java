@@ -6,6 +6,7 @@ package sequent.keycloak.authenticator;
 
 import com.google.auto.service.AutoService;
 import jakarta.ws.rs.core.MultivaluedMap;
+import jakarta.ws.rs.core.Response;
 import java.util.Map;
 import java.util.stream.Collectors;
 import lombok.extern.jbosslog.JBossLog;
@@ -18,6 +19,7 @@ import org.keycloak.authentication.requiredactions.WebAuthnPasswordlessRegisterF
 import org.keycloak.forms.login.LoginFormsProvider;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.KeycloakSessionFactory;
+import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
 import org.keycloak.models.credential.OTPCredentialModel;
 import org.keycloak.models.credential.WebAuthnCredentialModel;
@@ -33,6 +35,8 @@ import sequent.keycloak.authenticator.credential.MessageOTPCredentialModel;
 public class MFAMethodSelector implements RequiredActionFactory, RequiredActionProvider {
   public static final String PROVIDER_ID = "mfa-method-selector";
   private static final String TPL_SELECTOR = "selector-2fa.ftl";
+  static final String REQUIRED_ACTION_NAME = "requiredActionName";
+  static final String INVALID_CHOICE = "selector2FAInvalidChoice";
 
   // map of key-value pairs:
   // - key = credential type
@@ -134,43 +138,55 @@ public class MFAMethodSelector implements RequiredActionFactory, RequiredActionP
     }
   }
 
-  @Override
-  public void requiredActionChallenge(RequiredActionContext context) {
-    // initial form
+  /**
+   * The second-factor set-ups this realm offers: those of a supported credential type whose
+   * required action is registered and enabled. The form lists them, and only they complete the
+   * choice.
+   */
+  static java.util.List<String> offeredSetups(RealmModel realm) {
+    return credentialTypes.values().stream()
+        .flatMap(java.util.List::stream)
+        .filter(
+            requiredActionId ->
+                realm
+                    .getRequiredActionProvidersStream()
+                    .anyMatch(
+                        action -> action.isEnabled() && requiredActionId.equals(action.getAlias())))
+        .distinct()
+        .collect(Collectors.toList());
+  }
+
+  private Response selectorForm(RequiredActionContext context, String error) {
     LoginFormsProvider form = context.form();
-    context.getRealm().getRequiredActionProvidersStream();
     form.setAttribute("realm", context.getRealm());
     form.setAttribute("user", context.getUser());
+    form.setAttribute("requiredActions", offeredSetups(context.getRealm()));
+    if (error != null) {
+      form.setError(error);
+    }
+    return form.createForm(TPL_SELECTOR);
+  }
 
-    // Flatten all required actions and filter only enabled ones
-    java.util.List<String> enabledRequiredActions =
-        credentialTypes.values().stream()
-            .flatMap(java.util.List::stream)
-            .filter(
-                requiredActionId ->
-                    context
-                        .getRealm()
-                        .getRequiredActionProvidersStream()
-                        .anyMatch(
-                            action -> {
-                              log.infov(
-                                  "action.id={0}, enabled={1}",
-                                  action.getAlias(), action.isEnabled());
-                              return action.isEnabled()
-                                  && action.getAlias().equals(requiredActionId);
-                            }))
-            .distinct()
-            .collect(Collectors.toList());
-
-    form.setAttribute("requiredActions", enabledRequiredActions);
-    context.challenge(form.createForm(TPL_SELECTOR));
+  @Override
+  public void requiredActionChallenge(RequiredActionContext context) {
+    context.challenge(selectorForm(context, null));
   }
 
   @Override
   public void processAction(RequiredActionContext context) {
     // submitted form
     MultivaluedMap<String, String> formData = context.getHttpRequest().getDecodedFormParameters();
-    String requiredActionName = formData.getFirst("requiredActionName");
+    String requiredActionName = formData == null ? null : formData.getFirst(REQUIRED_ACTION_NAME);
+
+    // Keycloak drops a required action that is unknown or disabled, so accepting any other
+    // value would finish the sign-in with the password alone: the choice stays pending
+    // (fail closed) unless it is a set-up this realm offers.
+    if (requiredActionName == null
+        || !offeredSetups(context.getRealm()).contains(requiredActionName)) {
+      log.warnv("Refused a second-factor choice that is not offered: {0}", requiredActionName);
+      context.challenge(selectorForm(context, INVALID_CHOICE));
+      return;
+    }
 
     AuthenticationSessionModel authSession = context.getAuthenticationSession();
     authSession.addRequiredAction(requiredActionName);

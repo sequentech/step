@@ -149,15 +149,6 @@ export const targetsElection = (eventProcessor: EventProcessors): boolean => {
     }
 }
 
-/** Whether a scheduled event of this type must target one election (otherwise it may be event-wide). */
-export const requiresElection = (eventProcessor: EventProcessors): boolean =>
-    targetsElection(eventProcessor) &&
-    ![
-        EventProcessors.START_VOTING_PERIOD,
-        EventProcessors.END_VOTING_PERIOD,
-        EventProcessors.START_ENROLLMENT_PERIOD,
-    ].includes(eventProcessor)
-
 /** Opening and closing voting: the transitions with a predicted outcome (design §5c). */
 export const isVotingTransition = (eventProcessor: string | null | undefined): boolean =>
     eventProcessor === EventProcessors.START_VOTING_PERIOD ||
@@ -436,7 +427,8 @@ const CreateEvent: FC<CreateEventProps> = ({
                     ) : (
                         targetsElection(eventType) && (
                             <SelectElection
-                                isRequired={requiresElection(eventType)}
+                                // Without one, it applies to every election of the event.
+                                isRequired={false}
                                 tenantId={tenantId}
                                 electionEventId={electionEventId}
                                 label={String(t("eventsScreen.election.label"))}

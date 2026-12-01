@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
+import "@testing-library/jest-dom"
 import React, {StrictMode} from "react"
 import {act, createEvent, fireEvent, render, screen, waitFor, within} from "@testing-library/react"
 import {RouterProvider, createMemoryRouter, useNavigate} from "react-router-dom"
@@ -184,13 +185,15 @@ const Menu = () => {
 const setup = (
     roles: string[] = permissions.manager,
     entries = ["/home", "/plugins/projects"],
-    index = 1
+    index = 1,
+    extra: Partial<PluginHost> = {}
 ) => {
     const server = new FakeServer()
     const host: PluginHost = {
         execute: <T,>(operation: string, data: Record<string, unknown>) =>
             server.execute(operation, data) as Promise<T>,
         can: (permission) => roles.includes(permission),
+        ...extra,
     }
     const router = createMemoryRouter(
         [
@@ -558,4 +561,65 @@ test("an import with errors cannot create a project", async () => {
         (screen.getByRole("button", {name: "projects.import.commit"}) as HTMLButtonElement).disabled
     ).toBe(true)
     expect(server.count(Operation.CommitImport)).toBe(0)
+})
+
+test("only managers see the configuration package import, and only when the host offers it", async () => {
+    const packageHost: Partial<PluginHost> = {
+        uploadDocument: jest.fn(),
+        packageSchedule: jest.fn() as unknown as PluginHost["packageSchedule"],
+    }
+    setup([...permissions.manager, "document-upload"], undefined, undefined, packageHost)
+    fireEvent.click(await screen.findByRole("button", {name: "projects.package.open"}))
+    expect(await screen.findByRole("dialog")).toHaveTextContent("projects.package.title")
+})
+
+test("editors get no configuration package button", async () => {
+    const packageHost: Partial<PluginHost> = {
+        uploadDocument: jest.fn(),
+        packageSchedule: jest.fn() as unknown as PluginHost["packageSchedule"],
+    }
+    setup([...permissions.editor, "document-upload"], undefined, undefined, packageHost)
+    await screen.findByRole("button", {name: "Launch"})
+    expect(screen.queryByRole("button", {name: "projects.package.open"})).not.toBeInTheDocument()
+})
+
+test("managers on a host without verified imports get no configuration package button", async () => {
+    setup([...permissions.manager, "document-upload"])
+    await screen.findByRole("button", {name: "Launch"})
+    expect(screen.queryByRole("button", {name: "projects.package.open"})).not.toBeInTheDocument()
+})
+
+test("managers who can't upload documents get no configuration package button", async () => {
+    const packageHost: Partial<PluginHost> = {
+        uploadDocument: jest.fn(),
+        packageSchedule: jest.fn() as unknown as PluginHost["packageSchedule"],
+    }
+    setup(permissions.manager, undefined, undefined, packageHost)
+    await screen.findByRole("button", {name: "Launch"})
+    expect(screen.queryByRole("button", {name: "projects.package.open"})).not.toBeInTheDocument()
+})
+
+test("managers who can't upload documents still plan the package applied in Settings", async () => {
+    const packageHost: Partial<PluginHost> = {
+        uploadDocument: jest.fn(),
+        packageSchedule: jest.fn() as unknown as PluginHost["packageSchedule"],
+        appliedPackage: jest.fn(async () => null),
+    }
+    setup(permissions.manager, undefined, undefined, packageHost)
+    fireEvent.click(await screen.findByRole("button", {name: "projects.package.open"}))
+    const dialog = await screen.findByRole("dialog")
+    // Only the reference: uploading a package stays gated on document-upload.
+    expect(within(dialog).getByRole("button", {name: "projects.package.useApplied"})).toBeVisible()
+    expect(within(dialog).queryByRole("button", {name: "projects.package.choose"})).toBeNull()
+    expect(within(dialog).queryByLabelText("projects.package.choose")).toBeNull()
+})
+
+test("editors get no applied-package planning either", async () => {
+    const packageHost: Partial<PluginHost> = {
+        packageSchedule: jest.fn() as unknown as PluginHost["packageSchedule"],
+        appliedPackage: jest.fn(async () => null),
+    }
+    setup([...permissions.editor, "document-upload"], undefined, undefined, packageHost)
+    await screen.findByRole("button", {name: "Launch"})
+    expect(screen.queryByRole("button", {name: "projects.package.open"})).not.toBeInTheDocument()
 })

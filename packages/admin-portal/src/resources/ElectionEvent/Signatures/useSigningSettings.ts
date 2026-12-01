@@ -7,7 +7,7 @@
 // role, so staff without admin-user don't get the portal's read-only default;
 // Posts (elections), countries (areas) and people come from the portal's
 // existing lists.
-import {useCallback, useContext, useEffect, useMemo, useState} from "react"
+import {useCallback, useContext, useEffect, useMemo, useRef, useState} from "react"
 import {useApolloClient, useMutation, useQuery, type DocumentNode} from "@apollo/client"
 import {useGetList, useNotify} from "react-admin"
 import {useTranslation} from "react-i18next"
@@ -48,6 +48,7 @@ import {
     SIGNING_REVOKE_CERTIFICATE,
 } from "@/queries/SigningSettings"
 import {errorKey, signaturesAccess, signingError} from "./signingSettings"
+import {REQUESTS_REFRESH_MS, useBoundedRefresh} from "./useBoundedRefresh"
 
 /** Every list of the tab fits in one page. */
 const ALL = {page: 1, perPage: 1000}
@@ -118,15 +119,32 @@ export function useSigningCertificates(electionEventId: string) {
     return {data, loading, error, refetch}
 }
 
-export function useSigningRequests(electionEventId: string) {
-    const {data, loading, error} = useQuery<{
+/**
+ * The event's signing requests, read again every `refreshMs` while the page
+ * is visible (see [`useBoundedRefresh`]). A failed refresh keeps the list last
+ * read; the error only stands when there is none.
+ */
+export function useSigningRequests(
+    electionEventId: string,
+    {refreshMs = REQUESTS_REFRESH_MS}: {refreshMs?: number} = {}
+) {
+    const {data, loading, error, refetch} = useQuery<{
         sequent_backend_signing_request: ISigningRequestListRow[]
     }>(GET_SIGNING_REQUESTS, {
         variables: {electionEventId},
         context: asRole(IPermissions.SIGNING_REQUESTS_READ),
         fetchPolicy: "network-only",
+        // A refresh replaces the rows in place, without the loading spinner.
+        notifyOnNetworkStatusChange: false,
     })
-    return {requests: data?.sequent_backend_signing_request, loading, error}
+    const lastRead = useRef<{eventId: string; rows: ISigningRequestListRow[]} | null>(null)
+    if (data?.sequent_backend_signing_request) {
+        lastRead.current = {eventId: electionEventId, rows: data.sequent_backend_signing_request}
+    }
+    const kept = lastRead.current?.eventId === electionEventId ? lastRead.current.rows : undefined
+    useBoundedRefresh(refetch, {refreshMs})
+    const requests = data?.sequent_backend_signing_request ?? kept
+    return {requests, loading: loading && !requests, error: requests ? undefined : error}
 }
 
 /**

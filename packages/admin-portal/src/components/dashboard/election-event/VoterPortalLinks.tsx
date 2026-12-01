@@ -3,7 +3,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import React, {useContext, useId, useState} from "react"
 import {Box, IconButton, Typography} from "@mui/material"
+import ContentCopyIcon from "@mui/icons-material/ContentCopy"
 import QrCode2Icon from "@mui/icons-material/QrCode2"
+import {useNotify} from "react-admin"
 import {useTranslation} from "react-i18next"
 import type {IVotingChannelsConfig} from "@sequentech/ui-core"
 import {Dialog, QRCode} from "@sequentech/ui-essentials"
@@ -65,6 +67,7 @@ const VoterPortalLinkQrCode: React.FC<{link: IVoterPortalLink; onClose: () => vo
 /** The event's voter login and enrollment links, and the kiosk's when it votes by kiosk. */
 export const VoterPortalLinks: React.FC<VoterPortalLinksProps> = ({electionEvent}) => {
     const {t} = useTranslation()
+    const notify = useNotify()
     const [qrLinkKey, setQrLinkKey] = useState<string | null>(null)
     const [tenantId] = useTenantStore()
     const {globalSettings} = useContext(SettingsContext)
@@ -96,6 +99,15 @@ export const VoterPortalLinks: React.FC<VoterPortalLinksProps> = ({electionEvent
         })
     }
     const qrLink = links.find((link) => link.key === qrLinkKey)
+    // The same address the link opens and its QR code encodes, kiosk mark included.
+    const copyLink = async (link: IVoterPortalLink) => {
+        try {
+            await navigator.clipboard.writeText(link.href)
+            notify(t("dashboard.urlCopied", {link: link.label}), {type: "success"})
+        } catch {
+            notify(t("dashboard.urlCopyError", {link: link.label}), {type: "error"})
+        }
+    }
     return (
         <Box
             sx={{
@@ -123,6 +135,15 @@ export const VoterPortalLinks: React.FC<VoterPortalLinksProps> = ({electionEvent
                             disabled={!link.href}
                         >
                             <QrCode2Icon fontSize="small" />
+                        </IconButton>
+                        <IconButton
+                            size="small"
+                            aria-label={t("dashboard.copyUrl", {link: link.label})}
+                            title={t("dashboard.copyUrl", {link: link.label})}
+                            onClick={() => void copyLink(link)}
+                            disabled={!link.href}
+                        >
+                            <ContentCopyIcon fontSize="small" />
                         </IconButton>
                     </Box>
                 </React.Fragment>
