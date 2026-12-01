@@ -568,7 +568,7 @@ test("only managers see the configuration package import, and only when the host
         uploadDocument: jest.fn(),
         packageSchedule: jest.fn() as unknown as PluginHost["packageSchedule"],
     }
-    setup(permissions.manager, undefined, undefined, packageHost)
+    setup([...permissions.manager, "document-upload"], undefined, undefined, packageHost)
     fireEvent.click(await screen.findByRole("button", {name: "projects.package.open"}))
     expect(await screen.findByRole("dialog")).toHaveTextContent("projects.package.title")
 })
@@ -578,13 +578,23 @@ test("editors get no configuration package button", async () => {
         uploadDocument: jest.fn(),
         packageSchedule: jest.fn() as unknown as PluginHost["packageSchedule"],
     }
-    setup(permissions.editor, undefined, undefined, packageHost)
+    setup([...permissions.editor, "document-upload"], undefined, undefined, packageHost)
     await screen.findByRole("button", {name: "Launch"})
     expect(screen.queryByRole("button", {name: "projects.package.open"})).not.toBeInTheDocument()
 })
 
 test("managers on a host without verified imports get no configuration package button", async () => {
-    setup(permissions.manager)
+    setup([...permissions.manager, "document-upload"])
+    await screen.findByRole("button", {name: "Launch"})
+    expect(screen.queryByRole("button", {name: "projects.package.open"})).not.toBeInTheDocument()
+})
+
+test("managers who can't upload documents get no configuration package button", async () => {
+    const packageHost: Partial<PluginHost> = {
+        uploadDocument: jest.fn(),
+        packageSchedule: jest.fn() as unknown as PluginHost["packageSchedule"],
+    }
+    setup(permissions.manager, undefined, undefined, packageHost)
     await screen.findByRole("button", {name: "Launch"})
     expect(screen.queryByRole("button", {name: "projects.package.open"})).not.toBeInTheDocument()
 })

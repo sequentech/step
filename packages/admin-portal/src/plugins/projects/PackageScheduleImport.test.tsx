@@ -297,3 +297,19 @@ test("a refusal from the server is shown and nothing is imported", async () => {
     expect(button("projects.package.commit")).toBeDisabled()
     expect(onImported).not.toHaveBeenCalled()
 })
+
+test("a failed upload can be retried with the same file", async () => {
+    const server = new FakePackageServer()
+    server.uploadDocument.mockRejectedValueOnce(new Error("projects.package.uploadFailed"))
+    setup(server)
+    fireEvent.change(nameField(), {target: {value: "Plan"}})
+    const file = new File(["PK"], "delivery.zip", {type: "application/zip"})
+    const input = screen.getByLabelText("projects.package.choose") as HTMLInputElement
+    fireEvent.change(input, {target: {files: [file]}})
+    expect(await screen.findByText("projects.package.uploadFailed")).toBeInTheDocument()
+    // The input was cleared, so the same file is a new choice.
+    expect(input.value).toBe("")
+    fireEvent.change(input, {target: {files: [file]}})
+    await waitFor(() => expect(button("projects.package.preview")).toBeEnabled())
+    expect(server.uploadDocument).toHaveBeenCalledTimes(2)
+})

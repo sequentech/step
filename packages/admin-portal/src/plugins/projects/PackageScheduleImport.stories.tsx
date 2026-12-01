@@ -62,7 +62,7 @@ const host = (preview: SchedulePreview): PluginHost => ({
     execute: async () => {
         throw new Error("Package schedules are not imported through the plugin gateway")
     },
-    can: (permission) => permission === Permission.Manage,
+    can: (permission) => permission === Permission.Manage || permission === "document-upload",
     uploadDocument: async () => "00000000-0000-4000-8000-0000000000d1",
     packageSchedule: async <T,>(mode: PackageScheduleMode, request: PackageScheduleRequest) => {
         requests.push([mode, request])

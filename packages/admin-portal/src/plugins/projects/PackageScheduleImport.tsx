@@ -141,7 +141,13 @@ export const PackageScheduleImport: React.FC<Props> = ({host, onClose, onImporte
                             accept=".zip,application/zip"
                             hidden
                             aria-label={t("projects.package.choose")}
-                            onChange={(event) => void choose(event.target.files?.[0])}
+                            onChange={(event) => {
+                                const file = event.target.files?.[0]
+                                // Cleared so choosing the same file again (to retry
+                                // a failed upload) is a change.
+                                event.target.value = ""
+                                void choose(file)
+                            }}
                         />
                         <Typography variant="body2" color="text.secondary" noWrap>
                             {fileName || t("projects.import.noFile")}
