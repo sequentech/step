@@ -5877,6 +5877,18 @@ const dutchTranslation: TranslationType = {
                 exportFileName: "signing-requests.csv",
                 status: "Status",
                 statusAll: "Alle",
+                view: "Tonen",
+                views: {
+                    active: "Huidige",
+                    archived: "Gearchiveerd",
+                    all: "Alle",
+                },
+                archivedOn: "Gearchiveerd {{time}}",
+                emptyArchived: "Geen gearchiveerde ondertekeningsverzoeken.",
+                archive: "Archiveren",
+                unarchive: "Terugzetten",
+                archiveError:
+                    "Het ondertekeningsverzoek kon niet worden gearchiveerd of teruggezet.",
                 statusCount: "{{status}} · {{count}} van {{total}}",
                 expires: "Verloopt {{time}}",
                 lastSignatureBy: "{{name}}, {{time}}",

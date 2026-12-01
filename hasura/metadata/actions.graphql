@@ -2990,6 +2990,14 @@ type Mutation {
 }
 
 type Mutation {
+    signingArchive(
+        election_event_id: uuid!
+        request_id: uuid!
+        change: String!
+    ): SigningArchiveOutput!
+}
+
+type Mutation {
     signingExportRequests(
         election_event_id: uuid!
         status: String
@@ -3067,6 +3075,11 @@ type SigningPutRuleOutput {
     outcome_changes: jsonb
     signing_request: SigningRequestSummary
     expected_revision: Int
+}
+
+type SigningArchiveOutput {
+    request_id: uuid!
+    outcome: String!
 }
 
 type SigningEventInfoOutput {

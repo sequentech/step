@@ -149,7 +149,10 @@ async fn rendering_an_html_document_queues_its_pdf_behind_a_task_row() {
     assert_eq!(kwargs["executer_username"], USERNAME);
     // The PDF uses the options of its report's own tally, in its event.
     assert_eq!(kwargs["tally_session_id"], session.as_str());
-    assert_eq!(kwargs["election_event_id"], event.election_event_id.as_str());
+    assert_eq!(
+        kwargs["election_event_id"],
+        event.election_event_id.as_str()
+    );
 }
 
 // A render uses a tally's PDF options only when that tally is the report's
@@ -481,7 +484,10 @@ async fn a_report_outside_the_event_that_lists_it_is_not_rendered() {
     let (moved, session) = tally_html(&services, &event, &election).await;
     let elsewhere = Some(uuid_of(&other.election_event_id));
     for (moved_to, body) in [
-        (None, json!({"document_id": moved, "tally_session_id": session})),
+        (
+            None,
+            json!({"document_id": moved, "tally_session_id": session}),
+        ),
         (elsewhere, json!({"document_id": moved})),
         (elsewhere, render_request_in(&other, &moved, &session)),
     ] {
@@ -1550,6 +1556,54 @@ async fn a_transmission_report_of_a_labelled_election_needs_the_label() {
     .await;
     assert_eq!(response.status(), Status::Forbidden);
     assert!(services.ledger.tasks().is_empty());
+}
+
+#[rocket::async_test]
+async fn a_transmission_report_is_generated_for_the_callers_post_only() {
+    let services = Services::on_test_database().await;
+    let client = services.client().await;
+    let event = rows::event(&services.hasura).await;
+    let madrid = event.labelled_election(&services.hasura, "madrid").await;
+    event.labelled_election(&services.hasura, "cebu").await;
+    let session_id = event
+        .tally_session(
+            &services.hasura,
+            std::slice::from_ref(&madrid),
+            "SUCCESS",
+        )
+        .await;
+    let request =
+        transmission_request(&event, Some(&madrid), Some(&session_id));
+
+    // The same officer holding another Post's label, or none, is refused
+    // before any task row is written or any task is sent.
+    let other_post = transmission_officer(&event).permission_labels(&["cebu"]);
+    for claims in [other_post, transmission_officer(&event)] {
+        let response =
+            post(&client, "/generate-transmission-report", &claims, &request)
+                .await;
+        assert_eq!(response.status(), Status::Forbidden);
+    }
+    assert!(services.ledger.tasks().is_empty());
+    assert!(services.tasks.sent().is_empty());
+
+    // Holding the election's own label, the report is generated for it.
+    let own_post = transmission_officer(&event).permission_labels(&["madrid"]);
+    let (status, body) = json(
+        post(
+            &client,
+            "/generate-transmission-report",
+            &own_post,
+            &request,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, Status::Ok, "{body}");
+    assert_eq!(services.ledger.tasks().len(), 1);
+    let sent = services.tasks.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].kwargs["report"]["election_id"], madrid.as_str());
 }
 
 #[rocket::async_test]

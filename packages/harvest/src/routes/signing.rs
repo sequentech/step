@@ -26,6 +26,7 @@
 //! | `/signing-requests/open-failures` | `sign-<action>` (Post by labels) |
 //! | `/signing-requests/handover` | the requester or `sign-<action>` |
 //! | `/signing-requests/cancel` | the requester or `signing-requests-cancel` (Post by labels) |
+//! | `/signing-requests/archive` | `signing-requests-cancel` (Post by labels) |
 //! | `/signing-requests/export` | `signing-requests-export` (Posts by labels) |
 //! | `/signing-rules/put` | `signing-rules-write` (+ `role-read` and `role-write` to change who signs) |
 //! | `/signing-rules/capacity` | `signing-rules-read` |
@@ -58,6 +59,9 @@ use uuid::Uuid;
 use windmill::postgres::signing_certificates::get_signing_request_in_tenant;
 use windmill::services::signing::approve::{
     approve, approve_server_held, ApproveInput, ApproveOutcome, ServerHeldInput,
+};
+use windmill::services::signing::archive::{
+    set_archived, ArchiveChange, ArchiveOutcome,
 };
 use windmill::services::signing::crl::{refresh_chain_crls, HttpCrlFetcher};
 use windmill::services::signing::directory::KeycloakUserDirectory;
@@ -549,6 +553,56 @@ pub async fn cancel_signing_request(
     .await;
     finish_step(transaction, result).await?;
     Ok(Json(RequestIdOutput { request_id }))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ArchiveBody {
+    election_event_id: String,
+    request_id: String,
+    change: ArchiveChange,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ArchiveOutput {
+    request_id: Uuid,
+    outcome: ArchiveOutcome,
+}
+
+/// Archives or restores a finished request of the event, with its one
+/// audit entry, in one transaction (sequentech/meta#15517); a change made
+/// already changes and logs nothing.
+#[instrument(skip(claims, services))]
+#[post("/signing-requests/archive", format = "json", data = "<body>")]
+pub async fn archive_signing_request(
+    claims: JwtClaims,
+    services: &State<HarvestServices>,
+    body: Json<ArchiveBody>,
+) -> SigningReply<ArchiveOutput> {
+    require(&claims, vec![Permissions::SIGNING_REQUESTS_CANCEL])?;
+    let tenant_id = tenant_of(&claims)?;
+    let election_event_id =
+        uuid_of(&body.election_event_id, "election_event_id")?;
+    let request_id = uuid_of(&body.request_id, "request_id")?;
+    let caller = writer(&claims, tenant_id, services).await?;
+    let mut client = hasura(services).await?;
+    let transaction = client.transaction().await.map_err(internal)?;
+    let outcome = set_archived(
+        &transaction,
+        &caller,
+        &audit::actor(&claims),
+        tenant_id,
+        election_event_id,
+        request_id,
+        body.change,
+    )
+    .await
+    .map_err(signing_failure)?;
+    transaction.commit().await.map_err(internal)?;
+    kick_audit_log_outbox();
+    Ok(Json(ArchiveOutput {
+        request_id,
+        outcome,
+    }))
 }
 
 #[derive(Debug, Deserialize)]

@@ -6,6 +6,7 @@
 
 pub mod actions;
 pub mod approve;
+pub mod archive;
 pub mod certificates;
 pub mod configuration;
 pub mod context;

@@ -223,6 +223,7 @@
 /signing-requests/open-failures
 /signing-requests/handover
 /signing-requests/cancel
+/signing-requests/archive
 /signing-requests/export
 /signing-rules/put
 /signing-rules/capacity
