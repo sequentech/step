@@ -751,7 +751,12 @@ mod lifecycle_window_tests {
         assert!(event_wide_targets(&[], EVENT, &HashSet::new(), None).is_empty());
         // A single election.
         assert_eq!(
-            ids(event_wide_targets(&elections[..1], EVENT, &HashSet::new(), None)),
+            ids(event_wide_targets(
+                &elections[..1],
+                EVENT,
+                &HashSet::new(),
+                None
+            )),
             vec!["a"]
         );
     }
@@ -760,15 +765,27 @@ mod lifecycle_window_tests {
     fn an_election_with_its_own_row_is_left_to_it() {
         let elections = [election("a", EVENT), election("b", EVENT)];
         let own = HashSet::from(["a".to_string()]);
-        assert_eq!(ids(event_wide_targets(&elections, EVENT, &own, None)), vec!["b"]);
+        assert_eq!(
+            ids(event_wide_targets(&elections, EVENT, &own, None)),
+            vec!["b"]
+        );
     }
 
     #[test]
     fn a_retry_changes_only_the_elections_that_failed() {
-        let elections = [election("a", EVENT), election("b", EVENT), election("c", EVENT)];
+        let elections = [
+            election("a", EVENT),
+            election("b", EVENT),
+            election("c", EVENT),
+        ];
         let failed = HashSet::from(["b".to_string(), "other-event".to_string()]);
         assert_eq!(
-            ids(event_wide_targets(&elections, EVENT, &HashSet::new(), Some(&failed))),
+            ids(event_wide_targets(
+                &elections,
+                EVENT,
+                &HashSet::new(),
+                Some(&failed)
+            )),
             vec!["b"]
         );
     }
@@ -838,16 +855,26 @@ mod lifecycle_window_tests {
     #[test]
     fn a_window_already_in_its_state_is_unchanged_so_a_retry_is_harmless() {
         let mut status = ElectionStatus::default();
-        set_window(&mut status, LifecycleWindow::TEST_VOTING, LifecycleWindowState::OPEN);
+        set_window(
+            &mut status,
+            LifecycleWindow::TEST_VOTING,
+            LifecycleWindowState::OPEN,
+        );
         assert_eq!(
-            set_window(&mut status, LifecycleWindow::TEST_VOTING, LifecycleWindowState::OPEN),
+            set_window(
+                &mut status,
+                LifecycleWindow::TEST_VOTING,
+                LifecycleWindowState::OPEN
+            ),
             Some(LifecycleWindowState::OPEN)
         );
     }
 
     fn change(row: &str, at: &str, state: LifecycleWindowState) -> LifecycleWindowChange {
         LifecycleWindowChange {
-            scheduled_at: DateTime::parse_from_rfc3339(at).unwrap().with_timezone(&Utc),
+            scheduled_at: DateTime::parse_from_rfc3339(at)
+                .unwrap()
+                .with_timezone(&Utc),
             scheduled_event_id: row.into(),
             state,
         }
@@ -949,7 +976,11 @@ mod lifecycle_window_tests {
         // An already-closed window still records the newer change, so an
         // older one can't override it later.
         assert_eq!(
-            decide_window(&mut status, TEST_VOTING, change("end-again", "2028-03-06T09:00:00+08:00", CLOSED)),
+            decide_window(
+                &mut status,
+                TEST_VOTING,
+                change("end-again", "2028-03-06T09:00:00+08:00", CLOSED)
+            ),
             WindowDecision::AlreadyInState
         );
         assert!(matches!(
@@ -962,7 +993,9 @@ mod lifecycle_window_tests {
     fn the_order_is_the_scheduled_time_read_fail_closed() {
         assert_eq!(
             scheduled_at(&row(T1, None)).unwrap(),
-            DateTime::parse_from_rfc3339(T1).unwrap().with_timezone(&Utc)
+            DateTime::parse_from_rfc3339(T1)
+                .unwrap()
+                .with_timezone(&Utc)
         );
         assert!(scheduled_at(&row("not a date", None)).is_err());
         let mut undated = row(T1, None);
@@ -983,4 +1016,3 @@ mod lifecycle_window_tests {
             .is_none());
     }
 }
-
