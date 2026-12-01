@@ -15,7 +15,6 @@ export const IN_PROGRESS_TALLY_STATUSES: ITallyExecutionStatus[] = [
     ITallyExecutionStatus.STARTED,
     ITallyExecutionStatus.CONNECTED,
     ITallyExecutionStatus.IN_PROGRESS,
-    ITallyExecutionStatus.AWAITING_INPUT,
 ]
 
 interface InProgressTallyAlertProps {
