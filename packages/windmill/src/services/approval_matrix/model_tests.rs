@@ -245,6 +245,21 @@ fn a_rule_can_send_details_that_differ_to_review() {
 }
 
 #[test]
+fn a_rule_cannot_reject_as_details_differ() {
+    let mut value = comelec_version_1();
+    value["rules"][4]["then"] = json!({"decision": "REJECTED", "reason": "DETAILS_DIFFER"});
+    value["otherwise"] = json!({"decision": "REJECTED", "reason": "DETAILS_DIFFER"});
+
+    assert_eq!(
+        codes(&matrix(value)),
+        vec![
+            (MatrixErrorCode::REASON_NEEDS_REVIEW, Some(5)),
+            (MatrixErrorCode::REASON_NEEDS_REVIEW, None),
+        ]
+    );
+}
+
+#[test]
 fn errors_name_their_rule() {
     let error = MatrixError {
         code: MatrixErrorCode::UNKNOWN_FIELD,
