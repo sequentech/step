@@ -56,12 +56,14 @@ const ProjectList: React.FC<{host: PluginHost; onOpen: (id: string) => void}> = 
     const [packageDialog, setPackageDialog] = useState(false)
     const canWrite = host.can(Permission.Write)
     const canManage = host.can(Permission.Manage)
-    // Mirrors the server: the upload needs document-upload and the import
-    // projects-manage, and both are enforced there.
+    // Mirrors the server, which enforces both: planning needs projects-manage,
+    // and uploading a package also needs document-upload. The package applied
+    // in Settings is named by its receipt, so it needs no upload.
+    const canUploadPackage = host.can(DOCUMENT_UPLOAD) && Boolean(host.uploadDocument)
     const canPlanPackage =
         canManage &&
-        host.can(DOCUMENT_UPLOAD) &&
-        Boolean(host.packageSchedule && host.uploadDocument)
+        Boolean(host.packageSchedule) &&
+        (canUploadPackage || Boolean(host.appliedPackage))
 
     const load = useCallback(async () => {
         setError("")
@@ -260,6 +262,7 @@ const ProjectList: React.FC<{host: PluginHost; onOpen: (id: string) => void}> = 
             {packageDialog && (
                 <PackageScheduleImport
                     host={host}
+                    canUpload={canUploadPackage}
                     onClose={() => setPackageDialog(false)}
                     onImported={(projectId) => {
                         setPackageDialog(false)

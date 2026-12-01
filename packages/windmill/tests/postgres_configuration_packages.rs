@@ -1619,6 +1619,45 @@ async fn an_applied_receipt_resolves_its_own_document_and_digest() {
     tx.rollback().await.unwrap();
 }
 
+/// An ordinary upload never reaches a package staged in Settings: the
+/// protected staging object is planned only through the receipt of its
+/// successful application, and is refused before it is read (meta#15513).
+#[tokio::test]
+async fn an_upload_request_cannot_name_a_package_staged_in_settings() {
+    use windmill::services::import::configuration_package_schedule::{
+        package_schedule, staged_in_settings,
+    };
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let other = tenant(&tx, "required").await;
+    let owner = tenant(&tx, "required").await;
+    let staged = Uuid::new_v4();
+    let owner_id = Uuid::parse_str(&owner).unwrap();
+    tx.execute(
+        "INSERT INTO sequent_backend.document (id, tenant_id, name)
+         VALUES ($1, $2, 'delivery.ezip')",
+        &[&staged, &owner_id],
+    )
+    .await
+    .unwrap();
+    tx.execute(
+        "INSERT INTO sequent_backend.configuration_package_staging
+             (tenant_id, document_id)
+         VALUES ($1, $2)",
+        &[&owner_id, &staged],
+    )
+    .await
+    .unwrap();
+    let staged = staged.to_string();
+
+    assert!(staged_in_settings(&tx, &owner, &staged).await.unwrap());
+    let outcome = package_schedule(&tx, &owner, &staged).await;
+    assert!(refused(outcome).contains("uploaded in Settings"));
+    // The same id is no staging object of another tenant.
+    assert!(!staged_in_settings(&tx, &other, &staged).await.unwrap());
+    tx.rollback().await.unwrap();
+}
+
 /// The plan's schedule comes from the signed bytes the tenant trusts, within
 /// its import chain. An encrypted delivery staged in Settings is read as its
 /// server-unwrapped signed ZIP once published, and refused before.

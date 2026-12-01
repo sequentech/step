@@ -598,3 +598,28 @@ test("managers who can't upload documents get no configuration package button", 
     await screen.findByRole("button", {name: "Launch"})
     expect(screen.queryByRole("button", {name: "projects.package.open"})).not.toBeInTheDocument()
 })
+
+test("managers who can't upload documents still plan the package applied in Settings", async () => {
+    const packageHost: Partial<PluginHost> = {
+        uploadDocument: jest.fn(),
+        packageSchedule: jest.fn() as unknown as PluginHost["packageSchedule"],
+        appliedPackage: jest.fn(async () => null),
+    }
+    setup(permissions.manager, undefined, undefined, packageHost)
+    fireEvent.click(await screen.findByRole("button", {name: "projects.package.open"}))
+    const dialog = await screen.findByRole("dialog")
+    // Only the reference: uploading a package stays gated on document-upload.
+    expect(within(dialog).getByRole("button", {name: "projects.package.useApplied"})).toBeVisible()
+    expect(within(dialog).queryByRole("button", {name: "projects.package.choose"})).toBeNull()
+    expect(within(dialog).queryByLabelText("projects.package.choose")).toBeNull()
+})
+
+test("editors get no applied-package planning either", async () => {
+    const packageHost: Partial<PluginHost> = {
+        packageSchedule: jest.fn() as unknown as PluginHost["packageSchedule"],
+        appliedPackage: jest.fn(async () => null),
+    }
+    setup([...permissions.editor, "document-upload"], undefined, undefined, packageHost)
+    await screen.findByRole("button", {name: "Launch"})
+    expect(screen.queryByRole("button", {name: "projects.package.open"})).not.toBeInTheDocument()
+})

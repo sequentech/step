@@ -26,6 +26,8 @@ import {MAX_TITLE, ScheduleImportResult, SchedulePreview, formatDate} from "./mo
 
 interface Props {
     host: PluginHost
+    /** Whether the user may upload a package (document-upload). */
+    canUpload?: boolean
     onClose: () => void
     onImported: (projectId: string) => void
 }
@@ -41,7 +43,12 @@ const sameRequest = (a: PackageScheduleRequest, b: PackageScheduleRequest): bool
  * uploaded as it is; the server verifies it and takes the schedule, revision
  * and digest from it. Nothing is saved until the previewed import is confirmed.
  */
-export const PackageScheduleImport: React.FC<Props> = ({host, onClose, onImported}) => {
+export const PackageScheduleImport: React.FC<Props> = ({
+    host,
+    canUpload = true,
+    onClose,
+    onImported,
+}) => {
     const {t} = useTranslation()
     const zones = useMemo(() => moment.tz.names(), [])
     const [name, setName] = useState("")
@@ -173,32 +180,36 @@ export const PackageScheduleImport: React.FC<Props> = ({host, onClose, onImporte
                         )}
                     />
                     <Stack direction="row" spacing={2} alignItems="center">
-                        <Button
-                            variant="outlined"
-                            disabled={busy}
-                            onClick={() => fileInput.current?.click()}
-                        >
-                            {t("projects.package.choose")}
-                        </Button>
+                        {canUpload && (
+                            <Button
+                                variant="outlined"
+                                disabled={busy}
+                                onClick={() => fileInput.current?.click()}
+                            >
+                                {t("projects.package.choose")}
+                            </Button>
+                        )}
                         {host.appliedPackage && (
                             <Button variant="outlined" disabled={busy} onClick={chooseApplied}>
                                 {t("projects.package.useApplied")}
                             </Button>
                         )}
-                        <input
-                            ref={fileInput}
-                            type="file"
-                            accept=".zip,application/zip"
-                            hidden
-                            aria-label={t("projects.package.choose")}
-                            onChange={(event) => {
-                                const file = event.target.files?.[0]
-                                // Cleared so choosing the same file again (to retry
-                                // a failed upload) is a change.
-                                event.target.value = ""
-                                void choose(file)
-                            }}
-                        />
+                        {canUpload && (
+                            <input
+                                ref={fileInput}
+                                type="file"
+                                accept=".zip,application/zip"
+                                hidden
+                                aria-label={t("projects.package.choose")}
+                                onChange={(event) => {
+                                    const file = event.target.files?.[0]
+                                    // Cleared so choosing the same file again (to retry
+                                    // a failed upload) is a change.
+                                    event.target.value = ""
+                                    void choose(file)
+                                }}
+                            />
+                        )}
                         <Typography variant="body2" color="text.secondary" noWrap>
                             {fileName || t("projects.import.noFile")}
                         </Typography>

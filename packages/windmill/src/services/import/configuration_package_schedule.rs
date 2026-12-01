@@ -234,13 +234,24 @@ pub async fn package_schedule(
     if parse_uuid_v4(document_id).is_err() {
         return Err(refused("The document id is not a valid id"));
     }
+    // A package uploaded in Settings is a protected staging object: a plan
+    // reaches it only through the receipt of its successful application.
+    if staged_in_settings(tx, tenant_id, document_id)
+        .await
+        .map_err(unavailable)?
+    {
+        return Err(refused(STAGED_IN_SETTINGS));
+    }
     let document = get_document(tx, tenant_id, None, document_id)
         .await
         .map_err(unavailable)?
         .ok_or_else(|| refused("No uploaded configuration package has that document id"))?;
-    let (file, _) = read_configuration_package(tx, tenant_id, &document)
+    let (file, protected) = read_configuration_package(tx, tenant_id, &document)
         .await
         .map_err(unavailable)?;
+    if protected {
+        return Err(refused(STAGED_IN_SETTINGS));
+    }
     let bytes =
         std::fs::read(file.path()).map_err(|error| unavailable(anyhow::Error::new(error)))?;
     let applied = applied_digest(tx, tenant_id, document_id)
@@ -248,6 +259,26 @@ pub async fn package_schedule(
         .map_err(unavailable)?;
     bound_to_applied(applied.as_deref(), &bytes)?;
     verified_schedule(tx, tenant_id, &bytes).await
+}
+
+const STAGED_IN_SETTINGS: &str =
+    "This package was uploaded in Settings. Plan the package applied there instead";
+
+/// Whether `document_id` is a package staged in Settings (a protected
+/// staging object, read only by package applications and their receipts).
+pub async fn staged_in_settings(
+    tx: &Transaction<'_>,
+    tenant_id: &str,
+    document_id: &str,
+) -> anyhow::Result<bool> {
+    let row = tx
+        .query_opt(
+            "SELECT 1 FROM sequent_backend.configuration_package_staging
+             WHERE tenant_id = $1 AND document_id = $2",
+            &[&parse_uuid_v4(tenant_id)?, &parse_uuid_v4(document_id)?],
+        )
+        .await?;
+    Ok(row.is_some())
 }
 
 /// A successful Settings application that applied its package: the document
