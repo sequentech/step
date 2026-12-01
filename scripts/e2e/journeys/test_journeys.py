@@ -3610,30 +3610,29 @@ class BackendJourneys(unittest.TestCase):
             for name in IDENTITY_DOCUMENT:
                 self.assertEqual(saved["attributes"].get(name), stored[name], name)
 
-            # An explicit ID change stores the new number and keeps the type.
-            # Whether a change should also reset the verification is an open
-            # product question (meta#15509); this only checks that the save
-            # stores the flag the form sent.
+            # An explicit ID change stores the new number. The type is not sent
+            # and must be kept. Whether a change should also reset the
+            # verification is an open product question (meta#15509), so the
+            # flag is neither sent nor asserted here.
             changed = [f"TEST-ONLY-NEW-{self.tag}"]
-            saved = edit(
-                attributes={
-                    ID_CARD_NUMBER: changed,
-                    ID_CARD_VERIFIED: stored[ID_CARD_VERIFIED],
-                },
-                secret_attributes={},
-            )
+            saved = edit(attributes={ID_CARD_NUMBER: changed}, secret_attributes={})
             self.assertEqual(saved["attributes"].get(ID_CARD_NUMBER), changed)
             self.assertEqual(
                 saved["attributes"].get(ID_CARD_TYPE), stored[ID_CARD_TYPE]
             )
-            self.assertEqual(
-                saved["attributes"].get(ID_CARD_VERIFIED), stored[ID_CARD_VERIFIED]
-            )
             self.assertEqual(saved["firstName"], "Again")
         finally:
-            if user_id is not None:
-                self.keycloak.admin(
-                    "DELETE", f"{realm}/users/{user_id}", expect=(204,)
-                )
-            self.keycloak.admin("PUT", f"{realm}/users/profile", original_profile)
+            # Restore the profile even if the voter cleanup fails.
+            try:
+                if user_id is None:
+                    found = self.keycloak.admin(
+                        "GET", f"{realm}/users?username={username}&exact=true"
+                    )
+                    user_id = found[0]["id"] if found else None
+                if user_id is not None:
+                    self.keycloak.admin(
+                        "DELETE", f"{realm}/users/{user_id}", expect=(204,)
+                    )
+            finally:
+                self.keycloak.admin("PUT", f"{realm}/users/profile", original_profile)
         self.passed("voter edit keeps identity document")
