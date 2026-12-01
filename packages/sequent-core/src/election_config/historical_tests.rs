@@ -7086,3 +7086,51 @@ fn a_test_twin_outside_the_voters_area_is_refused() {
     check_ert_eligibility(&[voter], true, &elections, &contests, &here)
         .unwrap();
 }
+
+/// Every shape an election's presentation cell can take when it is twinned.
+#[test]
+fn twin_names_handles_every_presentation_shape() {
+    // Not JSON: refused at the cell, never copied unsuffixed.
+    let mut election =
+        row("Elections", 0, vec![("presentation", json!("{not json"))]);
+    let refused = twin_names(&mut election).unwrap_err();
+    assert_eq!(refused.code, Code::InvalidValue);
+
+    // Blank text or null: nothing to suffix, left exactly as it was.
+    for blank in [json!(""), json!("   "), Value::Null] {
+        let mut election = row("Elections", 0, vec![("presentation", blank)]);
+        let before = election.cells.clone();
+        twin_names(&mut election).unwrap();
+        assert_eq!(election.cells, before);
+    }
+
+    // A native object: its names are suffixed and it stays an object; a
+    // locale that is not an object is left alone.
+    let mut election = row(
+        "Elections",
+        0,
+        vec![(
+            "presentation",
+            json!({
+                "i18n": {
+                    "en": {"name": "BANGKOK PCG", "alias": "BANGKOK PCG"},
+                    "tl": "not an object"
+                },
+                "language_conf": {}
+            }),
+        )],
+    );
+    twin_names(&mut election).unwrap();
+    let presentation = election.get("presentation").unwrap();
+    assert!(presentation.is_object());
+    assert_eq!(
+        presentation["i18n"]["en"]["name"],
+        json!("BANGKOK PCG TEST")
+    );
+    assert_eq!(
+        presentation["i18n"]["en"]["alias"],
+        json!("BANGKOK PCG TEST")
+    );
+    assert_eq!(presentation["i18n"]["tl"], json!("not an object"));
+    assert_eq!(presentation["language_conf"], json!({}));
+}
