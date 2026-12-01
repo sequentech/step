@@ -451,3 +451,40 @@ fn the_gate_cannot_switch_itself_off() {
         Err(SettingsGateRefusal::WrongPurpose)
     );
 }
+
+#[test]
+fn a_change_signed_from_another_target_revision_is_refused() {
+    // Signed from revision 7 of the rule; the save reads revision 8.
+    let stale = SigningRuleChange {
+        expected_revision: 8,
+        ..change()
+    };
+    assert_eq!(
+        check_with(
+            &signed(),
+            ADMIN,
+            &stale,
+            &gate_rule(1, RequesterSigning::Allowed),
+            at(5),
+        ),
+        Err(SettingsGateRefusal::DifferentChange)
+    );
+}
+
+#[test]
+fn a_replayed_request_is_refused_whatever_else_matches() {
+    let used = Request {
+        status: SigningRequestStatus::Executed,
+        signers: vec![ADMIN.into(), "admin-2".into()],
+        ..signed()
+    };
+    for rule in [
+        gate_rule(1, RequesterSigning::Allowed),
+        gate_rule(2, RequesterSigning::NotAllowed),
+    ] {
+        assert_eq!(
+            check_with(&used, ADMIN, &change(), &rule, at(5)),
+            Err(SettingsGateRefusal::AlreadyUsed)
+        );
+    }
+}

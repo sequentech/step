@@ -3043,6 +3043,7 @@ const englishTranslation = {
                 "sign-authorize-manual-verification":
                     "Sign: authorize manual identity verification",
                 "sign-approve-configuration": "Sign: approve a configuration version",
+                "sign-change-signing-rules": "Sign: change the protected actions settings",
                 "sign-key-ceremony": "Sign: confirm custody",
                 "sign-tally-key": "Sign: authorize tally custody",
                 "application-export": "Application Export",
@@ -6111,6 +6112,15 @@ const englishTranslation = {
                     object: "configuration version",
                     appliesTo: "The election event",
                     description: "Started in Publish. Publishes the configuration version.",
+                },
+                "change-signing-rules": {
+                    label: "Change the protected actions settings",
+                    short: "Protected actions settings",
+                    permissionName: "change the protected actions settings",
+                    object: "settings change",
+                    appliesTo: "The election event",
+                    description:
+                        "Started in Signatures > Protected actions. Applies the signed rule change once; it always needs at least one signature.",
                 },
                 "key-ceremony": {
                     label: "Confirm custody (key ceremony)",

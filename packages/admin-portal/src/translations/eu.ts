@@ -2527,6 +2527,7 @@ const basqueTranslation: TranslationType = {
                 "sign-authorize-manual-verification":
                     "Sinatu: identitatea eskuz egiaztatzea baimendu",
                 "sign-approve-configuration": "Sinatu: konfigurazio-bertsio bat onartu",
+                "sign-change-signing-rules": "Sinatu: ekintza babestuen ezarpenak aldatu",
                 "sign-key-ceremony": "Sinatu: giltza-zati bat berretsi",
                 "sign-tally-key": "Sinatu: giltza-zati bat eman",
                 "application-export": "Aplikazio Esportazioa",
@@ -5556,6 +5557,15 @@ const basqueTranslation: TranslationType = {
                     appliesTo: "Hauteskunde-ekitaldia",
                     description:
                         "Argitaratu atalean hasten da. Konfigurazio-bertsioa argitaratzen du.",
+                },
+                "change-signing-rules": {
+                    label: "Ekintza babestuen ezarpenak aldatu",
+                    short: "Ekintza babestuen ezarpenak",
+                    permissionName: "ekintza babestuen ezarpenak aldatu",
+                    object: "ezarpen-aldaketa",
+                    appliesTo: "Hauteskunde-gertaera",
+                    description:
+                        "Sinadurak > Ekintza babestuak atalean hasten da. Sinatutako arau-aldaketa behin aplikatzen du; beti behar du sinadura bat gutxienez.",
                 },
                 "key-ceremony": {
                     label: "Giltza-zati bat berretsi (giltzen zeremonia)",

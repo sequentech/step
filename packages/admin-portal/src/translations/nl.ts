@@ -2550,6 +2550,8 @@ const dutchTranslation: TranslationType = {
                 "sign-authorize-manual-verification":
                     "Ondertekenen: handmatige identiteitsverificatie toestaan",
                 "sign-approve-configuration": "Ondertekenen: een configuratieversie goedkeuren",
+                "sign-change-signing-rules":
+                    "Ondertekenen: de instellingen van beschermde acties wijzigen",
                 "sign-key-ceremony": "Ondertekenen: een sleutelfragment bevestigen",
                 "sign-tally-key": "Ondertekenen: een sleutelfragment bijdragen",
                 "application-export": "Applicatie Exporteren",
@@ -5594,6 +5596,15 @@ const dutchTranslation: TranslationType = {
                     object: "configuratieversie",
                     appliesTo: "Het verkiezingsevenement",
                     description: "Gestart in Publiceren. Publiceert de configuratieversie.",
+                },
+                "change-signing-rules": {
+                    label: "De instellingen van beschermde acties wijzigen",
+                    short: "Instellingen van beschermde acties",
+                    permissionName: "de instellingen van beschermde acties wijzigen",
+                    object: "instellingswijziging",
+                    appliesTo: "Het verkiezingsevenement",
+                    description:
+                        "Gestart in Handtekeningen > Beschermde acties. Past de ondertekende regelwijziging één keer toe; er is altijd minstens één handtekening nodig.",
                 },
                 "key-ceremony": {
                     label: "Een sleutelfragment bevestigen (sleutelceremonie)",

@@ -2557,6 +2557,8 @@ const frenchTranslation: TranslationType = {
                 "sign-authorize-manual-verification":
                     "Signer : autoriser la vérification manuelle de l’identité",
                 "sign-approve-configuration": "Signer : approuver une version de configuration",
+                "sign-change-signing-rules":
+                    "Signer : modifier les paramètres des actions protégées",
                 "sign-key-ceremony": "Signer : confirmer un fragment de clé",
                 "sign-tally-key": "Signer : apporter un fragment de clé",
                 "application-export": "Exportation d'Applications",
@@ -5620,6 +5622,15 @@ const frenchTranslation: TranslationType = {
                     object: "version de configuration",
                     appliesTo: "L'événement électoral",
                     description: "Lancée dans Publier. Publie la version de configuration.",
+                },
+                "change-signing-rules": {
+                    label: "Modifier les paramètres des actions protégées",
+                    short: "Paramètres des actions protégées",
+                    permissionName: "modifier les paramètres des actions protégées",
+                    object: "modification des paramètres",
+                    appliesTo: "L'événement électoral",
+                    description:
+                        "Lancée depuis Signatures > Actions protégées. Applique une seule fois la modification de règle signée ; elle exige toujours au moins une signature.",
                 },
                 "key-ceremony": {
                     label: "Confirmer un fragment de clé (cérémonie des clés)",

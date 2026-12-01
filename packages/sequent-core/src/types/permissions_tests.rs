@@ -166,6 +166,10 @@ const SIGNING_PERMISSIONS: [(&str, Permissions); 22] = [
         "sign-approve-configuration",
         Permissions::SIGN_APPROVE_CONFIGURATION,
     ),
+    (
+        "sign-change-signing-rules",
+        Permissions::SIGN_CHANGE_SIGNING_RULES,
+    ),
     ("sign-key-ceremony", Permissions::SIGN_KEY_CEREMONY),
     ("sign-tally-key", Permissions::SIGN_TALLY_KEY),
 ];

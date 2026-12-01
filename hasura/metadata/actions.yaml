@@ -2965,6 +2965,7 @@ actions:
           - role: sign-transmit-results
           - role: sign-approve-voter
           - role: sign-authorize-manual-verification
+          - role: sign-change-signing-rules
           - role: sign-approve-configuration
           - role: sign-key-ceremony
           - role: sign-tally-key
@@ -3086,6 +3087,7 @@ actions:
           - role: sign-transmit-results
           - role: sign-approve-voter
           - role: sign-authorize-manual-verification
+          - role: sign-change-signing-rules
           - role: sign-approve-configuration
           - role: sign-key-ceremony
           - role: sign-tally-key
@@ -3112,6 +3114,7 @@ actions:
           - role: sign-transmit-results
           - role: sign-approve-voter
           - role: sign-authorize-manual-verification
+          - role: sign-change-signing-rules
           - role: sign-approve-configuration
           - role: sign-key-ceremony
           - role: sign-tally-key
@@ -3137,6 +3140,7 @@ actions:
           - role: sign-transmit-results
           - role: sign-approve-voter
           - role: sign-authorize-manual-verification
+          - role: sign-change-signing-rules
           - role: sign-approve-configuration
           - role: sign-key-ceremony
           - role: sign-tally-key
@@ -3162,6 +3166,7 @@ actions:
           - role: sign-transmit-results
           - role: sign-approve-voter
           - role: sign-authorize-manual-verification
+          - role: sign-change-signing-rules
           - role: sign-approve-configuration
           - role: sign-key-ceremony
           - role: sign-tally-key
@@ -3187,6 +3192,7 @@ actions:
           - role: sign-transmit-results
           - role: sign-approve-voter
           - role: sign-authorize-manual-verification
+          - role: sign-change-signing-rules
           - role: sign-approve-configuration
           - role: sign-key-ceremony
           - role: sign-tally-key
@@ -3213,6 +3219,7 @@ actions:
           - role: sign-transmit-results
           - role: sign-approve-voter
           - role: sign-authorize-manual-verification
+          - role: sign-change-signing-rules
           - role: sign-approve-configuration
           - role: sign-key-ceremony
           - role: sign-tally-key
@@ -3239,6 +3246,7 @@ actions:
           - role: sign-transmit-results
           - role: sign-approve-voter
           - role: sign-authorize-manual-verification
+          - role: sign-change-signing-rules
           - role: sign-approve-configuration
           - role: sign-key-ceremony
           - role: sign-tally-key
@@ -3320,6 +3328,7 @@ actions:
           - role: sign-transmit-results
           - role: sign-approve-voter
           - role: sign-authorize-manual-verification
+          - role: sign-change-signing-rules
           - role: sign-approve-configuration
           - role: sign-key-ceremony
           - role: sign-tally-key

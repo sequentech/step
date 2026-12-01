@@ -35,7 +35,7 @@ use tracing::{error, info, instrument};
 
 /// The permissions the migration adds, with the English label Users and
 /// Roles shows for each, which becomes the role's description.
-pub const MIGRATED_PERMISSIONS: [(Permissions, &str); 30] = [
+pub const MIGRATED_PERMISSIONS: [(Permissions, &str); 31] = [
     (
         Permissions::FORENSIC_READ,
         "Read isolated forensic network data",
@@ -115,6 +115,10 @@ pub const MIGRATED_PERMISSIONS: [(Permissions, &str); 30] = [
         Permissions::SIGN_APPROVE_CONFIGURATION,
         "Sign: approve a configuration version",
     ),
+    (
+        Permissions::SIGN_CHANGE_SIGNING_RULES,
+        "Sign: change the protected actions settings",
+    ),
     (Permissions::SIGN_KEY_CEREMONY, "Sign: confirm custody"),
     (Permissions::SIGN_TALLY_KEY, "Sign: authorize tally custody"),
     (Permissions::READINESS_CHECK, "Verify election readiness"),
@@ -152,6 +156,9 @@ pub const TEMPLATE_GROUP_GRANTS: [(&str, &[Permissions]); 2] = [
             Permissions::MESSAGING_CONFIG_READ,
             Permissions::READINESS_CHECK,
             Permissions::TENANT_RESET,
+            // Rule changes need its signature from this release on; the
+            // administrators who could change them keep doing so.
+            Permissions::SIGN_CHANGE_SIGNING_RULES,
         ],
     ),
     (

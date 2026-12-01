@@ -2547,6 +2547,8 @@ const catalanTranslation: TranslationType = {
                 "sign-authorize-manual-verification":
                     "Signar: autoritzar la verificació manual de la identitat",
                 "sign-approve-configuration": "Signar: aprovar una versió de configuració",
+                "sign-change-signing-rules":
+                    "Signar: canviar la configuració de les accions protegides",
                 "sign-key-ceremony": "Signar: confirmar un fragment de clau",
                 "sign-tally-key": "Signar: aportar un fragment de clau",
                 "application-export": "Exportació d'Aplicacions",
@@ -5585,6 +5587,15 @@ const catalanTranslation: TranslationType = {
                     object: "versió de configuració",
                     appliesTo: "L'esdeveniment electoral",
                     description: "S'inicia a Publicar. Publica la versió de configuració.",
+                },
+                "change-signing-rules": {
+                    label: "Canviar la configuració de les accions protegides",
+                    short: "Configuració de les accions protegides",
+                    permissionName: "canviar la configuració de les accions protegides",
+                    object: "canvi de configuració",
+                    appliesTo: "L'esdeveniment electoral",
+                    description:
+                        "S'inicia a Signatures > Accions protegides. Aplica una vegada el canvi de regla signat; sempre necessita almenys una signatura.",
                 },
                 "key-ceremony": {
                     label: "Confirmar un fragment de clau (cerimònia de claus)",

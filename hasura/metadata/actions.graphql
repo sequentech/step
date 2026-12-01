@@ -2972,6 +2972,7 @@ type Mutation {
         expires_minutes: Int
         expected_revision: Int!
         roles: SigningRoleChangesInput
+        signing_request_id: uuid
     ): SigningPutRuleOutput!
 }
 
@@ -3017,13 +3018,14 @@ type SigningExportOutput {
 }
 
 type SigningPutRuleOutput {
-    revision: Int!
-    cancelled: [uuid!]!
-    rule: jsonb!
-    short_posts: jsonb!
-    warnings: [String!]!
+    revision: Int
+    cancelled: [uuid!]
+    rule: jsonb
+    short_posts: jsonb
+    warnings: [String!]
     applies: String
     outcome_changes: jsonb
+    signing_request: SigningRequestSummary
 }
 
 type SigningEventInfoOutput {

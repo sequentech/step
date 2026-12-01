@@ -17,6 +17,7 @@ use deadpool_postgres::Transaction;
 use sequent_core::monitoring::revision::DashboardMode;
 use sequent_core::signing::{
     CancelReason, RequesterSigning, SigningAction, SigningRequestStatus, SigningRequirement,
+    SigningRule,
 };
 use sequent_core::types::ceremonies::CeremoniesPolicy;
 use sequent_core::types::permissions::Permissions;
@@ -35,8 +36,10 @@ use windmill::services::signing::approve::NoDocumentSigner;
 use windmill::services::signing::guard::{effective_rule, guard_at, GuardOutcome, GuardRequest};
 use windmill::services::signing::requests::{event_info, get_panel};
 use windmill::services::signing::rules::{
-    capacity, commit_rule, list_rules, save_rule, RuleWarning, SaveRuleInput, SigningRoleAdmin,
+    capacity, commit_rule, list_rules, save_rule, save_signed_rule, RuleWarning, SaveRuleInput,
+    SigningRoleAdmin,
 };
+use windmill::services::signing::settings_gate;
 use windmill::services::signing::signers::{list_signers, signer_titles, GroupChange};
 use windmill::services::signing::{InvalidReason, SigningCaller, SigningError};
 
@@ -1322,4 +1325,129 @@ async fn the_event_info_names_its_zone_and_titles_to_who_may_read_them() {
             Err(SigningError::Forbidden(_))
         ));
     }
+}
+
+/// Applies `input` with the settings-change request `request_id` in a
+/// transaction of its own, committed only when it saves.
+async fn apply_signed(
+    w: &World,
+    who: &SigningCaller,
+    input: &SaveRuleInput,
+    request_id: Uuid,
+) -> Result<i64, SigningError> {
+    let (post, other) = LABELS[0];
+    let mut hasura = w.pool.get().await.unwrap();
+    let htx = hasura.transaction().await.unwrap();
+    second_post(&htx, w, other).await;
+    let mut keycloak = w.pool.get().await.unwrap();
+    let ktx = keycloak.transaction().await.unwrap();
+    directory(&ktx, &realm(w.tenant), post, other).await;
+    let saved = save_signed_rule(&htx, &ktx, who, w.tenant, w.event, input, request_id).await?;
+    htx.commit().await.unwrap();
+    Ok(saved.outcome.revision)
+}
+
+/// Starts the settings-change request for `input`, committed.
+async fn request_change(w: &World, who: &SigningCaller, input: &SaveRuleInput) -> Uuid {
+    let change = settings_gate::rule_change(w.tenant, w.event, input).unwrap();
+    let mut client = w.pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let summary = settings_gate::request(&tx, who, w.tenant, w.event, &change)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(summary.required, 1);
+    summary.id
+}
+
+fn gate_error(result: Result<i64, SigningError>) -> &'static str {
+    match result {
+        Ok(_) => "saved",
+        Err(SigningError::Forbidden(_)) => "forbidden",
+        Err(SigningError::Conflict(_)) => "conflict",
+        Err(SigningError::Closed { .. }) => "closed",
+        Err(SigningError::NotFound(_)) => "not-found",
+        Err(other) => panic!("{other:?}"),
+    }
+}
+
+/// sequentech/meta#15516: a rule save applies only with one authorized
+/// signature over exactly that change, under the rule revision it was
+/// made from, and only once; the gate can't switch itself off.
+#[tokio::test]
+async fn a_rule_save_needs_one_signature_over_the_exact_change_and_applies_once() {
+    let w = world(LABELS[0].0).await;
+    let admin = caller(
+        "admin",
+        &[
+            Permissions::SIGNING_RULES_WRITE,
+            Permissions::SIGN_CHANGE_SIGNING_RULES,
+        ],
+        &[],
+    );
+    let editor = caller("editor", &[Permissions::SIGNING_RULES_WRITE], &[]);
+    let certificate = cert("admin", "admin", "Admin");
+    w.register("admin", &certificate, None).await;
+    w.register("editor", &certificate, Some("admin")).await;
+    let services = services(FakeVerifier::knowing(&[&certificate]), vec![]);
+
+    // The gate is never switched off, signed or not.
+    let mut gate_off = input(1, 0);
+    gate_off.action = SigningAction::ChangeSigningRules;
+    gate_off.requirement = SigningRequirement::NotRequired;
+    assert!(matches!(
+        settings_gate::rule_change(w.tenant, w.event, &gate_off),
+        Err(SigningError::Forbidden(_))
+    ));
+
+    let wanted = input(1, 0);
+    let id = request_change(&w, &admin, &wanted).await;
+    // Starting it again answers the same request.
+    assert_eq!(request_change(&w, &admin, &wanted).await, id);
+    // Unsigned: refused, nothing saved.
+    assert_eq!(gate_error(apply_signed(&w, &admin, &wanted, id).await), "closed");
+    // Someone without the sign permission can't sign it.
+    assert!(matches!(
+        w.sign(&services, &editor, id, &certificate, chrono::Utc::now())
+            .await,
+        Err(SigningError::Forbidden(_))
+    ));
+    let signed = w
+        .sign(&services, &admin, id, &certificate, chrono::Utc::now())
+        .await
+        .unwrap();
+    assert_eq!(signed.status, SigningRequestStatus::Completed);
+
+    // Another change, another person: refused, and the request stays usable.
+    assert_eq!(
+        gate_error(apply_signed(&w, &admin, &input(2, 0), id).await),
+        "conflict"
+    );
+    assert_eq!(gate_error(apply_signed(&w, &editor, &wanted, id).await), "forbidden");
+    assert_eq!(w.request(id).await.status, SigningRequestStatus::Completed);
+
+    // Applied once; a replay is refused.
+    assert_eq!(apply_signed(&w, &admin, &wanted, id).await.unwrap(), 1);
+    assert_eq!(w.request(id).await.status, SigningRequestStatus::Executed);
+    assert_eq!(gate_error(apply_signed(&w, &admin, &wanted, id).await), "conflict");
+
+    // A change signed from revision 1, after the rule moved on: stale.
+    let next = input(1, 1);
+    let id = request_change(&w, &admin, &next).await;
+    w.sign(&services, &admin, id, &certificate, chrono::Utc::now())
+        .await
+        .unwrap();
+    {
+        let mut client = w.pool.get().await.unwrap();
+        let tx = client.transaction().await.unwrap();
+        let mut moved = SigningRule::default_for(ACTION);
+        moved.requirement = SigningRequirement::Required;
+        upsert_signing_rule(&tx, w.tenant, w.event, &moved, 1, "other", None)
+            .await
+            .unwrap()
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+    assert_eq!(gate_error(apply_signed(&w, &admin, &next, id).await), "conflict");
+    assert_eq!(w.request(id).await.status, SigningRequestStatus::Completed);
 }

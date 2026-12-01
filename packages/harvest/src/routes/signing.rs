@@ -74,10 +74,12 @@ use windmill::services::signing::requests::{
     refusal_is_logged, report_open_failure, ExportFilter, SigningEventInfo,
     SigningPanel,
 };
+use windmill::services::signing::guard::SigningRequestSummary;
 use windmill::services::signing::rules::{
-    capacity, commit_rule, save_rule, SaveRuleInput, SaveRuleOutcome,
+    capacity, commit_rule, save_signed_rule, SaveRuleInput, SaveRuleOutcome,
     SigningCapacity,
 };
+use windmill::services::signing::settings_gate;
 use windmill::services::signing::signers::GroupChange;
 use windmill::services::signing::{InvalidReason, SigningCaller, SigningError};
 use windmill::tasks::audit_log_outbox::kick_audit_log_outbox;
@@ -638,6 +640,20 @@ pub struct SaveRuleBody {
     #[serde(default)]
     roles: Option<RoleChangesBody>,
     expected_revision: i64,
+    /// The completed settings-change request that signs exactly this
+    /// change; without it the route answers the request to sign.
+    #[serde(default)]
+    signing_request_id: Option<String>,
+}
+
+/// A rule save's answer: the saved rule, or the settings-change request
+/// it waits for (sequentech/meta#15516).
+#[derive(Debug, Serialize)]
+pub struct SaveRuleReply {
+    #[serde(flatten)]
+    saved: Option<SaveRuleOutcome>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signing_request: Option<SigningRequestSummary>,
 }
 
 #[instrument(skip(claims, services))]
@@ -646,7 +662,7 @@ pub async fn save_signing_rule(
     claims: JwtClaims,
     services: &State<HarvestServices>,
     body: Json<SaveRuleBody>,
-) -> SigningReply<SaveRuleOutcome> {
+) -> SigningReply<SaveRuleReply> {
     let body = body.into_inner();
     let roles = body.roles.map(|roles| GroupChange {
         add: roles.add,
@@ -665,6 +681,46 @@ pub async fn save_signing_rule(
     let election_event_id =
         uuid_of(&body.election_event_id, "election_event_id")?;
     let caller = writer(&claims, tenant_id, services).await?;
+    let signing_request_id = body
+        .signing_request_id
+        .as_deref()
+        .map(|id| uuid_of(id, "signing_request_id"))
+        .transpose()?;
+    let input = SaveRuleInput {
+        action: body.action,
+        requirement: body.requirement,
+        signatures: body.signatures,
+        requester_signing: body.requester_signing,
+        expires_minutes: body.expires_minutes,
+        roles,
+        expected_revision: body.expected_revision,
+    };
+    let Some(request_id) = signing_request_id else {
+        // Nothing is saved: the change waits for its signature.
+        let change =
+            settings_gate::rule_change(tenant_id, election_event_id, &input)
+                .map_err(signing_failure)?;
+        let mut hasura_client = hasura(services).await?;
+        let hasura_transaction =
+            hasura_client.transaction().await.map_err(internal)?;
+        audit::act_for(&hasura_transaction, &claims).await?;
+        let summary = settings_gate::request(
+            &hasura_transaction,
+            &caller,
+            tenant_id,
+            election_event_id,
+            &change,
+        )
+        .await
+        .map_err(signing_failure)?;
+        hasura_transaction.commit().await.map_err(internal)?;
+        kick_signing_log_outbox();
+        kick_audit_log_outbox();
+        return Ok(Json(SaveRuleReply {
+            saved: None,
+            signing_request: Some(summary),
+        }));
+    };
     if changes_roles {
         // Sign in to Keycloak before any lock is taken.
         services.signing_roles.prepare().await.map_err(internal)?;
@@ -676,21 +732,14 @@ pub async fn save_signing_rule(
     audit::act_for(&hasura_transaction, &claims).await?;
     let keycloak_transaction =
         keycloak_client.transaction().await.map_err(internal)?;
-    let saved = save_rule(
+    let saved = save_signed_rule(
         &hasura_transaction,
         &keycloak_transaction,
         &caller,
         tenant_id,
         election_event_id,
-        &SaveRuleInput {
-            action: body.action,
-            requirement: body.requirement,
-            signatures: body.signatures,
-            requester_signing: body.requester_signing,
-            expires_minutes: body.expires_minutes,
-            roles,
-            expected_revision: body.expected_revision,
-        },
+        &input,
+        request_id,
     )
     .await
     .map_err(signing_failure)?;
@@ -703,7 +752,10 @@ pub async fn save_signing_rule(
     .map_err(signing_failure)?;
     kick_signing_log_outbox();
     kick_audit_log_outbox();
-    Ok(Json(saved.outcome))
+    Ok(Json(SaveRuleReply {
+        saved: Some(saved.outcome),
+        signing_request: None,
+    }))
 }
 
 #[derive(Debug, Deserialize)]

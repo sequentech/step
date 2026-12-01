@@ -2930,6 +2930,8 @@ const spanishTranslation: TranslationType = {
                 "sign-authorize-manual-verification":
                     "Firmar: autorizar la verificación manual de identidad",
                 "sign-approve-configuration": "Firmar: aprobar una versión de configuración",
+                "sign-change-signing-rules":
+                    "Firmar: cambiar la configuración de acciones protegidas",
                 "sign-key-ceremony": "Firmar: confirmar un fragmento de clave",
                 "sign-tally-key": "Firmar: aportar un fragmento de clave",
                 "application-export": "Exportación de Aplicaciones",
@@ -6020,6 +6022,15 @@ const spanishTranslation: TranslationType = {
                     object: "versión de configuración",
                     appliesTo: "El evento electoral",
                     description: "Se inicia en Publicar. Publica la versión de configuración.",
+                },
+                "change-signing-rules": {
+                    label: "Cambiar la configuración de acciones protegidas",
+                    short: "Configuración de acciones protegidas",
+                    permissionName: "cambiar la configuración de acciones protegidas",
+                    object: "cambio de configuración",
+                    appliesTo: "El evento electoral",
+                    description:
+                        "Se inicia en Firmas > Acciones protegidas. Aplica una vez el cambio de regla firmado; siempre necesita al menos una firma.",
                 },
                 "key-ceremony": {
                     label: "Confirmar un fragmento de clave (ceremonia de claves)",

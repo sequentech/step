@@ -2537,6 +2537,8 @@ const galegoTranslation: TranslationType = {
                 "sign-authorize-manual-verification":
                     "Asinar: autorizar a verificación manual da identidade",
                 "sign-approve-configuration": "Asinar: aprobar unha versión de configuración",
+                "sign-change-signing-rules":
+                    "Asinar: cambiar a configuración das accións protexidas",
                 "sign-key-ceremony": "Asinar: confirmar un fragmento de chave",
                 "sign-tally-key": "Asinar: achegar un fragmento de chave",
                 "application-export": "Exportación de Aplicaciones",
@@ -5557,6 +5559,15 @@ const galegoTranslation: TranslationType = {
                     object: "versión de configuración",
                     appliesTo: "O evento electoral",
                     description: "Iníciase en Publicar. Publica a versión de configuración.",
+                },
+                "change-signing-rules": {
+                    label: "Cambiar a configuración das accións protexidas",
+                    short: "Configuración das accións protexidas",
+                    permissionName: "cambiar a configuración das accións protexidas",
+                    object: "cambio de configuración",
+                    appliesTo: "O evento electoral",
+                    description:
+                        "Iníciase en Sinaturas > Accións protexidas. Aplica unha vez o cambio de regra asinado; sempre precisa polo menos unha sinatura.",
                 },
                 "key-ceremony": {
                     label: "Confirmar un fragmento de chave (cerimonia de chaves)",

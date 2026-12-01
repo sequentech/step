@@ -2559,6 +2559,8 @@ const tagalogTranslation: TranslationType = {
                     "Pirmahan: pahintulutan ang manwal na pagpapatunay ng pagkakakilanlan",
                 "sign-approve-configuration":
                     "Pirmahan: aprubahan ang isang bersyon ng configuration",
+                "sign-change-signing-rules":
+                    "Lagdaan: baguhin ang mga setting ng mga protektadong aksyon",
                 "sign-key-ceremony": "Pirmahan: kumpirmahin ang isang piraso ng susi",
                 "sign-tally-key": "Pirmahan: iambag ang isang piraso ng susi",
                 "application-export": "Pag-export ng Aplikasyon",
@@ -5672,6 +5674,15 @@ const tagalogTranslation: TranslationType = {
                     appliesTo: "Ang kaganapan sa halalan",
                     description:
                         "Sinisimulan sa I-publish. Ipina-publish ang bersyon ng configuration.",
+                },
+                "change-signing-rules": {
+                    label: "Baguhin ang mga setting ng mga protektadong aksyon",
+                    short: "Mga setting ng mga protektadong aksyon",
+                    permissionName: "baguhin ang mga setting ng mga protektadong aksyon",
+                    object: "pagbabago ng setting",
+                    appliesTo: "Ang election event",
+                    description:
+                        "Sinisimulan sa Mga Lagda > Mga protektadong aksyon. Inilalapat nang isang beses ang nilagdaang pagbabago ng tuntunin; palaging nangangailangan ng kahit isang lagda.",
                 },
                 "key-ceremony": {
                     label: "Kumpirmahin ang isang piraso ng susi (seremonya ng mga susi)",

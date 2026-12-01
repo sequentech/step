@@ -18,6 +18,7 @@ export enum SigningAction {
     ApproveVoter = "approve-voter",
     AuthorizeManualVerification = "authorize-manual-verification",
     ApproveConfiguration = "approve-configuration",
+    ChangeSigningRules = "change-signing-rules",
     ConfirmCustodyProof = "key-ceremony",
     ContributeCustodyProof = "tally-key",
 }
@@ -222,6 +223,13 @@ export const SIGNING_ACTIONS: Record<SigningAction, ISigningActionInfo> = {
         mode: ExecutionMode.Deferred,
         document: DocumentKind.NoDocument,
         signPermission: IPermissions.SIGN_APPROVE_CONFIGURATION,
+    },
+    [SigningAction.ChangeSigningRules]: {
+        group: SigningActionGroup.ConfigurationAndKeys,
+        scope: SigningScope.Event,
+        mode: ExecutionMode.Gate,
+        document: DocumentKind.NoDocument,
+        signPermission: IPermissions.SIGN_CHANGE_SIGNING_RULES,
     },
     [SigningAction.ConfirmCustodyProof]: {
         group: SigningActionGroup.ConfigurationAndKeys,
