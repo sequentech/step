@@ -736,7 +736,7 @@ fn real_snapshot_requires_delivered_valid_receipt_and_current_full_census_withou
             official_content, tested_content,
             "Equivalent generated designs must survive ID renumbering"
         );
-        imported_manifest(&tx, official_ids, 8, official_content).await;
+        imported_manifest(&tx, official_ids, 8, official_content.clone()).await;
         imported_manifest(&tx, tested_ids, 9, tested_content).await;
         tx.execute(
             "UPDATE sequent_backend.election_event SET status = $2 WHERE id = $1",

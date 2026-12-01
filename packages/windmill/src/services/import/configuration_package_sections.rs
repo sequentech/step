@@ -1148,13 +1148,11 @@ pub fn admission_problem(
     }
 }
 
-/// Why this receiver may not import a verified package that declares
-/// companion events (`companions`, beside configuration `external_id`):
-/// it verifies the signed declaration but can't yet create the companion,
-/// and importing the official event alone would leave the pair half made.
-/// So every such package is refused before anything is applied: in the
-/// application's previews (every section's), and by the event importer.
-/// Nothing for a package that declares none.
+/// Why a verified package that declares companion events (`companions`,
+/// beside configuration `external_id`) may not be imported as one event:
+/// its official event would exist without them. Only the package's
+/// application imports it, creating every event it declares in one
+/// transaction. Nothing for a package that declares none.
 pub fn companion_admission_problem(
     companions: &[sequent_core::election_config::companion::CompanionEvent],
     external_id: &str,
@@ -1169,11 +1167,12 @@ pub fn companion_admission_problem(
     }
     Some(
         Problem::error(
-            Code::IncompatibleVersion,
+            Code::InvalidValue,
             "manifest.content.companion_events",
             format!(
-                "configuration '{external_id}' also declares the event(s) {}, which this platform \
-             version can't import yet; nothing was applied, so neither event is created alone",
+                "configuration '{external_id}' also declares the event(s) {}, which are only \
+                 imported together with it, by applying the configuration package; nothing was \
+                 applied, so no event is created alone",
                 declared.join(", ")
             ),
         )

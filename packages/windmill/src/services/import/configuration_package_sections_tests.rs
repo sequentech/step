@@ -1194,7 +1194,7 @@ fn sbei_members_act_only_for_a_registered_trustee_and_keep_their_assignment() {
 }
 
 #[test]
-fn a_package_declaring_companions_is_refused_until_the_importer_creates_them() {
+fn a_package_declaring_companions_is_never_imported_as_one_event() {
     use sequent_core::election_config::companion::{companion_events, CompanionEventsPolicy};
     assert_eq!(companion_admission_problem(&[], "ov-2028"), None);
     let declared = companion_events(CompanionEventsPolicy::FinalTest, "ov-2028");
@@ -1210,7 +1210,7 @@ fn a_package_declaring_companions_is_refused_until_the_importer_creates_them() {
         problem.message
     );
     assert!(
-        problem.message.contains("neither event is created alone"),
+        problem.message.contains("no event is created alone"),
         "{}",
         problem.message
     );
