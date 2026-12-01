@@ -233,12 +233,17 @@ export const ForcedLocalProvider: Story = {
         const canvas = within(canvasElement)
         const explanation =
             "This deployment is set to route all messages through the local provider."
-        await expect(canvas.getByText(explanation)).toBeVisible()
-        await expect(canvas.getByText("Local provider", {exact: true})).toBeVisible()
+        await expect(canvas.getByText(explanation)).not.toBeVisible()
+        const badge = canvas.getByText("Local provider", {exact: true})
+        await expect(badge).toBeVisible()
         const toggle = canvas.getByRole("switch", {name: "Use the local provider"})
         await expect(toggle).toHaveAccessibleDescription(`Local provider ${explanation}`)
         await expect(toggle).toBeChecked()
         await expect(toggle).toBeDisabled()
+        await userEvent.hover(badge)
+        await expect(await within(document.body).findByRole("tooltip")).toHaveTextContent(
+            explanation
+        )
     },
 }
 

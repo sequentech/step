@@ -202,7 +202,7 @@ it("shows forced simulation and locks the local-provider switch on", () => {
         fake_provider_available: true,
         provider_policy: EProviderPolicy.FAKE_ONLY,
     })
-    expect(screen.getByText("messaging.providerChoice.forced")).toBeInTheDocument()
+    expect(screen.getByText("messaging.providerChoice.forced")).not.toBeVisible()
     expect(screen.getByText("messaging.providerChoice.local")).toBeVisible()
     const toggle = screen.getByRole("switch", localProviderSwitch)
     expect(toggle).toHaveAccessibleDescription(

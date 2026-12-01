@@ -1057,13 +1057,16 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
                 fullWidth
             />
             {(providerActions || reason || policyReason) && (
-                <Box>
-                    <Box sx={{display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1}}>
-                        {providerActions}
-                        {reason && <LocalProviderBadge id={localProviderId} reason={reason} />}
-                    </Box>
+                <Box sx={{display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1}}>
+                    {providerActions}
+                    {reason && <LocalProviderBadge id={localProviderId} reason={reason} />}
                     {policyReason && (
-                        <Typography id={localPolicyId} variant="body2" color="text.secondary">
+                        <Typography
+                            id={localPolicyId}
+                            hidden={!!reason}
+                            variant="body2"
+                            color="text.secondary"
+                        >
                             {t(`messaging.providerChoice.${policyReason}`)}
                         </Typography>
                     )}
