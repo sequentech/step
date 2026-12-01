@@ -75,8 +75,10 @@ For a PDF, the canonical payload names the held PDF's SHA-256 (`document_sha256`
 Harvest checks that hash, then the same member key also signs the detached CMS attributes
 for the next incremental PDF revision (purpose `step-signing-document`). This signature
 is the approval's `document_signature`, while the CMS and staff certificate are embedded
-in the PDF. Release verifies the recorded approvals and embedded revisions and reports
-`pdf_signatures_embedded: true` and the signed revision's SHA-256 only for the final PDF.
+in the PDF. Release verifies the recorded approvals and embedded revisions, and checks that
+each approval's certificate, by its fingerprint, and its chain are its member key's
+(`certificate-mismatch` otherwise). It reports `pdf_signatures_embedded: true` and the
+signed revision's SHA-256 only for the final PDF.
 Historical approvals that signed only the held report's hash remain separately recorded;
 their released PDFs are not labeled as embedded-signed PDFs, and an unfinished historical
 request must be regenerated to take new approvals. A PDF does not mix uploaded-certificate

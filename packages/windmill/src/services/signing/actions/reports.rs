@@ -34,7 +34,7 @@ use crate::postgres::reports::{get_reports_by_election_event_id, ReportType};
 use crate::postgres::signing::{
     get_signing_request, list_signing_approvals, list_waiting_signing_requests, lock_signing_event,
     lock_signing_member_keys_for_share, lock_waiting_signing_request, SigningApprovalRow,
-    SigningRequestRow,
+    SigningMemberKeyRow, SigningRequestRow,
 };
 use crate::postgres::signing_document_revision::{list_document_revisions, DocumentRevisionRow};
 use crate::postgres::signing_report_release::{
@@ -62,6 +62,7 @@ use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
 use deadpool_postgres::{Client, Transaction};
 use electoral_log::messages::newtypes::SigningStatementKind;
+use openssl::x509::X509;
 use sequent_core::election_config::archive::Artifact;
 use sequent_core::election_config::manifest::ReportManifest;
 use sequent_core::signing::{
@@ -787,6 +788,23 @@ async fn release_server_held_report(
             ),
         ));
     }
+    let certified = approvals
+        .iter()
+        .filter(|approval| {
+            keys.iter().any(|key| {
+                Some(key.id) == approval.member_key_id && holds_key_certificate(approval, key)
+            })
+        })
+        .count();
+    if certified != approvals.len() {
+        return Err(refuse(
+            "certificate-mismatch",
+            format!(
+                "A signature of signing request {} carries a certificate other than its server-held key's",
+                request.code
+            ),
+        ));
+    }
     if verified < usize::try_from(request.required).unwrap_or(usize::MAX) {
         return Err(refuse(
             "signatures-missing",
@@ -839,6 +857,29 @@ async fn release_server_held_report(
         "mail": release.release.email.is_some(),
         "protected": released.protected,
     }))
+}
+
+/// Whether an approval keeps its key's certificate: the same certificate,
+/// by its fingerprint, and the same chain. A key keeps the first certificate
+/// it is given and its approvals copy it; approvals made before the key had
+/// one keep none.
+fn holds_key_certificate(approval: &SigningApprovalRow, key: &SigningMemberKeyRow) -> bool {
+    match (
+        approval.certificate_pem.as_deref(),
+        approval.chain_pem.as_deref(),
+        approval.fingerprint_sha256.as_deref(),
+        key.certificate.as_ref(),
+    ) {
+        (None, None, None, _) => true,
+        (Some(pem), Some(chain), Some(fingerprint), Some(certificate)) => {
+            X509::from_pem(pem.as_bytes())
+                .and_then(|leaf| leaf.to_der())
+                .is_ok_and(|der| sha256_hex(&der) == certificate.fingerprint_sha256)
+                && fingerprint == certificate.fingerprint_sha256
+                && chain == certificate.chain_pem
+        }
+        _ => false,
+    }
 }
 
 /// One incremental revision per approved member, in signature field order.

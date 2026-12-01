@@ -1163,6 +1163,50 @@ async fn a_release_signed_by_server_held_keys_refuses_what_is_not_as_signed() {
 }
 
 #[tokio::test]
+async fn a_release_checks_each_signature_certificate_against_its_member_key() {
+    let preset = &PRESETS[1];
+    let s = signed_by_keys(preset).await;
+    let request = row_of(&s).await;
+    let publications = Publications::new(s.documents.clone(), false);
+    let changes = [
+        // The approval keeps the issuer's certificate instead of the member's.
+        "UPDATE sequent_backend.signing_approval approval
+         SET certificate_pem = ca.certificate_pem, fingerprint_sha256 = ca.fingerprint_sha256
+         FROM sequent_backend.signing_staff_ca ca
+         WHERE approval.request_id = $1 AND approval.user_id = 'sbei-0'
+           AND ca.tenant_id = approval.tenant_id",
+        // The approval's chain leaves the issuer out.
+        "UPDATE sequent_backend.signing_approval SET chain_pem = certificate_pem
+         WHERE request_id = $1 AND user_id = 'sbei-0'",
+        // The key that signed holds another member's certificate.
+        "UPDATE sequent_backend.signing_member_key member
+         SET certificate_pem = other.certificate_pem,
+             certificate_chain_pem = other.certificate_chain_pem,
+             certificate_fingerprint_sha256 = other.certificate_fingerprint_sha256
+         FROM sequent_backend.signing_member_key other
+         WHERE member.id = (SELECT member_key_id FROM sequent_backend.signing_approval
+                            WHERE request_id = $1 AND user_id = 'sbei-0')
+           AND other.id = (SELECT member_key_id FROM sequent_backend.signing_approval
+                           WHERE request_id = $1 AND user_id = 'sbei-1')",
+    ];
+    for change in changes {
+        let mut client = s.w.pool.get().await.unwrap();
+        let tx = client.transaction().await.unwrap();
+        assert_eq!(tx.execute(change, &[&request.id]).await.unwrap(), 1);
+        let error = release_in(&tx, &s, &publications, &request)
+            .await
+            .unwrap_err();
+        let refused = error.downcast_ref::<EffectRefused>().unwrap();
+        assert_eq!(refused.code, "certificate-mismatch", "{change}");
+    }
+    assert!(publications.published.lock().unwrap().is_empty());
+    let mut client = s.w.pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let released = release_in(&tx, &s, &publications, &request).await.unwrap();
+    assert_eq!(released["pdf_signatures_embedded"], true);
+}
+
+#[tokio::test]
 async fn the_signed_report_is_released_once_its_request_ran_and_mailed_after() {
     let _turn = HELD_MAILS.lock().await;
     for preset in &PRESETS {
