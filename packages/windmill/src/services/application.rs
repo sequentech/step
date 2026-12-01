@@ -252,16 +252,21 @@ pub async fn verify_application(
 }
 
 /// The voter an automatic decision decided, which its application is stored
-/// under: the voter accepted, or the one whose acceptance an email in use
-/// undid. None for a decision about no voter, a pending one (a reviewer
+/// under: the voter accepted, or the one whose acceptance an email, phone or
+/// passport number in use undid. None for a decision about no voter, a pending one (a reviewer
 /// picks the voter) and a rejection naming the voter already enrolled,
 /// whose latest application must stay their own.
 fn decided_voter(result: &ApplicationVerificationResult) -> Option<&str> {
     let decided = match result.application_status {
         ApplicationStatus::ACCEPTED => true,
-        ApplicationStatus::REJECTED => {
-            result.rejection_reason == Some(ApplicationRejectReason::EMAIL_IN_USE)
-        }
+        ApplicationStatus::REJECTED => matches!(
+            result.rejection_reason,
+            Some(
+                ApplicationRejectReason::EMAIL_IN_USE
+                    | ApplicationRejectReason::PHONE_IN_USE
+                    | ApplicationRejectReason::PASSPORT_IN_USE
+            )
+        ),
         ApplicationStatus::PENDING => false,
     };
     result
@@ -2372,6 +2377,20 @@ mod tests {
         );
 
         assert_eq!(decided_voter(&result), Some("voter-id"));
+    }
+
+    #[test]
+    fn an_acceptance_undone_by_a_phone_or_passport_in_use_is_stored_under_its_voter() {
+        for field in IdentityField::ALL {
+            let result = reject_duplicate_identity(
+                accepted_census_result(),
+                field,
+                &["other-voter".to_string()],
+            );
+
+            assert_eq!(result.rejection_reason, Some(field.rejection_reason()));
+            assert_eq!(decided_voter(&result), Some("voter-id"));
+        }
     }
 
     /// The voter an already-approved rejection names is the one enrolled
