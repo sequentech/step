@@ -211,7 +211,11 @@ async fn bound_change(
 }
 
 /// A request's approvals, the gate's rule now, and the gate's decision.
-type CheckedUse = (Vec<SigningApprovalRow>, SigningRule, Result<(), SettingsGateRefusal>);
+type CheckedUse = (
+    Vec<SigningApprovalRow>,
+    SigningRule,
+    Result<(), SettingsGateRefusal>,
+);
 
 /// Checks `request`, read under the event's signing lock, for applying
 /// `change` by `caller` now. The outer error is a failed read; the inner

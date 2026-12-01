@@ -61,6 +61,7 @@ use windmill::services::signing::approve::{
 };
 use windmill::services::signing::crl::{refresh_chain_crls, HttpCrlFetcher};
 use windmill::services::signing::directory::KeycloakUserDirectory;
+use windmill::services::signing::guard::SigningRequestSummary;
 use windmill::services::signing::member_keys::{
     configured_service, MemberLogin, StepUpToken,
 };
@@ -74,7 +75,6 @@ use windmill::services::signing::requests::{
     refusal_is_logged, report_open_failure, ExportFilter, SigningEventInfo,
     SigningPanel,
 };
-use windmill::services::signing::guard::SigningRequestSummary;
 use windmill::services::signing::rules::{
     capacity, commit_rule, save_signed_rule, SaveRuleInput, SaveRuleOutcome,
     SigningCapacity,
