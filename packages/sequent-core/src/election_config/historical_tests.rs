@@ -6203,3 +6203,106 @@ fn an_init_report_action_survives_the_historical_plan_route() {
         )
     );
 }
+
+/// The fixture's supplemental workbook with these ScheduledEvents rows,
+/// converted and opened as a plan the way the Architect's historical door does.
+fn opened_with_schedule(
+    rows: Vec<Row>,
+) -> Result<crate::election_config::plan_from_workbook::ReadPlan, Report> {
+    let (sql, bytes) = fixture();
+    let workbook = read_xlsx(&bytes).unwrap();
+    let mut sheets = workbook.sheets().to_vec();
+    sheets
+        .iter_mut()
+        .find(|s| s.key == "scheduledevents")
+        .unwrap()
+        .rows = rows;
+    let xlsx = write_xlsx(&Workbook::new(sheets).unwrap()).unwrap();
+    let adapted = adapt(&sql, &xlsx, &reviewed()).unwrap();
+    crate::election_config::plan_from_workbook::plan_from_workbook(
+        &adapted.workbook,
+    )
+}
+
+/// An election's enrollment opening in the supplemental workbook survives the
+/// historical door: converted, opened as a plan and compiled.
+#[test]
+fn an_enrollment_opening_survives_the_historical_plan_route() {
+    use crate::election_config::architect;
+
+    let opening = row(
+        "ScheduledEvents",
+        0,
+        vec![
+            ("election_alias", json!("e1")),
+            ("type", json!("START_ENROLLMENT_PERIOD")),
+            ("date", json!("2026-11-29T12:00:00+08:00")),
+        ],
+    );
+    let read = opened_with_schedule(vec![opening])
+        .expect("the converted workbook opens in the wizard");
+    let mut plan =
+        architect::read_plan_value(serde_json::to_value(&read.plan).unwrap())
+            .unwrap()
+            .plan;
+    plan.trustees = ["trustee-a", "trustee-b"]
+        .map(|name| architect::Trustee {
+            name: name.into(),
+            email: format!("{name}@example.test"),
+        })
+        .to_vec();
+    plan.trustee_threshold = 2;
+    let templates = TemplateSet::builtin().unwrap();
+    let compiled = architect::compile_plan(architect::Compile {
+        plan: &plan,
+        templates: &templates,
+        options: &BuildOptions::default(),
+        profile: None,
+        sources: Some(&read.sources),
+    })
+    .unwrap_or_else(|report| panic!("the plan compiles:\n{report}"));
+    let rows = &compiled.bundle.scheduled_events.rows;
+    assert_eq!(rows.len(), 1);
+    let election_id = compiled.bundle.export["elections"][0]["id"].clone();
+    assert_eq!(
+        rows[0][8],
+        crate::election_config::JsonField::string("START_ENROLLMENT_PERIOD")
+    );
+    assert_eq!(
+        rows[0][9],
+        crate::election_config::JsonField::Value(json!({
+            "cron": null,
+            "scheduled_date": "2026-11-29T12:00:00+08:00",
+        }))
+    );
+    assert_eq!(
+        rows[0][10],
+        crate::election_config::JsonField::Value(
+            json!({"election_id": election_id})
+        )
+    );
+}
+
+/// Every supplemental-workbook row names an election, and the platform closes
+/// enrollment for the whole event, so an election's END_ENROLLMENT_PERIOD is
+/// refused when the converted workbook is opened rather than imported as a
+/// close for every election.
+#[test]
+fn an_elections_enrollment_close_is_refused_on_the_historical_plan_route() {
+    let close = row(
+        "ScheduledEvents",
+        0,
+        vec![
+            ("election_alias", json!("e1")),
+            ("type", json!("END_ENROLLMENT_PERIOD")),
+            ("date", json!("2027-01-15T17:00:00+08:00")),
+        ],
+    );
+    let refused = opened_with_schedule(vec![close])
+        .expect_err("an election's enrollment close is refused");
+    assert!(
+        refused.errors().any(|p| p.message.contains("event-wide")
+            && p.message.contains("END_ENROLLMENT_PERIOD")),
+        "{refused}"
+    );
+}

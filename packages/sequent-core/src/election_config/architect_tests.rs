@@ -8091,3 +8091,199 @@ fn an_event_wide_allow_init_report_is_carried_not_dropped() {
         .errors()
         .any(|p| p.message.contains("already scheduled")));
 }
+
+// -- an imported enrollment schedule ------------------------------------------
+
+const ENROLLMENT_OPENS_AT: &str = "2026-11-29T12:00:00+08:00";
+const ENROLLMENT_CLOSES_AT: &str = "2027-01-15T17:00:00+08:00";
+
+/// The wizard's own sheets for `plan`, with these ScheduledEvents rows after
+/// any it wrote. An empty election writes no `election.external_id` cell, as
+/// an event-wide row reads from a file.
+fn with_scheduled(plan: &Blueprint, rows: &[(&str, &str, &str)]) -> Workbook {
+    let written = workbook_of(plan).expect("the plan compiles to rows");
+    let mut sheets: Vec<sheet::Sheet> = written.sheets().to_vec();
+    if !sheets.iter().any(|sheet| sheet.key == "scheduledevents") {
+        sheets.push(sheet::Sheet {
+            name: "ScheduledEvents".to_string(),
+            key: "scheduledevents".to_string(),
+            headers: vec![],
+            rows: vec![],
+        });
+    }
+    let schedule = sheets
+        .iter_mut()
+        .find(|sheet| sheet.key == "scheduledevents")
+        .unwrap();
+    for column in ["election.external_id", "event_type", "scheduled_datetime"] {
+        if !schedule.headers.iter().any(|h| h == column) {
+            schedule.headers.push(column.to_string());
+        }
+    }
+    let first = schedule.rows.len() + 2;
+    for (index, (election, kind, when)) in rows.iter().enumerate() {
+        let mut cells = vec![
+            ("event_type".to_string(), serde_json::json!(kind)),
+            ("scheduled_datetime".to_string(), serde_json::json!(when)),
+        ];
+        if !election.is_empty() {
+            cells.push((
+                "election.external_id".to_string(),
+                serde_json::json!(election),
+            ));
+        }
+        schedule.rows.push(sheet::Row {
+            sheet: "ScheduledEvents".to_string(),
+            number: first + index,
+            cells,
+        });
+    }
+    Workbook::new(sheets).expect("distinct sheets")
+}
+
+/// Enrollment opening for each Post, and the event's enrollment close.
+fn enrollment_schedule() -> Vec<(&'static str, &'static str, &'static str)> {
+    INIT_REPORT_POSTS
+        .iter()
+        .map(|post| (*post, "START_ENROLLMENT_PERIOD", ENROLLMENT_OPENS_AT))
+        .chain([("", "END_ENROLLMENT_PERIOD", ENROLLMENT_CLOSES_AT)])
+        .collect()
+}
+
+fn enrollment_rows() -> Vec<(String, String, String)> {
+    let mut rows: Vec<_> = enrollment_schedule()
+        .into_iter()
+        .map(|(election, kind, when)| {
+            (kind.to_string(), election.to_string(), when.to_string())
+        })
+        .collect();
+    rows.sort();
+    rows
+}
+
+#[test]
+fn an_imported_enrollment_schedule_reaches_the_nested_scheduled_events_csv() {
+    let (plan, compiled) = opened_and_compiled(&with_scheduled(
+        &four_posts(),
+        &enrollment_schedule(),
+    ));
+    let mut rows = scheduled_rows(&compiled);
+    rows.sort();
+    assert_eq!(rows, enrollment_rows());
+    for row in &compiled.bundle.scheduled_events.rows {
+        assert_eq!(
+            row[4],
+            crate::election_config::JsonField::Null,
+            "stopped_at"
+        );
+    }
+
+    // Saved and opened again, and compiled again: the same rows, not twice.
+    let resaved = workbook_of(&plan).expect("the opened plan writes back");
+    let (_, again) = opened_and_compiled(&resaved);
+    let mut rows = scheduled_rows(&again);
+    rows.sort();
+    assert_eq!(rows, enrollment_rows());
+}
+
+#[test]
+fn an_event_wide_window_and_an_enrollment_schedule_travel_together() {
+    let mut plan = four_posts();
+    plan.schedule.voting_opens = Some(at("2027-03-01T09:00"));
+    plan.schedule.voting_closes = Some(at("2027-03-15T17:00"));
+    let schedule = [
+        ("", "START_ENROLLMENT_PERIOD", ENROLLMENT_OPENS_AT),
+        ("", "END_ENROLLMENT_PERIOD", ENROLLMENT_CLOSES_AT),
+    ];
+    let (plan, compiled) =
+        opened_and_compiled(&with_scheduled(&plan, &schedule));
+    assert!(plan.schedule.voting_opens.is_some());
+    let mut rows = scheduled_rows(&compiled);
+    rows.sort();
+    let mut expected: Vec<(String, String, String)> = schedule
+        .iter()
+        .map(|(election, kind, when)| {
+            (kind.to_string(), election.to_string(), when.to_string())
+        })
+        .collect();
+    expected.sort();
+    rows.retain(|(processor, ..)| processor.contains("ENROLLMENT"));
+    assert_eq!(rows, expected);
+    let voting = scheduled_rows(&compiled)
+        .into_iter()
+        .filter(|(processor, election, _)| {
+            processor.contains("VOTING") && election.is_empty()
+        })
+        .count();
+    assert_eq!(voting, 2);
+}
+
+/// Each Post's enrollment opening, with its voting transitions scoped too.
+#[test]
+fn per_post_voting_and_enrollment_rows_travel_together() {
+    let mut schedule = enrollment_schedule();
+    for post in INIT_REPORT_POSTS {
+        schedule.push((
+            post,
+            "START_VOTING_PERIOD",
+            "2027-03-01T09:00:00+08:00",
+        ));
+        schedule.push((post, "END_VOTING_PERIOD", "2027-03-15T17:00:00+08:00"));
+    }
+    let (plan, compiled) =
+        opened_and_compiled(&with_scheduled(&four_posts(), &schedule));
+    assert!(plan.schedule.voting_opens.is_none());
+    let rows = scheduled_rows(&compiled);
+    assert_eq!(rows.len(), schedule.len(), "{rows:?}");
+    for (election, kind, when) in &schedule {
+        assert!(
+            rows.contains(&(
+                kind.to_string(),
+                election.to_string(),
+                when.to_string()
+            )),
+            "{kind} for '{election}' in {rows:?}"
+        );
+    }
+}
+
+#[test]
+fn an_elections_enrollment_close_is_refused_after_a_plan_edit_too() {
+    let read = super::super::plan_from_workbook::plan_from_workbook(
+        &with_scheduled(&four_posts(), &enrollment_schedule()),
+    )
+    .unwrap();
+    let mut plan = read.plan;
+    let sheet = plan
+        .platform
+        .iter_mut()
+        .find(|sheet| sheet.key == "scheduledevents")
+        .expect("the enrollment rows are kept with the plan");
+    let close = sheet
+        .rows
+        .iter_mut()
+        .find(|row| row.text("event_type") == Some("END_ENROLLMENT_PERIOD"))
+        .unwrap();
+    close.cells.push((
+        "election.external_id".to_string(),
+        serde_json::json!(INIT_REPORT_POSTS[0]),
+    ));
+    let report = checked(&plan);
+    assert!(
+        report.errors().any(|p| p.message.contains("event-wide")
+            && p.message.contains("END_ENROLLMENT_PERIOD")),
+        "{report}"
+    );
+
+    // Deleting a Post leaves its enrollment opening naming nobody.
+    let mut plan = super::super::plan_from_workbook::plan_from_workbook(
+        &with_scheduled(&four_posts(), &enrollment_schedule()),
+    )
+    .unwrap()
+    .plan;
+    plan.elections
+        .retain(|e| e.external_id != INIT_REPORT_POSTS[0]);
+    assert!(checked(&plan)
+        .errors()
+        .any(|p| p.message.contains("names no election")));
+}

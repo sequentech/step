@@ -438,6 +438,13 @@ unchanged builds the same ballot as the direct build:
   not carried whole, so an edited name wins.
 - `presentation.ceremonies_policy`, which the Admin Portal's ceremony screens
   read, is the plan's ceremony policy. A `Ceremony` sheet overrides it.
+- `ScheduledEvents` rows of the kinds `START_VOTING_PERIOD`,
+  `END_VOTING_PERIOD`, `ALLOW_INIT_REPORT`, `START_ENROLLMENT_PERIOD` and
+  `END_ENROLLMENT_PERIOD` are carried to the package's scheduled events. Other
+  kinds get a warning and are left out. Enrollment closes for the whole event,
+  so an `END_ENROLLMENT_PERIOD` row that names an election is refused. Every
+  row of a supplemental workbook names an election, so the enrollment close is
+  scheduled after import, in the Admin Portal.
 
 The test `a_converted_event_opened_in_the_wizard_builds_the_same_ballot` checks
 the unchanged round trip. `wizard_edits_of_a_converted_event_win_over_its_source_cells`
