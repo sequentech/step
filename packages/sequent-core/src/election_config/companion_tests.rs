@@ -308,6 +308,7 @@ fn a_rehearsal_is_never_a_final_test_and_cannot_declare_companions() {
     );
 }
 
+#[cfg(feature = "election_config_archive")]
 fn file(
     path: &str,
     sha256: &str,
@@ -321,6 +322,7 @@ fn file(
     }
 }
 
+#[cfg(feature = "election_config_archive")]
 #[test]
 fn a_rehearsal_census_is_one_signed_file_with_its_digest() {
     let ert = rehearsal("ov-2028-ert");
