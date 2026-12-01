@@ -193,6 +193,7 @@ async fn published_content_with_algorithm(
             ballot_design_digest_algorithm: algorithm,
             ballot_designs: designs,
             reports: vec![],
+            companion_events: Vec::new(),
         },
         publication,
     )

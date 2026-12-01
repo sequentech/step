@@ -1536,7 +1536,9 @@ fn the_saved_plan_is_the_plan() {
         .iter()
         .find(|(name, _)| name == "blueprint.json")
         .unwrap();
-    let reopened: Blueprint = serde_json::from_str(saved).unwrap();
+    // Read as every reader reads a plan: a plan without companions is
+    // written as version 5 and opens as the current version.
+    let reopened = read_plan(saved).unwrap().plan;
     assert_eq!(reopened, plan);
 }
 
@@ -6614,6 +6616,98 @@ fn a_compiled_plan_becomes_a_revisions_content() {
 }
 
 #[test]
+fn a_plan_declares_no_companion_event_unless_it_says_so() {
+    use crate::election_config::companion::CompanionEventsPolicy;
+
+    let plan = sound();
+    assert_eq!(plan.companion_events, CompanionEventsPolicy::None);
+    let written = serde_json::to_value(&plan).unwrap();
+    assert!(written.get("companion_events").is_none());
+
+    let mut paired = plan.clone();
+    paired.companion_events = CompanionEventsPolicy::FinalTest;
+    let written = serde_json::to_value(&paired).unwrap();
+    assert_eq!(written["companion_events"], "final-test");
+    let read: Blueprint = serde_json::from_value(written).unwrap();
+    assert_eq!(read.companion_events, CompanionEventsPolicy::FinalTest);
+    assert!(!checked(&paired).has_errors());
+}
+
+/// The `blueprint.json` a delivery carries, as `side_files` writes it.
+fn written_plan(plan: &Blueprint) -> String {
+    side_files(plan)
+        .into_iter()
+        .find(|(name, _)| name == "blueprint.json")
+        .unwrap()
+        .1
+}
+
+#[test]
+fn a_plan_without_companions_is_written_as_version_five_byte_for_byte() {
+    // Its blueprint.json is a signed member of every delivery: a plan that
+    // never opted in keeps the bytes it had before version 6.
+    let mut plan = sound();
+    plan.version = BLUEPRINT_VERSION;
+    let current = written_plan(&plan);
+    plan.version = BLUEPRINT_VERSION_WITHOUT_COMPANIONS;
+    let as_before =
+        format!("{}\n", serde_json::to_string_pretty(&plan).unwrap());
+    assert_eq!(current, as_before);
+    let value: serde_json::Value = serde_json::from_str(&current).unwrap();
+    assert_eq!(value["version"], serde_json::json!(5));
+    assert!(value.get("companion_events").is_none());
+}
+
+#[test]
+fn a_plan_declaring_its_final_test_is_written_as_a_version_a_v5_build_refuses()
+{
+    use crate::election_config::companion::CompanionEventsPolicy;
+
+    // The bump's purpose: a build that only knows v5 refuses this plan as
+    // newer instead of dropping `companion_events` and signing one event.
+    let mut plan = sound();
+    plan.version = BLUEPRINT_VERSION_WITHOUT_COMPANIONS;
+    plan.companion_events = CompanionEventsPolicy::FinalTest;
+    let value: serde_json::Value =
+        serde_json::from_str(&written_plan(&plan)).unwrap();
+    assert_eq!(value["version"], serde_json::json!(6));
+    assert!(
+        value["version"].as_u64().unwrap()
+            > u64::from(BLUEPRINT_VERSION_WITHOUT_COMPANIONS)
+    );
+    assert_eq!(value["companion_events"], "final-test");
+
+    let read = read_plan_value(value).unwrap();
+    assert_eq!(read.plan.version, BLUEPRINT_VERSION);
+    assert_eq!(read.plan.companion_events, CompanionEventsPolicy::FinalTest);
+}
+
+#[test]
+fn a_version_five_plan_opens_as_version_six_without_companions() {
+    use crate::election_config::companion::CompanionEventsPolicy;
+
+    let mut document = serde_json::to_value(sound()).unwrap();
+    document["version"] = serde_json::json!(5);
+    let read = read_plan_value(document).expect("a v5 plan still opens");
+    assert_eq!(read.plan.version, 6);
+    assert_eq!(read.plan.companion_events, CompanionEventsPolicy::None);
+}
+
+#[test]
+fn a_final_test_plan_can_not_declare_its_own_final_test() {
+    use crate::election_config::companion::CompanionEventsPolicy;
+
+    let mut plan = sound();
+    plan.external_id = format!("{}-tfl", plan.external_id);
+    assert!(!checked(&plan).has_errors());
+    plan.companion_events = CompanionEventsPolicy::FinalTest;
+    let report = checked(&plan);
+    assert!(report.problems.iter().any(|problem| {
+        problem.id.as_deref() == Some("package.companion-of-companion")
+    }));
+}
+
+#[test]
 fn a_carried_reports_row_is_in_the_revisions_content() {
     use crate::election_config::manifest::{revision_content, ReportSetting};
 
@@ -7156,11 +7250,12 @@ fn a_duplicate_rule_is_refused_by_the_importers_validation() {
 }
 
 #[test]
-fn a_version_four_plan_opens_as_version_five_without_a_signing_configuration() {
+fn a_version_four_plan_opens_as_the_current_version_without_a_signing_configuration(
+) {
     let mut document = serde_json::to_value(sound()).unwrap();
     document["version"] = serde_json::json!(4);
     let read = read_plan_value(document).expect("a v4 plan still opens");
-    assert_eq!(read.plan.version, 5);
+    assert_eq!(read.plan.version, BLUEPRINT_VERSION);
     assert!(read.plan.signing.is_empty());
 }
 
@@ -7187,7 +7282,10 @@ fn a_writer_labels_an_older_plan_with_the_shape_it_has_and_never_relabels_a_newe
         serde_json::from_str(&json).unwrap()
     };
     let side = written(&plan);
-    assert_eq!(side["version"], serde_json::json!(BLUEPRINT_VERSION));
+    assert_eq!(
+        side["version"],
+        serde_json::json!(BLUEPRINT_VERSION_WITHOUT_COMPANIONS)
+    );
     assert!(side.get("signing").is_some());
 
     let saved =
@@ -7204,7 +7302,10 @@ fn a_writer_labels_an_older_plan_with_the_shape_it_has_and_never_relabels_a_newe
     )
     .unwrap();
     let member: serde_json::Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(member["version"], serde_json::json!(BLUEPRINT_VERSION));
+    assert_eq!(
+        member["version"],
+        serde_json::json!(BLUEPRINT_VERSION_WITHOUT_COMPANIONS)
+    );
 
     plan.version = BLUEPRINT_VERSION + 1;
     assert_eq!(

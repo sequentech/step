@@ -100,6 +100,61 @@ fn the_standalone_flow_produces_a_package_the_importer_verifies() {
 }
 
 #[test]
+fn a_paired_revision_is_signed_and_verified_with_its_final_test() {
+    use crate::election_config::companion::CompanionEventsPolicy;
+
+    let v2 = v2_world();
+    let installed = installed(&v2);
+    let external_id = configuration().external_id;
+    let paired = revision()
+        .with_companion_events(CompanionEventsPolicy::FinalTest, &external_id);
+    let request =
+        approval_request(&installed, configuration(), &paired).unwrap();
+    let checked = check_request(&installed, &request, &delivery()).unwrap();
+    let approvals = vec![
+        approval(&request, &v2.approver_1, "approver-1"),
+        approval(&request, &v2.approver_2, "approver-2"),
+    ];
+    let manifest =
+        assemble_manifest(&installed, &checked, approvals, &custodian(), now())
+            .unwrap();
+    let bytes = manifest.to_bytes().unwrap();
+    let package = assemble_verified_package(
+        &installed,
+        &checked,
+        &bytes,
+        &(v2.custodian.sign)(&bytes),
+        &v2.custodian.chain_pem,
+        now(),
+    )
+    .unwrap();
+    let trust = installed.signing.trust_for(TENANT, Vec::new()).unwrap();
+    let verified = verify_package_at(&package.bytes, &trust, now()).unwrap();
+    assert_eq!(
+        verified.manifest.content.companion_events[0].external_id,
+        format!("{external_id}-tfl")
+    );
+}
+
+#[test]
+fn a_request_declaring_a_misnamed_companion_is_refused() {
+    use crate::election_config::companion::{CompanionEvent, CompanionRole};
+
+    let v2 = v2_world();
+    let installed = installed(&v2);
+    let mut misnamed = revision();
+    misnamed.content.companion_events = vec![CompanionEvent {
+        role: CompanionRole::FinalTest,
+        external_id: "somebody-else-tfl".to_string(),
+    }];
+    let request =
+        approval_request(&installed, configuration(), &misnamed).unwrap();
+    let report = check_request(&installed, &request, &delivery()).unwrap_err();
+    let expected = "package.companion-external-id".to_string();
+    assert!(ids(&report).contains(&expected));
+}
+
+#[test]
 fn a_request_that_is_not_what_it_says_is_refused() {
     let v2 = v2_world();
     let installed = installed(&v2);

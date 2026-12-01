@@ -85,6 +85,14 @@ pub async fn admit_document(
     };
 
     let configuration = &verified.manifest.configuration;
+    // Before anything is read under its chain key: a package that also
+    // creates a companion event is never imported as its official event alone.
+    if let Some(problem) = super::configuration_package_sections::companion_admission_problem(
+        &verified.manifest.content.companion_events,
+        &configuration.external_id,
+    ) {
+        return Err(reject(WHAT, problem));
+    }
     let last = configuration_packages::last_import(
         hasura_transaction,
         tenant_id,

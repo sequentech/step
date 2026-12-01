@@ -280,6 +280,12 @@ impl PlatformTarget {
         let Some(verified) = admitted else {
             return Ok(None);
         };
+        if let Some(problem) = super::configuration_package_sections::companion_admission_problem(
+            &verified.manifest.content.companion_events,
+            &verified.manifest.configuration.external_id,
+        ) {
+            return Ok(Some(format!("{}: {}", problem.path, problem.message)));
+        }
         if recheck == Recheck::Readmit {
             let bytes = self
                 .context

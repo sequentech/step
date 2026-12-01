@@ -158,6 +158,7 @@ fn plain_manifest(members: &[Artifact], algorithm: DesignDigestAlgorithm) -> Man
         ballot_design_digest_algorithm: algorithm,
         ballot_designs: vec![],
         reports: vec![],
+        companion_events: Vec::new(),
     };
     Manifest {
         format: ManifestFormat::V1,

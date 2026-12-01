@@ -1080,6 +1080,39 @@ pub fn admission_problem(
     }
 }
 
+/// Why this receiver may not import a verified package that declares
+/// companion events (`companions`, beside configuration `external_id`):
+/// it verifies the signed declaration but can't yet create the companion,
+/// and importing the official event alone would leave the pair half made.
+/// So every such package is refused before anything is applied: in the
+/// application's previews (every section's), and by the event importer.
+/// Nothing for a package that declares none.
+pub fn companion_admission_problem(
+    companions: &[sequent_core::election_config::companion::CompanionEvent],
+    external_id: &str,
+) -> Option<sequent_core::election_config::problem::Problem> {
+    use sequent_core::election_config::problem::{Code, Problem};
+    let declared = companions
+        .iter()
+        .map(|companion| format!("{} '{}'", companion.role.as_str(), companion.external_id))
+        .collect::<Vec<_>>();
+    if declared.is_empty() {
+        return None;
+    }
+    Some(
+        Problem::error(
+            Code::IncompatibleVersion,
+            "manifest.content.companion_events",
+            format!(
+                "configuration '{external_id}' also declares the event(s) {}, which this platform \
+             version can't import yet; nothing was applied, so neither event is created alone",
+                declared.join(", ")
+            ),
+        )
+        .id("package.companions-unsupported"),
+    )
+}
+
 /// Whether the event brings messaging settings that need messaging-config-write:
 /// a messaging configuration, or channels its realm publishes without one that
 /// the import would publish (`election_ids` are the event's elections).
