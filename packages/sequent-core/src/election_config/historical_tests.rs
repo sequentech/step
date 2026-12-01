@@ -915,11 +915,7 @@ fn a_party_list_organization_has_an_explicitly_empty_affiliation() {
         let source = nominated(&party_list, blank);
         let export = built_export(source.as_bytes(), &xlsx);
         for key in keys {
-            assert_eq!(
-                affiliation(&export, key),
-                json!(""),
-                "{blank} {key}"
-            );
+            assert_eq!(affiliation(&export, key), json!(""), "{blank} {key}");
         }
     }
     // NULL on the party-list contest, and blank on another contest: no
@@ -928,10 +924,7 @@ fn a_party_list_organization_has_an_explicitly_empty_affiliation() {
         let source = nominated(source, value);
         let export = built_export(source.as_bytes(), &xlsx);
         for key in keys {
-            assert!(
-                affiliation(&export, key).is_null(),
-                "{value} {key}"
-            );
+            assert!(affiliation(&export, key).is_null(), "{value} {key}");
         }
     }
     // A resolved code keeps its party, even on the party-list contest.
