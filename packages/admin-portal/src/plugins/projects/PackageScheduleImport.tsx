@@ -31,7 +31,10 @@ interface Props {
 }
 
 const sameRequest = (a: PackageScheduleRequest, b: PackageScheduleRequest): boolean =>
-    a.document_id === b.document_id && a.name === b.name && a.timezone === b.timezone
+    a.document_id === b.document_id &&
+    a.applied_task_id === b.applied_task_id &&
+    a.name === b.name &&
+    a.timezone === b.timezone
 
 /**
  * Plans the schedule of a signed configuration package. The package is
@@ -45,13 +48,22 @@ export const PackageScheduleImport: React.FC<Props> = ({host, onClose, onImporte
     const [timezone, setTimezone] = useState<string | null>(null)
     const [fileName, setFileName] = useState("")
     const [documentId, setDocumentId] = useState("")
+    // Or the receipt of a package applied in Settings: the server takes the
+    // document and the package digest from it.
+    const [appliedTaskId, setAppliedTaskId] = useState("")
     const [preview, setPreview] = useState<SchedulePreview | null>(null)
     const [previewed, setPreviewed] = useState<PackageScheduleRequest | null>(null)
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState("")
     const fileInput = useRef<HTMLInputElement>(null)
     const nameValid = name.trim().length > 0 && Array.from(name.trim()).length <= MAX_TITLE
-    const request: PackageScheduleRequest = {document_id: documentId, name: name.trim(), timezone}
+    const chosen = Boolean(documentId || appliedTaskId)
+    const request: PackageScheduleRequest = {
+        document_id: documentId || null,
+        applied_task_id: appliedTaskId || null,
+        name: name.trim(),
+        timezone,
+    }
     const current = previewed !== null && sameRequest(previewed, request)
     const ready = current && Boolean(preview?.valid)
     const counts = preview?.counts
@@ -64,6 +76,7 @@ export const PackageScheduleImport: React.FC<Props> = ({host, onClose, onImporte
         setPreview(null)
         setPreviewed(null)
         setDocumentId("")
+        setAppliedTaskId("")
         setError("")
         setFileName("")
         if (!host.appliedPackage) return
@@ -80,7 +93,7 @@ export const PackageScheduleImport: React.FC<Props> = ({host, onClose, onImporte
                     sha: applied.sha256.slice(0, 12),
                 })
             )
-            setDocumentId(applied.document_id)
+            setAppliedTaskId(applied.task_id)
         } catch (cause) {
             setError(errorMessage(cause))
         } finally {
@@ -92,6 +105,7 @@ export const PackageScheduleImport: React.FC<Props> = ({host, onClose, onImporte
         setPreview(null)
         setPreviewed(null)
         setDocumentId("")
+        setAppliedTaskId("")
         setError("")
         setFileName(file?.name ?? "")
         if (!file || !host.uploadDocument) return
@@ -110,7 +124,7 @@ export const PackageScheduleImport: React.FC<Props> = ({host, onClose, onImporte
     }
 
     const run = async (mode: PackageScheduleMode) => {
-        if (!host.packageSchedule || !documentId || !nameValid) return
+        if (!host.packageSchedule || !chosen || !nameValid) return
         setBusy(true)
         setError("")
         try {
@@ -291,7 +305,7 @@ export const PackageScheduleImport: React.FC<Props> = ({host, onClose, onImporte
                     {t("projects.cancel")}
                 </Button>
                 <Button
-                    disabled={busy || !documentId || !nameValid || current}
+                    disabled={busy || !chosen || !nameValid || current}
                     onClick={() => void run(PackageScheduleMode.Preview)}
                 >
                     {t("projects.package.preview")}

@@ -41,9 +41,14 @@ export enum PackageScheduleMode {
     Preview = "preview",
     Import = "import",
 }
-/** Names an uploaded configuration package; never its schedule or source. */
+/**
+ * Names the package to plan, never its schedule or source: an uploaded
+ * configuration package, or a package applied in Settings by the receipt of
+ * its application (the server takes the document and digest from it).
+ */
 export interface PackageScheduleRequest {
-    document_id: string
+    document_id: string | null
+    applied_task_id: string | null
     name: string
     timezone: string | null
 }
@@ -54,12 +59,14 @@ export interface PackageScheduleRequest {
  * re-verifies its bytes whenever a plan reads it.
  */
 export interface AppliedPackage {
-    document_id: string
+    /** The application's task: the receipt the plan names. */
+    task_id: string
     sha256: string
     applied_at: string
 }
 /** A package application's task row, as Settings lists them. */
 export interface AppliedPackageRow {
+    id: string
     created_at: string
     execution_status: string | null
     annotations: unknown
@@ -82,7 +89,7 @@ export const latestApplied = (rows: AppliedPackageRow[]): AppliedPackage | null 
             typeof documentId === "string" &&
             typeof sha256 === "string"
         ) {
-            return {document_id: documentId, sha256, applied_at: row.created_at}
+            return {task_id: row.id, sha256, applied_at: row.created_at}
         }
     }
     return null

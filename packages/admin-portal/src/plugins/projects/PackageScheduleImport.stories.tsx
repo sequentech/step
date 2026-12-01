@@ -109,8 +109,8 @@ export const LaterRevision: Story = {
         await userEvent.click(dialog.getByRole("button", {name: "Import schedule"}))
         await expect(args.onImported).toHaveBeenCalledWith(update.project_id)
         expect(requests.map(([, request]) => Object.keys(request).sort())).toEqual([
-            ["document_id", "name", "timezone"],
-            ["document_id", "name", "timezone"],
+            ["applied_task_id", "document_id", "name", "timezone"],
+            ["applied_task_id", "document_id", "name", "timezone"],
         ])
     },
 }

@@ -15,12 +15,14 @@ type Mutation {
         data: jsonb!
     ): PluginsRouteOutput!
     preview_project_schedule_import(
-        document_id: String!
+        document_id: String
+        applied_task_id: String
         name: String!
         timezone: String
     ): PluginsRouteOutput!
     import_project_schedule(
-        document_id: String!
+        document_id: String
+        applied_task_id: String
         name: String!
         timezone: String
     ): PluginsRouteOutput!

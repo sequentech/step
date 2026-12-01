@@ -26,7 +26,8 @@ use serde_json::{json, Value};
 use std::time::Duration;
 use uuid::Uuid;
 use windmill::services::import::configuration_package_schedule::{
-    package_schedule, PackageSchedule, PackageScheduleError,
+    applied_package_schedule, package_schedule, PackageSchedule,
+    PackageScheduleError,
 };
 use windmill::tasks::audit_log_outbox::kick_audit_log_outbox;
 
@@ -332,12 +333,37 @@ pub async fn execute_plugin_operation(
 #[serde(deny_unknown_fields)]
 pub struct PackageScheduleImport {
     /// The tenant's uploaded configuration package (a signed ZIP).
-    document_id: String,
+    #[serde(default)]
+    document_id: Option<String>,
+    /// Or a successful package application of the tenant in Settings (its
+    /// task id): the server takes the document and the package digest from
+    /// that receipt, never from the request.
+    #[serde(default)]
+    applied_task_id: Option<String>,
     /// The name of a new project; a reimport keeps the project's own name.
     name: String,
     /// The timezone of a new project, where the schedule names several.
     #[serde(default)]
     timezone: Option<String>,
+}
+
+/// Where a plan's package comes from: exactly one of an upload or a receipt.
+#[derive(Debug, PartialEq, Eq)]
+enum PackageSource<'a> {
+    Upload(&'a str),
+    Applied(&'a str),
+}
+
+impl PackageScheduleImport {
+    fn source(&self) -> Result<PackageSource<'_>, PluginError> {
+        match (&self.document_id, &self.applied_task_id) {
+            (Some(document), None) => Ok(PackageSource::Upload(document)),
+            (None, Some(task)) => Ok(PackageSource::Applied(task)),
+            _ => Err(PluginError::InvalidInput(
+                "Name either an uploaded package or an applied one".into(),
+            )),
+        }
+    }
 }
 
 /// The host-only operation's input: only the name and timezone come from the
@@ -394,12 +420,15 @@ async fn package_schedule_operation(
     audit::act_for(&tx, &claims)
         .await
         .map_err(|(_, message)| unavailable(message))?;
-    let schedule = package_schedule(
-        &tx,
-        &identity.tenant_id.to_string(),
-        &request.document_id,
-    )
-    .await
+    let tenant_id = identity.tenant_id.to_string();
+    let schedule = match request.source().map_err(api_error)? {
+        PackageSource::Upload(document) => {
+            package_schedule(&tx, &tenant_id, document).await
+        }
+        PackageSource::Applied(task) => {
+            applied_package_schedule(&tx, &tenant_id, task).await
+        }
+    }
     .map_err(package_error)?;
     let data = registry
         .execute_host(
@@ -544,6 +573,39 @@ mod tests {
                     .is_err(),
                 "{field}"
             );
+        }
+    }
+
+    #[test]
+    fn a_schedule_import_names_an_upload_or_a_receipt_never_both() {
+        let read = |value: serde_json::Value| -> PackageScheduleImport {
+            serde_json::from_value(value).unwrap()
+        };
+        let upload = read(json!({"document_id": "d", "name": "Plan"}));
+        assert_eq!(
+            upload.source().unwrap(),
+            PackageSource::Upload("d")
+        );
+        let applied = read(json!({"applied_task_id": "t", "name": "P"}));
+        assert_eq!(
+            applied.source().unwrap(),
+            PackageSource::Applied("t")
+        );
+        // Hasura sends absent optional arguments as null.
+        let nulls = read(json!({
+            "document_id": null, "applied_task_id": "t", "name": "Plan",
+        }));
+        assert_eq!(
+            nulls.source().unwrap(),
+            PackageSource::Applied("t")
+        );
+        for ambiguous in [
+            json!({"name": "Plan"}),
+            json!({
+                "document_id": "d", "applied_task_id": "t", "name": "Plan",
+            }),
+        ] {
+            assert!(read(ambiguous).source().is_err());
         }
     }
 

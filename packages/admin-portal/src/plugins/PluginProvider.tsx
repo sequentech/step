@@ -14,10 +14,10 @@ import {useTranslation} from "react-i18next"
 import {AuthContext} from "@/providers/AuthContextProvider"
 import {useTenantStore} from "@/providers/TenantContextProvider"
 import {GET_UPLOAD_URL} from "@/queries/GetUploadUrl"
-import {LIST_PACKAGE_APPLICATIONS} from "@/queries/ApplyConfigurationPackage"
 import {
     EXECUTE_PLUGIN,
     IMPORT_PROJECT_SCHEDULE,
+    LATEST_APPLIED_PACKAGE,
     PREVIEW_PROJECT_SCHEDULE_IMPORT,
     SET_PLUGIN_STATE,
     TENANT_PLUGINS,
@@ -199,10 +199,12 @@ export const PluginProvider: React.FC<React.PropsWithChildren> = ({children}) =>
             try {
                 response = await client.mutate<Record<string, {data: T}>>({
                     mutation: preview ? PREVIEW_PROJECT_SCHEDULE_IMPORT : IMPORT_PROJECT_SCHEDULE,
-                    // Only these three fields: the server reads everything else
+                    // Only these fields: an upload's document or an applied
+                    // package's receipt; the server reads everything else
                     // from the verified package.
                     variables: {
                         document_id: request.document_id,
+                        applied_task_id: request.applied_task_id,
                         name: request.name,
                         timezone: request.timezone,
                     },
@@ -251,7 +253,7 @@ export const PluginProvider: React.FC<React.PropsWithChildren> = ({children}) =>
             const response = await client.query<{
                 sequent_backend_tasks_execution: AppliedPackageRow[]
             }>({
-                query: LIST_PACKAGE_APPLICATIONS,
+                query: LATEST_APPLIED_PACKAGE,
                 variables: {tenantId: scope},
                 fetchPolicy: "network-only",
             })

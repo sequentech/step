@@ -1490,16 +1490,20 @@ async fn application(
     status: &str,
     at: &str,
     annotations: serde_json::Value,
-) {
+) -> String {
     let at: chrono::DateTime<chrono::Utc> = at.parse().unwrap();
-    tx.execute(
-        "INSERT INTO sequent_backend.tasks_execution
-             (tenant_id, name, type, execution_status, executed_by_user, annotations, created_at)
-         VALUES ($1, 'apply', 'APPLY_CONFIGURATION_PACKAGE', $2, 'admin', $3, $4)",
-        &[&Uuid::parse_str(tenant).unwrap(), &status, &annotations, &at],
-    )
-    .await
-    .unwrap();
+    let id: Uuid = tx
+        .query_one(
+            "INSERT INTO sequent_backend.tasks_execution
+                 (tenant_id, name, type, execution_status, executed_by_user, annotations, created_at)
+             VALUES ($1, 'apply', 'APPLY_CONFIGURATION_PACKAGE', $2, 'admin', $3, $4)
+             RETURNING id",
+            &[&Uuid::parse_str(tenant).unwrap(), &status, &annotations, &at],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    id.to_string()
 }
 
 /// What a run recorded: the package's digest, the document and the outcome.
@@ -1551,6 +1555,67 @@ async fn a_plan_binds_a_document_to_the_package_settings_applied_from_it() {
     assert_eq!(found, None);
     let found = applied_digest(&tx, &other, &document).await.unwrap();
     assert_eq!(found, None);
+    tx.rollback().await.unwrap();
+}
+
+/// The applied-package mode names a receipt, never a document: the server
+/// takes the document and the package digest from the tenant's own successful
+/// Apply, however many runs came after it, and refuses any other task
+/// (meta#15513).
+#[tokio::test]
+async fn an_applied_receipt_resolves_its_own_document_and_digest() {
+    use windmill::services::import::configuration_package_schedule::{
+        applied_package_schedule, applied_receipt, AppliedReceipt,
+    };
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let other = tenant(&tx, "required").await;
+    let owner = tenant(&tx, "required").await;
+    let document = Uuid::new_v4().to_string();
+    let at = "2028-01-03T00:00:00Z";
+    let annotations = applied(&document, 'c', "applied");
+    let receipt = application(&tx, &owner, "SUCCESS", at, annotations).await;
+    // More than ten newer runs, failed or previews, as Settings' history shows.
+    for day in 4..16 {
+        let at = format!("2028-01-{day:02}T00:00:00Z");
+        let failed = applied(&Uuid::new_v4().to_string(), 'f', "failed");
+        application(&tx, &owner, "FAILED", &at, failed).await;
+    }
+    let found = applied_receipt(&tx, &owner, &receipt).await.unwrap();
+    let expected = AppliedReceipt {
+        document_id: document.clone(),
+        package_sha256: "c".repeat(64),
+    };
+    assert_eq!(found, Some(expected));
+
+    // Receipts that don't bind: a failed run, a preview, another tenant's
+    // receipt, an unknown or malformed id.
+    let at = "2028-02-01T00:00:00Z";
+    let failed = applied(&document, 'a', "failed");
+    let failed = application(&tx, &owner, "FAILED", at, failed).await;
+    let preview = applied(&document, 'b', "previewed");
+    let preview = application(&tx, &owner, "SUCCESS", at, preview).await;
+    let foreign = applied(&document, 'e', "applied");
+    let foreign = application(&tx, &other, "SUCCESS", at, foreign).await;
+    for (tenant_id, task) in [
+        (&owner, failed),
+        (&owner, preview),
+        (&owner, foreign.clone()),
+        (&other, receipt.clone()),
+        (&owner, Uuid::new_v4().to_string()),
+        (&owner, "not-a-task".to_string()),
+    ] {
+        let found = applied_receipt(&tx, tenant_id, &task).await.unwrap();
+        assert_eq!(found, None, "{task}");
+        let outcome = applied_package_schedule(&tx, tenant_id, &task).await;
+        assert!(
+            matches!(outcome, Err(PackageScheduleError::Refused(_))),
+            "{task}: {outcome:?}"
+        );
+    }
+    // The receipt's own tenant reads it.
+    let found = applied_receipt(&tx, &other, &foreign).await.unwrap();
+    assert_eq!(found.unwrap().package_sha256, "e".repeat(64));
     tx.rollback().await.unwrap();
 }
 

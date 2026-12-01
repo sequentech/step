@@ -145,11 +145,21 @@ test("a package is previewed, then imported, sending only the document, name and
     expect(server.requests).toEqual([
         [
             PackageScheduleMode.Preview,
-            {document_id: "doc-1", name: "Overseas voting 2028", timezone: null},
+            {
+                document_id: "doc-1",
+                applied_task_id: null,
+                name: "Overseas voting 2028",
+                timezone: null,
+            },
         ],
         [
             PackageScheduleMode.Import,
-            {document_id: "doc-1", name: "Overseas voting 2028", timezone: null},
+            {
+                document_id: "doc-1",
+                applied_task_id: null,
+                name: "Overseas voting 2028",
+                timezone: null,
+            },
         ],
     ])
     // The client gateway is never used to write a plan.
@@ -316,7 +326,7 @@ test("a failed upload can be retried with the same file", async () => {
 
 describe("the package applied in Settings", () => {
     const applied = {
-        document_id: "applied-doc",
+        task_id: "apply-task-1",
         sha256: SHA("b"),
         applied_at: "2028-01-02T03:04:00Z",
     }
@@ -327,7 +337,7 @@ describe("the package applied in Settings", () => {
         return appliedPackage
     }
 
-    test("is planned by reference: nothing is uploaded and only its document is sent", async () => {
+    test("is planned by its receipt: nothing is uploaded and no document is sent", async () => {
         const server = new FakePackageServer()
         server.previews.push(preview({counts: counts({create: 1})}))
         const appliedPackage = setupApplied(server, applied)
@@ -343,7 +353,12 @@ describe("the package applied in Settings", () => {
         expect(server.requests).toEqual([
             [
                 PackageScheduleMode.Preview,
-                {document_id: "applied-doc", name: "Overseas voting 2028", timezone: null},
+                {
+                    document_id: null,
+                    applied_task_id: "apply-task-1",
+                    name: "Overseas voting 2028",
+                    timezone: null,
+                },
             ],
         ])
         expect(server.uploadDocument).not.toHaveBeenCalled()

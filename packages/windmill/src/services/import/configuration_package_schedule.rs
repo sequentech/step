@@ -250,6 +250,71 @@ pub async fn package_schedule(
     verified_schedule(tx, tenant_id, &bytes).await
 }
 
+/// A successful Settings application that applied its package: the document
+/// it read and the package digest it recorded, both as the server wrote them
+/// on the task row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppliedReceipt {
+    pub document_id: String,
+    pub package_sha256: String,
+}
+
+/// The tenant's application `task_id`, if it is a successful Apply that
+/// applied its package and kept the document it read. Another tenant's task,
+/// a preview, a refusal or a failed run is none.
+pub async fn applied_receipt(
+    tx: &Transaction<'_>,
+    tenant_id: &str,
+    task_id: &str,
+) -> anyhow::Result<Option<AppliedReceipt>> {
+    let Ok(task) = parse_uuid_v4(task_id) else {
+        return Ok(None);
+    };
+    let row = tx
+        .query_opt(
+            "SELECT annotations->>'documentId', annotations->>'packageSha256'
+             FROM sequent_backend.tasks_execution
+             WHERE id = $1 AND tenant_id = $2 AND type = 'APPLY_CONFIGURATION_PACKAGE'
+               AND execution_status = 'SUCCESS'
+               AND annotations->'application'->>'outcome' = 'applied'",
+            &[&task, &parse_uuid_v4(tenant_id)?],
+        )
+        .await?;
+    Ok(row.and_then(|row| {
+        Some(AppliedReceipt {
+            document_id: row.get::<_, Option<String>>(0)?,
+            package_sha256: row.get::<_, Option<String>>(1)?,
+        })
+    }))
+}
+
+/// The verified schedule of the package the tenant's application `task_id`
+/// applied in Settings. The server resolves the document from the receipt
+/// itself and requires its bytes to be exactly the package the receipt
+/// recorded, then verifies them as an import would. Reads only.
+pub async fn applied_package_schedule(
+    tx: &Transaction<'_>,
+    tenant_id: &str,
+    task_id: &str,
+) -> Result<PackageSchedule, PackageScheduleError> {
+    let unavailable = PackageScheduleError::Unavailable;
+    let receipt = applied_receipt(tx, tenant_id, task_id)
+        .await
+        .map_err(unavailable)?
+        .ok_or_else(|| refused("That is not a package this tenant applied in Settings"))?;
+    let document = get_document(tx, tenant_id, None, &receipt.document_id)
+        .await
+        .map_err(unavailable)?
+        .ok_or_else(|| refused("The package applied in Settings is no longer available"))?;
+    let (file, _) = read_configuration_package(tx, tenant_id, &document)
+        .await
+        .map_err(unavailable)?;
+    let bytes =
+        std::fs::read(file.path()).map_err(|error| unavailable(anyhow::Error::new(error)))?;
+    bound_to_applied(Some(&receipt.package_sha256), &bytes)?;
+    verified_schedule(tx, tenant_id, &bytes).await
+}
+
 /// The digest of the package a successful Settings application read from
 /// `document_id` (its task row's `packageSha256`), if one did.
 pub async fn applied_digest(
