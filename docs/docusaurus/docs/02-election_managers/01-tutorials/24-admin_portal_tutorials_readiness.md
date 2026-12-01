@@ -107,6 +107,15 @@ independently certified expected value.
 2. Import the certified **test** voter file into ERT using the integrity procedure
    above. Its hash and area counts must match its own certified transmittal; this
    file can differ from the official registry.
+   For a synthetic test roll covering every configured Post, write the file
+   from an ERT-only workbook with `python3 -m scripts.dev.ert_voters` (its
+   only sheet, `ErtTestVoters`, holds a count of voters per area and no names).
+   It reads the Posts from a copy of the approved configuration workbook,
+   refuses an area with no Post, a Post with no test voters, an ordinary
+   `Voters` sheet and the official or FTL event as the target, and writes
+   `ert-…` voters at `example.test` with the file's SHA-256 beside it. Running
+   it again writes the same file. Import it into ERT only; the official and FTL
+   rosters, their hashes and their ballots stay as they are.
 3. Confirm the imported **Seal at close** policy and the expected published ballot
    designs for every area. Put the approved keys in place, open ERT through the
    existing authorization workflow, and open an OPS-PQ acceptance ledger before
