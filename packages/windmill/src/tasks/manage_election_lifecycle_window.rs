@@ -509,20 +509,23 @@ async fn apply_event_wide(
         "Changing the {window} window to {state} for {} elections of event {election_event_id}",
         targets.len()
     );
-    let failed = apply_each(
-        targets.into_iter().map(|election| election.id.as_str()),
-        |election_id| {
-            apply_in_savepoint(
-                hasura_transaction,
-                tenant_id,
-                election_event_id,
-                scheduled_event,
-                window,
-                state,
-                election_id,
-            )
-        },
-    )
+    // Collected before awaiting: a mapping closure held across the await
+    // makes the task's future not general enough to be Send.
+    let target_ids: Vec<&str> = targets
+        .iter()
+        .map(|election| election.id.as_str())
+        .collect();
+    let failed = apply_each(target_ids, |election_id| {
+        apply_in_savepoint(
+            hasura_transaction,
+            tenant_id,
+            election_event_id,
+            scheduled_event,
+            window,
+            state,
+            election_id,
+        )
+    })
     .await;
 
     let scheduled_event_uuid = Uuid::parse_str(&scheduled_event.id)?;
