@@ -8,6 +8,7 @@ import {act, render, screen} from "@testing-library/react"
 import {ETallyType} from "@/types/ceremonies"
 import {
     ElectionEventTallyContextProvider,
+    shouldResetTallyView,
     useElectionEventTallyStore,
 } from "@/providers/ElectionEventTallyProvider"
 import {EditElectionEventTally} from "./EditElectionEventTally"
@@ -74,5 +75,20 @@ describe("EditElectionEventTally", () => {
         act(() => store.setCreatingFlag(ETallyType.ELECTORAL_RESULTS))
         act(() => store.setTallyId(null))
         expect(screen.getByText("tally-wizard")).toBeTruthy()
+    })
+})
+
+describe("shouldResetTallyView", () => {
+    it("goes back to the list when no tally session is open", () => {
+        expect(shouldResetTallyView({tallyId: null, isTallyTabActive: false})).toBe(true)
+        expect(shouldResetTallyView({tallyId: null, isTallyTabActive: true})).toBe(true)
+    })
+
+    it("returns to an open tally session when coming from another tab", () => {
+        expect(shouldResetTallyView({tallyId: "tally-1", isTallyTabActive: false})).toBe(false)
+    })
+
+    it("goes back to the list when the Tally tab is clicked while on it", () => {
+        expect(shouldResetTallyView({tallyId: "tally-1", isTallyTabActive: true})).toBe(true)
     })
 })
