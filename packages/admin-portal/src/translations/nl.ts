@@ -3941,6 +3941,24 @@ const dutchTranslation: TranslationType = {
             forbidden: {
                 header: "Publiceren niet mogelijk totdat de Sleutelceremonie is voltooid.",
             },
+            designReview: {
+                check: "Goedgekeurd ontwerp controleren",
+                checking: "Ontwerp wordt gecontroleerd",
+                failed: "Het ontwerp kon niet worden gecontroleerd.",
+                approvedTitle: "Goedgekeurd ontwerp",
+                approved:
+                    "Elk stembiljet is het ontwerp dat in ondertekende revisie {{revision}} is goedgekeurd.",
+                notApprovedTitle: "Niet het goedgekeurde ontwerp",
+                notApproved:
+                    "Herstel het goedgekeurde ontwerp, of laat de wijziging goedkeuren en ondertekenen in een nieuwe configuratierevisie:",
+                unsigned:
+                    "Dit evenement is niet uit een ondertekende configuratie geïmporteerd, dus er is geen goedgekeurd ontwerp om mee te vergelijken.",
+                notForVotingTitle: "Niet om te stemmen",
+                keysPending:
+                    "Dit concept is alleen voor het beoordelen van het ontwerp. Het heeft nog geen officiële verkiezingssleutels: kiezers kunnen het niet ontvangen en er kan niets worden uitgebracht, geopend of geteld tot het na de sleutelceremonie is gepubliceerd.",
+                notPublished:
+                    "Dit concept is niet gepubliceerd: kiezers kunnen het pas ontvangen als het is gepubliceerd.",
+            },
             skippedElections: {
                 dismiss: "Sluiten",
                 title: "Sommige verkiezingen blijven gesloten",
