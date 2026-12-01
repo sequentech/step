@@ -7081,7 +7081,7 @@ const spanishTranslation: TranslationType = {
                 local: "Proveedor local",
                 real: "Proveedor real",
                 useLocal: "Usar el proveedor local",
-                forced: "La entrega local es obligatoria en todos los canales de mensajería.",
+                forced: "Este despliegue está configurado para enviar todos los mensajes a través del proveedor local.",
                 forcedChannel: "Este despliegue usa el proveedor local para este canal",
                 accountSelected: "Esta cuenta está configurada para usar el proveedor local.",
                 forcedChannels: "Este despliegue usa el proveedor local para {{channels}}.",
@@ -7814,7 +7814,7 @@ const spanishTranslation: TranslationType = {
             accountsTab: "Cuentas",
             tabsLabel: "Secciones de mensajería",
             description:
-                "Mensajes que recibió el proveedor local de este entorno de desarrollo, tal como los mostrarían las aplicaciones de los votantes. Ninguno llegó a un votante real. Esta pestaña solo aparece donde las rutas del proveedor local están habilitadas.",
+                "Previsualiza los mensajes recibidos por el proveedor local tal como los verían los votantes. La entrega es simulada.",
             modeLabel: "Mostrar mensajes de",
             all: "Todos",
             refresh: "Actualizar",

@@ -231,7 +231,8 @@ export const ForcedLocalProvider: Story = {
     args: {account: EStoryAccount.VIBER, providerPolicy: EProviderPolicy.FAKE_ONLY},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
-        const explanation = "Local delivery is required for every messaging channel."
+        const explanation =
+            "This deployment is set to route all messages through the local provider."
         await expect(canvas.getByText(explanation)).toBeVisible()
         await expect(canvas.getByText("Local provider", {exact: true})).toBeVisible()
         const toggle = canvas.getByRole("switch", {name: "Use the local provider"})

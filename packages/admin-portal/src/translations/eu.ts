@@ -6623,7 +6623,7 @@ const basqueTranslation: TranslationType = {
                 local: "Tokiko hornitzailea",
                 real: "Benetako hornitzailea",
                 useLocal: "Erabili tokiko hornitzailea",
-                forced: "Tokiko bidalketa nahitaezkoa da mezularitza-kanal guztietan.",
+                forced: "Hedapen hau mezu guztiak tokiko hornitzailearen bidez bidaltzeko konfiguratuta dago.",
                 forcedChannel:
                     "Inplementazio honek tokiko hornitzailea erabiltzen du kanal honetarako",
                 accountSelected: "Kontu hau tokiko hornitzailea erabiltzeko konfiguratuta dago.",
@@ -7353,7 +7353,7 @@ const basqueTranslation: TranslationType = {
             accountsTab: "Kontuak",
             tabsLabel: "Mezularitzaren atalak",
             description:
-                "Garapen-ingurune honetako tokiko hornitzaileak jasotako mezuak, hautesleen aplikazioek erakutsiko luketen bezala. Horietako bat ere ez zaio benetako hautesle bati iritsi. Fitxa hau tokiko hornitzailearen bideak gaituta dauden lekuetan bakarrik agertzen da.",
+                "Ikusi tokiko hornitzaileak jasotako mezuen aurrebista, hautesleek ikusiko luketen bezala. Bidalketa simulatua da.",
             modeLabel: "Erakutsi mezu hauek",
             all: "Guztiak",
             refresh: "Freskatu",

@@ -5,7 +5,6 @@ import React, {useCallback} from "react"
 import {useSearchParams} from "react-router-dom"
 import {useTranslation} from "react-i18next"
 import {Box, Tab, Tabs} from "@mui/material"
-import {LocalProviderBadge} from "@/components/LocalProviderBadge"
 import {SentMessages} from "./SentMessages"
 import {useFakeGetStarted, useSentMessages} from "./useSentMessages"
 import {
@@ -95,7 +94,6 @@ export const MessagingTabs: React.FC<IMessagingTabsProps> = ({
             ) : null}
             {tab === "SENT_MESSAGES" ? (
                 <Box sx={{p: 2}}>
-                    <LocalProviderBadge sx={{mb: 1}} />
                     <SentMessages
                         messages={sent.messages}
                         mode={mode}

@@ -212,7 +212,7 @@ export const RefreshFailed: Story = {
 export const FluidDescription: Story = {
     play: async ({canvasElement}) => {
         const intro = await within(canvasElement).findByText(
-            /Messages the local provider of this development stack received/
+            /Preview messages received by the local provider/
         )
         const container = intro.parentElement as HTMLElement
         const originalWidth = container.style.width

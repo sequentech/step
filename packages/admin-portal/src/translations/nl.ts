@@ -6666,7 +6666,7 @@ const dutchTranslation: TranslationType = {
                 local: "Lokale provider",
                 real: "Echte provider",
                 useLocal: "Gebruik de lokale provider",
-                forced: "Lokale bezorging is verplicht voor alle berichtenkanalen.",
+                forced: "Deze implementatie is ingesteld om alle berichten via de lokale provider te versturen.",
                 forcedChannel: "Deze implementatie gebruikt de lokale provider voor dit kanaal",
                 accountSelected: "Dit account is ingesteld om de lokale provider te gebruiken.",
                 forcedChannels: "Deze implementatie gebruikt de lokale provider voor {{channels}}.",
@@ -7403,7 +7403,7 @@ const dutchTranslation: TranslationType = {
             accountsTab: "Verzendaccounts",
             tabsLabel: "Onderdelen van berichten",
             description:
-                "Berichten die de lokale provider van deze ontwikkelomgeving ontving, zoals de apps van de kiezers ze zouden tonen. Geen ervan heeft een echte kiezer bereikt. Dit tabblad verschijnt alleen waar de routes van de lokale provider zijn ingeschakeld.",
+                "Bekijk de berichten die de lokale provider heeft ontvangen zoals kiezers ze zouden zien. De bezorging wordt gesimuleerd.",
             modeLabel: "Berichten tonen van",
             all: "Alle",
             refresh: "Vernieuwen",

@@ -6645,7 +6645,7 @@ const catalanTranslation: TranslationType = {
                 local: "Proveïdor local",
                 real: "Proveïdor real",
                 useLocal: "Fes servir el proveïdor local",
-                forced: "L’enviament local és obligatori en tots els canals de missatgeria.",
+                forced: "Aquest desplegament està configurat per enviar tots els missatges a través del proveïdor local.",
                 forcedChannel:
                     "Aquest desplegament fa servir el proveïdor local per a aquest canal",
                 accountSelected: "Aquest compte està configurat per utilitzar el proveïdor local.",
@@ -7379,7 +7379,7 @@ const catalanTranslation: TranslationType = {
             accountsTab: "Comptes",
             tabsLabel: "Seccions de missatgeria",
             description:
-                "Missatges que ha rebut el proveïdor local d'aquest entorn de desenvolupament, tal com els mostrarien les aplicacions dels votants. Cap no ha arribat a un votant real. Aquesta pestanya només apareix on les rutes del proveïdor local estan habilitades.",
+                "Previsualitza els missatges rebuts pel proveïdor local tal com els veurien els votants. El lliurament és simulat.",
             modeLabel: "Mostra missatges de",
             all: "Tots",
             refresh: "Actualitza",

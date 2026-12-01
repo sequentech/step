@@ -6746,7 +6746,7 @@ const tagalogTranslation: TranslationType = {
                 local: "Lokal na provider",
                 real: "Tunay na provider",
                 useLocal: "Gamitin ang lokal na provider",
-                forced: "Kinakailangan ang lokal na paghahatid sa lahat ng channel ng pagmemensahe.",
+                forced: "Nakatakda ang deployment na ito na idaan ang lahat ng mensahe sa lokal na provider.",
                 forcedChannel:
                     "Ginagamit ng deployment na ito ang lokal na provider para sa channel na ito",
                 accountSelected: "Nakatakda ang account na ito na gamitin ang lokal na provider.",
@@ -7481,7 +7481,7 @@ const tagalogTranslation: TranslationType = {
             accountsTab: "Mga account",
             tabsLabel: "Mga seksyon ng pagmemensahe",
             description:
-                "Mga mensaheng natanggap ng lokal na provider ng development stack na ito, gaya ng ipapakita ng mga app ng mga botante. Wala sa mga ito ang nakarating sa tunay na botante. Lumalabas lang ang tab na ito kung saan naka-enable ang mga ruta ng lokal na provider.",
+                "Tingnan ang mga mensaheng natanggap ng lokal na provider gaya ng makikita ng mga botante. Simulado ang paghahatid.",
             modeLabel: "Ipakita ang mga mensahe mula sa",
             all: "Lahat",
             refresh: "I-refresh",

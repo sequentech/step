@@ -86,6 +86,7 @@ export const SentMessagesTab: Story = {
         await expect(canvas.getByText(ACCOUNTS)).toBeVisible()
         await userEvent.click(tab)
         await expect(await canvas.findByRole("table", {name: "Sent messages"})).toBeVisible()
+        await expect(canvas.queryByText("Local provider", {exact: true})).toBeNull()
         await waitFor(() =>
             expect(location(canvasElement)).toBe("/settings?tabIndex=2&channel=all")
         )

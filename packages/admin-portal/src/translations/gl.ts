@@ -6608,7 +6608,7 @@ const galegoTranslation: TranslationType = {
                 local: "Provedor local",
                 real: "Provedor real",
                 useLocal: "Usar o provedor local",
-                forced: "A entrega local é obrigatoria en todas as canles de mensaxería.",
+                forced: "Esta instalación está configurada para enviar todas as mensaxes a través do provedor local.",
                 forcedChannel: "Esta instalación usa o provedor local para esta canle",
                 accountSelected: "Esta conta está configurada para usar o provedor local.",
                 forcedChannels: "Esta instalación usa o provedor local para {{channels}}.",
@@ -7327,7 +7327,7 @@ const galegoTranslation: TranslationType = {
             accountsTab: "Contas",
             tabsLabel: "Seccións de mensaxería",
             description:
-                "Mensaxes que recibiu o provedor local deste contorno de desenvolvemento, tal como as amosarían as aplicacións dos votantes. Ningunha chegou a un votante real. Esta lapela só aparece onde as rutas do provedor local están activadas.",
+                "Previsualiza as mensaxes recibidas polo provedor local tal como as verían os votantes. A entrega é simulada.",
             modeLabel: "Amosar mensaxes de",
             all: "Todas",
             refresh: "Actualizar",

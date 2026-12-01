@@ -7156,7 +7156,7 @@ const englishTranslation = {
                 local: "Local provider",
                 real: "Real provider",
                 useLocal: "Use the local provider",
-                forced: "Local delivery is required for every messaging channel.",
+                forced: "This deployment is set to route all messages through the local provider.",
                 forcedChannel: "This deployment uses the local provider for this channel",
                 accountSelected: "This account is set to use the local provider.",
                 forcedChannels: "This deployment uses the local provider for {{channels}}.",
@@ -7870,7 +7870,7 @@ const englishTranslation = {
             accountsTab: "Accounts",
             tabsLabel: "Messaging sections",
             description:
-                "Messages the local provider of this development stack received, shown as the voters' apps would show them. None of them reached a real voter. This tab is shown only where the local provider routes are enabled.",
+                "Preview messages received by the local provider as they would appear to voters. Delivery is simulated.",
             modeLabel: "Show messages from",
             all: "All",
             refresh: "Refresh",

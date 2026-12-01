@@ -518,6 +518,13 @@ export const Populated: Story = {
         ).toBeVisible()
         const whatsapp = await channelRow(canvasElement, EMessageChannel.WHATSAPP)
         await waitFor(() => expect(purposeSwitch(whatsapp, "OTPs")).toBeDisabled())
+        const center = (element: Element) => {
+            const {top, height} = element.getBoundingClientRect()
+            return top + height / 2
+        }
+        const account = within(whatsapp).getByRole("combobox", {name: "WhatsApp account"})
+        const otp = purposeSwitch(whatsapp, "OTPs").closest(".MuiSwitch-root")!
+        expect(Math.abs(center(account) - center(otp))).toBeLessThan(3)
         expect(within(whatsapp).getAllByText(/^Missing: Needs provider approval/)).toHaveLength(2)
         const messenger = await channelRow(canvasElement, EMessageChannel.MESSENGER)
         expect(
@@ -923,6 +930,13 @@ export const AccountNotCheckedSinceItsNumberChanged: Story = {
         const sms = await channelRow(canvasElement, EMessageChannel.SMS)
         await waitFor(() => expect(purposeSwitch(sms, "OTPs")).toBeDisabled())
         expect(purposeSwitch(sms, "Notices")).toBeEnabled()
+        const notices = purposeSwitch(sms, "Notices")
+        expect(
+            within(notices.closest("td")!).getAllByText(/Not checked for its current number/)
+        ).toHaveLength(1)
+        expect(notices).toHaveAccessibleDescription(
+            "Missing: Not checked for its current number, Page or sender"
+        )
         expect(
             within(sms).getAllByText("Missing: Not checked for its current number, Page or sender")
         ).toHaveLength(2)

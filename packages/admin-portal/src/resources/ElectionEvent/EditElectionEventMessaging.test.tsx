@@ -177,8 +177,8 @@ describe("MessagingChannels", () => {
         )
         expect(purposeSwitch(EMessageChannel.SMS, EMessagePurpose.OTP)).toBeDisabled()
         expect(
-            within(row(EMessageChannel.SMS)).getAllByText("messagingEvent.chooseAccount")
-        ).toHaveLength(2)
+            within(row(EMessageChannel.SMS)).getByText("messagingEvent.chooseAccount")
+        ).toBeVisible()
     })
 
     it("shows an account of a removed provider as unsupported, never ready", () => {

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-import React, {useContext, useEffect, useMemo, useState} from "react"
+import React, {useContext, useEffect, useId, useMemo, useState} from "react"
 import {useGetList, useNotify, useRecordContext} from "react-admin"
 import {useMutation, useQuery} from "@apollo/client"
 import {useLocation, useNavigate} from "react-router-dom"
@@ -16,7 +16,6 @@ import {
     Button,
     Checkbox,
     Chip,
-    FormControlLabel,
     IconButton,
     Link,
     MenuItem,
@@ -24,6 +23,7 @@ import {
     Table,
     TableBody,
     TableCell,
+    TableContainer,
     TableHead,
     TableRow,
     TextField,
@@ -58,7 +58,6 @@ import {IVoterCounts} from "@/queries/GetMessagingVoterCounts"
 import {useMessagingVoterCounts} from "@/hooks/useMessagingVoterCounts"
 import {useFormatCount} from "@/services/messagingFormat"
 import {MessagingVoterCountStatus} from "@/components/MessagingVoterCountStatus"
-import {AccountLocalProviderBadge} from "@/components/LocalProviderBadge"
 import {IPermissions} from "@/types/keycloak"
 import {
     EDeliveryFeedback,
@@ -214,6 +213,8 @@ export interface MessagingChannelsProps {
     onChange: TOnChange
 }
 
+const channelControl = {display: "flex", alignItems: "center", minHeight: 40}
+
 /** Per channel: the account it sends from and its separate OTP and notice switches. */
 export const MessagingChannels: React.FC<MessagingChannelsProps> = ({
     config,
@@ -223,109 +224,147 @@ export const MessagingChannels: React.FC<MessagingChannelsProps> = ({
     onChange,
 }) => {
     const {t} = useTranslation()
+    const readinessId = useId()
     const at = (location: IMessagingErrorLocation) => errorsAt(errors, config, location)
     return (
-        <Table size="small" aria-label={t("messagingEvent.sections.channels")}>
-            <TableHead>
-                <TableRow>
-                    <TableCell>{t("messagingEvent.column.channel")}</TableCell>
-                    <TableCell>{t("messagingEvent.column.account")}</TableCell>
-                    {MESSAGE_PURPOSES.map((purpose) => (
-                        <TableCell key={purpose}>{t(`messaging.purpose.${purpose}`)}</TableCell>
-                    ))}
-                </TableRow>
-            </TableHead>
-            <TableBody>
-                {MESSAGE_CHANNELS.map((channel) => {
-                    const options = accounts.filter((account) => account.channel === channel)
-                    const entry = config.channels.find((item) => item.channel === channel)
-                    const account = accountOf(config, accounts, channel)
-                    const capabilities = account ? accountCapabilities(account) : null
-                    const channelName = t(`messaging.channel.${channel}`)
-                    return (
-                        <TableRow key={channel} data-channel={channel}>
-                            <TableCell sx={{verticalAlign: "top"}}>
-                                <ChannelLabel channel={channel} label={channelName} />
-                            </TableCell>
-                            <TableCell sx={{minWidth: 260, verticalAlign: "top"}}>
-                                {options.length || entry ? (
-                                    <TextField
-                                        select
-                                        size="small"
-                                        fullWidth
-                                        label={t("messagingEvent.accountLabel", {
-                                            channel: channelName,
-                                        })}
-                                        value={entry?.account_id ?? ""}
-                                        disabled={!canEdit}
-                                        onChange={(event) =>
-                                            onChange(
-                                                setChannelAccount(
-                                                    config,
-                                                    channel,
-                                                    event.target.value || null
+        <TableContainer>
+            <Table
+                size="small"
+                aria-label={t("messagingEvent.sections.channels")}
+                sx={{minWidth: 720, tableLayout: "fixed"}}
+            >
+                <TableHead>
+                    <TableRow>
+                        <TableCell sx={{width: "18%"}}>
+                            {t("messagingEvent.column.channel")}
+                        </TableCell>
+                        <TableCell sx={{width: "30%"}}>
+                            {t("messagingEvent.column.account")}
+                        </TableCell>
+                        {MESSAGE_PURPOSES.map((purpose) => (
+                            <TableCell key={purpose}>{t(`messaging.purpose.${purpose}`)}</TableCell>
+                        ))}
+                    </TableRow>
+                </TableHead>
+                <TableBody sx={{"& td": {verticalAlign: "top", py: 1.5}}}>
+                    {MESSAGE_CHANNELS.map((channel) => {
+                        const options = accounts.filter((account) => account.channel === channel)
+                        const entry = config.channels.find((item) => item.channel === channel)
+                        const account = accountOf(config, accounts, channel)
+                        const capabilities = account ? accountCapabilities(account) : null
+                        const channelName = t(`messaging.channel.${channel}`)
+                        return (
+                            <TableRow key={channel} data-channel={channel}>
+                                <TableCell>
+                                    <Box sx={channelControl}>
+                                        <ChannelLabel channel={channel} label={channelName} />
+                                    </Box>
+                                </TableCell>
+                                <TableCell>
+                                    <Box sx={channelControl}>
+                                        {options.length || entry ? (
+                                            <TextField
+                                                select
+                                                size="small"
+                                                fullWidth
+                                                sx={{
+                                                    "m": 0,
+                                                    "& .MuiInputBase-root": {my: 0},
+                                                }}
+                                                label={t("messagingEvent.accountLabel", {
+                                                    channel: channelName,
+                                                })}
+                                                value={entry?.account_id ?? ""}
+                                                disabled={!canEdit}
+                                                onChange={(event) =>
+                                                    onChange(
+                                                        setChannelAccount(
+                                                            config,
+                                                            channel,
+                                                            event.target.value || null
+                                                        )
+                                                    )
+                                                }
+                                            >
+                                                <MenuItem value="">
+                                                    {t("messagingEvent.notUsed")}
+                                                </MenuItem>
+                                                {options.map((option) => (
+                                                    <MenuItem key={option.id} value={option.id}>
+                                                        {option.name}
+                                                    </MenuItem>
+                                                ))}
+                                                {entry && !account ? (
+                                                    <MenuItem value={entry.account_id}>
+                                                        {t("messagingEvent.missingAccount")}
+                                                    </MenuItem>
+                                                ) : null}
+                                            </TextField>
+                                        ) : (
+                                            <Helper>{t("messagingEvent.noAccount")}</Helper>
+                                        )}
+                                    </Box>
+                                    {options.length > 0 && !entry && (
+                                        <Typography variant="caption" color="text.secondary">
+                                            {t("messagingEvent.chooseAccount")}
+                                        </Typography>
+                                    )}
+                                    {entry?.out_of_window ===
+                                    EOutOfWindowPolicy.UTILITY_MESSAGES ? (
+                                        <Typography
+                                            variant="caption"
+                                            sx={{display: "block", color: "text.secondary", mt: 1}}
+                                        >
+                                            {t("messagingEvent.outOfWindow.utility", {
+                                                channel: channelName,
+                                            })}
+                                        </Typography>
+                                    ) : null}
+                                    <MessagingErrors
+                                        errors={at({area: EMessagingErrorArea.CHANNEL, channel})}
+                                    />
+                                </TableCell>
+                                {MESSAGE_PURPOSES.map((purpose) => {
+                                    const enabled = entry?.purposes.includes(purpose) ?? false
+                                    const routing = account && accountRoutingBlocker(account)
+                                    const blockers = routing
+                                        ? [routing]
+                                        : account
+                                          ? purposeReadiness(
+                                                account.provider,
+                                                capabilities,
+                                                account.provider_approval,
+                                                account.status,
+                                                purpose,
+                                                null,
+                                                accountIdentity(
+                                                    account.sender,
+                                                    account.provider_deployment
                                                 )
-                                            )
-                                        }
-                                    >
-                                        <MenuItem value="">{t("messagingEvent.notUsed")}</MenuItem>
-                                        {options.map((option) => (
-                                            <MenuItem key={option.id} value={option.id}>
-                                                {option.name}
-                                            </MenuItem>
-                                        ))}
-                                        {entry && !account ? (
-                                            <MenuItem value={entry.account_id}>
-                                                {t("messagingEvent.missingAccount")}
-                                            </MenuItem>
-                                        ) : null}
-                                    </TextField>
-                                ) : (
-                                    <Helper>{t("messagingEvent.noAccount")}</Helper>
-                                )}
-                                {account && (
-                                    <AccountLocalProviderBadge account={account} sx={{mt: 1}} />
-                                )}
-                                {entry?.out_of_window === EOutOfWindowPolicy.UTILITY_MESSAGES ? (
-                                    <Typography
-                                        variant="caption"
-                                        sx={{display: "block", color: "text.secondary", mt: 1}}
-                                    >
-                                        {t("messagingEvent.outOfWindow.utility", {
-                                            channel: channelName,
-                                        })}
-                                    </Typography>
-                                ) : null}
-                                <MessagingErrors
-                                    errors={at({area: EMessagingErrorArea.CHANNEL, channel})}
-                                />
-                            </TableCell>
-                            {MESSAGE_PURPOSES.map((purpose) => {
-                                const enabled = entry?.purposes.includes(purpose) ?? false
-                                const routing = account && accountRoutingBlocker(account)
-                                const blockers = routing
-                                    ? [routing]
-                                    : account
-                                      ? purposeReadiness(
-                                            account.provider,
-                                            capabilities,
-                                            account.provider_approval,
-                                            account.status,
-                                            purpose,
-                                            null,
-                                            accountIdentity(
-                                                account.sender,
-                                                account.provider_deployment
-                                            )
-                                        ).blockers
-                                      : []
-                                const blocked = !account || blockers.length > 0
-                                return (
-                                    <TableCell key={purpose} sx={{verticalAlign: "top"}}>
-                                        <FormControlLabel
-                                            label={t(`messaging.purpose.${purpose}`)}
-                                            control={
+                                            ).blockers
+                                          : []
+                                    const blocked = !account || blockers.length > 0
+                                    const purposeErrors = at({
+                                        area: EMessagingErrorArea.PURPOSE,
+                                        channel,
+                                        purpose,
+                                    })
+                                    const readinessErrors = purposeErrors.filter(
+                                        (error) => error.kind === "PURPOSE_NOT_READY"
+                                    )
+                                    const missing = Array.from(
+                                        new Set([
+                                            ...blockers,
+                                            ...readinessErrors.flatMap((error) => error.blockers),
+                                        ])
+                                    )
+                                    const invalid = enabled || readinessErrors.length > 0
+                                    const statusId = `${readinessId}-${channel}-${purpose}`
+                                    return (
+                                        <TableCell key={purpose}>
+                                            <Box sx={channelControl}>
                                                 <Switch
+                                                    size="small"
                                                     checked={enabled}
                                                     disabled={!canEdit || (!enabled && blocked)}
                                                     onChange={(event) =>
@@ -349,53 +388,52 @@ export const MessagingChannels: React.FC<MessagingChannelsProps> = ({
                                                                     ),
                                                                 }
                                                             ),
+                                                            "aria-describedby":
+                                                                missing.length > 0
+                                                                    ? statusId
+                                                                    : undefined,
                                                         },
                                                     }}
                                                 />
-                                            }
-                                        />
-                                        {!account && options.length ? (
-                                            <Typography
-                                                variant="caption"
-                                                sx={{display: "block", color: "text.secondary"}}
-                                            >
-                                                {t("messagingEvent.chooseAccount")}
-                                            </Typography>
-                                        ) : null}
-                                        {account && blockers.length ? (
-                                            <Typography
-                                                variant="caption"
-                                                sx={{
-                                                    display: "block",
-                                                    color: enabled
-                                                        ? "error.main"
-                                                        : "text.secondary",
-                                                }}
-                                            >
-                                                {t("messagingEvent.missing", {
-                                                    blockers: blockers
-                                                        .map((blocker) =>
-                                                            t(`messaging.blocker.${blocker}`)
-                                                        )
-                                                        .join(", "),
-                                                })}
-                                            </Typography>
-                                        ) : null}
-                                        <MessagingErrors
-                                            errors={at({
-                                                area: EMessagingErrorArea.PURPOSE,
-                                                channel,
-                                                purpose,
-                                            })}
-                                        />
-                                    </TableCell>
-                                )
-                            })}
-                        </TableRow>
-                    )
-                })}
-            </TableBody>
-        </Table>
+                                            </Box>
+                                            {missing.length > 0 && (
+                                                <Typography
+                                                    id={statusId}
+                                                    variant="caption"
+                                                    role={invalid ? "alert" : undefined}
+                                                    sx={{
+                                                        display: "block",
+                                                        overflowWrap: "anywhere",
+                                                        color: invalid
+                                                            ? "error.main"
+                                                            : "text.secondary",
+                                                    }}
+                                                >
+                                                    {t("messagingEvent.missing", {
+                                                        blockers: missing
+                                                            .map((blocker) =>
+                                                                t(`messaging.blocker.${blocker}`)
+                                                            )
+                                                            .join(", "),
+                                                    })}
+                                                </Typography>
+                                            )}
+                                            <MessagingErrors
+                                                errors={purposeErrors.filter(
+                                                    (error) =>
+                                                        error.kind !== "PURPOSE_NOT_READY" ||
+                                                        missing.length === 0
+                                                )}
+                                            />
+                                        </TableCell>
+                                    )
+                                })}
+                            </TableRow>
+                        )
+                    })}
+                </TableBody>
+            </Table>
+        </TableContainer>
     )
 }
 

@@ -6687,7 +6687,7 @@ const frenchTranslation: TranslationType = {
                 local: "Fournisseur local",
                 real: "Fournisseur réel",
                 useLocal: "Utiliser le fournisseur local",
-                forced: "La distribution locale est obligatoire sur tous les canaux de messagerie.",
+                forced: "Ce déploiement est configuré pour acheminer tous les messages via le fournisseur local.",
                 forcedChannel: "Ce déploiement utilise le fournisseur local pour ce canal",
                 accountSelected: "Ce compte est configuré pour utiliser le fournisseur local.",
                 forcedChannels: "Ce déploiement utilise le fournisseur local pour {{channels}}.",
@@ -7418,7 +7418,7 @@ const frenchTranslation: TranslationType = {
             accountsTab: "Comptes",
             tabsLabel: "Sections de la messagerie",
             description:
-                "Messages reçus par le fournisseur local de cet environnement de développement, tels que les applications des électeurs les afficheraient. Aucun n'a atteint un électeur réel. Cet onglet n'apparaît que là où les routes du fournisseur local sont activées.",
+                "Aperçu des messages reçus par le fournisseur local tels que les verraient les électeurs. La distribution est simulée.",
             modeLabel: "Afficher les messages de",
             all: "Tous",
             refresh: "Actualiser",

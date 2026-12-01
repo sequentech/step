@@ -106,6 +106,7 @@ describe("messaging translations", () => {
         )
         expect(copy).not.toMatch(/\b(?:fake|demo) provider\b/i)
         expect(en.translations.sentMessages.description).toContain("local provider")
+        expect(en.translations.sentMessages.description).not.toContain("development stack")
     })
 
     it.each(Object.entries({es, ca, eu, fr, gl, nl, tl}))(
