@@ -598,3 +598,81 @@ fn the_read_only_discriminant_survives_serialization_and_never_reads_as_a_signed
     assert!(production.get("comparison").is_none());
     assert!(serde_json::from_value::<RehearsalReport>(production).is_err());
 }
+
+/// The official event and the ERT companion its own signed package created:
+/// one manifest, one revision, each recorded as its member of the package.
+fn common_signed_pair() -> (Value, Value) {
+    let (official, mut ert) = pair(RehearsalComparison::OfficialErt);
+    ert["configuration"]["revision"] = official["configuration"]["revision"].clone();
+    ert["configuration"]["manifest_sha256"] = official["configuration"]["manifest_sha256"].clone();
+    ert["configuration"]["companion_role"] = json!("ert");
+    (official, ert)
+}
+
+fn revision_not_distinct(report: &RehearsalReport) -> bool {
+    check(report, RehearsalCheckKind::Configuration)
+        .findings
+        .iter()
+        .any(|finding| finding.code == FindingCode::RevisionNotDistinct)
+}
+
+#[test]
+fn only_an_official_event_and_its_own_packages_ert_companion_may_share_a_revision() {
+    let (official, ert) = common_signed_pair();
+    let report = compare(
+        RehearsalComparison::OfficialErt,
+        official.clone(),
+        ert.clone(),
+    );
+    assert!(!revision_not_distinct(&report));
+    assert_eq!(
+        check(&report, RehearsalCheckKind::Configuration).verdict,
+        RehearsalVerdict::Consistent
+    );
+
+    // Every other pair still needs separately imported revisions.
+    let mut no_role = ert.clone();
+    no_role["configuration"]
+        .as_object_mut()
+        .unwrap()
+        .remove("companion_role");
+    let mut final_test = ert.clone();
+    final_test["configuration"]["companion_role"] = json!("final-test");
+    let mut other_package = ert.clone();
+    other_package["configuration"]["manifest_sha256"] = json!("ef".repeat(32));
+    let mut companion_official = official.clone();
+    companion_official["configuration"]["companion_role"] = json!("final-test");
+    for (reference, compared) in [
+        (official.clone(), no_role),
+        (official.clone(), final_test),
+        (official.clone(), other_package),
+        (companion_official, ert.clone()),
+    ] {
+        let report = compare(RehearsalComparison::OfficialErt, reference, compared);
+        assert!(revision_not_distinct(&report));
+        assert_eq!(report.verdict, RehearsalVerdict::Inconsistent);
+    }
+    // And no other comparison mode, even between the same two records.
+    for comparison in [
+        RehearsalComparison::ErtStl,
+        RehearsalComparison::OfficialStl,
+    ] {
+        let report = compare(comparison, official.clone(), ert.clone());
+        assert!(revision_not_distinct(&report), "{comparison:?}");
+    }
+}
+
+#[test]
+fn the_common_pair_still_needs_its_own_certified_ert_census() {
+    // The revision exception relaxes nothing else: an ERT event without its
+    // own certified census is still not consistent.
+    let (official, mut ert) = common_signed_pair();
+    ert["voters"] = Value::Null;
+    let report = compare(RehearsalComparison::OfficialErt, official, ert);
+    assert!(!revision_not_distinct(&report));
+    assert_ne!(
+        check(&report, RehearsalCheckKind::OwnCensus).verdict,
+        RehearsalVerdict::Consistent
+    );
+    assert_ne!(report.verdict, RehearsalVerdict::Consistent);
+}

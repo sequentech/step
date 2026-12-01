@@ -921,16 +921,48 @@ impl PlatformTarget {
                                 ));
                             }
                         }
-                        let paired: Vec<PairedEvent> = members
-                            .iter()
-                            .zip(states)
-                            .map(|(member, state)| PairedEvent {
+                        // Each event is previewed with its own roster: the ERT
+                        // event with its signed census, kept apart from the
+                        // official one, never with the official census.
+                        let declared = self.context.verified.as_deref().and_then(|verified| {
+                            super::configuration_package::declared_ert_census(&verified.manifest)
+                                .map(str::to_string)
+                        });
+                        if let Some(declared) = &declared {
+                            problems.extend(
+                                super::configuration_package_sections::ert_roster_problems(
+                                    event_zip, declared,
+                                )?,
+                            );
+                        }
+                        let mut paired: Vec<PairedEvent> = Vec::with_capacity(members.len());
+                        for (member, state) in members.iter().zip(states) {
+                            let census = match member.member {
+                                PackageMember::Companion(
+                                    sequent_core::election_config::companion::CompanionRole::Rehearsal,
+                                ) => Some(
+                                    match super::configuration_package_sections::member_census_usernames(
+                                        event_zip,
+                                        member.member,
+                                        declared.as_deref(),
+                                    )? {
+                                        Ok(census) => census,
+                                        Err(problem) => {
+                                            problems.push(format!("the ERT census: {problem}"));
+                                            BTreeSet::new()
+                                        }
+                                    },
+                                ),
+                                _ => None,
+                            };
+                            paired.push(PairedEvent {
                                 event_id: member.event_id.clone(),
                                 external_id: member.external_id.clone().unwrap_or_default(),
                                 role: member.role(),
                                 state,
-                            })
-                            .collect();
+                                census,
+                            });
+                        }
                         paired_event_changes(&paired, &census, problems)
                     }
                 };
@@ -1387,6 +1419,22 @@ impl PackageTarget for PlatformTarget {
             Section::ElectionEvent => {
                 if self.context.package_messaging.is_some() {
                     self.require_portable_messaging().await?;
+                }
+                // Apply, and every retry of it, refuses an ERT roster the
+                // preview would refuse, before anything is staged.
+                if let Some(declared) = self.context.verified.as_deref().and_then(|verified| {
+                    super::configuration_package::declared_ert_census(&verified.manifest)
+                        .map(str::to_string)
+                }) {
+                    let event_zip = &one(files, "election event")?.bytes;
+                    let problems = super::configuration_package_sections::ert_roster_problems(
+                        event_zip, &declared,
+                    )?;
+                    anyhow::ensure!(
+                        problems.is_empty(),
+                        "the ERT roster is refused, nothing was applied: {}",
+                        problems.join("; ")
+                    );
                 }
                 let (document_id, protected_snapshot) = match (
                     &self.context.protected_document_id,

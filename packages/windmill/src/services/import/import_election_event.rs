@@ -1722,6 +1722,23 @@ fn import_tenancy(document: &str, tenant_id: &str) -> Result<super::realm_channe
     })
 }
 
+/// The event's labels with `display_name_suffix` set, keeping every other
+/// label. Labels that are not an object are replaced.
+pub fn labeled_with_display_suffix(labels: Option<Value>, suffix: &str) -> Value {
+    let mut labels = match labels {
+        Some(Value::Object(map)) => map,
+        _ => serde_json::Map::new(),
+    };
+    labels.insert(
+        DISPLAY_NAME_SUFFIX_LABEL.to_string(),
+        Value::String(suffix.to_string()),
+    );
+    Value::Object(labels)
+}
+
+/// The event label the Admin Portal appends to the event's name.
+pub const DISPLAY_NAME_SUFFIX_LABEL: &str = "display_name_suffix";
+
 #[instrument(err, skip_all)]
 pub async fn process_election_event_file(
     hasura_transaction: &Transaction<'_>,
@@ -1734,6 +1751,7 @@ pub async fn process_election_event_file(
     design_algorithm: DesignDigestAlgorithm,
     package_messaging: Option<&super::configuration_package_messaging::PackageMessaging>,
     stored_external_id: Option<String>,
+    display_name_suffix: Option<String>,
 ) -> Result<(
     ImportElectionEventSchema,
     HashMap<String, String>,
@@ -1762,7 +1780,16 @@ pub async fn process_election_event_file(
 
     data.election_event.public_key = None;
     if let Some(external_id) = stored_external_id {
-        data.election_event.external_id = Some(external_id);
+        data.election_event.external_id = Some(external_id.clone());
+        // A companion's display name: the suffix its signed declaration
+        // carries (ERT), kept in the event's labels, which no ballot style
+        // and so no signed design digest reads. Never in its presentation.
+        if let Some(suffix) = display_name_suffix {
+            data.election_event.labels = Some(labeled_with_display_suffix(
+                data.election_event.labels.take(),
+                &suffix,
+            ));
+        }
     }
     data.election_event.statistics = Some(
         serde_json::to_value(ElectionEventStatistics::default())
@@ -2206,7 +2233,7 @@ async fn process_voters_file(
     may_write_secret_attributes: bool,
     secret_write_initiator: Option<&ElectoralLogAdminContext>,
     privileges: ImportUsersPrivileges,
-) -> Result<()> {
+) -> Result<super::import_users::ImportedUsersSummary> {
     let separator = if file_name.ends_with(".tsv") {
         b'\t'
     } else {
@@ -2225,9 +2252,26 @@ async fn process_voters_file(
         privileges,
     )
     .await
-    .map_err(|err| anyhow!("Error importing users file: {err}"))?;
+    .map_err(|err| anyhow!("Error importing users file: {err}"))
+}
 
-    Ok(())
+/// The certified receipt of a census imported from a package member.
+pub fn package_census_receipt(
+    document_id: &str,
+    file_name: &str,
+    sha256: String,
+    declared_sha256: Option<String>,
+    counts_by_area: std::collections::BTreeMap<String, u64>,
+) -> sequent_core::types::voter_import::VotersImportedEvidence {
+    sequent_core::types::voter_import::VotersImportedEvidence {
+        import_id: String::new(),
+        document_id: document_id.to_string(),
+        file_name: file_name.to_string(),
+        sha256,
+        declared_sha256,
+        counts_by_area,
+        imported_at: chrono::Utc::now().to_rfc3339(),
+    }
 }
 
 #[instrument(err, skip_all)]
@@ -2701,6 +2745,7 @@ pub async fn process_document(
     member: configuration_package::PackageMember,
 ) -> Result<ImportedElectionEvent> {
     let importer = object.importer.clone();
+    let package_document_id = object.document_id.clone();
     let verified_cast_key =
         crate::services::cast_vote_seal::verified_publication::selected(&tenant_id)?;
     if verified_cast_key {
@@ -2728,6 +2773,9 @@ pub async fn process_document(
         .transpose()
         .map_err(|problem| reject("configuration package", problem))?
         .flatten();
+    let display_name_suffix = package.as_deref().and_then(|verified| {
+        configuration_package::display_name_suffix(member, &verified.manifest)
+    });
     let file_sha256 = crate::services::task_audit::file_sha256(temp_file_path.as_file_mut())?;
     let declared_sha256 =
         configuration_package::typed_checksum(object.sha256.clone(), package.as_ref());
@@ -2791,6 +2839,7 @@ pub async fn process_document(
         design_algorithm,
         package_messaging,
         stored_external_id,
+        display_name_suffix,
     )
     .await
     .map_err(|err| {
@@ -2820,6 +2869,12 @@ pub async fn process_document(
         (None, Some(_)) => bail!("The export has the electoral-log records but not their manifest"),
     };
 
+    // The census member the ERT companion's signed declaration names, if any.
+    let declared_ert_census: Option<String> = package
+        .as_deref()
+        .and_then(|verified| configuration_package::declared_ert_census(&verified.manifest))
+        .map(str::to_string);
+    let mut census_imported = false;
     let mut publication_entries = Vec::new();
     // Zip file processing
     if document_type == "application/ezip" || matches_mime("zip", &document_type) {
@@ -2858,15 +2913,26 @@ pub async fn process_document(
                 .context("Failed to import activity logs")?;
             }
 
-            // The census rule the configuration package contract shares.
-            if sequent_core::election_config::package_contract::is_census_member(&file_name) {
+            // Each member reads only its own census: the official one for the
+            // official event and its final test, the signed ERT census member
+            // for the ERT event. Never the other's.
+            if configuration_package::is_census_for(
+                member,
+                file_name,
+                declared_ert_census.as_deref(),
+            ) {
+                census_imported = true;
                 let mut temp_file = NamedTempFile::new()
                     .context("Failed to create activity logs temporary file")?;
                 io::copy(&mut cursor, &mut temp_file)
                     .context("Failed to copy contents of activity logs to temporary file")?;
                 temp_file.as_file_mut().rewind()?;
+                let computed_sha256 =
+                    crate::services::task_audit::file_sha256(temp_file.as_file_mut())?;
+                temp_file.as_file_mut().rewind()?;
 
-                process_voters_file(
+                // Keycloak commits inside, before it returns.
+                let summary = process_voters_file(
                     &hasura_transaction,
                     &temp_file,
                     &file_name,
@@ -2879,6 +2945,49 @@ pub async fn process_document(
                 )
                 .await
                 .context("Failed to import voters")?;
+
+                // The ERT event's rehearsal-only census receipt: what the
+                // read-only Official vs ERT rehearsal may read as its own
+                // census, bound in the signed statement to this event, its
+                // class, the exact package and the roster read. Strict
+                // production readiness never reads it, so the official event
+                // and its final test still need their independent certified
+                // import; no package receipt is written for them.
+                if member
+                    == configuration_package::PackageMember::Companion(
+                        sequent_core::election_config::companion::CompanionRole::Rehearsal,
+                    )
+                {
+                    if let Some(verified) = package.as_deref() {
+                        let declared_sha256 = configuration_package::declared_census_sha256(
+                            member,
+                            &verified.manifest,
+                            file_name,
+                        );
+                        let scope = crate::services::readiness::rehearsal_receipt_scope(
+                            &election_event_schema.election_event.id,
+                            &verified.manifest_sha256,
+                            file_name,
+                            declared_sha256.as_deref().unwrap_or_default(),
+                        );
+                        crate::postgres::voter_import::stage_voter_import_receipt(
+                            hasura_transaction,
+                            &election_event_schema.tenant_id.to_string(),
+                            &election_event_schema.election_event.id,
+                            None,
+                            Some(&scope),
+                            package_census_receipt(
+                                &package_document_id,
+                                file_name,
+                                computed_sha256,
+                                declared_sha256,
+                                summary.counts_by_area,
+                            ),
+                        )
+                        .await
+                        .context("Failed to record the ERT census receipt")?;
+                    }
+                }
             }
 
             if file_name.contains(&format!("{}", EDocuments::REPORTS.to_file_name())) {
@@ -3113,6 +3222,17 @@ pub async fn process_document(
             }
         }
     };
+    // The ERT event is imported with its own synthetic census or not at all:
+    // never with the official roster, never with none.
+    ensure!(
+        census_imported
+            || member
+                != configuration_package::PackageMember::Companion(
+                    sequent_core::election_config::companion::CompanionRole::Rehearsal
+                ),
+        "The ERT event's census member {} is not in the event zip; nothing was imported",
+        declared_ert_census.as_deref().unwrap_or("(none declared)")
+    );
 
     // Parent rows precede children; tally foreign keys have been imported above.
     if let Some(boards) = &election_event_schema.protocol_boards {

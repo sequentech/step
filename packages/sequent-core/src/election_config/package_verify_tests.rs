@@ -1848,6 +1848,8 @@ fn a_package_declaring_its_final_test_verifies_and_keeps_it() {
         vec![CompanionEvent {
             role: CompanionRole::FinalTest,
             external_id: "ov-2028-tfl".to_string(),
+            display_name_suffix: None,
+            census: None,
         }]
     );
 }
@@ -1881,6 +1883,8 @@ fn companions_changed_after_signing_no_longer_match_the_signature() {
     let other = vec![CompanionEvent {
         role: CompanionRole::FinalTest,
         external_id: "ov-2029-tfl".to_string(),
+        display_name_suffix: None,
+        census: None,
     }];
     for companions in [Vec::new(), other] {
         let mut tampered = manifest.clone();
@@ -1922,6 +1926,8 @@ fn a_signed_companion_with_another_external_id_is_refused() {
             vec![CompanionEvent {
                 role: CompanionRole::FinalTest,
                 external_id: wrong.to_string(),
+                display_name_suffix: None,
+                census: None,
             }],
         );
         let bytes = signed(&manifest, &world.key, &members());

@@ -952,6 +952,9 @@ pub struct PairedEvent {
     /// `official`, or the companion's role.
     pub role: &'static str,
     pub state: EventState,
+    /// The event's own census, when it is not the official one: the ERT
+    /// event's signed roster. `None` is the package's official census.
+    pub census: Option<BTreeSet<String>>,
 }
 
 /// The events of a package that declares companions, official first: each
@@ -968,7 +971,8 @@ pub fn paired_event_changes(
     let mut blockers = problems;
     let mut changes = Vec::new();
     for event in events {
-        let single = event_changes(&event.event_id, &event.state, census, Vec::new());
+        let own = event.census.as_ref().unwrap_or(census);
+        let single = event_changes(&event.event_id, &event.state, own, Vec::new());
         blockers.extend(single.blockers);
         let mut change = single.changes.get(0).cloned().unwrap_or_else(|| json!({}));
         change["externalId"] = json!(event.external_id);
@@ -1015,12 +1019,94 @@ pub fn paired_event_changes(
 /// find it. More than one census file, or one that is not CSV, is ambiguous
 /// and refused rather than guessed.
 pub fn census_usernames(event_zip: &[u8]) -> Result<std::result::Result<BTreeSet<String>, String>> {
+    census_usernames_where(event_zip, |name| {
+        super::configuration_package::is_census_for(
+            super::configuration_package::PackageMember::Standalone,
+            name,
+            None,
+        )
+    })
+}
+
+/// The usernames of `member`'s own census in the event zip, chosen by the
+/// rule the import applies ([`super::configuration_package::is_census_for`]):
+/// the signed ERT census for the ERT event, the official census otherwise.
+pub fn member_census_usernames(
+    event_zip: &[u8],
+    member: super::configuration_package::PackageMember,
+    declared_ert_census: Option<&str>,
+) -> Result<std::result::Result<BTreeSet<String>, String>> {
+    census_usernames_where(event_zip, |name| {
+        super::configuration_package::is_census_for(member, name, declared_ert_census)
+    })
+}
+
+/// What keeps the ERT roster apart from the official one, before anything is
+/// applied: the declared member is a dedicated `ert_census-` CSV that the
+/// official census rule never matches, it is in the event zip exactly once,
+/// and no username is in both censuses (compared as the import stores them).
+/// Rows and usernames are never named, only counted.
+pub fn ert_roster_problems(event_zip: &[u8], declared_ert_census: &str) -> Result<Vec<String>> {
+    use super::configuration_package::PackageMember;
+    use sequent_core::election_config::companion::{CompanionRole, ERT_CENSUS_MEMBER_STEM};
+    let mut problems = Vec::new();
+    let name = declared_ert_census
+        .rsplit('/')
+        .next()
+        .unwrap_or(declared_ert_census);
+    if !name.starts_with(&format!("{ERT_CENSUS_MEMBER_STEM}-"))
+        || !name.ends_with(".csv")
+        || sequent_core::election_config::package_contract::is_census_member(declared_ert_census)
+    {
+        problems.push(format!(
+            "the ERT census '{declared_ert_census}' is not a dedicated {ERT_CENSUS_MEMBER_STEM}- CSV apart from the official census"
+        ));
+        return Ok(problems);
+    }
     let members = sequent_core::election_config::manifest::read_zip(event_zip, "election event")
         .map_err(|p| anyhow!("{p}"))?;
-    let census: Vec<_> = members
+    let copies = members
         .iter()
-        .filter(|m| sequent_core::election_config::package_contract::is_census_member(&m.name))
-        .collect();
+        .filter(|m| m.name == declared_ert_census)
+        .count();
+    if copies != 1 {
+        problems.push(format!(
+            "the event zip holds the ERT census '{declared_ert_census}' {copies} time(s); exactly one is applied"
+        ));
+        return Ok(problems);
+    }
+    let ert = member_census_usernames(
+        event_zip,
+        PackageMember::Companion(CompanionRole::Rehearsal),
+        Some(declared_ert_census),
+    )?;
+    let official = census_usernames(event_zip)?;
+    match (ert, official) {
+        (Err(problem), _) => problems.push(format!("the ERT census: {problem}")),
+        (_, Err(_)) => {}
+        (Ok(ert), Ok(official)) => {
+            if ert.is_empty() {
+                problems.push("the ERT census has no voters".to_string());
+            }
+            let shared = ert.intersection(&official).count();
+            if shared > 0 {
+                problems.push(format!(
+                    "{shared} username(s) are in both the ERT census and the official census; the ERT roster is synthetic voters only"
+                ));
+            }
+        }
+    }
+    Ok(problems)
+}
+
+/// The usernames of the one census member `select` picks in the event zip.
+fn census_usernames_where(
+    event_zip: &[u8],
+    select: impl Fn(&str) -> bool,
+) -> Result<std::result::Result<BTreeSet<String>, String>> {
+    let members = sequent_core::election_config::manifest::read_zip(event_zip, "election event")
+        .map_err(|p| anyhow!("{p}"))?;
+    let census: Vec<_> = members.iter().filter(|m| select(&m.name)).collect();
     let voters = match census.as_slice() {
         [] => return Ok(Ok(BTreeSet::new())),
         [one] if one.name.ends_with(".csv") => one,
@@ -1056,7 +1142,7 @@ pub fn census_usernames(event_zip: &[u8]) -> Result<std::result::Result<BTreeSet
         if username.trim().is_empty() {
             return Ok(Err(format!("census row {row} has no username")));
         }
-        if !usernames.insert(username.to_lowercase()) {
+        if !usernames.insert(super::import_users::normalize_username(username)) {
             return Ok(Err(format!(
                 "census row {row} repeats an earlier username (compared ignoring case)"
             )));

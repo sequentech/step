@@ -51,6 +51,95 @@ pub enum PackageMember {
     Companion(CompanionRole),
 }
 
+/// Whether the event-zip member `file_name` is the census of `member`.
+///
+/// The ERT companion's census is exactly the member its signed declaration
+/// names (`declared_ert_census`), whose path and digest the verifiers bound
+/// to the approved bytes; the official census is never its census. Every
+/// other member's census is the official one, and never the ERT member.
+pub fn is_census_for(
+    member: PackageMember,
+    file_name: &str,
+    declared_ert_census: Option<&str>,
+) -> bool {
+    let is_ert = declared_ert_census.is_some_and(|declared| declared == file_name)
+        || file_name.rsplit('/').next().is_some_and(|name| {
+            name.starts_with(&format!(
+                "{}-",
+                sequent_core::election_config::companion::ERT_CENSUS_MEMBER_STEM
+            ))
+        });
+    match member {
+        PackageMember::Companion(CompanionRole::Rehearsal) => {
+            declared_ert_census.is_some_and(|declared| declared == file_name)
+        }
+        PackageMember::Standalone
+        | PackageMember::Official
+        | PackageMember::Companion(CompanionRole::FinalTest) => {
+            !is_ert && sequent_core::election_config::package_contract::is_census_member(file_name)
+        }
+    }
+}
+
+/// The display-name suffix `member`'s signed declaration carries: `ERT` for
+/// the ERT companion, nothing for any other member.
+pub fn display_name_suffix(member: PackageMember, manifest: &Manifest) -> Option<String> {
+    match member {
+        PackageMember::Companion(role) => companion_of(&manifest.content.companion_events, role)
+            .and_then(|companion| companion.display_name_suffix.clone()),
+        PackageMember::Standalone | PackageMember::Official => None,
+    }
+}
+
+/// The SHA-256 the signed package declares for `member`'s census
+/// `file_name`: the ERT companion's bound census digest for the ERT event,
+/// and for any other member the signed file entry of that census (at any
+/// depth of the package). `None` when the package declares none, which
+/// readiness reports as an uncertified census rather than trusting the
+/// bytes it was handed.
+pub fn declared_census_sha256(
+    member: PackageMember,
+    manifest: &Manifest,
+    file_name: &str,
+) -> Option<String> {
+    fn find<'a>(
+        files: &'a [sequent_core::election_config::manifest::FileEntry],
+        name: &str,
+    ) -> Vec<&'a sequent_core::election_config::manifest::FileEntry> {
+        let mut found = Vec::new();
+        for file in files {
+            if file.path == name {
+                found.push(file);
+            }
+            found.extend(find(&file.members, name));
+        }
+        found
+    }
+    match member {
+        PackageMember::Companion(CompanionRole::Rehearsal) => {
+            companion_of(&manifest.content.companion_events, CompanionRole::Rehearsal)
+                .and_then(|companion| companion.census.as_ref())
+                .filter(|census| census.member == file_name)
+                .map(|census| census.sha256.clone())
+        }
+        PackageMember::Standalone
+        | PackageMember::Official
+        | PackageMember::Companion(CompanionRole::FinalTest) => {
+            match find(&manifest.content.files, file_name).as_slice() {
+                [one] => Some(one.sha256.clone()),
+                _ => None,
+            }
+        }
+    }
+}
+
+/// The census member the ERT companion's signed declaration names.
+pub fn declared_ert_census(manifest: &Manifest) -> Option<&str> {
+    companion_of(&manifest.content.companion_events, CompanionRole::Rehearsal)
+        .and_then(|companion| companion.census.as_ref())
+        .map(|census| census.member.as_str())
+}
+
 impl PackageMember {
     /// The external id this member's import is recorded under, and whose
     /// last imported revision it must be newer than: the configuration's own
@@ -388,6 +477,183 @@ mod tests {
             crate::postgres::configuration_packages::companion_role(&paired, "ov-2028"),
             None
         );
+    }
+
+    #[test]
+    fn each_member_of_an_ert_package_is_recorded_under_its_own_external_id() {
+        let with_ert = manifest(serde_json::json!([
+            {"role": "final-test", "external_id": "ov-2028-tfl"},
+            {
+                "role": "ert",
+                "external_id": "ov-2028-ert",
+                "display_name_suffix": "ERT",
+                "census": {"member": "ert_census-e1.csv", "sha256": "ab".repeat(32)}
+            }
+        ]));
+        assert_eq!(
+            PackageMember::Official.chain_key(&with_ert).unwrap(),
+            "ov-2028"
+        );
+        assert_eq!(
+            PackageMember::Companion(CompanionRole::FinalTest)
+                .chain_key(&with_ert)
+                .unwrap(),
+            "ov-2028-tfl"
+        );
+        let ert = PackageMember::Companion(CompanionRole::Rehearsal);
+        assert_eq!(ert.chain_key(&with_ert).unwrap(), "ov-2028-ert");
+        assert_eq!(
+            ert.stored_external_id(&with_ert).unwrap().as_deref(),
+            Some("ov-2028-ert")
+        );
+        assert_eq!(
+            crate::postgres::configuration_packages::companion_role(&with_ert, "ov-2028-ert"),
+            Some(CompanionRole::Rehearsal)
+        );
+        // Never imported as its official event alone.
+        assert_eq!(
+            PackageMember::Standalone
+                .chain_key(&with_ert)
+                .unwrap_err()
+                .id
+                .as_deref(),
+            Some("package.companions-unsupported")
+        );
+    }
+
+    #[test]
+    fn only_the_ert_companion_takes_its_signed_display_suffix() {
+        let with_ert = manifest(serde_json::json!([
+            {"role": "final-test", "external_id": "ov-2028-tfl"},
+            {
+                "role": "ert",
+                "external_id": "ov-2028-ert",
+                "display_name_suffix": "ERT",
+                "census": {"member": "ert_census-e1.csv", "sha256": "ab".repeat(32)}
+            }
+        ]));
+        assert_eq!(
+            display_name_suffix(
+                PackageMember::Companion(CompanionRole::Rehearsal),
+                &with_ert
+            ),
+            Some("ERT".to_string())
+        );
+        for member in [
+            PackageMember::Official,
+            PackageMember::Standalone,
+            PackageMember::Companion(CompanionRole::FinalTest),
+        ] {
+            assert_eq!(display_name_suffix(member, &with_ert), None);
+        }
+        let labels = super::super::import_election_event::labeled_with_display_suffix(
+            Some(serde_json::json!({"kept": "yes"})),
+            "ERT",
+        );
+        assert_eq!(
+            labels,
+            serde_json::json!({"kept": "yes", "display_name_suffix": "ERT"})
+        );
+        assert_eq!(
+            super::super::import_election_event::labeled_with_display_suffix(
+                Some(serde_json::json!("not an object")),
+                "ERT"
+            ),
+            serde_json::json!({"display_name_suffix": "ERT"})
+        );
+    }
+
+    #[test]
+    fn each_members_census_is_certified_only_by_the_digest_its_package_signs() {
+        let mut with_ert = manifest(serde_json::json!([
+            {
+                "role": "ert",
+                "external_id": "ov-2028-ert",
+                "display_name_suffix": "ERT",
+                "census": {"member": "ert_census-e1.csv", "sha256": "0b".repeat(32)}
+            }
+        ]));
+        with_ert.content.files = serde_json::from_value(serde_json::json!([{
+            "path": "event.zip", "size": 1, "sha256": "cd".repeat(32),
+            "members": [
+                {"path": "export_voters-e1.csv", "size": 1, "sha256": "0a".repeat(32)},
+                {"path": "ert_census-e1.csv", "size": 1, "sha256": "0b".repeat(32)}
+            ]
+        }]))
+        .unwrap();
+        let ert = PackageMember::Companion(CompanionRole::Rehearsal);
+        assert_eq!(
+            declared_census_sha256(ert, &with_ert, "ert_census-e1.csv"),
+            Some("0b".repeat(32))
+        );
+        // Never another member's digest for the ERT event.
+        assert_eq!(
+            declared_census_sha256(ert, &with_ert, "export_voters-e1.csv"),
+            None
+        );
+        for member in [
+            PackageMember::Official,
+            PackageMember::Companion(CompanionRole::FinalTest),
+        ] {
+            assert_eq!(
+                declared_census_sha256(member, &with_ert, "export_voters-e1.csv"),
+                Some("0a".repeat(32))
+            );
+            assert_eq!(
+                declared_census_sha256(member, &with_ert, "missing.csv"),
+                None
+            );
+        }
+        // A census name the package signs twice certifies nothing.
+        let signed_twice = with_ert.content.files[0].members[0].clone();
+        with_ert.content.files[0].members.push(signed_twice);
+        assert_eq!(
+            declared_census_sha256(PackageMember::Official, &with_ert, "export_voters-e1.csv"),
+            None
+        );
+    }
+
+    #[test]
+    fn each_member_reads_only_its_own_census() {
+        let declared = Some("ert_census-e1.csv");
+        let ert = PackageMember::Companion(CompanionRole::Rehearsal);
+        // The ERT event: exactly the declared member, never the official census.
+        assert!(is_census_for(ert, "ert_census-e1.csv", declared));
+        assert!(!is_census_for(ert, "export_voters-e1.csv", declared));
+        assert!(!is_census_for(ert, "ert_census-e2.csv", declared));
+        assert!(!is_census_for(ert, "ert_census-e1.csv", None));
+        // The official event and its final test: the official census alone.
+        for member in [
+            PackageMember::Standalone,
+            PackageMember::Official,
+            PackageMember::Companion(CompanionRole::FinalTest),
+        ] {
+            assert!(is_census_for(member, "export_voters-e1.csv", declared));
+            assert!(!is_census_for(member, "ert_census-e1.csv", declared));
+            assert!(!is_census_for(member, "ert_census-e1.csv", None));
+            assert!(!is_census_for(
+                member,
+                "export_election_event-e1.json",
+                declared
+            ));
+        }
+    }
+
+    #[test]
+    fn the_declared_ert_census_is_read_from_the_signed_companion() {
+        let with_ert = manifest(serde_json::json!([
+            {
+                "role": "ert",
+                "external_id": "ov-2028-ert",
+                "display_name_suffix": "ERT",
+                "census": {"member": "ert_census-e1.csv", "sha256": "ab".repeat(32)}
+            }
+        ]));
+        assert_eq!(declared_ert_census(&with_ert), Some("ert_census-e1.csv"));
+        let final_test = manifest(serde_json::json!([
+            {"role": "final-test", "external_id": "ov-2028-tfl"}
+        ]));
+        assert_eq!(declared_ert_census(&final_test), None);
     }
 
     #[test]
