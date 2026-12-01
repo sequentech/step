@@ -766,6 +766,18 @@ const basqueTranslation: TranslationType = {
                     },
                 },
                 "package": {
+                    "companion-of-companion": {
+                        lead: "Lagun-gertaera duen azken proba",
+                        text: "Lagun-gertaera duen azken proba — {{external_id}} azken proba baten izena du; beraz, ezin du lagun-gertaerarik adierazi.",
+                    },
+                    "companion-duplicate-role": {
+                        lead: "Lagun-gertaera bi aldiz adierazita",
+                        text: "Lagun-gertaera bi aldiz adierazita — konfigurazioak {{role}} lagun-gertaera bat baino gehiago adierazten du.",
+                    },
+                    "companion-external-id": {
+                        lead: "Lagun-gertaeraren kanpo-ID okerra",
+                        text: "Lagun-gertaeraren kanpo-ID okerra — lagun-gertaerak {{expected}} izan behar du, eta konfigurazioak {{actual}} dio.",
+                    },
                     "ambiguous-signature-member": {
                         lead: "Sinadura-fitxategi anbiguoa",
                         text: "Sinadura-fitxategi anbiguoa — {{file}} fitxategiak sinadura-fitxategiaren izen zehatza izan behar du, eta paketearen erroan egon behar du.",

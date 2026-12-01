@@ -772,6 +772,18 @@ const frenchTranslation: TranslationType = {
                     },
                 },
                 "package": {
+                    "companion-of-companion": {
+                        lead: "Un test final avec un événement compagnon",
+                        text: "Un test final avec un événement compagnon — {{external_id}} porte le nom d'un test final : il ne peut donc pas déclarer d'événement compagnon.",
+                    },
+                    "companion-duplicate-role": {
+                        lead: "Compagnon déclaré deux fois",
+                        text: "Compagnon déclaré deux fois — la configuration déclare plus d'un événement compagnon {{role}}.",
+                    },
+                    "companion-external-id": {
+                        lead: "ID externe du compagnon incorrect",
+                        text: "ID externe du compagnon incorrect — l'événement compagnon doit être {{expected}}, et la configuration indique {{actual}}.",
+                    },
                     "ambiguous-signature-member": {
                         lead: "Fichier de signature ambigu",
                         text: "Fichier de signature ambigu — {{file}} doit porter le nom exact du fichier de signature et se trouver à la racine du paquet.",
