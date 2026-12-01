@@ -29,7 +29,14 @@ jest.mock("@apollo/client", () => ({
 jest.mock("react-i18next", () => ({useTranslation: () => ({t: mockT, i18n: {language: "en"}})}))
 jest.mock("@/hooks/useAliasRenderer", () => ({useAliasRenderer: () => () => "El1"}))
 jest.mock("@/providers/TenantContextProvider", () => ({useTenantStore: () => ["tenant"]}))
-jest.mock("@/components/election/SelectElection", () => ({__esModule: true, default: () => null}))
+const mockSelectElection = jest.fn()
+jest.mock("@/components/election/SelectElection", () => ({
+    __esModule: true,
+    default: (props: unknown) => {
+        mockSelectElection(props)
+        return null
+    },
+}))
 jest.mock("react-admin", () => ({
     Create: ({children}: React.PropsWithChildren) => children,
     SimpleForm: ({
@@ -70,6 +77,7 @@ beforeEach(() => {
     mockElectionEvent = undefined
     mockSave.mockClear()
     mockNotify.mockClear()
+    mockSelectElection.mockClear()
 })
 /** The scheduled time, entered as a wall time in the row's zone (UTC: nothing is configured). */
 const enterTime = (local = "2027-01-01T12:00") =>
@@ -99,6 +107,29 @@ it("schedules only the event-wide end from the lockdown banner and shows a serve
             eventProcessor: "END_LOCKDOWN_PERIOD",
         }),
     })
+})
+
+it.each([
+    EventProcessors.ALLOW_INIT_REPORT,
+    EventProcessors.ALLOW_VOTING_PERIOD_END,
+    EventProcessors.ALLOW_TALLY,
+    EventProcessors.START_READINESS_TEST,
+    EventProcessors.END_FINAL_TESTING,
+    EventProcessors.START_TEST_VOTING,
+])("schedules %s for every election of the event when no election is chosen", async (processor) => {
+    render(React.createElement(CreateEvent, props))
+    fireEvent.mouseDown(screen.getByRole("combobox", {name: "eventsScreen.eventType.label"}))
+    fireEvent.click(await screen.findByRole("option", {name: `eventsScreen.eventType.${processor}`}))
+    expect(mockSelectElection).toHaveBeenLastCalledWith(
+        expect.objectContaining({isRequired: false, value: null})
+    )
+    enterTime()
+    fireEvent.click(screen.getByText("Save"))
+    await waitFor(() =>
+        expect(mockSave).toHaveBeenCalledWith({
+            variables: expect.objectContaining({electionId: null, eventProcessor: processor}),
+        })
+    )
 })
 
 it("keeps the ordinary schedule error message and leaves the editor open on a refusal", async () => {

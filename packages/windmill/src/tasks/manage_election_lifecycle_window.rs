@@ -3,19 +3,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Scheduled lifecycle windows (VOTE-LIFECYCLE): a readiness test, final
-//! testing or test voting window opens or closes for one election at the
-//! Post's local time. The scheduler only records the window's state in
+//! testing or test voting window opens or closes for one election, or for
+//! each election of the event when none is chosen, at the Post's local time. The scheduler only records the window's state in
 //! `election.status.lifecycle_windows` and logs it; what a window enables
 //! belongs to the readiness and test voting features.
 
-use crate::postgres::election::{get_election_by_id, update_election_voting_status};
+use crate::postgres::election::{get_election_by_id, get_elections, update_election_voting_status};
 use crate::postgres::election_event::get_election_event_by_id;
+use crate::postgres::election_initialization::set_scheduled_event_annotation;
 use crate::postgres::scheduled_event::*;
 use crate::services::pg_lock::PgLock;
 use crate::services::providers::transactions_provider::provide_hasura_transaction;
 use crate::services::signing::actions::voting::SCHEDULER;
 use crate::services::signing::log::{stage, Actor, LogScope, LogStep, SystemOutcome};
-use crate::tasks::scheduled_events::fires_later;
+use crate::tasks::scheduled_events::{elections_with_own_row, fires_later};
 use crate::types::error::Result;
 use anyhow::{anyhow, Context, Result as AnyhowResult};
 use celery::error::TaskError;
@@ -25,10 +26,13 @@ use electoral_log::messages::newtypes::SigningStatementKind;
 use sequent_core::ballot::{ElectionStatus, LifecycleWindow, LifecycleWindowState};
 use sequent_core::serialization::deserialize_with_path::deserialize_value;
 use sequent_core::services::date::ISO8601;
+use sequent_core::types::hasura::core::Election;
 use sequent_core::types::scheduled_event::*;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::BTreeMap;
-use tracing::{info, instrument, warn};
+use std::collections::{BTreeMap, HashSet};
+use std::sync::{Arc, Mutex};
+use tracing::{error, info, instrument, warn};
 use uuid::Uuid;
 
 /// The window a processor switches, and to what.
@@ -74,6 +78,213 @@ pub fn set_window(
         .insert(window, state)
 }
 
+/// The annotation naming the elections an event-wide window change could not
+/// change at its scheduled time, and why. A retry of that time changes only
+/// those elections, so one already changed is never changed again by a later
+/// tick (for example after the window was closed in the meantime).
+pub const FAILED_ELECTIONS_ANNOTATION: &str = "lifecycle_window_failed";
+
+/// What [`FAILED_ELECTIONS_ANNOTATION`] keeps: the scheduled time that
+/// failed, and the elections that failed it.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct FailedElections {
+    pub scheduled_date: Option<String>,
+    pub elections: Vec<FailedElection>,
+}
+
+/// One election an event-wide window change could not change.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct FailedElection {
+    pub election_id: String,
+    pub error: String,
+}
+
+/// The elections an earlier attempt of the row's current time failed, if
+/// there was one. An attempt of another time (the row was moved since) does
+/// not narrow the new one.
+pub fn failed_before(scheduled_event: &ScheduledEvent) -> AnyhowResult<Option<HashSet<String>>> {
+    let Some(value) = scheduled_event
+        .annotations
+        .as_ref()
+        .and_then(|annotations| annotations.get(FAILED_ELECTIONS_ANNOTATION))
+        .filter(|value| !value.is_null())
+    else {
+        return Ok(None);
+    };
+    let failed: FailedElections = serde_json::from_value(value.clone())
+        .with_context(|| "Unreadable failed elections annotation")?;
+    let scheduled_date = scheduled_event
+        .cron_config
+        .as_ref()
+        .and_then(|cron| cron.scheduled_date.clone());
+    Ok((failed.scheduled_date == scheduled_date).then(|| {
+        failed
+            .elections
+            .into_iter()
+            .map(|failed| failed.election_id)
+            .collect()
+    }))
+}
+
+/// The elections an event-wide window change applies to: the event's own
+/// (never another event's), less those with an active row of their own for
+/// the same change, which decides for them; on a retry, only those that
+/// failed before.
+pub fn event_wide_targets<'a>(
+    elections: &'a [Election],
+    election_event_id: &str,
+    own_rows: &HashSet<String>,
+    retry_only: Option<&HashSet<String>>,
+) -> Vec<&'a Election> {
+    elections
+        .iter()
+        .filter(|election| election.election_event_id == election_event_id)
+        .filter(|election| !own_rows.contains(&election.id))
+        .filter(|election| retry_only.map_or(true, |retry| retry.contains(&election.id)))
+        .collect()
+}
+
+/// Runs `apply` for every target in turn. A failing target doesn't stop the
+/// others; answers the ones that failed, with why.
+pub async fn apply_each<'a, T, F, Fut>(targets: T, mut apply: F) -> Vec<FailedElection>
+where
+    T: IntoIterator<Item = &'a str>,
+    F: FnMut(&'a str) -> Fut,
+    Fut: std::future::Future<Output = AnyhowResult<()>>,
+{
+    let mut failed = Vec::new();
+    for election_id in targets {
+        if let Err(err) = apply(election_id).await {
+            failed.push(FailedElection {
+                election_id: election_id.to_owned(),
+                error: format!("{err:#}"),
+            });
+        }
+    }
+    failed
+}
+
+const ELECTION_SAVEPOINT: &str = "lifecycle_window_election";
+
+/// Changes the window of one election, in a savepoint so a failure leaves
+/// the transaction usable for the other elections of an event-wide change.
+async fn apply_in_savepoint(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    scheduled_event: &ScheduledEvent,
+    window: LifecycleWindow,
+    state: LifecycleWindowState,
+    election_id: &str,
+) -> AnyhowResult<()> {
+    hasura_transaction
+        .batch_execute(&format!("SAVEPOINT {ELECTION_SAVEPOINT}"))
+        .await?;
+    match apply_window(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        scheduled_event,
+        window,
+        state,
+        election_id,
+    )
+    .await
+    {
+        Ok(()) => {
+            hasura_transaction
+                .batch_execute(&format!("RELEASE SAVEPOINT {ELECTION_SAVEPOINT}"))
+                .await?;
+            Ok(())
+        }
+        Err(err) => {
+            hasura_transaction
+                .batch_execute(&format!(
+                    "ROLLBACK TO SAVEPOINT {ELECTION_SAVEPOINT}; RELEASE SAVEPOINT {ELECTION_SAVEPOINT}"
+                ))
+                .await?;
+            Err(err)
+        }
+    }
+}
+
+/// Opens or closes `window` of one election, and logs it. A window already in
+/// `state` is left alone and not logged again, so a retry is harmless.
+async fn apply_window(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    scheduled_event: &ScheduledEvent,
+    window: LifecycleWindow,
+    state: LifecycleWindowState,
+    election_id: &str,
+) -> AnyhowResult<()> {
+    let Some(election) = get_election_by_id(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        election_id,
+    )
+    .await
+    .with_context(|| "Error obtaining election by id")?
+    else {
+        return Err(anyhow!("Election not found"));
+    };
+    let mut status: ElectionStatus = match election.status.clone() {
+        Some(value) => deserialize_value(value)?,
+        None => ElectionStatus::default(),
+    };
+    let previous = set_window(&mut status, window, state);
+    if previous == Some(state) {
+        info!("The {window} window of election {election_id} is already {state}");
+        return Ok(());
+    }
+    update_election_voting_status(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        election_id,
+        serde_json::to_value(&status)?,
+    )
+    .await?;
+    let cron = scheduled_event.cron_config.clone().unwrap_or_default();
+    stage(
+        hasura_transaction,
+        &LogStep {
+            kind: SigningStatementKind::LifecycleWindowChanged,
+            user: Actor {
+                user_id: SCHEDULER.to_owned(),
+                username: SCHEDULER.to_owned(),
+            },
+            system: SystemOutcome::Info,
+            scope: LogScope {
+                tenant_id: Uuid::parse_str(tenant_id)?,
+                election_event_id: Uuid::parse_str(election_event_id)?,
+                election_id: Some(Uuid::parse_str(election_id)?),
+                area_id: None,
+            },
+            description: window_description(window, state),
+            details: json!({
+                "window": window,
+                "state": state,
+                "previous": previous,
+                "election_id": election_id,
+                "scheduled_event_id": scheduled_event.id,
+                "event_processor": scheduled_event.event_processor,
+                "scheduled_date": cron.scheduled_date,
+                "local": cron.local,
+                "timezone": cron.timezone,
+            }),
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+/// Opens or closes the window of the row's election or, for a row without
+/// one, of each of the event's elections. Answers the elections an
+/// event-wide row could not change: they are kept on the row, which stays
+/// due so a later tick retries them (and only them); the others are kept.
 #[instrument(skip(hasura_transaction), err)]
 pub async fn manage_election_lifecycle_window_wrapped(
     hasura_transaction: &Transaction<'_>,
@@ -81,7 +292,7 @@ pub async fn manage_election_lifecycle_window_wrapped(
     election_event_id: &str,
     scheduled_event_id: &str,
     election_id: Option<&str>,
-) -> AnyhowResult<()> {
+) -> AnyhowResult<Vec<FailedElection>> {
     // Re-read only after the editor's transaction has released the schedule.
     lock_scheduled_event(
         hasura_transaction,
@@ -95,7 +306,7 @@ pub async fn manage_election_lifecycle_window_wrapped(
         .is_archived
     {
         info!("Skipping scheduled transition {scheduled_event_id}: the event is archived");
-        return Ok(());
+        return Ok(vec![]);
     }
 
     let Some(scheduled_event) = find_scheduled_event_by_id(
@@ -113,21 +324,45 @@ pub async fn manage_election_lifecycle_window_wrapped(
     };
     if fires_later(&scheduled_event, Utc::now()) {
         info!("Scheduled event {scheduled_event_id} was moved to a later time; it runs then");
-        return Ok(());
+        return Ok(vec![]);
     }
-    let window = scheduled_event
+    // The task runs the scope the row had when it was queued; a row that no
+    // longer has it waits for the tick that queues its current one.
+    let row_election_id = scheduled_event
+        .event_payload
+        .as_ref()
+        .and_then(|payload| payload.get("election_id"))
+        .and_then(|target| target.as_str());
+    if row_election_id != election_id {
+        return Err(anyhow!(
+            "The queued lifecycle window no longer has the scheduled event's election"
+        ));
+    }
+    let Some((window, state)) = scheduled_event
         .event_processor
         .as_ref()
-        .and_then(lifecycle_window);
-    let (Some((window, state)), Some(election_id)) = (window, election_id) else {
+        .and_then(lifecycle_window)
+    else {
         // Saving refuses these; one written another way is reported and
         // marked done so it doesn't run again.
         warn!(
-            "Scheduled event {scheduled_event_id} ({:?}) isn't a lifecycle window of an election",
+            "Scheduled event {scheduled_event_id} ({:?}) isn't a lifecycle window",
             scheduled_event.event_processor
         );
         stop_scheduled_event(hasura_transaction, tenant_id, scheduled_event_id).await?;
-        return Ok(());
+        return Ok(vec![]);
+    };
+
+    let Some(election_id) = election_id else {
+        return apply_event_wide(
+            hasura_transaction,
+            tenant_id,
+            election_event_id,
+            &scheduled_event,
+            window,
+            state,
+        )
+        .await;
     };
     // The election's status is read and written below.
     lock_elections(
@@ -137,69 +372,122 @@ pub async fn manage_election_lifecycle_window_wrapped(
         Some(election_id),
     )
     .await?;
-    let Some(election) = get_election_by_id(
+    apply_window(
         hasura_transaction,
         tenant_id,
         election_event_id,
+        &scheduled_event,
+        window,
+        state,
         election_id,
     )
-    .await
-    .with_context(|| "Error obtaining election by id")?
-    else {
-        return Err(anyhow!("Election not found"));
-    };
-    let mut status: ElectionStatus = match election.status.clone() {
-        Some(value) => deserialize_value(value)?,
-        None => ElectionStatus::default(),
-    };
-    let previous = set_window(&mut status, window, state);
-    if previous != Some(state) {
-        update_election_voting_status(
-            hasura_transaction,
-            tenant_id,
-            election_event_id,
-            election_id,
-            serde_json::to_value(&status)?,
-        )
-        .await?;
-        let cron = scheduled_event.cron_config.clone().unwrap_or_default();
-        stage(
-            hasura_transaction,
-            &LogStep {
-                kind: SigningStatementKind::LifecycleWindowChanged,
-                user: Actor {
-                    user_id: SCHEDULER.to_owned(),
-                    username: SCHEDULER.to_owned(),
-                },
-                system: SystemOutcome::Info,
-                scope: LogScope {
-                    tenant_id: Uuid::parse_str(tenant_id)?,
-                    election_event_id: Uuid::parse_str(election_event_id)?,
-                    election_id: Some(Uuid::parse_str(election_id)?),
-                    area_id: None,
-                },
-                description: window_description(window, state),
-                details: json!({
-                    "window": window,
-                    "state": state,
-                    "previous": previous,
-                    "election_id": election_id,
-                    "scheduled_event_id": scheduled_event_id,
-                    "event_processor": scheduled_event.event_processor,
-                    "scheduled_date": cron.scheduled_date,
-                    "local": cron.local,
-                    "timezone": cron.timezone,
-                }),
-            },
-        )
-        .await?;
-    } else {
-        info!("The {window} window of election {election_id} is already {state}");
-    }
+    .await?;
     stop_scheduled_event(hasura_transaction, tenant_id, scheduled_event_id)
         .await
         .with_context(|| "Error stopping scheduled event")?;
-    Ok(())
+    Ok(vec![])
+}
+
+/// An event-wide window change: each of the event's elections without a row
+/// of its own changes as if it had been scheduled for it alone.
+async fn apply_event_wide(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    scheduled_event: &ScheduledEvent,
+    window: LifecycleWindow,
+    state: LifecycleWindowState,
+) -> AnyhowResult<Vec<FailedElection>> {
+    let event_processor = scheduled_event
+        .event_processor
+        .clone()
+        .ok_or_else(|| anyhow!("Missing event processor"))?;
+    // Every election's status is read and written below.
+    lock_elections(hasura_transaction, tenant_id, election_event_id, None).await?;
+    let own_rows = elections_with_own_row(
+        &find_scheduled_event_by_election_event_id(
+            hasura_transaction,
+            tenant_id,
+            election_event_id,
+        )
+        .await?,
+        tenant_id,
+        election_event_id,
+        &event_processor,
+    );
+    let retry_only = failed_before(scheduled_event)?;
+    let elections = get_elections(hasura_transaction, tenant_id, election_event_id).await?;
+    let targets = event_wide_targets(
+        &elections,
+        election_event_id,
+        &own_rows,
+        retry_only.as_ref(),
+    );
+    info!(
+        "Changing the {window} window to {state} for {} elections of event {election_event_id}",
+        targets.len()
+    );
+    let failed = apply_each(
+        targets.into_iter().map(|election| election.id.as_str()),
+        |election_id| {
+            apply_in_savepoint(
+                hasura_transaction,
+                tenant_id,
+                election_event_id,
+                scheduled_event,
+                window,
+                state,
+                election_id,
+            )
+        },
+    )
+    .await;
+
+    let scheduled_event_uuid = Uuid::parse_str(&scheduled_event.id)?;
+    if failed.is_empty() {
+        set_scheduled_event_annotation(
+            hasura_transaction,
+            scheduled_event_uuid,
+            FAILED_ELECTIONS_ANNOTATION,
+            &serde_json::Value::Null,
+        )
+        .await?;
+        stop_scheduled_event(hasura_transaction, tenant_id, &scheduled_event.id)
+            .await
+            .with_context(|| "Error stopping scheduled event")?;
+    } else {
+        // The row stays due: the next tick retries these elections only.
+        set_scheduled_event_annotation(
+            hasura_transaction,
+            scheduled_event_uuid,
+            FAILED_ELECTIONS_ANNOTATION,
+            &serde_json::to_value(FailedElections {
+                scheduled_date: scheduled_event
+                    .cron_config
+                    .as_ref()
+                    .and_then(|cron| cron.scheduled_date.clone()),
+                elections: failed.clone(),
+            })?,
+        )
+        .await?;
+    }
+    Ok(failed)
+}
+
+/// What an event-wide change that failed for some elections reports, once
+/// the others are saved.
+pub fn partial_failure(scheduled_event_id: &str, failed: &[FailedElection]) -> Option<String> {
+    (!failed.is_empty()).then(|| {
+        let elections = failed
+            .iter()
+            .map(|failed| format!("{} ({})", failed.election_id, failed.error))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "Scheduled event {scheduled_event_id} could not change the lifecycle window of {} election(s); it will be retried for them only: {elections}",
+            failed.len()
+        )
+    })
 }
 
 #[instrument(err)]
@@ -222,20 +510,25 @@ pub async fn manage_election_lifecycle_window(
     .await
     .with_context(|| "Error acquiring pglock")?;
 
+    // The elections that failed are reported once the others are committed.
+    let failed: Arc<Mutex<Vec<FailedElection>>> = Arc::default();
     let res = provide_hasura_transaction(|hasura_transaction| {
         let tenant_id = tenant_id.clone();
         let election_event_id = election_event_id.clone();
         let scheduled_event_id = scheduled_event_id.clone();
         let election_id = election_id.clone();
+        let failed = failed.clone();
         Box::pin(async move {
-            manage_election_lifecycle_window_wrapped(
+            let outcome = manage_election_lifecycle_window_wrapped(
                 hasura_transaction,
                 &tenant_id,
                 &election_event_id,
                 &scheduled_event_id,
                 election_id.as_deref(),
             )
-            .await
+            .await?;
+            *failed.lock().map_err(|_| anyhow!("poisoned"))? = outcome;
+            Ok(())
         })
     })
     .await;
@@ -246,7 +539,13 @@ pub async fn manage_election_lifecycle_window(
         .await
         .with_context(|| "Error releasing pglock")?;
 
-    Ok(res?)
+    res?;
+    let failed = failed.lock().map_err(|_| anyhow!("poisoned"))?.clone();
+    if let Some(report) = partial_failure(&scheduled_event_id, &failed) {
+        error!("{report}");
+        return Err(anyhow!(report).into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -320,5 +619,147 @@ mod lifecycle_window_tests {
             .unwrap()
             .get("lifecycle_windows")
             .is_none());
+    }
+
+    const EVENT: &str = "event";
+
+    fn election(id: &str, event: &str) -> Election {
+        serde_json::from_value(json!({
+            "id": id, "tenant_id": "tenant", "election_event_id": event,
+        }))
+        .unwrap()
+    }
+
+    fn ids(targets: Vec<&Election>) -> Vec<&str> {
+        targets.into_iter().map(|e| e.id.as_str()).collect()
+    }
+
+    fn row(scheduled_date: &str, annotations: Option<serde_json::Value>) -> ScheduledEvent {
+        ScheduledEvent {
+            id: "row".into(),
+            tenant_id: Some("tenant".into()),
+            election_event_id: Some(EVENT.into()),
+            created_at: None,
+            stopped_at: None,
+            archived_at: None,
+            labels: None,
+            annotations,
+            event_processor: Some(EventProcessors::START_TEST_VOTING),
+            cron_config: Some(CronConfig {
+                scheduled_date: Some(scheduled_date.into()),
+                ..Default::default()
+            }),
+            event_payload: Some(json!({"election_id": null})),
+            task_id: None,
+        }
+    }
+
+    #[test]
+    fn an_event_wide_window_targets_every_election_of_its_own_event_only() {
+        let elections = [
+            election("a", EVENT),
+            election("other-event", "another-event"),
+            election("b", EVENT),
+        ];
+        assert_eq!(
+            ids(event_wide_targets(&elections, EVENT, &HashSet::new(), None)),
+            vec!["a", "b"]
+        );
+        // No elections: nothing to change.
+        assert!(event_wide_targets(&[], EVENT, &HashSet::new(), None).is_empty());
+        // A single election.
+        assert_eq!(
+            ids(event_wide_targets(&elections[..1], EVENT, &HashSet::new(), None)),
+            vec!["a"]
+        );
+    }
+
+    #[test]
+    fn an_election_with_its_own_row_is_left_to_it() {
+        let elections = [election("a", EVENT), election("b", EVENT)];
+        let own = HashSet::from(["a".to_string()]);
+        assert_eq!(ids(event_wide_targets(&elections, EVENT, &own, None)), vec!["b"]);
+    }
+
+    #[test]
+    fn a_retry_changes_only_the_elections_that_failed() {
+        let elections = [election("a", EVENT), election("b", EVENT), election("c", EVENT)];
+        let failed = HashSet::from(["b".to_string(), "other-event".to_string()]);
+        assert_eq!(
+            ids(event_wide_targets(&elections, EVENT, &HashSet::new(), Some(&failed))),
+            vec!["b"]
+        );
+    }
+
+    #[test]
+    fn failures_narrow_only_a_retry_of_the_same_time() {
+        let at = "2028-03-01T09:00:00+08:00";
+        let annotation = |date: &str| {
+            Some(json!({
+                FAILED_ELECTIONS_ANNOTATION: serde_json::to_value(FailedElections {
+                    scheduled_date: Some(date.into()),
+                    elections: vec![FailedElection {
+                        election_id: "b".into(),
+                        error: "boom".into(),
+                    }],
+                })
+                .unwrap()
+            }))
+        };
+        assert_eq!(
+            failed_before(&row(at, annotation(at))).unwrap(),
+            Some(HashSet::from(["b".to_string()]))
+        );
+        // The row was moved to another time since: every election runs.
+        assert_eq!(
+            failed_before(&row("2028-03-02T09:00:00+08:00", annotation(at))).unwrap(),
+            None
+        );
+        // A first attempt, or one that succeeded.
+        assert_eq!(failed_before(&row(at, None)).unwrap(), None);
+        assert_eq!(
+            failed_before(&row(at, Some(json!({FAILED_ELECTIONS_ANNOTATION: null})))).unwrap(),
+            None
+        );
+        // An unreadable annotation fails closed rather than changing every election.
+        assert!(failed_before(&row(at, Some(json!({FAILED_ELECTIONS_ANNOTATION: 1})))).is_err());
+    }
+
+    #[tokio::test]
+    async fn one_failing_election_does_not_stop_the_others_and_is_reported() {
+        let mut applied = Vec::new();
+        let failed = apply_each(["a", "b", "c"], |election_id| {
+            applied.push(election_id);
+            async move {
+                if election_id == "b" {
+                    Err(anyhow!("unreadable status"))
+                } else {
+                    Ok(())
+                }
+            }
+        })
+        .await;
+        assert_eq!(applied, vec!["a", "b", "c"]);
+        assert_eq!(
+            failed,
+            vec![FailedElection {
+                election_id: "b".into(),
+                error: "unreadable status".into(),
+            }]
+        );
+        let report = partial_failure("row", &failed).unwrap();
+        assert!(report.contains("1 election(s)"), "{report}");
+        assert!(report.contains("b (unreadable status)"), "{report}");
+        assert_eq!(partial_failure("row", &[]), None);
+    }
+
+    #[test]
+    fn a_window_already_in_its_state_is_unchanged_so_a_retry_is_harmless() {
+        let mut status = ElectionStatus::default();
+        set_window(&mut status, LifecycleWindow::TEST_VOTING, LifecycleWindowState::OPEN);
+        assert_eq!(
+            set_window(&mut status, LifecycleWindow::TEST_VOTING, LifecycleWindowState::OPEN),
+            Some(LifecycleWindowState::OPEN)
+        );
     }
 }

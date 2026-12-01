@@ -90,7 +90,8 @@ pub enum ScheduleRowError {
     /// The type applies to the whole event only (`ALL`), such as the end of
     /// enrollment.
     EventWideOnly,
-    /// The type applies to one election only, such as a test-voting window.
+    /// No longer reported: every election-scoped type may apply to all the
+    /// event's elections (`ALL`). Kept so stored previews still read.
     ElectionOnly,
     /// `local_date_time` isn't `YYYY-MM-DD HH:MM` (seconds optional).
     InvalidDateTime,
@@ -332,19 +333,6 @@ pub fn is_schedulable(processor: &EventProcessors) -> bool {
 /// for the event at once).
 pub fn is_event_wide_only(processor: &EventProcessors) -> bool {
     matches!(processor, EventProcessors::END_ENROLLMENT_PERIOD) || is_lockdown_processor(processor)
-}
-
-/// Types that apply to one election only (the lifecycle windows).
-pub fn is_election_only(processor: &EventProcessors) -> bool {
-    matches!(
-        processor,
-        EventProcessors::START_READINESS_TEST
-            | EventProcessors::END_READINESS_TEST
-            | EventProcessors::START_FINAL_TESTING
-            | EventProcessors::END_FINAL_TESTING
-            | EventProcessors::START_TEST_VOTING
-            | EventProcessors::END_TEST_VOTING
-    )
 }
 
 fn opens_or_closes_voting(processor: &EventProcessors) -> bool {
@@ -613,9 +601,6 @@ pub fn parse_schedule(
             None => fail(ScheduleRowError::UnknownEventType, &mut error),
             Some(processor) if election.is_some() && is_event_wide_only(processor) => {
                 fail(ScheduleRowError::EventWideOnly, &mut error)
-            }
-            Some(processor) if event_wide && is_election_only(processor) => {
-                fail(ScheduleRowError::ElectionOnly, &mut error)
             }
             Some(_) => {}
         }
