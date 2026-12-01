@@ -53,6 +53,22 @@ query ($eventId: String) {
   }
 }"""
 
+# The selection root the admin portal's EditUserForm sends
+# (packages/admin-portal/src/queries/EditUser.ts).
+EDIT_USER = """
+mutation ($body: EditUsersInput!) {
+  edit_user(body: $body) {
+    user { id first_name attributes }
+    task_execution { id }
+  }
+}"""
+
+# A voter's identity document, as the biometric enrollment stores it.
+ID_CARD_TYPE = "sequent.read-only.id-card-type"
+ID_CARD_NUMBER = "sequent.read-only.id-card-number"
+ID_CARD_VERIFIED = "sequent.read-only.id-card-number-validated"
+IDENTITY_DOCUMENT = (ID_CARD_TYPE, ID_CARD_NUMBER, ID_CARD_VERIFIED)
+
 
 class State:
     """What earlier journeys produced; `passed` names the journeys that passed."""
@@ -3484,3 +3500,140 @@ class BackendJourneys(unittest.TestCase):
         )
         self.assertEqual(Http().get(browser_url + "/health").json()["failures"], [])
         self.passed("sealed keys tallied")
+
+    def test_g_voter_edit_keeps_identity_document(self):
+        """Saving a voter edit of another field keeps its passport ID, type and verification.
+
+        Drives the admin portal's request through real Hasura `edit_user`,
+        Harvest /edit-user and Keycloak (meta#15509). Runs last: the extra
+        voter would change the voter counts earlier journeys check.
+        """
+        self.requires("journey 2")
+        realm = event_realm(self.state.event_id)
+
+        # The fixture realm does not declare the identity attributes and has
+        # no unmanaged-attribute policy, so Keycloak would drop them. Declare
+        # them admin-only, as the biometric preset does, without the
+        # `sequent.secret` annotation, and restore the profile afterwards.
+        original_profile = self.keycloak.admin("GET", f"{realm}/users/profile")
+        profile = copy.deepcopy(original_profile)
+        declared = {attribute["name"] for attribute in profile["attributes"]}
+        for name in IDENTITY_DOCUMENT:
+            if name not in declared:
+                profile["attributes"].append(
+                    {
+                        "name": name,
+                        "displayName": name,
+                        "permissions": {"view": ["admin"], "edit": ["admin"]},
+                        "multivalued": False,
+                    }
+                )
+        self.keycloak.admin("PUT", f"{realm}/users/profile", profile)
+
+        # A synthetic voter with a stored, verified passport (no real data).
+        username = f"e2e-idkeep-{self.tag}"
+        email = f"{username}@example.invalid"
+        stored = {
+            ID_CARD_TYPE: ["Passport"],
+            ID_CARD_NUMBER: [f"TEST-ONLY-{self.tag}"],
+            ID_CARD_VERIFIED: ["VERIFIED"],
+            "area-id": [self.state.areas["A"]],
+            "authorized-election-ids": [f"e2e-main-{self.tag}"],
+        }
+        user_id = None
+        try:
+            self.keycloak.admin(
+                "POST",
+                f"{realm}/users",
+                {
+                    "username": username,
+                    "enabled": True,
+                    "email": email,
+                    "firstName": "Before",
+                    "lastName": "Synthetic",
+                    "attributes": stored,
+                },
+                expect=(201,),
+            )
+            user = self.keycloak.user(realm, username)
+            user_id = user["id"]
+            # Precondition: Keycloak stored the declared identity attributes.
+            for name in IDENTITY_DOCUMENT:
+                self.assertEqual(user["attributes"].get(name), stored[name], name)
+
+            api = Hasura(token=self.admin_token(), role="voter-write")
+
+            def edit(**body):
+                result = api.query(
+                    EDIT_USER,
+                    {
+                        "body": {
+                            "tenant_id": TENANT_ID,
+                            "election_event_id": self.state.event_id,
+                            "user_id": user_id,
+                            "enabled": True,
+                            **body,
+                        }
+                    },
+                )["edit_user"]
+                # The fixture event is not a Datafix event: the save is synchronous.
+                self.assertIsNone(result["task_execution"])
+                self.assertEqual(result["user"]["id"], user_id)
+                return self.keycloak.user(realm, username)
+
+            # The form's request for a secret ID: the ID is left out of
+            # `attributes` and nothing is in `secret_attributes`.
+            saved = edit(
+                first_name="After",
+                last_name="Synthetic",
+                email=email,
+                attributes={
+                    "area-id": stored["area-id"],
+                    "authorized-election-ids": stored["authorized-election-ids"],
+                    ID_CARD_VERIFIED: stored[ID_CARD_VERIFIED],
+                },
+                secret_attributes={},
+            )
+            self.assertEqual(saved["firstName"], "After")
+            for name in IDENTITY_DOCUMENT:
+                self.assertEqual(saved["attributes"].get(name), stored[name], name)
+
+            # The form's request for a plaintext ID: every stored attribute is
+            # sent back as saved (Harvest refuses any tenant-id in the body).
+            echoed = {
+                name: values
+                for name, values in saved["attributes"].items()
+                if name != "tenant-id"
+            }
+            saved = edit(first_name="Again", attributes=echoed, secret_attributes={})
+            self.assertEqual(saved["firstName"], "Again")
+            for name in IDENTITY_DOCUMENT:
+                self.assertEqual(saved["attributes"].get(name), stored[name], name)
+
+            # An explicit ID change stores the new number and keeps the type.
+            # Whether a change should also reset the verification is an open
+            # product question (meta#15509); this only checks that the save
+            # stores the flag the form sent.
+            changed = [f"TEST-ONLY-NEW-{self.tag}"]
+            saved = edit(
+                attributes={
+                    ID_CARD_NUMBER: changed,
+                    ID_CARD_VERIFIED: stored[ID_CARD_VERIFIED],
+                },
+                secret_attributes={},
+            )
+            self.assertEqual(saved["attributes"].get(ID_CARD_NUMBER), changed)
+            self.assertEqual(
+                saved["attributes"].get(ID_CARD_TYPE), stored[ID_CARD_TYPE]
+            )
+            self.assertEqual(
+                saved["attributes"].get(ID_CARD_VERIFIED), stored[ID_CARD_VERIFIED]
+            )
+            self.assertEqual(saved["firstName"], "Again")
+        finally:
+            if user_id is not None:
+                self.keycloak.admin(
+                    "DELETE", f"{realm}/users/{user_id}", expect=(204,)
+                )
+            self.keycloak.admin("PUT", f"{realm}/users/profile", original_profile)
+        self.passed("voter edit keeps identity document")
