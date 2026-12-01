@@ -12,9 +12,9 @@ use anyhow::{anyhow, Result};
 use deadpool_postgres::Transaction;
 use electoral_log::messages::newtypes::{ConfigurationDesignDigest, PublishedConfiguration};
 use sequent_core::ballot::BallotStyle;
-use sequent_core::election_config::design::{
-    check_approved_designs, DesignDigest, DesignKeys, DesignMismatch, RuntimeBaseline,
-};
+use sequent_core::election_config::design::{DesignDigest, DesignKeys, DesignMismatch};
+
+use super::runtime_baseline::{check_approved_designs, RuntimeBaseline};
 use sequent_core::serialization::deserialize_with_path::deserialize_str;
 use tracing::instrument;
 
@@ -43,6 +43,14 @@ impl DesignCheck {
     /// What the publication's electoral log entry says of the configuration:
     /// its revision, the manifest SHA-256 and the digest of each design
     /// published.
+    ///
+    /// `design_digests` are the manifest's **approved** design digests, which
+    /// a verifier compares with the package; they are not the raw digests of
+    /// the live ballot styles. When scheduled events changed the enrollment
+    /// or lockdown flags since signing, the digests recorded are those with
+    /// the two flags back at their signed values ([`check_approved_designs`]),
+    /// which are exactly the approved ones. The protected-action publication
+    /// digest over the actual data is separate and unchanged.
     pub fn published(self) -> PublishedConfiguration {
         PublishedConfiguration {
             external_id: self.external_id,
