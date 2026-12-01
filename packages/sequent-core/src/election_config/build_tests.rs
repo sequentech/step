@@ -5199,6 +5199,73 @@ fn a_blank_or_null_parameter_keeps_an_existing_events_mode() {
     }
 }
 
+// -- contest encryption policy --------------------------------------------
+
+/// The policy every ballot style of `bundle` carries, as the publication
+/// builder writes it.
+fn ballot_style_policies(
+    bundle: &Bundle,
+) -> Vec<Option<crate::ballot::ContestEncryptionPolicy>> {
+    use crate::election_config::preview::{
+        preview_publication, PreviewOptions,
+    };
+    let preview = preview_publication(bundle, &PreviewOptions::default())
+        .unwrap_or_else(|report| panic!("expected a preview, got:\n{report}"));
+    assert!(!preview.ballot_styles.is_empty());
+    preview
+        .ballot_styles
+        .iter()
+        .map(|style| {
+            style.election_event_presentation.as_ref().and_then(
+                |presentation| presentation.contest_encryption_policy.clone(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn an_event_that_names_no_contest_encryption_policy_encrypts_contests_apart() {
+    use crate::ballot::ContestEncryptionPolicy;
+
+    let bundle = built(&sound());
+    assert_eq!(
+        event_presentation(&bundle)["contest_encryption_policy"],
+        json!("single-contest")
+    );
+    assert!(
+        ballot_style_policies(&bundle)
+            .iter()
+            .all(|policy| *policy
+                == Some(ContestEncryptionPolicy::SINGLE_CONTEST))
+    );
+}
+
+#[test]
+fn a_multiple_contests_policy_in_a_continued_presentation_reaches_every_ballot_style(
+) {
+    use crate::ballot::ContestEncryptionPolicy;
+
+    // A workbook carries a presentation longer than a cell can hold in
+    // `presentation` and the `presentation+` columns after it.
+    let whole = r#"{"theme": "dark", "contest_encryption_policy": "multiple-contests"}"#;
+    let (head, tail) = whole.split_at(whole.find("multiple").unwrap());
+    let bundle = built(&with_event_columns(vec![
+        ("presentation", text(head)),
+        ("presentation+", text(tail)),
+    ]));
+
+    let presentation = event_presentation(&bundle);
+    assert_eq!(
+        presentation["contest_encryption_policy"],
+        json!("multiple-contests")
+    );
+    assert_eq!(presentation["theme"], json!("dark"));
+    assert!(ballot_style_policies(&bundle)
+        .iter()
+        .all(|policy| *policy
+            == Some(ContestEncryptionPolicy::MULTIPLE_CONTESTS)));
+}
+
 // -- what a pseudonymous default brings with it ---------------------------
 
 #[test]
