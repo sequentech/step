@@ -115,6 +115,13 @@ impl<'a> IdpMapperPolicy<'a> {
                 if config("target").trim().eq_ignore_ascii_case("USERNAME") {
                     return None;
                 }
+                // Without a table it stores the provider's value as is.
+                if config("lookup.table").trim().is_empty() {
+                    return self.attribute_rejection(
+                        config("target.attribute"),
+                        AttributeValues::FromProvider,
+                    );
+                }
                 // The values it can write: the table's and the default.
                 let values = format!("{}\n{}", config("lookup.table"), config("default.value"));
                 self.attribute_rejection(
@@ -282,6 +289,26 @@ mod tests {
                 ("on.miss", "DEFAULT"),
                 ("default.value", FOREIGN_AREA),
             ]
+        ))
+        .is_some());
+    }
+
+    #[test]
+    fn drops_a_claim_lookup_without_a_table() {
+        for table in ["", "  \n"] {
+            assert!(rejection(&mapper(
+                LOOKUP_MAPPER,
+                &[
+                    ("target.attribute", "area-id"),
+                    ("sources", "area"),
+                    ("lookup.table", table),
+                ]
+            ))
+            .is_some());
+        }
+        assert!(rejection(&mapper(
+            LOOKUP_MAPPER,
+            &[("target.attribute", "area-id"), ("sources", "area")]
         ))
         .is_some());
     }
