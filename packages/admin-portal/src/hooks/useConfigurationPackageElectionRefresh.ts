@@ -2,63 +2,109 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import {useCallback, useContext, useLayoutEffect, useRef} from "react"
+import {useCallback, useContext, useLayoutEffect} from "react"
+import {useApolloClient} from "@apollo/client"
+import {useQueryClient, type Query} from "@tanstack/react-query"
 import {AuthContext} from "@/providers/AuthContextProvider"
 import {useTenantStore} from "@/providers/TenantContextProvider"
+import {FETCH_ELECTIONS_TREE} from "@/queries/GetElectionEventsTree"
 
 const eventName = "sequent:configuration-package-election-imported"
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 interface ImportScope {
     tenantId: string
     actor: string
+    /** The events the verified receipt says were imported, companions included. */
+    electionEventIds?: string[]
 }
 
 export function notifyConfigurationPackageElectionImported(scope: ImportScope): void {
     window.dispatchEvent(new CustomEvent<ImportScope>(eventName, {detail: scope}))
 }
 
-/** Only the current operator's election queries should refresh. */
-export function useConfigurationPackageElectionRefresh(
-    refetch: () => Promise<unknown> | void
+/** Calls `onImported` for the current operator's own imports in the current tenant. */
+function useConfigurationPackageImport(
+    onImported: (scope: ImportScope) => Promise<unknown> | void
 ): void {
     const [tenantId] = useTenantStore()
     const {userId} = useContext(AuthContext)
     useLayoutEffect(() => {
         if (!tenantId || !userId) return
-        const onImported = (event: Event) => {
+        const listener = (event: Event) => {
             const scope = (event as CustomEvent<ImportScope>).detail
             if (scope?.tenantId === tenantId && scope.actor === userId) {
-                void refetch()?.catch(() => undefined)
+                void onImported(scope)?.catch(() => undefined)
             }
         }
-        window.addEventListener(eventName, onImported)
-        return () => window.removeEventListener(eventName, onImported)
-    }, [tenantId, userId, refetch])
+        window.addEventListener(eventName, listener)
+        return () => window.removeEventListener(eventName, listener)
+    }, [tenantId, userId, onImported])
 }
 
+/** Only the current operator's election queries should refresh. */
+export function useConfigurationPackageElectionRefresh(
+    refetch: () => Promise<unknown> | void
+): void {
+    const onImported = useCallback(() => refetch(), [refetch])
+    useConfigurationPackageImport(onImported)
+}
+
+/** The receipt's event ids, distinct and well formed; none from an older receipt. */
+const importedEventIds = (scope: ImportScope): string[] =>
+    Array.from(
+        new Set(
+            (Array.isArray(scope.electionEventIds) ? scope.electionEventIds : []).filter(
+                (id): id is string => typeof id === "string" && uuid.test(id)
+            )
+        )
+    )
+
+/** react-admin's getList of one of these events' elections, as the event page reads it. */
+const isElectionListOf =
+    (eventIds: string[]) =>
+    ({queryKey}: Query): boolean => {
+        const [resource, method, params] = queryKey as [unknown, unknown, any]
+        return (
+            resource === "sequent_backend_election" &&
+            method === "getList" &&
+            eventIds.includes(params?.filter?.election_event_id)
+        )
+    }
+
 /**
- * After a verified import, the event list and the elections tree of the event
- * expanded when Apply completes: the tree is a separate cached read, so
- * refreshing the list alone left new elections hidden until a reload. Each is
- * read again with the operator's own rights; nothing is widened.
+ * After a verified import, the event list plus the elections of exactly the
+ * events the receipt names, primary and companion alike, whether or not one is
+ * open now: the menu's elections tree is read again into the cache, and the
+ * event page's election lists are invalidated. An older receipt without ids
+ * refreshes only the list, never whatever happens to be selected. Every read
+ * keeps the operator's own rights.
  */
 export function useConfigurationPackageElectionTreeRefresh(
-    refetchEvents: () => Promise<unknown> | void,
-    expandedEventId: string | null | undefined,
-    refetchElections: (electionEventId: string) => Promise<unknown> | void
+    refetchEvents: () => Promise<unknown> | void
 ): void {
-    // The event expanded at completion, which may differ from the one at Apply.
-    const expanded = useRef(expandedEventId)
-    expanded.current = expandedEventId
-    const refresh = useCallback(() => {
-        const eventId = expanded.current
-        // A tree read that throws, even synchronously, must not cost the list its refresh.
-        const elections = eventId
-            ? Promise.resolve()
-                  .then(() => refetchElections(eventId))
-                  .catch(() => undefined)
-            : undefined
-        return Promise.all([refetchEvents(), elections])
-    }, [refetchEvents, refetchElections])
-    useConfigurationPackageElectionRefresh(refresh)
+    const client = useApolloClient()
+    const queryClient = useQueryClient()
+    const onImported = useCallback(
+        (scope: ImportScope) => {
+            const eventIds = importedEventIds(scope)
+            const trees = eventIds.map((electionEventId) =>
+                client
+                    .query({
+                        query: FETCH_ELECTIONS_TREE,
+                        variables: {tenantId: scope.tenantId, electionEventId},
+                        fetchPolicy: "network-only",
+                    })
+                    .catch(() => undefined)
+            )
+            const lists = eventIds.length
+                ? queryClient
+                      .invalidateQueries({predicate: isElectionListOf(eventIds)})
+                      .catch(() => undefined)
+                : undefined
+            return Promise.all([refetchEvents(), ...trees, lists])
+        },
+        [client, queryClient, refetchEvents]
+    )
+    useConfigurationPackageImport(onImported)
 }

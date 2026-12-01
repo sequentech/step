@@ -317,18 +317,7 @@ export default function ElectionEvents() {
             })
         }
     }, [tenantId, isArchivedElectionEvents, originalRefetch])
-    const importedElectionsRefetch = useCallback(
-        (importedEventId: string) =>
-            tenantId
-                ? _electionTreeRefetch({tenantId, electionEventId: importedEventId})
-                : undefined,
-        [tenantId, _electionTreeRefetch]
-    )
-    useConfigurationPackageElectionTreeRefresh(
-        electionEventTreeRefetch,
-        electionEventId,
-        importedElectionsRefetch
-    )
+    useConfigurationPackageElectionTreeRefresh(electionEventTreeRefetch)
 
     const electionTreeRefetch = () => {
         if (tenantId && electionEventId) {
