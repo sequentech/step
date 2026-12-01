@@ -113,6 +113,15 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
         const canRead = authContext.isAuthorized(true, tenantId, IPermissions.PUBLISH_READ)
 
         const record = useRecordContext<Sequent_Backend_Election_Event | Sequent_Backend_Election>()
+        // The election's page does not poll its record, and its status changes on schedule.
+        useGetOne<Sequent_Backend_Election>(
+            "sequent_backend_election",
+            {id: electionId},
+            {
+                enabled: type === EPublishType.Election && !!electionId,
+                refetchInterval: globalSettings.QUERY_POLL_INTERVAL_MS,
+            }
+        )
 
         // Used to show the election status
         const [electionStatus, setElectionStatus] = useState<IElectionStatus | null>(null)
@@ -194,7 +203,7 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
         const {data: generationTaskData} = useQuery<GetTaskByIdQuery>(GET_TASK_BY_ID, {
             variables: {task_id: taskId},
             skip: !taskId,
-            pollInterval: taskId ? globalSettings.QUERY_POLL_INTERVAL_MS : 0,
+            pollInterval: taskId ? globalSettings.QUERY_FAST_POLL_INTERVAL_MS : 0,
         })
 
         const onPublish = async () => {
