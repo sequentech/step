@@ -59,6 +59,10 @@ pub struct ResetTenantInput {
     /// deletes, each typed by the admin.
     #[serde(default)]
     delete_tenants_confirmation: Option<Vec<String>>,
+    /// The IDs of the tenants the dialog showed: a tenant deleted and
+    /// created again under the same slug meanwhile is not the one reviewed.
+    #[serde(default)]
+    delete_tenant_ids: Option<Vec<String>>,
 }
 
 #[derive(Serialize, Debug)]
@@ -173,16 +177,25 @@ pub fn blocking_refusals(
 }
 
 /// The IDs of the tenants the reset deletes, once the admin typed the slug of
-/// each and no other.
+/// each and no other, and the dialog showed exactly these tenants.
 pub fn confirmed_tenants_to_delete(
     tenants: &[TenantToDelete],
     typed: &[String],
+    shown: &[String],
 ) -> Option<BTreeSet<String>> {
     let typed: BTreeSet<&str> = typed.iter().map(|slug| slug.trim()).collect();
     let expected: BTreeSet<&str> =
         tenants.iter().map(|tenant| tenant.slug.as_str()).collect();
-    (typed == expected)
-        .then(|| tenants.iter().map(|tenant| tenant.id.clone()).collect())
+    let ids: BTreeSet<Uuid> = tenants
+        .iter()
+        .filter_map(|tenant| Uuid::parse_str(&tenant.id).ok())
+        .collect();
+    let shown: Option<BTreeSet<Uuid>> =
+        shown.iter().map(|id| Uuid::parse_str(id).ok()).collect();
+    (typed == expected
+        && ids.len() == tenants.len()
+        && shown.is_some_and(|shown| shown == ids))
+    .then(|| tenants.iter().map(|tenant| tenant.id.clone()).collect())
 }
 
 #[instrument(skip(claims))]
@@ -262,10 +275,13 @@ pub async fn reset_tenant_f(
             .delete_tenants_confirmation
             .as_deref()
             .unwrap_or_default(),
+        input.delete_tenant_ids.as_deref().unwrap_or_default(),
     ) else {
         return Err((
             Status::BadRequest,
-            "Type the identifier of every tenant the reset deletes".to_string(),
+            "The tenants the reset deletes changed, or not every one was \
+             typed: open the reset again"
+                .to_string(),
         ));
     };
 
@@ -390,33 +406,65 @@ mod tests {
     }
 
     #[test]
-    fn the_tenants_a_reset_deletes_are_each_typed() {
-        let tenants = [to_delete("a", "alpha"), to_delete("b", "beta")];
-        let typed = |slugs: &[&str]| -> Vec<String> {
-            slugs.iter().map(|s| s.to_string()).collect()
+    fn the_tenants_a_reset_deletes_are_each_typed_and_were_shown() {
+        const A: &str = "11111111-1111-4111-8111-111111111111";
+        const B: &str = "22222222-2222-4222-8222-222222222222";
+        let tenants = [to_delete(A, "alpha"), to_delete(B, "beta")];
+        let strings = |values: &[&str]| -> Vec<String> {
+            values.iter().map(|s| s.to_string()).collect()
         };
+        let shown = strings(&[B, &A.to_uppercase()]);
         assert_eq!(
-            confirmed_tenants_to_delete(&tenants, &typed(&["beta", " alpha "])),
-            Some(["a".to_string(), "b".to_string()].into())
+            confirmed_tenants_to_delete(
+                &tenants,
+                &strings(&["beta", " alpha "]),
+                &shown
+            ),
+            Some([A.to_string(), B.to_string()].into())
         );
         for wrong in [
-            typed(&["alpha"]),
-            typed(&[]),
-            typed(&["alpha", "beta", "gamma"]),
-            typed(&["alpha", "Beta"]),
+            strings(&["alpha"]),
+            strings(&[]),
+            strings(&["alpha", "beta", "gamma"]),
+            strings(&["alpha", "Beta"]),
         ] {
             assert_eq!(
-                confirmed_tenants_to_delete(&tenants, &wrong),
+                confirmed_tenants_to_delete(&tenants, &wrong, &shown),
                 None,
                 "{wrong:?}"
             );
         }
-        // No other tenant: nothing to type, nothing deleted.
+        // A tenant deleted and created again under its slug: not the one shown.
+        let recreated = [
+            to_delete(A, "alpha"),
+            to_delete("33333333-3333-4333-8333-333333333333", "beta"),
+        ];
         assert_eq!(
-            confirmed_tenants_to_delete(&[], &[]),
+            confirmed_tenants_to_delete(
+                &recreated,
+                &strings(&["alpha", "beta"]),
+                &shown
+            ),
+            None
+        );
+        // No IDs sent (an older client): no deletion.
+        assert_eq!(
+            confirmed_tenants_to_delete(
+                &tenants,
+                &strings(&["alpha", "beta"]),
+                &[]
+            ),
+            None
+        );
+        // No other tenant: nothing to type or show, nothing deleted.
+        assert_eq!(
+            confirmed_tenants_to_delete(&[], &[], &[]),
             Some(BTreeSet::new())
         );
-        assert_eq!(confirmed_tenants_to_delete(&[], &typed(&["alpha"])), None);
+        assert_eq!(
+            confirmed_tenants_to_delete(&[], &strings(&["alpha"]), &[]),
+            None
+        );
     }
 
     #[test]

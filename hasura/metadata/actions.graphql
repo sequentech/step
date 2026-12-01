@@ -347,6 +347,7 @@ type Mutation {
         confirmation: String!
         erase_ballots_confirmation: String
         delete_tenants_confirmation: [String!]
+        delete_tenant_ids: [String!]
     ): jsonb!
 }
 

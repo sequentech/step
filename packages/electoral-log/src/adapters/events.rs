@@ -1042,7 +1042,15 @@ impl EventDatabases {
         let client = self.locked_client().await?;
         let database = match self.tenant(&tenant).await? {
             Some(entry) => entry.database_name,
-            None => self.tenant_database_name(&tenant)?,
+            // Unregistered: a database may still exist under the derived name
+            // (created before its registration), unless that name can't exist.
+            None => match self.tenant_database_name(&tenant) {
+                Ok(name) => name,
+                Err(_) => {
+                    Self::release(client).await;
+                    return Ok(());
+                }
+            },
         };
         self.act_as_owner(&client).await?;
         self.forget(&pool);

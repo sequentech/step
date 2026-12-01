@@ -105,6 +105,7 @@ test("resets only after the tenant's identifier is typed", async () => {
                 tenant_id: TENANT,
                 confirmation: "acme",
                 erase_ballots_confirmation: null,
+                delete_tenant_ids: [],
                 delete_tenants_confirmation: [],
             },
         })
@@ -148,6 +149,7 @@ test("erases ballots only where allowed and after the phrase", async () => {
                 tenant_id: TENANT,
                 confirmation: "acme",
                 erase_ballots_confirmation: "ERASE BALLOTS",
+                delete_tenant_ids: [],
                 delete_tenants_confirmation: [],
             },
         })
@@ -245,6 +247,7 @@ test("the administration tenant's reset lists the tenants it deletes and asks fo
                 tenant_id: TENANT,
                 confirmation: "acme",
                 erase_ballots_confirmation: null,
+                delete_tenant_ids: [alpha.id, beta.id],
                 delete_tenants_confirmation: ["alpha", "beta"],
             },
         })

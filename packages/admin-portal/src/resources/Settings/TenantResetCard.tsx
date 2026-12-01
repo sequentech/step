@@ -215,6 +215,7 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
                     tenant_id: tenantId,
                     confirmation: confirmation.trim(),
                     erase_ballots_confirmation: eraseBallots ? phrase.trim() : null,
+                    delete_tenant_ids: tenantsToDelete.map((tenant) => tenant.id),
                     delete_tenants_confirmation: tenantsToDelete.map(
                         (tenant) => typedTenants[tenant.id]?.trim() ?? ""
                     ),

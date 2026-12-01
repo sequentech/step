@@ -312,6 +312,8 @@ async fn settle_ballot_activity(tenant_id: &str) -> Result<()> {
 /// imported: the earlier one deleted it. `keep_task` is the reset's own
 /// task, set only when claiming: then the checks also take the locks that
 /// keep a new tenant and an Apply out until the claim commits.
+/// Also returns the tenant's sealed ballots, and the other tenants its reset
+/// deletes as it read them (a super-admin tenant's reset).
 async fn refusals(
     tx: &Transaction<'_>,
     tenant_id: &str,
@@ -320,7 +322,7 @@ async fn refusals(
     keep_task: Option<&Uuid>,
     retry: bool,
     other_casts: &BTreeMap<String, u64>,
-) -> Result<(Vec<Refusal>, u64)> {
+) -> Result<(Vec<Refusal>, u64, Vec<(Uuid, String)>)> {
     let tenant = Uuid::parse_str(tenant_id)?;
     let claiming = keep_task.is_some();
     let mut refused = vec![];
@@ -373,7 +375,7 @@ async fn refusals(
             refusal: Box::new(refusal),
         }));
     }
-    Ok((refused, sealed))
+    Ok((refused, sealed, others))
 }
 
 /// The tenant's sealed ballot boxes.
@@ -522,7 +524,8 @@ pub async fn preview_in(
 ) -> Result<Preview> {
     let tenant = Uuid::parse_str(tenant_id)?;
     let resetting = lifecycle_state(tx, tenant_id).await? == LifecycleState::Resetting;
-    let (refused, sealed) = refusals(
+    // One read of the other tenants for the refusals and the list.
+    let (refused, sealed, others) = refusals(
         tx,
         tenant_id,
         cast,
@@ -533,18 +536,16 @@ pub async fn preview_in(
     )
     .await?;
     let mut tenants_to_delete = vec![];
-    if is_super_admin_tenant(tenant_id) {
-        for (other, slug) in other_tenants(tx, tenant_id, false).await? {
-            let other_id = other.to_string();
-            tenants_to_delete.push(TenantToDelete {
-                election_events: tenant_events(tx, &other).await?,
-                rows: count_tenant_rows(tx, &other_id).await?.values().sum(),
-                cast_ballots: other_casts.get(&other_id).copied().unwrap_or(0),
-                sealed_ballots: sealed_ballots(tx, &other).await?,
-                id: other_id,
-                slug,
-            });
-        }
+    for (other, slug) in others {
+        let other_id = other.to_string();
+        tenants_to_delete.push(TenantToDelete {
+            election_events: tenant_events(tx, &other).await?,
+            rows: count_tenant_rows(tx, &other_id).await?.values().sum(),
+            cast_ballots: other_casts.get(&other_id).copied().unwrap_or(0),
+            sealed_ballots: sealed_ballots(tx, &other).await?,
+            id: other_id,
+            slug,
+        });
     }
     let captured_at: Option<String> = tx
         .query_opt(
@@ -942,7 +943,7 @@ pub async fn run_reset(
         let mut client = hasura_client().await?;
         let tx = client.transaction().await?;
         let retry = lock_tenant(&tx, tenant_id).await? == LifecycleState::Resetting;
-        let (mut refused, _) = refusals(
+        let (mut refused, _, others) = refusals(
             &tx,
             tenant_id,
             cast,
@@ -952,13 +953,8 @@ pub async fn run_reset(
             &other_casts,
         )
         .await?;
-        // refusals took the lock that keeps new tenants out: these are all
-        // the others until the claim commits.
-        let others = if is_super_admin_tenant(tenant_id) {
-            other_tenants(&tx, tenant_id, false).await?
-        } else {
-            vec![]
-        };
+        // refusals read the others under the lock that keeps new tenants
+        // out: these are all of them until the claim commits.
         if refused.is_empty() && !unconfirmed_tenants(&others, &options.delete_tenants).is_empty() {
             refused.push(Refusal::TenantsChanged);
         }
@@ -988,8 +984,12 @@ pub async fn run_reset(
             if claim_reset(&tx, &other_id, false).await? == LifecycleState::Active {
                 newly_claimed.push(other_id.clone());
             }
+            // With what its own unfinished reset was still to clean: its
+            // tasks go with its rows.
+            let mut manifest = compute_manifest(&tx, &other_id, None).await?;
+            manifest.merge(unfinished_manifests(&tx, other).await?);
             let found = DeletedTenant {
-                manifest: compute_manifest(&tx, &other_id, None).await?,
+                manifest,
                 tenant_id: other_id,
                 slug: slug.clone(),
             };
@@ -1058,7 +1058,7 @@ pub async fn run_reset(
     // 2a. Delete the other tenants: their rows, then what they have
     // outside the database. A retry finishes those whose rows are gone.
     for deleted in &deleted_tenants {
-        {
+        let existed = {
             let mut client = hasura_client().await?;
             let tx = client.transaction().await?;
             let other = Uuid::parse_str(&deleted.tenant_id)?;
@@ -1090,9 +1090,19 @@ pub async fn run_reset(
                 stage(&tx, &change).await?;
             }
             tx.commit().await?;
-        }
+            existed
+        };
         delete_tenant_external_data(&deleted.tenant_id, &deleted.manifest).await?;
-        summary.tenants_deleted.push(deleted.slug.clone());
+        if !deleted.manifest.board_names.is_empty() {
+            summary.not_cleaned.push(format!(
+                "protocol board message bodies of the deleted tenant {} in the board service's bucket",
+                deleted.slug
+            ));
+        }
+        // An earlier attempt's deletion, finished here, is not this run's.
+        if existed {
+            summary.tenants_deleted.push(deleted.slug.clone());
+        }
     }
 
     // 2b. Purge and restore.
