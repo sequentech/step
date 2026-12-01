@@ -1370,6 +1370,50 @@ fn two_voters_may_not_share_a_username() {
 }
 
 #[test]
+fn a_username_used_again_names_the_row_that_used_it_first_every_time() {
+    let report = refused(&with_voters(vec![
+        vec![text("username"), text("area.external_id")],
+        vec![text("m-1001"), text("area-north")],
+        vec![text("m-1002"), text("area-south")],
+        vec![text("m-1001"), text("area-south")],
+        vec![text("m-1003"), text("area-north")],
+        vec![text("m-1002"), text("area-north")],
+        vec![text("m-1001"), text("area-north")],
+    ]));
+    let duplicates: Vec<&str> = report
+        .errors()
+        .filter(|problem| problem.code == Code::DuplicateId)
+        .map(|problem| problem.message.as_str())
+        .collect();
+    assert_eq!(
+        duplicates,
+        vec![
+            "username 'm-1001' is already used by row 2",
+            "username 'm-1002' is already used by row 3",
+            "username 'm-1001' is already used by row 2",
+        ]
+    );
+}
+
+#[test]
+fn voters_keep_the_sheet_order_in_the_census() {
+    let bundle = built(&with_voters(vec![
+        vec![text("username"), text("area.external_id")],
+        vec![text("m-3"), text("area-north")],
+        vec![text("m-1"), text("area-south")],
+        vec![text("m-2"), text("area-north")],
+    ]));
+    let username = bundle.voters.column("username").expect("username");
+    let usernames: Vec<&str> = bundle
+        .voters
+        .rows
+        .iter()
+        .map(|row| row[username].as_str())
+        .collect();
+    assert_eq!(usernames, vec!["m-3", "m-1", "m-2"]);
+}
+
+#[test]
 fn an_unknown_column_is_carried_through_as_a_voter_attribute() {
     // How a client adds a reporting breakout column with no code change.
     let bundle = built(&with_voters(vec![
