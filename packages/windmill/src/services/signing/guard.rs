@@ -69,10 +69,13 @@ impl RequestScope {
             SigningScope::Post | SigningScope::PostAndCountry => self.election_id.is_some(),
             // A Post's own publication is a configuration version of that
             // Post: its request carries the Post, so its permission label
-            // limits who signs it to the Post's officials.
+            // limits who signs it to the Post's officials. The same holds for
+            // the Design Publish of a Post's publication, which applies
+            // Publish's rule ([`SigningAction::rule_action`]).
             SigningScope::Event => {
                 self.area_id.is_none()
-                    && (self.election_id.is_none() || action == SigningAction::ApproveConfiguration)
+                    && (self.election_id.is_none()
+                        || action.rule_action() == SigningAction::ApproveConfiguration)
             }
             SigningScope::Trustee => self.trustee_id.is_some(),
         };
@@ -642,6 +645,20 @@ mod scope_tests {
             .is_ok());
         assert!(scope(post, Some(Uuid::new_v4()))
             .check(SigningAction::ApproveConfiguration)
+            .is_err());
+    }
+
+    #[test]
+    fn a_design_publication_may_belong_to_the_event_or_to_one_post() {
+        let post = Some(Uuid::new_v4());
+        assert!(scope(None, None)
+            .check(SigningAction::PublishDesign)
+            .is_ok());
+        assert!(scope(post, None)
+            .check(SigningAction::PublishDesign)
+            .is_ok());
+        assert!(scope(post, Some(Uuid::new_v4()))
+            .check(SigningAction::PublishDesign)
             .is_err());
     }
 
