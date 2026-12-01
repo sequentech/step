@@ -19,12 +19,16 @@ use event_database::{run, EventDatabase};
 use sequent_core::election_config::companion::{CompanionCensus, CompanionRole};
 use serde_json::json;
 use uuid::Uuid;
+use windmill::domain::readiness::{EventRole, RehearsalComparison};
 use windmill::postgres::voter_import::{
     latest_rehearsal_voter_import, latest_voter_import, stage_voter_import_receipt,
 };
 use windmill::services::electoral_log_board::create_protocol_manager_keys;
 use windmill::services::import::import_election_event::package_census_receipt;
-use windmill::services::readiness::{rehearsal_receipt_binds, rehearsal_receipt_scope};
+use windmill::services::readiness::{
+    rehearsal_census_side, rehearsal_receipt_binds, rehearsal_receipt_scope,
+    strict_receipt_accepted,
+};
 
 const OFFICIAL_MEMBER: &str = "export_voters-e1.csv";
 const ERT_MEMBER: &str = "ert_census-e1.csv";
@@ -140,32 +144,50 @@ fn a_rehearsal_receipt_never_substitutes_for_independent_certification() {
             .unwrap()
             .is_none());
 
-        // The rehearsal receipt binds only to its own ERT event, package and
-        // roster.
-        let (receipt, scope) = latest_rehearsal_voter_import(&tx, &tenant_id, &ert_id)
-            .await
-            .unwrap()
-            .expect("the ERT rehearsal receipt");
-        let binds = |event: &str, manifest: &str, role, declared: Option<&CompanionCensus>| {
-            rehearsal_receipt_binds(&scope, &receipt, event, manifest, role, declared)
+        // The statement as staged, which is what the electoral log signs:
+        // readiness judges the rehearsal receipt by its signed statement only.
+        let signed = |event: Uuid| {
+            let tx = &tx;
+            async move {
+                tx.query_one(
+                    "SELECT details FROM sequent_backend.audit_log_outbox
+                     WHERE election_event_id = $1 AND statement_kind = 'VotersImported'
+                     ORDER BY seq DESC LIMIT 1",
+                    &[&event],
+                )
+                .await
+                .unwrap()
+                .get::<_, serde_json::Value>(0)
+            }
+        };
+        let ert_signed = signed(ert).await;
+        let official_signed = signed(official).await;
+        let binds = |details: &serde_json::Value,
+                     event: &str,
+                     manifest: &str,
+                     role: Option<CompanionRole>,
+                     declared: Option<&CompanionCensus>| {
+            rehearsal_receipt_binds(details, event, manifest, role, declared)
         };
         assert!(binds(
+            &ert_signed,
             &ert_id,
             &manifest,
             Some(CompanionRole::Rehearsal),
             Some(&declared)
         ));
+        let other_manifest = "cd".repeat(32);
         let other_member = CompanionCensus {
             member: OFFICIAL_MEMBER.to_string(),
             sha256: ert_digest.clone(),
         };
-        let other_manifest = "cd".repeat(32);
         let other_digest = CompanionCensus {
             member: ERT_MEMBER.to_string(),
             sha256: "0c".repeat(32),
         };
+        // Pair negatives: not the official event, not a final test or an
+        // unrecorded role, not another package or roster, not undeclared.
         for (event, manifest, role, declared) in [
-            // Cross-substitution onto the official event or its final test.
             (
                 official_id.as_str(),
                 manifest.as_str(),
@@ -179,7 +201,6 @@ fn a_rehearsal_receipt_never_substitutes_for_independent_certification() {
                 Some(CompanionRole::FinalTest),
                 Some(&declared),
             ),
-            // Another package, another roster, or none declared.
             (
                 ert_id.as_str(),
                 other_manifest.as_str(),
@@ -205,19 +226,87 @@ fn a_rehearsal_receipt_never_substitutes_for_independent_certification() {
                 None,
             ),
         ] {
-            assert!(!binds(event, manifest, role, declared), "{event} {role:?}");
+            assert!(
+                !binds(&ert_signed, event, manifest, role, declared),
+                "{event} {role:?}"
+            );
         }
-        // A receipt whose bytes are not the signed roster never binds.
-        let mut tampered = receipt.clone();
-        tampered.sha256 = "0c".repeat(32);
-        assert!(!rehearsal_receipt_binds(
-            &scope,
-            &tampered,
+        // Tampered or missing signed scope, and a signed roster that is not
+        // the declared one, never bind.
+        let tampered = |edit: &dyn Fn(&mut serde_json::Value)| {
+            let mut details = ert_signed.clone();
+            edit(&mut details);
+            binds(
+                &details,
+                &ert_id,
+                &manifest,
+                Some(CompanionRole::Rehearsal),
+                Some(&declared),
+            )
+        };
+        assert!(!tampered(&|d| {
+            d.as_object_mut().unwrap().remove("rehearsal");
+        }));
+        for (key, value) in [
+            ("purpose", "official"),
+            ("event_class", "ftl"),
+            ("event_id", official_id.as_str()),
+            ("manifest_sha256", other_manifest.as_str()),
+            ("census_member", OFFICIAL_MEMBER),
+            ("census_sha256", "0c0c"),
+        ] {
+            assert!(
+                !tampered(&|d| d["rehearsal"][key] = serde_json::json!(value)),
+                "{key}"
+            );
+        }
+        assert!(!tampered(
+            &|d| d["rehearsal"]["extra"] = serde_json::json!(true)
+        ));
+        assert!(!tampered(
+            &|d| d["sha256"] = serde_json::json!("0c".repeat(32))
+        ));
+        assert!(!tampered(
+            &|d| d["file_name"] = serde_json::json!(OFFICIAL_MEMBER)
+        ));
+        assert!(!tampered(
+            &|d| d["declared_sha256"] = serde_json::Value::Null
+        ));
+
+        // Substituted strict evidence: strict production accepts only a
+        // signed statement without a rehearsal scope.
+        assert!(strict_receipt_accepted(Some(&official_signed)));
+        assert!(!strict_receipt_accepted(Some(&ert_signed)));
+        assert!(!strict_receipt_accepted(None));
+        // The official receipt's signed statement carries no scope at all, so
+        // nothing about it binds as rehearsal evidence either.
+        assert!(!binds(
+            &official_signed,
             &ert_id,
             &manifest,
             Some(CompanionRole::Rehearsal),
             Some(&declared)
         ));
+
+        // Only the ERT side of the signed Official vs ERT pair may read it.
+        for comparison in [
+            RehearsalComparison::OfficialErt,
+            RehearsalComparison::ErtStl,
+            RehearsalComparison::OfficialStl,
+        ] {
+            for role in [
+                EventRole::Official,
+                EventRole::Ert,
+                EventRole::Stl,
+                EventRole::Tested,
+            ] {
+                assert_eq!(
+                    rehearsal_census_side(comparison, role),
+                    comparison == RehearsalComparison::OfficialErt && role == EventRole::Ert,
+                    "{comparison:?} {role:?}"
+                );
+            }
+        }
 
         // A rehearsal-scoped receipt planted on the official event is still
         // never its strict evidence: the independent receipt stays.
@@ -249,12 +338,8 @@ fn a_rehearsal_receipt_never_substitutes_for_independent_certification() {
         )
         .await
         .unwrap();
-        let (again, again_scope) = latest_rehearsal_voter_import(&tx, &tenant_id, &ert_id)
-            .await
-            .unwrap()
-            .unwrap();
+        let again = signed(ert).await;
         assert!(rehearsal_receipt_binds(
-            &again_scope,
             &again,
             &ert_id,
             &manifest,

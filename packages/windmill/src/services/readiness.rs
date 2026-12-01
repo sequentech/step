@@ -220,17 +220,21 @@ pub async fn ordinary_ballot_count(
     Ok(u64::try_from(count)?)
 }
 
-async fn voter_receipt_delivered(
+/// The signed statement's details of a delivered voter-import receipt, when
+/// its electoral-log signature verifies, it is this event's `VotersImported`
+/// entry, and the evidence it signs is `evidence`; `None` otherwise. What
+/// readiness judges a receipt by: never the mutable outbox copy alone.
+async fn signed_receipt_details(
     tx: &Transaction<'_>,
     tenant: &str,
     store: &electoral_log::adapters::postgres::PostgresStore,
     board: &str,
     event: &str,
     evidence: &VotersImportedEvidence,
-) -> Result<bool> {
+) -> Result<Option<serde_json::Value>> {
     let id = Uuid::parse_str(&evidence.import_id)?;
     let Some(delivered) = store.delivered(board, &delivery_id(id)).await? else {
-        return Ok(false);
+        return Ok(None);
     };
     let message = Message::record_deserialize(&delivered.message.message)?;
     let key =
@@ -240,18 +244,25 @@ async fn voter_receipt_delivered(
         .verify(&key)
         .context("Voter-import evidence has an invalid electoral-log signature")?;
     if message.statement.head.event.0 != event {
-        return Ok(false);
+        return Ok(None);
     }
     match message.statement.body {
         StatementBody::Audit(entry)
             if entry.kind == AuditStatementKind::VotersImported
                 && entry.entry_id == evidence.import_id =>
         {
-            let signed: VotersImportedEvidence = serde_json::from_str(&entry.details_json)?;
-            Ok(signed == *evidence)
+            let details: serde_json::Value = serde_json::from_str(&entry.details_json)?;
+            let signed: VotersImportedEvidence = serde_json::from_value(details.clone())?;
+            Ok((signed == *evidence).then_some(details))
         }
-        _ => Ok(false),
+        _ => Ok(None),
     }
+}
+
+/// Strict production accepts a receipt only when its signed statement carries
+/// no rehearsal scope, whatever its outbox copy says.
+pub fn strict_receipt_accepted(signed_details: Option<&serde_json::Value>) -> bool {
+    signed_details.is_some_and(|details| details.get("rehearsal").is_none())
 }
 
 /// Publication admission checks the designs being published and permits a
@@ -379,17 +390,28 @@ async fn snapshot_for(
         "SELECT count(*) FROM sequent_backend.tally_session WHERE tenant_id = $1 AND election_event_id = $2",
         &[&Uuid::parse_str(tenant)?, &Uuid::parse_str(event_id)?],
     ).await?.try_get(0)?;
-    let mut voters = voter_import::latest_voter_import(tx, tenant, event_id).await?;
-    if voters.is_none() && rehearsal_census {
-        voters = bound_rehearsal_receipt(tx, tenant, event_id).await?;
-    }
+    // Strict evidence first: an independent receipt whose signed statement
+    // carries no rehearsal scope. Only the ERT side of the signed Official vs
+    // ERT rehearsal may fall back to its rehearsal-only receipt, accepted only
+    // when its signed statement binds to the event's own records.
+    let strict = voter_import::latest_voter_import(tx, tenant, event_id).await?;
+    let (voters, rehearsal_candidate) = match strict {
+        Some(receipt) => (Some(receipt), false),
+        None if rehearsal_census => (
+            voter_import::latest_rehearsal_voter_import(tx, tenant, event_id)
+                .await?
+                .map(|(receipt, _outbox_scope)| receipt),
+            true,
+        ),
+        None => (None, false),
+    };
     let pending_import: bool = tx.query_one(
         "SELECT EXISTS (SELECT 1 FROM sequent_backend.tasks_execution WHERE tenant_id = $1 AND election_event_id = $2 AND type = 'IMPORT_USERS' AND execution_status = 'IN_PROGRESS')",
         &[&Uuid::parse_str(tenant)?, &Uuid::parse_str(event_id)?],
     ).await?.try_get(0)?;
     let voter_log_delivered = match &voters {
         Some(receipt) => {
-            voter_receipt_delivered(
+            let signed = signed_receipt_details(
                 tx,
                 tenant,
                 &ballot_box.store,
@@ -397,7 +419,14 @@ async fn snapshot_for(
                 event_id,
                 receipt,
             )
-            .await?
+            .await?;
+            match (&signed, rehearsal_candidate) {
+                (Some(details), true) => {
+                    signed_rehearsal_binds(tx, tenant, event_id, details).await?
+                }
+                (_, true) => false,
+                (_, false) => strict_receipt_accepted(signed.as_ref()),
+            }
         }
         None => false,
     };
@@ -564,14 +593,14 @@ pub fn rehearsal_receipt_scope(
     })
 }
 
-/// Whether a rehearsal-only receipt is this event's: it says it is one, for
-/// this event as an ERT event, from the signed package the event was imported
-/// from (recorded there as that package's ERT companion), for the census
-/// member that package binds and with that member's signed digest, which the
-/// receipt's own declared and computed digests match.
+/// Whether a rehearsal-only receipt's signed statement is this event's: its
+/// signed scope is exactly the scope expected from the event's own records
+/// (this event, recorded as its signed package's ERT companion, that
+/// manifest, the census member that package binds and its signed digest), and
+/// the evidence it signs is that roster: the member, the signed digest
+/// declared, and the digest of the bytes read.
 pub fn rehearsal_receipt_binds(
-    scope: &serde_json::Value,
-    receipt: &sequent_core::types::voter_import::VotersImportedEvidence,
+    signed_details: &serde_json::Value,
     event_id: &str,
     manifest_sha256: &str,
     role: Option<sequent_core::election_config::companion::CompanionRole>,
@@ -580,44 +609,58 @@ pub fn rehearsal_receipt_binds(
     let Some(declared) = declared else {
         return false;
     };
-    let text = |key: &str| scope.get(key).and_then(serde_json::Value::as_str);
-    role == Some(sequent_core::election_config::companion::CompanionRole::Rehearsal)
-        && text("purpose") == Some("rehearsal")
-        && text("event_class") == Some("ert")
-        && text("event_id") == Some(event_id)
-        && manifest_sha256.len() == 64
-        && text("manifest_sha256") == Some(manifest_sha256)
-        && text("census_member") == Some(declared.member.as_str())
-        && text("census_sha256") == Some(declared.sha256.as_str())
-        && receipt.file_name == declared.member
-        && receipt.declared_sha256.as_deref() == Some(declared.sha256.as_str())
-        && receipt.sha256.eq_ignore_ascii_case(&declared.sha256)
+    if role != Some(sequent_core::election_config::companion::CompanionRole::Rehearsal)
+        || manifest_sha256.len() != 64
+    {
+        return false;
+    }
+    let expected = rehearsal_receipt_scope(
+        event_id,
+        manifest_sha256,
+        &declared.member,
+        &declared.sha256,
+    );
+    let Ok(signed) = serde_json::from_value::<VotersImportedEvidence>(signed_details.clone())
+    else {
+        return false;
+    };
+    signed_details.get("rehearsal") == Some(&expected)
+        && signed.file_name == declared.member
+        && signed.declared_sha256.as_deref() == Some(declared.sha256.as_str())
+        && signed.sha256.eq_ignore_ascii_case(&declared.sha256)
 }
 
-/// The event's rehearsal-only census receipt, if it binds to the event.
-async fn bound_rehearsal_receipt(
+/// Whether the signed statement of the event's rehearsal-only receipt binds
+/// to the event's own records.
+async fn signed_rehearsal_binds(
     tx: &Transaction<'_>,
     tenant: &str,
     event_id: &str,
-) -> Result<Option<sequent_core::types::voter_import::VotersImportedEvidence>> {
+    signed_details: &serde_json::Value,
+) -> Result<bool> {
     use sequent_core::election_config::companion::{companion_of, CompanionRole};
-    let Some((receipt, scope)) =
-        voter_import::latest_rehearsal_voter_import(tx, tenant, event_id).await?
-    else {
-        return Ok(None);
-    };
     let Some((manifest, manifest_sha256)) =
         configuration_packages::manifest_of_event(tx, tenant, event_id).await?
     else {
-        return Ok(None);
+        return Ok(false);
     };
     let role = configuration_packages::companion_role_of_event(tx, tenant, event_id).await?;
     let declared = companion_of(&manifest.content.companion_events, CompanionRole::Rehearsal)
         .and_then(|companion| companion.census.as_ref());
-    Ok(
-        rehearsal_receipt_binds(&scope, &receipt, event_id, &manifest_sha256, role, declared)
-            .then_some(receipt),
-    )
+    Ok(rehearsal_receipt_binds(
+        signed_details,
+        event_id,
+        &manifest_sha256,
+        role,
+        declared,
+    ))
+}
+
+/// Whether `role`'s side of `comparison` may read its rehearsal-only census
+/// receipt: only the ERT side of the signed Official vs ERT pair. ERT vs STL,
+/// Official vs STL and strict production never do.
+pub fn rehearsal_census_side(comparison: RehearsalComparison, role: EventRole) -> bool {
+    comparison == RehearsalComparison::OfficialErt && role == EventRole::Ert
 }
 
 fn rehearsal_scope(role: EventRole) -> SnapshotScope {
@@ -656,7 +699,7 @@ pub async fn compare_rehearsal(
         reference,
         rehearsal_scope(left),
         true,
-        left == EventRole::Ert,
+        rehearsal_census_side(comparison, left),
     )
     .await
     .context(ReadinessStage::ReferenceEvidence)?;
@@ -666,7 +709,7 @@ pub async fn compare_rehearsal(
         compared,
         rehearsal_scope(right),
         true,
-        right == EventRole::Ert,
+        rehearsal_census_side(comparison, right),
     )
     .await
     .context(ReadinessStage::ComparedEvidence)?;
