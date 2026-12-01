@@ -576,6 +576,12 @@ pub async fn release_report(
                 format!("Signing request {} has no signed document", request.code),
             )
         })?;
+    if approvals.len() != usize::try_from(request.required).unwrap_or(usize::MAX) {
+        return Err(refuse(
+            "signatures-missing",
+            "The report does not have the required approval records",
+        ));
+    }
     if let (Some(released_at), Some(released)) = (release.released_at, &release.released) {
         // Released before: the same result again.
         return Ok(json!({

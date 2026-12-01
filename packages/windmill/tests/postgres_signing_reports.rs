@@ -1047,6 +1047,22 @@ async fn a_release_signed_by_server_held_keys_refuses_what_is_not_as_signed() {
             Some("signatures-missing"),
             "{rules:?}"
         );
+        // Without any approval rows, release must not infer a certificate
+        // quorum just because signed revisions exist in storage.
+        tx.execute(
+            "DELETE FROM sequent_backend.signing_approval WHERE request_id = $1",
+            &[&request.id],
+        )
+        .await
+        .unwrap();
+        let error = release_in(&tx, &s, &publications, &request)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            code(error).as_deref(),
+            Some("signatures-missing"),
+            "{rules:?}"
+        );
         assert!(publications.published.lock().unwrap().is_empty());
     }
 }
