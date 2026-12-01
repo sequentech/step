@@ -167,7 +167,9 @@ the seal too, Early Voting included, also once Online voting has started.
 A channel that was unchecked in the election's enabled channels while it was
 open, or after it took ballots, still holds the seal. Stop it at the election:
 with Seal at close, the election's **Stop Voting** menu offers every channel
-that isn't Closed, enabled or not. Closing never lets a ballot in, so leave
+that holds the seal, enabled or not. A channel the election doesn't enable
+that never started holds nothing, so the menu greys it out, and **Stop
+Voting** is disabled once no channel holds the seal. Closing never lets a ballot in, so leave
 the election's enabled channels as they are (enabling the channel would open
 it to voters until you stop it). The Stop dialog and the Ballot boxes card say "*Channel* isn't closed and
 isn't enabled for this Post: stop it to seal the ballot boxes."
