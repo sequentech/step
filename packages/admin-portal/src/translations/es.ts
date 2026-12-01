@@ -7082,9 +7082,9 @@ const spanishTranslation: TranslationType = {
         messaging: {
             providerChoice: {
                 accountsSimulated:
-                    "Las cuentas marcadas como Proveedor simulado envían mensajes simulados.",
-                fake: "Proveedor simulado",
-                useFake: "Usar el proveedor simulado",
+                    "Las cuentas marcadas como Proveedor local envían mensajes simulados.",
+                fake: "Proveedor local",
+                useFake: "Usar el proveedor local",
                 useReal: "Usar el proveedor real",
                 forced: "Este despliegue simula todos los mensajes",
                 switchNeedsCredentials: "El cambio requiere credenciales",
@@ -7139,7 +7139,7 @@ const spanishTranslation: TranslationType = {
                 NEEDS_APPROVED_TEMPLATE: "Necesita una plantilla aprobada",
                 UNSUPPORTED_PROVIDER: "Proveedor no compatible: sustituya esta cuenta",
                 CALLBACK_NOT_CONFIGURED: "Dirección de retorno no configurada",
-                FAKE_PROVIDER_NOT_CONFIGURED: "Este despliegue no tiene ningún proveedor simulado",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Este despliegue no tiene ningún proveedor local",
                 REPORT_CREDENTIALS_MISSING: "Credenciales de informes no generadas",
             },
             readiness: {
@@ -7359,7 +7359,7 @@ const spanishTranslation: TranslationType = {
                 NOT_SUBSCRIBED: "La aplicación no está suscrita a la página",
                 NUMBER_STATUS_NOT_READ: "No se pudo leer el estado del número",
                 CALLBACK_NOT_CONFIGURED: "Dirección de retorno no configurada",
-                FAKE_PROVIDER_NOT_CONFIGURED: "Este despliegue no tiene ningún proveedor simulado",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Este despliegue no tiene ningún proveedor local",
                 UNSUPPORTED_PROVIDER: "Proveedor no compatible: sustituya esta cuenta",
                 CREDENTIALS_FOLLOW_ENDPOINT:
                     "Vuelva a introducir las credenciales para la nueva dirección",

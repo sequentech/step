@@ -6610,9 +6610,9 @@ const galegoTranslation: TranslationType = {
         messaging: {
             providerChoice: {
                 accountsSimulated:
-                    "As contas marcadas como Provedor simulado envían mensaxes simuladas.",
-                fake: "Provedor simulado",
-                useFake: "Usar o provedor simulado",
+                    "As contas marcadas como Provedor local envían mensaxes simuladas.",
+                fake: "Provedor local",
+                useFake: "Usar o provedor local",
                 useReal: "Usar o provedor real",
                 forced: "Esta instalación simula todas as mensaxes",
                 switchNeedsCredentials: "O cambio require credenciais",
@@ -6667,7 +6667,7 @@ const galegoTranslation: TranslationType = {
                 NEEDS_APPROVED_TEMPLATE: "Precisa un modelo aprobado",
                 UNSUPPORTED_PROVIDER: "Provedor non compatible: substitúa esta conta",
                 CALLBACK_NOT_CONFIGURED: "Enderezo de retorno non configurado",
-                FAKE_PROVIDER_NOT_CONFIGURED: "Esta instalación non ten un provedor simulado",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Esta instalación non ten un provedor local",
                 REPORT_CREDENTIALS_MISSING: "Credenciais de informes non xeradas",
             },
             readiness: {
@@ -6883,7 +6883,7 @@ const galegoTranslation: TranslationType = {
                 NOT_SUBSCRIBED: "A aplicación non está subscrita á páxina",
                 NUMBER_STATUS_NOT_READ: "Non se puido ler o estado do número",
                 CALLBACK_NOT_CONFIGURED: "Enderezo de retorno non configurado",
-                FAKE_PROVIDER_NOT_CONFIGURED: "Esta instalación non ten un provedor simulado",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Esta instalación non ten un provedor local",
                 UNSUPPORTED_PROVIDER: "Provedor non compatible: substitúa esta conta",
                 CREDENTIALS_FOLLOW_ENDPOINT: "Volva introducir as credenciais para o novo enderezo",
                 NO_CONTACT_CHANNEL: "Sen canle de contacto",

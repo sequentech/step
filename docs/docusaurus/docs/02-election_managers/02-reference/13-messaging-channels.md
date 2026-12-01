@@ -810,16 +810,16 @@ in the month it was made, so a retry counts again, as providers bill it:
 Messages never handed to a provider (refused, waiting for the sending
 limit, or a code that expired first) aren't counted. No prices are shown.
 
-## Choose a real or fake provider
+## Choose a real or local provider
 
-In **Settings > Messaging**, open an account and use **Use the fake provider**
+In **Settings > Messaging**, open an account and use **Use the local provider**
 or **Use the real provider** next to its provider address. AWS accounts show
 the controls in their sender settings. The controls appear when the deployment
 has a simulator. Step keeps the real address, and changing the choice requires
 the credentials for the selected destination again. Check the connection
 before sending. A previous check applies only to the destination it tested.
 
-Accounts that use the simulator show a **Fake provider** badge beside their
+Accounts that use the simulator show a **Local provider** badge beside their
 name in Settings and in the edit drawer. The drawer shows the saved provider
 while a change is pending. The badge also identifies simulated routes in the
 election's channels and message previews. Messages from those accounts are
@@ -831,14 +831,14 @@ button.
 
 When the deployment mounts Harvest's simulator,
 **Settings > Messaging** has two tabs, **Accounts** and **Sent messages**.
-Sent messages shows what the fake provider received, as the voters' apps
+Sent messages shows what the local provider received, as the voters' apps
 would show it; none of it reached a real voter, and codes are visible so
 that you can sign in as a test voter. Choose **All** or a channel; the
 choice is kept in the address as `?channel=` (`all`, `whatsapp`, `viber`,
 `messenger`, `sms` or `email`), so a link opens the same view. The
 Messenger view has a **Get Started** box: paste the link from the
 enrollment page and press Get Started to stand in for the voter's tap.
-The **Fake provider** label identifies this as the simulator's inbox. See
+The **Local provider** label identifies this as the simulator's inbox. See
 [Messaging development](../../07-developers/14-messaging/03-messaging-development.md#sent-messages-viewer).
 
 ## Going live
