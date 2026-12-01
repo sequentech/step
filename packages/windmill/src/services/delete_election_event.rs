@@ -3,12 +3,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::jwks::remove_realm_jwks;
 use super::protocol_manager::{get_b3_pgsql_client, get_election_board};
-use crate::postgres::election::get_elections;
 use crate::services::protocol_manager::get_event_board;
 use crate::services::protocol_manager::get_immudb_client;
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Client as DbClient;
-use deadpool_postgres::Transaction;
 use futures::future::try_join_all;
 use keycloak::KeycloakError;
 use sequent_core::services::keycloak::KeycloakAdminClient;
@@ -31,27 +29,6 @@ fn realm_deletion_result(result: std::result::Result<(), KeycloakError>) -> Resu
         Ok(()) | Err(KeycloakError::HttpFailure { status: 404, .. }) => Ok(()),
         Err(error) => Err(anyhow::Error::new(error)).context("Failed to delete Keycloak realm"),
     }
-}
-
-#[instrument(err)]
-pub async fn delete_event_b3(
-    hasura_transaction: &Transaction<'_>,
-    tenant_id: &str,
-    election_event_id: &str,
-) -> Result<()> {
-    let mut board_client = get_b3_pgsql_client().await?;
-    let slug = std::env::var("ENV_SLUG").with_context(|| "missing env var ENV_SLUG")?;
-    let board_name = get_event_board(tenant_id, election_event_id, &slug);
-
-    let elections = get_elections(&hasura_transaction, tenant_id, election_event_id).await?;
-    board_client.delete_board(board_name.as_str()).await?;
-
-    for election in elections {
-        let board_name = get_election_board(tenant_id, &election.id, &slug);
-        board_client.delete_board(board_name.as_str()).await?;
-    }
-
-    Ok(())
 }
 
 #[instrument(err)]
