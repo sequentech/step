@@ -36,6 +36,9 @@ import {
     expiryKey,
     filterCertificates,
     filterRequests,
+    isArchivable,
+    isArchived,
+    RequestsView,
     lastChange,
     lastSignature,
     parseSignatures,
@@ -632,6 +635,76 @@ describe("requests", () => {
         expect(ids(null)).toEqual(["a", "b", "c", "d"])
         expect(ids(SigningRequestStatus.Waiting)).toEqual(["a", "c"])
         expect(ids(SigningRequestStatus.Expired)).toEqual(["d"])
+    })
+
+    describe("archived requests", () => {
+        const ARCHIVED_AT = "2028-05-08T09:00:00Z"
+        const archived = (id: string, status: SigningRequestStatus) => ({
+            ...request(id, status),
+            archived_at: ARCHIVED_AT,
+            archived_by: "officer",
+        })
+
+        it("lets only requests that can no longer move be archived", () => {
+            const can = (status: SigningRequestStatus) => isArchivable(request("a", status))
+            expect(can(SigningRequestStatus.Executed)).toBe(true)
+            expect(can(SigningRequestStatus.Cancelled)).toBe(true)
+            expect(can(SigningRequestStatus.Expired)).toBe(true)
+            expect(can(SigningRequestStatus.Failed)).toBe(true)
+            expect(can(SigningRequestStatus.Waiting)).toBe(false)
+            // Fully signed but maybe not yet dispatched.
+            expect(can(SigningRequestStatus.Completed)).toBe(false)
+        })
+
+        it("leaves archived requests out of the current list and keeps them retrievable", () => {
+            const rows = [
+                request("waiting", SigningRequestStatus.Waiting),
+                request("executed", SigningRequestStatus.Executed),
+                archived("archived-executed", SigningRequestStatus.Executed),
+                archived("archived-cancelled", SigningRequestStatus.Cancelled),
+            ]
+            const ids = (view: RequestsView, status: SigningRequestStatus | null = null) =>
+                filterRequests(rows, status, now, view).map(({id}) => id)
+            expect(ids(RequestsView.Active)).toEqual(["waiting", "executed"])
+            expect(ids(RequestsView.Archived)).toEqual(["archived-executed", "archived-cancelled"])
+            expect(ids(RequestsView.All)).toEqual([
+                "waiting",
+                "executed",
+                "archived-executed",
+                "archived-cancelled",
+            ])
+            // The status filter still applies within a view.
+            expect(ids(RequestsView.Archived, SigningRequestStatus.Cancelled)).toEqual([
+                "archived-cancelled",
+            ])
+            // The current list is the default.
+            expect(filterRequests(rows, null, now).map(({id}) => id)).toEqual([
+                "waiting",
+                "executed",
+            ])
+        })
+
+        it("never hides pending work, even if a row says it is archived", () => {
+            const rows = [
+                archived("waiting", SigningRequestStatus.Waiting),
+                archived("completed", SigningRequestStatus.Completed),
+            ]
+            expect(rows.map(isArchived)).toEqual([false, false])
+            expect(filterRequests(rows, null, now, RequestsView.Active).map(({id}) => id)).toEqual([
+                "waiting",
+                "completed",
+            ])
+            expect(filterRequests(rows, null, now, RequestsView.Archived)).toEqual([])
+        })
+
+        it("keeps the status and signatures of an archived request as they are", () => {
+            const approvals = [{id: "s", username: "maria", signed_at: "2028-05-08T08:00:00Z"}]
+            const row = {...archived("a", SigningRequestStatus.Executed), approvals}
+            const [shown] = filterRequests([row], null, now, RequestsView.Archived)
+            expect(shown).toBe(row)
+            expect(requestStatus(shown, now)).toBe(SigningRequestStatus.Executed)
+            expect(lastSignature(shown)?.username).toBe("maria")
+        })
     })
 
     it("finds the last signature", () => {

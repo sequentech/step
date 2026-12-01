@@ -29,7 +29,14 @@ import {requestStatusKey} from "@/lib/signing/status"
 import {SigningRequestStatus, type ISigningRequestListRow} from "@/lib/signing/types"
 import {DownloadDocument} from "@/resources/User/DownloadDocument"
 import {useSigningRequest} from "@/components/signing/SigningProvider"
-import {filterRequests, lastSignature, personName, requestStatus} from "./signingSettings"
+import {
+    RequestsView,
+    filterRequests,
+    isArchived,
+    lastSignature,
+    personName,
+    requestStatus,
+} from "./signingSettings"
 import {
     useExportRequests,
     useScopeNames,
@@ -58,6 +65,7 @@ export const RequestsTab: React.FC<ISignaturesSubTabProps> = ({electionEventId, 
     const {requests, loading, error} = useSigningRequests(electionEventId)
     const {postName, countryName} = useScopeNames(electionEventId, true)
     const [status, setStatus] = useState<SigningRequestStatus | null>(null)
+    const [view, setView] = useState<RequestsView>(RequestsView.Active)
     const [exported, setExported] = useState<string | null>(null)
     const [exportRequests, {loading: exporting}] = useExportRequests()
     const time = useEventZonedFormat(electionEventId).format
@@ -89,7 +97,7 @@ export const RequestsTab: React.FC<ISignaturesSubTabProps> = ({electionEventId, 
     }
 
     const now = new Date()
-    const shown = filterRequests(requests, status, now)
+    const shown = filterRequests(requests, status, now, view)
     const title = (request: ISigningRequestListRow) =>
         [
             t(`signing.actions.${request.action}.short`),
@@ -137,6 +145,21 @@ export const RequestsTab: React.FC<ISignaturesSubTabProps> = ({electionEventId, 
                         ))}
                     </Select>
                 </FormControl>
+                <FormControl size="small" sx={{minWidth: 180}}>
+                    <InputLabel id="signing-request-view">{t("signing.requests.view")}</InputLabel>
+                    <Select
+                        labelId="signing-request-view"
+                        label={t("signing.requests.view")}
+                        value={view}
+                        onChange={(event) => setView(event.target.value as RequestsView)}
+                    >
+                        {Object.values(RequestsView).map((value) => (
+                            <MenuItem key={value} value={value}>
+                                {t(`signing.requests.views.${value}`)}
+                            </MenuItem>
+                        ))}
+                    </Select>
+                </FormControl>
                 <Box sx={{flex: 1}} />
                 {!access.requestsCancel && (
                     <Chip size="small" variant="outlined" label={t("signing.readOnly.chip")} />
@@ -167,7 +190,13 @@ export const RequestsTab: React.FC<ISignaturesSubTabProps> = ({electionEventId, 
                     <TableBody>
                         {shown.length === 0 && (
                             <TableRow>
-                                <TableCell colSpan={6}>{t("signing.requests.empty")}</TableCell>
+                                <TableCell colSpan={6}>
+                                    {t(
+                                        view === RequestsView.Archived
+                                            ? "signing.requests.emptyArchived"
+                                            : "signing.requests.empty"
+                                    )}
+                                </TableCell>
                             </TableRow>
                         )}
                         {shown.map((request) => {
@@ -227,6 +256,13 @@ export const RequestsTab: React.FC<ISignaturesSubTabProps> = ({electionEventId, 
                                                     )
                                                   : null}
                                         </Typography>
+                                        {isArchived(request) && request.archived_at && (
+                                            <Typography variant="body2" color="text.secondary">
+                                                {t("signing.requests.archivedOn", {
+                                                    time: time(request.archived_at),
+                                                })}
+                                            </Typography>
+                                        )}
                                     </TableCell>
                                     <TableCell>{time(request.created_at)}</TableCell>
                                     <TableCell>

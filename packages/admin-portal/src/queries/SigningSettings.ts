@@ -245,6 +245,8 @@ export const GET_SIGNING_REQUESTS = gql`
             requested_by_name
             created_at
             expires_at
+            archived_at
+            archived_by
             approvals(order_by: {signed_at: asc}) {
                 id
                 username
