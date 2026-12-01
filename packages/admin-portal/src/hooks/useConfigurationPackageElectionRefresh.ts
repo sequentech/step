@@ -50,7 +50,11 @@ export function useConfigurationPackageElectionRefresh(
     useConfigurationPackageImport(onImported)
 }
 
-/** The receipt's event ids, distinct and well formed; none from an older receipt. */
+/**
+ * The receipt's event ids, distinct and well formed. An older receipt names
+ * none, so it refreshes only the event list: no tree is guessed from the
+ * selection and no query is widened to find the imported events.
+ */
 const importedEventIds = (scope: ImportScope): string[] =>
     Array.from(
         new Set(

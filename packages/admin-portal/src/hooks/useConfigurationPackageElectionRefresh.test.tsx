@@ -64,14 +64,24 @@ const Menu: React.FC<{eventId: string; refetchEvents: () => Promise<unknown>}> =
     return <ElectionsTree eventId={eventId} />
 }
 
-const setup = (mocks: MockedResponse[], cachedA: string[] = ["a-old"]) => {
+const cachedTree = (cache: InMemoryCache, eventId: string) =>
+    cache
+        .readQuery<ReturnType<typeof elections>>({
+            query: FETCH_ELECTIONS_TREE,
+            variables: {tenantId: TENANT, electionEventId: eventId},
+        })
+        ?.sequent_backend_election.map((e) => e.id)
+
+const setup = (mocks: MockedResponse[], stale: Record<string, string[]> = {[A]: ["a-old"]}) => {
     const cache = new InMemoryCache({addTypename: false})
-    // A was already opened before Apply: its tree is cached.
-    cache.writeQuery({
-        query: FETCH_ELECTIONS_TREE,
-        variables: {tenantId: TENANT, electionEventId: A},
-        data: elections(A, cachedA),
-    })
+    // Events opened before Apply: their trees are cached, and stale.
+    for (const [eventId, ids] of Object.entries(stale)) {
+        cache.writeQuery({
+            query: FETCH_ELECTIONS_TREE,
+            variables: {tenantId: TENANT, electionEventId: eventId},
+            data: elections(eventId, ids),
+        })
+    }
     const queryClient = new QueryClient({defaultOptions: {queries: {retry: false}}})
     const refetchEvents = jest.fn(() => Promise.resolve())
     const ui = (eventId: string) => (
@@ -82,7 +92,12 @@ const setup = (mocks: MockedResponse[], cachedA: string[] = ["a-old"]) => {
         </QueryClientProvider>
     )
     const view = render(ui(A))
-    return {queryClient, refetchEvents, show: (eventId: string) => view.rerender(ui(eventId))}
+    return {
+        cache,
+        queryClient,
+        refetchEvents,
+        show: (eventId: string) => view.rerender(ui(eventId)),
+    }
 }
 
 const listed = (eventId: string) =>
@@ -118,13 +133,20 @@ describe("useConfigurationPackageElectionTreeRefresh", () => {
         await waitFor(() => expect(listed(A)).toEqual(["a-old", "a-new"]))
     })
 
-    it("refreshes both events of a primary and companion pair", async () => {
-        const {show} = setup([tree(A, ["a-old", "a-new"]), tree(C, ["c-new"])])
+    it("refreshes both cached events of a primary and companion pair", async () => {
+        // C, the companion, is cached and stale too, and not open.
+        const {cache, show} = setup([tree(A, ["a-old", "a-new"]), tree(C, ["c-old", "c-new"])], {
+            [A]: ["a-old"],
+            [C]: ["c-old"],
+        })
         await waitFor(() => expect(listed(A)).toEqual(["a-old"]))
+        expect(cachedTree(cache, C)).toEqual(["c-old"])
         await applyCompletes([A, C, A])
         await waitFor(() => expect(listed(A)).toEqual(["a-old", "a-new"]))
+        // C's cache is current before anyone opens it: opening it reads no network.
+        await waitFor(() => expect(cachedTree(cache, C)).toEqual(["c-old", "c-new"]))
         show(C)
-        await waitFor(() => expect(listed(C)).toEqual(["c-new"]))
+        await waitFor(() => expect(listed(C)).toEqual(["c-old", "c-new"]))
     })
 
     it("refreshes only the event list for an older receipt without ids, not the selection", async () => {
