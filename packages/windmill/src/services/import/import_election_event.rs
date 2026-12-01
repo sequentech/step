@@ -1723,6 +1723,23 @@ fn import_tenancy(document: &str, tenant_id: &str) -> Result<super::realm_channe
 }
 
 #[instrument(err, skip_all)]
+/// The event's labels with `display_name_suffix` set, keeping every other
+/// label. Labels that are not an object are replaced.
+pub fn labeled_with_display_suffix(labels: Option<Value>, suffix: &str) -> Value {
+    let mut labels = match labels {
+        Some(Value::Object(map)) => map,
+        _ => serde_json::Map::new(),
+    };
+    labels.insert(
+        DISPLAY_NAME_SUFFIX_LABEL.to_string(),
+        Value::String(suffix.to_string()),
+    );
+    Value::Object(labels)
+}
+
+/// The event label the Admin Portal appends to the event's name.
+pub const DISPLAY_NAME_SUFFIX_LABEL: &str = "display_name_suffix";
+
 pub async fn process_election_event_file(
     hasura_transaction: &Transaction<'_>,
     document_type: &String,
@@ -1734,6 +1751,7 @@ pub async fn process_election_event_file(
     design_algorithm: DesignDigestAlgorithm,
     package_messaging: Option<&super::configuration_package_messaging::PackageMessaging>,
     stored_external_id: Option<String>,
+    display_name_suffix: Option<String>,
 ) -> Result<(
     ImportElectionEventSchema,
     HashMap<String, String>,
@@ -1762,7 +1780,16 @@ pub async fn process_election_event_file(
 
     data.election_event.public_key = None;
     if let Some(external_id) = stored_external_id {
-        data.election_event.external_id = Some(external_id);
+        data.election_event.external_id = Some(external_id.clone());
+        // A companion's display name: the suffix its signed declaration
+        // carries (ERT), kept in the event's labels, which no ballot style
+        // and so no signed design digest reads. Never in its presentation.
+        if let Some(suffix) = display_name_suffix {
+            data.election_event.labels = Some(labeled_with_display_suffix(
+                data.election_event.labels.take(),
+                &suffix,
+            ));
+        }
     }
     data.election_event.statistics = Some(
         serde_json::to_value(ElectionEventStatistics::default())
@@ -2728,6 +2755,9 @@ pub async fn process_document(
         .transpose()
         .map_err(|problem| reject("configuration package", problem))?
         .flatten();
+    let display_name_suffix = package.as_deref().and_then(|verified| {
+        configuration_package::display_name_suffix(member, &verified.manifest)
+    });
     let file_sha256 = crate::services::task_audit::file_sha256(temp_file_path.as_file_mut())?;
     let declared_sha256 =
         configuration_package::typed_checksum(object.sha256.clone(), package.as_ref());
@@ -2791,6 +2821,7 @@ pub async fn process_document(
         design_algorithm,
         package_messaging,
         stored_external_id,
+        display_name_suffix,
     )
     .await
     .map_err(|err| {

@@ -81,6 +81,16 @@ pub fn is_census_for(
     }
 }
 
+/// The display-name suffix `member`'s signed declaration carries: `ERT` for
+/// the ERT companion, nothing for any other member.
+pub fn display_name_suffix(member: PackageMember, manifest: &Manifest) -> Option<String> {
+    match member {
+        PackageMember::Companion(role) => companion_of(&manifest.content.companion_events, role)
+            .and_then(|companion| companion.display_name_suffix.clone()),
+        PackageMember::Standalone | PackageMember::Official => None,
+    }
+}
+
 /// The census member the ERT companion's signed declaration names.
 pub fn declared_ert_census(manifest: &Manifest) -> Option<&str> {
     companion_of(&manifest.content.companion_events, CompanionRole::Rehearsal)
@@ -466,6 +476,48 @@ mod tests {
                 .id
                 .as_deref(),
             Some("package.companions-unsupported")
+        );
+    }
+
+    #[test]
+    fn only_the_ert_companion_takes_its_signed_display_suffix() {
+        let with_ert = manifest(serde_json::json!([
+            {"role": "final-test", "external_id": "ov-2028-tfl"},
+            {
+                "role": "ert",
+                "external_id": "ov-2028-ert",
+                "display_name_suffix": "ERT",
+                "census": {"member": "ert_census-e1.csv", "sha256": "ab".repeat(32)}
+            }
+        ]));
+        assert_eq!(
+            display_name_suffix(
+                PackageMember::Companion(CompanionRole::Rehearsal),
+                &with_ert
+            ),
+            Some("ERT".to_string())
+        );
+        for member in [
+            PackageMember::Official,
+            PackageMember::Standalone,
+            PackageMember::Companion(CompanionRole::FinalTest),
+        ] {
+            assert_eq!(display_name_suffix(member, &with_ert), None);
+        }
+        let labels = super::super::import_election_event::labeled_with_display_suffix(
+            Some(serde_json::json!({"kept": "yes"})),
+            "ERT",
+        );
+        assert_eq!(
+            labels,
+            serde_json::json!({"kept": "yes", "display_name_suffix": "ERT"})
+        );
+        assert_eq!(
+            super::super::import_election_event::labeled_with_display_suffix(
+                Some(serde_json::json!("not an object")),
+                "ERT"
+            ),
+            serde_json::json!({"display_name_suffix": "ERT"})
         );
     }
 
