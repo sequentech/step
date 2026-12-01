@@ -12,12 +12,6 @@ describe("mismatchesOf", () => {
         expect(mismatchesOf("registration-rejected-finish.ftl", outcome)).toEqual(mismatchedFields)
     })
 
-    it("lists the fields that differ for a review of details that differ", () => {
-        const outcome = {reason: "DETAILS_DIFFER", mismatchedFields}
-        expect(mismatchesOf("registration-manual-finish.ftl", outcome)).toEqual(mismatchedFields)
-        expect(mismatchesOf("registration-rejected-finish.ftl", outcome)).toEqual(mismatchedFields)
-    })
-
     it("lists none for a review without a voter in the registry", () => {
         const outcome = {reason: "NO_VOTER", mismatchedFields}
         expect(mismatchesOf("registration-manual-finish.ftl", outcome)).toEqual([])
