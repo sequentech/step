@@ -386,13 +386,14 @@ fn get_filter_from_applicant_data(
                 // Ignore embassy to speed up user lookup
             }
             MIDDLE_NAME_FIELD
-                if GivenNames::of(applicant_data) == GivenNames::TOGETHER
+                if GivenNames::of(applicant_data) != GivenNames::SEPARATE
                     && applicant_data
                         .get(MIDDLE_NAME_FIELD)
                         .is_none_or(|middle_name| middle_name.trim().is_empty()) =>
             {
                 // The middle name is among the given names, in the first
-                // name: an empty one would only find voters without it.
+                // name, or the document doesn't give it: an empty one would
+                // only find voters without it.
             }
             _ => {
                 let value = applicant_data
@@ -876,6 +877,9 @@ enum GivenNames {
     /// In one field, compared with the voter's first and middle names
     /// joined.
     TOGETHER,
+    /// In one field that may leave the middle name out, compared with the
+    /// voter's first name, alone or joined with the middle name.
+    MACHINE_READABLE,
 }
 
 impl GivenNames {
@@ -888,11 +892,13 @@ impl GivenNames {
         if is(ECardType::SEAMANS_BOOK) || is(ECardType::DRIVER_LICENSE) {
             GivenNames::TOGETHER
         } else if is(ECardType::PHILIPPINE_PASSPORT) && !has_middle_name {
-            // A passport's machine-readable zone has a single given names
-            // field, the middle name included, which is how the passport
-            // reader returns them. A middle name typed apart is compared
+            // The passport reader returns the given names of the
+            // machine-readable zone, a single field. A Philippine passport
+            // prints the middle name (the mother's maiden surname) only in
+            // the visual zone, so it isn't among them; other issuers write
+            // every given name there. A middle name typed apart is compared
             // apart, as before.
-            GivenNames::TOGETHER
+            GivenNames::MACHINE_READABLE
         } else {
             GivenNames::SEPARATE
         }
@@ -922,7 +928,7 @@ fn check_mismatches(
 
         // The first and middle names are compared together when the
         // document gives them together.
-        if given_names == GivenNames::TOGETHER {
+        if given_names != GivenNames::SEPARATE {
             if field_to_check == "middleName" {
                 continue;
             } else if field_to_check == "firstName" {
@@ -962,7 +968,15 @@ fn check_mismatches(
                     _ => None,
                 };
 
-                let is_match = is_fuzzy_match(applicant_combined, user_combined);
+                // A document that may leave the middle name out also
+                // matches the voter's first name alone.
+                let is_match = is_fuzzy_match(applicant_combined.clone(), user_combined)
+                    || (given_names == GivenNames::MACHINE_READABLE
+                        && user.first_name.is_some()
+                        && is_fuzzy_match(
+                            applicant_combined,
+                            user.first_name.as_ref().map(|name| name.to_lowercase()),
+                        ));
                 match_result.insert("firstName.middleName".to_string(), is_match);
 
                 if !is_match {

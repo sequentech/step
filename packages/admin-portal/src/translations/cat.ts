@@ -4523,7 +4523,7 @@ const catalanTranslation: TranslationType = {
                 differs: "Diferent",
                 compareNote: "En els noms no es tenen en compte majúscules, accents ni guionets.",
                 compareJoint:
-                    "Per a permisos de conduir, llibretes de mariner i passaports llegits per l'escàner, el nom i el segon nom es comparen junts.",
+                    "Per a permisos de conduir, llibretes de mariner i passaports llegits per l'escàner, el nom i el segon nom es comparen junts. Un passaport que no indica el segon nom coincideix només amb el nom.",
                 applicationId: "ID de la sol·licitud",
                 supportReference: "Referència de suport",
                 enrolledVoter: "Votant inscrit",

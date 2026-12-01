@@ -4493,7 +4493,7 @@ const basqueTranslation: TranslationType = {
                 compareNote:
                     "Izenetan ez dira kontuan hartzen maiuskulak, azentuak eta marratxoak.",
                 compareJoint:
-                    "Gidabaimenetan, itsasgizon-liburuetan eta eskanerrak irakurritako pasaporteetan, izena eta bigarren izena batera alderatzen dira.",
+                    "Gidabaimenetan, itsasgizon-liburuetan eta eskanerrak irakurritako pasaporteetan, izena eta bigarren izena batera alderatzen dira. Bigarren izena ematen ez duen pasaportea izenarekin bakarrik parekatzen da.",
                 applicationId: "Eskaeraren IDa",
                 supportReference: "Laguntza-erreferentzia",
                 enrolledVoter: "Izena emandako hautesle",

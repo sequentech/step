@@ -4503,7 +4503,7 @@ const galegoTranslation: TranslationType = {
                 differs: "Distinto",
                 compareNote: "Nos nomes non se teñen en conta maiúsculas, acentos nin guións.",
                 compareJoint:
-                    "Para permisos de conducir, libretas de mariño e pasaportes lidos polo escáner, o nome e o segundo nome compáranse xuntos.",
+                    "Para permisos de conducir, libretas de mariño e pasaportes lidos polo escáner, o nome e o segundo nome compáranse xuntos. Un pasaporte que non indica o segundo nome coincide só co nome.",
                 applicationId: "ID da solicitude",
                 supportReference: "Referencia de soporte",
                 enrolledVoter: "Votante inscrito",

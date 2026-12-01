@@ -4902,7 +4902,7 @@ const spanishTranslation: TranslationType = {
                 compareNote:
                     "En los nombres no se tienen en cuenta mayúsculas, acentos ni guiones.",
                 compareJoint:
-                    "Para permisos de conducir, libretas de marino y pasaportes leídos por el escáner, el nombre y el segundo nombre se comparan juntos.",
+                    "Para permisos de conducir, libretas de marino y pasaportes leídos por el escáner, el nombre y el segundo nombre se comparan juntos. Un pasaporte que no indica el segundo nombre coincide solo con el nombre.",
                 applicationId: "ID de la solicitud",
                 supportReference: "Referencia de soporte",
                 enrolledVoter: "Votante inscrito",
