@@ -46,6 +46,15 @@ pub fn design_publication_subject(
                 .join("; ")
         ));
     }
+    // Exactly the approved ballots of the publication's Posts: nonempty, none
+    // missing, none of another Post, no style without EML.
+    let coverage = check.coverage_problems();
+    if !coverage.is_empty() {
+        return Err(anyhow!(
+            "Design Publish needs the publication to be exactly its Posts' approved ballots: {}",
+            coverage.join("; ")
+        ));
+    }
     let mut digests: Vec<Value> = check
         .digests
         .iter()
@@ -81,7 +90,7 @@ pub fn design_publication_subject(
 mod tests {
     use super::*;
     use crate::services::signing::actions::configuration::canonical_text;
-    use sequent_core::election_config::design::{DesignDigest, DesignMismatch};
+    use sequent_core::election_config::design::{BallotDesign, DesignDigest, DesignMismatch};
 
     fn digest(area: &str, sha256: &str) -> DesignDigest {
         DesignDigest {
@@ -91,7 +100,17 @@ mod tests {
         }
     }
 
+    /// A check that found exactly the approved designs of `digests`.
     fn check(digests: Vec<DesignDigest>) -> DesignCheck {
+        let expected = digests
+            .iter()
+            .map(|digest| BallotDesign {
+                area: digest.area.clone(),
+                election: digest.election.clone(),
+                version: 1,
+                sha256: digest.sha256.clone(),
+            })
+            .collect();
         DesignCheck {
             external_id: "ov-2028".to_string(),
             revision: 3,
@@ -99,6 +118,31 @@ mod tests {
             digests,
             mismatches: Vec::new(),
             restored: None,
+            expected,
+            unreadable_styles: 0,
+        }
+    }
+
+    #[test]
+    fn a_publication_that_is_not_exactly_its_posts_approved_ballots_is_refused() {
+        // A style without EML.
+        let mut unreadable = check(vec![digest("North", "ef")]);
+        unreadable.unreadable_styles = 1;
+        // An approved ballot of the Post missing.
+        let mut missing = check(vec![digest("North", "ef")]);
+        missing.digests.clear();
+        // A ballot of another Post.
+        let mut other = check(vec![digest("North", "ef")]);
+        other.expected.clear();
+        for incomplete in [unreadable, missing, other] {
+            let error = design_publication_subject(Some(&incomplete), "publication", Some("post"))
+                .unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("exactly its Posts' approved ballots"),
+                "{error}"
+            );
         }
     }
 
