@@ -86,8 +86,8 @@ const englishTranslation = {
                     "Reset returns this tenant to what it was before its first configuration package: its election events, voters, imported settings, staff accounts and the files they use are deleted, so the package and its roster can be imported again. The tenant's own log and the record of this reset are kept.",
                 unfinished:
                     "A reset of this tenant did not finish. The tenant takes no changes until it does: run the reset again to finish it.",
-                noBaselineHint:
-                    "Reset is available for tenants that had no election event when their first configuration package was uploaded, after resets were introduced.",
+                noBaseline:
+                    "No pre-import state was recorded for this tenant: its first configuration package was imported before resets existed, or it already had an election event then. A reset returns it to the state of a newly created tenant.",
                 open: "Reset tenant…",
                 finish: "Finish the reset…",
                 dialogTitle: "Reset the tenant",
@@ -105,6 +105,8 @@ const englishTranslation = {
                 willDelete:
                     "This deletes {{events}} election event(s) and {{rows}} stored record(s), with their voters, ballots, logs, files and sign-in realms. It cannot be undone.",
                 keeps: "Kept: the tenant itself, its own log, its signing setup and the staff accounts and settings it had before its first configuration package.",
+                keepsNewTenant:
+                    "Kept: the tenant itself, its own log, its signing setup and the staff accounts created before its first configuration package. Its settings, branding, sign-in groups and texts go back to those of a new tenant.",
                 freshLogin: "Sign in again to confirm it is you before resetting.",
                 signIn: "Sign in again",
                 erasePhrase: "Ballots were cast or sealed. To erase them too, type {{phrase}}",
@@ -126,8 +128,6 @@ const englishTranslation = {
                         "Deleting the other tenants needs the {{permission}} permission, which you don't have.",
                     tenants_changed:
                         "Tenants were created since you confirmed which ones the reset deletes. Open the reset again.",
-                    no_baseline:
-                        "No pre-import state was recorded for this tenant: its first configuration package was imported before resets existed, or it already had an election event then.",
                     nothing_to_reset: "Nothing was imported into this tenant yet.",
                     task_running: "Wait for the running task to finish: {{name}}.",
                     voting_open: "Voting is open in {{event}}. Close it first.",

@@ -15,13 +15,15 @@ use std::collections::BTreeMap;
 use uuid::Uuid;
 use windmill::postgres::tenant::allow_configuration_signing_change;
 use windmill::postgres::tenant_reset::{
-    allow_tenant_reset, capture_rows, capture_tenant_row, claim_application, claim_reset,
-    delete_tenant_rows, get_baseline, hold_against_reset, lock_tenant, operator_provisioned_tables,
-    other_tenants, purge_tenant_rows, restore_rows, restore_tenant_row, save_baseline,
-    set_lifecycle_state, tenant_tables, try_application_lock, ApplicationClaim, Baseline,
-    LifecycleState, TableRole, NOT_RESTORED_TABLES, PRESERVED_TABLES, TENANT_LOG_TABLES,
+    allow_tenant_reset, capture_new_tenant_rows, capture_rows, capture_tenant_row,
+    claim_application, claim_reset, delete_tenant_rows, get_baseline, hold_against_reset,
+    lock_tenant, operator_provisioned_tables, other_tenants, purge_tenant_rows, reset_tenant_row,
+    restore_rows, restore_tenant_row, save_baseline, set_lifecycle_state, tenant_tables,
+    try_application_lock, ApplicationClaim, Baseline, LifecycleState, TableRole,
+    NOT_RESTORED_TABLES, PRESERVED_TABLES, TENANT_LOG_TABLES,
 };
 use windmill::postgres::trusted_write::trusted_write;
+use windmill::services::electoral_log_board::tenant_log_secret_keys;
 use windmill::services::tenant_reset::{
     preview_in, record_baseline, Refusal, ERASE_BALLOTS_PHRASE,
 };
@@ -432,6 +434,108 @@ async fn a_reset_returns_to_the_baseline() {
     assert_eq!(snapshot(&tx, target).await, after);
 }
 
+/// A tenant with no baseline goes back to what a newly created tenant has:
+/// the default tenant record with its signing trust, and of its rows only
+/// its log's key and the tenant-level entries of its kept log.
+#[tokio::test]
+async fn a_tenant_without_a_baseline_is_reset_to_a_new_tenant() {
+    let pool = schema::pool().await;
+    let mut client = pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+
+    // What tenant creation writes.
+    let new = Uuid::new_v4();
+    tx.execute(
+        "INSERT INTO sequent_backend.tenant (id, slug, is_active) VALUES ($1, $2, true)",
+        &[&new, &format!("new-{new}")],
+    )
+    .await
+    .unwrap();
+
+    let old = tenant(&tx, "no-baseline").await;
+    let id = old.to_string();
+    let keys = tenant_log_secret_keys(&format!("testtenant{}", old.simple()));
+    tx.execute(
+        "INSERT INTO sequent_backend.secret (tenant_id, key, value) VALUES ($1, $2, '\\x0a0b')",
+        &[&old, &keys[0]],
+    )
+    .await
+    .unwrap();
+    seed(&tx, old).await;
+    stage(&tx, old).await;
+    import(&tx, old).await;
+    tx.execute(
+        "UPDATE sequent_backend.tenant SET labels = '{\"imported\": true}', \
+         voting_channels = '{\"online\": false}' WHERE id = $1",
+        &[&old],
+    )
+    .await
+    .unwrap();
+    assert!(get_baseline(&tx, &id).await.unwrap().is_none());
+
+    claim_reset(&tx, &id, false).await.unwrap();
+    allow_tenant_reset(&tx, &id).await.unwrap();
+    let rows = capture_new_tenant_rows(&tx, &id, &keys).await.unwrap();
+    purge_tenant_rows(&tx, &id, None).await.unwrap();
+    restore_rows(&tx, &id, &rows).await.unwrap();
+    reset_tenant_row(&tx, &id).await.unwrap();
+    set_lifecycle_state(&tx, &id, LifecycleState::Active)
+        .await
+        .unwrap();
+
+    let fields = "SELECT labels, annotations, voting_channels, is_active \
+                  FROM sequent_backend.tenant WHERE id = $1";
+    let reset = tx.query_one(fields, &[&old]).await.unwrap();
+    let created = tx.query_one(fields, &[&new]).await.unwrap();
+    for column in 0..3 {
+        assert_eq!(
+            reset.get::<_, Option<Value>>(column),
+            created.get::<_, Option<Value>>(column),
+            "tenant column {column}"
+        );
+    }
+    assert!(reset.get::<_, bool>(3));
+    let settings: Value = tx
+        .query_one(
+            "SELECT settings FROM sequent_backend.tenant WHERE id = $1",
+            &[&old],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(
+        settings,
+        json!({"configuration_signing": serde_json::from_str::<Value>(TRUST).unwrap()})
+    );
+
+    let left = snapshot(&tx, old).await;
+    assert_eq!(
+        left.keys().cloned().collect::<Vec<_>>(),
+        ["audit_log_outbox", "secret"]
+    );
+    let secrets: Vec<String> = tx
+        .query(
+            "SELECT key FROM sequent_backend.secret WHERE tenant_id = $1",
+            &[&old],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    assert_eq!(secrets, [keys[0].clone()]);
+    assert_eq!(
+        count(
+            &tx,
+            "SELECT count(*) FROM sequent_backend.audit_log_outbox \
+             WHERE tenant_id = $1 AND election_event_id IS NOT NULL",
+            old
+        )
+        .await,
+        0
+    );
+}
+
 #[tokio::test]
 async fn a_resetting_tenant_takes_no_new_rows_but_its_reset() {
     let pool = schema::pool().await;
@@ -755,13 +859,14 @@ async fn a_preview_says_why_a_reset_is_refused() {
     assert!(!preview.has_baseline && preview.baseline_captured_at.is_none());
     assert_eq!(preview.refusals, vec![Refusal::NothingToReset]);
 
-    // Imported before resets existed: what it was before is unknown.
+    // Imported before resets existed: it goes back to a new tenant's state.
     let old = tenant(&tx, "preview-old").await;
     import(&tx, old).await;
     let preview = preview_in(&tx, &old.to_string(), 0, &BTreeMap::new())
         .await
         .unwrap();
-    assert_eq!(preview.refusals, vec![Refusal::NoBaseline]);
+    assert!(!preview.has_baseline);
+    assert_eq!(preview.refusals, vec![]);
 
     let tenant = tenant(&tx, "preview").await;
     let id = tenant.to_string();

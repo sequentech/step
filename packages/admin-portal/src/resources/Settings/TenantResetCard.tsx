@@ -42,7 +42,6 @@ export type Refusal =
     | {kind: "operator_provisioned"; tables: string[]}
     | {kind: "tenants_changed"}
     | {kind: "missing_permission"; permission: string}
-    | {kind: "no_baseline"}
     | {kind: "nothing_to_reset"}
     | {kind: "task_running"; task_id: string; name: string}
     | {kind: "voting_open"; election_event_id: string}
@@ -310,8 +309,13 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
                 </Alert>
             )}
             {preview && !preview.has_baseline && (
-                <Typography variant="body2" color="text.secondary" sx={{mt: 1}}>
-                    {t("configurationPackage.reset.noBaselineHint")}
+                <Typography
+                    variant="body2"
+                    color="text.secondary"
+                    sx={{mt: 1}}
+                    data-testid="tenant-reset-no-baseline"
+                >
+                    {t("configurationPackage.reset.noBaseline")}
                 </Typography>
             )}
             <Box sx={{mt: 2}}>
@@ -426,7 +430,9 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
                                 </Alert>
                             )}
                             <Typography variant="body2">
-                                {t("configurationPackage.reset.keeps")}
+                                {preview.has_baseline
+                                    ? t("configurationPackage.reset.keeps")
+                                    : t("configurationPackage.reset.keepsNewTenant")}
                             </Typography>
                             {blocking.length > 0 && (
                                 <Alert severity="error" data-testid="tenant-reset-refusals">

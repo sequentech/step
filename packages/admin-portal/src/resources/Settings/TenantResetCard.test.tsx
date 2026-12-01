@@ -113,6 +113,18 @@ test("resets only after the tenant's identifier is typed", async () => {
     expect(await screen.findByText("configurationPackage.reset.running")).toBeInTheDocument()
 })
 
+test("a tenant with no pre-import state says it goes back to a new tenant and can be reset", () => {
+    mockPreview = preview({has_baseline: false, baseline_captured_at: null})
+    openDialog()
+    expect(screen.getByTestId("tenant-reset-no-baseline")).toHaveTextContent(
+        "configurationPackage.reset.noBaseline"
+    )
+    expect(screen.getByText("configurationPackage.reset.keepsNewTenant")).toBeInTheDocument()
+    expect(screen.queryByText("configurationPackage.reset.keeps")).not.toBeInTheDocument()
+    type("tenant-reset-confirmation", "acme")
+    expect(confirmButton()).toBeEnabled()
+})
+
 test("shows what the server refused and keeps the reset off", () => {
     mockPreview = preview({refusals: [{kind: "voting_open", election_event_id: "e1"}]})
     openDialog()

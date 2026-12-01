@@ -6,7 +6,10 @@
 //! so that the package and its roster can be imported again.
 //!
 //! What the tenant was is its baseline (`tenant_reset_baseline`), recorded
-//! when the first package is uploaded. A reset runs in four steps:
+//! when the first package is uploaded. A tenant with none (its first package
+//! was imported before resets existed, or while it had an election event)
+//! goes back to what a newly created tenant has instead. A reset runs in four
+//! steps:
 //!
 //! 1. claim: the tenant becomes RESETTING (it takes no new rows from then
 //!    on), the refusals are checked again, and what the external cleanup
@@ -24,11 +27,11 @@
 pub mod realm;
 
 use crate::postgres::tenant_reset::{
-    allow_tenant_reset, capture_rows, capture_tenant_row, claim_reset, count_tenant_rows,
-    delete_tenant_rows, get_baseline, has_baseline, has_imported, lifecycle_state, lock_tenant,
-    operator_provisioned_tables, other_tenants, purge_tenant_rows, restore_rows,
-    restore_tenant_row, save_baseline, set_lifecycle_state, try_application_lock, Baseline,
-    LifecycleState, TableCounts,
+    allow_tenant_reset, capture_new_tenant_rows, capture_rows, capture_tenant_row, claim_reset,
+    count_tenant_rows, delete_tenant_rows, get_baseline, has_baseline, has_imported,
+    lifecycle_state, lock_tenant, operator_provisioned_tables, other_tenants, purge_tenant_rows,
+    reset_tenant_row, restore_rows, restore_tenant_row, save_baseline, set_lifecycle_state,
+    try_application_lock, Baseline, LifecycleState, TableCounts,
 };
 use crate::services::audit_log::{stage, AdminAction, AuditActor, AuditObject};
 use crate::services::database::get_hasura_pool;
@@ -36,13 +39,17 @@ use crate::services::delete_election_event::{
     delete_election_event_related_documents, delete_keycloak_realm,
 };
 use crate::services::delete_tenant::delete_tenant_related_documents;
-use crate::services::electoral_log_board::get_event_databases;
+use crate::services::electoral_log_board::{
+    get_event_databases, tenant_board, tenant_log_secret_keys,
+};
 use crate::services::serialize_tasks_logs::append_general_log;
 use crate::services::task_audit;
+use crate::tasks::insert_tenant::{prepare_new_tenant_realm, read_default_tenant_realm};
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
 use realm::{
-    capture_realm, check_caller, event_realms, restore_realm, RealmBaseline, RealmRestoreSummary,
+    capture_realm, check_caller, event_realms, new_tenant_realm, restore_realm, RealmBaseline,
+    RealmRestoreSummary, RealmTarget,
 };
 use sequent_core::services::keycloak::{get_event_realm, get_tenant_realm, KeycloakAdminClient};
 use sequent_core::services::s3;
@@ -99,11 +106,8 @@ pub enum Refusal {
     /// The admin lacks `permission`, which this reset needs: deleting other
     /// tenants takes the tenant deletion permission.
     MissingPermission { permission: String },
-    /// The tenant has no baseline: its first package was imported before
-    /// resets existed, or while it had an election event, which a baseline
-    /// can't hold. What it was before is unknown.
-    NoBaseline,
-    /// Nothing was imported since the baseline.
+    /// Nothing was imported, and the tenant has no election event (nor, for
+    /// the super-admin tenant, another tenant) to delete.
     NothingToReset,
     /// Another task of the tenant is running.
     TaskRunning { task_id: String, name: String },
@@ -339,13 +343,8 @@ async fn refusals(
     } else {
         vec![]
     };
-    if !has_baseline(tx, tenant_id).await? {
-        refused.push(if has_imported(tx, tenant_id).await? {
-            Refusal::NoBaseline
-        } else {
-            Refusal::NothingToReset
-        });
-    } else if !retry
+    // A tenant with no baseline goes back to a new tenant's state.
+    if !retry
         && others.is_empty()
         && !has_imported(tx, tenant_id).await?
         && tenant_events(tx, &tenant).await?.is_empty()
@@ -924,18 +923,10 @@ pub async fn run_reset(
     }
     // The admin doing it keeps their account and access: checked before
     // anything changes.
-    let realm_record = {
-        let mut client = hasura_client().await?;
-        let tx = client.build_transaction().read_only(true).start().await?;
-        let baseline = get_baseline(&tx, tenant_id).await?;
-        tx.commit().await?;
-        baseline.map(|b| b.realm).filter(|realm| !realm.is_null())
-    };
-    if let Some(realm) = realm_record {
-        let realm: RealmBaseline =
-            serde_json::from_value(realm).context("Unreadable realm baseline")?;
+    let (recorded, realm) = realm_to_restore(tenant_id).await?;
+    if let Some(realm) = &realm {
         let keycloak = KeycloakAdminClient::pub_new().await?;
-        check_caller(&keycloak, &get_tenant_realm(tenant_id), &realm, keep_user).await?;
+        check_caller(&keycloak, &get_tenant_realm(tenant_id), realm, keep_user).await?;
     }
     let cast = cast_ballots(tenant_id).await?;
     let other_casts = other_tenant_casts(tenant_id).await?;
@@ -1108,24 +1099,32 @@ pub async fn run_reset(
         }
     }
 
-    // 2b. Purge and restore.
-    let realm_baseline: Option<RealmBaseline> = {
+    // 2b. Purge and restore: the baseline's rows, or a new tenant's.
+    {
         let mut client = hasura_client().await?;
         let tx = client.transaction().await?;
         allow_tenant_reset(&tx, tenant_id).await?;
-        let baseline = get_baseline(&tx, tenant_id)
-            .await?
-            .ok_or_else(|| anyhow!("The tenant has no reset baseline"))?;
-        summary.rows_deleted = purge_tenant_rows(&tx, tenant_id, Some(task_id)).await?;
-        summary.rows_restored = restore_rows(&tx, tenant_id, &baseline.rows).await?;
-        restore_tenant_row(&tx, tenant_id, &baseline.tenant_row).await?;
-        tx.commit().await?;
-        if baseline.realm.is_null() {
-            None
-        } else {
-            Some(serde_json::from_value(baseline.realm).context("Unreadable realm baseline")?)
+        let baseline = get_baseline(&tx, tenant_id).await?;
+        if baseline.is_some() != recorded {
+            return Err(anyhow!(
+                "The tenant's reset baseline changed while the reset started: run it again"
+            ));
         }
-    };
+        let rows = match &baseline {
+            Some(baseline) => baseline.rows.clone(),
+            None => {
+                let keys = tenant_log_secret_keys(&tenant_board(tenant_id)?);
+                capture_new_tenant_rows(&tx, tenant_id, &keys).await?
+            }
+        };
+        summary.rows_deleted = purge_tenant_rows(&tx, tenant_id, Some(task_id)).await?;
+        summary.rows_restored = restore_rows(&tx, tenant_id, &rows).await?;
+        match &baseline {
+            Some(baseline) => restore_tenant_row(&tx, tenant_id, &baseline.tenant_row).await?,
+            None => reset_tenant_row(&tx, tenant_id).await?,
+        }
+        tx.commit().await?;
+    }
 
     // 3. External cleanup.
     summary.electoral_log_databases_dropped = drop_electoral_logs(tenant_id, &manifest).await?;
@@ -1151,10 +1150,15 @@ pub async fn run_reset(
         delete_keycloak_realm(name).await?;
     }
     summary.realms_deleted = realms.into_iter().collect();
+    let target = match &realm {
+        Some(realm) if recorded => RealmTarget::Recorded(realm),
+        Some(realm) => RealmTarget::New(realm),
+        None => RealmTarget::Unknown,
+    };
     summary.realm = restore_realm(
         &keycloak,
         &get_tenant_realm(tenant_id),
-        realm_baseline.as_ref(),
+        target,
         keep_user,
         manifest.created_after_ms,
     )
@@ -1181,6 +1185,7 @@ pub async fn run_reset(
         "erase_ballots": options.erase_ballots,
         "cast_ballots": cast,
         "tenants_deleted": summary.tenants_deleted,
+        "returned_to": if recorded { "baseline" } else { "new_tenant" },
     }));
     stage(&tx, &change).await?;
     annotate_task(
@@ -1206,6 +1211,40 @@ pub async fn run_reset(
     tx.commit().await?;
     crate::tasks::audit_log_outbox::kick_audit_log_outbox();
     Ok(summary)
+}
+
+/// The realm a reset returns the tenant to, and whether the tenant has a
+/// baseline: the baseline's realm, or a newly created tenant's when it has
+/// none. `None` for a baseline that recorded no realm.
+async fn realm_to_restore(tenant_id: &str) -> Result<(bool, Option<RealmBaseline>)> {
+    let tenant = Uuid::parse_str(tenant_id)?;
+    let (baseline, slug) = {
+        let mut client = hasura_client().await?;
+        let tx = client.build_transaction().read_only(true).start().await?;
+        let baseline = get_baseline(&tx, tenant_id).await?;
+        let slug: String = tx
+            .query_one(
+                "SELECT slug FROM sequent_backend.tenant WHERE id = $1",
+                &[&tenant],
+            )
+            .await
+            .context("Error reading the tenant")?
+            .get(0);
+        tx.commit().await?;
+        (baseline, slug)
+    };
+    Ok(match baseline {
+        Some(baseline) if baseline.realm.is_null() => (true, None),
+        Some(baseline) => (
+            true,
+            Some(serde_json::from_value(baseline.realm).context("Unreadable realm baseline")?),
+        ),
+        None => {
+            let mut template = read_default_tenant_realm().await?;
+            prepare_new_tenant_realm(&mut template);
+            (false, Some(new_tenant_realm(&template, &slug)))
+        }
+    })
 }
 
 /// The summary of a reset task that already finished.
@@ -1338,8 +1377,8 @@ mod tests {
         assert_eq!(value["kind"], "ballots");
         assert_eq!(value["cast"], 2);
         assert_eq!(
-            serde_json::to_value(Refusal::NoBaseline).unwrap()["kind"],
-            "no_baseline"
+            serde_json::to_value(Refusal::NothingToReset).unwrap()["kind"],
+            "nothing_to_reset"
         );
     }
 

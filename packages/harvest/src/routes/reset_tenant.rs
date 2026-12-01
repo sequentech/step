@@ -398,7 +398,7 @@ mod tests {
                         name: "export".into(),
                     }),
                 },
-                Refusal::NoBaseline,
+                Refusal::NothingToReset,
             ],
             erase_ballots_phrase: ERASE_BALLOTS_PHRASE,
             tenants_to_delete: vec![to_delete("a", "alpha")],
@@ -408,7 +408,7 @@ mod tests {
         assert_eq!(
             hidden.refusals,
             [
-                Refusal::NoBaseline,
+                Refusal::NothingToReset,
                 Refusal::MissingPermission {
                     permission: "tenant-delete".into()
                 }

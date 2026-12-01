@@ -619,6 +619,54 @@ pub async fn restore_tenant_row(
     Ok(())
 }
 
+/// Puts the tenant row's fields back to a newly created tenant's, for a
+/// tenant with no baseline: labels, annotations, voting channels and settings
+/// take their column defaults, keeping configuration_signing (package signing
+/// trust survives a reset) and is_active.
+pub async fn reset_tenant_row(tx: &Transaction<'_>, tenant_id: &str) -> Result<()> {
+    let tenant = parse_uuid_v4(tenant_id)?;
+    tx.execute(
+        r#"UPDATE sequent_backend.tenant t SET
+               labels = DEFAULT,
+               annotations = DEFAULT,
+               voting_channels = DEFAULT,
+               settings = CASE
+                   WHEN t.settings ? 'configuration_signing' THEN
+                       jsonb_build_object('configuration_signing', t.settings -> 'configuration_signing')
+               END
+           WHERE t.id = $1"#,
+        &[&tenant],
+    )
+    .await
+    .context("Error resetting the tenant row")?;
+    Ok(())
+}
+
+/// The tenant-level rows a newly created tenant has, for a tenant with no
+/// baseline: the secrets named `secret_keys` (its log's signing key), which
+/// the kept log goes on signing with.
+pub async fn capture_new_tenant_rows(
+    tx: &Transaction<'_>,
+    tenant_id: &str,
+    secret_keys: &[String],
+) -> Result<Map<String, Value>> {
+    let tenant = parse_uuid_v4(tenant_id)?;
+    let rows: Value = tx
+        .query_one(
+            "SELECT coalesce(jsonb_agg(to_jsonb(r)), '[]'::jsonb) FROM sequent_backend.secret r \
+             WHERE r.tenant_id = $1 AND r.election_event_id IS NULL AND r.key = ANY($2)",
+            &[&tenant, &secret_keys],
+        )
+        .await
+        .context("Error capturing the tenant log's key")?
+        .get(0);
+    let mut captured = Map::new();
+    if rows.as_array().is_some_and(|r| !r.is_empty()) {
+        captured.insert("secret".into(), rows);
+    }
+    Ok(captured)
+}
+
 fn capture_filter(table: &TenantTable) -> String {
     match table.name.as_str() {
         "document" => " AND r.id NOT IN (SELECT s.document_id \

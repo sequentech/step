@@ -93,8 +93,8 @@ const spanishTranslation: TranslationType = {
                     "Restablecer devuelve este inquilino a como estaba antes de su primer paquete de configuración: se eliminan sus eventos electorales, votantes, ajustes importados, cuentas de personal y los archivos que usan, para poder importar de nuevo el paquete y su lista de firmantes. Se conservan el registro propio del inquilino y la constancia de este restablecimiento.",
                 unfinished:
                     "Un restablecimiento de este inquilino no terminó. El inquilino no admite cambios hasta que termine: vuelva a ejecutarlo para terminarlo.",
-                noBaselineHint:
-                    "El restablecimiento está disponible para inquilinos que no tenían ningún evento electoral cuando se subió su primer paquete de configuración, después de introducir esta función.",
+                noBaseline:
+                    "No se registró el estado previo a la importación de este inquilino: su primer paquete de configuración se importó antes de que existieran los restablecimientos, o ya tenía entonces un evento electoral. Un restablecimiento lo devuelve al estado de un inquilino recién creado.",
                 open: "Restablecer inquilino…",
                 finish: "Terminar el restablecimiento…",
                 dialogTitle: "Restablecer el inquilino",
@@ -112,6 +112,8 @@ const spanishTranslation: TranslationType = {
                 willDelete:
                     "Se eliminarán {{events}} evento(s) electoral(es) y {{rows}} registro(s), con sus votantes, papeletas, registros, archivos y dominios de acceso. No se puede deshacer.",
                 keeps: "Se conserva: el propio inquilino, su registro, su configuración de firma y las cuentas de personal y ajustes que tenía antes de su primer paquete de configuración.",
+                keepsNewTenant:
+                    "Se conserva: el propio inquilino, su registro, su configuración de firma y las cuentas de personal creadas antes de su primer paquete de configuración. Sus ajustes, su imagen y sus grupos y textos de inicio de sesión vuelven a los de un inquilino nuevo.",
                 freshLogin:
                     "Vuelva a iniciar sesión para confirmar su identidad antes de restablecer.",
                 signIn: "Volver a iniciar sesión",
@@ -136,8 +138,6 @@ const spanishTranslation: TranslationType = {
                         "Borrar los demás inquilinos requiere el permiso {{permission}}, que no tiene.",
                     tenants_changed:
                         "Se crearon inquilinos desde que confirmó cuáles borra el restablecimiento. Vuelva a abrir el restablecimiento.",
-                    no_baseline:
-                        "No se registró el estado previo a la importación de este inquilino: su primer paquete de configuración se importó antes de que existieran los restablecimientos, o ya tenía entonces un evento electoral.",
                     nothing_to_reset: "Todavía no se ha importado nada en este inquilino.",
                     task_running: "Espere a que termine la tarea en curso: {{name}}.",
                     voting_open: "La votación está abierta en {{event}}. Ciérrela primero.",

@@ -81,6 +81,21 @@ It keeps:
 A reset cannot be undone. Copies held in storage versioning or backups are not removed by it
 and expire on their own schedule.
 
+### A tenant with no recorded state
+
+A tenant has no recorded state when its first package was imported before resets existed, or
+when it already had an election event at its first upload. The card then says so, and a reset
+returns the tenant to the state of a newly created tenant instead:
+
+- its settings, branding and voting channels take the defaults of a new tenant;
+- its sign-in groups and texts become those of the realm template new tenants are made with;
+- the staff accounts created since its first package was applied are deleted. Accounts created
+  before it stay, with the roles they have, except those that came from groups a new tenant
+  doesn't have;
+- of its stored records, only the key of the tenant log is kept, so the log goes on.
+
+Its first package upload after the reset records its state, as for a new tenant.
+
 ### Running a reset
 
 1. Select **Reset tenant…**. The dialog shows how many election events and stored records
@@ -119,8 +134,7 @@ The dialog lists every reason that applies:
 | Tenant *slug*: the deployment's operator set it up. | The operator provisioned rows for that tenant (such as its signing requirement), which nothing deletes. Ask the operator. |
 | Tenants were created since you confirmed which ones the reset deletes. | Open the reset again and confirm the new list. |
 | Deleting the other tenants needs the tenant-delete permission. | The administration tenant's reset deletes tenants, so it needs the permission that deleting a tenant needs, besides the reset permission. |
-| No pre-import state was recorded for this tenant. | The first package was imported before resets existed, or the tenant already had an election event when its first package was uploaded. Such a tenant can't be reset. |
-| Nothing was imported into this tenant yet. | There is nothing to reset. |
+| Nothing was imported into this tenant yet. | There is nothing to reset: no package, no election event and, for the administration tenant, no other tenant. |
 | Wait for the running task to finish. | Another task of the tenant is running. Try again when it ends. |
 | Voting is open in an election event. | Close voting first. |
 | An election event is locked down. | A locked-down event can't be reset. |
@@ -134,5 +148,5 @@ harvest and windmill:
 
 | Variable | Default | Effect |
 |---|---|---|
-| `TENANT_RESET_ENABLED` | on | Set to `false` to turn resets off. While they are off, the pre-import state is not recorded either, so a tenant that gets its first package then can't be reset later. |
+| `TENANT_RESET_ENABLED` | on | Set to `false` to turn resets off. While they are off, the pre-import state is not recorded either, so a tenant that gets its first package then resets to a new tenant's state later. |
 | `TENANT_RESET_ALLOW_BALLOTS` | off | Set to `true` to let a reset erase cast or sealed ballots after the administrator types `ERASE BALLOTS`. |

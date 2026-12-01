@@ -469,6 +469,15 @@ pub fn tenant_board(tenant_id: &str) -> Result<String> {
     Ok(get_tenant_board(tenant_id, &slug))
 }
 
+/// The secrets that hold the key of the tenant's log on `board`: a software
+/// key or an external key's record, whichever it was made with.
+pub fn tenant_log_secret_keys(board: &str) -> Vec<String> {
+    vec![
+        get_protocol_manager_secret_path(board),
+        electoral_log_signers::board_key_path(board),
+    ]
+}
+
 /// The environment variable that says who signs a tenant log when it is
 /// made: `software` (the default) or `external`
 /// ([`ElectoralLogSignerPolicy`]). A tenant log keeps the key it was made

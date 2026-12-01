@@ -83,8 +83,8 @@ const frenchTranslation: TranslationType = {
                     "La réinitialisation ramène ce locataire à son état d’avant le premier paquet de configuration : ses événements électoraux, électeurs, paramètres importés, comptes du personnel et les fichiers qu’ils utilisent sont supprimés, afin de pouvoir importer à nouveau le paquet et sa liste de signataires. Le journal propre du locataire et la trace de cette réinitialisation sont conservés.",
                 unfinished:
                     "Une réinitialisation de ce locataire ne s’est pas terminée. Le locataire n’accepte aucune modification tant qu’elle n’est pas terminée : relancez-la pour la terminer.",
-                noBaselineHint:
-                    "La réinitialisation est disponible pour les locataires qui n’avaient aucun événement électoral lors du téléversement de leur premier paquet de configuration, après l’introduction de cette fonction.",
+                noBaseline:
+                    "L’état antérieur à l’import de ce locataire n’a pas été enregistré : son premier paquet de configuration a été importé avant l’existence des réinitialisations, ou il avait déjà un événement électoral à ce moment-là. Une réinitialisation le ramène à l’état d’un locataire nouvellement créé.",
                 open: "Réinitialiser le locataire…",
                 finish: "Terminer la réinitialisation…",
                 dialogTitle: "Réinitialiser le locataire",
@@ -102,6 +102,8 @@ const frenchTranslation: TranslationType = {
                 willDelete:
                     "Cela supprime {{events}} événement(s) électoral(aux) et {{rows}} enregistrement(s), avec leurs électeurs, bulletins, journaux, fichiers et domaines de connexion. C’est irréversible.",
                 keeps: "Conservés : le locataire lui-même, son journal, sa configuration de signature et les comptes du personnel et paramètres qu’il avait avant son premier paquet de configuration.",
+                keepsNewTenant:
+                    "Conservés : le locataire lui-même, son journal, sa configuration de signature et les comptes du personnel créés avant son premier paquet de configuration. Ses paramètres, son apparence, ses groupes et textes de connexion reviennent à ceux d’un nouveau locataire.",
                 freshLogin:
                     "Reconnectez-vous pour confirmer votre identité avant de réinitialiser.",
                 signIn: "Se reconnecter",
@@ -126,8 +128,6 @@ const frenchTranslation: TranslationType = {
                         "La suppression des autres locataires demande l’autorisation {{permission}}, que vous n’avez pas.",
                     tenants_changed:
                         "Des locataires ont été créés depuis que vous avez confirmé ceux que la réinitialisation supprime. Rouvrez la réinitialisation.",
-                    no_baseline:
-                        "L’état antérieur à l’import de ce locataire n’a pas été enregistré : son premier paquet de configuration a été importé avant l’existence des réinitialisations, ou il avait déjà un événement électoral à ce moment-là.",
                     nothing_to_reset: "Rien n’a encore été importé dans ce locataire.",
                     task_running: "Attendez la fin de la tâche en cours : {{name}}.",
                     voting_open: "Le vote est ouvert dans {{event}}. Fermez-le d’abord.",

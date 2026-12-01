@@ -79,8 +79,8 @@ const tagalogTranslation: TranslationType = {
                     "Ibinabalik ng reset ang tenant na ito sa dati nitong kalagayan bago ang unang configuration package nito: binubura ang mga election event, botante, na-import na setting, staff account at mga file na ginagamit nila, para muling ma-import ang package at ang roster nito. Pinapanatili ang sariling log ng tenant at ang tala ng reset na ito.",
                 unfinished:
                     "Hindi natapos ang isang reset ng tenant na ito. Hindi tumatanggap ng pagbabago ang tenant hangga't hindi ito natatapos: patakbuhin muli ang reset para tapusin ito.",
-                noBaselineHint:
-                    "Magagamit ang reset para sa mga tenant na walang election event nang i-upload ang unang configuration package, pagkatapos maidagdag ang feature na ito.",
+                noBaseline:
+                    "Walang naitalang kalagayan bago ang import para sa tenant na ito: na-import ang unang configuration package bago pa nagkaroon ng reset, o mayroon na itong election event noon. Ibinabalik ito ng reset sa kalagayan ng isang bagong gawang tenant.",
                 open: "I-reset ang tenant…",
                 finish: "Tapusin ang reset…",
                 dialogTitle: "I-reset ang tenant",
@@ -98,6 +98,8 @@ const tagalogTranslation: TranslationType = {
                 willDelete:
                     "Buburahin nito ang {{events}} election event at {{rows}} naka-imbak na record, kasama ang kanilang mga botante, balota, log, file at sign-in realm. Hindi na ito maibabalik.",
                 keeps: "Pinapanatili: ang tenant mismo, ang sarili nitong log, ang signing setup nito at ang mga staff account at setting na mayroon ito bago ang unang configuration package.",
+                keepsNewTenant:
+                    "Pinapanatili: ang tenant mismo, ang sarili nitong log, ang signing setup nito at ang mga staff account na nagawa bago ang unang configuration package. Bumabalik sa mga setting ng bagong tenant ang mga setting, branding, sign-in group at teksto nito.",
                 freshLogin: "Mag-sign in muli para kumpirmahing ikaw ito bago mag-reset.",
                 signIn: "Mag-sign in muli",
                 erasePhrase:
@@ -120,8 +122,6 @@ const tagalogTranslation: TranslationType = {
                         "Kailangan ang pahintulot na {{permission}} para burahin ang iba pang tenant, at wala ka nito.",
                     tenants_changed:
                         "May mga tenant na nalikha mula nang kumpirmahin mo kung alin ang buburahin ng reset. Buksan muli ang reset.",
-                    no_baseline:
-                        "Walang naitalang kalagayan bago ang import para sa tenant na ito: na-import ang unang configuration package bago pa nagkaroon ng reset, o mayroon na itong election event noon.",
                     nothing_to_reset: "Wala pang na-import sa tenant na ito.",
                     task_running: "Hintaying matapos ang tumatakbong task: {{name}}.",
                     voting_open: "Bukas ang botohan sa {{event}}. Isara muna ito.",

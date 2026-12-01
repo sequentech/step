@@ -78,8 +78,8 @@ const basqueTranslation: TranslationType = {
                     "Berrezartzeak maizter hau bere lehen konfigurazio-paketearen aurreko egoerara itzultzen du: bere hauteskunde-gertaerak, hautesleak, inportatutako ezarpenak, langileen kontuak eta erabiltzen dituzten fitxategiak ezabatzen dira, paketea eta bere sinatzaile-zerrenda berriro inportatu ahal izateko. Maizterraren erregistroa eta berrezarpen honen arrastoa gordetzen dira.",
                 unfinished:
                     "Maizter honen berrezarpen batek ez zuen amaitu. Maizterrak ez du aldaketarik onartzen amaitu arte: exekutatu berriro amaitzeko.",
-                noBaselineHint:
-                    "Berrezarpena eskuragarri dago lehen konfigurazio-paketea igo zutenean hauteskunde-gertaerarik ez zuten maizterrentzat, funtzio hau sartu ondoren.",
+                noBaseline:
+                    "Ez zen maizter honen inportazio aurreko egoera erregistratu: lehen konfigurazio-paketea berrezarpenak egon aurretik inportatu zen, edo ordurako hauteskunde-gertaera bat zuen. Berrezarpenak sortu berri den maizter baten egoerara itzultzen du.",
                 open: "Berrezarri maizterra…",
                 finish: "Amaitu berrezarpena…",
                 dialogTitle: "Berrezarri maizterra",
@@ -97,6 +97,8 @@ const basqueTranslation: TranslationType = {
                 willDelete:
                     "Honek {{events}} hauteskunde-gertaera eta {{rows}} erregistro ezabatzen ditu, beren hautesle, boto-txartel, erregistro, fitxategi eta sarbide-domeinuekin. Ezin da desegin.",
                 keeps: "Gordetzen dira: maizterra bera, bere erregistroa, bere sinadura-konfigurazioa eta lehen konfigurazio-paketearen aurretik zituen langileen kontuak eta ezarpenak.",
+                keepsNewTenant:
+                    "Gordetzen dira: maizterra bera, bere erregistroa, bere sinadura-konfigurazioa eta lehen konfigurazio-paketearen aurretik sortutako langileen kontuak. Bere ezarpenak, irudia eta saio-hasierako taldeak eta testuak maizter berri batenetara itzultzen dira.",
                 freshLogin: "Hasi saioa berriro zure nortasuna berresteko berrezarri aurretik.",
                 signIn: "Hasi saioa berriro",
                 erasePhrase:
@@ -120,8 +122,6 @@ const basqueTranslation: TranslationType = {
                         "Beste maizterrak ezabatzeko {{permission}} baimena behar da, eta ez duzu.",
                     tenants_changed:
                         "Maizterrak sortu dira berrezartzeak zein ezabatzen dituen berretsi zenuenetik. Ireki berriro berrezartzea.",
-                    no_baseline:
-                        "Ez zen maizter honen inportazio aurreko egoera erregistratu: lehen konfigurazio-paketea berrezarpenak egon aurretik inportatu zen, edo ordurako hauteskunde-gertaera bat zuen.",
                     nothing_to_reset: "Oraindik ez da ezer inportatu maizter honetan.",
                     task_running: "Itxaron martxan dagoen zereginak amaitu arte: {{name}}.",
                     voting_open: "Bozketa irekita dago {{event}} gertaeran. Itxi lehenik.",
