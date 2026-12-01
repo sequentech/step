@@ -643,6 +643,114 @@ async fn import_then_reimport_is_idempotent_and_keeps_planning_edits() {
     assert_eq!(host.snapshot(), before);
 }
 
+/// `schedule` with every time written as the same instant in UTC, as a
+/// package exported on another machine can write it.
+fn in_utc(schedule: &str) -> String {
+    [
+        ("2028-03-01T09:00:00+08:00", "2028-03-01T01:00:00Z"),
+        ("2028-03-01T17:00:00+08:00", "2028-03-01T09:00:00Z"),
+        ("2028-04-10T08:00:00+08:00", "2028-04-10T00:00:00Z"),
+        ("2028-05-09T18:00:00+08:00", "2028-05-09T10:00:00Z"),
+        ("2028-03-20T08:00:00+08:00", "2028-03-20T00:00:00Z"),
+        ("2028-05-09T19:00:00+08:00", "2028-05-09T11:00:00Z"),
+    ]
+    .iter()
+    .fold(schedule.to_owned(), |text, (local, utc)| text.replace(local, utc))
+}
+
+/// A reimport never undoes the operators' progress: the status, notes and
+/// order they set survive it, and a time the package writes as the same
+/// instant in another offset changes nothing, so the task keeps the time
+/// as it was. Only a time the package really moves is updated.
+#[tokio::test]
+async fn a_reimport_keeps_operator_progress_and_times() {
+    let host = Host::default();
+    let first = schedule("2028-05-09T18:00:00+08:00", true);
+    let imported = run(
+        &host,
+        operations::IMPORT_SCHEDULE,
+        request(&source(3, 'a'), &first),
+    )
+    .await
+    .unwrap();
+    let project_id: Uuid = serde_json::from_value(imported["project"]["id"].clone()).unwrap();
+    let voting = |detail: &Value| {
+        detail["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|task| task["data"]["title"] == json!("Voting — Post Madrid"))
+            .unwrap()
+            .clone()
+    };
+    let detail = run(&host, operations::GET_PROJECT, json!({ "id": project_id }))
+        .await
+        .unwrap();
+    let task = voting(&detail);
+    let mut edited = task["data"].clone();
+    edited["status"] = json!("done");
+    edited["notes"] = json!("Ballots delivered");
+    edited["order"] = json!(42);
+    edited.as_object_mut().unwrap().remove("source");
+    run(
+        &host,
+        operations::SAVE_TASK,
+        json!({ "project_id": project_id, "id": task["id"], "expected_version": task["version"], "task": edited }),
+    )
+    .await
+    .unwrap();
+    let detail = run(&host, operations::GET_PROJECT, json!({ "id": project_id }))
+        .await
+        .unwrap();
+    let planned = voting(&detail);
+
+    // The same instants in UTC: nothing changes, not even how a time reads.
+    let before = host.snapshot();
+    let same = run(
+        &host,
+        operations::IMPORT_SCHEDULE,
+        request(&source(4, 'b'), &in_utc(&first)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(counts(&same), (0, 0, 5, 0, 0));
+    let detail = run(&host, operations::GET_PROJECT, json!({ "id": project_id }))
+        .await
+        .unwrap();
+    let after = voting(&detail);
+    assert_eq!(after["data"], planned["data"]);
+    assert_eq!(after["data"]["start"], json!("2028-04-10T08:00:00+08:00"));
+    assert_eq!(after["data"]["end"], json!("2028-05-09T18:00:00+08:00"));
+    // Only the project records the new revision; no task is written.
+    let tasks = |snapshot: Vec<(Uuid, i32, Value)>| {
+        snapshot
+            .into_iter()
+            .filter(|(id, _, _)| *id != project_id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(tasks(host.snapshot()), tasks(before));
+
+    // A revision that moves the close updates that time and keeps the rest.
+    let third = schedule("2028-05-10T18:00:00+08:00", true);
+    let moved = run(
+        &host,
+        operations::IMPORT_SCHEDULE,
+        request(&source(5, 'c'), &third),
+    )
+    .await
+    .unwrap();
+    assert_eq!(counts(&moved), (0, 1, 4, 0, 0));
+    let detail = run(&host, operations::GET_PROJECT, json!({ "id": project_id }))
+        .await
+        .unwrap();
+    let after = voting(&detail);
+    assert_eq!(after["data"]["end"], json!("2028-05-10T18:00:00+08:00"));
+    assert_eq!(after["data"]["start"], json!("2028-04-10T08:00:00+08:00"));
+    assert_eq!(after["data"]["status"], json!("done"));
+    assert_eq!(after["data"]["notes"], json!("Ballots delivered"));
+    assert_eq!(after["data"]["order"], json!(42));
+}
+
 #[tokio::test]
 async fn clients_cannot_forge_or_move_a_schedule_link() {
     let host = Host::default();
