@@ -143,6 +143,7 @@ fn package_signed_with_design_algorithm(
         ballot_design_digest_algorithm,
         ballot_designs: Vec::new(),
         reports,
+        companion_events: Vec::new(),
     };
     let mut manifest = Manifest {
         format: ManifestFormat::V1,

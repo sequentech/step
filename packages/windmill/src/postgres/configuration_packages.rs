@@ -7,6 +7,7 @@
 
 use anyhow::{Context, Result};
 use deadpool_postgres::Transaction;
+use sequent_core::election_config::companion::CompanionRole;
 use sequent_core::election_config::manifest::Manifest;
 use sequent_core::election_config::package_verify::{LastImport, VerifiedPackage};
 use sequent_core::services::uuid_validation::parse_uuid_v4;
@@ -118,13 +119,16 @@ pub async fn last_import(
     }))
 }
 
-/// Records a verified package as imported into `election_event_id`.
+/// Records a verified package as imported into `election_event_id`, under
+/// `external_id`: the configuration's own, or a companion's for the event a
+/// package creates beside it. The manifest is stored as it was signed.
 #[instrument(skip(hasura_transaction, package), err)]
 pub async fn record_import(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     election_event_id: &str,
     package: &VerifiedPackage,
+    external_id: &str,
 ) -> Result<()> {
     let revision = i64::try_from(package.manifest.configuration.revision)
         .context("the revision is out of range")?;
@@ -137,7 +141,7 @@ pub async fn record_import(
             &[
                 &parse_uuid_v4(tenant_id)?,
                 &parse_uuid_v4(election_event_id)?,
-                &package.manifest.configuration.external_id,
+                &external_id,
                 &revision,
                 &package.manifest_sha256,
                 &serde_json::to_value(&package.manifest)?,
@@ -175,6 +179,45 @@ pub async fn manifest_of_event(
         Ok((serde_json::from_value(row.get(0))?, row.get(1)))
     })
     .transpose()
+}
+
+/// The companion role an election event was imported as, if it was: its
+/// newest package is recorded under the external id of a companion that
+/// package declares, rather than under the configuration's own.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn companion_role_of_event(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+) -> Result<Option<CompanionRole>> {
+    let row = hasura_transaction
+        .query_opt(
+            "SELECT external_id, manifest FROM sequent_backend.configuration_package
+             WHERE tenant_id = $1 AND election_event_id = $2
+             ORDER BY revision DESC LIMIT 1",
+            &[
+                &parse_uuid_v4(tenant_id)?,
+                &parse_uuid_v4(election_event_id)?,
+            ],
+        )
+        .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let recorded: String = row.get(0);
+    let manifest: Manifest = serde_json::from_value(row.get(1))?;
+    Ok(companion_role(&manifest, &recorded))
+}
+
+/// The role of the companion recorded under `recorded`, among those
+/// `manifest` declares; none for the configuration's own event.
+pub fn companion_role(manifest: &Manifest, recorded: &str) -> Option<CompanionRole> {
+    manifest
+        .content
+        .companion_events
+        .iter()
+        .find(|companion| companion.external_id == recorded)
+        .map(|companion| companion.role)
 }
 
 /// Every revocation list the tenant has seen, DER.

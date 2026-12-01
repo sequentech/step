@@ -33,6 +33,7 @@ use sha2::{Digest, Sha256};
 use crate::signing::{canonical_json, crockford_code, SignatureAlgorithm};
 
 use super::archive::{zip, Artifact};
+use super::companion::CompanionEvent;
 use super::design::{BallotDesign, DesignDigestAlgorithm};
 use super::problem::{Code, Problem};
 
@@ -143,6 +144,14 @@ pub struct Content {
     #[serde(default, skip_serializing_if = "DesignDigestAlgorithm::is_v1")]
     pub ballot_design_digest_algorithm: DesignDigestAlgorithm,
     pub reports: Vec<ReportSetting>,
+    /// The events the importer creates from this same manifest beside the
+    /// configuration's own: its final test. Absent when there are none, so
+    /// the content hash of a package without companions is what it was. A
+    /// receiver that doesn't know this field drops it, recomputes another
+    /// content digest and refuses the package. Checked by
+    /// [`super::companion::companion_problems`] wherever a package verifies.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub companion_events: Vec<CompanionEvent>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -489,8 +498,27 @@ pub fn revision_content_with_algorithm(
             ballot_designs,
             ballot_design_digest_algorithm: algorithm,
             reports,
+            companion_events: Vec::new(),
         },
     })
+}
+
+impl RevisionContent {
+    /// The same revision, declaring the companion events `policy` asks for
+    /// beside configuration `external_id`. A [`CompanionEventsPolicy::None`]
+    /// leaves the content, and its digest, exactly as it was.
+    ///
+    /// [`CompanionEventsPolicy::None`]:
+    ///     super::companion::CompanionEventsPolicy::None
+    pub fn with_companion_events(
+        mut self,
+        policy: super::companion::CompanionEventsPolicy,
+        external_id: &str,
+    ) -> Self {
+        self.content.companion_events =
+            super::companion::companion_events(policy, external_id);
+        self
+    }
 }
 
 const REPORT_TYPE_COLUMN: &str = "report_type";

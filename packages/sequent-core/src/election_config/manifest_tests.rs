@@ -42,6 +42,7 @@ fn content() -> Content {
             template: Some("comelec-er".to_string()),
             template_sha256: Some("cd".repeat(32)),
         }],
+        companion_events: Vec::new(),
     }
 }
 
@@ -1087,4 +1088,97 @@ fn only_absence_defaults_the_design_algorithm_and_v1_encoding_is_unchanged() {
     assert_eq!(v2.ballot_design_digest_algorithm, DesignDigestAlgorithm::V2);
     assert_eq!(serde_json::to_value(&v2).unwrap(), candidate);
     assert_ne!(v2.sha256().unwrap(), legacy.sha256().unwrap());
+}
+
+/// The content as it was written before companion events existed, by hand,
+/// so the digest is checked against the old shape rather than against itself.
+fn content_without_companions_field() -> Value {
+    let legacy = content();
+    json!({
+        "files": legacy.files,
+        "ballot_designs": legacy.ballot_designs,
+        "reports": legacy.reports,
+    })
+}
+
+#[test]
+fn content_without_companions_hashes_and_writes_as_before() {
+    let legacy = content();
+    assert!(legacy.companion_events.is_empty());
+    let old_shape = content_without_companions_field();
+    let expected = sha256_hex(canonical_json(&old_shape).unwrap().as_bytes());
+    assert_eq!(legacy.sha256().unwrap(), expected);
+    assert_eq!(serde_json::to_value(&legacy).unwrap(), old_shape);
+    let written = String::from_utf8(manifest().to_bytes().unwrap()).unwrap();
+    assert!(!written.contains("companion_events"));
+    let read: Content =
+        serde_json::from_value(content_without_companions_field()).unwrap();
+    assert_eq!(read, legacy);
+}
+
+#[test]
+fn no_companion_policy_leaves_a_revision_as_it_was() {
+    use super::super::companion::CompanionEventsPolicy;
+
+    let revision = RevisionContent {
+        delivery_name: "delivery.zip".to_string(),
+        members: delivery_members(),
+        content: content(),
+    };
+    let before = revision.content.sha256().unwrap();
+    let same = revision
+        .clone()
+        .with_companion_events(CompanionEventsPolicy::None, "ov-2028");
+    assert_eq!(same.content, revision.content);
+    assert_eq!(same.content.sha256().unwrap(), before);
+
+    let paired = revision
+        .with_companion_events(CompanionEventsPolicy::FinalTest, "ov-2028");
+    assert_eq!(paired.content.companion_events.len(), 1);
+    assert_eq!(
+        paired.content.companion_events[0].external_id,
+        "ov-2028-tfl"
+    );
+    assert_ne!(paired.content.sha256().unwrap(), before);
+    let value = serde_json::to_value(&paired.content).unwrap();
+    assert_eq!(
+        value["companion_events"],
+        json!([{"role": "final-test", "external_id": "ov-2028-tfl"}])
+    );
+    let read: Content = serde_json::from_value(value).unwrap();
+    assert_eq!(read, paired.content);
+}
+
+#[test]
+fn an_unknown_companion_field_or_role_makes_the_content_unreadable() {
+    let mut value = content_without_companions_field();
+    value["companion_events"] =
+        json!([{"role": "final-test", "external_id": "x-tfl", "extra": 1}]);
+    assert!(serde_json::from_value::<Content>(value.clone()).is_err());
+    value["companion_events"] =
+        json!([{"role": "rehearsal", "external_id": "x-tfl"}]);
+    assert!(serde_json::from_value::<Content>(value.clone()).is_err());
+    value["companion_events"] = json!(null);
+    assert!(serde_json::from_value::<Content>(value).is_err());
+}
+
+/// The digests of this file's fixture content and format-1 manifest,
+/// computed at Step `bca1b12`, before companion events existed. A content
+/// that declares none must hash, and a manifest must be written, exactly as
+/// it was then.
+const CONTENT_SHA256_BEFORE_COMPANIONS: &str =
+    "cfa68a851c292fb8099f8736739ad69b9596c15b9d038adee02120241bf13abf";
+const MANIFEST_SHA256_BEFORE_COMPANIONS: &str =
+    "6ff89795fdab7ddd0b8e1eb2b4ea443cf14b3425c504657ab6058dd40a524da4";
+
+#[test]
+fn a_legacy_content_and_manifest_keep_the_digests_they_had_before_companions() {
+    assert_eq!(
+        content().sha256().unwrap(),
+        CONTENT_SHA256_BEFORE_COMPANIONS
+    );
+    assert_eq!(
+        sha256_hex(&manifest().to_bytes().unwrap()),
+        MANIFEST_SHA256_BEFORE_COMPANIONS
+    );
 }

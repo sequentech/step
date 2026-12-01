@@ -2523,7 +2523,10 @@ pub fn approval_request_js(
         &[],
         super::design::DesignDigestAlgorithm::V2,
     ) {
-        Ok(revision) => revision,
+        Ok(revision) => revision.with_companion_events(
+            plan.companion_events,
+            &configuration.external_id,
+        ),
         Err(report) => return to_js(&refused(report)),
     };
     let request = match approval_request(

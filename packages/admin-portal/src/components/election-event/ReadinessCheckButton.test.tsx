@@ -5,7 +5,7 @@
 import React from "react"
 import {act, cleanup, fireEvent, render, screen, waitFor} from "@testing-library/react"
 import "@testing-library/jest-dom"
-import {ReadinessCheckButton} from "./ReadinessCheckButton"
+import {finalTestOf, ReadinessCheckButton} from "./ReadinessCheckButton"
 import {IPermissions} from "@/types/keycloak"
 
 const mockRun = jest.fn()
@@ -403,4 +403,60 @@ it("changing the comparison clears a previous signed report", async () => {
     chooseComparison("rehearsal_official_ert")
     expect(screen.queryByText("readiness.success")).not.toBeInTheDocument()
     expect(screen.queryByText("signed-entry-1")).not.toBeInTheDocument()
+})
+
+describe("an official event imported with its final test", () => {
+    const paired = {...event(official, "Official"), external_id: "ov-2028"}
+    beforeEach(() => {
+        mockQuery.mockReturnValue({
+            data: {
+                sequent_backend_election_event: [
+                    {...event(other, "Other rehearsal"), external_id: "ov-2028-ert"},
+                    {...event(tested, "Official"), external_id: "ov-2028-tfl"},
+                ],
+            },
+            loading: false,
+            refetch: jest.fn(),
+        })
+        render(<ReadinessCheckButton event={paired} />)
+        fireEvent.click(screen.getByRole("button", {name: "readiness.action"}))
+    })
+
+    it("starts the production check from the final test and runs it against it", async () => {
+        expect(screen.getByText("ov-2028")).toBeVisible()
+        expect(screen.getByRole("combobox", {name: "readiness.testedEvent"})).toHaveValue(
+            `Official · ov-2028-tfl · ${tested}`
+        )
+        await run()
+        expect(mockRun).toHaveBeenCalledWith({
+            variables: {official_event_id: official, tested_event_id: tested},
+            context: {headers: {"x-hasura-role": IPermissions.READINESS_CHECK}},
+        })
+    })
+
+    it("keeps another chosen event and leaves rehearsal comparisons unselected", () => {
+        select("Other rehearsal")
+        expect(screen.getByRole("combobox", {name: "readiness.testedEvent"})).toHaveValue(
+            `Other rehearsal · ov-2028-ert · ${other}`
+        )
+        cleanup()
+        render(<ReadinessCheckButton event={paired} />)
+        fireEvent.click(screen.getByRole("button", {name: "readiness.action"}))
+        chooseComparison("rehearsal_official_ert")
+        expect(screen.getByRole("button", {name: "readiness.run"})).toBeDisabled()
+    })
+})
+
+it("preselects nothing for an event that names no final test", () => {
+    expect(
+        finalTestOf({id: official, presentation: null, external_id: null}, [
+            {...event(tested, "Official"), external_id: "-tfl"},
+        ])
+    ).toBeNull()
+    expect(
+        finalTestOf({id: official, presentation: null, external_id: "ov-2028"}, [
+            {...event(tested, "Official"), external_id: "ov-2028-tfl-2"},
+            {...event(other, "Other"), external_id: null},
+        ])
+    ).toBeNull()
 })
