@@ -1186,6 +1186,52 @@ async fn an_event_wide_window_changes_each_post_of_its_own_event_only() {
     tx.rollback().await.unwrap();
 }
 
+/// A Post row that already ran doesn't keep the event-wide change from its
+/// Post; one still to run does (as the scheduler, only a row neither stopped
+/// nor archived is active).
+#[tokio::test]
+async fn a_post_row_that_already_ran_does_not_override_the_event_wide_change() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let e = event(&tx, "UTC", &["UTC"]).await;
+    let (ran, live) = (election(&tx, e, None).await, election(&tx, e, None).await);
+    let past = "2025-12-01T00:00:00Z";
+    let future = "2099-01-01T00:00:00Z";
+    for (post, at) in [(ran, past), (live, future)] {
+        schedule(
+            &tx,
+            e,
+            Some(post),
+            EventProcessors::START_TEST_VOTING,
+            json!({"election_id": post.to_string()}),
+            json!({ "scheduled_date": at }),
+        )
+        .await;
+    }
+    tx.execute(
+        "UPDATE sequent_backend.scheduled_event SET stopped_at = NOW()
+         WHERE election_event_id = $1 AND event_payload->>'election_id' = $2",
+        &[&e.event, &ran.to_string()],
+    )
+    .await
+    .unwrap();
+    let (payload, cron) = event_wide("2026-01-01T00:00:00Z");
+    let id = schedule(
+        &tx,
+        e,
+        None,
+        EventProcessors::START_TEST_VOTING,
+        payload,
+        cron,
+    )
+    .await;
+
+    assert!(run_event_wide_window(&tx, e, id).await.is_empty());
+    assert_eq!(windows(&tx, ran).await, json!({"TEST_VOTING": "OPEN"}));
+    assert_eq!(windows(&tx, live).await, Value::Null);
+    tx.rollback().await.unwrap();
+}
+
 #[tokio::test]
 async fn a_failed_post_is_retried_alone_and_a_stale_retry_never_reopens_a_newer_close() {
     let mut client = schema::pool().await.get().await.unwrap();

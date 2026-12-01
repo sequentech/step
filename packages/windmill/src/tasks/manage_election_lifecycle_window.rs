@@ -565,6 +565,25 @@ pub async fn manage_election_lifecycle_window_wrapped(
     Ok(vec![])
 }
 
+/// The elections whose own row for `processor` is still to run (neither
+/// stopped nor archived), as the scheduler sees active rows: such a row
+/// decides for its election, so the event-wide change leaves it alone. A Post
+/// row that already ran overrides nothing; whether the event-wide change is
+/// newer than it is for the window's last change to decide.
+pub fn live_overrides(
+    rows: &[ScheduledEvent],
+    tenant_id: &str,
+    election_event_id: &str,
+    processor: &EventProcessors,
+) -> HashSet<String> {
+    let live: Vec<ScheduledEvent> = rows
+        .iter()
+        .filter(|row| row.stopped_at.is_none() && row.archived_at.is_none())
+        .cloned()
+        .collect();
+    elections_with_own_row(&live, tenant_id, election_event_id, processor)
+}
+
 /// An event-wide window change: each of the event's elections without a row
 /// of its own changes as if it had been scheduled for it alone.
 async fn apply_event_wide(
@@ -581,17 +600,13 @@ async fn apply_event_wide(
         .ok_or_else(|| anyhow!("Missing event processor"))?;
     // Every election's status is read and written below.
     lock_elections(hasura_transaction, tenant_id, election_event_id, None).await?;
-    let own_rows = elections_with_own_row(
-        &find_scheduled_event_by_election_event_id(
-            hasura_transaction,
-            tenant_id,
-            election_event_id,
-        )
-        .await?,
+    let rows = find_scheduled_event_by_election_event_id(
+        hasura_transaction,
         tenant_id,
         election_event_id,
-        &event_processor,
-    );
+    )
+    .await?;
+    let own_rows = live_overrides(&rows, tenant_id, election_event_id, &event_processor);
     let retry_only = failed_before(scheduled_event)?;
     let elections = get_elections(hasura_transaction, tenant_id, election_event_id).await?;
     let targets = event_wide_targets(
@@ -1177,5 +1192,33 @@ mod lifecycle_window_tests {
             ]),
             Some(OPEN)
         );
+    }
+
+    /// A Post's own row for the change, as saving one for the Post writes it.
+    fn post_row(post: &str, stopped: bool) -> ScheduledEvent {
+        let mut own = row(T1, None);
+        own.id = format!("own-{post}");
+        own.event_payload = Some(json!({ "election_id": post }));
+        own.task_id = Some(generate_manage_date_task_name(
+            "tenant",
+            EVENT,
+            Some(post),
+            &EventProcessors::START_TEST_VOTING,
+        ));
+        own.stopped_at = stopped.then(Utc::now);
+        own
+    }
+
+    #[test]
+    fn only_a_post_row_still_to_run_overrides_the_event_wide_change() {
+        let processor = EventProcessors::START_TEST_VOTING;
+        let rows = [post_row("ran", true), post_row("live", false), row(T1, None)];
+        let overrides = live_overrides(&rows, "tenant", EVENT, &processor);
+        assert_eq!(overrides, HashSet::from(["live".to_string()]));
+        // An archived row overrides nothing either.
+        let mut archived = post_row("archived", false);
+        archived.archived_at = Some(Utc::now());
+        let overrides = live_overrides(&[archived], "tenant", EVENT, &processor);
+        assert!(overrides.is_empty());
     }
 }
