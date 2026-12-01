@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Scanovate Identity Verification | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/integrations/scanovate_identity_verification_guide"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Scanovate Identity Verification | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4447/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/integrations/scanovate_identity_verification_guide"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/integrations/scanovate_identity_verification_guide" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/integrations/scanovate_identity_verification_guide" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Scanovate Identity Verification","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/integrations/scanovate_identity_verification_guide"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4447/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4447/assets/js/runtime~main.a6e5def4.js" defer="defer"></script>
-<script src="/docusaurus/pr-preview/pr-4447/assets/js/main.abf937d2.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4447/assets/js/runtime~main.b3f43f81.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4447/assets/js/main.e9cc74b1.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
 <svg style="display: none;"><defs>
@@ -49,8 +49,12 @@ verdict and the live face to Keycloak.</li>
 <li class="">With <code>holding-photo</code> <code>REQUIRED</code>, the page then opens the camera itself: the
 voter holds their document open next to their face and keeps still. The
 page compares small grayscale samples of successive frames, counts down the
-<code>video-seconds</code> holding time while the image stays still, starts again when
-it moves, and takes the photo by itself; there is no shutter button. The
+<code>video-seconds</code> holding time while the image stays still, and takes the
+photo by itself; there is no shutter button. The shake of a hand holding
+the device, a voter&#x27;s sway in front of a tablet on a stand, and the camera
+adjusting its exposure count as still. Once the image has been still for
+half a second, a shorter movement only pauses the count, and a longer one
+starts it again. The
 voter checks the photo or has it taken again, and the page uploads it as a JPEG to
 <code>/realms/&lt;realm&gt;/identity-verification/capture/holding</code> with the page&#x27;s
 one-time token in the <code>X-Capture-Token</code> header.</li>
@@ -97,6 +101,12 @@ browser-facing path, header or parameter just as generic.</li>
 4 and shares the card, progress bar and header of the identity verification
 pages; so do the pages that end an enrollment (enrolled, manual verification
 required, disapproved, already validated), with every step done.</li>
+<li class=""><strong>Outlines for the photo holding the document.</strong> Over the camera, a faint
+oval shows where the face goes and, next to it, the outline of the document
+at the size of a real one held next to that face: a passport&#x27;s photo page,
+or a card for the document types that are cards (<code>driversLicense</code>,
+<code>philSysID</code>, <code>iBP</code>). They are drawn over the camera only, so neither the
+photo nor the samples of the stillness check include them.</li>
 <li class=""><strong>The camera steps share one layout.</strong> The document scan, the face check
 and the photo holding the document each cover the whole window, so the
 camera is what the voter sees from the start of a step and the layout
@@ -107,9 +117,13 @@ difference for open developer tools and refuses to start (client error
 offers <strong>Try again</strong>, <strong>Start over</strong> and <strong>Back</strong>. A small mark over a corner
 of the camera (<code>.auth-fullscreen-brand</code>: the logo and the portal&#x27;s name)
 says whose page it is; a realm restyles it with its login CSS
-(<code>loginCustomCss</code>), as it does the header, and on narrow windows sets
-<code>--auth-fullscreen-brand-height</code> to the height of its mark so that the
-page&#x27;s own messages stay above it.</li>
+(<code>loginCustomCss</code>), as it does the header. The mark is as wide as what the
+realm puts in it, short of the close button, and the page measures it as
+drawn: the camera switch sits under it, the step&#x27;s title and instructions
+below it on a translucent panel (beside it on a phone held sideways), and
+the page&#x27;s own messages above it when it is at the bottom. A realm no longer needs to say how tall its mark is
+(<code>--auth-fullscreen-brand-height</code> is only used until the page has measured
+it).</li>
 <li class=""><strong>Buttons stay in view.</strong> The buttons that move the voter on (Register on
 the enrollment form, Start, Submit on the code page, Confirm and enroll, Try
 again) and the submit button of every FreeMarker form stay at the bottom of

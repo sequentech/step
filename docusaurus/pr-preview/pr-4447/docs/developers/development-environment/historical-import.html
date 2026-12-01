@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Historical SQL and workbook import | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/developers/development-environment/historical-import"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Historical SQL and workbook import | Sequent Online Voting"><meta data-rh="true" name="description" content="--&gt;"><meta data-rh="true" property="og:description" content="--&gt;"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4447/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/developers/development-environment/historical-import"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/developers/development-environment/historical-import" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/developers/development-environment/historical-import" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Historical SQL and workbook import","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/developers/development-environment/historical-import"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4447/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4447/assets/js/runtime~main.a6e5def4.js" defer="defer"></script>
-<script src="/docusaurus/pr-preview/pr-4447/assets/js/main.abf937d2.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4447/assets/js/runtime~main.b3f43f81.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4447/assets/js/main.e9cc74b1.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
 <svg style="display: none;"><defs>
@@ -347,6 +347,13 @@ to the plan&#x27;s fields and its remaining keys to the portal texts (<code>i18n
 not carried whole, so an edited name wins.</li>
 <li class=""><code>presentation.ceremonies_policy</code>, which the Admin Portal&#x27;s ceremony screens
 read, is the plan&#x27;s ceremony policy. A <code>Ceremony</code> sheet overrides it.</li>
+<li class=""><code>ScheduledEvents</code> rows of the kinds <code>START_VOTING_PERIOD</code>,
+<code>END_VOTING_PERIOD</code>, <code>ALLOW_INIT_REPORT</code>, <code>START_ENROLLMENT_PERIOD</code> and
+<code>END_ENROLLMENT_PERIOD</code> are carried to the package&#x27;s scheduled events. Other
+kinds get a warning and are left out. Enrollment closes for the whole event,
+so an <code>END_ENROLLMENT_PERIOD</code> row that names an election is refused. Every
+row of a supplemental workbook names an election, so the enrollment close is
+scheduled after import, in the Admin Portal.</li>
 </ul>
 <p>The test <code>a_converted_event_opened_in_the_wizard_builds_the_same_ballot</code> checks
 the unchanged round trip. <code>wizard_edits_of_a_converted_event_win_over_its_source_cells</code>

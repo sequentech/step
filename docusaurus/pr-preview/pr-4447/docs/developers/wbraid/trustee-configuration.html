@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Wbraid trustee configuration | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/developers/wbraid/trustee-configuration"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Wbraid trustee configuration | Sequent Online Voting"><meta data-rh="true" name="description" content="--&gt;"><meta data-rh="true" property="og:description" content="--&gt;"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4447/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/developers/wbraid/trustee-configuration"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/developers/wbraid/trustee-configuration" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/developers/wbraid/trustee-configuration" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Wbraid trustees","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/developers/wbraid/trustee-configuration"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4447/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4447/assets/js/runtime~main.a6e5def4.js" defer="defer"></script>
-<script src="/docusaurus/pr-preview/pr-4447/assets/js/main.abf937d2.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4447/assets/js/runtime~main.b3f43f81.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4447/assets/js/main.e9cc74b1.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
 <svg style="display: none;"><defs>
@@ -317,7 +317,7 @@ downloads it and keeps two copies, as the
 describes.</li>
 <li class=""><strong>Upload.</strong> <code>request_server_custody</code> takes the file as
 <code>sealed_trustee_keys_json</code>, for a custody check or a tally, and needs a step-up
-sign-in of the member: password, then authenticator (<code>acr</code> <code>gold-mfa</code>), in
+sign-in of the member with the second factor (<code>acr</code> <code>gold-mfa</code>, gold&#x27;s level), in
 the Admin Portal&#x27;s client, with the <code>trustee-keys</code> scope&#x27;s
 <code>sequent-trustee-keys</code> audience, at most five minutes old. Without one it
 refuses with <code>trustee-keys-step-up-required</code> and the portal has the member

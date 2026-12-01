@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Scanovate On-Premise Services | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/integrations/scanovate_on_premise_guide"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Scanovate On-Premise Services | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4447/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/integrations/scanovate_on_premise_guide"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/integrations/scanovate_on_premise_guide" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/integrations/scanovate_on_premise_guide" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Scanovate On-Premise Services","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/integrations/scanovate_on_premise_guide"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4447/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4447/assets/js/runtime~main.a6e5def4.js" defer="defer"></script>
-<script src="/docusaurus/pr-preview/pr-4447/assets/js/main.abf937d2.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4447/assets/js/runtime~main.b3f43f81.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4447/assets/js/main.e9cc74b1.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
 <svg style="display: none;"><defs>
@@ -437,17 +437,30 @@ or desktop is not affected, as Scanovate&#x27;s page asks for no side there.</p>
 reach its window. It changes what that page asks the browser for when it
 opens the camera (<code>keycloak-ui</code>, <code>login/scanovate/camera.ts</code>): a request
 that names a side gets the front one, as a preference, and no longer
-requires the rear camera the page picked. Nothing of Scanovate&#x27;s page is
-copied or changed. <strong>With Scanovate&#x27;s pages on another origin the browser
-allows none of it, and the choice isn&#x27;t offered.</strong></li>
-<li class="">It follows what <code>version_3.9.0_bec7df8_295</code> asks the browser for. A later
-version of the page that opens its camera differently would leave the
-choice without effect (the rear camera opens), not break the scan. Check it
-on a tablet with each new OCR image.</li>
-<li class="">Each change of camera starts a new Scanovate session with the same token,
-of which a token allows a few.</li>
-<li class="">The preview is not mirrored on a phone or tablet (<code>mobile</code> in
-<code>sequent_video.json</code>), with either camera.</li>
+requires the rear camera the page picked. For the front camera it also
+shows that camera as a mirror, and zooms an ultra wide one in (see below).
+Nothing else of Scanovate&#x27;s page is copied or changed. <strong>With Scanovate&#x27;s
+pages on another origin the browser allows none of it, and the choice isn&#x27;t
+offered.</strong></li>
+<li class="">It follows what <code>version_3.9.0_bec7df8_295</code> asks the browser for, and how
+it shows the camera: the video in a box of its own (<code>div.video-container</code>,
+which has no transform), with the canvas of the photo and the frame of the
+document beside it. A later version of the page that opens its camera
+differently would leave the choice without effect (the rear camera opens),
+not break the scan. Check it on a tablet with each new OCR image.</li>
+<li class="">Each change of camera opens the page again, in the same frame, which starts
+a new Scanovate session with the same token, of which a token allows a few.</li>
+<li class="">On a phone or tablet Scanovate&#x27;s page shows its camera unmirrored (<code>mobile</code>
+in <code>sequent_video.json</code>). The front camera the login page chose is shown as
+a mirror, as a selfie camera is: only what is shown, whose frames, sent to
+the service, stay as the camera gives them. The rear camera shows what it
+sees. The mirror is on the box the video is in, from the first frame: a
+transform of the video itself, which Safari on an iPad drops once the camera
+plays, is set aside, the page&#x27;s own <code>mirror_view</code> with it, and the box&#x27;s
+other parts, such as the frame the document goes in, are turned back where
+they were. Scanovate&#x27;s page only gets attributes and a style of the login
+page&#x27;s: nothing is added to it or moved in it. A video with no box of its
+own is mirrored itself.</li>
 <li class="">A front camera usually has a lower resolution and a fixed focus. Scanovate
 advises a rear camera for documents: expect more failed scans, and don&#x27;t
 relax the document checks to make up for it.</li>
@@ -515,7 +528,22 @@ camera isn&#x27;t asked again by id. If the step&#x27;s first camera doesn&#x27;
 other side first, rather than leaving the voter without a camera; the switch
 then lets them go back. The front camera,
 and a webcam, show as a mirror; the rear camera shows what it sees. The photo
-itself is never mirrored.</p>
+itself is never mirrored. The side is what the browser tells of the open
+camera: its settings, then its capabilities, then its name (&quot;Front Camera&quot;,
+&quot;camera2 1, facing front&quot;). The mirror is on the box around the video, not on
+the video itself, which Safari on an iPad mini showed unmirrored.</p>
+<p>An ultra wide front camera, as an iPad with Center Stage has, opens in Safari
+at its whole field, where the voter at a stand is small. Where the browser
+names the camera so (&quot;Front Ultra Wide Camera&quot;) and lets the page zoom it, it
+is zoomed in to 2× (<code>NORMAL_FIELD_ZOOM</code>), about the field of a phone&#x27;s front
+camera, for the photo holding the document and for the document scan alike:
+the preview and the photo show the same. Any other camera keeps its field.</p>
+<p>The face check&#x27;s camera is zoomed in the same way. Liveness Plus opens it by
+itself, and how it does is left as it is (see below): the login page finds
+the camera in the video the page shows, inside the page&#x27;s own elements too
+where they are open (open shadow roots), and asks it for the zoom once
+(<code>keepFrameField</code>). Where it can&#x27;t find the video, the face check keeps the
+whole field, as before.</p>
 <p>The OCR and Liveness Plus pages are Scanovate&#x27;s, served from their images, and
 open the camera themselves inside the iframe. Their configuration
 (<code>video_config</code>, <code>ui_theme</code>, texts, URL parameters) has no setting to choose
@@ -531,7 +559,8 @@ genuine voters fail or weaken the check. A camera choice for the face check
 has to come from Scanovate, as a supported setting (a <code>video_config</code> key or a
 page URL parameter for the side or the device) or a switch in their page,
 that keeps IAD&#x27;s checks as they are. Until then, a tablet that opens its rear
-camera for the face check can&#x27;t be corrected from our page.</p>
+camera for the face check can&#x27;t be corrected from our page. Only the zoom of
+the camera it opened is set, as any page may set it for a camera it shows.</p>
 <h4 class="anchor anchorTargetStickyNavbar_Vzrq" id="the-document-page-after-the-device-is-turned">The document page after the device is turned<a href="#the-document-page-after-the-device-is-turned" class="hash-link" aria-label="Direct link to The document page after the device is turned" title="Direct link to The document page after the device is turned" translate="no">​</a></h4>
 <p>OCR&#x27;s page fits its camera, and the frame that shows where to put the
 document, to its window when the camera starts and again 50 ms after each
@@ -555,8 +584,10 @@ are done about it, and one is a setting of the device:</p>
 page that finished (no step is added to the browser&#x27;s Back), when both
 pages are served from the login page&#x27;s own origin, as this deployment does.
 The photo holding the document is opened by the login page itself, which is
-another frame: Safari asks once more there. A retry after a problem, and the
-camera switch of the document scan, open a new frame.</li>
+another frame: Safari asks once more there. A retry after a problem opens a
+new frame. The camera switch of the document scan opens the page again in
+the same frame, so Safari doesn&#x27;t ask again for it.</li>
+<li class="">Safari asks again after the page is loaded again, whatever the frame.</li>
 <li class="">Safari lists all the cameras only to the frame that was allowed one, so the
 login page counts the cameras in Scanovate&#x27;s frame too before it offers the
 switch of the document scan.</li>
@@ -601,15 +632,20 @@ screenshots and the frames. See
 <a class="" href="/docusaurus/pr-preview/pr-4447/docs/integrations/scanovate_identity_verification_guide#rules">Rules</a> for the results the
 rules read: the same fields as before, such as <code>/document_number</code>,
 <code>/first_name_english</code>, <code>/issuing_country_code</code> and <code>/date_of_birth</code>.</p>
-<p>The passport reader returns the names of the MRZ: <code>last_name_english</code> is the
-primary identifier and <code>first_name_english</code> every given name, the middle name
-included (<code>JUAN&lt;CARLOS&lt;SANTOS</code> gives <code>JUAN CARLOS SANTOS</code>). There is no middle
-name field. Store <code>first_name_english</code> in <code>firstName</code> and no <code>middleName</code>: the
-registry lookup then compares the passport&#x27;s given names with the voter&#x27;s first
-and middle name joined (see
-<a class="" href="/docusaurus/pr-preview/pr-4447/docs/election_managers/reference/election-event/election_management_election_event_approvals#what-we-compare">Approvals</a>),
-so a voter with a middle name in the registry is matched, and one whose middle
-name differs isn&#x27;t.</p>
+<p>The passport reader returns the names of the MRZ, and nothing of the visual
+zone: <code>last_name_english</code> is the primary identifier and <code>first_name_english</code>
+the given names (<code>JUAN&lt;CARLOS</code> gives <code>JUAN CARLOS</code>). There is no middle name
+field, and the service can&#x27;t extract one: a Philippine passport prints the
+middle name (the mother&#x27;s maiden surname) only in the visual zone, while other
+issuers write every given name in the MRZ (<code>JUAN&lt;CARLOS&lt;SANTOS</code>). Store
+<code>first_name_english</code> in <code>firstName</code> and no <code>middleName</code>: the registry lookup
+then compares the passport&#x27;s given names with the voter&#x27;s first name, alone or
+joined with the middle name (see
+<a class="" href="/docusaurus/pr-preview/pr-4447/docs/election_managers/reference/election-event/election_management_election_event_approvals#what-we-compare">Approvals</a>).
+A voter with a middle name in the registry is matched by either form, and given
+names with another middle name aren&#x27;t. The middle name itself isn&#x27;t checked
+when the passport leaves it out: registry voters who differ only in it both
+match, and the enrollment goes to manual review.</p>
 <p>The service reads the MRZ in the OCR-B typeface. With the <code>passport</code> type,
 <code>template_matching_valid</code> and <code>document_in_frame_valid</code> are always <code>true</code>: they
 don&#x27;t check the document&#x27;s authenticity: Document Liveness checks that it is

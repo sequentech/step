@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Messaging Development and Tests | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/developers/messaging/messaging_development"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Messaging Development and Tests | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4447/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/developers/messaging/messaging_development"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/developers/messaging/messaging_development" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/developers/messaging/messaging_development" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Development and tests","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/developers/messaging/messaging_development"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4447/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4447/assets/js/runtime~main.a6e5def4.js" defer="defer"></script>
-<script src="/docusaurus/pr-preview/pr-4447/assets/js/main.abf937d2.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4447/assets/js/runtime~main.b3f43f81.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4447/assets/js/main.e9cc74b1.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
 <svg style="display: none;"><defs>
@@ -25,13 +25,13 @@ as expected);</li>
 <li class=""><code>MESSAGING_RELAY_SECRET</code>: a development-only value, which the component
 and harvest accept only because the development compose file sets
 <code>MESSAGING_RELAY_SECRET_POLICY=ALLOW_DEV_SECRET</code>;</li>
-<li class="">the <a href="#fake-provider-routes" class="">fake provider routes</a> switch and endpoint
+<li class="">the <a href="#fake-provider-routes" class="">local provider routes</a> switch and endpoint
 variables.</li>
 </ul>
 <p>Meta&#x27;s handshake through the component, from the devcontainer:</p>
 <div class="language-sh codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#bfc7d5;--prism-background-color:#292d3e"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-sh codeBlock_bY9V thin-scrollbar" style="color:#bfc7d5;background-color:#292d3e"><code class="codeBlockLines_e6Vv"><span class="token-line" style="color:#bfc7d5"><span class="token function" style="color:rgb(130, 170, 255)">curl</span><span class="token plain"> </span><span class="token string" style="color:rgb(195, 232, 141)">&quot;http://messaging-webhooks:8410/webhooks/meta/&lt;key&gt;?hub.mode=subscribe&amp;hub.verify_token=&lt;token&gt;&amp;hub.challenge=42&quot;</span><br></span></code></pre></div></div>
 <p>It answers <code>42</code> as plain text when the key and token match an account.</p>
-<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="fake-provider-routes">Fake provider routes<a href="#fake-provider-routes" class="hash-link" aria-label="Direct link to Fake provider routes" title="Direct link to Fake provider routes" translate="no">​</a></h2>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="fake-provider-routes">Local provider routes<a href="#fake-provider-routes" class="hash-link" aria-label="Direct link to Local provider routes" title="Direct link to Local provider routes" translate="no">​</a></h2>
 <p>The development stack uses Harvest&#x27;s simulator for Step messages. Harvest
 mounts its internal <code>/fake-provider/*</code> routes when
 <code>MESSAGING_FAKE_PROVIDER_ROUTES=ENABLED</code>. The dev Compose configuration
@@ -44,38 +44,30 @@ account and a simulator account.</p>
 <p>The fake reports the templates <code>step_code</code> (authentication) and
 <code>step_notice</code> (utility) as approved in en, en_US, es, ca, eu, fr, gl, nl
 and tl; bind those names on the event.</p>
-<p><strong>Credentials are required, as at the provider.</strong> A send is accepted only
-from an account that uses that sender <strong>and</strong> presents its own credential:
-the Meta bearer token (<code>ACCESS_TOKEN</code>), the Infobip <code>App</code> key (<code>API_KEY</code>),
-or an AWS Signature Version 4 made with the account&#x27;s own
-<code>AWS_ACCESS_KEY_ID</code> and <code>AWS_SECRET_ACCESS_KEY</code> (the signature is checked
-as AWS does: the signed headers, the body digest and a time within 15
-minutes). Anything else gets the provider&#x27;s own 401 or 403 and is not
-kept; an AWS request signed with another secret gets
-<code>SignatureDoesNotMatch</code>. The check routes need a
-credential present but accept any value, because candidate credentials are
-checked before they are stored. So:</p>
-<ul>
-<li class="">Development AWS accounts (SMS and email) need their <strong>own</strong> access keys.
-An account without them signs with the process&#x27;s environment
-credentials, which match no account, and its sends are refused.</li>
-<li class="">A hand-made account needs its own token or key, which the adapters send
-anyway.</li>
-</ul>
+<p><strong>Simulator credentials are automatic.</strong> A send must match a simulated
+account&#x27;s sender and present the Meta bearer token, Infobip <code>App</code> key,
+or AWS Signature Version 4 derived for that account from the deployment&#x27;s
+vault key. The AWS routes check the signed headers, body digest, and a
+timestamp within 15 minutes. A failed authentication returns 401 or 403
+and the message is discarded. The simulator&#x27;s check routes report simulated
+readiness. The real provider checks the saved credentials when the account
+switches back.</p>
 <p><strong>Reports take the production path.</strong> About 3 seconds after accepting a
 WhatsApp, Viber or Messenger message, the routes post a DELIVERED report
-for it to the webhook component, as the provider would:</p>
+to the webhook component. For accounts with a configured subscription, Step
+derives separate simulator credentials to authenticate these callbacks:</p>
 <ul>
-<li class="">WhatsApp and Messenger: a Meta status event signed with the account&#x27;s
-app secret (<code>X-Hub-Signature-256</code>) to
+<li class="">WhatsApp and Messenger: a Meta status event signed with a simulator app
+secret (<code>X-Hub-Signature-256</code>) to
 <code>&lt;MESSAGING_WEBHOOKS_PUBLIC_URL&gt;/webhooks/meta/&lt;key&gt;</code>;</li>
-<li class="">Viber: an Infobip report with the account&#x27;s report Basic authentication
+<li class="">Viber: an Infobip report with simulator Basic authentication
 to <code>&lt;MESSAGING_WEBHOOKS_PUBLIC_URL&gt;/webhooks/viber/&lt;key&gt;</code>;</li>
 <li class="">WhatsApp through Infobip: the same report to
 <code>&lt;MESSAGING_WEBHOOKS_PUBLIC_URL&gt;/webhooks/infobip/&lt;key&gt;</code>.</li>
 </ul>
-<p>It then goes through <code>/messaging/callbacks</code>, verification and the ledger;
-the backend can&#x27;t tell it came from the fake. SMS (SNS) and email (SES)
+<p>It then goes through <code>/messaging/callbacks</code>, verification and the ledger.
+Simulator credentials are valid only while the account uses the simulator.
+SMS (SNS) and email (SES)
 get no report, as in production without receipts: SES reports are signed
 by SNS, and verification trusts only AWS certificates. Each kept message
 records its report&#x27;s result: answered (with the component&#x27;s HTTP status),
@@ -101,8 +93,8 @@ action without a handler.</p>
 <table><thead><tr><th>Action</th><th>Route</th><th>What it does</th></tr></thead><tbody><tr><td><code>messaging_fake_provider_messages</code> (query)</td><td><code>POST /fake-provider/messages</code></td><td>The caller&#x27;s tenant&#x27;s messages, without email HTML (<code>has_html</code> says there is one)</td></tr><tr><td><code>messaging_fake_provider_message(id)</code> (query)</td><td><code>POST /fake-provider/message</code></td><td>One message, with its email HTML; &quot;The message is no longer in the list&quot; when it was dropped or is another tenant&#x27;s</td></tr><tr><td><code>messaging_fake_provider_get_started(link)</code> (mutation)</td><td><code>POST /fake-provider/meta/messenger/get-started</code></td><td>Stands in for the voter&#x27;s Get Started tap (below)</td></tr></tbody></table>
 <p><strong>Messenger Get Started.</strong> The development stack has no Messenger app. The
 Get Started route takes the <code>m.me</code> link the enrollment page shows (or its
-QR code encodes), finds the tenant&#x27;s Messenger account with that Page
-username, and posts Meta&#x27;s signed first-interaction postback (the link&#x27;s
+QR code encodes), finds the tenant&#x27;s simulated Messenger account with that
+Page username, and posts a signed first-interaction postback (the link&#x27;s
 <code>ref</code>, a made-up Page-scoped ID that is stable per link) through the
 webhook component. The backend binds the link and sends the code, which
 appears in the Messenger chat of the viewer below; a second Get Started on
@@ -111,7 +103,7 @@ or a refusal with its reason (&quot;Paste the m.me link from the enrollment
 page&quot;, &quot;The link has no ref: copy the whole link&quot;, &quot;No Messenger account of
 this organization uses this Page&quot;).</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="sent-messages-viewer">Sent messages viewer<a href="#sent-messages-viewer" class="hash-link" aria-label="Direct link to Sent messages viewer" title="Direct link to Sent messages viewer" translate="no">​</a></h2>
-<p><strong>Settings &gt; Messaging &gt; Sent messages</strong> shows what the fake provider
+<p><strong>Settings &gt; Messaging &gt; Sent messages</strong> shows what the local provider
 received, for administrators with <code>messaging-account-write</code>. The tab
 appears only once <code>messaging_fake_provider_messages</code> answers; where the
 routes aren&#x27;t mounted the action fails and Settings &gt; Messaging shows only
@@ -150,7 +142,7 @@ later):</p>
 <div class="language-sh codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#bfc7d5;--prism-background-color:#292d3e"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-sh codeBlock_bY9V thin-scrollbar" style="color:#bfc7d5;background-color:#292d3e"><code class="codeBlockLines_e6Vv"><span class="token-line" style="color:#bfc7d5"><span class="token plain">devenv shell -- scripts/dev/step-dev scenario up messaging</span><br></span><span class="token-line" style="color:#bfc7d5"><span class="token plain">devenv shell -- scripts/dev/step-dev scenario up messaging-second-organization</span><br></span></code></pre></div></div>
 <ul>
 <li class=""><strong><code>messaging</code></strong> imports the event with the development realm&#x27;s
-single-channel sign-in, creates the tenant&#x27;s accounts on the fake
+single-channel sign-in, creates the tenant&#x27;s accounts on the local
 provider routes for all five channels, checks them, configures the
 event&#x27;s messaging and opens online voting. Codes are read in Sent
 messages.</li>
@@ -202,15 +194,15 @@ verification, the relay envelope and signature, decisions and rates.</li>
 <li class=""><code>cargo test -p messaging-webhooks</code>: the route list, unknown keys (404,
 nothing forwarded), the body limit (413), the header allowlist, byte-exact
 bodies, handshake passthrough, and 503 when harvest is down.</li>
-<li class="">harvest route tests (<code>cargo test -p harvest --bin harvest -- messaging otp_capacity fake_provider</code>): <code>/messaging/callbacks</code> with missing, wrong
+<li class="">harvest route tests (<code>cargo test -p harvest --lib -- messaging otp_capacity fake_provider</code>): <code>/messaging/callbacks</code> with missing, wrong
 or stale relay signatures (401, nothing processed), Meta, SNS and Viber
 checks on relayed bytes, forged or wrong-tenant tokens on <code>/messages/*</code>,
 the send gate for Keycloak&#x27;s sends, a saturated account answered
 <code>FAILED</code> with <code>CAPACITY_BUSY</code> before Keycloak&#x27;s timeout, a late provider
 left <code>UNKNOWN</code>, Get Started answered before its code is sent, the
-candidate and Page-change routes, and the fake provider routes end to
+candidate and Page-change routes, and the local provider routes end to
 end through the real webhook component (sends, credentials, tenants,
-reports into the ledger, refused reports, Get Started). The fake
+reports into the ledger, refused reports, Get Started). The local
 provider routes are mounted only by their switch
 (<code>request_boundaries</code>).</li>
 <li class=""><code>cargo test -p windmill --test postgres_messaging --test postgres_messaging_dispatch --test postgres_messaging_retry --test postgres_messaging_config --test postgres_messaging_rate_bucket --test postgres_messaging_accounts --test postgres_messaging_account_checks --test postgres_messaging_insights --test postgres_messaging_migration</code>
@@ -238,6 +230,6 @@ story per viewer mode.</li>
 <li class=""><code>mvn -f packages/keycloak-extensions/pom.xml test</code>: the SPI, the one
 channel at sign-in, attempts across resends, contact change, reset and
 Messenger linking.</li>
-</ul></div><footer class="theme-doc-footer docusaurus-mt-lg"><div class="row margin-top--sm theme-doc-footer-edit-meta-row"><div class="col noPrint_WFHX"><a href="https://github.com/sequentech/step/edit/main/docs/docusaurus/docs/07-developers/14-messaging/03-messaging-development.md" target="_blank" rel="noopener noreferrer" class="theme-edit-this-page"><svg fill="currentColor" height="20" width="20" viewBox="0 0 40 40" class="iconEdit_Z9Sw" aria-hidden="true"><g><path d="m34.5 11.7l-3 3.1-6.3-6.3 3.1-3q0.5-0.5 1.2-0.5t1.1 0.5l3.9 3.9q0.5 0.4 0.5 1.1t-0.5 1.2z m-29.5 17.1l18.4-18.5 6.3 6.3-18.4 18.4h-6.3v-6.2z"></path></g></svg>Edit this page</a></div><div class="col lastUpdated_JAkA"></div></div></footer></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/docusaurus/pr-preview/pr-4447/docs/developers/messaging/messaging_deployment"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">Deployment</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/docusaurus/pr-preview/pr-4447/docs/developers/signing/signing_architecture"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Architecture</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#local-stack" class="table-of-contents__link toc-highlight">Local stack</a></li><li><a href="#fake-provider-routes" class="table-of-contents__link toc-highlight">Fake provider routes</a></li><li><a href="#sent-messages-viewer" class="table-of-contents__link toc-highlight">Sent messages viewer</a></li><li><a href="#scenarios" class="table-of-contents__link toc-highlight">Scenarios</a></li><li><a href="#capacity-benchmark" class="table-of-contents__link toc-highlight">Capacity benchmark</a></li><li><a href="#tests" class="table-of-contents__link toc-highlight">Tests</a></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="footer__bottom text--center"><div class="footer__copyright">Copyright © 2026 Sequent</div></div></div></footer></div>
+</ul></div><footer class="theme-doc-footer docusaurus-mt-lg"><div class="row margin-top--sm theme-doc-footer-edit-meta-row"><div class="col noPrint_WFHX"><a href="https://github.com/sequentech/step/edit/main/docs/docusaurus/docs/07-developers/14-messaging/03-messaging-development.md" target="_blank" rel="noopener noreferrer" class="theme-edit-this-page"><svg fill="currentColor" height="20" width="20" viewBox="0 0 40 40" class="iconEdit_Z9Sw" aria-hidden="true"><g><path d="m34.5 11.7l-3 3.1-6.3-6.3 3.1-3q0.5-0.5 1.2-0.5t1.1 0.5l3.9 3.9q0.5 0.4 0.5 1.1t-0.5 1.2z m-29.5 17.1l18.4-18.5 6.3 6.3-18.4 18.4h-6.3v-6.2z"></path></g></svg>Edit this page</a></div><div class="col lastUpdated_JAkA"></div></div></footer></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/docusaurus/pr-preview/pr-4447/docs/developers/messaging/messaging_deployment"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">Deployment</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/docusaurus/pr-preview/pr-4447/docs/developers/signing/signing_architecture"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Architecture</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#local-stack" class="table-of-contents__link toc-highlight">Local stack</a></li><li><a href="#fake-provider-routes" class="table-of-contents__link toc-highlight">Local provider routes</a></li><li><a href="#sent-messages-viewer" class="table-of-contents__link toc-highlight">Sent messages viewer</a></li><li><a href="#scenarios" class="table-of-contents__link toc-highlight">Scenarios</a></li><li><a href="#capacity-benchmark" class="table-of-contents__link toc-highlight">Capacity benchmark</a></li><li><a href="#tests" class="table-of-contents__link toc-highlight">Tests</a></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="footer__bottom text--center"><div class="footer__copyright">Copyright © 2026 Sequent</div></div></div></footer></div>
 </body>
 </html>

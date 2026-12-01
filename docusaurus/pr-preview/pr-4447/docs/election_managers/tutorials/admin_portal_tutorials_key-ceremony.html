@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Key Ceremony | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/election_managers/tutorials/admin_portal_tutorials_key-ceremony"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Key Ceremony | Sequent Online Voting"><meta data-rh="true" name="description" content="--&gt;"><meta data-rh="true" property="og:description" content="--&gt;"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4447/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/election_managers/tutorials/admin_portal_tutorials_key-ceremony"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/election_managers/tutorials/admin_portal_tutorials_key-ceremony" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/election_managers/tutorials/admin_portal_tutorials_key-ceremony" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Key Ceremony","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/election_managers/tutorials/admin_portal_tutorials_key-ceremony"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4447/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4447/assets/js/runtime~main.a6e5def4.js" defer="defer"></script>
-<script src="/docusaurus/pr-preview/pr-4447/assets/js/main.abf937d2.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4447/assets/js/runtime~main.b3f43f81.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4447/assets/js/main.e9cc74b1.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
 <svg style="display: none;"><defs>
@@ -103,9 +103,7 @@ the trustee&#x27;s custody file. The trustee&#x27;s members, the people whose ac
 name in their <code>trustee</code> attribute, keep that file and upload it each time the
 trustee takes part: to confirm custody, and to authorize each manual tally. The
 file opens only through the platform&#x27;s HSM, after a member signs in again with
-their password and authenticator code. Each member needs an authenticator
-registered on their account before their first upload, since that sign-in
-doesn&#x27;t set one up.</p>
+their second factor.</p>
 <p>A member of the trustee signs in to the administration portal, selects the
 ceremony&#x27;s key action, and completes these steps:</p>
 <ol>
@@ -115,10 +113,11 @@ prepared, the portal says so and starts the download as soon as it is ready.</li
 <li class="">Save two copies in separate safe places. Check <strong>First copy saved</strong> and
 <strong>Second copy saved</strong>, then choose <strong>Confirm Saved Copies and Continue</strong>.</li>
 <li class="">At <strong>Confirm Trustee Custody</strong>, upload one of the copies.</li>
-<li class="">When the portal takes you to sign in again, enter your password, then the
-code from your authenticator. The portal keeps the file meanwhile: it brings
-you back to this step and continues the upload, so you don&#x27;t choose the file
-again. If signing in takes more than ten minutes, upload the file again.</li>
+<li class="">When the portal takes you to sign in again, use your second factor: the code
+from your authenticator app, or your passkey. The portal
+keeps the file meanwhile: it brings you back to this step and continues the
+upload, so you don&#x27;t choose the file again. If signing in takes more than ten
+minutes, upload the file again.</li>
 <li class="">Wait while the trustee server opens the keys and creates the custody proof,
 then complete any required approval signature.</li>
 </ol>
@@ -126,19 +125,19 @@ then complete any required approval signature.</li>
 portal stops offering the download once custody is confirmed or the ceremony
 has moved on, and without the file the trustee cannot take part in a tally. The
 second copy stands in for the first if it is lost or damaged.</p>
-<p>Every upload of the custody file needs its own sign-in with password and
-authenticator, so the portal asks for one each time, even if you signed in that
-way a few minutes earlier. At each manual tally, upload one of the copies and
-sign in again the same way. After a custody
+<p>Every upload of the custody file needs its own sign-in with your second factor,
+so the portal asks for it each time, even if you used it a few minutes earlier.
+At each manual tally, upload one of the copies and sign in again the same way.
+After a custody
 check, the trustee server forgets the opened keys at once; for a tally, it holds
 them in its memory only while the tally runs. If the trustee server does not
 respond, check that it is running and upload the file again.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="if-the-portal-refuses-a-file">If the portal refuses a file<a href="#if-the-portal-refuses-a-file" class="hash-link" aria-label="Direct link to If the portal refuses a file" title="Direct link to If the portal refuses a file" translate="no">​</a></h3>
 <ul>
 <li class="">Sign-in required (<code>trustee-keys-step-up-required</code>): &quot;Sign in again with your
-password and authenticator to open your custody file.&quot; The platform
-did not receive a recent sign-in with both. Choose <strong>Sign in again</strong> and
-complete both steps; the upload continues when you return.</li>
+second factor to open your custody file.&quot; The platform did not receive a recent
+sign-in with your second factor. Choose <strong>Sign in again</strong> and use your second
+factor; the upload continues when you return.</li>
 <li class="">Wrong file (<code>trustee-keys-wrong-file</code>): &quot;This is not your trustee&#x27;s custody
 file for this key ceremony.&quot; The file was made for another trustee, election
 event or key ceremony. Upload the copy whose name has your trustee and this key
