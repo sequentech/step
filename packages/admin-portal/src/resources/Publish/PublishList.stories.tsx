@@ -11,6 +11,7 @@ import {AdminStoryProvider, EVENT_ID, graphqlBoundary} from "@/__stories__/Admin
 import {resourceBoundary} from "@/__stories__/resourceBoundary"
 import type {WidgetMeta} from "@/__stories__/widgetStory"
 import {STORY_IDS, storyId} from "@/__stories__/fixtures"
+import {atViewport} from "../../../../test-support/storybook/viewport"
 import type {Sequent_Backend_Ballot_Publication} from "@/gql/graphql"
 import {IPermissions} from "@/types/keycloak"
 import {PublishList} from "./PublishList"
@@ -281,17 +282,20 @@ export const WithoutReadPermission: Story = {
 }
 
 /**
- * The full toolbar at a narrow and a wide content width, independent of the
- * viewport: every button stays inside the panel, and only the narrow one wraps.
- * Nothing in the panel, the history table included, makes it wider.
+ * The full toolbar at a narrow and a wide content width in a desktop window:
+ * every button stays inside the panel, and only the narrow one wraps. Nothing
+ * in the panel, the history table included, makes it wider, and the empty
+ * filter form leaves no blank line above the buttons.
  */
 const toolbarStaysInside =
     (buttonCount: number): Story["play"] =>
     async ({canvasElement}) => {
         const canvas = within(canvasElement)
         const content = canvas.getByTestId("post-content")
+        await row(canvasElement, PUBLICATION_IDS.latest)
         const publish = await canvas.findByRole("button", {name: "Publish Changes"})
         const toolbar = publish.closest(".list-actions")!
+        const toolbarRow = publish.closest(".RaList-actions")!
         for (const width of [420, 1600]) {
             content.style.width = `${width}px`
             await waitFor(() => {
@@ -307,6 +311,9 @@ const toolbarStaysInside =
                 const wrapped = rects[rects.length - 1].top >= rects[0].bottom
                 expect(wrapped).toBe(width === 420)
                 expect(content.scrollWidth).toBeLessThanOrEqual(content.clientWidth + 1)
+                if (width === 1600) {
+                    expect(toolbarRow.getBoundingClientRect().height).toBeLessThan(80)
+                }
             })
         }
     }
@@ -332,6 +339,7 @@ const narrowPanel: NonNullable<Story["decorators"]> = [
 
 /** The election's toolbar, with the initialization report. */
 export const ResponsivePostActions: Story = {
+    ...atViewport(1280),
     args: {election: true, roles: FULL_TOOLBAR_ROLES},
     decorators: narrowPanel,
     play: toolbarStaysInside(7),
@@ -339,6 +347,7 @@ export const ResponsivePostActions: Story = {
 
 /** The event's toolbar, which shares the layout but has no initialization report. */
 export const ResponsiveEventActions: Story = {
+    ...atViewport(1280),
     args: {election: false, roles: FULL_TOOLBAR_ROLES},
     decorators: narrowPanel,
     play: toolbarStaysInside(6),

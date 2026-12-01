@@ -196,6 +196,9 @@ export const PublishList: React.FC<TPublishList> = ({
                     // the toolbar: the table scrolls inside its card instead.
                     "& .RaList-main": {minWidth: 0},
                     "& .RaList-actions": {flexWrap: "wrap", minWidth: 0},
+                    // With no filter shown, the empty filter form shares the
+                    // buttons' line instead of taking a blank line above them.
+                    "& .RaList-actions > form": {flex: "0 1 auto"},
                     "& .RaList-content": {overflowX: "auto", contain: "inline-size"},
                 }}
                 empty={<Empty />}
