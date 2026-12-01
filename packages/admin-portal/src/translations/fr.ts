@@ -3930,6 +3930,24 @@ const frenchTranslation: TranslationType = {
             forbidden: {
                 header: "Impossible de publier tant que la cérémonie des clés n'est pas terminée.",
             },
+            designReview: {
+                check: "Vérifier la conception approuvée",
+                checking: "Vérification de la conception",
+                failed: "La conception n'a pas pu être vérifiée.",
+                approvedTitle: "Conception approuvée",
+                approved:
+                    "Chaque bulletin est la conception approuvée dans la révision signée {{revision}}.",
+                notApprovedTitle: "Ce n'est pas la conception approuvée",
+                notApproved:
+                    "Rétablissez la conception approuvée, ou faites approuver et signer la modification dans une nouvelle révision de la configuration :",
+                unsigned:
+                    "Cet événement n'a pas été importé d'une configuration signée : il n'y a pas de conception approuvée à comparer.",
+                notForVotingTitle: "Pas pour voter",
+                keysPending:
+                    "Ce brouillon sert uniquement à revoir la conception. Il n'a pas encore de clés électorales officielles : les électeurs ne peuvent pas le recevoir et rien ne peut être déposé, ouvert ni dépouillé avant sa publication après la cérémonie des clés.",
+                notPublished:
+                    "Ce brouillon n'est pas publié : les électeurs ne peuvent pas le recevoir avant sa publication.",
+            },
             skippedElections: {
                 dismiss: "Fermer",
                 title: "Certaines élections restent closes",
