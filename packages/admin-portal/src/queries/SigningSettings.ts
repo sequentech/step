@@ -227,6 +227,24 @@ export const GET_SIGNING_CERTIFICATES = gql`
     }
 `
 
+/** `POST /signing-requests/archive`: archives or restores a finished request. */
+export const SIGNING_ARCHIVE_REQUEST = gql`
+    mutation SigningArchiveRequest(
+        $election_event_id: uuid!
+        $request_id: uuid!
+        $change: String!
+    ) {
+        signingArchive(
+            election_event_id: $election_event_id
+            request_id: $request_id
+            change: $change
+        ) {
+            request_id
+            outcome
+        }
+    }
+`
+
 export const GET_SIGNING_REQUESTS = gql`
     query GetSigningRequests($electionEventId: uuid!) {
         sequent_backend_signing_request(

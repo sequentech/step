@@ -43,6 +43,7 @@ import {
     useSigningRequests,
     useWriteError,
 } from "./useSigningSettings"
+import {ArchiveRequestButton} from "./ArchiveRequestButton"
 import type {ISignaturesSubTabProps} from "./ProtectedActionsTab"
 
 const ALL = "all"
@@ -262,6 +263,12 @@ export const RequestsTab: React.FC<ISignaturesSubTabProps> = ({electionEventId, 
                                                     time: time(request.archived_at),
                                                 })}
                                             </Typography>
+                                        )}
+                                        {access.requestsCancel && (
+                                            <ArchiveRequestButton
+                                                electionEventId={electionEventId}
+                                                request={request}
+                                            />
                                         )}
                                     </TableCell>
                                     <TableCell>{time(request.created_at)}</TableCell>

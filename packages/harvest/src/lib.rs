@@ -390,6 +390,7 @@ fn build_application_with(
                 routes::signing::report_signing_open_failure,
                 routes::signing::handover_signing_request,
                 routes::signing::cancel_signing_request,
+                routes::signing::archive_signing_request,
                 routes::signing::export_signing_requests,
                 routes::signing::save_signing_rule,
                 routes::signing::signing_rule_capacity,

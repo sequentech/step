@@ -3252,6 +3252,20 @@ actions:
           - role: publish-write
           - role: trustee-ceremony
       comment: Cancel a waiting signing request
+    - name: signingArchive
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/signing-requests/archive
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: signing-requests-cancel
+      comment: Archive or restore a finished signing request
     - name: signingExportRequests
       definition:
           kind: synchronous
@@ -3787,6 +3801,7 @@ custom_types:
         - name: SigningGetRequestOutput
         - name: SigningApproveOutput
         - name: SigningRequestIdOutput
+        - name: SigningArchiveOutput
         - name: SigningServerHeldSigningOutput
         - name: SigningExportOutput
         - name: SigningPutRuleOutput

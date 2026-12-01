@@ -5808,6 +5808,10 @@ const dutchTranslation: TranslationType = {
                 },
                 archivedOn: "Gearchiveerd {{time}}",
                 emptyArchived: "Geen gearchiveerde ondertekeningsverzoeken.",
+                archive: "Archiveren",
+                unarchive: "Terugzetten",
+                archiveError:
+                    "Het ondertekeningsverzoek kon niet worden gearchiveerd of teruggezet.",
                 statusCount: "{{status}} · {{count}} van {{total}}",
                 expires: "Verloopt {{time}}",
                 lastSignatureBy: "{{name}}, {{time}}",
