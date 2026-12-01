@@ -992,6 +992,36 @@ async fn a_completed_legacy_detached_report_is_downloadable_but_not_an_embedded_
     assert_eq!(result["pdf_signatures_embedded"], json!(false));
 }
 
+#[tokio::test]
+async fn a_report_approved_before_member_keys_had_certificates_is_released() {
+    let preset = &PRESETS[0];
+    let s = signed_by_keys(preset).await;
+    let request = row_of(&s).await;
+    let mut client = s.w.pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    // Neither the keys nor their approvals carry a certificate, and no
+    // signed PDF revision was stored.
+    for change in [
+        "UPDATE sequent_backend.signing_approval
+         SET document_signature = NULL, certificate_pem = NULL, chain_pem = NULL,
+             fingerprint_sha256 = NULL
+         WHERE request_id = $1",
+        "UPDATE sequent_backend.signing_member_key
+         SET certificate_pem = NULL, certificate_chain_pem = NULL,
+             certificate_fingerprint_sha256 = NULL
+         WHERE id IN (SELECT member_key_id FROM sequent_backend.signing_approval
+                      WHERE request_id = $1)",
+        "DELETE FROM sequent_backend.signing_document_revision
+         WHERE request_id = $1 AND state = 'signed'",
+    ] {
+        tx.execute(change, &[&request.id]).await.unwrap();
+    }
+    let publications = Publications::new(s.documents.clone(), false);
+    let result = release_in(&tx, &s, &publications, &request).await.unwrap();
+    assert_eq!(publications.published.lock().unwrap().len(), 1);
+    assert_eq!(result["pdf_signatures_embedded"], json!(false));
+}
+
 async fn assert_embedded_signatures(s: &Signed, pdf: &[u8], required: u16) {
     let fields = signature_fields(pdf).unwrap();
     assert_eq!(fields.len(), usize::from(required));
@@ -1188,6 +1218,12 @@ async fn a_release_checks_each_signature_certificate_against_its_member_key() {
                             WHERE request_id = $1 AND user_id = 'sbei-0')
            AND other.id = (SELECT member_key_id FROM sequent_backend.signing_approval
                            WHERE request_id = $1 AND user_id = 'sbei-1')",
+        // The key that signed holds no certificate.
+        "UPDATE sequent_backend.signing_member_key
+         SET certificate_pem = NULL, certificate_chain_pem = NULL,
+             certificate_fingerprint_sha256 = NULL
+         WHERE id = (SELECT member_key_id FROM sequent_backend.signing_approval
+                     WHERE request_id = $1 AND user_id = 'sbei-0')",
     ];
     for change in changes {
         let mut client = s.w.pool.get().await.unwrap();
