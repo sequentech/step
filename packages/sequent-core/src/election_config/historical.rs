@@ -227,6 +227,11 @@ pub struct HistoricalOptions {
     pub connection_charset: ConnectionCharsetPolicy,
     /// Offset for timezone-less historical Excel dates. No implicit local timezone.
     pub schedule_offset_minutes: Option<i32>,
+    /// Whether each resolved election gets an ERT test twin (see
+    /// [`add_test_twins`]). Absent unless chosen, so earlier reviewed
+    /// decisions keep their exact encoding and digest.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ert_test_elections: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -1149,6 +1154,260 @@ const PASSED_THROUGH: &[&str] = &[
     super::signing_sheet::SHEET_APPROVAL_MATRIX,
     super::signing_sheet::SHEET_SIGNING_NOTICES,
 ];
+/// What a test twin's external id adds to its original's.
+pub(crate) const TEST_TWIN_ID_SUFFIX: &str = ":test";
+/// What a test twin's alias and display names are followed by.
+pub(crate) const TEST_TWIN_NAME_SUFFIX: &str = " TEST";
+/// The annotation naming the election a test twin copies: the machine-readable
+/// classification of a twin, never its name.
+pub(crate) const TEST_TWIN_OF: &str = "annotations.test_copy_of";
+
+fn twin_id(id: &str) -> String {
+    format!("{id}{TEST_TWIN_ID_SUFFIX}")
+}
+
+fn suffixed(value: &Value) -> Value {
+    match value {
+        Value::String(text) if !text.trim().is_empty() => {
+            json!(format!("{text}{TEST_TWIN_NAME_SUFFIX}"))
+        }
+        other => other.clone(),
+    }
+}
+
+/// A twin election's names: its alias, and each language's name and alias,
+/// whether written as dotted columns or inside a `presentation` document.
+fn twin_names(election: &mut Row) -> Result<(), Problem> {
+    for (column, value) in election.cells.iter_mut() {
+        let name = column == "alias"
+            || (column.starts_with("presentation.i18n.")
+                && (column.ends_with(".name") || column.ends_with(".alias")));
+        if name {
+            *value = suffixed(value);
+        }
+    }
+    let Some(presentation) = election.get("presentation").cloned() else {
+        return Ok(());
+    };
+    let (mut document, as_text) = match presentation {
+        Value::String(text) if text.trim().is_empty() => return Ok(()),
+        Value::String(text) => (
+            serde_json::from_str::<Value>(&text).map_err(|_| {
+                let origin = election.origin(Some("presentation"));
+                Problem::error(
+                    Code::InvalidValue,
+                    origin.to_string(),
+                    "the election's presentation is not a JSON document",
+                )
+                .at(&origin)
+            })?,
+            true,
+        ),
+        Value::Null => return Ok(()),
+        other => (other, false),
+    };
+    if let Some(i18n) = document.get_mut("i18n").and_then(Value::as_object_mut)
+    {
+        for texts in i18n.values_mut().filter_map(Value::as_object_mut) {
+            for key in ["name", "alias"] {
+                if let Some(value) = texts.get_mut(key) {
+                    *value = suffixed(value);
+                }
+            }
+        }
+    }
+    let written = if as_text {
+        json!(document.to_string())
+    } else {
+        document
+    };
+    set(election, "presentation", written);
+    Ok(())
+}
+
+/// Adds an ERT test twin of every resolved election, after the canonical
+/// Post, area and seat resolution so the source's raw rows are never
+/// duplicated. Each twin is the resolved graph again under deterministic ids:
+/// election `E` becomes `E:test`, named with [`TEST_TWIN_NAME_SUFFIX`] and
+/// annotated [`TEST_TWIN_OF`]; each of its contests `C` becomes `C:test`
+/// with the same area links, and each candidate moves with its contest.
+/// Each election's schedule rows are copied to its twin, and a schedule row
+/// of no election is the event's: it stays once.
+fn add_test_twins(
+    elections: &mut BTreeMap<String, Row>,
+    contests: &mut BTreeMap<String, Row>,
+    candidates: &mut BTreeMap<String, Row>,
+    links: &mut BTreeMap<(String, String), Row>,
+    schedules: &mut Vec<Row>,
+) -> Result<(), Problem> {
+    let collision = |id: &str| {
+        Problem::error(
+            Code::DuplicateId,
+            "ERT test elections",
+            format!("the test twin id '{id}' is already a configured id"),
+        )
+    };
+    let originals: Vec<(String, Row)> = elections
+        .iter()
+        .map(|(id, row)| (id.clone(), row.clone()))
+        .collect();
+    let mut contest_twins = BTreeMap::new();
+    for (id, original) in &originals {
+        if original.get(TEST_TWIN_OF).is_some() {
+            let origin = original.origin(Some(TEST_TWIN_OF));
+            return Err(Problem::error(
+                Code::ConflictingColumns,
+                origin.to_string(),
+                "test twins are generated; an election may not declare one",
+            )
+            .at(&origin));
+        }
+        let twin = twin_id(id);
+        if elections.contains_key(&twin) {
+            return Err(collision(&twin));
+        }
+        let mut row = original.clone();
+        set(&mut row, "external_id", json!(twin));
+        twin_names(&mut row)?;
+        set(&mut row, TEST_TWIN_OF, json!(id));
+        elections.insert(twin, row);
+    }
+    let election_twins: BTreeMap<String, String> = originals
+        .iter()
+        .map(|(id, _)| (id.clone(), twin_id(id)))
+        .collect();
+    let original_contests: Vec<(String, Row)> = contests
+        .iter()
+        .map(|(id, row)| (id.clone(), row.clone()))
+        .collect();
+    for (id, original) in original_contests {
+        let Some(election) = original
+            .text("election.external_id")
+            .and_then(|election| election_twins.get(election))
+        else {
+            continue;
+        };
+        let twin = twin_id(&id);
+        if contests.contains_key(&twin) {
+            return Err(collision(&twin));
+        }
+        let mut row = original.clone();
+        set(&mut row, "external_id", json!(twin));
+        set(&mut row, "election.external_id", json!(election));
+        contests.insert(twin.clone(), row);
+        contest_twins.insert(id, twin);
+    }
+    let original_candidates: Vec<Row> = candidates.values().cloned().collect();
+    for original in original_candidates {
+        let (Some(contest), Some(id)) = (
+            original.text("contest.external_id"),
+            original.text("external_id"),
+        ) else {
+            continue;
+        };
+        let Some(twin_contest) = contest_twins.get(contest) else {
+            continue;
+        };
+        let twin = match id.strip_prefix(contest) {
+            Some(rest) => format!("{twin_contest}{rest}"),
+            None => twin_id(id),
+        };
+        if candidates.contains_key(&twin) {
+            return Err(collision(&twin));
+        }
+        let mut row = original.clone();
+        set(&mut row, "external_id", json!(twin));
+        set(&mut row, "contest.external_id", json!(twin_contest));
+        candidates.insert(twin, row);
+    }
+    let original_links: Vec<((String, String), Row)> = links
+        .iter()
+        .map(|(key, row)| (key.clone(), row.clone()))
+        .collect();
+    for ((area, contest), original) in original_links {
+        let Some(twin_contest) = contest_twins.get(&contest) else {
+            continue;
+        };
+        let mut row = original.clone();
+        set(&mut row, "contest.external_id", json!(twin_contest));
+        links.insert((area, twin_contest.clone()), row);
+    }
+    let mut twinned = Vec::with_capacity(schedules.len() * 2);
+    for original in schedules.drain(..) {
+        let twin = original
+            .text("election.external_id")
+            .and_then(|election| election_twins.get(election))
+            .map(|twin| {
+                let mut row = original.clone();
+                set(&mut row, "election.external_id", json!(twin));
+                row
+            });
+        twinned.push(original);
+        twinned.extend(twin);
+    }
+    *schedules = twinned;
+    Ok(())
+}
+
+/// Each synthetic ERT voter is eligible only for test twins, explicitly, and
+/// each one it names has a contest in its own area: a test voter never gets
+/// an official election, and never a twin it could not be given a ballot of.
+fn check_ert_eligibility(
+    voters: &[Row],
+    twins_generated: bool,
+    elections: &BTreeMap<String, Row>,
+    contests: &BTreeMap<String, Row>,
+    links: &BTreeMap<(String, String), Row>,
+) -> Result<(), Problem> {
+    if !twins_generated {
+        let origin = voters[0].origin(Some(ERT_FLAG_COLUMN));
+        return Err(Problem::error(
+            Code::NotApproved,
+            origin.to_string(),
+            "synthetic ERT voters need the ERT test elections; choose ertTestElections",
+        )
+        .at(&origin));
+    }
+    for voter in voters {
+        let area = voter.text("area.external_id").unwrap_or_default();
+        let value = voter
+            .get("authorized-election-ids")
+            .cloned()
+            .unwrap_or(Value::Null);
+        let keys =
+            super::sheet::voter_election_keys(&value).map_err(|why| {
+                ert_problem(voter, "authorized-election-ids", why)
+            })?;
+        for key in keys {
+            let is_twin = elections
+                .get(key)
+                .is_some_and(|election| election.get(TEST_TWIN_OF).is_some());
+            if !is_twin {
+                return Err(ert_problem(
+                    voter,
+                    "authorized-election-ids",
+                    &format!("'{key}' is not an ERT test election; a synthetic ERT voter may only be eligible for test elections"),
+                ));
+            }
+            let in_area = links.keys().any(|(linked_area, contest)| {
+                linked_area == area
+                    && contests
+                        .get(contest)
+                        .and_then(|row| row.text("election.external_id"))
+                        == Some(key)
+            });
+            if !in_area {
+                return Err(ert_problem(
+                    voter,
+                    "authorized-election-ids",
+                    &format!("the test election '{key}' has no contest in the voter's area"),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The Voters column that marks a row as a synthetic ERT test voter. Only an
 /// explicit TRUE does: the flag is never inferred from a name or an address.
 pub(crate) const ERT_FLAG_COLUMN: &str = "ert";
@@ -2727,21 +2986,7 @@ fn map(
         &mut voter_rows,
         options.census,
     )?;
-    if let Some(first) = ert_voters.first() {
-        // Never dropped in silence: the ERT pair that imports them as the ERT
-        // event's own census is not written by this build yet.
-        let origin = first.origin(Some(ERT_FLAG_COLUMN));
-        return Err(Problem::error(
-            Code::NotApproved,
-            origin.to_string(),
-            format!(
-                "{} synthetic ERT voter row(s) are flagged, and this build does not yet write the ERT event's census; nothing was built",
-                ert_voters.len()
-            ),
-        )
-        .at(&origin)
-        .into());
-    }
+
     let provenance = json!({
         "profile": PROFILE,
         "sourceSchema": summary.source_schema,
@@ -2795,6 +3040,37 @@ fn map(
         &mut output_candidates,
         &mut placement_budget,
     )?;
+    if options.ert_test_elections {
+        add_test_twins(
+            &mut output_elections,
+            &mut output_contests,
+            &mut output_candidates,
+            &mut output_links,
+            &mut schedules,
+        )?;
+    }
+    if !ert_voters.is_empty() {
+        check_ert_eligibility(
+            &ert_voters,
+            options.ert_test_elections,
+            &output_elections,
+            &output_contests,
+            &output_links,
+        )?;
+        // Never dropped in silence: the ERT pair that imports them as the ERT
+        // event's own census is not written by this build yet.
+        let origin = ert_voters[0].origin(Some(ERT_FLAG_COLUMN));
+        return Err(Problem::error(
+            Code::NotApproved,
+            origin.to_string(),
+            format!(
+                "{} synthetic ERT voter row(s) are flagged, and this build does not yet write the ERT event's census; nothing was built",
+                ert_voters.len()
+            ),
+        )
+        .at(&origin)
+        .into());
+    }
     let aliases: BTreeMap<String, String> = output_elections
         .values()
         .filter_map(|r| {

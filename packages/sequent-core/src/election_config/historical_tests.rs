@@ -6529,28 +6529,414 @@ fn a_flagged_row_is_refused_rather_than_guessed() {
     );
 }
 
+fn with_twins() -> HistoricalOptions {
+    HistoricalOptions {
+        ert_test_elections: true,
+        ..preserving()
+    }
+}
+
+fn sheet_rows<'a>(workbook: &'a Workbook, key: &str) -> &'a [Row] {
+    workbook.rows(key)
+}
+
+fn ids_of(rows: &[Row]) -> Vec<String> {
+    rows.iter()
+        .map(|row| row.text("external_id").unwrap().to_string())
+        .collect()
+}
+
 #[test]
-fn a_build_with_flagged_rows_refuses_until_it_writes_the_ert_census() {
-    let (sql, _) = overseas_voter_fixture("", "");
-    // A configured area of this source, as the build resolves it.
-    let plain = adapt(&sql, &voter_overlay(vec![]), &preserving()).unwrap();
-    let area = plain
-        .workbook
-        .rows("areas")
+fn the_ert_test_elections_are_chosen_explicitly_and_omitted_otherwise() {
+    let encoded = serde_json::to_value(preserving()).unwrap();
+    assert!(encoded.get("ertTestElections").is_none());
+    let chosen = serde_json::to_value(with_twins()).unwrap();
+    assert_eq!(chosen["ertTestElections"], json!(true));
+    let read: HistoricalOptions = serde_json::from_value(chosen).unwrap();
+    assert!(read.ert_test_elections);
+}
+
+#[test]
+fn every_resolved_election_gets_one_test_twin_and_the_official_graph_is_unchanged(
+) {
+    let (sql, xlsx) = overseas_voter_fixture("", "");
+    let official = adapt(&sql, &xlsx, &preserving()).unwrap().workbook;
+    let paired = adapt(&sql, &xlsx, &with_twins()).unwrap().workbook;
+    assert_eq!(
+        adapt(&sql, &xlsx, &with_twins()).unwrap().workbook.sheets(),
+        paired.sheets(),
+        "deterministic"
+    );
+
+    for key in ["elections", "contests", "candidates"] {
+        let originals = sheet_rows(&official, key);
+        let all = sheet_rows(&paired, key);
+        assert!(!originals.is_empty(), "{key}");
+        assert_eq!(all.len(), originals.len() * 2, "{key}");
+        // Each original is still there, exactly as the official build has
+        // it; its one twin is checked below.
+        for (id, original) in ids_of(originals).iter().zip(originals) {
+            let kept = all
+                .iter()
+                .find(|row| row.text("external_id") == Some(id))
+                .unwrap();
+            assert_eq!(kept.cells, original.cells, "{key} {id}");
+        }
+    }
+
+    let elections = sheet_rows(&paired, "elections");
+    for original in sheet_rows(&official, "elections") {
+        let id = original.text("external_id").unwrap();
+        let twin = elections
+            .iter()
+            .find(|row| row.text("external_id") == Some(&format!("{id}:test")))
+            .expect("the twin election");
+        assert_eq!(twin.get("annotations.test_copy_of"), Some(&json!(id)));
+        assert!(original.get("annotations.test_copy_of").is_none());
+        assert_eq!(
+            twin.text("alias").map(str::to_string),
+            original.text("alias").map(|alias| format!("{alias} TEST"))
+        );
+        for (column, value) in &original.cells {
+            if column.starts_with("presentation.i18n.")
+                && column.ends_with(".name")
+            {
+                assert_eq!(
+                    twin.get(column),
+                    Some(&json!(format!("{} TEST", value.as_str().unwrap())))
+                );
+            }
+        }
+    }
+
+    // Each twin contest is its original's, under the twin election.
+    let contests = sheet_rows(&paired, "contests");
+    for original in sheet_rows(&official, "contests") {
+        let id = original.text("external_id").unwrap();
+        let election = original.text("election.external_id").unwrap();
+        let twin = contests
+            .iter()
+            .find(|row| row.text("external_id") == Some(&format!("{id}:test")))
+            .expect("the twin contest");
+        assert_eq!(
+            twin.text("election.external_id"),
+            Some(format!("{election}:test").as_str())
+        );
+    }
+    // Candidates move with their contest; links reach the same areas.
+    let candidates = sheet_rows(&paired, "candidates");
+    for original in sheet_rows(&official, "candidates") {
+        let contest = original.text("contest.external_id").unwrap();
+        let id = original.text("external_id").unwrap();
+        let twin_contest = format!("{contest}:test");
+        let twin_id = id.replacen(contest, &twin_contest, 1);
+        let twin = candidates
+            .iter()
+            .find(|row| row.text("external_id") == Some(&twin_id))
+            .expect("the twin candidate");
+        assert_eq!(
+            twin.text("contest.external_id"),
+            Some(twin_contest.as_str())
+        );
+    }
+    let links = sheet_rows(&paired, "areacontests");
+    let official_links = sheet_rows(&official, "areacontests");
+    assert_eq!(links.len(), official_links.len() * 2);
+    for original in official_links {
+        let area = original.text("area.external_id").unwrap();
+        let contest = original.text("contest.external_id").unwrap();
+        assert!(links.iter().any(|row| {
+            row.text("area.external_id") == Some(area)
+                && row.text("contest.external_id")
+                    == Some(format!("{contest}:test").as_str())
+        }));
+    }
+}
+
+#[test]
+fn each_election_schedule_is_copied_to_its_twin_with_the_same_type_and_time() {
+    let (sql, xlsx) = overseas_voter_fixture("", "");
+    let official = adapt(&sql, &xlsx, &preserving()).unwrap().workbook;
+    let paired = adapt(&sql, &xlsx, &with_twins()).unwrap().workbook;
+    let official_rows = sheet_rows(&official, "scheduledevents");
+    let paired_rows = sheet_rows(&paired, "scheduledevents");
+    assert!(!official_rows.is_empty());
+    assert_eq!(paired_rows.len(), official_rows.len() * 2);
+    let key = |row: &Row| {
+        (
+            row.text("election.external_id")
+                .unwrap_or_default()
+                .to_string(),
+            row.text("event_type").unwrap_or_default().to_string(),
+            row.get("scheduled_datetime").cloned(),
+        )
+    };
+    for original in official_rows {
+        let (election, kind, at) = key(original);
+        assert!(paired_rows.iter().any(|row| key(row) == key(original)));
+        assert_eq!(
+            paired_rows
+                .iter()
+                .filter(|row| key(row)
+                    == (format!("{election}:test"), kind.clone(), at.clone()))
+                .count(),
+            1,
+            "{election} {kind}"
+        );
+    }
+}
+
+#[test]
+fn an_event_schedule_row_is_kept_once_and_an_election_row_per_twin() {
+    let mut elections = BTreeMap::from([(
+        "e1".to_string(),
+        row(
+            "Elections",
+            0,
+            vec![("external_id", json!("e1")), ("alias", json!("E1"))],
+        ),
+    )]);
+    let mut contests = BTreeMap::new();
+    let mut candidates = BTreeMap::new();
+    let mut links = BTreeMap::new();
+    let mut schedules = vec![
+        row(
+            "ScheduledEvents",
+            0,
+            vec![
+                ("election.external_id", json!("e1")),
+                ("event_type", json!("START_VOTING_PERIOD")),
+            ],
+        ),
+        row(
+            "ScheduledEvents",
+            1,
+            vec![("event_type", json!("EVENT_WIDE"))],
+        ),
+    ];
+    add_test_twins(
+        &mut elections,
+        &mut contests,
+        &mut candidates,
+        &mut links,
+        &mut schedules,
+    )
+    .unwrap();
+    let targets: Vec<Option<&str>> = schedules
         .iter()
-        .find_map(|area| match area.get("name") {
-            Some(Value::String(name)) => Some(name.clone()),
-            _ => None,
+        .map(|row| row.text("election.external_id"))
+        .collect();
+    assert_eq!(targets, vec![Some("e1"), Some("e1:test"), None]);
+    // A presentation document's names are suffixed too, and it stays text.
+    let mut election = row(
+        "Elections",
+        0,
+        vec![(
+            "presentation",
+            json!(
+                r#"{"i18n":{"en":{"name":"BANGKOK PCG","alias":"BANGKOK PCG"}},"language_conf":{}}"#
+            ),
+        )],
+    );
+    twin_names(&mut election).unwrap();
+    let document: Value = serde_json::from_str(
+        election.get("presentation").unwrap().as_str().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(document["i18n"]["en"]["name"], json!("BANGKOK PCG TEST"));
+    assert_eq!(document["i18n"]["en"]["alias"], json!("BANGKOK PCG TEST"));
+    assert_eq!(document["language_conf"], json!({}));
+}
+
+#[test]
+fn a_twin_id_that_is_already_configured_or_a_declared_twin_is_refused() {
+    let mut elections = BTreeMap::from([
+        (
+            "e1".to_string(),
+            row("Elections", 0, vec![("external_id", json!("e1"))]),
+        ),
+        (
+            "e1:test".to_string(),
+            row("Elections", 1, vec![("external_id", json!("e1:test"))]),
+        ),
+    ]);
+    let refused = add_test_twins(
+        &mut elections,
+        &mut BTreeMap::new(),
+        &mut BTreeMap::new(),
+        &mut BTreeMap::new(),
+        &mut Vec::new(),
+    )
+    .unwrap_err();
+    assert_eq!(refused.code, Code::DuplicateId);
+    let mut declared = BTreeMap::from([(
+        "e1".to_string(),
+        row(
+            "Elections",
+            0,
+            vec![
+                ("external_id", json!("e1")),
+                ("annotations.test_copy_of", json!("x")),
+            ],
+        ),
+    )]);
+    let refused = add_test_twins(
+        &mut declared,
+        &mut BTreeMap::new(),
+        &mut BTreeMap::new(),
+        &mut BTreeMap::new(),
+        &mut Vec::new(),
+    )
+    .unwrap_err();
+    assert_eq!(refused.code, Code::ConflictingColumns);
+}
+
+/// An ERT row of the fixture's first resolved area, eligible for `elections`.
+fn ert_overlay(sql: &[u8], elections: Value) -> (Vec<u8>, String, String) {
+    let plain = adapt(sql, &voter_overlay(vec![]), &with_twins())
+        .unwrap()
+        .workbook;
+    let link = sheet_rows(&plain, "areacontests")
+        .iter()
+        .find(|link| {
+            link.text("contest.external_id")
+                .is_some_and(|c| !c.ends_with(":test"))
         })
-        .expect("a configured area");
-    let xlsx =
-        voter_overlay(vec![ert_row(0, vec![("area_name", json!(area))])]);
+        .unwrap()
+        .clone();
+    let area_id = link.text("area.external_id").unwrap().to_string();
+    let area = sheet_rows(&plain, "areas")
+        .iter()
+        .find(|area| area.text("external_id") == Some(&area_id))
+        .unwrap()
+        .text("name")
+        .unwrap()
+        .to_string();
+    let contest = link.text("contest.external_id").unwrap();
+    let election = sheet_rows(&plain, "contests")
+        .iter()
+        .find(|row| row.text("external_id") == Some(contest))
+        .unwrap()
+        .text("election.external_id")
+        .unwrap()
+        .to_string();
+    let elections = match elections {
+        Value::String(which) if which == "official" => {
+            json!([election.clone()])
+        }
+        Value::String(which) if which == "twin" => {
+            json!([format!("{election}:test")])
+        }
+        other => other,
+    };
+    let xlsx = voter_overlay(vec![ert_row(
+        0,
+        vec![
+            ("area_name", json!(area)),
+            ("authorized-election-ids", elections),
+        ],
+    )]);
+    (xlsx, election, area)
+}
+
+#[test]
+fn a_synthetic_ert_voter_is_eligible_only_for_test_twins_of_its_area() {
+    let (sql, _) = overseas_voter_fixture("", "");
+    // Without the ERT test elections there is nothing for it to vote in.
+    let (xlsx, _, _) = ert_overlay(&sql, json!("twin"));
     let refused = adapt(&sql, &xlsx, &preserving()).unwrap_err();
+    assert!(
+        refused.report.problems[0]
+            .message
+            .contains("ertTestElections"),
+        "{}",
+        refused.report.problems[0].message
+    );
+    // An official election is refused: no live eligibility leaks to a test voter.
+    let (xlsx, election, _) = ert_overlay(&sql, json!("official"));
+    let refused = adapt(&sql, &xlsx, &with_twins()).unwrap_err();
+    assert!(
+        refused.report.problems[0]
+            .message
+            .contains(&format!("'{election}' is not an ERT test election")),
+        "{}",
+        refused.report.problems[0].message
+    );
+    // A twin that does not exist is refused the same way.
+    let (xlsx, _, _) = ert_overlay(&sql, json!(["center:none:context:x:test"]));
+    let refused = adapt(&sql, &xlsx, &with_twins()).unwrap_err();
+    assert!(refused.report.problems[0]
+        .message
+        .contains("is not an ERT test election"));
+    // Its own area's twin passes every check; the census is the next step.
+    let (xlsx, _, _) = ert_overlay(&sql, json!("twin"));
+    let refused = adapt(&sql, &xlsx, &with_twins()).unwrap_err();
     let problem = &refused.report.problems[0];
     assert_eq!(problem.code, Code::NotApproved, "{}", problem.message);
     assert!(
-        problem.message.contains("synthetic ERT voter row"),
+        problem
+            .message
+            .contains("does not yet write the ERT event's census"),
         "{}",
         problem.message
     );
+}
+
+#[test]
+fn a_test_twin_outside_the_voters_area_is_refused() {
+    let elections = BTreeMap::from([(
+        "e1:test".to_string(),
+        row(
+            "Elections",
+            0,
+            vec![
+                ("external_id", json!("e1:test")),
+                ("annotations.test_copy_of", json!("e1")),
+            ],
+        ),
+    )]);
+    let contests = BTreeMap::from([(
+        "c1:test".to_string(),
+        row(
+            "Contests",
+            0,
+            vec![
+                ("external_id", json!("c1:test")),
+                ("election.external_id", json!("e1:test")),
+            ],
+        ),
+    )]);
+    let links = BTreeMap::from([(
+        ("area-bd".to_string(), "c1:test".to_string()),
+        row("AreaContests", 0, vec![]),
+    )]);
+    let voter = row(
+        "Voters",
+        0,
+        vec![
+            ("username", json!("ert-th-000")),
+            ("area.external_id", json!("area-th")),
+            ("authorized-election-ids", json!(["e1:test"])),
+        ],
+    );
+    let refused = check_ert_eligibility(
+        &[voter.clone()],
+        true,
+        &elections,
+        &contests,
+        &links,
+    )
+    .unwrap_err();
+    assert!(
+        refused.message.contains("no contest in the voter's area"),
+        "{}",
+        refused.message
+    );
+    let mut here = links.clone();
+    here.insert(
+        ("area-th".to_string(), "c1:test".to_string()),
+        row("AreaContests", 1, vec![]),
+    );
+    check_ert_eligibility(&[voter], true, &elections, &contests, &here)
+        .unwrap();
 }
