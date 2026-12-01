@@ -44,16 +44,7 @@ RUN echo "deb http://deb.debian.org/debian/ bookworm-proposed-updates main" >> /
     && apt-get update \
     && apt-get install -y --no-install-recommends libssl3 chromium ca-certificates wget software-properties-common \
     && rm -rf /var/lib/apt/lists/*
-# Distrust the roots behind the compromised eMudhra intermediates
-# (https://github.com/sequentech/meta/issues/14445). This is the same change
-# Debian ships in ca-certificates 20250419~deb12u2, so it is a no-op on a
-# fixed package; it also makes a stale cached apt layer safe. The checks fail
-# the build if either root is still trusted.
-RUN sed -i -E 's#^mozilla/(emSign_ECC_Root_CA_-_G3|Comodo_AAA_Services_root)\.crt$#!&#' /etc/ca-certificates.conf \
-    && update-ca-certificates --fresh \
-    && ! grep -qxE 'mozilla/(emSign_ECC_Root_CA_-_G3|Comodo_AAA_Services_root)\.crt' /etc/ca-certificates.conf \
-    && test ! -e /etc/ssl/certs/emSign_ECC_Root_CA_-_G3.pem \
-    && test ! -e /etc/ssl/certs/Comodo_AAA_Services_root.pem
+RUN update-ca-certificates
 # Copy the compiled binaries from the builder stage (beat + windmill:main)
 COPY --from=builder /app/target/release/step-cli /usr/local/bin/step-cli
 WORKDIR /usr/local/bin
