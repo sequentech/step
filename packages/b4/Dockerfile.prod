@@ -43,17 +43,11 @@ RUN cargo build --features=native --bin=b4 --release --locked
 
 
 
-FROM debian:bookworm
-# b4 talks to S3 through the Rust AWS SDK, so it needs no AWS or Vault CLI.
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    libssl3 \
-    ca-certificates \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/*
+# Debian 13: distroless cc-debian12 still ships ca-certificates 20250419~deb12u1,
+# which trusts the compromised eMudhra roots (sequentech/meta#14445). b4 links
+# no OpenSSL (rustls with aws-lc-rs and ring), so it needs only glibc and libgcc.
+FROM gcr.io/distroless/cc-debian13
 
 COPY --from=builder /app/target/release/b4 /usr/bin/b4
-
-# init index db
-RUN mkdir /tmp/cache
 
 ENTRYPOINT ["/usr/bin/b4"]
