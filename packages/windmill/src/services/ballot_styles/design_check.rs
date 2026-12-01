@@ -12,9 +12,9 @@ use anyhow::{anyhow, Result};
 use deadpool_postgres::Transaction;
 use electoral_log::messages::newtypes::{ConfigurationDesignDigest, PublishedConfiguration};
 use sequent_core::ballot::BallotStyle;
-use sequent_core::election_config::design::{
-    ballot_design_digests_with_algorithm, mismatches, DesignDigest, DesignKeys, DesignMismatch,
-};
+use sequent_core::election_config::design::{DesignDigest, DesignKeys, DesignMismatch};
+
+use super::runtime_baseline::{check_approved_designs, RuntimeBaseline};
 use sequent_core::serialization::deserialize_with_path::deserialize_str;
 use tracing::instrument;
 
@@ -34,12 +34,23 @@ pub struct DesignCheck {
     pub manifest_sha256: String,
     pub digests: Vec<DesignDigest>,
     pub mismatches: Vec<DesignMismatch>,
+    /// The scheduled enrollment and lockdown values the designs were signed
+    /// with, when changes since then had to be put back to match them.
+    pub restored: Option<RuntimeBaseline>,
 }
 
 impl DesignCheck {
     /// What the publication's electoral log entry says of the configuration:
     /// its revision, the manifest SHA-256 and the digest of each design
     /// published.
+    ///
+    /// `design_digests` are the manifest's **approved** design digests, which
+    /// a verifier compares with the package; they are not the raw digests of
+    /// the live ballot styles. When scheduled events changed the enrollment
+    /// or lockdown flags since signing, the digests recorded are those with
+    /// the two flags back at their signed values ([`check_approved_designs`]),
+    /// which are exactly the approved ones. The protected-action publication
+    /// digest over the actual data is separate and unchanged.
     pub fn published(self) -> PublishedConfiguration {
         PublishedConfiguration {
             external_id: self.external_id,
@@ -148,19 +159,23 @@ async fn check_designs(
     .filter_map(|row| row.ballot_eml)
     .map(|eml| deserialize_str::<BallotStyle>(&eml).map_err(|error| anyhow!("{error}")))
     .collect::<Result<Vec<_>>>()?;
-    let digests = ballot_design_digests_with_algorithm(
+    // Only the event's enrollment and lockdown flags, which scheduled events
+    // set after signing, may differ from the signed designs.
+    let check = check_approved_designs(
         &styles,
         &keys,
         manifest.content.ballot_design_digest_algorithm,
+        &manifest.content.ballot_designs,
     )
     .map_err(|problem| anyhow!(problem.message))?;
 
     Ok(Some(DesignCheck {
-        mismatches: mismatches(&manifest.content.ballot_designs, &digests),
+        mismatches: check.mismatches,
         external_id: manifest.configuration.external_id.clone(),
         revision: manifest.configuration.revision,
         manifest_sha256,
-        digests,
+        digests: check.digests,
+        restored: check.restored,
     }))
 }
 
@@ -181,6 +196,7 @@ mod tests {
             manifest_sha256: "ab".repeat(32),
             digests: vec![design("Post 1", "cd"), design("Post 2", "ef")],
             mismatches: Vec::new(),
+            restored: None,
         }
         .published();
 

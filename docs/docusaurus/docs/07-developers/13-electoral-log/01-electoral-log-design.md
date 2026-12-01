@@ -308,6 +308,19 @@ electoral-log readers, including CLI and auditor tools, before enabling writers
 that emit it. Historical `ConfigurationPackage` bodies keep their original bytes
 and signatures; they have no content hash to display.
 
+A publication of an event imported from a signed package records the same
+configuration in its `PublishedConfiguration`: `design_digests` are the
+**approved** design digests from the manifest, which a verifier compares with
+the package, not the raw digests of the live ballot styles. Scheduled
+enrollment (START/END_ENROLLMENT_PERIOD) and lockdown (START/END_LOCKDOWN_PERIOD)
+change the event presentation's `enrollment` and `locked_down` after signing.
+The publication check puts only those two event-wide fields back to the values
+that reproduce the approved digests exactly, on copies used for the comparison;
+any other difference refuses the publication and calls for a newly signed
+revision. The published ballots, and every gate that reads the presentation,
+keep the actual values. The signed protected-action publication digest
+(`publication_digest_of`) still covers the actual data.
+
 Two different events with identical contents have different delivery IDs, so both are stored.
 
 ### 6.5 Failures and retries
