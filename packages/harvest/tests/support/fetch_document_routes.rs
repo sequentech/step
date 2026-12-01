@@ -532,27 +532,6 @@ async fn a_signed_report_is_fetched_only_within_its_requests_post() {
     }
 }
 
-/// A Transmission Report carries its Post as the immutable scope its
-/// generation stamps on it, which fetchDocument rechecks.
-#[rocket::async_test]
-async fn a_transmission_report_of_a_post_needs_the_posts_label() {
-    let services = Services::on_test_database().await;
-    let event = rows::event(&services.hasura).await;
-    let north = event.labelled_election(&services.hasura, "north").await;
-    event.labelled_election(&services.hasura, "south").await;
-    let id = document(
-        &services,
-        &event,
-        Some(json!({"participation_scope": {
-            "election_event_id": event.election_event_id,
-            "election_ids": [north],
-        }})),
-    )
-    .await;
-
-    assert_north_only(&services, &event, &id).await;
-}
-
 /// A tally's archive (`tar_gz_pdfs` holds every Post's election-returns PDF)
 /// is a document of each Post its results list: only admins whose labels
 /// reach all of them fetch it, whatever older tally it belongs to.

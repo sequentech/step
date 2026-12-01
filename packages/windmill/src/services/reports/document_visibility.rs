@@ -3,8 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::postgres::reports::ReportType;
-use crate::services::documents::post_scope;
-use sequent_core::types::hasura::core::{DocumentParticipationScope, DocumentPurpose};
+use sequent_core::types::hasura::core::DocumentPurpose;
 
 pub(super) fn report_document_purpose(
     report_type: &ReportType,
@@ -12,19 +11,6 @@ pub(super) fn report_document_purpose(
 ) -> Option<DocumentPurpose> {
     (*report_type == ReportType::BALLOT_RECEIPT && is_real)
         .then_some(DocumentPurpose::BallotReceipt)
-}
-
-/// The Post of a real Transmission Report, as the immutable scope that
-/// downloads recheck: no other row links its document to the Post.
-pub(super) fn report_post_scope(
-    report_type: &ReportType,
-    is_real: bool,
-    election_event_id: &str,
-    election_id: Option<String>,
-) -> Option<DocumentParticipationScope> {
-    let election_id =
-        election_id.filter(|_| is_real && *report_type == ReportType::TRANSMISSION_REPORT)?;
-    post_scope(election_event_id, vec![election_id])
 }
 
 pub(super) fn report_document_name(report_type: &ReportType, is_real: bool, name: &str) -> String {
@@ -111,27 +97,6 @@ mod tests {
             report_document_purpose(&ReportType::PARTICIPATION_REPORT, false),
             None
         );
-    }
-
-    /// A real Transmission Report is downloaded only within its Post; its
-    /// preview, and the reports this does not bind, keep their access.
-    #[test]
-    fn a_real_transmission_report_is_scoped_to_its_post() {
-        let post = Some("north".to_string());
-        let report = ReportType::TRANSMISSION_REPORT;
-        let scope = report_post_scope(&report, true, "event", post.clone()).unwrap();
-        assert_eq!(scope.election_event_id, "event");
-        assert_eq!(scope.election_ids, ["north"]);
-        for (report_type, is_real, election_id) in [
-            (ReportType::TRANSMISSION_REPORT, false, post.clone()),
-            (ReportType::TRANSMISSION_REPORT, true, None),
-            (ReportType::PARTICIPATION_REPORT, true, post.clone()),
-        ] {
-            assert_eq!(
-                report_post_scope(&report_type, is_real, "event", election_id),
-                None
-            );
-        }
     }
 
     /// Non-receipt reports remain private regardless of secret-attribute declarations.

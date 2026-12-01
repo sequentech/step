@@ -12,7 +12,7 @@ use std::io::Write;
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 use sequent_core::services::connection;
-use sequent_core::types::hasura::core::{Document, DocumentAnnotations, DocumentParticipationScope};
+use sequent_core::types::hasura::core::{Document, DocumentAnnotations};
 use tempfile::NamedTempFile;
 use tracing::{info, instrument};
 
@@ -519,19 +519,6 @@ pub(crate) async fn read_configuration_package(
     Ok((download_bounded_package(bucket, &key).await?, false))
 }
 
-/// The immutable scope of a document of the Posts `election_ids` of the
-/// event: fetchDocument then serves it only to admins whose permission labels
-/// reach every one of them. None for a document of no Post.
-pub fn post_scope(
-    election_event_id: &str,
-    election_ids: Vec<String>,
-) -> Option<DocumentParticipationScope> {
-    (!election_ids.is_empty()).then(|| DocumentParticipationScope {
-        election_event_id: election_event_id.to_string(),
-        election_ids,
-    })
-}
-
 /// Where a document's file is in S3. A private file is under the election
 /// event the document belongs to, whatever event the caller named: a tenant
 /// log export is asked for with an empty event and stored with none.
@@ -723,7 +710,7 @@ pub async fn get_operational_miru_document_as_temp_file(
 #[cfg(test)]
 mod tests {
     use super::{
-        configuration_package_key, post_scope, staged_object_key, stored_document_key,
+        configuration_package_key, staged_object_key, stored_document_key,
         unwrapped_configuration_package_key, valid_configuration_package_size,
         write_bounded_package, MAX_SIGNED_DELIVERY_BYTES,
     };
@@ -732,15 +719,6 @@ mod tests {
     const TENANT: &str = "90505c8a-23a9-4cdf-a26b-4e19f6a097d5";
     const EVENT: &str = "e003472c-4b31-4585-ae8c-73c2f216e887";
     const DOCUMENT: &str = "068b6853-3aa2-4cc7-9ec5-8dc8294bc1e4";
-
-    #[test]
-    fn a_document_of_posts_is_scoped_to_them_and_one_of_none_is_not() {
-        let scope = post_scope(EVENT, vec!["north".to_string()]).unwrap();
-        assert_eq!(scope.election_event_id, EVENT);
-        assert_eq!(scope.election_ids, ["north"]);
-        // An empty scope would let every admin through: none instead.
-        assert_eq!(post_scope(EVENT, Vec::new()), None);
-    }
 
     #[test]
     fn the_unwrapped_sibling_is_never_the_presigned_object() {
