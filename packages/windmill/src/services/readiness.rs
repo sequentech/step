@@ -121,10 +121,14 @@ async fn configuration(
         return Ok(None);
     };
     let row = tx.query_one(
-        "SELECT approvers FROM sequent_backend.configuration_package WHERE tenant_id = $1 AND election_event_id = $2 ORDER BY revision DESC LIMIT 1",
+        "SELECT approvers, external_id FROM sequent_backend.configuration_package WHERE tenant_id = $1 AND election_event_id = $2 ORDER BY revision DESC LIMIT 1",
         &[&Uuid::parse_str(tenant)?, &Uuid::parse_str(event)?],
     ).await?;
     let approvers: Vec<CertificateIdentity> = serde_json::from_value(row.try_get(0)?)?;
+    // The record's key says which member of its package the event is: the
+    // configuration's own external id, or a companion's.
+    let recorded: String = row.try_get(1)?;
+    let companion_role = configuration_packages::companion_role(&manifest, &recorded);
     Ok(Some(ConfigurationEvidence {
         external_id: manifest.configuration.external_id,
         revision: manifest.configuration.revision,
@@ -140,6 +144,7 @@ async fn configuration(
             .iter()
             .map(|design| design.area.clone())
             .collect(),
+        companion_role,
     }))
 }
 

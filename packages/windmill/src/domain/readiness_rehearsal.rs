@@ -103,8 +103,33 @@ fn configuration_complete(
     .collect()
 }
 
+/// Whether the two events are the one pair that may share a package revision:
+/// an official event and the ERT companion its own signed package created,
+/// compared by the certified Official vs ERT rehearsal. The proof is each
+/// event's record of its signed package: the official event recorded as the
+/// configuration's own, the ERT event recorded as that package's ERT
+/// companion, and both the same signed manifest. Any other pair, ERT events
+/// included, needs separately imported revisions.
+fn common_signed_pair(
+    official: &ConfigurationEvidence,
+    left_role: EventRole,
+    ert: &ConfigurationEvidence,
+    right_role: EventRole,
+) -> bool {
+    use sequent_core::election_config::companion::CompanionRole;
+    left_role == EventRole::Official
+        && right_role == EventRole::Ert
+        && official.companion_role.is_none()
+        && ert.companion_role == Some(CompanionRole::Rehearsal)
+        && official.manifest_sha256.len() == 64
+        && official.manifest_sha256 == ert.manifest_sha256
+        && official.revision == ert.revision
+}
+
 /// Approved content, external ID, approvers and areas must match; the two
-/// imports must be separate revisions. Manifest hashes may differ.
+/// imports must be separate revisions, except for an official event and the
+/// ERT companion of its own signed package ([`common_signed_pair`]).
+/// Manifest hashes may differ.
 fn configuration_findings(
     left: &EventEvidence,
     left_role: EventRole,
@@ -141,7 +166,7 @@ fn configuration_findings(
     };
     findings.extend(configuration_complete(a, left_role));
     findings.extend(configuration_complete(b, right_role));
-    if a.revision == b.revision {
+    if a.revision == b.revision && !common_signed_pair(a, left_role, b, right_role) {
         findings.push(
             ReadinessFinding::new(
                 RevisionNotDistinct,

@@ -35,6 +35,11 @@ pub struct ConfigurationEvidence {
     /// Stable area names from the signed ballot designs.
     #[serde(alias = "posts")]
     pub areas: BTreeSet<String>,
+    /// The companion role the event was imported as, from the record of its
+    /// own signed package; absent for the configuration's own event, and in
+    /// reports written before it was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub companion_role: Option<sequent_core::election_config::companion::CompanionRole>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
