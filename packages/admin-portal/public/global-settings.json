@@ -27,5 +27,6 @@
     "RESULTS_PORTAL_URL": "http://localhost:3004",
     "ACTIVATE_MIRU_EXPORT": true,
     "CUSTOM_URLS_DOMAIN_NAME": "google.com",
-    "WBRAID_BOARD_URL": "/b4"
+    "WBRAID_BOARD_URL": "/b4",
+    "VOTER_COLUMNS_PROFILE": ""
 }
