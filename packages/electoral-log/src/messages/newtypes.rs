@@ -527,7 +527,16 @@ pub struct ReportGeneratedDetails {
 }
 
 /// The signed configuration whose ballots a publication published: its
-/// revision and manifest digest, and the digest of each design published.
+/// revision and manifest digest, and the approved digest of each design
+/// published.
+///
+/// `design_digests` are the manifest's approved design digests, which a
+/// verifier compares with the package. They are not the raw digests of the
+/// live ballot styles: the event's enrollment and lockdown flags, which
+/// scheduled events set after signing, are put back to their signed values
+/// before the comparison (`sequent_core::election_config::design::
+/// check_approved_designs`), and nothing else may differ. The publication's
+/// own signed digest over the actual data is separate.
 #[derive(
     BorshSerialize, BorshDeserialize, Deserialize, Serialize, Clone, PartialEq, Eq, Hash, Debug,
 )]
