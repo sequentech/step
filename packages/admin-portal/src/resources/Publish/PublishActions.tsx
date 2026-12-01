@@ -44,6 +44,7 @@ import {
     IChannelButtonInfo,
 } from "@sequentech/ui-core"
 import {usePublishPermissions} from "./usePublishPermissions"
+import {canWritePublication} from "./publicationWrite"
 import PublishExport from "./PublishExport"
 import {useEventPresentation} from "@/hooks/useZonedFormat"
 import {useAliasRenderer} from "@/hooks/useAliasRenderer"
@@ -71,10 +72,26 @@ type SvgIconComponent = typeof SvgIcon
 
 const PublishActionsStyled = {
     Container: styled("div")`
-        display: flex;
-        margin-bottom: 8px;
-        justify-content: flex-end;
         width: 100%;
+        min-width: 0;
+        margin-bottom: 8px;
+
+        & > .list-actions {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: flex-end;
+            gap: 4px;
+        }
+
+        & > .list-actions .MuiButtonBase-root {
+            max-width: 100%;
+            min-height: 35px;
+            height: auto !important;
+            white-space: normal;
+            overflow-wrap: anywhere;
+            border-right: 1px solid #0f054c;
+        }
     `,
 }
 
@@ -145,7 +162,12 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
     const [tenantId] = useTenantStore()
     const authContext = useContext(AuthContext)
     const {isGoldUser, reauthWithGold} = authContext
-    const canWrite = authContext.isAuthorized(true, tenantId, IPermissions.PUBLISH_WRITE)
+    const canWrite = canWritePublication(
+        (permission) => authContext.isAuthorized(true, tenantId, permission),
+        publishType
+    )
+    // Exporting is not part of publishing one election's own publication.
+    const canExport = authContext.isAuthorized(true, tenantId, IPermissions.PUBLISH_WRITE)
     const record = useRecordContext<Sequent_Backend_Election>()
     const isVotingPeriodEndDisallowed =
         electionPresentation?.voting_period_end == EVotingPeriodEnd.DISALLOWED
@@ -184,7 +206,7 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
         canPublishChanges,
         showPublishColumns,
         showPublishFilters,
-    } = usePublishPermissions()
+    } = usePublishPermissions(publishType)
 
     const IconOrProgress = ({st, Icon}: {st: PublishStatus; Icon: SvgIconComponent}) => {
         return nextStatus(st) === status && status !== PublishStatus.Void ? (
@@ -862,15 +884,7 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
                 </Typography>
             ) : null}
             <PublishActionsStyled.Container>
-                <div
-                    className="list-actions"
-                    style={{
-                        display: "flex",
-                        gap: 0,
-                        alignItems: "center",
-                        justifyContent: "flex-end",
-                    }}
-                >
+                <div className="list-actions">
                     {type === EPublishActionsType.List ? (
                         <>
                             {showPublishColumns ? <SelectColumnsButton /> : null}
@@ -1158,7 +1172,7 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
                                 </div>
                             )}
 
-                            {canWrite && (
+                            {canExport && (
                                 <PublishExport ballotPublicationId={ballotPublicationId} />
                             )}
                         </>

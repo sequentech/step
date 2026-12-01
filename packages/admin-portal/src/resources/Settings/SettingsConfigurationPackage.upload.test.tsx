@@ -11,6 +11,8 @@ import {act, fireEvent, render, screen, waitFor} from "@testing-library/react"
 
 const mockApply = jest.fn()
 const mockGetUploadUrl = jest.fn()
+const mockGetV2UploadUrl = jest.fn()
+const mockSeal = jest.fn()
 const mockOtherMutation = jest.fn()
 const mockFetch = jest.fn()
 const mockUnlock = jest.fn()
@@ -20,6 +22,7 @@ const mockStopPolling = jest.fn()
 jest.mock("@/services/SignedDeliveryWorkerClient", () => ({
     ...jest.requireActual("@/services/SignedDeliveryWorkerClient"),
     unlockSignedDelivery: (...args: unknown[]) => mockUnlock(...args),
+    sealPackageTransfer: (...args: unknown[]) => mockSeal(...args),
 }))
 
 // The trust section has its own tests (ConfigurationSigningSettings.test.tsx);
@@ -46,7 +49,10 @@ jest.mock("@/queries/ApplyConfigurationPackage", () => ({
     LIST_PACKAGE_APPLICATIONS: "HISTORY",
     GET_PACKAGE_TASK: "TASK",
 }))
-jest.mock("@/queries/GetUploadUrl", () => ({GET_UPLOAD_URL: "UPLOAD"}))
+jest.mock("@/queries/GetUploadUrl", () => ({
+    GET_UPLOAD_URL: "UPLOAD",
+    GET_V2_CONFIGURATION_PACKAGE_UPLOAD_URL: "UPLOAD_V2",
+}))
 jest.mock("@apollo/client", () => ({
     gql: jest.fn(),
     // Any other mutation (the election event import among them) is recorded.
@@ -55,7 +61,9 @@ jest.mock("@apollo/client", () => ({
             ? [mockApply]
             : document === "UPLOAD"
               ? [mockGetUploadUrl]
-              : [(...args: unknown[]) => mockOtherMutation(document, ...args)],
+              : document === "UPLOAD_V2"
+                ? [mockGetV2UploadUrl]
+                : [(...args: unknown[]) => mockOtherMutation(document, ...args)],
     useQuery: (query: string) =>
         query === "TASK"
             ? {
@@ -94,7 +102,9 @@ jest.mock("@/providers/AuthContextProvider", () => {
     }
 })
 jest.mock("@/providers/SettingsContextProvider", () => ({
-    SettingsContext: require("react").createContext({globalSettings: {}}),
+    SettingsContext: require("react").createContext({
+        globalSettings: {HASURA_URL: "http://localhost:8080/v1/graphql"},
+    }),
 }))
 jest.mock("@sequentech/ui-core", () =>
     jest.requireActual("../../../../ui-core/src/types/ElectionEventPresentation")
@@ -543,16 +553,36 @@ describe("password-encrypted signed delivery in the real upload drawer", () => {
 })
 
 describe("an encrypted package carrying messaging credentials (V2)", () => {
-    const UNWRAP = "http://localhost/configuration-package-intake/unwrap"
+    const HASURA = "http://localhost:8080/v1/graphql"
     const PASSWORD = "synthetic-v2-transfer-password"
+    const SEALED = "header..iv.ciphertext.tag"
+    const recipient = {kty: "EC", crv: "P-256", kid: DOCUMENT_ID, x: "x", y: "y"}
     let secure: PropertyDescriptor | undefined
 
     beforeEach(() => {
         secure = Object.getOwnPropertyDescriptor(window, "isSecureContext")
         Object.defineProperty(window, "isSecureContext", {value: true, configurable: true})
         mockToken.mockReturnValue("synthetic-bearer")
+        mockGetV2UploadUrl.mockResolvedValue({
+            data: {
+                get_upload_url: {
+                    document_id: DOCUMENT_ID,
+                    url: "https://staging.example.invalid/put",
+                    unwrap_recipient: recipient,
+                },
+            },
+        })
+        mockSeal.mockResolvedValue(SEALED)
         mockFetch.mockImplementation(async (url: string) =>
-            url === UNWRAP ? {ok: true, status: 200, json: async () => ({sha256: SHA})} : {ok: true}
+            url === HASURA
+                ? {
+                      ok: true,
+                      status: 200,
+                      json: async () => ({
+                          data: {unwrap_configuration_package: {sha256: SHA, failure: null}},
+                      }),
+                  }
+                : {ok: true}
         )
     })
     afterEach(() => {
@@ -560,6 +590,8 @@ describe("an encrypted package carrying messaging credentials (V2)", () => {
         else delete (window as {isSecureContext?: boolean}).isSecureContext
         mockToken.mockReset()
         mockFetch.mockReset()
+        mockGetV2UploadUrl.mockReset()
+        mockSeal.mockReset()
     })
 
     const selectV2 = async () => {
@@ -585,18 +617,25 @@ describe("an encrypted package carrying messaging credentials (V2)", () => {
         // Never decrypted in this browser.
         expect(mockUnlock).not.toHaveBeenCalled()
         // The encrypted file itself goes to protected staging.
-        expect(mockGetUploadUrl.mock.calls[0][0].variables).toMatchObject({
-            configuration_package: true,
+        expect(mockGetUploadUrl).not.toHaveBeenCalled()
+        expect(mockGetV2UploadUrl.mock.calls[0][0].variables).toMatchObject({
+            name: file.name,
             size: file.size,
         })
         expect(mockFetch.mock.calls[0][1].body).toBe(file)
-        // Then the direct same-origin unwrap, with the bearer and the password.
+        expect(mockSeal).toHaveBeenCalledWith(recipient, DOCUMENT_ID, PASSWORD, undefined)
+        // Then Hasura's action with the bearer and sealed transfer only.
         const [url, init] = mockFetch.mock.calls[1]
-        expect(url).toBe(UNWRAP)
+        expect(url).toBe(HASURA)
         expect(init).toMatchObject({method: "POST", redirect: "error", credentials: "omit"})
         expect(init.headers.Authorization).toBe("Bearer synthetic-bearer")
-        expect(JSON.parse(init.body)).toEqual({document_id: DOCUMENT_ID, password: PASSWORD})
-        // The password reaches only that request: never GraphQL or storage.
+        expect(JSON.parse(init.body)).toMatchObject({
+            operationName: "UnwrapConfigurationPackage",
+            variables: {documentId: DOCUMENT_ID, sealedTransfer: SEALED},
+        })
+        // Plaintext never leaves the browser.
+        expect(init.body).not.toContain(PASSWORD)
+        expect(JSON.stringify(mockGetV2UploadUrl.mock.calls)).not.toContain(PASSWORD)
         expect(JSON.stringify(mockGetUploadUrl.mock.calls)).not.toContain(PASSWORD)
         const preview = await screen.findByRole("button", {
             name: "configurationPackage.preview",
@@ -615,6 +654,8 @@ describe("an encrypted package carrying messaging credentials (V2)", () => {
 
     const nothingSent = () => {
         expect(mockGetUploadUrl).not.toHaveBeenCalled()
+        expect(mockGetV2UploadUrl).not.toHaveBeenCalled()
+        expect(mockSeal).not.toHaveBeenCalled()
         expect(mockFetch).not.toHaveBeenCalled()
         expect(mockUnlock).not.toHaveBeenCalled()
         expect(mockApply).not.toHaveBeenCalled()
@@ -636,7 +677,15 @@ describe("an encrypted package carrying messaging credentials (V2)", () => {
 
     it("shows a server refusal and previews nothing", async () => {
         mockFetch.mockImplementation(async (url: string) =>
-            url === UNWRAP ? {ok: false, status: 400, json: async () => ({})} : {ok: true}
+            url === HASURA
+                ? {
+                      ok: true,
+                      status: 200,
+                      json: async () => ({
+                          data: {unwrap_configuration_package: {sha256: null, failure: "decrypt"}},
+                      }),
+                  }
+                : {ok: true}
         )
         await selectV2()
         await waitFor(() =>

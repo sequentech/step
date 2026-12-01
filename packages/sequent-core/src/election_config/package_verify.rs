@@ -994,6 +994,7 @@ fn verify(
         }
         Err(problem) => report.push(problem),
     }
+    check_companions(&manifest, &mut report);
     let approvers = check_approvals(&manifest, trust, &crls, now, &mut report);
     if report.has_errors() {
         return Err(report);
@@ -1009,6 +1010,19 @@ fn verify(
         signer_id: None,
         approver_ids: Vec::new(),
     })
+}
+
+/// The companion events the signed content declares, as
+/// [`super::companion::companion_problems`] checks them. Every verifier
+/// (certificate, format 2 and browser) refuses a package they fail.
+pub(super) fn check_companions(manifest: &Manifest, report: &mut Report) {
+    for problem in super::companion::companion_problems(
+        &manifest.configuration.external_id,
+        &manifest.content.companion_events,
+        "manifest.content.companion_events",
+    ) {
+        report.push(problem);
+    }
 }
 
 /// Whether `at` is later than `now` by more than [`CLOCK_SKEW_ALLOWANCE`].
@@ -1384,6 +1398,7 @@ fn verify_v2(
         }
         Err(problem) => report.push(problem),
     }
+    check_companions(&manifest, &mut report);
 
     let approval_binding = ApprovalBinding {
         tenant_id: v2.tenant_id.clone(),

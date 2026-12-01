@@ -30,6 +30,7 @@ fn approved_content(areas: &[&str]) -> Content {
             })
             .collect(),
         reports: vec![],
+        companion_events: Vec::new(),
     }
 }
 

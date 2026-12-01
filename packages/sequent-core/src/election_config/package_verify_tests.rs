@@ -19,6 +19,9 @@ use ring::signature::{EcdsaKeyPair, ECDSA_P256_SHA256_ASN1_SIGNING};
 
 use super::*;
 use crate::election_config::archive::zip;
+use crate::election_config::companion::{
+    companion_events, CompanionEvent, CompanionEventsPolicy, CompanionRole,
+};
 use crate::election_config::design::BallotDesign;
 use crate::election_config::manifest::{
     approval_payload, file_entries, package, ConfigurationRevision, Content,
@@ -211,6 +214,7 @@ fn unsigned_manifest(revision: u64) -> Manifest {
             template: None,
             template_sha256: None,
         }],
+        companion_events: Vec::new(),
     };
     Manifest {
         format: ManifestFormat::V1,
@@ -1812,4 +1816,169 @@ fn v2_still_authenticates_the_raw_messaging_bytes_and_algorithm() {
         &trust(&world)
     )
     .is_empty());
+}
+
+fn approved_with_companions(
+    world: &World,
+    companions: Vec<CompanionEvent>,
+) -> Manifest {
+    let mut manifest = unsigned_manifest(8);
+    manifest.content.companion_events = companions;
+    manifest.content_sha256 = manifest.content.sha256().unwrap();
+    approve(&mut manifest, &world.manager, "Configuration Manager");
+    approve(&mut manifest, &world.officer, "Security Officer");
+    manifest
+}
+
+fn final_test_of(external_id: &str) -> Vec<CompanionEvent> {
+    companion_events(CompanionEventsPolicy::FinalTest, external_id)
+}
+
+#[test]
+fn a_package_declaring_its_final_test_verifies_and_keeps_it() {
+    let world = world();
+    let manifest = approved_with_companions(&world, final_test_of("ov-2028"));
+    assert_ne!(manifest.content_sha256, approved(&world, 8).content_sha256);
+    let bytes = signed(&manifest, &world.key, &members());
+
+    let verified = verify_package(&bytes, &trust(&world)).unwrap();
+    assert_eq!(verified.manifest, manifest);
+    assert_eq!(
+        verified.manifest.content.companion_events,
+        vec![CompanionEvent {
+            role: CompanionRole::FinalTest,
+            external_id: "ov-2028-tfl".to_string(),
+        }]
+    );
+}
+
+/// What a receiver that predates the field does: it reads the content
+/// without the companions, recomputes another digest and refuses.
+#[test]
+fn a_receiver_that_drops_the_companions_refuses_the_package() {
+    let world = world();
+    let manifest = approved_with_companions(&world, final_test_of("ov-2028"));
+    let mut value = serde_json::to_value(&manifest.content).unwrap();
+    let removed = value.as_object_mut().unwrap().remove("companion_events");
+    assert!(removed.is_some());
+    let dropped: Content = serde_json::from_value(value).unwrap();
+    assert_ne!(dropped.sha256().unwrap(), manifest.content_sha256);
+
+    let mut stripped = manifest.clone();
+    stripped.content.companion_events.clear();
+    let bytes = signed(&stripped, &world.key, &members());
+    assert_eq!(
+        refused(&bytes, &trust(&world)),
+        vec!["package.content-digest"]
+    );
+}
+
+#[test]
+fn companions_changed_after_signing_no_longer_match_the_signature() {
+    let world = world();
+    let manifest = approved_with_companions(&world, final_test_of("ov-2028"));
+    let signature = sign(&world.key.key, &manifest.to_bytes().unwrap());
+    let other = vec![CompanionEvent {
+        role: CompanionRole::FinalTest,
+        external_id: "ov-2029-tfl".to_string(),
+    }];
+    for companions in [Vec::new(), other] {
+        let mut tampered = manifest.clone();
+        tampered.content.companion_events = companions;
+        tampered.content_sha256 = tampered.content.sha256().unwrap();
+        let bytes = package(
+            "p.zip",
+            &members(),
+            &tampered.to_bytes().unwrap(),
+            &signature,
+            &world.key.chain_pem,
+        )
+        .unwrap()
+        .bytes;
+        assert_eq!(
+            refused(&bytes, &trust(&world)),
+            vec!["package.bad-signature"]
+        );
+    }
+}
+
+#[test]
+fn companions_added_after_the_approvals_are_not_approved() {
+    let world = world();
+    let mut manifest = approved(&world, 8);
+    manifest.content.companion_events = final_test_of("ov-2028");
+    manifest.content_sha256 = manifest.content.sha256().unwrap();
+    let bytes = signed(&manifest, &world.key, &members());
+    let errors = refused(&bytes, &trust(&world));
+    assert!(errors.contains(&"package.too-few-approvals".to_string()));
+}
+
+#[test]
+fn a_signed_companion_with_another_external_id_is_refused() {
+    let world = world();
+    for wrong in ["ov-2028-ftl", "ov-2028", "ov-2029-tfl"] {
+        let manifest = approved_with_companions(
+            &world,
+            vec![CompanionEvent {
+                role: CompanionRole::FinalTest,
+                external_id: wrong.to_string(),
+            }],
+        );
+        let bytes = signed(&manifest, &world.key, &members());
+        assert_eq!(
+            refused(&bytes, &trust(&world)),
+            vec!["package.companion-external-id"]
+        );
+    }
+}
+
+#[test]
+fn a_signed_package_with_two_final_tests_is_refused() {
+    let world = world();
+    let mut twice = final_test_of("ov-2028");
+    twice.extend(final_test_of("ov-2028"));
+    let manifest = approved_with_companions(&world, twice);
+    let bytes = signed(&manifest, &world.key, &members());
+    assert_eq!(
+        refused(&bytes, &trust(&world)),
+        vec!["package.companion-duplicate-role"]
+    );
+}
+
+#[test]
+fn a_final_test_configuration_declaring_a_companion_is_refused() {
+    let world = world();
+    let mut manifest = unsigned_manifest(8);
+    manifest.configuration.external_id = "ov-2028-tfl".to_string();
+    manifest.content.companion_events = final_test_of("ov-2028-tfl");
+    manifest.content_sha256 = manifest.content.sha256().unwrap();
+    approve(&mut manifest, &world.manager, "Configuration Manager");
+    approve(&mut manifest, &world.officer, "Security Officer");
+    let bytes = signed(&manifest, &world.key, &members());
+    assert_eq!(
+        refused(&bytes, &trust(&world)),
+        vec!["package.companion-of-companion"]
+    );
+}
+
+#[test]
+fn an_unknown_companion_role_is_refused_when_the_manifest_is_read() {
+    let world = world();
+    let manifest = approved_with_companions(&world, final_test_of("ov-2028"));
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&manifest.to_bytes().unwrap()).unwrap();
+    value["content"]["companion_events"][0]["role"] =
+        serde_json::json!("rehearsal");
+    let mut bytes = serde_json::to_vec_pretty(&value).unwrap();
+    bytes.push(b'\n');
+    let forged = package(
+        "p.zip",
+        &members(),
+        &bytes,
+        &sign(&world.key.key, &bytes),
+        &world.key.chain_pem,
+    )
+    .unwrap()
+    .bytes;
+    assert!(verify_package(&forged, &trust(&world)).is_err());
 }

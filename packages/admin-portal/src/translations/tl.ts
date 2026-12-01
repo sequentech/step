@@ -2613,6 +2613,7 @@ const tagalogTranslation: TranslationType = {
                 "tally-results-read": "Basahin ang Mga Resulta ng Tally",
                 "publish-read": "Basahin ang Publish",
                 "publish-write": "I-edit ang Publish",
+                "publish-election-write": "I-publish ang isang Halalan",
                 "publish-results-read": "Basahin ang Results Publication",
                 "publish-results-write": "I-edit ang Results Publication",
                 "logs-read": "Basahin ang Logs",
@@ -6176,6 +6177,7 @@ const tagalogTranslation: TranslationType = {
                 off: "Naka-off",
                 openRequest: "Buksan ang kahilingan sa pagpirma",
                 downloadSigned: "I-download ang pinirmahang PDF",
+                downloadReportPdf: "I-download ang PDF ng ulat",
                 print: "I-print",
                 transmit: "I-transmit ang mga resulta",
                 sendTo: "Ipadala sa {{count}} destinasyon",
@@ -6199,6 +6201,11 @@ const tagalogTranslation: TranslationType = {
                 empty: "Walang naghihintay ng iyong pirma.",
                 loadError: "Hindi ma-load ang mga kahilingang naghihintay ng mga pirma.",
                 signedByYou: "Pinirmahan mo",
+                open: "Buksan",
+                postNotice:
+                    "Naghihintay ng mga pirma ang {{action}} ({{count}} sa {{total}}, code {{code}}).",
+                postNoticeSigned:
+                    "Naghihintay ng iba pang pirma ang {{action}} ({{count}} sa {{total}}, code {{code}}). Nakapirma ka na.",
             },
             notes: {
                 afterApproval: "Pagkatapos ng pag-apruba",

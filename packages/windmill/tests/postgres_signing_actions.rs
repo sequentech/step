@@ -45,9 +45,10 @@ use windmill::services::signing::actions::voter::{
     approve, cancel_for_rejection, gate_voter_approval, VoterApprover,
 };
 use windmill::services::signing::actions::voting::scheduled_change_needs_signatures;
-use windmill::services::signing::actions::{EffectProgress, EffectRefused};
-use windmill::services::signing::guard::GuardOutcome;
+use windmill::services::signing::actions::{executors, EffectProgress, EffectRefused};
+use windmill::services::signing::guard::{GuardOutcome, GuardRequest, RequestScope};
 use windmill::services::signing::log::{stage, LogScope, LogStep, SystemOutcome};
+use windmill::services::signing::requests::{can_sign, export_requests, ExportFilter};
 use windmill::services::signing::{InvalidReason, SigningCaller, SigningError, SigningResult};
 
 /// Two configurations: a Post label and how many sign.
@@ -651,7 +652,12 @@ async fn save_rule(w: &World, action: SigningAction, signatures: Option<u16>) {
 async fn a_configuration_version_signs_each_rule_before_and_after() {
     for (label, required) in PRESETS {
         let w = world(label).await;
-        let who = caller("configuration-manager", &[Permissions::PUBLISH_WRITE], &[]);
+        // Reaches the Post, whose own publication it also starts.
+        let who = caller(
+            "configuration-manager",
+            &[Permissions::PUBLISH_WRITE],
+            &[w.label.as_str()],
+        );
         // Changed before the last publication: not part of this version.
         save_rule(&w, SigningAction::OpenVoting, Some(5)).await;
         w.execute(
@@ -707,9 +713,269 @@ async fn a_configuration_version_signs_each_rule_before_and_after() {
 }
 
 #[tokio::test]
+async fn only_the_posts_own_people_start_and_sign_its_configuration_version() {
+    let w = world("madrid-pe").await;
+    w.rule(
+        SigningAction::ApproveConfiguration,
+        2,
+        RequesterSigning::Allowed,
+        None,
+    )
+    .await;
+    publication(&w, true, true, Some(w.post)).await;
+    let current = publication(&w, false, true, Some(w.post)).await;
+
+    // Publishing one election, but not this Post's: refused at the start.
+    let outsider = caller(
+        "outsider",
+        &[Permissions::PUBLISH_ELECTION_WRITE],
+        &["other-post"],
+    );
+    assert!(matches!(
+        publication_gate(&w, &outsider, &current.to_string()).await,
+        Err(SigningError::Forbidden(_))
+    ));
+    assert_eq!(request_count(&w).await, 0);
+
+    // The Post's own publisher starts it, for the Post.
+    let who = caller(
+        "board-member",
+        &[Permissions::PUBLISH_ELECTION_WRITE],
+        &[w.label.as_str()],
+    );
+    let id = waiting_id(publication_gate(&w, &who, &current.to_string()).await);
+    assert_eq!(w.request(id).await.election_id, Some(w.post));
+
+    // A configuration signer of another Post can't sign it.
+    let certificate = cert_with_pem(
+        "other-signer",
+        "other-signer",
+        "other-signer",
+        &real_pem("Other SBEI"),
+    );
+    w.register("other-signer", &certificate, None).await;
+    let other_signer = caller(
+        "other-signer",
+        &[SigningAction::ApproveConfiguration.sign_permission()],
+        &["other-post"],
+    );
+    let dispatched = Dispatched::default();
+    let services = services(
+        FakeVerifier::knowing(&[&certificate]),
+        executors(std::sync::Arc::new(dispatched.clone())),
+    );
+    assert!(matches!(
+        w.sign(&services, &other_signer, id, &certificate, at(1))
+            .await,
+        Err(SigningError::Forbidden(_))
+    ));
+    assert!(w.approvals(id).await.is_empty());
+
+    // The Post's own signers can.
+    sign_all(
+        &w,
+        SigningAction::ApproveConfiguration,
+        id,
+        2,
+        "sbei",
+        &dispatched,
+    )
+    .await;
+    assert_eq!(w.approvals(id).await.len(), 2);
+}
+
+/// The labels migration 1796050000000 gives a Post's configuration requests
+/// from before they carried the Post; its up.sql, then down.sql.
+const LEGACY_LABELS_UP: &str = include_str!(
+    "../../../hasura/migrations/backend-db/1796050000000_signing_legacy_post_configuration_labels/up.sql"
+);
+const LEGACY_LABELS_DOWN: &str = include_str!(
+    "../../../hasura/migrations/backend-db/1796050000000_signing_legacy_post_configuration_labels/down.sql"
+);
+
+/// Starts an approve-configuration request as it was created before
+/// configuration versions carried their Post: no election_id, so no label,
+/// under the Post's old key `|||<post>` (or `|||event`).
+async fn legacy_configuration_request(w: &World, target: &str, subject: serde_json::Value) -> Uuid {
+    let publisher = caller("legacy-publisher", &[Permissions::PUBLISH_WRITE], &[]);
+    let outcome = w
+        .guard_request(
+            &publisher,
+            &GuardRequest {
+                action: SigningAction::ApproveConfiguration,
+                scope: RequestScope {
+                    tenant_id: w.tenant,
+                    election_event_id: w.event,
+                    election_id: None,
+                    area_id: None,
+                    trustee_id: None,
+                    subject_key: Some(target.to_owned()),
+                },
+                subject,
+                document: None,
+                config_revision: None,
+            },
+            at(0),
+        )
+        .await;
+    waiting_id(outcome)
+}
+
+/// Whether `who`'s export of the event's requests lists `id`.
+async fn exported(w: &World, who: &SigningCaller, id: Uuid) -> bool {
+    let mut client = w.pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let export = export_requests(&tx, who, w.tenant, w.event, &ExportFilter::default(), at(5))
+        .await
+        .unwrap();
+    tx.rollback().await.unwrap();
+    export.content.contains(&id.to_string())
+}
+
+/// Whether Hasura's `sign-approve-configuration` row filter, for a token
+/// with `labels`, shows `id` in the waiting list.
+async fn listed_by_hasura(w: &World, labels: &[&str], id: Uuid) -> bool {
+    let labels: Vec<String> = labels.iter().map(|label| label.to_string()).collect();
+    let client = w.pool.get().await.unwrap();
+    client
+        .query_one(
+            "SELECT EXISTS (SELECT FROM sequent_backend.signing_request
+                 WHERE tenant_id = $1 AND id = $2 AND action = 'approve-configuration'
+                   AND (permission_label IS NULL OR permission_label = ANY($3)))",
+            &[&w.tenant, &id, &labels],
+        )
+        .await
+        .unwrap()
+        .get(0)
+}
+
+#[tokio::test]
+async fn a_posts_configuration_request_from_before_it_carried_the_post_is_that_posts() {
+    let w = world("madrid-pe").await;
+    w.rule(
+        SigningAction::ApproveConfiguration,
+        2,
+        RequesterSigning::Allowed,
+        None,
+    )
+    .await;
+    let current = publication(&w, false, true, Some(w.post)).await;
+    let subject = json!({"ballot_publication_id": current.to_string(), "digest": "legacy"});
+    let post = w.post.to_string();
+    let legacy = legacy_configuration_request(&w, &post, subject.clone()).await;
+    let event = legacy_configuration_request(&w, "event", subject).await;
+    let before = w.request(legacy).await;
+    assert_eq!(
+        (
+            before.election_id,
+            before.scope_key.as_str(),
+            before.permission_label.as_deref()
+        ),
+        (None, format!("|||{post}").as_str(), None)
+    );
+
+    let own_signer = w.signer("own-signer", SigningAction::ApproveConfiguration);
+    let other_signer = caller(
+        "other-signer",
+        &[SigningAction::ApproveConfiguration.sign_permission()],
+        &["other-post"],
+    );
+    let other_reader = caller(
+        "other-reader",
+        &[Permissions::SIGNING_REQUESTS_EXPORT],
+        &["other-post"],
+    );
+    // Unlabelled, it was open to another Post's people: what the migration closes.
+    assert!(can_sign(&other_signer, &before));
+    assert!(exported(&w, &other_reader, legacy).await);
+    assert!(listed_by_hasura(&w, &["other-post"], legacy).await);
+
+    w.execute(LEGACY_LABELS_UP, &[]).await;
+    let after = w.request(legacy).await;
+    assert_eq!(after.permission_label.as_deref(), Some(w.label.as_str()));
+    // Only the label changes: what was signed, its code and key stay.
+    assert_eq!(
+        (
+            after.election_id,
+            &after.scope_key,
+            &after.canonical_payload,
+            &after.payload_sha256,
+            &after.code
+        ),
+        (
+            None,
+            &before.scope_key,
+            &before.canonical_payload,
+            &before.payload_sha256,
+            &before.code
+        )
+    );
+    // The event's configuration stays every configuration signer's.
+    assert_eq!(w.request(event).await.permission_label, None);
+    assert!(can_sign(&other_signer, &w.request(event).await));
+
+    // Another Post's people neither see nor sign it.
+    assert!(!can_sign(&other_signer, &after));
+    assert!(!exported(&w, &other_reader, legacy).await);
+    assert!(!listed_by_hasura(&w, &["other-post"], legacy).await);
+    let certificate = cert_with_pem(
+        "other-signer",
+        "other-signer",
+        "other-signer",
+        &real_pem("Other SBEI"),
+    );
+    w.register("other-signer", &certificate, None).await;
+    let dispatched = Dispatched::default();
+    let services = services(
+        FakeVerifier::knowing(&[&certificate]),
+        executors(std::sync::Arc::new(dispatched.clone())),
+    );
+    assert!(matches!(
+        w.sign(&services, &other_signer, legacy, &certificate, at(1))
+            .await,
+        Err(SigningError::Forbidden(_))
+    ));
+    assert!(w.approvals(legacy).await.is_empty());
+
+    // Rolled back and reapplied, as the migration check does.
+    w.execute(LEGACY_LABELS_DOWN, &[]).await;
+    assert_eq!(w.request(legacy).await.permission_label, None);
+    w.execute(LEGACY_LABELS_UP, &[]).await;
+    assert_eq!(
+        w.request(legacy).await.permission_label.as_deref(),
+        Some(w.label.as_str())
+    );
+
+    // The Post's own people see it and sign it.
+    assert!(can_sign(&own_signer, &w.request(legacy).await));
+    let own_reader = caller(
+        "own-reader",
+        &[Permissions::SIGNING_REQUESTS_EXPORT],
+        &[w.label.as_str()],
+    );
+    assert!(exported(&w, &own_reader, legacy).await);
+    assert!(listed_by_hasura(&w, &[w.label.as_str()], legacy).await);
+    sign_all(
+        &w,
+        SigningAction::ApproveConfiguration,
+        legacy,
+        2,
+        "sbei",
+        &dispatched,
+    )
+    .await;
+    assert_eq!(w.approvals(legacy).await.len(), 2);
+}
+
+#[tokio::test]
 async fn a_new_publication_cancels_what_it_supersedes() {
     let w = world("supersede-post").await;
-    let who = caller("configuration-manager", &[Permissions::PUBLISH_WRITE], &[]);
+    // Reaches the Post, whose own publication it also starts.
+    let who = caller(
+        "configuration-manager",
+        &[Permissions::PUBLISH_WRITE],
+        &[w.label.as_str()],
+    );
     w.rule(
         SigningAction::ApproveConfiguration,
         2,

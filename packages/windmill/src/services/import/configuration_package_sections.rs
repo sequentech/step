@@ -913,6 +913,74 @@ pub fn event_changes(
     }
 }
 
+/// One event of a package that creates several from the same document: its
+/// id on this tenant, the external id it is stored under and its role.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairedEvent {
+    pub event_id: String,
+    pub external_id: String,
+    /// `official`, or the companion's role.
+    pub role: &'static str,
+    pub state: EventState,
+}
+
+/// The events of a package that declares companions, official first: each
+/// is previewed as [`event_changes`] previews a single event, with its
+/// external id and role. They are created together, in one transaction, so
+/// they are applied only while none of them exists, and some existing
+/// without the others is a blocker, never a completed pair: one was removed
+/// or created by hand, and nothing here overwrites or deletes either.
+pub fn paired_event_changes(
+    events: &[PairedEvent],
+    census: &BTreeSet<String>,
+    problems: Vec<String>,
+) -> SectionPreview {
+    let mut blockers = problems;
+    let mut changes = Vec::new();
+    for event in events {
+        let single = event_changes(&event.event_id, &event.state, census, Vec::new());
+        blockers.extend(single.blockers);
+        let mut change = single.changes.get(0).cloned().unwrap_or_else(|| json!({}));
+        change["externalId"] = json!(event.external_id);
+        change["role"] = json!(event.role);
+        changes.push(change);
+    }
+    let absent: Vec<&PairedEvent> = events
+        .iter()
+        .filter(|event| event.state == EventState::Absent)
+        .collect();
+    if !absent.is_empty() && absent.len() < events.len() {
+        let names = |events: Vec<&PairedEvent>| {
+            events
+                .iter()
+                .map(|event| {
+                    format!(
+                        "{} '{}' ({})",
+                        event.role, event.external_id, event.event_id
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        blockers.push(format!(
+            "these events are created together and only some of them exist: {} missing while {} \
+             exists; none is imported alone, so reconcile them by hand",
+            names(absent.clone()),
+            names(
+                events
+                    .iter()
+                    .filter(|event| event.state != EventState::Absent)
+                    .collect()
+            ),
+        ));
+    }
+    SectionPreview {
+        needs_apply: !events.is_empty() && absent.len() == events.len(),
+        changes: json!(changes),
+        blockers,
+    }
+}
+
 /// The usernames of the event zip's census, read the way the importer would
 /// find it. More than one census file, or one that is not CSV, is ambiguous
 /// and refused rather than guessed.
@@ -1078,6 +1146,38 @@ pub fn admission_problem(
         )),
         (Err(p), _) => Some(problem(p)),
     }
+}
+
+/// Why a verified package that declares companion events (`companions`,
+/// beside configuration `external_id`) may not be imported as one event:
+/// its official event would exist without them. Only the package's
+/// application imports it, creating every event it declares in one
+/// transaction. Nothing for a package that declares none.
+pub fn companion_admission_problem(
+    companions: &[sequent_core::election_config::companion::CompanionEvent],
+    external_id: &str,
+) -> Option<sequent_core::election_config::problem::Problem> {
+    use sequent_core::election_config::problem::{Code, Problem};
+    let declared = companions
+        .iter()
+        .map(|companion| format!("{} '{}'", companion.role.as_str(), companion.external_id))
+        .collect::<Vec<_>>();
+    if declared.is_empty() {
+        return None;
+    }
+    Some(
+        Problem::error(
+            Code::InvalidValue,
+            "manifest.content.companion_events",
+            format!(
+                "configuration '{external_id}' also declares the event(s) {}, which are only \
+                 imported together with it, by applying the configuration package; nothing was \
+                 applied, so no event is created alone",
+                declared.join(", ")
+            ),
+        )
+        .id("package.companions-unsupported"),
+    )
 }
 
 /// Whether the event brings messaging settings that need messaging-config-write:

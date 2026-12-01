@@ -821,12 +821,12 @@ Checking a replacement for a real credential requires the real provider.
 While simulation is active, **Save anyway** can store the replacement for
 the next real connection check.
 
-Accounts that use the simulator show a **Local provider** badge beside their
-name in Settings and in the edit drawer. The drawer shows the saved provider
-while a change is pending. The badge also identifies simulated routes in the
-election's channels and message previews. Messages from those accounts are
-simulated, including on production deployments. A deployment configured to
-simulate the account's messages shows a warning and locks the switch on.
+Accounts that use the simulator show a **Local provider** badge in the
+account list, edit drawer, and message previews. The drawer shows the saved
+provider while a change is pending. Hover or focus the badge to see why
+local delivery is active. When the deployment requires local delivery for
+the account's channel, the switch is locked on. Local delivery simulates
+messages on any deployment that enables it.
 
 ## Sent messages
 
@@ -838,8 +838,7 @@ that you can sign in as a test voter. Choose **All** or a channel; the
 choice is kept in the address as `?channel=` (`all`, `whatsapp`, `viber`,
 `messenger`, `sms` or `email`), so a link opens the same view. The
 Messenger view has a **Get Started** box: paste the link from the
-enrollment page and press Get Started to stand in for the voter's tap.
-The **Local provider** label identifies this as the simulator's inbox. See
+enrollment page and press Get Started to stand in for the voter's tap. See
 [Messaging development](../../07-developers/14-messaging/03-messaging-development.md#sent-messages-viewer).
 
 ## Going live

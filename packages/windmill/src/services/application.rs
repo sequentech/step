@@ -15,8 +15,10 @@ use crate::postgres::area::get_elections_by_area;
 use crate::postgres::area::get_event_areas;
 use crate::postgres::election_event::get_election_event_by_id;
 use crate::postgres::messaging::MessageRecord;
+use crate::services::application_post::get_application_post_label;
 use crate::services::celery_app::get_celery_app;
 use crate::services::database::get_hasura_pool;
+use crate::services::enrollment_windows::POST_ATTRIBUTE;
 use crate::services::messaging::audit::post_attempt_outcomes_or_warn;
 use crate::services::messaging::dispatch::{
     deliver, record_without_channel, Delivery, Dispatcher, Recipient,
@@ -207,23 +209,23 @@ pub async fn verify_application(
         no_matching_voter_policy: annotations.no_matching_voter_policy.clone(),
     };
 
-    let (mut permission_label, area_id) = get_permission_label_and_area_from_applicant_data(
+    let area_id = get_area_from_applicant_data(
         hasura_transaction,
         applicant_data,
         tenant_id,
         election_event_id,
     )
     .await?;
-    // Add a permission label only if the embassy matches the voter in db
-    if !matches!(
-        result
-            .fields_match
-            .as_ref()
-            .and_then(|value| value.get("embassy")),
-        Some(true)
-    ) {
-        permission_label = None;
-    }
+    // The application belongs to the Post the applicant chose, whatever the
+    // verification decided, so that Post's reviewers can see it.
+    let permission_label = get_application_post_label(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        applicant_data.get(POST_ATTRIBUTE).map(String::as_str),
+        area_id.map(|area_id| area_id.to_string()).as_deref(),
+    )
+    .await?;
 
     let application_id = store_verified_application(
         hasura_transaction,
@@ -300,34 +302,36 @@ pub async fn store_verified_application(
     .await
 }
 
+/// The area of the applicant's country and Post. Enrollments that don't ask
+/// for them have no area.
 #[instrument(err, skip_all)]
-async fn get_permission_label_and_area_from_applicant_data(
+async fn get_area_from_applicant_data(
     hasura_transaction: &Transaction<'_>,
     applicant_data: &HashMap<String, String>,
     tenant_id: &str,
     election_event_id: &str,
-) -> Result<(Option<String>, Option<Uuid>)> {
-    // Enrollments that don't ask for a Post have no area or permission label.
+) -> Result<Option<Uuid>> {
     let (Some(post_name), Some(post_description)) = (
         applicant_data
             .get("country")
             .and_then(|country| country.split('/').next()),
-        applicant_data.get("embassy"),
+        applicant_data.get(POST_ATTRIBUTE),
     ) else {
-        return Ok((None, None));
+        return Ok(None);
     };
 
     info!("Found post: {:?}", &post_name);
     info!("Found embassy: {:?}", &post_description);
 
-    return get_permission_label_from_post(
+    let (_, area_id) = get_permission_label_from_post(
         hasura_transaction,
         &post_name,
         &post_description,
         tenant_id,
         election_event_id,
     )
-    .await;
+    .await?;
+    Ok(area_id)
 }
 
 #[instrument(err, skip_all)]

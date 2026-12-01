@@ -8,6 +8,7 @@ import {
     canChooseCamera,
     chooseCamera,
     frameDevices,
+    keepFrameField,
     mirrorFrontCamera,
     mostCameras,
     otherFacing,
@@ -15,6 +16,7 @@ import {
     storeFacing,
     storedFacing,
     watchFrame,
+    watchFrameField,
     withFacing,
 } from "./camera"
 
@@ -231,6 +233,24 @@ function frameWindow() {
 
 type FakeCameraTrack = {facingMode?: string; label?: string; zoom?: {max: number}}
 
+// The frames the tests open, closed after each test.
+const openPages: {frame: HTMLIFrameElement; opened: MediaStream[]}[] = []
+afterEach(() => {
+    for (const {frame, opened} of openPages.splice(0)) {
+        opened.forEach((stream) => stream.getTracks().forEach((track) => track.stop()))
+        frame.remove()
+    }
+})
+
+const outOfReach = {
+    get navigator(): Navigator {
+        throw new DOMException("Blocked a frame", "SecurityError")
+    },
+    get document(): Document {
+        throw new DOMException("Blocked a frame", "SecurityError")
+    },
+} as unknown as Window
+
 /**
  * A page of this origin in a frame, whose camera access opens a camera that
  * delivers real frames and reports itself as `camera` says.
@@ -241,6 +261,7 @@ function framePage(camera: FakeCameraTrack) {
     const target = frame.contentWindow!
     const zoomed: (MediaTrackConstraints | undefined)[] = []
     const opened: MediaStream[] = []
+    openPages.push({frame, opened})
     target.navigator.mediaDevices.getUserMedia = async () => {
         const canvas = document.createElement("canvas")
         canvas.getContext("2d")!.fillRect(0, 0, 8, 8)
@@ -270,6 +291,56 @@ function framePage(camera: FakeCameraTrack) {
     return {frame, target, zoomed, opened, show, flipped}
 }
 
+/**
+ * Scanovate's document page as it shows the camera: the video in a box, with
+ * the canvas it takes the photo with and the frame the document goes in.
+ */
+function scanovateView(page: ReturnType<typeof framePage>) {
+    const shown = page.target.document
+    const box = shown.createElement("div")
+    box.className = "video-container"
+    box.setAttribute(
+        "style",
+        "position: relative; width: 300px; height: 200px; margin-left: 40px; border-left: 6px solid"
+    )
+    const video = shown.createElement("video")
+    video.className = "video-element"
+    video.setAttribute("style", "transform: rotate(0deg); width: 300px; height: 200px")
+    const canvas = shown.createElement("canvas")
+    canvas.className = "capture-canvas"
+    canvas.setAttribute(
+        "style",
+        "position: absolute; right: 10px; bottom: 10px; width: 40px; height: 20px"
+    )
+    const card = shown.createElement("div")
+    card.className = "frame-overlay"
+    card.setAttribute(
+        "style",
+        "position: absolute; left: 20px; top: 30px; width: 120px; height: 80px; transform: translateX(-10px)"
+    )
+    card.textContent = "Place Card Here"
+    box.append(video, canvas, card)
+    shown.body.append(box)
+    return {box, video, canvas, card}
+}
+
+/** Whether an element shows turned over, left for right, by itself or by what it is in. */
+function turned(element: Element): boolean {
+    const view = element.ownerDocument.defaultView!
+    let over = false
+    for (let at: Element | null = element; at !== null; at = at.parentElement) {
+        const style = view.getComputedStyle(at)
+        if (style.transform !== "none" && new DOMMatrixReadOnly(style.transform).a < 0) over = !over
+        if (style.scale !== "none" && Number.parseFloat(style.scale) < 0) over = !over
+    }
+    return over
+}
+
+function where(element: Element): number[] {
+    const box = element.getBoundingClientRect()
+    return [box.left, box.top, box.width, box.height].map(Math.round)
+}
+
 describe("chooseCamera", () => {
     it("has the frame's page open the front camera when it opens the rear one", async () => {
         const {target, getUserMedia, mediaDevices} = frameWindow()
@@ -294,87 +365,97 @@ describe("chooseCamera", () => {
     })
 
     it("says so when the frame cannot be reached or has no camera access", () => {
-        const crossOrigin = {
-            get navigator(): Navigator {
-                throw new DOMException("Blocked a frame", "SecurityError")
-            },
-        } as unknown as Window
-        expect(chooseCamera(crossOrigin, CameraFacing.Front)).toBe(false)
+        expect(chooseCamera(outOfReach, CameraFacing.Front)).toBe(false)
         expect(chooseCamera({navigator: {}} as unknown as Window, CameraFacing.Front)).toBe(false)
         expect(chooseCamera(null, CameraFacing.Front)).toBe(false)
     })
 })
 
 describe("mirrorFrontCamera", () => {
-    const frames: HTMLIFrameElement[] = []
-    afterEach(() => {
-        for (const frame of frames.splice(0)) {
-            for (const stream of frame.contentWindow?.document.querySelectorAll("video") ?? []) {
-                ;(stream.srcObject as MediaStream | null)?.getTracks().forEach((t) => t.stop())
-            }
-            frame.remove()
-        }
-    })
-
-    it("shows the front camera the page opened as a mirror, as a selfie camera shows", async () => {
+    it("shows the front camera as a mirror by turning its box, the rest of the box as it was", async () => {
         const page = framePage({facingMode: "user", label: "Front Camera"})
-        frames.push(page.frame)
         chooseCamera(page.target, CameraFacing.Front)
-        const video = page.show(
-            await page.target.navigator.mediaDevices.getUserMedia(scanovateOpen)
-        )
-        expect(page.flipped(video)).toBe(false)
+        const {video, canvas, card} = scanovateView(page)
+        video.srcObject = await page.target.navigator.mediaDevices.getUserMedia(scanovateOpen)
+        const before = [video, canvas, card].map(where)
+        expect(turned(video)).toBe(false)
         mirrorFrontCamera(page.target)
-        expect(page.flipped(video)).toBe(true)
-        // Even over the page's own look for its video.
-        video.style.transform = "none"
-        expect(page.flipped(video)).toBe(true)
+        expect(turned(video)).toBe(true)
+        // Not by a transform of the video's own, which Safari can drop once the camera plays.
+        expect(page.target.getComputedStyle(video).transform).toBe("none")
+        expect(turned(card)).toBe(false)
+        expect(turned(canvas)).toBe(false)
+        expect([video, canvas, card].map(where)).toEqual(before)
+        // Over the page's own mirror too, which would otherwise turn it back.
+        video.style.transform = "rotate(0deg) scaleX(-1)"
+        video.style.transformOrigin = "0px 0px"
         mirrorFrontCamera(page.target)
+        expect(turned(video)).toBe(true)
+        expect([video, canvas, card].map(where)).toEqual(before)
         expect(page.target.document.querySelectorAll("style")).toHaveLength(1)
     })
 
-    it("leaves a rear camera, a camera of no side and anything the page didn't open through the choice", async () => {
-        for (const camera of [{facingMode: "environment"}, {label: "USB Camera"}]) {
-            const page = framePage(camera)
-            frames.push(page.frame)
-            chooseCamera(page.target, CameraFacing.Front)
-            const video = page.show(
-                await page.target.navigator.mediaDevices.getUserMedia(scanovateOpen)
-            )
-            mirrorFrontCamera(page.target)
-            expect(page.flipped(video)).toBe(false)
-        }
+    it("keeps the mirror when the page shows the camera in a stream of its own", async () => {
         const page = framePage({facingMode: "user"})
-        frames.push(page.frame)
-        const own = page.show(await page.target.navigator.mediaDevices.getUserMedia(scanovateOpen))
+        chooseCamera(page.target, CameraFacing.Front)
+        const {video} = scanovateView(page)
+        const opened = await page.target.navigator.mediaDevices.getUserMedia(scanovateOpen)
+        video.srcObject = new MediaStream(opened.getVideoTracks())
         mirrorFrontCamera(page.target)
-        expect(page.flipped(own)).toBe(false)
+        expect(turned(video)).toBe(true)
     })
 
-    it("turns the mirror off when the page shows another camera", async () => {
+    it("turns the video itself where the page shows it with no box of its own", async () => {
         const page = framePage({facingMode: "user"})
-        frames.push(page.frame)
         chooseCamera(page.target, CameraFacing.Front)
         const video = page.show(
             await page.target.navigator.mediaDevices.getUserMedia(scanovateOpen)
         )
         mirrorFrontCamera(page.target)
-        chooseCamera(page.target, CameraFacing.Rear)
+        expect(page.flipped(video)).toBe(true)
+        video.style.transform = "none"
+        expect(page.flipped(video)).toBe(true)
+    })
+
+    it("leaves a rear camera, a camera of no side, and a page with no camera chosen", async () => {
+        for (const camera of [{facingMode: "environment"}, {label: "USB Camera"}]) {
+            const page = framePage(camera)
+            chooseCamera(page.target, CameraFacing.Front)
+            const {box, video} = scanovateView(page)
+            video.srcObject = await page.target.navigator.mediaDevices.getUserMedia(scanovateOpen)
+            mirrorFrontCamera(page.target)
+            expect(turned(video)).toBe(false)
+            expect(page.target.getComputedStyle(box).scale).toBe("none")
+        }
+        const page = framePage({facingMode: "user"})
+        const {video} = scanovateView(page)
         video.srcObject = await page.target.navigator.mediaDevices.getUserMedia(scanovateOpen)
         mirrorFrontCamera(page.target)
-        expect(page.flipped(video)).toBe(false)
+        expect(turned(video)).toBe(false)
+    })
+
+    it("puts the box back as it was when the page shows another camera", async () => {
+        const page = framePage({facingMode: "user"})
+        chooseCamera(page.target, CameraFacing.Front)
+        const {box, video, canvas, card} = scanovateView(page)
+        const before = [video, canvas, card].map(where)
+        video.srcObject = await page.target.navigator.mediaDevices.getUserMedia(scanovateOpen)
+        mirrorFrontCamera(page.target)
+        const rear = framePage({facingMode: "environment"})
+        video.srcObject = await rear.target.navigator.mediaDevices.getUserMedia(scanovateOpen)
+        mirrorFrontCamera(page.target)
+        expect(turned(video)).toBe(false)
+        for (const element of [box, canvas, card]) {
+            expect(page.target.getComputedStyle(element).scale).toBe("none")
+            expect(page.target.getComputedStyle(element).translate).toBe("none")
+        }
+        expect([video, canvas, card].map(where)).toEqual(before)
     })
 
     it("does nothing in a frame out of reach or with nothing chosen", () => {
-        const crossOrigin = {
-            get navigator(): Navigator {
-                throw new DOMException("Blocked a frame", "SecurityError")
-            },
-        } as unknown as Window
-        expect(() => mirrorFrontCamera(crossOrigin)).not.toThrow()
+        expect(() => mirrorFrontCamera(outOfReach)).not.toThrow()
         expect(() => mirrorFrontCamera(null)).not.toThrow()
         const page = framePage({facingMode: "user"})
-        frames.push(page.frame)
         mirrorFrontCamera(page.target)
         expect(page.target.document.querySelector("style")).toBeNull()
     })
@@ -423,6 +504,86 @@ describe("watchFrame", () => {
         expect(second.getUserMedia).toHaveBeenLastCalledWith({
             video: {width: 1280, height: 720, facingMode: {ideal: "user"}},
         })
+        frame.contentWindow = null
+        expect(() => tick()).not.toThrow()
+        stop()
+        expect(cancel).toHaveBeenCalledOnce()
+    })
+})
+
+describe("keepFrameField", () => {
+    const wide = {facingMode: "user", label: "Front Ultra Wide Camera", zoom: {max: 10}}
+
+    it("zooms in the ultra wide front camera the page opened itself, inside its elements too, once", async () => {
+        const page = framePage(wide)
+        const opens = page.target.navigator.mediaDevices.getUserMedia
+        const host = page.target.document.createElement("div")
+        page.target.document.body.append(host)
+        const video = page.target.document.createElement("video")
+        host.attachShadow({mode: "open"}).append(video)
+        video.srcObject = await opens({video: {facingMode: "user"}})
+        keepFrameField(page.target)
+        keepFrameField(page.target)
+        expect(page.zoomed).toEqual([{advanced: [{zoom: 2}]}])
+        // How the page opens its camera is left as it is.
+        expect(page.target.navigator.mediaDevices.getUserMedia).toBe(opens)
+    })
+
+    it("asks once the camera tells it can zoom", async () => {
+        const camera: FakeCameraTrack = {facingMode: "user", label: "Front Ultra Wide Camera"}
+        const page = framePage(camera)
+        page.show(await page.target.navigator.mediaDevices.getUserMedia({video: true}))
+        keepFrameField(page.target)
+        expect(page.zoomed).toEqual([])
+        camera.zoom = {max: 10}
+        keepFrameField(page.target)
+        expect(page.zoomed).toEqual([{advanced: [{zoom: 2}]}])
+    })
+
+    it("leaves any other camera, a video it cannot see, and a frame out of reach", async () => {
+        const phone = framePage({facingMode: "user", label: "Front Camera", zoom: {max: 10}})
+        phone.show(await phone.target.navigator.mediaDevices.getUserMedia({video: true}))
+        keepFrameField(phone.target)
+        expect(phone.zoomed).toEqual([])
+        const closed = framePage(wide)
+        const host = closed.target.document.createElement("div")
+        closed.target.document.body.append(host)
+        const video = closed.target.document.createElement("video")
+        host.attachShadow({mode: "closed"}).append(video)
+        video.srcObject = await closed.target.navigator.mediaDevices.getUserMedia({video: true})
+        keepFrameField(closed.target)
+        expect(closed.zoomed).toEqual([])
+        expect(() => keepFrameField(outOfReach)).not.toThrow()
+        expect(() => keepFrameField(null)).not.toThrow()
+    })
+})
+
+describe("watchFrameField", () => {
+    it("looks at every document the frame loads, until stopped", async () => {
+        const first = framePage({
+            facingMode: "user",
+            label: "Front Ultra Wide Camera",
+            zoom: {max: 10},
+        })
+        const second = framePage({
+            facingMode: "user",
+            label: "Front Ultra Wide Camera",
+            zoom: {max: 10},
+        })
+        for (const page of [first, second]) {
+            page.show(await page.target.navigator.mediaDevices.getUserMedia({video: true}))
+        }
+        const frame = {contentWindow: first.target as Window | null}
+        let tick = () => {}
+        const cancel = vi.fn()
+        const stop = watchFrameField(frame, (callback) => {
+            tick = callback
+            return cancel
+        })
+        expect(first.zoomed).toHaveLength(1)
+        frame.contentWindow = second.target
+        tick()
+        expect(second.zoomed).toHaveLength(1)
         frame.contentWindow = null
         expect(() => tick()).not.toThrow()
         stop()

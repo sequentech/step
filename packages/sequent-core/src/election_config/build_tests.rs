@@ -1370,6 +1370,50 @@ fn two_voters_may_not_share_a_username() {
 }
 
 #[test]
+fn a_username_used_again_names_the_row_that_used_it_first_every_time() {
+    let report = refused(&with_voters(vec![
+        vec![text("username"), text("area.external_id")],
+        vec![text("m-1001"), text("area-north")],
+        vec![text("m-1002"), text("area-south")],
+        vec![text("m-1001"), text("area-south")],
+        vec![text("m-1003"), text("area-north")],
+        vec![text("m-1002"), text("area-north")],
+        vec![text("m-1001"), text("area-north")],
+    ]));
+    let duplicates: Vec<&str> = report
+        .errors()
+        .filter(|problem| problem.code == Code::DuplicateId)
+        .map(|problem| problem.message.as_str())
+        .collect();
+    assert_eq!(
+        duplicates,
+        vec![
+            "username 'm-1001' is already used by row 2",
+            "username 'm-1002' is already used by row 3",
+            "username 'm-1001' is already used by row 2",
+        ]
+    );
+}
+
+#[test]
+fn voters_keep_the_sheet_order_in_the_census() {
+    let bundle = built(&with_voters(vec![
+        vec![text("username"), text("area.external_id")],
+        vec![text("m-3"), text("area-north")],
+        vec![text("m-1"), text("area-south")],
+        vec![text("m-2"), text("area-north")],
+    ]));
+    let username = bundle.voters.column("username").expect("username");
+    let usernames: Vec<&str> = bundle
+        .voters
+        .rows
+        .iter()
+        .map(|row| row[username].as_str())
+        .collect();
+    assert_eq!(usernames, vec!["m-3", "m-1", "m-2"]);
+}
+
+#[test]
 fn an_unknown_column_is_carried_through_as_a_voter_attribute() {
     // How a client adds a reporting breakout column with no code change.
     let bundle = built(&with_voters(vec![
@@ -5197,6 +5241,73 @@ fn a_blank_or_null_parameter_keeps_an_existing_events_mode() {
             );
         }
     }
+}
+
+// -- contest encryption policy --------------------------------------------
+
+/// The policy every ballot style of `bundle` carries, as the publication
+/// builder writes it.
+fn ballot_style_policies(
+    bundle: &Bundle,
+) -> Vec<Option<crate::ballot::ContestEncryptionPolicy>> {
+    use crate::election_config::preview::{
+        preview_publication, PreviewOptions,
+    };
+    let preview = preview_publication(bundle, &PreviewOptions::default())
+        .unwrap_or_else(|report| panic!("expected a preview, got:\n{report}"));
+    assert!(!preview.ballot_styles.is_empty());
+    preview
+        .ballot_styles
+        .iter()
+        .map(|style| {
+            style.election_event_presentation.as_ref().and_then(
+                |presentation| presentation.contest_encryption_policy.clone(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn an_event_that_names_no_contest_encryption_policy_encrypts_contests_apart() {
+    use crate::ballot::ContestEncryptionPolicy;
+
+    let bundle = built(&sound());
+    assert_eq!(
+        event_presentation(&bundle)["contest_encryption_policy"],
+        json!("single-contest")
+    );
+    assert!(
+        ballot_style_policies(&bundle)
+            .iter()
+            .all(|policy| *policy
+                == Some(ContestEncryptionPolicy::SINGLE_CONTEST))
+    );
+}
+
+#[test]
+fn a_multiple_contests_policy_in_a_continued_presentation_reaches_every_ballot_style(
+) {
+    use crate::ballot::ContestEncryptionPolicy;
+
+    // A workbook carries a presentation longer than a cell can hold in
+    // `presentation` and the `presentation+` columns after it.
+    let whole = r#"{"theme": "dark", "contest_encryption_policy": "multiple-contests"}"#;
+    let (head, tail) = whole.split_at(whole.find("multiple").unwrap());
+    let bundle = built(&with_event_columns(vec![
+        ("presentation", text(head)),
+        ("presentation+", text(tail)),
+    ]));
+
+    let presentation = event_presentation(&bundle);
+    assert_eq!(
+        presentation["contest_encryption_policy"],
+        json!("multiple-contests")
+    );
+    assert_eq!(presentation["theme"], json!("dark"));
+    assert!(ballot_style_policies(&bundle)
+        .iter()
+        .all(|policy| *policy
+            == Some(ContestEncryptionPolicy::MULTIPLE_CONTESTS)));
 }
 
 // -- what a pseudonymous default brings with it ---------------------------

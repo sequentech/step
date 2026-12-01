@@ -99,7 +99,7 @@ pub enum MemberKeyPurpose {
     #[strum(serialize = "step-signing-approval")]
     Approval,
     /// A document the approved payload names by its SHA-256: a
-    /// transmission's EML.
+    /// transmission's EML, or CMS signed attributes binding a PDF revision.
     #[strum(serialize = "step-signing-document")]
     Document,
     /// A PKCS#10 request for the member's own key.

@@ -4,6 +4,7 @@
 
 pub mod admin_public_key;
 pub mod application;
+pub mod application_post;
 pub mod approval_matrix;
 pub mod audit_log;
 pub mod audit_log_export;

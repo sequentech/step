@@ -537,7 +537,7 @@ export const changeLines = (changes: unknown, replaceLabel = "replace"): string[
             const action = change.action === "replace" ? replaceLabel : change.action
             return [safeText(reference), action, channel, provider].filter(Boolean).join(" · ")
         }
-        const subject = ["field", "username", "group", "name", "electionEventId"]
+        const subject = ["field", "username", "group", "name", "electionEventId", "externalId"]
             .map((key) => change[key])
             .filter((v): v is string => typeof v === "string")
             .join(" / ")

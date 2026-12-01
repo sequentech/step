@@ -123,6 +123,7 @@ fn signed_package(reports: Vec<ReportSetting>) -> Vec<u8> {
         ballot_design_digest_algorithm: Default::default(),
         ballot_designs: Vec::new(),
         reports,
+        companion_events: Vec::new(),
     };
     let mut manifest = Manifest {
         format: ManifestFormat::V1,

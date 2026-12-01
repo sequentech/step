@@ -219,7 +219,7 @@ public class MessageOTPAuthenticatorFactory
         new ProviderConfigProperty(
             Utils.MAX_RECEIVER_REUSE,
             "Maximum users with the same Phone/Email",
-            "Maximum number of users using the same Phone Number/Email.",
+            "Maximum number of users using the same Phone Number/Email. Applied when a voter enrolls and when a voter changes their contact. 0 sets no limit.",
             ProviderConfigProperty.STRING_TYPE,
             "1"),
         new ProviderConfigProperty(

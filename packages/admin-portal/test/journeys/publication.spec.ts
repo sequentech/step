@@ -79,6 +79,7 @@ function publicationWorkflow(portal: PortalServices) {
         executed_by_user: IDS.voter,
     })
     portal.settings.QUERY_POLL_INTERVAL_MS = 100
+    portal.settings.QUERY_FAST_POLL_INTERVAL_MS = 100
     portal.graphql.on("sequent_backend_election_event", () => ({
         data: {
             sequent_backend_election_event: [event()],

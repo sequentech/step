@@ -192,3 +192,16 @@ export const DisplayBallotLocator: Story = {
         },
     },
 }
+
+/** No website for this ballot, so there is no Ballot Website link at any width. */
+export const WithoutWebsite: Story = {
+    args: {
+        isActive: true,
+        isOpen: true,
+        title: "Executive Board",
+        hasVoted: false,
+        electionDates: {
+            first_started_at: "2025-10-29T14:00:00.000Z",
+        },
+    },
+}

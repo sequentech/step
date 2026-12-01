@@ -28,6 +28,7 @@ use crate::types::scheduled_event::{
     generate_manage_date_task_name, EventProcessors,
 };
 use serde_json::{json, Value};
+use std::collections::{btree_map::Entry, BTreeMap};
 use std::str::FromStr;
 use strum::IntoEnumIterator;
 use strum_macros::EnumString;
@@ -161,7 +162,9 @@ impl Builder<'_> {
         self.check_csv_headers(&columns, "Voters");
 
         let mut rows: Vec<Vec<String>> = Vec::new();
-        let mut seen: Vec<(String, usize)> = Vec::new();
+        // An index, not a list: every voter is checked against all the earlier
+        // ones, so a list makes the census build quadratic in its size.
+        let mut seen: BTreeMap<String, usize> = BTreeMap::new();
 
         for row in &sheet.rows {
             let Some(username) = self.require_unique(
@@ -1042,7 +1045,7 @@ impl Builder<'_> {
         row: &Row,
         column: &str,
         missing: &str,
-        seen: &mut Vec<(String, usize)>,
+        seen: &mut BTreeMap<String, usize>,
     ) -> Option<String> {
         let value = match row.get(column).map(value_as_text) {
             Some(value) if !value.is_empty() => value,
@@ -1056,14 +1059,24 @@ impl Builder<'_> {
             }
         };
 
-        if let Some((_, earlier)) = seen.iter().find(|(id, _)| id == &value) {
-            let message =
-                format!("{column} '{value}' is already used by row {earlier}");
-            self.problem(row.origin(Some(column)), Code::DuplicateId, message);
-            return None;
+        match seen.entry(value.clone()) {
+            Entry::Occupied(earlier) => {
+                let message = format!(
+                    "{column} '{value}' is already used by row {}",
+                    earlier.get()
+                );
+                self.problem(
+                    row.origin(Some(column)),
+                    Code::DuplicateId,
+                    message,
+                );
+                None
+            }
+            Entry::Vacant(slot) => {
+                slot.insert(row.number);
+                Some(value)
+            }
         }
-        seen.push((value.clone(), row.number));
-        Some(value)
     }
 
     /// Both CSV importers reject headers outside their `HEADER_RE`.

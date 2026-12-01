@@ -38,80 +38,215 @@ export const signedDeliveryVersion = async (file: File): Promise<number | undefi
     return bytes[MAGIC.length]
 }
 
-export const SERVER_UNWRAP_PATH = "/configuration-package-intake/unwrap"
-
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"])
 
-/** Where the transfer password may be sent: HTTPS, or plain HTTP to this
- * machine only. Never plain HTTP to any other host. */
-export const passwordTransportAllowed = (url: URL): boolean =>
-    url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname))
+/** Only the installation-configured Hasura GraphQL URL; never a new hostname
+ * from a package, an upload reply or a redirect. Permit HTTP only on loopback. */
+export const secureUnwrapEndpoint = (
+    endpoint: string | undefined,
+    secure: boolean = globalThis.isSecureContext === true,
+    origin: string = globalThis.location?.origin ?? ""
+): URL | undefined => {
+    if (!secure || !endpoint?.trim()) return
+    try {
+        const portal = new URL(origin)
+        const target = new URL(endpoint, portal)
+        const allowed = (url: URL) =>
+            url.protocol === "https:" ||
+            (url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname))
+        if (
+            allowed(portal) &&
+            allowed(target) &&
+            (portal.protocol !== "https:" || target.protocol === "https:") &&
+            !target.username &&
+            !target.password &&
+            !target.search &&
+            !target.hash &&
+            target.pathname.endsWith("/v1/graphql")
+        ) {
+            return target
+        }
+    } catch {
+        // A malformed installation endpoint is not a fallback.
+    }
+}
 
 export type ServerUnwrapReply =
     | {ok: true; sha256: string}
     | {ok: false; reason: "insecure" | "decrypt" | "mismatch" | "refused" | "unavailable"}
 
-/**
- * Ask Harvest to unwrap an encrypted package already in protected staging.
- * Same origin and direct: never a GraphQL request, so the transfer password
- * is never a logged variable, and the decrypted credentials never come back.
- */
-export const unwrapOnServer = async (
+export interface PackageUnwrapRecipient {
+    kty: string
+    crv: string
+    kid: string
+    x: string
+    y: string
+}
+
+const UNWRAP_TYPE = "sequent-configuration-package-unlock+jwe"
+const COORDINATE = /^[A-Za-z0-9_-]{43}$/
+const COMPACT_JWE = /^[A-Za-z0-9_-]+\.\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/
+declare const transferBrand: unique symbol
+export type SealedPackageTransfer = string & {[transferBrand]: true}
+
+/** Use the fresh recipient issued for precisely this protected upload. */
+export const sealPackageTransfer = async (
+    recipient: PackageUnwrapRecipient,
     documentId: string,
     password: string,
+    expectedSha256?: string
+): Promise<SealedPackageTransfer> => {
+    if (
+        recipient.kty !== "EC" ||
+        recipient.crv !== "P-256" ||
+        recipient.kid !== documentId ||
+        !COORDINATE.test(recipient.x) ||
+        !COORDINATE.test(recipient.y)
+    ) {
+        throw new Error("Invalid configuration package recipient")
+    }
+
+    const passwordBytes = new TextEncoder().encode(password)
+    if (passwordBytes.length > 1024 || !password.trim()) {
+        passwordBytes.fill(0)
+        throw new Error("Invalid configuration package transfer password")
+    }
+    try {
+        // Encoding UTF-8 keeps even an input of 1,024 control bytes
+        // comfortably within the action's bounded body.
+        let binaryPassword = ""
+        for (let i = 0; i < passwordBytes.length; i++)
+            binaryPassword += String.fromCharCode(passwordBytes[i])
+        const password_b64 = btoa(binaryPassword)
+            .replace(/\+/g, "-")
+            .replace(/\//g, "_")
+            .replace(/=+$/, "")
+        const privateTransfer = new TextEncoder().encode(
+            JSON.stringify({
+                document_id: documentId,
+                password_b64,
+                expected_sha256: expectedSha256,
+            })
+        )
+        try {
+            // Load JOSE only for V2 and never pass through extra JWK fields.
+            const {CompactEncrypt, importJWK} = await import("jose")
+            const publicKey = await importJWK(
+                {
+                    kty: "EC",
+                    crv: "P-256",
+                    x: recipient.x,
+                    y: recipient.y,
+                },
+                "ECDH-ES"
+            )
+            const transfer = await new CompactEncrypt(privateTransfer)
+                .setProtectedHeader({
+                    typ: UNWRAP_TYPE,
+                    alg: "ECDH-ES",
+                    enc: "A256GCM",
+                    kid: documentId,
+                })
+                .encrypt(publicKey)
+            if (transfer.length > 7000 || !COMPACT_JWE.test(transfer))
+                throw new Error("Invalid sealed configuration package transfer")
+            return transfer as SealedPackageTransfer
+        } finally {
+            privateTransfer.fill(0)
+        }
+    } finally {
+        passwordBytes.fill(0)
+    }
+}
+
+// A plain fetch, not Apollo: avoid cache or automatic replay even for the
+// encrypted transfer. Only ciphertext enters the GraphQL mutation.
+const UNWRAP_MUTATION = `
+    mutation UnwrapConfigurationPackage(
+        $documentId: String!
+        $sealedTransfer: String!
+    ) {
+        unwrap_configuration_package(
+            document_id: $documentId
+            sealed_transfer: $sealedTransfer
+        ) {
+            sha256
+            failure
+        }
+    }
+`
+
+/** Ask Hasura to make one synchronous internal request to Harvest. The
+ * decrypted package, credential sidecar and password never come back. */
+export const unwrapOnServer = async (
+    hasuraUrl: string | undefined,
+    documentId: string,
+    sealedTransfer: SealedPackageTransfer,
     token: string | undefined,
     signal: AbortSignal,
     fetchImpl: typeof fetch = (...args) => fetch(...args),
     secure: boolean = globalThis.isSecureContext === true,
-    origin: string = globalThis.location?.origin ?? "",
-    // The operator's optional SHA-256 of the inner signed ZIP: the server
-    // refuses a mismatch before anything is staged.
-    expectedSha256?: string
+    origin: string = globalThis.location?.origin ?? ""
 ): Promise<ServerUnwrapReply> => {
-    let target: URL
-    try {
-        target = new URL(SERVER_UNWRAP_PATH, origin)
-    } catch {
-        return {ok: false, reason: "insecure"}
-    }
-    if (!secure || !passwordTransportAllowed(target)) return {ok: false, reason: "insecure"}
+    const target = secureUnwrapEndpoint(hasuraUrl, secure, origin)
+    if (!target) return {ok: false, reason: "insecure"}
     if (!token) return {ok: false, reason: "refused"}
-    let response: Response
+    if (sealedTransfer.length > 7000 || !COMPACT_JWE.test(sealedTransfer))
+        return {ok: false, reason: "decrypt"}
     try {
-        response = await fetchImpl(target.toString(), {
+        const response = await fetchImpl(target.href, {
             method: "POST",
             headers: {
                 "Authorization": `Bearer ${token}`,
                 "Content-Type": "application/json",
+                "x-hasura-role": "tenant-write",
             },
-            body: JSON.stringify(
-                expectedSha256
-                    ? {document_id: documentId, password, expected_sha256: expectedSha256}
-                    : {document_id: documentId, password}
-            ),
-            // Bearer only: no cookies, and no cross-origin target.
+            body: JSON.stringify({
+                operationName: "UnwrapConfigurationPackage",
+                query: UNWRAP_MUTATION,
+                variables: {documentId, sealedTransfer},
+            }),
             credentials: "omit",
-            mode: "same-origin",
             cache: "no-store",
-            // Never follow a redirect: the password goes to this exact URL or nowhere.
             redirect: "error",
+            referrerPolicy: "no-referrer",
             signal,
         })
+        if (response.status === 401 || response.status === 403)
+            return {ok: false, reason: "refused"}
+        if (!response.ok) return {ok: false, reason: "unavailable"}
+        const {
+            data,
+            errors,
+        }: {
+            data?: {unwrap_configuration_package?: {sha256?: unknown; failure?: unknown}}
+            errors?: {extensions?: {code?: unknown}}[]
+        } = await response.json()
+        // Never expose Hasura messages: some server or proxy errors can
+        // describe an offending input. Only closed categories reach the UI.
+        if (errors?.length) {
+            const code = errors[0]?.extensions?.code
+            return {
+                ok: false,
+                reason:
+                    code === "access-denied" || code === "invalid-jwt" ? "refused" : "unavailable",
+            }
+        }
+        const result = data?.unwrap_configuration_package
+        if (
+            result?.failure === null &&
+            typeof result.sha256 === "string" &&
+            /^[a-f0-9]{64}$/.test(result.sha256)
+        ) {
+            return {ok: true, sha256: result.sha256}
+        }
+        const reason = result?.failure
+        if (reason === "decrypt" || reason === "mismatch" || reason === "refused")
+            return {ok: false, reason}
     } catch {
-        return {ok: false, reason: "unavailable"}
+        // Includes network errors, malformed JSON and attempted redirects.
     }
-    if (response.status === 409) return {ok: false, reason: "mismatch"}
-    if (response.status === 400) return {ok: false, reason: "decrypt"}
-    if (!response.ok)
-        return {ok: false, reason: response.status === 403 ? "refused" : "unavailable"}
-    try {
-        const body: {sha256?: unknown} = await response.json()
-        return typeof body.sha256 === "string" && /^[a-f0-9]{64}$/.test(body.sha256)
-            ? {ok: true, sha256: body.sha256}
-            : {ok: false, reason: "unavailable"}
-    } catch {
-        return {ok: false, reason: "unavailable"}
-    }
+    return {ok: false, reason: "unavailable"}
 }
 
 export const unlockSignedDelivery = (

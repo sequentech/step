@@ -348,6 +348,8 @@ const englishTranslation = {
             copyBallotId: "Copy ballot ID",
             ballotIdCopied: "Ballot ID copied",
             ballotIdCopyError: "Could not copy ballot ID",
+            copyBallotIdShort: "Copy",
+            ballotIdCopiedShort: "Copied",
             reviewScreenHelpDialog: {
                 title: "About the review screen",
                 content: "This screen lets you review your selections before casting your ballot",

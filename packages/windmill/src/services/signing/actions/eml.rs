@@ -243,6 +243,17 @@ impl DocumentSigner for DocumentSigners {
             .await
     }
 
+    async fn sign_server_held_pdf(
+        &self,
+        hasura_transaction: &Transaction<'_>,
+        request: &SigningRequestRow,
+        input: super::super::pdf::ServerHeldPdfApproval<'_>,
+    ) -> SigningResult<super::super::pdf::ServerHeldPdfSignature> {
+        self.of(request.action.document())
+            .sign_server_held_pdf(hasura_transaction, request, input)
+            .await
+    }
+
     async fn server_held_refusal(
         &self,
         hasura_transaction: &Transaction<'_>,

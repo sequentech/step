@@ -2604,6 +2604,7 @@ const dutchTranslation: TranslationType = {
                 "tally-results-read": "Telresultaten Lezen",
                 "publish-read": "Publicatie Lezen",
                 "publish-write": "Publicatie Bewerken",
+                "publish-election-write": "Een Verkiezing Publiceren",
                 "publish-results-read": "Resultatenpublicatie Lezen",
                 "publish-results-write": "Resultatenpublicatie Bewerken",
                 "logs-read": "Logs Lezen",
@@ -6098,6 +6099,7 @@ const dutchTranslation: TranslationType = {
                 off: "Uit",
                 openRequest: "Het ondertekeningsverzoek openen",
                 downloadSigned: "Ondertekende pdf downloaden",
+                downloadReportPdf: "Rapport als pdf downloaden",
                 print: "Afdrukken",
                 transmit: "Resultaten verzenden",
                 sendTo: "Verzenden naar {{count}} bestemmingen",
@@ -6123,6 +6125,11 @@ const dutchTranslation: TranslationType = {
                 loadError:
                     "De verzoeken die op handtekeningen wachten, konden niet worden geladen.",
                 signedByYou: "Door u ondertekend",
+                open: "Openen",
+                postNotice:
+                    "{{action}} wacht op handtekeningen ({{count}} van {{total}}, code {{code}}).",
+                postNoticeSigned:
+                    "{{action}} wacht op de andere handtekeningen ({{count}} van {{total}}, code {{code}}). U hebt ondertekend.",
             },
             notes: {
                 afterApproval: "Na goedkeuring",

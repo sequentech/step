@@ -303,6 +303,8 @@ const frenchTranslation: TranslationType = {
             copyBallotId: "Copier l’identifiant du bulletin",
             ballotIdCopied: "Identifiant du bulletin copié",
             ballotIdCopyError: "Impossible de copier l’identifiant du bulletin",
+            copyBallotIdShort: "Copier",
+            ballotIdCopiedShort: "Copié",
             reviewScreenHelpDialog: {
                 title: "À propos de l'écran de révision",
                 content: "Cet écran vous permet de réviser vos sélections avant de voter.",

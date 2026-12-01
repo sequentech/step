@@ -543,3 +543,122 @@ async fn ballot_publication_routes_answer_500_when_the_database_is_unreachable()
     assert_eq!(status, Status::InternalServerError);
     assert!(message.contains("Connection refused"), "{message}");
 }
+
+/// A generated publication of one election only, as publishing that
+/// election's own configuration records it.
+async fn election_publication(
+    pool: &deadpool_postgres::Pool,
+    event: &Event,
+    election: &str,
+) -> String {
+    let tenant = uuid::Uuid::parse_str(&event.tenant_id).unwrap();
+    let election_event =
+        uuid::Uuid::parse_str(&event.election_event_id).unwrap();
+    let election = uuid::Uuid::parse_str(election).unwrap();
+    let id = uuid::Uuid::new_v4();
+    let annotations = serde_json::json!({
+        windmill::domain::publication_files::FILES_ANNOTATION:
+            windmill::domain::publication_files::publication_root(tenant, election_event, id, uuid::Uuid::new_v4())
+    });
+    trusted_seed(pool,
+        "INSERT INTO sequent_backend.ballot_publication
+        (id,tenant_id,election_event_id,is_generated,election_id,election_ids,published_at,annotations)
+        VALUES ($1,$2,$3,true,$4,ARRAY[$4]::uuid[],now(),$5)",
+        &[&id,&tenant,&election_event,&election,&annotations],
+    ).await;
+    id.to_string()
+}
+
+/// Holds `publish-election-write`, not `publish-write`, and reaches the
+/// elections labelled `label`.
+fn election_publisher(event: &Event, label: &str) -> Claims {
+    Claims::new(&event.tenant_id, USER_ID)
+        .roles([Permissions::PUBLISH_ELECTION_WRITE])
+        .permission_labels(&[label])
+}
+
+async fn publish_as<'c>(
+    client: &'c Client,
+    claims: &Claims,
+    event: &Event,
+    ballot_publication_id: &str,
+) -> LocalResponse<'c> {
+    post(
+        client,
+        "/publish-ballot",
+        claims,
+        &json!({
+            "election_event_id": event.election_event_id,
+            "ballot_publication_id": ballot_publication_id,
+        }),
+    )
+    .await
+}
+
+#[rocket::async_test]
+async fn an_election_publisher_publishes_its_own_elections_publication() {
+    let services = Services::on_test_database().await;
+    let client = services.client().await;
+    let event = rows::event(&services.hasura).await;
+    let election = event.labelled_election(&services.hasura, "post-a").await;
+    let publication =
+        election_publication(&services.hasura, &event, &election).await;
+
+    let claims = election_publisher(&event, "post-a");
+    assert_eq!(
+        json(publish_as(&client, &claims, &event, &publication).await).await,
+        (Status::Ok, json!({ "ballot_publication_id": publication }))
+    );
+}
+
+#[rocket::async_test]
+async fn an_election_publisher_cannot_publish_the_whole_election_event() {
+    let services = Services::on_test_database().await;
+    let client = services.client().await;
+    let event = rows::event(&services.hasura).await;
+    event.labelled_election(&services.hasura, "post-a").await;
+    let publication =
+        generated_publication(&services.hasura, &event, true).await;
+
+    let claims = election_publisher(&event, "post-a");
+    let response = publish_as(&client, &claims, &event, &publication).await;
+    assert_eq!(response.status(), Status::Forbidden);
+    assert!(services.ledger.tasks().is_empty());
+}
+
+#[rocket::async_test]
+async fn an_election_publisher_cannot_publish_another_posts_publication() {
+    let services = Services::on_test_database().await;
+    let client = services.client().await;
+    let event = rows::event(&services.hasura).await;
+    let other = event.labelled_election(&services.hasura, "post-b").await;
+    let publication =
+        election_publication(&services.hasura, &event, &other).await;
+
+    let claims = election_publisher(&event, "post-a");
+    let response = publish_as(&client, &claims, &event, &publication).await;
+    assert_ne!(response.status(), Status::Ok);
+    assert!(services.ledger.tasks().is_empty());
+}
+
+#[rocket::async_test]
+async fn an_election_publisher_cannot_generate_the_whole_election_events_publication(
+) {
+    let services = Services::on_test_database().await;
+    let client = services.client().await;
+    let event = rows::event(&services.hasura).await;
+    event.labelled_election(&services.hasura, "post-a").await;
+
+    let claims = election_publisher(&event, "post-a")
+        .acr(&Permissions::GOLD.to_string())
+        .auth_time(Utc::now().timestamp());
+    let response = post(
+        &client,
+        "/generate-ballot-publication",
+        &claims,
+        &json!({"election_event_id": event.election_event_id}),
+    )
+    .await;
+    assert_eq!(response.status(), Status::Unauthorized);
+    assert!(publication_rows(&services, &event).await.is_empty());
+}

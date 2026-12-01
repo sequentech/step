@@ -28,6 +28,7 @@ import {ResourceListStyles} from "@/components/styles/ResourceListStyles"
 import {Action, ActionsColumn} from "@/components/ActionButons"
 import {ResetFilters} from "@/components/ResetFilters"
 import {AuthContext} from "@/providers/AuthContextProvider"
+import {SettingsContext} from "@/providers/SettingsContextProvider"
 import {VotingStatusChannel} from "@/gql/graphql"
 import {IElectionPresentation, IElectionStatus, IChannelButtonInfo} from "@sequentech/ui-core"
 import {usePublishPermissions} from "./usePublishPermissions"
@@ -90,6 +91,7 @@ export const PublishList: React.FC<TPublishList> = ({
     const {t} = useTranslation()
     const authContext = useContext(AuthContext)
     const {isGoldUser, reauthWithGold} = authContext
+    const {globalSettings} = useContext(SettingsContext)
 
     const {canReadPublish, canPublishCreate, showPublishPreview, showPublishView} =
         usePublishPermissions()
@@ -174,6 +176,7 @@ export const PublishList: React.FC<TPublishList> = ({
                     />
                 }
                 resource="sequent_backend_ballot_publication"
+                queryOptions={{refetchInterval: globalSettings.QUERY_POLL_INTERVAL_MS}}
                 filter={
                     electionId
                         ? {
@@ -186,7 +189,18 @@ export const PublishList: React.FC<TPublishList> = ({
                 }
                 sort={{field: "created_at", order: "DESC"}}
                 filters={filters}
-                sx={{flexGrow: 2}}
+                sx={{
+                    "flexGrow": 2,
+                    "minWidth": 0,
+                    // The history table's own width must not widen the panel or
+                    // the toolbar: the table scrolls inside its card instead.
+                    "& .RaList-main": {minWidth: 0},
+                    "& .RaList-actions": {flexWrap: "wrap", minWidth: 0},
+                    // With no filter shown, the empty filter form shares the
+                    // buttons' line instead of taking a blank line above them.
+                    "& .RaList-actions > form": {flex: "0 1 auto"},
+                    "& .RaList-content": {overflowX: "auto", contain: "inline-size"},
+                }}
                 empty={<Empty />}
                 disableSyncWithLocation
             >

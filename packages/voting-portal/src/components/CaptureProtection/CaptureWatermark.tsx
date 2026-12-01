@@ -38,7 +38,13 @@ export const CaptureWatermark: React.FC = () => {
     const textLength = Math.max(text.length, 1) * CHARACTER_WIDTH
     const width = textLength + GAP
     const line = (x: number, y: number) => (
-        <text x={x} y={y} textLength={textLength} lengthAdjust="spacingAndGlyphs">
+        <text
+            className="capture-watermark-text"
+            x={x}
+            y={y}
+            textLength={textLength}
+            lengthAdjust="spacingAndGlyphs"
+        >
             {text}
         </text>
     )
@@ -50,15 +56,21 @@ export const CaptureWatermark: React.FC = () => {
             aria-hidden="true"
             focusable="false"
         >
-            <defs>
+            <defs className="capture-watermark-defs">
                 <pattern
+                    className="capture-watermark-pattern"
                     id={PATTERN_ID}
                     width={width}
                     height={ROW_HEIGHT * 2}
                     patternUnits="userSpaceOnUse"
                     patternTransform="rotate(-30)"
                 >
-                    <g fill="currentColor" fontSize={FONT_SIZE} fontWeight={600}>
+                    <g
+                        className="capture-watermark-lines"
+                        fill="currentColor"
+                        fontSize={FONT_SIZE}
+                        fontWeight={600}
+                    >
                         {line(0, ROW_HEIGHT / 2)}
                         {/* The second row is offset by half a line; the copy on the left
                             completes the part the tile's right edge cuts off. */}
@@ -67,7 +79,12 @@ export const CaptureWatermark: React.FC = () => {
                     </g>
                 </pattern>
             </defs>
-            <rect width="100%" height="100%" fill={`url(#${PATTERN_ID})`} />
+            <rect
+                className="capture-watermark-fill"
+                width="100%"
+                height="100%"
+                fill={`url(#${PATTERN_ID})`}
+            />
         </Layer>
     )
 }

@@ -34,6 +34,7 @@ import {
     storeFacing,
     storedFacing,
     watchFrame,
+    watchFrameField,
 } from "../scanovate/camera"
 import {ACTION_PARAM, CaptureAction} from "../scanovate/form"
 import type {ScanovatePageProps} from "../scanovate/pageProps"
@@ -184,9 +185,11 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
     const attemptsUsed = scanovate.attemptsLeft < scanovate.maxAttempts
     const ownOrigin = (url: string) => canChooseCamera(url, window.location.href)
     // Only the document scan picks a side, and only a page of this origin can
-    // be told which. The face check opens the front camera by itself, and its
-    // page is left as it is: it looks for changes to how the camera is opened.
+    // be told which. The face check opens the front camera by itself, and how
+    // it opens it is left as it is: its page looks for changes to that. Its
+    // camera is only zoomed in to a normal field, as the document scan's is.
     const cameraChoice = state.stage === CaptureStage.Document && ownOrigin(service.url)
+    const faceField = state.stage === CaptureStage.Face && ownOrigin(service.url)
     // Pages of this origin follow each other in one frame: Safari remembers
     // that the voter allowed the camera for the frame that asked, and a new
     // frame for the face check has it ask the voter again.
@@ -212,6 +215,7 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
                 // The document page's layout does not always follow a turn of
                 // the device by itself. Only a page of this origin can be asked.
                 laidOutAgain={cameraChoice}
+                normalField={faceField}
             />
             {cameraChoice && cameras > 1 && (
                 <CameraSwitch
@@ -339,8 +343,18 @@ function ScanovateFrame(props: {
     facing?: CameraFacing
     // Whether to have the page lay itself out again after the device is turned.
     laidOutAgain?: boolean
+    // Whether to zoom an ultra wide front camera the page opens in to a normal field.
+    normalField?: boolean
 }) {
-    const {frameRef: ref, url, title, dispatch, facing, laidOutAgain = false} = props
+    const {
+        frameRef: ref,
+        url,
+        title,
+        dispatch,
+        facing,
+        laidOutAgain = false,
+        normalField = false,
+    } = props
     // The page the frame starts with; later ones are opened in it.
     const [first] = useState(url)
     const shown = useRef({url, facing})
@@ -364,6 +378,11 @@ function ScanovateFrame(props: {
         if (!laidOutAgain || ref.current === null) return
         return keepLaidOut(ref.current)
     }, [laidOutAgain, ref])
+
+    useEffect(() => {
+        if (!normalField || ref.current === null) return
+        return watchFrameField(ref.current)
+    }, [normalField, ref])
 
     useEffect(() => {
         const listen = (event: MessageEvent) => {

@@ -8,7 +8,8 @@
 //! payload names its document's SHA-256, checked against the stored bytes
 //! before anyone signs; the member's first document signature certifies
 //! their key, and a transmission's members sign its EML too. A disabled key
-//! signs nothing more, and the waiting requests it signed end.
+//! signs nothing more, and the waiting requests it signed end. A tenant that
+//! requires a signing device takes no server-held signature.
 
 #[path = "support/member_keys.rs"]
 mod member_keys;
@@ -464,6 +465,78 @@ async fn refused_signatures_are_logged_and_sign_nothing() {
     assert!(executor.runs().is_empty());
 }
 
+/// Promotes the world's tenant to device signing: one-way, committed, in a
+/// statement of its own so the policy's exclusive lock is its first lock.
+async fn promote(w: &World) {
+    w.execute(
+        "INSERT INTO sequent_backend.operational_signing_required_tenant (tenant_id) VALUES ($1)",
+        &[&w.tenant],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_tenant_that_requires_a_signing_device_takes_no_server_held_signature() {
+    let w = world("server-held-device").await;
+    w.rule(ACTION, 2, RequesterSigning::NotAllowed, None).await;
+    let executor = executor();
+    let services = services(FakeVerifier::knowing(&[]), vec![executor.clone()]);
+    let keys = FakeKeys::default();
+    let request = w
+        .start(
+            &caller("operator", &[], &[&w.label]),
+            ACTION,
+            subject(1),
+            at(0),
+        )
+        .await;
+    let (maria, jose) = (w.signer("maria", ACTION), w.signer("jose", ACTION));
+
+    // In legacy-p12, a server-held key signs.
+    let first = sign(
+        &w,
+        &services,
+        &keys,
+        &maria,
+        request.id,
+        signed_in(10, at(1)),
+        at(1),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        (first.status, first.count),
+        (SigningRequestStatus::Waiting, 1)
+    );
+
+    // Once the tenant requires a signing device, it signs nothing, like a
+    // certificate file, whether or not the request exists.
+    promote(&w).await;
+    for id in [request.id, Uuid::new_v4()] {
+        let refused = sign(&w, &services, &keys, &jose, id, signed_in(10, at(2)), at(2)).await;
+        assert!(
+            matches!(
+                &refused,
+                Err(SigningError::Forbidden(message))
+                    if message == "This signing method is not allowed for the tenant."
+            ),
+            "{refused:?}"
+        );
+    }
+
+    assert_eq!(keys.created(), ["maria"]);
+    assert_eq!(keys.signed().len(), 1);
+    let approvals = w.approvals(request.id).await;
+    assert_eq!(approvals.len(), 1);
+    assert_eq!(approvals[0].user_id, "maria");
+    assert_eq!(
+        w.request(request.id).await.status,
+        SigningRequestStatus::Waiting
+    );
+    assert!(refusal_checks(&w).await.is_empty());
+    assert!(executor.runs().is_empty());
+}
+
 #[tokio::test]
 async fn a_signature_that_does_not_verify_under_the_members_key_records_nothing() {
     let w = world("madrid-pe").await;
@@ -551,7 +624,7 @@ const PDF_ACTIONS: [SigningAction; 2] = [
 /// The members' keys sign the reports and the election returns by their
 /// SHA-256, on an event that requires signatures for every action.
 #[tokio::test]
-async fn server_held_keys_sign_a_document_by_its_hash() {
+async fn server_held_keys_sign_both_the_document_and_the_payload_that_names_it() {
     for action in PDF_ACTIONS {
         let w = world("madrid-pe").await;
         w.require_every_rule(2).await;
@@ -589,7 +662,10 @@ async fn server_held_keys_sign_a_document_by_its_hash() {
         let id = Some(request.id.to_string());
         let expected: Vec<_> = ["maria", "jose"]
             .into_iter()
-            .map(|user| (user.to_string(), MemberKeyPurpose::Approval, id.clone()))
+            .flat_map(|user| {
+                [MemberKeyPurpose::Approval, MemberKeyPurpose::Document]
+                    .map(|purpose| (user.to_string(), purpose, id.clone()))
+            })
             .collect();
         assert_eq!(keys.signed(), expected, "{action}");
         let stored = member_keys(&w).await;
@@ -598,7 +674,7 @@ async fn server_held_keys_sign_a_document_by_its_hash() {
             let approval = approvals.iter().find(|a| &a.user_id == user).unwrap();
             assert!(approval.is_server_held());
             assert_eq!(approval.pdf_cms, None);
-            assert_eq!(approval.document_signature, None);
+            assert!(approval.document_signature.is_some());
             assert!(verifies(
                 point,
                 payload.as_bytes(),
@@ -608,11 +684,11 @@ async fn server_held_keys_sign_a_document_by_its_hash() {
 
         // The log names the document each key signed.
         for (_, details) in w.entries("SigningRequestSigned").await {
-            assert_eq!(
-                details["document_signature"],
-                json!({"kind": "pdf", "sha256": sha("document")}),
-                "{action}"
-            );
+            let document = &details["document_signature"];
+            assert_eq!(document["kind"], json!("pdf"), "{action}");
+            assert_eq!(document["sha256"], json!(sha("document")), "{action}");
+            assert_eq!(document["cms_sha256"].as_str().unwrap().len(), 64);
+            assert!(document["revision"].as_i64().unwrap() > 0);
         }
         w.assert_two_entries_per_step().await;
     }

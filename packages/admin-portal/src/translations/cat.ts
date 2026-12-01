@@ -2602,6 +2602,7 @@ const catalanTranslation: TranslationType = {
                 "tally-results-read": "Llegir Resultats de Recompte",
                 "publish-read": "Llegir Publicació",
                 "publish-write": "Editar Publicació",
+                "publish-election-write": "Publicar una Elecció",
                 "publish-results-read": "Llegir Publicació de Resultats",
                 "publish-results-write": "Editar Publicació de Resultats",
                 "logs-read": "Llegir Registres",
@@ -6084,6 +6085,7 @@ const catalanTranslation: TranslationType = {
                 off: "Desactivada",
                 openRequest: "Obrir la sol·licitud de signatura",
                 downloadSigned: "Baixar el PDF signat",
+                downloadReportPdf: "Baixar el PDF de l’informe",
                 print: "Imprimir",
                 transmit: "Transmetre resultats",
                 sendTo: "Enviar a {{count}} destins",
@@ -6108,6 +6110,10 @@ const catalanTranslation: TranslationType = {
                 empty: "No hi ha res pendent de la vostra signatura.",
                 loadError: "No s'han pogut carregar les sol·licituds que esperen signatures.",
                 signedByYou: "Signada per vós",
+                open: "Obrir",
+                postNotice: "{{action}} espera signatures ({{count}} de {{total}}, codi {{code}}).",
+                postNoticeSigned:
+                    "{{action}} espera la resta de signatures ({{count}} de {{total}}, codi {{code}}). Vós ja heu signat.",
             },
             notes: {
                 afterApproval: "Després de l'aprovació",

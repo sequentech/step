@@ -304,6 +304,8 @@ const dutchTranslation: TranslationType = {
             copyBallotId: "Stembiljet-ID kopiëren",
             ballotIdCopied: "Stembiljet-ID gekopieerd",
             ballotIdCopyError: "Stembiljet-ID kon niet worden gekopieerd",
+            copyBallotIdShort: "Kopiëren",
+            ballotIdCopiedShort: "Gekopieerd",
             reviewScreenHelpDialog: {
                 title: "Over het controlescherm",
                 content:
