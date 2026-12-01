@@ -3904,6 +3904,13 @@ const basqueTranslation: TranslationType = {
                     "Zirriborro hau diseinua berrikusteko baino ez da. Oraindik ez du hauteskunde-gako ofizialik: hautesleek ezin dute jaso, eta ezin da ezer eman, ireki edo zenbatu gakoen zeremoniaren ondoren argitaratu arte.",
                 notPublished:
                     "Zirriborro hau ez dago argitaratuta: hautesleek ezin dute jaso argitaratu arte.",
+                designPublish: "Argitaratu diseinua (ez da bozkatzeko)",
+                designPublishedTitle: "Diseinua argitaratuta — ez da bozkatzeko",
+                designPublished:
+                    "Onartutako diseinua argitaratutzat erregistratzen da gakoen zeremoniaren aurretik. Hautesleek ezin dute jaso, eta ezin da ezer eman, ireki edo zenbatu gako egiaztatuekin argitaratu arte.",
+                designPublishWaiting:
+                    "Diseinuaren argitalpenak {{count}} sinadura itxaroten ditu ({{code}} eskaera).",
+                designPublishFailed: "Ezin izan da diseinua argitaratu.",
             },
             skippedElections: {
                 dismiss: "Baztertu",

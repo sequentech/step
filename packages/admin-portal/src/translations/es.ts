@@ -4305,6 +4305,13 @@ const spanishTranslation: TranslationType = {
                     "Este borrador es solo para revisar el diseño. Aún no tiene claves electorales oficiales: los votantes no pueden recibirlo y nada se puede emitir, abrir ni escrutar hasta que se publique tras la ceremonia de claves.",
                 notPublished:
                     "Este borrador no está publicado: los votantes no pueden recibirlo hasta que se publique.",
+                designPublish: "Publicar el diseño (no apto para votar)",
+                designPublishedTitle: "Diseño publicado — no apto para votar",
+                designPublished:
+                    "El diseño aprobado queda registrado como publicado antes de la ceremonia de claves. Los votantes no pueden recibirlo y nada se puede emitir, abrir ni escrutar hasta que se publique con claves verificadas.",
+                designPublishWaiting:
+                    "La publicación del diseño espera {{count}} firmas (solicitud {{code}}).",
+                designPublishFailed: "No se pudo publicar el diseño.",
             },
             skippedElections: {
                 dismiss: "Descartar",

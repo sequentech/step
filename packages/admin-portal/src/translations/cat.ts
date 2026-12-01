@@ -3928,6 +3928,13 @@ const catalanTranslation: TranslationType = {
                     "Aquest esborrany només serveix per revisar el disseny. Encara no té claus electorals oficials: els votants no el poden rebre i no es pot emetre, obrir ni escrutar res fins que es publiqui després de la cerimònia de claus.",
                 notPublished:
                     "Aquest esborrany no està publicat: els votants no el poden rebre fins que es publiqui.",
+                designPublish: "Publica el disseny (no apte per votar)",
+                designPublishedTitle: "Disseny publicat — no apte per votar",
+                designPublished:
+                    "El disseny aprovat queda registrat com a publicat abans de la cerimònia de claus. Els votants no el poden rebre i no es pot emetre, obrir ni escrutar res fins que es publiqui amb claus verificades.",
+                designPublishWaiting:
+                    "La publicació del disseny espera {{count}} signatures (sol·licitud {{code}}).",
+                designPublishFailed: "No s'ha pogut publicar el disseny.",
             },
             skippedElections: {
                 dismiss: "Descartar",

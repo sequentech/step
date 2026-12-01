@@ -3947,6 +3947,13 @@ const frenchTranslation: TranslationType = {
                     "Ce brouillon sert uniquement à revoir la conception. Il n'a pas encore de clés électorales officielles : les électeurs ne peuvent pas le recevoir et rien ne peut être déposé, ouvert ni dépouillé avant sa publication après la cérémonie des clés.",
                 notPublished:
                     "Ce brouillon n'est pas publié : les électeurs ne peuvent pas le recevoir avant sa publication.",
+                designPublish: "Publier la conception (pas pour voter)",
+                designPublishedTitle: "Conception publiée — pas pour voter",
+                designPublished:
+                    "La conception approuvée est enregistrée comme publiée avant la cérémonie des clés. Les électeurs ne peuvent pas la recevoir et rien ne peut être déposé, ouvert ni dépouillé avant sa publication avec des clés vérifiées.",
+                designPublishWaiting:
+                    "La publication de la conception attend {{count}} signatures (demande {{code}}).",
+                designPublishFailed: "La conception n'a pas pu être publiée.",
             },
             skippedElections: {
                 dismiss: "Fermer",

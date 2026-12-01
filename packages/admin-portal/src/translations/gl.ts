@@ -3915,6 +3915,13 @@ const galegoTranslation: TranslationType = {
                     "Este borrador é só para revisar o deseño. Aínda non ten claves electorais oficiais: os votantes non poden recibilo e nada se pode emitir, abrir nin escrutar ata que se publique despois da cerimonia de claves.",
                 notPublished:
                     "Este borrador non está publicado: os votantes non poden recibilo ata que se publique.",
+                designPublish: "Publicar o deseño (non apto para votar)",
+                designPublishedTitle: "Deseño publicado — non apto para votar",
+                designPublished:
+                    "O deseño aprobado queda rexistrado como publicado antes da cerimonia de claves. Os votantes non poden recibilo e nada se pode emitir, abrir nin escrutar ata que se publique con claves verificadas.",
+                designPublishWaiting:
+                    "A publicación do deseño agarda {{count}} sinaturas (solicitude {{code}}).",
+                designPublishFailed: "Non se puido publicar o deseño.",
             },
             skippedElections: {
                 dismiss: "Descartar",

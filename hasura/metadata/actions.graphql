@@ -971,6 +971,13 @@ type Mutation {
 }
 
 type Mutation {
+    design_publish_ballot(
+        election_event_id: uuid!
+        ballot_publication_id: uuid!
+    ): DesignPublishBallotOutput
+}
+
+type Mutation {
     render_document_pdf(
         document_id: uuid!
         election_event_id: uuid
@@ -1790,6 +1797,13 @@ type StartTallyOutput {
 
 type PublishBallotOutput {
     ballot_publication_id: uuid!
+    signing_request: SigningRequestSummary
+}
+
+type DesignPublishBallotOutput {
+    ballot_publication_id: uuid!
+    design_published: Boolean!
+    for_voting: Boolean!
     signing_request: SigningRequestSummary
 }
 

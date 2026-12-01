@@ -3946,6 +3946,13 @@ const tagalogTranslation: TranslationType = {
                     "Para lamang sa pagsusuri ng disenyo ang draft na ito. Wala pa itong opisyal na election key: hindi ito matatanggap ng mga botante at walang maiboboto, mabubuksan o mabibilang hangga't hindi ito nailalathala pagkatapos ng key ceremony.",
                 notPublished:
                     "Hindi pa nailalathala ang draft na ito: hindi ito matatanggap ng mga botante hangga't hindi ito nailalathala.",
+                designPublish: "Ilathala ang disenyo (hindi para sa pagboto)",
+                designPublishedTitle: "Nailathala ang disenyo — hindi para sa pagboto",
+                designPublished:
+                    "Naitala bilang nailathala ang inaprubahang disenyo bago ang key ceremony. Hindi ito matatanggap ng mga botante, at walang maiboboto, mabubuksan o mabibilang hangga't hindi ito nailalathala gamit ang mga beripikadong key.",
+                designPublishWaiting:
+                    "Naghihintay ang paglalathala ng disenyo ng {{count}} lagda (kahilingan {{code}}).",
+                designPublishFailed: "Hindi mailathala ang disenyo.",
             },
             skippedElections: {
                 dismiss: "Isara",

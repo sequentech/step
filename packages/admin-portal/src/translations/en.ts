@@ -4420,6 +4420,13 @@ const englishTranslation = {
                     "This draft is for design review only. It has no official election keys yet: voters can't receive it and nothing can be cast, opened or tallied until it is published after the keys ceremony.",
                 notPublished:
                     "This draft isn't published: voters can't receive it until it is published.",
+                designPublish: "Design publish (not for voting)",
+                designPublishedTitle: "Design published — not for voting",
+                designPublished:
+                    "The approved design is recorded as published before the keys ceremony. Voters can't receive it, and nothing can be cast, opened or tallied until it is published with verified keys.",
+                designPublishWaiting:
+                    "Design Publish waits for {{count}} signatures (request {{code}}).",
+                designPublishFailed: "The design couldn't be published.",
             },
             skippedElections: {
                 dismiss: "Dismiss",

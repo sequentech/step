@@ -3926,6 +3926,13 @@ const dutchTranslation: TranslationType = {
                     "Dit concept is alleen voor het beoordelen van het ontwerp. Het heeft nog geen officiële verkiezingssleutels: kiezers kunnen het niet ontvangen en er kan niets worden uitgebracht, geopend of geteld tot het na de sleutelceremonie is gepubliceerd.",
                 notPublished:
                     "Dit concept is niet gepubliceerd: kiezers kunnen het pas ontvangen als het is gepubliceerd.",
+                designPublish: "Ontwerp publiceren (niet om te stemmen)",
+                designPublishedTitle: "Ontwerp gepubliceerd — niet om te stemmen",
+                designPublished:
+                    "Het goedgekeurde ontwerp is vóór de sleutelceremonie als gepubliceerd vastgelegd. Kiezers kunnen het niet ontvangen en er kan niets worden uitgebracht, geopend of geteld tot het met geverifieerde sleutels is gepubliceerd.",
+                designPublishWaiting:
+                    "De ontwerppublicatie wacht op {{count}} handtekeningen (verzoek {{code}}).",
+                designPublishFailed: "Het ontwerp kon niet worden gepubliceerd.",
             },
             skippedElections: {
                 dismiss: "Sluiten",
