@@ -22,7 +22,9 @@ download exports. The admin portal runs their requests with those permissions.
 
 Downloading or rendering a Post's report (its election returns, the report of a Post and country,
 or a signed report) also needs that Post's permission label, as seeing its results does. A tally's archives (the results and PDF archives, and the tally's SQLite and XLSX
-files) hold every Post of the tally, so they need the label of each of those Posts. A user without
+files) hold every Post of the tally, so they need the label of each of those Posts. A PDF rendered
+from a Post's report keeps that Post, so downloading it needs the same label, and a report is
+rendered only with its own tally's settings. A user without
 labels gets the reports and archives of Posts without a label, and the documents of the whole event
 that no tally or Post lists.
 

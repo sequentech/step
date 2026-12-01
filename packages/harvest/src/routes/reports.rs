@@ -39,7 +39,11 @@ use windmill::postgres::reports::Report;
 use windmill::postgres::reports::{get_report_by_type, ReportType};
 use windmill::{
     postgres::{
-        document::get_document, reports::get_report_by_id,
+        document::get_document,
+        rendered_document_source::{
+            bound_tally_session, get_document_tally_session_ids,
+        },
+        reports::get_report_by_id,
         tally_session::get_tally_session_by_id_if_exist,
     },
     services::reports::template_renderer::{
@@ -118,6 +122,9 @@ pub async fn render_document_pdf(
     // downloaded.
     authorize_document_elections(&hasura_transaction, &claims, &found_document)
         .await?;
+    // The PDF is queued for, and stored in, the document's own event (from
+    // its row, never from the request), so it keeps the document's Posts.
+    let event_id = found_document.election_event_id.clone();
 
     if let Some(media_type) = found_document.media_type {
         if "text/html".to_string() != media_type {
@@ -131,6 +138,33 @@ pub async fn render_document_pdf(
             Status::InternalServerError,
             format!("Document {}: missing media type", document_id),
         ));
+    };
+
+    // A tally session gives the render its PDF options only when the rows
+    // the server wrote for the document's tally bind the document to it:
+    // any other session is refused before a task row is written.
+    let tally_session_id = match input.tally_session_id.as_deref() {
+        None => None,
+        Some(requested) => {
+            let derived = match event_id.as_deref() {
+                Some(event_id) => get_document_tally_session_ids(
+                    &hasura_transaction,
+                    &claims.hasura_claims.tenant_id,
+                    event_id,
+                    &found_document.id,
+                )
+                .await
+                .map_err(|e| {
+                    (
+                        Status::InternalServerError,
+                        format!("Error reading the tally sessions: {e:?}"),
+                    )
+                })?,
+                None => Vec::new(),
+            };
+            bound_tally_session(Some(requested), &derived)
+                .map_err(|error| (Status::BadRequest, error.to_string()))?
+        }
     };
 
     let executer_name = claims
@@ -157,7 +191,7 @@ pub async fn render_document_pdf(
         .ledger
         .post(
             &claims.hasura_claims.tenant_id,
-            election_event_id.as_deref(),
+            event_id.as_deref(),
             ETasksExecution::RENDER_DOCUMENT_PDF,
             &executer_name,
         )
@@ -174,11 +208,11 @@ pub async fn render_document_pdf(
             windmill::tasks::render_document_pdf::render_document_pdf::new(
                 claims.hasura_claims.tenant_id.clone(),
                 document_id.clone(),
-                election_event_id.clone(),
+                event_id.clone(),
                 task_execution.clone(),
                 Some(executer_username),
                 output_document_id.clone(),
-                input.tally_session_id.clone(),
+                tally_session_id,
             ),
         )
         .await

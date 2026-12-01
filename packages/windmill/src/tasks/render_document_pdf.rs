@@ -2,6 +2,9 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::postgres::document::get_document;
+use crate::postgres::rendered_document_source::{
+    bound_tally_session, get_document_tally_session_ids, record_rendered_document_source,
+};
 use crate::services::ceremonies::velvet_tally::generate_initial_state;
 use crate::services::compress::extract_archive_to_temp_dir;
 use crate::services::consolidation::create_transmission_package_service::download_tally_tar_gz_to_file;
@@ -112,14 +115,6 @@ pub async fn render_document_pdf_wrap(
         .map_err(|err| anyhow!("{:?}", err))?;
     let hasura_transaction = db_client.transaction().await?;
 
-    let pdf_options = get_tally_pdf_config(
-        &hasura_transaction,
-        &tenant_id,
-        election_event_id.clone(),
-        tally_id,
-    )
-    .await?;
-
     let Some(document) = get_document(
         &hasura_transaction,
         &tenant_id,
@@ -130,6 +125,35 @@ pub async fn render_document_pdf_wrap(
     else {
         return Err(anyhow!("Document not found: {}", document_id));
     };
+    // The PDF is stored in its source's own event, from the source's row,
+    // never from the task's arguments.
+    let source_id = document.id.clone();
+    let event_id = document.election_event_id.clone();
+    if election_event_id.is_some() && election_event_id != event_id {
+        return Err(anyhow!("Document {document_id} is not of the requested event"));
+    }
+    if document.media_type.as_deref() != Some("text/html") {
+        return Err(anyhow!("Document {document_id} is not an HTML document"));
+    }
+    // Only a tally session that the server's rows bind the document to
+    // gives the render its options, checked again before anything is read
+    // from that tally.
+    let derived = match event_id.as_deref() {
+        Some(event_id) => {
+            get_document_tally_session_ids(&hasura_transaction, &tenant_id, event_id, &source_id)
+                .await?
+        }
+        None => Vec::new(),
+    };
+    let tally_session_id = bound_tally_session(tally_id.as_deref(), &derived)?;
+
+    let pdf_options = get_tally_pdf_config(
+        &hasura_transaction,
+        &tenant_id,
+        event_id.clone(),
+        tally_session_id.clone(),
+    )
+    .await?;
 
     let mut temp_document = get_document_as_temp_file(&tenant_id, &document).await?;
     temp_document.rewind()?;
@@ -154,7 +178,7 @@ pub async fn render_document_pdf_wrap(
     let mut annotations = DocumentAnnotations::default();
     if let (Some(source), Some(event_id)) = (
         manifest_of_document(document.annotations.as_ref())?,
-        election_event_id.as_deref(),
+        event_id.as_deref(),
     ) {
         attach_report_manifest(
             &hasura_transaction,
@@ -173,13 +197,27 @@ pub async fn render_document_pdf_wrap(
         file_size,
         "application/pdf",
         &tenant_id,
-        election_event_id.clone(),
+        event_id.clone(),
         &document_name,
-        Some(output_document_id),
+        Some(output_document_id.clone()),
         false,
         &annotations,
     )
     .await?;
+
+    // The PDF keeps its source's Posts: the access check reads them from
+    // this server-written row, committed with the PDF.
+    if let Some(event_id) = event_id.as_deref() {
+        record_rendered_document_source(
+            &hasura_transaction,
+            &tenant_id,
+            event_id,
+            &output_document_id,
+            &source_id,
+            tally_session_id.as_deref(),
+        )
+        .await?;
+    }
 
     hasura_transaction.commit().await?;
     Ok(())

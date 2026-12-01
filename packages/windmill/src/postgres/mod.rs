@@ -31,6 +31,7 @@ pub mod protocol_board;
 pub mod publication_files;
 pub mod rate_bucket;
 pub mod render_report;
+pub mod rendered_document_source;
 pub mod reports;
 pub mod results_area_contest;
 pub mod results_area_contest_candidate;

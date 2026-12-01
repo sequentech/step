@@ -217,6 +217,10 @@ pub async fn get_document(
 /// counts as a document of each: the Posts of its results and of its tally
 /// session, so a Post with no results row still counts.
 ///
+/// A PDF rendered from a document (`rendered_document_source`, which only
+/// the render worker writes) is a document of its source's Posts: those the
+/// source is a document of now, and those it was when it was rendered.
+///
 /// Every row is of `tenant_id` and `election_event_id`, which are the
 /// document's own, never a request's. Empty for a document of the tenant, or
 /// of the event that no tally or Post lists. The document's editable name,
@@ -238,7 +242,16 @@ pub async fn get_document_election_ids(
     let statement = hasura_transaction
         .prepare(
             r#"
-            WITH listed AS (
+            WITH subject AS (
+                SELECT $3::uuid AS id
+                UNION
+                SELECT rs.source_document_id
+                FROM sequent_backend.rendered_document_source rs
+                WHERE rs.tenant_id = $1 AND rs.election_event_id = $2
+                    AND rs.document_id = $3
+            ),
+            subject_text AS (SELECT s.id::text AS id FROM subject s),
+            listed AS (
                 SELECT r.election_id, r.documents
                 FROM sequent_backend.results_election r
                 WHERE r.tenant_id = $1 AND r.election_event_id = $2
@@ -265,7 +278,7 @@ pub async fn get_document_election_ids(
                             CASE WHEN jsonb_typeof(e.documents) = 'object'
                                 THEN e.documents ELSE '{}'::jsonb END
                         ) f
-                        WHERE f.value = $4
+                        WHERE f.value IN (SELECT t.id FROM subject_text t)
                     )
             ),
             tally_execution AS (
@@ -280,7 +293,7 @@ pub async fn get_document_election_ids(
                                 CASE WHEN jsonb_typeof(x.documents) = 'object'
                                     THEN x.documents ELSE '{}'::jsonb END
                             ) f
-                            WHERE f.value = $4
+                            WHERE f.value IN (SELECT t.id FROM subject_text t)
                         )
                     )
             )
@@ -294,13 +307,13 @@ pub async fn get_document_election_ids(
                         CASE WHEN jsonb_typeof(l.documents) = 'object'
                             THEN l.documents ELSE '{}'::jsonb END
                     ) f
-                    WHERE f.value = $4
+                    WHERE f.value IN (SELECT t.id FROM subject_text t)
                 )
                 UNION ALL
                 SELECT q.election_id
                 FROM sequent_backend.signing_request q
                 WHERE q.tenant_id = $1 AND q.election_event_id = $2
-                    AND q.document_id = $3
+                    AND q.document_id IN (SELECT s.id FROM subject s)
                 UNION ALL
                 SELECT q.election_id
                 FROM sequent_backend.signing_document_revision v
@@ -309,7 +322,7 @@ pub async fn get_document_election_ids(
                     AND q.election_event_id = v.election_event_id
                     AND q.id = v.request_id
                 WHERE v.tenant_id = $1 AND v.election_event_id = $2
-                    AND v.document_id = $3
+                    AND v.document_id IN (SELECT s.id FROM subject s)
                 UNION ALL
                 SELECT COALESCE(rr.election_id, q.election_id)
                 FROM sequent_backend.signing_report_release rr
@@ -318,17 +331,20 @@ pub async fn get_document_election_ids(
                     AND q.election_event_id = rr.election_event_id
                     AND q.id = rr.request_id
                 WHERE rr.tenant_id = $1 AND rr.election_event_id = $2
-                    AND (rr.document_id = $3 OR rr.released_document_id = $3)
+                    AND (
+                        rr.document_id IN (SELECT s.id FROM subject s)
+                        OR rr.released_document_id IN (SELECT s.id FROM subject s)
+                    )
                 UNION ALL
                 SELECT h.election_id
                 FROM sequent_backend.signing_tally_hold h
                 WHERE h.tenant_id = $1 AND h.election_event_id = $2
-                    AND h.base_document_id = $3
+                    AND h.base_document_id IN (SELECT s.id FROM subject s)
                 UNION ALL
                 SELECT i.election_id
                 FROM sequent_backend.election_initialization i
                 WHERE i.tenant_id = $1 AND i.election_event_id = $2
-                    AND i.document_id = $3
+                    AND i.document_id IN (SELECT s.id FROM subject s)
                 UNION ALL
                 SELECT r.election_id
                 FROM sequent_backend.results_election r
@@ -339,16 +355,18 @@ pub async fn get_document_election_ids(
                 FROM sequent_backend.tally_session s
                 WHERE s.tenant_id = $1 AND s.election_event_id = $2
                     AND s.id IN (SELECT t.tally_session_id FROM tally_execution t)
+                UNION ALL
+                SELECT unnest(rs.election_ids) AS election_id
+                FROM sequent_backend.rendered_document_source rs
+                WHERE rs.tenant_id = $1 AND rs.election_event_id = $2
+                    AND rs.document_id = $3
             ) found
             WHERE found.election_id IS NOT NULL
             "#,
         )
         .await?;
     let rows = hasura_transaction
-        .query(
-            &statement,
-            &[&tenant, &event, &document, &document.to_string()],
-        )
+        .query(&statement, &[&tenant, &event, &document])
         .await
         .map_err(|err| anyhow!("Error reading the document's elections: {err}"))?;
     rows.into_iter()
