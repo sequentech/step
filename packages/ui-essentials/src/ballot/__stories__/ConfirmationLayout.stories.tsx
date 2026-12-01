@@ -49,6 +49,11 @@ export const Narrow: Story = {
     globals: {viewport: {value: "iphone6", isRotated: false}},
 }
 
+/** In a demo the ballot ID is a button that explains the demo instead of a link. */
+export const DemoBallotId: Story = {
+    args: {onBallotIdClick: () => undefined},
+}
+
 /** The event hides auditing, so there is nothing to copy; help stays. */
 export const WithoutCopy: Story = {
     args: {ballotIdCopyLabels: undefined},

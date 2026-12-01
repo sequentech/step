@@ -82,6 +82,7 @@ const BallotIdActions = styled(Box)`
 const BallotIdLink = styled(Link)<{component?: React.ElementType}>`
     flex: 1 1 0;
     min-width: 0;
+    text-align: start;
     color: ${({theme}) => theme.palette.brandColor};
     text-decoration: none;
     font-weight: normal;
