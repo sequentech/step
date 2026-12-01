@@ -1402,6 +1402,9 @@ const tagalogTranslation: TranslationType = {
             voterEnrollKioskURL: "Kiosk URL para sa Pag-enroll ng Botante",
             showQrCode: "Ipakita ang QR code: {{link}}",
             closeQrCode: "Isara",
+            copyUrl: "Kopyahin ang URL: {{link}}",
+            urlCopied: "Nakopya ang URL: {{link}}",
+            urlCopyError: "Hindi makopya ang URL: {{link}}",
             ballotBoxes: {
                 show: "Ipakita ang mga ballot box",
                 loadError:

@@ -1396,6 +1396,9 @@ const dutchTranslation: TranslationType = {
             voterEnrollKioskURL: "Inschrijvings-URL kiosk kiezer",
             showQrCode: "QR-code tonen: {{link}}",
             closeQrCode: "Sluiten",
+            copyUrl: "URL kopiëren: {{link}}",
+            urlCopied: "URL gekopieerd: {{link}}",
+            urlCopyError: "Kon de URL niet kopiëren: {{link}}",
             ballotBoxes: {
                 show: "Stembussen tonen",
                 loadError:

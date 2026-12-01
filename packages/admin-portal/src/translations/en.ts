@@ -1912,6 +1912,9 @@ const englishTranslation = {
             voterEnrollKioskURL: "Voter Enroll Kiosk URL",
             showQrCode: "Show QR code: {{link}}",
             closeQrCode: "Close",
+            copyUrl: "Copy URL: {{link}}",
+            urlCopied: "URL copied: {{link}}",
+            urlCopyError: "Couldn't copy the URL: {{link}}",
             ballotBoxes: {
                 show: "Show ballot boxes",
                 loadError:
