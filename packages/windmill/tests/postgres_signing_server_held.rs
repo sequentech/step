@@ -8,7 +8,8 @@
 //! payload names its document's SHA-256, checked against the stored bytes
 //! before anyone signs; the member's first document signature certifies
 //! their key, and a transmission's members sign its EML too. A disabled key
-//! signs nothing more, and the waiting requests it signed end.
+//! signs nothing more, and the waiting requests it signed end. A tenant that
+//! requires a signing device takes no server-held signature.
 
 #[path = "support/member_keys.rs"]
 mod member_keys;
@@ -461,6 +462,78 @@ async fn refused_signatures_are_logged_and_sign_nothing() {
     assert_eq!(approvals.len(), 1);
     assert_eq!(approvals[0].user_id, "maria");
     assert!(w.approvals(pdf.id).await.is_empty());
+    assert!(executor.runs().is_empty());
+}
+
+/// Promotes the world's tenant to device signing: one-way, committed, in a
+/// statement of its own so the policy's exclusive lock is its first lock.
+async fn promote(w: &World) {
+    w.execute(
+        "INSERT INTO sequent_backend.operational_signing_required_tenant (tenant_id) VALUES ($1)",
+        &[&w.tenant],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_tenant_that_requires_a_signing_device_takes_no_server_held_signature() {
+    let w = world("server-held-device").await;
+    w.rule(ACTION, 2, RequesterSigning::NotAllowed, None).await;
+    let executor = executor();
+    let services = services(FakeVerifier::knowing(&[]), vec![executor.clone()]);
+    let keys = FakeKeys::default();
+    let request = w
+        .start(
+            &caller("operator", &[], &[&w.label]),
+            ACTION,
+            subject(1),
+            at(0),
+        )
+        .await;
+    let (maria, jose) = (w.signer("maria", ACTION), w.signer("jose", ACTION));
+
+    // In legacy-p12, a server-held key signs.
+    let first = sign(
+        &w,
+        &services,
+        &keys,
+        &maria,
+        request.id,
+        signed_in(10, at(1)),
+        at(1),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        (first.status, first.count),
+        (SigningRequestStatus::Waiting, 1)
+    );
+
+    // Once the tenant requires a signing device, it signs nothing, like a
+    // certificate file, whether or not the request exists.
+    promote(&w).await;
+    for id in [request.id, Uuid::new_v4()] {
+        let refused = sign(&w, &services, &keys, &jose, id, signed_in(10, at(2)), at(2)).await;
+        assert!(
+            matches!(
+                &refused,
+                Err(SigningError::Forbidden(message))
+                    if message == "This signing method is not allowed for the tenant."
+            ),
+            "{refused:?}"
+        );
+    }
+
+    assert_eq!(keys.created(), ["maria"]);
+    assert_eq!(keys.signed().len(), 1);
+    let approvals = w.approvals(request.id).await;
+    assert_eq!(approvals.len(), 1);
+    assert_eq!(approvals[0].user_id, "maria");
+    assert_eq!(
+        w.request(request.id).await.status,
+        SigningRequestStatus::Waiting
+    );
+    assert!(refusal_checks(&w).await.is_empty());
     assert!(executor.runs().is_empty());
 }
 
