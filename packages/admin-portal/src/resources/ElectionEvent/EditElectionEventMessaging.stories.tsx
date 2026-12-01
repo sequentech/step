@@ -523,6 +523,8 @@ export const Populated: Story = {
             return top + height / 2
         }
         const account = within(whatsapp).getByRole("combobox", {name: "WhatsApp account"})
+        expect(account).toHaveTextContent("Council WhatsApp")
+        expect(within(whatsapp).queryAllByText("WhatsApp account", {exact: true})).toHaveLength(0)
         const otp = purposeSwitch(whatsapp, "OTPs").closest(".MuiSwitch-root")!
         expect(Math.abs(center(account) - center(otp))).toBeLessThan(3)
         expect(within(whatsapp).getAllByText(/^Missing: Needs provider approval/)).toHaveLength(2)
@@ -619,6 +621,13 @@ export const NotConfigured: Story = {
         expect(email.getByText("1,840")).toBeVisible()
         // Its refused messages are counted as they are, not "unavailable".
         expect(email.queryByText("Delivery unavailable")).toBeNull()
+        const picker = await canvas.findByRole("combobox", {name: "SMS account"})
+        await expect(picker).toHaveTextContent("Not used")
+        await userEvent.click(picker)
+        await userEvent.click(
+            await within(document.body).findByRole("option", {name: "Council SMS"})
+        )
+        await expect(picker).toHaveTextContent("Council SMS")
     },
 }
 
