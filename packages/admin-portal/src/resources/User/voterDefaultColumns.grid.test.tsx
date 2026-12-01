@@ -26,6 +26,9 @@ import {
     type VoterColumnProfile,
 } from "./voterDefaultColumns"
 
+// React Admin's menu links use react-hotkeys-hook, published only as an ES
+// module that this Jest setup does not transform; no hotkey is under test.
+jest.mock("react-hotkeys-hook", () => ({useHotkeys: () => ({current: null})}))
 // React Admin's router needs the encoders that jsdom lacks.
 jest.mock("react-admin", () => {
     const {TextEncoder, TextDecoder} = jest.requireActual("node:util")

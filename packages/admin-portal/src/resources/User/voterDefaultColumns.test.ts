@@ -17,6 +17,10 @@ import {
     voterGridKey,
 } from "./voterDefaultColumns"
 
+// React Admin's menu links use react-hotkeys-hook, published only as an ES
+// module that this Jest setup does not transform; no hotkey is under test.
+jest.mock("react-hotkeys-hook", () => ({useHotkeys: () => ({current: null})}))
+
 const BASE = ["id", "email_verified", "email", "messaging_channel"]
 const ATTRIBUTES = [
     "middleName",
