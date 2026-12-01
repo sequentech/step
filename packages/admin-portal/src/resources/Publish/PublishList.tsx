@@ -28,6 +28,7 @@ import {ResourceListStyles} from "@/components/styles/ResourceListStyles"
 import {Action, ActionsColumn} from "@/components/ActionButons"
 import {ResetFilters} from "@/components/ResetFilters"
 import {AuthContext} from "@/providers/AuthContextProvider"
+import {SettingsContext} from "@/providers/SettingsContextProvider"
 import {VotingStatusChannel} from "@/gql/graphql"
 import {IElectionPresentation, IElectionStatus, IChannelButtonInfo} from "@sequentech/ui-core"
 import {usePublishPermissions} from "./usePublishPermissions"
@@ -90,6 +91,7 @@ export const PublishList: React.FC<TPublishList> = ({
     const {t} = useTranslation()
     const authContext = useContext(AuthContext)
     const {isGoldUser, reauthWithGold} = authContext
+    const {globalSettings} = useContext(SettingsContext)
 
     const {canReadPublish, canPublishCreate, showPublishPreview, showPublishView} =
         usePublishPermissions()
@@ -174,6 +176,7 @@ export const PublishList: React.FC<TPublishList> = ({
                     />
                 }
                 resource="sequent_backend_ballot_publication"
+                queryOptions={{refetchInterval: globalSettings.QUERY_POLL_INTERVAL_MS}}
                 filter={
                     electionId
                         ? {
