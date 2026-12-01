@@ -89,6 +89,7 @@ import {
 } from "@/types/miru"
 import {IPermissions} from "@/types/keycloak"
 import {CREATE_TRANSMISSION_PACKAGE} from "@/queries/CreateTransmissionPackage"
+import {transmissionPackageStart} from "@/services/transmissionPackageStart"
 import {useAtomValue} from "jotai"
 import {tallyQueryData} from "@/atoms/tally-candidates"
 import {AuthContext} from "@/providers/AuthContextProvider"
@@ -783,13 +784,14 @@ export const TallyCeremony: React.FC = () => {
                     },
                 })
 
-                console.log("createTransmissionPackage", {nextStatus, errors})
-
-                if (errors) {
+                // No task means nothing to wait for: a refusal, with the
+                // server's reason when the caller may see it.
+                const start = transmissionPackageStart(nextStatus, errors)
+                if (!start.started) {
                     updateWidgetFail(currWidget.identifier)
-                } else if (nextStatus) {
-                    const task_id = nextStatus?.create_transmission_package?.task_execution?.id
-                    setWidgetTaskId(currWidget.identifier, task_id, () => {
+                    notify(start.reason ?? t("miruExport.create.error"), {type: "error"})
+                } else {
+                    setWidgetTaskId(currWidget.identifier, start.taskId, () => {
                         refetchTallySession()
                         handleMiruExportSuccess?.({area_id, election_id})
                     })

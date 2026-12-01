@@ -56,6 +56,7 @@ import {ElectionHeaderStyles} from "./styles/ElectionHeaderStyles"
 import {useAtomValue} from "jotai"
 import {tallyQueryData} from "@/atoms/tally-candidates"
 import {CREATE_TRANSMISSION_PACKAGE} from "@/queries/CreateTransmissionPackage"
+import {transmissionPackageStart} from "@/services/transmissionPackageStart"
 import {GET_UPLOAD_URL} from "@/queries/GetUploadUrl"
 import {translateFromPresentation} from "@sequentech/ui-core"
 import {ETasksExecution} from "@/types/tasksExecution"
@@ -670,12 +671,14 @@ export const MiruExportWizard: React.FC<IMiruExportWizardProps> = () => {
                     },
                 })
 
-                if (errors) {
+                // No task means nothing to wait for: a refusal, with the
+                // server's reason when the caller may see it.
+                const start = transmissionPackageStart(nextStatus, errors)
+                if (!start.started) {
                     currWidget && updateWidgetFail(currWidget.identifier)
-                    !currWidget && notify(t("miruExport.create.error"), {type: "error"})
-                } else if (nextStatus) {
-                    const task_id = nextStatus?.create_transmission_package?.task_execution?.id
-                    currWidget && setWidgetTaskId(currWidget.identifier, task_id)
+                    notify(start.reason ?? t("miruExport.create.error"), {type: "error"})
+                } else {
+                    currWidget && setWidgetTaskId(currWidget.identifier, start.taskId)
                     !currWidget && notify(t("miruExport.create.success"), {type: "success"})
                     handleMiruExportSuccess?.({area_id, election_id})
                 }

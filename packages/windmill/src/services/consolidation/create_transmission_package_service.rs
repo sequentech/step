@@ -21,6 +21,7 @@ use super::transmission_package::{
     create_logs_package, create_transmission_package, generate_base_compressed_xml,
     GeneratedReturns,
 };
+use super::transmission_readiness::{package_problems, readiness_error, INCOMPLETE_CONFIGURATION};
 use super::zip::compress_folder_to_zip;
 use crate::postgres::area::get_area_by_id;
 use crate::postgres::document::get_document;
@@ -71,7 +72,7 @@ use sequent_core::types::hasura::core::Document;
 use sequent_core::types::results::{ResultDocumentType, ResultDocuments};
 use sequent_core::util::temp_path::*;
 use tempfile::{tempdir, NamedTempFile};
-use tracing::{info, instrument};
+use tracing::{info, instrument, warn};
 use uuid::Uuid;
 use velvet::pipes::generate_reports::ReportData;
 
@@ -414,19 +415,10 @@ pub async fn create_transmission_package_service(
         info!("Election not found");
         return Ok(());
     };
-    let election_annotations = election.get_annotations()?;
-
     let area = get_area_by_id(&hasura_transaction, tenant_id, &area_id)
         .await
         .with_context(|| format!("Error fetching area {}", area_id))?
         .ok_or_else(|| anyhow!("Can't find area {}", area_id))?;
-    let area_annotations = area.get_annotations()?;
-
-    let area_station_id = area_annotations.station_id.clone();
-
-    let threshold = area_annotations.threshold.clone();
-
-    let ccs_servers = area_annotations.ccs_servers.clone();
 
     let tar_gz_file = download_tally_tar_gz_to_file(
         &hasura_transaction,
@@ -455,7 +447,6 @@ pub async fn create_transmission_package_service(
     let time_zone = zone.offset;
     let now_local = now_utc.with_timezone(&zone.zone);
 
-    let election_event_annotations = election_event.get_annotations()?;
     let Some(result) = results
         .into_iter()
         .find(|result| result.election_id == election_id)
@@ -474,6 +465,21 @@ pub async fn create_transmission_package_service(
         })
         .map(|report_computed| report_computed.into())
         .collect();
+    // Every MIRU field the package reads, from the live records and the
+    // completed tally, before any is used: all problems at once.
+    let problems = package_problems(&election_event, &election, &area, &reports);
+    if let Some(message) = readiness_error(&problems) {
+        // The task log is the tenant's: the details, identifiers and field
+        // names only, go to the server log.
+        warn!("{message}");
+        return Err(anyhow!(INCOMPLETE_CONFIGURATION));
+    }
+    let election_event_annotations = election_event.get_annotations()?;
+    let election_annotations = election.get_annotations()?;
+    let area_annotations = area.get_annotations()?;
+    let area_station_id = area_annotations.station_id.clone();
+    let threshold = area_annotations.threshold.clone();
+    let ccs_servers = area_annotations.ccs_servers.clone();
     let stamp =
         configuration_stamp_without_template(&hasura_transaction, tenant_id, &election_event.id)
             .await?;
