@@ -25,7 +25,7 @@ export const isIdentityDocumentAttribute = (name?: string | null): boolean =>
 export const isProfileRequired = (attribute: UserProfileAttribute): boolean =>
     Boolean(
         (attribute?.required?.roles || attribute?.name === "username") &&
-            attribute?.name !== "email"
+        attribute?.name !== "email"
     )
 
 export const hasStoredValue = (value: unknown): boolean => {
