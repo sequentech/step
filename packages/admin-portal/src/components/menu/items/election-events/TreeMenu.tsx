@@ -357,6 +357,7 @@ function TreeMenuItem({
 
     const location = useLocation()
     const {resetTallyView, setTaskId, setCustomFilter} = useElectionEventTallyStore()
+    const previousPathname = useRef(location.pathname)
 
     const onClick = (isLabel: boolean) => {
         if (isLabel && open) {
@@ -384,12 +385,17 @@ function TreeMenuItem({
      * control the tree menu open state
      */
     useEffect(() => {
-        // set context tally to null to allow navigation to new election event tally
-        resetTallyView()
-        // set context task to null to allow navigation to new election event task
-        setTaskId(null)
-        // set context task to null to allow navigation to new election event task
-        setCustomFilter({})
+        // Items mount when a branch of the tree is expanded or the tree reloads. Only reset
+        // on a real navigation, so an open tally session survives those mounts.
+        if (previousPathname.current !== location.pathname) {
+            previousPathname.current = location.pathname
+            // set context tally to null to allow navigation to new election event tally
+            resetTallyView()
+            // set context task to null to allow navigation to new election event task
+            setTaskId(null)
+            // set context task to null to allow navigation to new election event task
+            setCustomFilter({})
+        }
 
         // open menu on url navigation or paste
         setTimeout(() => {
