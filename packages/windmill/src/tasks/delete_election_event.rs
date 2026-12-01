@@ -46,7 +46,8 @@ async fn delete_election_event_related_data(
 /// event that must not be deleted. Once it commits, the electoral-log
 /// database is retired and the documents and realm are deleted; all three
 /// can run again. A delete redelivered after the worker died finds the event
-/// already gone and runs only those last steps. `retired_at` comes from the
+/// already gone, and the task marked as the one that deleted it, and runs only
+/// those last steps. `retired_at` comes from the
 /// task, so every run retires the database under the name the tenant log's
 /// entry records.
 #[instrument(err)]
@@ -82,8 +83,13 @@ async fn delete_election_event(
             .await?
             .is_none()
             {
-                info!("The election event's rows are already deleted, finishing its cleanup");
-                return Ok(());
+                // Only this task's own earlier run may skip to the cleanup: an
+                // unknown or foreign event id is refused before anything is touched.
+                if task_deleted_event_rows(hasura_transaction, &tenant_id_cloned, &task_id).await? {
+                    info!("This task already deleted the election event's rows, finishing its cleanup");
+                    return Ok(());
+                }
+                return Err(anyhow!("Election event not found"));
             }
 
             // The tenant log's entry is queued before anything is removed.
@@ -102,7 +108,9 @@ async fn delete_election_event(
                 &tenant_id_cloned,
                 &election_event_id_cloned,
             )
-            .await
+            .await?;
+
+            mark_event_rows_deleted(hasura_transaction, &tenant_id_cloned, &task_id).await
         })
     })
     .await?;
@@ -124,6 +132,52 @@ async fn delete_election_event(
         (Err(err), Ok(())) | (Ok(()), Err(err)) => Err(err),
         (Err(retire_err), Err(clean_err)) => Err(anyhow!("{retire_err}; {clean_err}")),
     }
+}
+
+/// The task's annotation that records, in the transaction that deleted them,
+/// that this task deleted the event's rows.
+const EVENT_ROWS_DELETED: &str = "event_rows_deleted";
+
+/// Records on the task that it deleted the event's rows. It commits with the
+/// deletion, so a redelivered task can tell its own finished deletion from an
+/// event id that never existed.
+async fn mark_event_rows_deleted(
+    hasura_transaction: &deadpool_postgres::Transaction<'_>,
+    tenant_id: &str,
+    task_id: &str,
+) -> AnyhowResult<()> {
+    let updated = hasura_transaction
+        .execute(
+            "UPDATE sequent_backend.tasks_execution
+             SET annotations = COALESCE(annotations, '{}'::jsonb) || jsonb_build_object($3::text, true)
+             WHERE id = $1::text::uuid AND tenant_id = $2::text::uuid",
+            &[&task_id, &tenant_id, &EVENT_ROWS_DELETED],
+        )
+        .await
+        .map_err(|err| anyhow!("Error recording the deletion on the task: {err}"))?;
+    if updated != 1 {
+        return Err(anyhow!("The deletion's task {task_id} was not found"));
+    }
+    Ok(())
+}
+
+/// Whether this task already deleted the event's rows (see
+/// [`mark_event_rows_deleted`]).
+async fn task_deleted_event_rows(
+    hasura_transaction: &deadpool_postgres::Transaction<'_>,
+    tenant_id: &str,
+    task_id: &str,
+) -> AnyhowResult<bool> {
+    let row = hasura_transaction
+        .query_opt(
+            "SELECT COALESCE((annotations ->> $3::text)::boolean, false)
+             FROM sequent_backend.tasks_execution
+             WHERE id = $1::text::uuid AND tenant_id = $2::text::uuid",
+            &[&task_id, &tenant_id, &EVENT_ROWS_DELETED],
+        )
+        .await
+        .map_err(|err| anyhow!("Error reading the deletion's task: {err}"))?;
+    Ok(row.map(|row| row.get::<_, bool>(0)).unwrap_or(false))
 }
 
 /// Deletes the election event's rows in `hasura_transaction` and archives
