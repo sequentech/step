@@ -120,6 +120,7 @@ mod tests {
             restored: None,
             expected,
             unreadable_styles: 0,
+            posts_without_design: Vec::new(),
         }
     }
 
@@ -134,7 +135,24 @@ mod tests {
         // A ballot of another Post.
         let mut other = check(vec![digest("North", "ef")]);
         other.expected.clear();
-        for incomplete in [unreadable, missing, other] {
+        // A Post of the publication with no approved design.
+        let mut unapproved_post = check(vec![digest("North", "ef")]);
+        unapproved_post.posts_without_design = vec!["senate".to_string()];
+        // Two ballots for one area and Post.
+        let mut duplicated = check(vec![digest("North", "ef")]);
+        duplicated.digests.push(digest("North", "ef"));
+        // Two approved designs for one ballot.
+        let mut twice_approved = check(vec![digest("North", "ef")]);
+        let again = twice_approved.expected[0].clone();
+        twice_approved.expected.push(again);
+        for incomplete in [
+            unreadable,
+            missing,
+            other,
+            unapproved_post,
+            duplicated,
+            twice_approved,
+        ] {
             let error = design_publication_subject(Some(&incomplete), "publication", Some("post"))
                 .unwrap_err();
             assert!(
