@@ -5163,6 +5163,7 @@ const spanishTranslation: TranslationType = {
                     ALREADY_APPROVED: "Ya aprobado",
                     INSUFFICIENT_INFORMATION: "Datos faltantes",
                     IDENTITY_NOT_VERIFIED: "Identidad no verificada",
+                    DETAILS_DIFFER: "Datos que no coinciden",
                     OTHER: "Otro",
                 },
                 voterText: {
@@ -5174,6 +5175,8 @@ const spanishTranslation: TranslationType = {
                         "No hemos podido inscribirle porque faltan algunos de sus datos o no se pueden leer. Vuelva a inscribirse con los datos completos.",
                     IDENTITY_NOT_VERIFIED:
                         "No hemos podido verificar su identidad automáticamente, así que un funcionario electoral revisará su inscripción.",
+                    DETAILS_DIFFER:
+                        "Algunos de sus datos no coinciden con el registro de votantes, por lo que un responsable electoral revisará su inscripción.",
                     OTHER: "Un funcionario electoral escribe este mensaje cuando decide.",
                 },
                 conditions: {
@@ -5215,6 +5218,8 @@ const spanishTranslation: TranslationType = {
                         "La última regla puede enviar inscripciones a una persona o rechazarlas, pero no aprobarlas.",
                     MISSING_REASON: "Elija qué se le dice al votante.",
                     UNEXPECTED_REASON: "Una aprobación no tiene motivo.",
+                    REASON_NEEDS_REVIEW:
+                        "Este motivo indica al votante que un responsable electoral revisará su inscripción, así que la regla debe enviarla a una persona.",
                     NO_COMPARED_FIELDS: "Elija al menos un dato para comparar con el registro.",
                     DUPLICATE_COMPARED_FIELD: "Hay un dato comparado repetido.",
                     UNKNOWN_FIELD: "Una regla usa un dato que no se compara.",

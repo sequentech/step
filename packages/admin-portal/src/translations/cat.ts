@@ -4782,6 +4782,7 @@ const catalanTranslation: TranslationType = {
                     ALREADY_APPROVED: "Ja aprovat",
                     INSUFFICIENT_INFORMATION: "Dades insuficients",
                     IDENTITY_NOT_VERIFIED: "Identitat no verificada",
+                    DETAILS_DIFFER: "Dades que no coincideixen",
                     OTHER: "Altre",
                 },
                 voterText: {
@@ -4793,6 +4794,8 @@ const catalanTranslation: TranslationType = {
                         "No us hem pogut inscriure perquè falten algunes de les vostres dades o no es poden llegir. Torneu a inscriure-us amb les dades completes.",
                     IDENTITY_NOT_VERIFIED:
                         "No hem pogut verificar la vostra identitat automàticament, de manera que un funcionari electoral revisarà la vostra inscripció.",
+                    DETAILS_DIFFER:
+                        "Algunes de les vostres dades no coincideixen amb el registre de votants, de manera que un funcionari electoral revisarà la vostra inscripció.",
                     OTHER: "Un funcionari electoral escriu aquest missatge quan decideix.",
                 },
                 conditions: {
@@ -4834,6 +4837,8 @@ const catalanTranslation: TranslationType = {
                         "L'última regla pot enviar inscripcions a una persona o rebutjar-les, però no aprovar-les.",
                     MISSING_REASON: "Trieu què es diu al votant.",
                     UNEXPECTED_REASON: "Una aprovació no té motiu.",
+                    REASON_NEEDS_REVIEW:
+                        "Aquest motiu indica al votant que un funcionari electoral revisarà la inscripció, per tant la regla només pot enviar-la a una persona.",
                     NO_COMPARED_FIELDS: "Trieu almenys una dada per comparar amb el registre.",
                     DUPLICATE_COMPARED_FIELD: "Hi ha una dada comparada repetida.",
                     UNKNOWN_FIELD: "Una regla fa servir una dada que no es compara.",

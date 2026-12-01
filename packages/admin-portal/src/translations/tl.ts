@@ -4807,6 +4807,7 @@ const tagalogTranslation: TranslationType = {
                     ALREADY_APPROVED: "Naaprubahan na",
                     INSUFFICIENT_INFORMATION: "Kulang na datos",
                     IDENTITY_NOT_VERIFIED: "Hindi na-verify ang pagkakakilanlan",
+                    DETAILS_DIFFER: "Hindi tumutugmang detalye",
                     OTHER: "Iba pa",
                 },
                 voterText: {
@@ -4818,6 +4819,8 @@ const tagalogTranslation: TranslationType = {
                         "Hindi ka namin naitala dahil may kulang o hindi mabasa sa iyong mga detalye. Mangyaring magpatala muli na may kumpletong detalye.",
                     IDENTITY_NOT_VERIFIED:
                         "Hindi namin awtomatikong na-verify ang iyong pagkakakilanlan, kaya susuriin ng isang opisyal ng halalan ang iyong pagpapatala.",
+                    DETAILS_DIFFER:
+                        "Hindi tumutugma sa talaan ng mga botante ang ilan sa iyong mga detalye, kaya susuriin ng isang opisyal ng halalan ang iyong pagpaparehistro.",
                     OTHER: "Isang opisyal ng halalan ang susulat ng mensaheng ito kapag nagpasya na siya.",
                 },
                 conditions: {
@@ -4859,6 +4862,8 @@ const tagalogTranslation: TranslationType = {
                         "Ang huling panuntunan ay maaaring magpadala ng mga pagpapatala sa isang tao o tanggihan ang mga ito, ngunit hindi aprubahan.",
                     MISSING_REASON: "Piliin kung ano ang sasabihin sa botante.",
                     UNEXPECTED_REASON: "Walang dahilan ang isang pag-apruba.",
+                    REASON_NEEDS_REVIEW:
+                        "Sinasabi ng dahilang ito sa botante na susuriin ng isang opisyal ng halalan ang pagpapatala, kaya dapat itong ipadala ng panuntunan sa isang tao.",
                     NO_COMPARED_FIELDS: "Pumili ng kahit isang detalyeng ihahambing sa talaan.",
                     DUPLICATE_COMPARED_FIELD: "May inihahambing na detalyeng inulit.",
                     UNKNOWN_FIELD: "May panuntunang gumagamit ng detalyeng hindi inihahambing.",

@@ -4785,6 +4785,7 @@ const dutchTranslation: TranslationType = {
                     ALREADY_APPROVED: "Al goedgekeurd",
                     INSUFFICIENT_INFORMATION: "Ontbrekende gegevens",
                     IDENTITY_NOT_VERIFIED: "Identiteit niet geverifieerd",
+                    DETAILS_DIFFER: "Afwijkende gegevens",
                     OTHER: "Anders",
                 },
                 voterText: {
@@ -4796,6 +4797,8 @@ const dutchTranslation: TranslationType = {
                         "We konden u niet inschrijven omdat een deel van uw gegevens ontbreekt of onleesbaar is. Schrijf u opnieuw in met volledige gegevens.",
                     IDENTITY_NOT_VERIFIED:
                         "We konden uw identiteit niet automatisch verifiëren, dus een verkiezingsambtenaar zal uw inschrijving beoordelen.",
+                    DETAILS_DIFFER:
+                        "Sommige van uw gegevens komen niet overeen met het kiezersregister, dus een verkiezingsambtenaar zal uw inschrijving beoordelen.",
                     OTHER: "Een verkiezingsambtenaar schrijft dit bericht bij het nemen van de beslissing.",
                 },
                 conditions: {
@@ -4837,6 +4840,8 @@ const dutchTranslation: TranslationType = {
                         "De laatste regel kan inschrijvingen naar een persoon sturen of afwijzen, maar niet goedkeuren.",
                     MISSING_REASON: "Kies wat de kiezer te horen krijgt.",
                     UNEXPECTED_REASON: "Een goedkeuring heeft geen reden.",
+                    REASON_NEEDS_REVIEW:
+                        "Deze reden vertelt de kiezer dat een verkiezingsambtenaar de inschrijving zal beoordelen, dus de regel moet die naar een persoon sturen.",
                     NO_COMPARED_FIELDS:
                         "Kies ten minste één gegeven om met het register te vergelijken.",
                     DUPLICATE_COMPARED_FIELD: "Een vergeleken gegeven komt twee keer voor.",

@@ -43,10 +43,13 @@ describes the feature for election managers.
 | `fields` | `{"<field>": "MATCHES" \| "DIFFERS"}` | A compared field's result |
 
 `then.decision` is `ACCEPTED`, `PENDING` or `REJECTED`; `then.reason` is `NO_VOTER`,
-`ALREADY_APPROVED`, `INSUFFICIENT_INFORMATION`, `IDENTITY_NOT_VERIFIED` or `OTHER`. `EMAIL_IN_USE` is
-not a rule's: `verify_application` rejects an accepted enrollment with it when the flow's
-`update-attributes` write the email and another voter of the realm already has it, unless the realm
-allows duplicate emails.
+`ALREADY_APPROVED`, `INSUFFICIENT_INFORMATION`, `IDENTITY_NOT_VERIFIED`, `DETAILS_DIFFER` or
+`OTHER`. `DETAILS_DIFFER` requires `PENDING` and is meant for a registry voter whose compared
+fields partly differ: the voter is told that an election officer will review the enrollment, and
+the finish page and the pending email and SMS list the fields that differ, which the finish page of
+a pending `NO_VOTER` leaves out. `EMAIL_IN_USE` is not a rule's: `verify_application` rejects an
+accepted enrollment with it when the flow's `update-attributes` write the email and another voter
+of the realm already has it, unless the realm allows duplicate emails.
 
 Another voter can take the email after windmill accepts the enrollment and before Keycloak updates
 the voter. Keycloak then checks again and asks harvest's `/reject-application-email-in-use`, as the
@@ -62,7 +65,8 @@ fails as before, with the application left accepted.
 Unknown keys and values fail deserialization. `ApprovalMatrix::validate` returns the errors that keep
 a matrix from being saved: `NO_COMPARED_FIELDS`, `DUPLICATE_COMPARED_FIELD`, `UNKNOWN_FIELD` (a rule
 on a field that is not compared), `ACCEPTS_MANUAL_ENTRY`, `ACCEPTS_ALREADY_ENROLLED`,
-`ACCEPTS_WITHOUT_VOTER`, `OTHERWISE_ACCEPTS`, `MISSING_REASON` and `UNEXPECTED_REASON`.
+`ACCEPTS_WITHOUT_VOTER`, `OTHERWISE_ACCEPTS`, `MISSING_REASON`, `UNEXPECTED_REASON` and
+`REASON_NEEDS_REVIEW` (a rule that rejects with `DETAILS_DIFFER`).
 
 ## Duplicate phone and passport numbers
 

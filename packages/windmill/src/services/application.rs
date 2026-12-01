@@ -2744,6 +2744,28 @@ mod tests {
     }
 
     #[test]
+    fn details_differ_reason_has_a_stable_name() {
+        use std::str::FromStr;
+
+        assert_eq!(
+            serde_json::to_string(&ApplicationRejectReason::DETAILS_DIFFER).unwrap(),
+            r#""DETAILS_DIFFER""#
+        );
+        assert_eq!(
+            serde_json::from_str::<ApplicationRejectReason>(r#""DETAILS_DIFFER""#).unwrap(),
+            ApplicationRejectReason::DETAILS_DIFFER
+        );
+        assert_eq!(
+            ApplicationRejectReason::DETAILS_DIFFER.to_string(),
+            "details-differ"
+        );
+        assert_eq!(
+            ApplicationRejectReason::from_str("details-differ").unwrap(),
+            ApplicationRejectReason::DETAILS_DIFFER
+        );
+    }
+
+    #[test]
     fn test_no_matching_voter_is_rejected_by_default() {
         let (result, decision) = automatic_verification(
             vec![],

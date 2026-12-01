@@ -4761,6 +4761,7 @@ const galegoTranslation: TranslationType = {
                     ALREADY_APPROVED: "Xa aprobado",
                     INSUFFICIENT_INFORMATION: "Faltan datos",
                     IDENTITY_NOT_VERIFIED: "Identidade non verificada",
+                    DETAILS_DIFFER: "Datos que non coinciden",
                     OTHER: "Outro",
                 },
                 voterText: {
@@ -4772,6 +4773,8 @@ const galegoTranslation: TranslationType = {
                         "Non puidemos inscribilo porque faltan algúns dos seus datos ou non se poden ler. Volva inscribirse cos datos completos.",
                     IDENTITY_NOT_VERIFIED:
                         "Non puidemos verificar a súa identidade automaticamente, así que un funcionario electoral revisará a súa inscrición.",
+                    DETAILS_DIFFER:
+                        "Algúns dos seus datos non coinciden co rexistro de votantes, así que un funcionario electoral revisará a súa inscrición.",
                     OTHER: "Un funcionario electoral escribe esta mensaxe cando decide.",
                 },
                 conditions: {
@@ -4813,6 +4816,8 @@ const galegoTranslation: TranslationType = {
                         "A última regra pode enviar inscricións a unha persoa ou rexeitalas, pero non aprobalas.",
                     MISSING_REASON: "Escolla que se lle di ao votante.",
                     UNEXPECTED_REASON: "Unha aprobación non ten motivo.",
+                    REASON_NEEDS_REVIEW:
+                        "Este motivo indica ao votante que un funcionario electoral revisará a súa inscrición, así que a regra debe enviala a unha persoa.",
                     NO_COMPARED_FIELDS: "Escolla polo menos un dato para comparar co rexistro.",
                     DUPLICATE_COMPARED_FIELD: "Hai un dato comparado repetido.",
                     UNKNOWN_FIELD: "Unha regra usa un dato que non se compara.",

@@ -1138,6 +1138,23 @@ public class Utils {
     return new MessageFormat(messages.getProperty(key, key), locale).format(attributes.toArray());
   }
 
+  /**
+   * What a pending or rejected enrollment's reason tells the voter, as the finish page says it: the
+   * reason's key when the theme has no text for it, can't be read, or has a text MessageFormat
+   * refuses.
+   */
+  static String reasonText(KeycloakSession session, RealmModel realm, String reasonKey) {
+    if (reasonKey == null) {
+      return "";
+    }
+    try {
+      return formatLoginMessage(session, realm, null, reasonKey, List.of()).trim();
+    } catch (IOException | IllegalArgumentException e) {
+      log.warnv("reasonText(): no text for {0}: {1}", reasonKey, e.getMessage());
+      return reasonKey;
+    }
+  }
+
   /** The tenant of an election event or tenant realm, from its name. */
   public String tenantId(RealmModel realm) {
     Matcher matcher =
@@ -2257,7 +2274,7 @@ public class Utils {
                 SEND_PENDING_SMS_I18N_KEY,
                 () ->
                     List.of(
-                        String.valueOf(rejectReasonKey),
+                        reasonText(session, realm, rejectReasonKey),
                         convertToString(mismatchedFields, ", ", null)),
                 context,
                 null,
@@ -2317,7 +2334,9 @@ public class Utils {
 
       SmsSenderProvider smsSenderProvider = session.getProvider(SmsSenderProvider.class);
       List<String> smsAttributes =
-          ImmutableList.of(rejectReasonKey, convertToString(mismatchedFields, ", ", null));
+          ImmutableList.of(
+              reasonText(session, realm, rejectReasonKey),
+              convertToString(mismatchedFields, ", ", null));
 
       String formattedText =
           smsSenderProvider.send(
@@ -2383,7 +2402,7 @@ public class Utils {
                 SEND_REJECT_SMS_I18N_KEY,
                 () ->
                     List.of(
-                        String.valueOf(rejectReasonKey),
+                        reasonText(session, realm, rejectReasonKey),
                         convertToString(mismatchedFields, ", ", null)),
                 context,
                 null,
@@ -2439,7 +2458,9 @@ public class Utils {
 
       SmsSenderProvider smsSenderProvider = session.getProvider(SmsSenderProvider.class);
       List<String> smsAttributes =
-          ImmutableList.of(rejectReasonKey, convertToString(mismatchedFields, ", ", null));
+          ImmutableList.of(
+              reasonText(session, realm, rejectReasonKey),
+              convertToString(mismatchedFields, ", ", null));
 
       String formattedText =
           smsSenderProvider.send(

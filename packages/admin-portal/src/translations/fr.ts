@@ -4812,6 +4812,7 @@ const frenchTranslation: TranslationType = {
                     ALREADY_APPROVED: "Déjà approuvé",
                     INSUFFICIENT_INFORMATION: "Données manquantes",
                     IDENTITY_NOT_VERIFIED: "Identité non vérifiée",
+                    DETAILS_DIFFER: "Données non concordantes",
                     OTHER: "Autre",
                 },
                 voterText: {
@@ -4823,6 +4824,8 @@ const frenchTranslation: TranslationType = {
                         "Nous n'avons pas pu vous inscrire, car certaines de vos données manquent ou sont illisibles. Veuillez vous inscrire à nouveau avec des données complètes.",
                     IDENTITY_NOT_VERIFIED:
                         "Nous n'avons pas pu vérifier votre identité automatiquement : un agent électoral examinera donc votre inscription.",
+                    DETAILS_DIFFER:
+                        "Certaines de vos données ne correspondent pas au registre des électeurs : un agent électoral examinera donc votre inscription.",
                     OTHER: "Un agent électoral écrit ce message au moment de décider.",
                 },
                 conditions: {
@@ -4864,6 +4867,8 @@ const frenchTranslation: TranslationType = {
                         "La dernière règle peut envoyer les inscriptions à une personne ou les rejeter, mais pas les approuver.",
                     MISSING_REASON: "Choisissez ce qui est dit à l'électeur.",
                     UNEXPECTED_REASON: "Une approbation n'a pas de motif.",
+                    REASON_NEEDS_REVIEW:
+                        "Ce motif indique à l'électeur qu'un agent électoral examinera son inscription : la règle doit donc l'envoyer à une personne.",
                     NO_COMPARED_FIELDS:
                         "Choisissez au moins une donnée à comparer avec le registre.",
                     DUPLICATE_COMPARED_FIELD: "Une donnée comparée est répétée.",

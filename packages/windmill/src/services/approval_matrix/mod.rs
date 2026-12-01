@@ -161,6 +161,9 @@ pub enum MatrixErrorCode {
     OTHERWISE_ACCEPTS,
     MISSING_REASON,
     UNEXPECTED_REASON,
+    /// A rule that doesn't send the enrollment to a person tells the voter
+    /// that an officer will review it.
+    REASON_NEEDS_REVIEW,
 }
 
 /// A validation error. `rule` is the rule's position starting at 1, and is
@@ -200,6 +203,9 @@ fn outcome_errors(outcome: &RuleOutcome, rule: Option<usize>) -> Option<MatrixEr
                 | ApplicationRejectReason::PASSPORT_IN_USE,
             ),
         ) => MatrixErrorCode::UNEXPECTED_REASON,
+        (ApplicationStatus::REJECTED, Some(ApplicationRejectReason::DETAILS_DIFFER)) => {
+            MatrixErrorCode::REASON_NEEDS_REVIEW
+        }
         (ApplicationStatus::PENDING | ApplicationStatus::REJECTED, None) => {
             MatrixErrorCode::MISSING_REASON
         }

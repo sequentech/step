@@ -157,6 +157,7 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
     NO_VOTER,
     ALREADY_APPROVED,
     IDENTITY_NOT_VERIFIED,
+    DETAILS_DIFFER,
     EMAIL_IN_USE,
     PHONE_IN_USE,
     PASSPORT_IN_USE,
