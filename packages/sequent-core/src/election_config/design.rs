@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
-use crate::ballot::BallotStyle;
+use crate::ballot::{BallotStyle, Enrollment, LockedDown};
 use crate::types::hasura::core::{Area, Candidate, Contest, Election};
 
 use super::problem::{Code, Problem};
@@ -401,6 +401,133 @@ pub fn versioned(
         .collect()
 }
 
+/// The event presentation fields the platform itself writes after a package
+/// is signed, with no new approval, and that every ballot style embeds:
+///
+/// - `enrollment`: a scheduled START_ENROLLMENT_PERIOD or END_ENROLLMENT_PERIOD
+///   (windmill `tasks::manage_election_event_enrollment`).
+/// - `locked_down`: a scheduled START_LOCKDOWN_PERIOD or END_LOCKDOWN_PERIOD
+///   (windmill `tasks::manage_election_event_lockdown`).
+///
+/// Nothing else is: the signing and ceremony policies, the electoral options
+/// and the voter-facing design stay bound to the signed digest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeBaseline {
+    pub enrollment: Option<Enrollment>,
+    pub locked_down: Option<LockedDown>,
+}
+
+const ENROLLMENT_VALUES: [Option<Enrollment>; 3] =
+    [None, Some(Enrollment::ENABLED), Some(Enrollment::DISABLED)];
+const LOCKED_DOWN_VALUES: [Option<LockedDown>; 3] = [
+    None,
+    Some(LockedDown::LOCKED_DOWN),
+    Some(LockedDown::NOT_LOCKED_DOWN),
+];
+
+impl RuntimeBaseline {
+    /// Every value the two fields can hold together.
+    fn candidates() -> impl Iterator<Item = RuntimeBaseline> {
+        ENROLLMENT_VALUES.into_iter().flat_map(|enrollment| {
+            LOCKED_DOWN_VALUES.into_iter().map(move |locked_down| {
+                RuntimeBaseline {
+                    enrollment: enrollment.clone(),
+                    locked_down,
+                }
+            })
+        })
+    }
+
+    /// The styles with these values put in, or `None` when that changes none.
+    fn restore(&self, styles: &[BallotStyle]) -> Option<Vec<BallotStyle>> {
+        let mut changed = false;
+        let restored: Vec<BallotStyle> = styles
+            .iter()
+            .cloned()
+            .map(|mut style| {
+                if let Some(presentation) =
+                    style.election_event_presentation.as_mut()
+                {
+                    if presentation.enrollment != self.enrollment
+                        || presentation.locked_down != self.locked_down
+                    {
+                        presentation.enrollment = self.enrollment.clone();
+                        presentation.locked_down = self.locked_down.clone();
+                        changed = true;
+                    }
+                }
+                style
+            })
+            .collect();
+        changed.then_some(restored)
+    }
+}
+
+/// What [`check_approved_designs`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovedDesignCheck {
+    /// Each style's digest: as published, or, when [`Self::restored`] is set,
+    /// with the runtime fields back at their signed values, which are then
+    /// exactly the approved digests.
+    pub digests: Vec<DesignDigest>,
+    /// Empty when every style is an approved design.
+    pub mismatches: Vec<DesignMismatch>,
+    /// The runtime fields as the designs were signed, when the published ones
+    /// differ and putting them back made every style the approved design.
+    pub restored: Option<RuntimeBaseline>,
+}
+
+/// Checks published ballot styles against the approved designs, allowing
+/// only for the documented runtime changes of [`RuntimeBaseline`].
+///
+/// The digests themselves (V1 or V2, as the manifest says) are computed as
+/// always. When they differ from the approved ones, the runtime fields of
+/// every style are set to one same pair of values (the event has one
+/// presentation), for each pair they can hold; the first that makes every
+/// digest the approved one is what the signers approved, and the styles pass.
+/// The approved digest covers those fields as signed, so nothing else can be
+/// made to match: a change to any other field, a ballot the manifest never
+/// approved, or styles that would need different values remain mismatches,
+/// reported with their digests as published. Only the comparison is changed:
+/// what is published, and every gate that reads the event's presentation
+/// (the lockdown among them), keep the event's actual values.
+pub fn check_approved_designs(
+    styles: &[BallotStyle],
+    keys: &DesignKeys,
+    algorithm: DesignDigestAlgorithm,
+    approved: &[BallotDesign],
+) -> Result<ApprovedDesignCheck, Problem> {
+    let digests =
+        ballot_design_digests_with_algorithm(styles, keys, algorithm)?;
+    let found = mismatches(approved, &digests);
+    if found.is_empty() {
+        return Ok(ApprovedDesignCheck {
+            digests,
+            mismatches: found,
+            restored: None,
+        });
+    }
+    for baseline in RuntimeBaseline::candidates() {
+        let Some(restored) = baseline.restore(styles) else {
+            continue;
+        };
+        let candidate =
+            ballot_design_digests_with_algorithm(&restored, keys, algorithm)?;
+        if mismatches(approved, &candidate).is_empty() {
+            return Ok(ApprovedDesignCheck {
+                digests: candidate,
+                mismatches: Vec::new(),
+                restored: Some(baseline),
+            });
+        }
+    }
+    Ok(ApprovedDesignCheck {
+        digests,
+        mismatches: found,
+        restored: None,
+    })
+}
+
 /// A published ballot that differs from what the signed manifest approved.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesignMismatch {
@@ -417,12 +544,15 @@ impl std::fmt::Display for DesignMismatch {
             Some(expected) => write!(
                 formatter,
                 "the ballot of {} in {} is not the approved design: its digest \
-                 is {}, and the signed configuration says {expected}",
+                 is {}, and the signed configuration says {expected}. Restore \
+                 the approved design, or have its change approved and signed \
+                 in a new configuration revision",
                 self.area, self.election, self.actual
             ),
             None => write!(
                 formatter,
-                "the ballot of {} in {} is not in the signed configuration",
+                "the ballot of {} in {} is not in the signed configuration; \
+                 have it approved and signed in a new configuration revision",
                 self.area, self.election
             ),
         }

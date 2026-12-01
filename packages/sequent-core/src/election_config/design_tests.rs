@@ -465,3 +465,311 @@ fn v2_excludes_only_root_event_messaging_and_preserves_v1() {
         serde_json::from_value(same_key_elsewhere).unwrap();
     assert_ne!(digest(&changed, DesignDigestAlgorithm::V2), v2);
 }
+
+/// A style as the signed package built it: the event's presentation with the
+/// enrollment flag it was approved with.
+fn signed_style(
+    id: &str,
+    area: &str,
+    enrollment: Option<Enrollment>,
+) -> BallotStyle {
+    let mut style = style(id, area, "e1");
+    style.election_event_presentation =
+        Some(crate::ballot::ElectionEventPresentation {
+            enrollment,
+            ..Default::default()
+        });
+    style
+}
+
+fn with_enrollment(
+    mut style: BallotStyle,
+    enrollment: Option<Enrollment>,
+) -> BallotStyle {
+    style
+        .election_event_presentation
+        .as_mut()
+        .expect("a presentation")
+        .enrollment = enrollment;
+    style
+}
+
+fn approved_of(
+    styles: &[BallotStyle],
+    keys: &DesignKeys,
+    algorithm: DesignDigestAlgorithm,
+) -> Vec<BallotDesign> {
+    versioned(
+        &[],
+        ballot_design_digests_with_algorithm(styles, keys, algorithm).unwrap(),
+    )
+}
+
+fn two_area_keys() -> DesignKeys {
+    DesignKeys::of_entities(
+        &[
+            row("a1", json!({"name": "North"})),
+            row("a2", json!({"name": "South"})),
+        ],
+        &[row("e1", json!({"external_id": "officers"}))],
+        &[],
+        &[],
+    )
+    .unwrap()
+}
+
+#[test]
+fn scheduled_enrollment_after_signing_still_matches_the_approved_design() {
+    let keys = two_area_keys();
+    for algorithm in [DesignDigestAlgorithm::V1, DesignDigestAlgorithm::V2] {
+        for (signed, runtime) in [
+            (None, Some(Enrollment::ENABLED)),
+            (None, Some(Enrollment::DISABLED)),
+            (Some(Enrollment::DISABLED), Some(Enrollment::ENABLED)),
+            (Some(Enrollment::ENABLED), Some(Enrollment::DISABLED)),
+        ] {
+            let signed_styles = [
+                signed_style("s1", "a1", signed.clone()),
+                signed_style("s2", "a2", signed.clone()),
+            ];
+            let approved = approved_of(&signed_styles, &keys, algorithm);
+            let published: Vec<BallotStyle> = signed_styles
+                .iter()
+                .cloned()
+                .map(|style| with_enrollment(style, runtime.clone()))
+                .collect();
+
+            // The digest itself is unchanged: the published style hashes
+            // differently from the approved one under either algorithm.
+            assert!(!mismatches(
+                &approved,
+                &ballot_design_digests_with_algorithm(
+                    &published, &keys, algorithm
+                )
+                .unwrap()
+            )
+            .is_empty());
+
+            let check =
+                check_approved_designs(&published, &keys, algorithm, &approved)
+                    .unwrap();
+            assert!(check.mismatches.is_empty(), "{algorithm:?} {check:?}");
+            assert_eq!(
+                check.restored,
+                Some(RuntimeBaseline {
+                    enrollment: signed.clone(),
+                    locked_down: None,
+                })
+            );
+            // What the log records is exactly what the manifest approved.
+            assert_eq!(
+                check.digests.iter().map(|d| &d.sha256).collect::<Vec<_>>(),
+                approved.iter().map(|d| &d.sha256).collect::<Vec<_>>()
+            );
+        }
+    }
+}
+
+#[test]
+fn an_unchanged_design_needs_nothing_restored() {
+    let keys = two_area_keys();
+    let styles = [signed_style("s1", "a1", Some(Enrollment::ENABLED))];
+    let approved = approved_of(&styles, &keys, DesignDigestAlgorithm::V2);
+    let check = check_approved_designs(
+        &styles,
+        &keys,
+        DesignDigestAlgorithm::V2,
+        &approved,
+    )
+    .unwrap();
+    assert!(check.mismatches.is_empty());
+    assert_eq!(check.restored, None);
+}
+
+#[test]
+fn an_unsigned_design_edit_is_refused_even_with_enrollment_changed() {
+    let keys = two_area_keys();
+    for algorithm in [DesignDigestAlgorithm::V1, DesignDigestAlgorithm::V2] {
+        let signed = [signed_style("s1", "a1", None)];
+        let approved = approved_of(&signed, &keys, algorithm);
+
+        // Enrollment opened and a voter-facing annotation edited.
+        let mut edited =
+            with_enrollment(signed[0].clone(), Some(Enrollment::ENABLED));
+        edited.election_event_annotations = Some(
+            [("voter-facing-annotation".to_string(), "edited".to_string())]
+                .into_iter()
+                .collect(),
+        );
+        // Or another presentation field than the enrollment flag.
+        let mut other_field = signed[0].clone();
+        other_field
+            .election_event_presentation
+            .as_mut()
+            .unwrap()
+            .custom_urls = Some(crate::ballot::CustomUrls {
+            login: Some("https://elsewhere.invalid".to_string()),
+            enrollment: None,
+            saml: None,
+        });
+
+        for published in [edited, other_field] {
+            let as_published = ballot_design_digests_with_algorithm(
+                std::slice::from_ref(&published),
+                &keys,
+                algorithm,
+            )
+            .unwrap();
+            let check = check_approved_designs(
+                std::slice::from_ref(&published),
+                &keys,
+                algorithm,
+                &approved,
+            )
+            .unwrap();
+            assert_eq!(check.mismatches.len(), 1, "{algorithm:?}");
+            assert_eq!(check.restored, None);
+            // Reported as published, not as restored.
+            assert_eq!(check.digests, as_published);
+            assert_eq!(check.mismatches[0].actual, as_published[0].sha256);
+        }
+    }
+}
+
+#[test]
+fn styles_that_need_different_enrollment_flags_are_refused() {
+    let keys = two_area_keys();
+    let signed = [
+        signed_style("s1", "a1", Some(Enrollment::ENABLED)),
+        signed_style("s2", "a2", Some(Enrollment::DISABLED)),
+    ];
+    let approved = approved_of(&signed, &keys, DesignDigestAlgorithm::V2);
+    // One event presentation: both styles carry the same runtime flag, and
+    // no single signed value restores both.
+    let published = [
+        with_enrollment(signed[0].clone(), None),
+        with_enrollment(signed[1].clone(), None),
+    ];
+    let check = check_approved_designs(
+        &published,
+        &keys,
+        DesignDigestAlgorithm::V2,
+        &approved,
+    )
+    .unwrap();
+    assert_eq!(check.mismatches.len(), 2);
+    assert_eq!(check.restored, None);
+}
+
+#[test]
+fn a_ballot_the_manifest_never_approved_stays_refused() {
+    let keys = two_area_keys();
+    let approved = approved_of(
+        &[signed_style("s1", "a1", None)],
+        &keys,
+        DesignDigestAlgorithm::V2,
+    );
+    let published = [
+        with_enrollment(
+            signed_style("s1", "a1", None),
+            Some(Enrollment::ENABLED),
+        ),
+        signed_style("s2", "a2", Some(Enrollment::ENABLED)),
+    ];
+    let check = check_approved_designs(
+        &published,
+        &keys,
+        DesignDigestAlgorithm::V2,
+        &approved,
+    )
+    .unwrap();
+    assert_eq!(check.restored, None);
+    assert!(check.mismatches.iter().any(
+        |mismatch| mismatch.area == "South" && mismatch.expected.is_none()
+    ));
+}
+
+fn with_lockdown(
+    mut style: BallotStyle,
+    locked_down: Option<LockedDown>,
+) -> BallotStyle {
+    style
+        .election_event_presentation
+        .as_mut()
+        .expect("a presentation")
+        .locked_down = locked_down;
+    style
+}
+
+#[test]
+fn scheduled_lockdown_and_enrollment_after_signing_still_match() {
+    let keys = two_area_keys();
+    for algorithm in [DesignDigestAlgorithm::V1, DesignDigestAlgorithm::V2] {
+        let signed = [
+            signed_style("s1", "a1", None),
+            signed_style("s2", "a2", None),
+        ];
+        let approved = approved_of(&signed, &keys, algorithm);
+        // Locked down by the schedule, then enrollment opened.
+        let published: Vec<BallotStyle> = signed
+            .iter()
+            .cloned()
+            .map(|style| {
+                with_enrollment(
+                    with_lockdown(style, Some(LockedDown::LOCKED_DOWN)),
+                    Some(Enrollment::ENABLED),
+                )
+            })
+            .collect();
+        let check =
+            check_approved_designs(&published, &keys, algorithm, &approved)
+                .unwrap();
+        assert!(check.mismatches.is_empty(), "{algorithm:?} {check:?}");
+        assert_eq!(
+            check.restored,
+            Some(RuntimeBaseline {
+                enrollment: None,
+                locked_down: None,
+            })
+        );
+        // The comparison works on copies: the styles to publish keep the
+        // event's actual lockdown, which the lockdown gate reads.
+        for style in &published {
+            assert_eq!(
+                style
+                    .election_event_presentation
+                    .as_ref()
+                    .unwrap()
+                    .locked_down,
+                Some(LockedDown::LOCKED_DOWN)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_lockdown_change_does_not_cover_another_edit() {
+    let keys = two_area_keys();
+    let signed = [signed_style("s1", "a1", None)];
+    let approved = approved_of(&signed, &keys, DesignDigestAlgorithm::V2);
+    let mut published =
+        with_lockdown(signed[0].clone(), Some(LockedDown::NOT_LOCKED_DOWN));
+    published.election_event_presentation.as_mut().unwrap().otp =
+        Some(Default::default());
+    let check = check_approved_designs(
+        std::slice::from_ref(&published),
+        &keys,
+        DesignDigestAlgorithm::V2,
+        &approved,
+    )
+    .unwrap();
+    assert_eq!(check.mismatches.len(), 1);
+    assert_eq!(check.restored, None);
+    assert!(
+        check.mismatches[0]
+            .to_string()
+            .contains("new configuration revision"),
+        "{}",
+        check.mismatches[0]
+    );
+}

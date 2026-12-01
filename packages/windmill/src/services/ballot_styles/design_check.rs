@@ -13,7 +13,7 @@ use deadpool_postgres::Transaction;
 use electoral_log::messages::newtypes::{ConfigurationDesignDigest, PublishedConfiguration};
 use sequent_core::ballot::BallotStyle;
 use sequent_core::election_config::design::{
-    ballot_design_digests_with_algorithm, mismatches, DesignDigest, DesignKeys, DesignMismatch,
+    check_approved_designs, DesignDigest, DesignKeys, DesignMismatch, RuntimeBaseline,
 };
 use sequent_core::serialization::deserialize_with_path::deserialize_str;
 use tracing::instrument;
@@ -34,6 +34,9 @@ pub struct DesignCheck {
     pub manifest_sha256: String,
     pub digests: Vec<DesignDigest>,
     pub mismatches: Vec<DesignMismatch>,
+    /// The scheduled enrollment and lockdown values the designs were signed
+    /// with, when changes since then had to be put back to match them.
+    pub restored: Option<RuntimeBaseline>,
 }
 
 impl DesignCheck {
@@ -148,19 +151,23 @@ async fn check_designs(
     .filter_map(|row| row.ballot_eml)
     .map(|eml| deserialize_str::<BallotStyle>(&eml).map_err(|error| anyhow!("{error}")))
     .collect::<Result<Vec<_>>>()?;
-    let digests = ballot_design_digests_with_algorithm(
+    // Only the event's enrollment and lockdown flags, which scheduled events
+    // set after signing, may differ from the signed designs.
+    let check = check_approved_designs(
         &styles,
         &keys,
         manifest.content.ballot_design_digest_algorithm,
+        &manifest.content.ballot_designs,
     )
     .map_err(|problem| anyhow!(problem.message))?;
 
     Ok(Some(DesignCheck {
-        mismatches: mismatches(&manifest.content.ballot_designs, &digests),
+        mismatches: check.mismatches,
         external_id: manifest.configuration.external_id.clone(),
         revision: manifest.configuration.revision,
         manifest_sha256,
-        digests,
+        digests: check.digests,
+        restored: check.restored,
     }))
 }
 
@@ -181,6 +188,7 @@ mod tests {
             manifest_sha256: "ab".repeat(32),
             digests: vec![design("Post 1", "cd"), design("Post 2", "ef")],
             mismatches: Vec::new(),
+            restored: None,
         }
         .published();
 
