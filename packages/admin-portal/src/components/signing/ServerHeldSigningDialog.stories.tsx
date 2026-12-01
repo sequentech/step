@@ -117,7 +117,7 @@ export const SignsADocumentByItsHash: Story = {
     },
     play: async ({args}) => {
         const dialog = await openDialog()
-        await expect(await dialog.findByTestId("signing-document")).toBeVisible()
+        await waitFor(() => expect(dialog.getByTestId("signing-document")).toBeVisible())
         const sign = dialog.getByRole("button", {name: "Sign"})
         await expect(sign).toBeDisabled()
         await userEvent.click(dialog.getByRole("checkbox"))

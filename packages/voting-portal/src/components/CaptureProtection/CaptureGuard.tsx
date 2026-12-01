@@ -97,7 +97,11 @@ const CaptureCover: React.FC = () => {
     return (
         <Portal>
             <Cover className="capture-cover" data-testid="capture-cover">
-                <VisibilityOffOutlinedIcon aria-hidden sx={{fontSize: 48}} />
+                <VisibilityOffOutlinedIcon
+                    className="capture-cover-icon"
+                    aria-hidden
+                    sx={{fontSize: 48}}
+                />
                 <Typography className="capture-cover-title" component="p" variant="h5">
                     {t("captureProtection.cover.title")}
                 </Typography>
