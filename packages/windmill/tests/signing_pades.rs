@@ -941,7 +941,7 @@ fn released_verdicts(pdf: &[u8], sigs: &[EmbeddedSignature], pki: &TestPki) -> (
 }
 
 #[test]
-fn a_released_pdf_verifies_as_a_whole_and_any_change_after_release_fails() {
+fn each_released_signature_verifies_and_a_changed_byte_breaks_the_ones_covering_it() {
     let pki = test_pki();
     let mut released = base(XrefLayout::Table, &ENGLISH);
     for i in 0..3 {
@@ -979,14 +979,8 @@ fn a_released_pdf_verifies_as_a_whole_and_any_change_after_release_fails() {
         (vec![false, false, false], true)
     );
 
-    // An appended incremental update keeps every CMS valid; only the
-    // whole-file coverage rule refuses it.
-    let mut appended = released.clone();
-    appended.extend_from_slice(b"\n1 0 obj\n(x)\nendobj\n%%EOF\n");
-    assert_eq!(
-        released_verdicts(&appended, &sigs, &pki),
-        (vec![true, true, true], false)
-    );
+    // An appended update is refused by the release path itself (sha256 of
+    // the stored revision), covered in postgres_signing_reports.rs.
 
     // A root other than the issuer's trusts none of them.
     let other_root = issue("Other Root", KeyKind::Ec, Role::Ca, None, 99);

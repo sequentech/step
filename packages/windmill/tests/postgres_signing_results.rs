@@ -1115,8 +1115,13 @@ async fn a_transmission_signer_of_another_post_signs_nothing() {
         at(1),
     )
     .await;
+    // The Post check, not another Forbidden refusal of the same path.
     assert!(
-        matches!(refused, Err(SigningError::Forbidden(_))),
+        matches!(
+            &refused,
+            Err(SigningError::Forbidden(message))
+                if message == "This request is for a Post you don't sign for."
+        ),
         "{refused:?}"
     );
     assert!(keys.created().is_empty() && keys.signed().is_empty() && keys.certified().is_empty());

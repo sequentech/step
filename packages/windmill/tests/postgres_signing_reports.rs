@@ -1232,6 +1232,20 @@ async fn a_release_signed_by_server_held_keys_refuses_what_is_not_as_signed() {
             "{rules:?}"
         );
         s.documents.put(signed_id, &signed);
+        // An incremental update appended after the last signature: every
+        // embedded CMS still verifies, but the file is no longer as signed.
+        let mut appended = signed.clone();
+        appended.extend_from_slice(b"\n1 0 obj\n(x)\nendobj\n%%EOF\n");
+        s.documents.put(signed_id, &appended);
+        let error = release_in(&tx, &s, &publications, &request)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            code(error).as_deref(),
+            Some("revision-changed"),
+            "{rules:?}"
+        );
+        s.documents.put(signed_id, &signed);
         // A signature that doesn't verify under its key.
         tx.execute(
             "UPDATE sequent_backend.signing_approval
