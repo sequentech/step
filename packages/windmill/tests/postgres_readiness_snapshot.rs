@@ -1359,8 +1359,9 @@ async fn signed_review(
 }
 
 /// The design review (and Design Publish) needs a publication to be exactly
-/// its Post's approved ballots, and fails closed on a style without EML or a
-/// ballot of another Post.
+/// its Post's approved ballots, once each, and fails closed on a style
+/// without EML, two ballots for one area, a ballot of another Post or a Post
+/// with no approved design.
 #[tokio::test]
 async fn a_design_review_needs_exactly_the_posts_approved_ballots_and_fails_closed() {
     let mut db = schema::pool().await.get().await.unwrap();
@@ -1409,6 +1410,40 @@ async fn a_design_review_needs_exactly_the_posts_approved_ballots_and_fails_clos
     .await
     .unwrap();
 
+    // Two ballots for the Post's one area, both the approved design: neither
+    // is chosen, the publication is refused.
+    tx.execute(
+        "INSERT INTO sequent_backend.ballot_style (id, tenant_id, election_event_id, election_id, area_id, ballot_publication_id, ballot_eml)
+         SELECT $2, tenant_id, election_event_id, election_id, area_id, ballot_publication_id, ballot_eml
+         FROM sequent_backend.ballot_style WHERE ballot_publication_id = $1 AND ballot_eml IS NOT NULL LIMIT 1",
+        &[&publication, &Uuid::new_v4()],
+    )
+    .await
+    .unwrap();
+    let duplicated = signed_review(&tx, tenant, ids.event, publication).await;
+    assert!(!duplicated.approved);
+    assert!(
+        duplicated
+            .mismatches
+            .iter()
+            .any(|problem| problem.contains("more than one ballot for")),
+        "{:?}",
+        duplicated.mismatches
+    );
+    tx.execute(
+        "DELETE FROM sequent_backend.ballot_style WHERE ballot_publication_id = $1
+           AND id <> (SELECT id FROM sequent_backend.ballot_style
+                      WHERE ballot_publication_id = $1 ORDER BY created_at, id LIMIT 1)",
+        &[&publication],
+    )
+    .await
+    .unwrap();
+    assert!(
+        signed_review(&tx, tenant, ids.event, publication)
+            .await
+            .approved
+    );
+
     // The same ballots as another Post's publication: none of its Post's
     // approved ballots, and a ballot outside them.
     let other = Uuid::new_v4();
@@ -1436,6 +1471,23 @@ async fn a_design_review_needs_exactly_the_posts_approved_ballots_and_fails_clos
             .any(|problem| problem.contains("not an approved ballot of this publication's Posts")),
         "{:?}",
         elsewhere.mismatches
+    );
+
+    // A publication of both Posts: its own Post's ballot is exact, but the
+    // other Post has no approved design, and is not silently left out.
+    tx.execute(
+        "UPDATE sequent_backend.ballot_publication SET election_ids = ARRAY[$2, $3]::uuid[] WHERE id = $1",
+        &[&publication, &ids.election, &other],
+    )
+    .await
+    .unwrap();
+    let missing = signed_review(&tx, tenant, ids.event, publication).await;
+    assert!(!missing.approved);
+    assert_eq!(missing.mismatches.len(), 1, "{:?}", missing.mismatches);
+    assert!(
+        missing.mismatches[0].contains("approves no ballot for the Post"),
+        "{:?}",
+        missing.mismatches
     );
     tx.rollback().await.unwrap();
 }

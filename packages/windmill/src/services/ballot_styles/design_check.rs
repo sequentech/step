@@ -48,18 +48,30 @@ pub struct DesignCheck {
     /// Ballot style rows of the publication with no EML, which can't be
     /// compared with anything.
     pub unreadable_styles: usize,
+    /// Posts of a Post publication the signed configuration approves no
+    /// ballot for (or that aren't in the configuration at all).
+    pub posts_without_design: Vec<String>,
 }
 
 /// What keeps a publication from being exactly its Posts' approved designs,
 /// beyond a design that differs ([`DesignCheck::mismatches`]): no approved
-/// design for its Posts, no ballots, a style without EML, an approved ballot
-/// it lacks, or a ballot of another Post. Empty when it covers exactly them.
+/// design for its Posts or for one of them, two approved designs for one
+/// ballot, no ballots, two ballots for one area and Post, a style without
+/// EML, an approved ballot it lacks, or a ballot of another Post. Empty when
+/// it covers exactly them, once each.
 pub fn coverage_problems(
     expected: &[BallotDesign],
     published: &[DesignDigest],
     unreadable_styles: usize,
+    posts_without_design: &[String],
 ) -> Vec<String> {
     let mut problems = Vec::new();
+    for post in posts_without_design {
+        problems.push(format!(
+            "the signed configuration approves no ballot for the Post {post}; \
+             have it approved and signed in a new configuration revision"
+        ));
+    }
     if unreadable_styles > 0 {
         problems.push(format!(
             "{unreadable_styles} ballot style(s) of the publication have no EML to compare; \
@@ -76,14 +88,22 @@ pub fn coverage_problems(
     if published.is_empty() {
         problems.push("the publication has no ballots".to_string());
     }
-    let approved: BTreeSet<(&str, &str)> = expected
-        .iter()
-        .map(|design| (design.area.as_str(), design.election.as_str()))
-        .collect();
-    let present: BTreeSet<(&str, &str)> = published
-        .iter()
-        .map(|digest| (digest.area.as_str(), digest.election.as_str()))
-        .collect();
+    // Each ballot once: which of two designs or styles for the same area and
+    // Post would be the one is not for this check to choose.
+    let approved = once_each(
+        expected
+            .iter()
+            .map(|design| (design.area.as_str(), design.election.as_str())),
+        "the signed configuration approves more than one design for",
+        &mut problems,
+    );
+    let present = once_each(
+        published
+            .iter()
+            .map(|digest| (digest.area.as_str(), digest.election.as_str())),
+        "the publication has more than one ballot for",
+        &mut problems,
+    );
     for (area, election) in approved.difference(&present) {
         problems.push(format!(
             "the approved ballot of {area} in {election} is not in this publication"
@@ -97,10 +117,31 @@ pub fn coverage_problems(
     problems
 }
 
+/// The distinct (area, Post) pairs, with a problem for each one repeated.
+fn once_each<'a>(
+    pairs: impl Iterator<Item = (&'a str, &'a str)>,
+    repeated: &str,
+    problems: &mut Vec<String>,
+) -> BTreeSet<(&'a str, &'a str)> {
+    let mut seen = BTreeSet::new();
+    let mut reported = BTreeSet::new();
+    for pair in pairs {
+        if !seen.insert(pair) && reported.insert(pair) {
+            problems.push(format!("{repeated} {} in {}", pair.0, pair.1));
+        }
+    }
+    seen
+}
+
 impl DesignCheck {
     /// [`coverage_problems`] of this check.
     pub fn coverage_problems(&self) -> Vec<String> {
-        coverage_problems(&self.expected, &self.digests, self.unreadable_styles)
+        coverage_problems(
+            &self.expected,
+            &self.digests,
+            self.unreadable_styles,
+            &self.posts_without_design,
+        )
     }
 
     /// What the publication's electoral log entry says of the configuration:
@@ -238,9 +279,27 @@ async fn check_designs(
     )
     .await?
     .ok_or_else(|| anyhow!("Can't find ballot publication {ballot_publication_id}"))?;
+    let mut posts_without_design = Vec::new();
     let expected: Vec<BallotDesign> = match &publication.election_ids {
         Some(election_ids) => {
-            let posts: Vec<&str> = election_ids.iter().filter_map(|id| keys.key(id)).collect();
+            let mut posts: Vec<&str> = Vec::new();
+            for id in election_ids {
+                match keys.key(id) {
+                    Some(post)
+                        if manifest
+                            .content
+                            .ballot_designs
+                            .iter()
+                            .any(|design| design.election == post) =>
+                    {
+                        posts.push(post)
+                    }
+                    // Not silently left out: a Post of the publication with
+                    // nothing approved (or no key) is a coverage problem.
+                    Some(post) => posts_without_design.push(post.to_string()),
+                    None => posts_without_design.push(id.clone()),
+                }
+            }
             manifest
                 .content
                 .ballot_designs
@@ -270,6 +329,7 @@ async fn check_designs(
         restored: check.restored,
         expected,
         unreadable_styles,
+        posts_without_design,
     }))
 }
 
@@ -428,7 +488,8 @@ mod tests {
         assert!(coverage_problems(
             &[approved("North"), approved("South")],
             &[digest_of("South"), digest_of("North")],
-            0
+            0,
+            &[]
         )
         .is_empty());
     }
@@ -445,6 +506,7 @@ mod tests {
                 &[approved("North"), approved("South")],
                 &[digest_of("North")],
                 0,
+                &[],
             ),
             "South in post is not in this publication",
         );
@@ -454,16 +516,17 @@ mod tests {
                 &[approved("North")],
                 &[digest_of("North"), digest_of("East")],
                 0,
+                &[],
             ),
             "East in post is not an approved ballot",
         );
         // A style with no EML, even when the rest is exact.
         only(
-            coverage_problems(&[approved("North")], &[digest_of("North")], 1),
+            coverage_problems(&[approved("North")], &[digest_of("North")], 1, &[]),
             "no EML",
         );
         // Nothing approved for its Posts, and nothing published.
-        let problems = coverage_problems(&[], &[], 0);
+        let problems = coverage_problems(&[], &[], 0, &[]);
         assert!(
             problems.iter().any(|p| p.contains("approves no ballot")),
             "{problems:?}"
@@ -471,6 +534,47 @@ mod tests {
         assert!(
             problems.iter().any(|p| p.contains("has no ballots")),
             "{problems:?}"
+        );
+    }
+
+    #[test]
+    fn coverage_fails_closed_on_missing_and_duplicate_post_designs() {
+        let only = |problems: Vec<String>, needle: &str| {
+            assert_eq!(problems.len(), 1, "{problems:?}");
+            assert!(problems[0].contains(needle), "{problems:?}");
+        };
+        // One Post of the publication has no approved design, even though
+        // the other Post's ballots are exact.
+        only(
+            coverage_problems(
+                &[approved("North")],
+                &[digest_of("North")],
+                0,
+                &["senate".to_string()],
+            ),
+            "approves no ballot for the Post senate",
+        );
+        // Two approved designs for one ballot: neither is chosen.
+        let mut other = approved("North");
+        other.sha256 = "cd".repeat(32);
+        only(
+            coverage_problems(
+                &[approved("North"), other.clone(), other],
+                &[digest_of("North")],
+                0,
+                &[],
+            ),
+            "more than one design for North in post",
+        );
+        // Two ballots for one area and Post, both the approved digest.
+        only(
+            coverage_problems(
+                &[approved("North")],
+                &[digest_of("North"), digest_of("North")],
+                0,
+                &[],
+            ),
+            "more than one ballot for North in post",
         );
     }
 
@@ -490,6 +594,7 @@ mod tests {
             restored: None,
             expected: Vec::new(),
             unreadable_styles: 0,
+            posts_without_design: Vec::new(),
         }
         .published();
 
