@@ -348,7 +348,9 @@ fn listed_post_scope(
         .iter()
         .filter_map(|listing| listing.election_id)
         .collect();
-    Ok(DocumentPostScope::Posts(posts.iter().map(Uuid::to_string).collect()))
+    Ok(DocumentPostScope::Posts(
+        posts.iter().map(Uuid::to_string).collect(),
+    ))
 }
 
 /// The rows that only the server writes and that list `document_id`, in
@@ -548,8 +550,7 @@ pub async fn get_tally_file_reference(
     let document = Uuid::parse_str(document_id).context("Error parsing document_id as UUID")?;
     // An event that is no UUID matches no row's event: any reference is then
     // from another event, and denies.
-    let document_event: Option<Uuid> =
-        document_event_id.and_then(|id| Uuid::parse_str(id).ok());
+    let document_event: Option<Uuid> = document_event_id.and_then(|id| Uuid::parse_str(id).ok());
     // Values are compared in lower case: matching more only restricts more.
     let statement = hasura_transaction
         .prepare(
@@ -621,9 +622,13 @@ pub async fn get_document_post_scope(
     document_event_id: Option<&str>,
 ) -> Result<std::result::Result<DocumentPostScope, DocumentScopeError>> {
     let listings = get_document_listings(hasura_transaction, tenant_id, document_id).await?;
-    let tally_file =
-        get_tally_file_reference(hasura_transaction, tenant_id, document_id, document_event_id)
-            .await?;
+    let tally_file = get_tally_file_reference(
+        hasura_transaction,
+        tenant_id,
+        document_id,
+        document_event_id,
+    )
+    .await?;
     Ok(document_post_scope(
         document_event_id,
         &listings,
