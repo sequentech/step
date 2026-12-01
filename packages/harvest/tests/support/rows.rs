@@ -475,6 +475,82 @@ impl Event {
         id.to_string()
     }
 
+    /// The results of one tally of the event, listing the event-wide
+    /// `documents`.
+    pub async fn results_event(
+        &self,
+        pool: &Pool,
+        documents: serde_json::Value,
+    ) -> String {
+        let (tenant_id, election_event_id) = self.ids();
+        let id = Uuid::new_v4();
+        execute(
+            pool,
+            "INSERT INTO sequent_backend.results_event
+                (id, tenant_id, election_event_id, documents)
+             VALUES ($1, $2, $3, $4)",
+            &[&id, &tenant_id, &election_event_id, &documents],
+        )
+        .await;
+        id.to_string()
+    }
+
+    /// A Post's results of `results_event_id`, listing its `documents` (its
+    /// election returns' PDF, HTML, ...).
+    pub async fn results_election(
+        &self,
+        pool: &Pool,
+        results_event_id: &str,
+        election_id: &str,
+        documents: serde_json::Value,
+    ) {
+        let (tenant_id, election_event_id) = self.ids();
+        execute(
+            pool,
+            "INSERT INTO sequent_backend.results_election
+                (tenant_id, election_event_id, election_id, results_event_id,
+                 documents)
+             VALUES ($1, $2, $3, $4, $5)",
+            &[
+                &tenant_id,
+                &election_event_id,
+                &uuid(election_id),
+                &uuid(results_event_id),
+                &documents,
+            ],
+        )
+        .await;
+    }
+
+    /// A Post's results in one country (`area_id`) of `results_event_id`,
+    /// listing their `documents`.
+    pub async fn results_election_area(
+        &self,
+        pool: &Pool,
+        results_event_id: &str,
+        election_id: &str,
+        area_id: &str,
+        documents: serde_json::Value,
+    ) {
+        let (tenant_id, election_event_id) = self.ids();
+        execute(
+            pool,
+            "INSERT INTO sequent_backend.results_election_area
+                (tenant_id, election_event_id, election_id, area_id,
+                 results_event_id, documents)
+             VALUES ($1, $2, $3, $4, $5, $6)",
+            &[
+                &tenant_id,
+                &election_event_id,
+                &uuid(election_id),
+                &uuid(area_id),
+                &uuid(results_event_id),
+                &documents,
+            ],
+        )
+        .await;
+    }
+
     /// A tally session of `election_ids` whose tally finished with
     /// `execution_status`, with one recorded execution.
     pub async fn tally_session(

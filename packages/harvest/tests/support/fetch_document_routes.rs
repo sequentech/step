@@ -285,3 +285,327 @@ async fn a_receipt_preview_is_available_through_the_admin_document_route() {
     assert_eq!(status, Status::Ok, "{body}");
     assert_eq!(body["url"], format!("https://documents.test/{id}"));
 }
+
+// A document of one Post (an election with a permission label) is downloaded
+// only by admins whose permission labels reach that Post, as Hasura shows its
+// results rows. Its Post is read from the server-written rows that list it,
+// never from the request.
+
+const POST_DENIED: &str = "Election outside the user's permission labels";
+
+fn uuid_of(id: &str) -> uuid::Uuid {
+    uuid::Uuid::parse_str(id).expect("fixture ids are UUIDs")
+}
+
+/// A document that the results of `election_id` list under `key`.
+async fn results_file(
+    services: &Services,
+    event: &Event,
+    election_id: &str,
+    key: &str,
+) -> String {
+    let id = document(services, event, None).await;
+    let mut documents = serde_json::Map::new();
+    documents.insert(key.to_string(), json!(id));
+    let results = event.results_event(&services.hasura, json!({})).await;
+    event
+        .results_election(
+            &services.hasura,
+            &results,
+            election_id,
+            Value::Object(documents),
+        )
+        .await;
+    id
+}
+
+/// Asserts what each set of `labels` gets when it fetches `id`: its URL, or
+/// the Post denial with no URL.
+async fn assert_fetches(
+    services: &Services,
+    event: &Event,
+    id: &str,
+    cases: &[(&[&str], Status)],
+) {
+    for (labels, expected) in cases {
+        let (status, body) = fetch(
+            services,
+            &reader(event, &[Permissions::DOCUMENT_DOWNLOAD])
+                .permission_labels(labels),
+            &request(event, id),
+        )
+        .await;
+        assert_eq!(status, *expected, "{labels:?}: {body}");
+        if *expected == Status::Ok {
+            assert_eq!(body["url"], format!("https://documents.test/{id}"));
+        } else {
+            assert_eq!(body["message"], POST_DENIED, "{labels:?}");
+            assert_eq!(body["extensions"]["code"], "Unauthorized");
+            assert!(body.get("url").is_none(), "{labels:?}: {body}");
+        }
+    }
+}
+
+/// Asserts that only admins holding "north" fetch `id`, a document of the
+/// Post labelled "north" in an event that has a Post labelled "south" too.
+async fn assert_north_only(services: &Services, event: &Event, id: &str) {
+    assert_fetches(
+        services,
+        event,
+        id,
+        &[
+            (&["north"][..], Status::Ok),
+            (&["north", "south"][..], Status::Ok),
+            (&["south"][..], Status::Forbidden),
+            (&[][..], Status::Forbidden),
+        ],
+    )
+    .await;
+}
+
+/// Asserts that every admin fetches `id`, whatever their labels.
+async fn assert_open_to_all(services: &Services, event: &Event, id: &str) {
+    assert_fetches(
+        services,
+        event,
+        id,
+        &[
+            (&[][..], Status::Ok),
+            (&["south"][..], Status::Ok),
+            (&["north"][..], Status::Ok),
+        ],
+    )
+    .await;
+}
+
+#[rocket::async_test]
+async fn a_released_post_pdf_is_fetched_only_within_the_callers_posts() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let north = event.labelled_election(&services.hasura, "north").await;
+    event.labelled_election(&services.hasura, "south").await;
+    let pdf = results_file(&services, &event, &north, "pdf").await;
+
+    assert_north_only(&services, &event, &pdf).await;
+    // A token with no labels claim at all is a token with no labels.
+    let (status, body) = fetch(
+        &services,
+        &reader(&event, &[Permissions::DOCUMENT_DOWNLOAD]),
+        &request(&event, &pdf),
+    )
+    .await;
+    assert_eq!(status, Status::Forbidden, "{body}");
+    assert_eq!(body["message"], POST_DENIED);
+}
+
+#[rocket::async_test]
+async fn every_file_a_posts_results_list_is_fetched_only_within_its_post() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let north = event.labelled_election(&services.hasura, "north").await;
+    event.labelled_election(&services.hasura, "south").await;
+
+    for key in ["json", "html", "tar_gz", "all_areas_html"] {
+        let id = results_file(&services, &event, &north, key).await;
+        assert_north_only(&services, &event, &id).await;
+    }
+}
+
+#[rocket::async_test]
+async fn a_post_and_country_pdf_is_fetched_only_within_the_callers_posts() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let north = event.labelled_election(&services.hasura, "north").await;
+    event.labelled_election(&services.hasura, "south").await;
+    let country = event.area(&services.hasura, "Country").await;
+    let pdf = document(&services, &event, None).await;
+    let results = event.results_event(&services.hasura, json!({})).await;
+    event
+        .results_election_area(
+            &services.hasura,
+            &results,
+            &north,
+            &country,
+            json!({"pdf": pdf}),
+        )
+        .await;
+
+    assert_north_only(&services, &event, &pdf).await;
+}
+
+/// A tenant admin keeps every document of a Post without a label, with or
+/// without labels of their own.
+#[rocket::async_test]
+async fn an_unlabelled_posts_pdf_stays_available_to_every_admin() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let open = event.election(&services.hasura).await;
+    event.labelled_election(&services.hasura, "north").await;
+    let pdf = results_file(&services, &event, &open, "pdf").await;
+
+    assert_open_to_all(&services, &event, &pdf).await;
+    let (status, body) = fetch(
+        &services,
+        &reader(&event, &[Permissions::DOCUMENT_DOWNLOAD]),
+        &request(&event, &pdf),
+    )
+    .await;
+    assert_eq!(status, Status::Ok, "{body}");
+}
+
+/// The request may leave out the event: the Post is still the one of the
+/// document's own event.
+#[rocket::async_test]
+async fn a_request_without_its_event_gets_the_same_post_check() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let north = event.labelled_election(&services.hasura, "north").await;
+    let pdf = results_file(&services, &event, &north, "pdf").await;
+
+    for (labels, expected) in [
+        (&["south"][..], Status::Forbidden),
+        (&[][..], Status::Forbidden),
+        (&["north"][..], Status::Ok),
+    ] {
+        let (status, body) = fetch(
+            &services,
+            &reader(&event, &[Permissions::DOCUMENT_DOWNLOAD])
+                .permission_labels(labels),
+            &json!({"document_id": pdf}),
+        )
+        .await;
+        assert_eq!(status, expected, "{labels:?}: {body}");
+    }
+}
+
+/// A report of the Reports tab held for its signatures and released: its
+/// Post is its signing request's, as its release row names none.
+#[rocket::async_test]
+async fn a_signed_report_is_fetched_only_within_its_requests_post() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let north = event.labelled_election(&services.hasura, "north").await;
+    event.labelled_election(&services.hasura, "south").await;
+    let to_sign = document(&services, &event, None).await;
+    let report = document(&services, &event, None).await;
+    let released = document(&services, &event, None).await;
+    let request_id = uuid::Uuid::new_v4();
+    rows::execute(
+        &services.hasura,
+        "INSERT INTO sequent_backend.signing_request
+             (id, tenant_id, election_event_id, action, election_id,
+              scope_key, subject, canonical_payload, payload_sha256, code,
+              rule_revision, rule_snapshot, required, requested_by,
+              requested_by_username, permission_label, document_id)
+         VALUES ($1, $2, $3, 'generate-reports', $4, $5, '{}', '{}', $6,
+                 '7F3A-91C2', 1, '{}', 1, 'requester', 'requester', 'north',
+                 $7)",
+        &[
+            &request_id,
+            &uuid_of(&event.tenant_id),
+            &uuid_of(&event.election_event_id),
+            &uuid_of(&north),
+            &request_id.to_string(),
+            &"0".repeat(64),
+            &uuid_of(&to_sign),
+        ],
+    )
+    .await;
+    rows::execute(
+        &services.hasura,
+        "INSERT INTO sequent_backend.signing_report_release
+             (request_id, tenant_id, election_event_id, target, document_id,
+              file_name, released_document_id)
+         VALUES ($1, $2, $3, 'report', $4, 'participation.pdf', $5)",
+        &[
+            &request_id,
+            &uuid_of(&event.tenant_id),
+            &uuid_of(&event.election_event_id),
+            &uuid_of(&report),
+            &uuid_of(&released),
+        ],
+    )
+    .await;
+
+    for document_id in [&to_sign, &report, &released] {
+        assert_north_only(&services, &event, document_id).await;
+    }
+}
+
+/// A Transmission Report carries its Post as the immutable scope its
+/// generation stamps on it, which fetchDocument rechecks.
+#[rocket::async_test]
+async fn a_transmission_report_of_a_post_needs_the_posts_label() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let north = event.labelled_election(&services.hasura, "north").await;
+    event.labelled_election(&services.hasura, "south").await;
+    let id = document(
+        &services,
+        &event,
+        Some(json!({"participation_scope": {
+            "election_event_id": event.election_event_id,
+            "election_ids": [north],
+        }})),
+    )
+    .await;
+
+    assert_north_only(&services, &event, &id).await;
+}
+
+/// A document of the whole event (a tally's archive of every Post, or one no
+/// Post's rows list) is answered as before, whatever the caller's labels.
+#[rocket::async_test]
+async fn an_event_level_document_is_unchanged_by_the_post_check() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let north = event.labelled_election(&services.hasura, "north").await;
+    let archive = document(&services, &event, None).await;
+    let unlisted = document(&services, &event, None).await;
+    let results = event
+        .results_event(&services.hasura, json!({"tar_gz": archive}))
+        .await;
+    event
+        .results_election(&services.hasura, &results, &north, json!({}))
+        .await;
+
+    for id in [&archive, &unlisted] {
+        assert_open_to_all(&services, &event, id).await;
+    }
+}
+
+/// A receipt stays a missing document, also when a labelled Post's rows list
+/// it: the Post check never tells that a receipt exists.
+#[rocket::async_test]
+async fn a_receipt_a_posts_results_list_is_still_not_found() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let north = event.labelled_election(&services.hasura, "north").await;
+    let receipt = document(
+        &services,
+        &event,
+        Some(json!({"purpose": "ballot-receipt"})),
+    )
+    .await;
+    let results = event.results_event(&services.hasura, json!({})).await;
+    event
+        .results_election(
+            &services.hasura,
+            &results,
+            &north,
+            json!({"pdf": receipt}),
+        )
+        .await;
+
+    for labels in [&[][..], &["south"][..], &["north"][..]] {
+        let (status, body) = fetch(
+            &services,
+            &reader(&event, &[Permissions::DOCUMENT_DOWNLOAD])
+                .permission_labels(labels),
+            &request(&event, &receipt),
+        )
+        .await;
+        assert_eq!(status, Status::NotFound, "{labels:?}: {body}");
+        assert_eq!(body["message"], "Document not found");
+    }
+}

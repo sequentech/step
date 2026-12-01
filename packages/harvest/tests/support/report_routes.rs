@@ -1242,3 +1242,109 @@ async fn a_tally_session_id_the_database_cannot_read_is_a_server_error() {
     assert_eq!(status, Status::InternalServerError, "{message}");
     assert!(services.ledger.tasks().is_empty());
 }
+
+// A Post's report (an election with a permission label) is rendered only by
+// admins whose permission labels reach that Post, as it is downloaded. Its
+// Post is read from the rows that list the document, never from the request.
+
+const POST_DENIED: &str = "Election outside the user's permission labels";
+
+/// An HTML report that the results of `election_id` list.
+async fn post_html(
+    services: &Services,
+    event: &Event,
+    election_id: &str,
+) -> String {
+    let id = html_document(services, event).await;
+    let results = event.results_event(&services.hasura, json!({})).await;
+    event
+        .results_election(
+            &services.hasura,
+            &results,
+            election_id,
+            json!({"html": id}),
+        )
+        .await;
+    id
+}
+
+#[rocket::async_test]
+async fn a_posts_report_is_rendered_only_within_the_callers_posts() {
+    let services = Services::on_test_database().await;
+    let client = services.client().await;
+    let event = rows::event(&services.hasura).await;
+    let north = event.labelled_election(&services.hasura, "north").await;
+    event.labelled_election(&services.hasura, "south").await;
+    let html = post_html(&services, &event, &north).await;
+
+    for (labels, body) in [
+        (&["south"][..], render_request(&event, &html)),
+        (&[][..], render_request(&event, &html)),
+        // Leaving the event out does not leave the Post out.
+        (&["south"][..], json!({"document_id": html})),
+    ] {
+        let response = post(
+            &client,
+            "/render-document-pdf",
+            &reader(&event, &[Permissions::REPORT_READ])
+                .permission_labels(labels),
+            &body,
+        )
+        .await;
+        assert_eq!(
+            text(response).await,
+            (Status::Forbidden, POST_DENIED.to_string()),
+            "{labels:?}"
+        );
+    }
+    assert!(services.ledger.tasks().is_empty());
+    assert!(services.tasks.sent().is_empty());
+
+    let own: &[&str] = &["north"];
+    let both: &[&str] = &["north", "south"];
+    for (queued, labels) in [(1, own), (2, both)] {
+        let (status, body) = json(
+            post(
+                &client,
+                "/render-document-pdf",
+                &reader(&event, &[Permissions::REPORT_READ])
+                    .permission_labels(labels),
+                &render_request(&event, &html),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, Status::Ok, "{labels:?}: {body}");
+        assert_eq!(services.ledger.tasks().len(), queued);
+        assert_eq!(services.tasks.sent().len(), queued);
+    }
+}
+
+/// A tenant admin without labels keeps rendering an unlabelled Post's report
+/// and a report no Post's rows list, also in an event with labelled Posts.
+#[rocket::async_test]
+async fn an_admin_without_labels_renders_unlabelled_and_event_reports() {
+    let services = Services::on_test_database().await;
+    let client = services.client().await;
+    let event = rows::event(&services.hasura).await;
+    let open = event.election(&services.hasura).await;
+    event.labelled_election(&services.hasura, "north").await;
+    let open_html = post_html(&services, &event, &open).await;
+    let event_html = html_document(&services, &event).await;
+
+    for (queued, html) in [(1, &open_html), (2, &event_html)] {
+        let (status, body) = json(
+            post(
+                &client,
+                "/render-document-pdf",
+                &reader(&event, &[Permissions::REPORT_READ]),
+                &render_request(&event, html),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, Status::Ok, "{body}");
+        assert_eq!(services.ledger.tasks().len(), queued);
+        assert_eq!(services.tasks.sent().len(), queued);
+    }
+}
