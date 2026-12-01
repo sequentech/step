@@ -370,7 +370,8 @@ const dutchTranslation: TranslationType = {
                 uploadFailed: "Het pakket kon niet worden geüpload.",
                 useApplied: "Het in Instellingen toegepaste pakket gebruiken",
                 applied: "Toegepast in Instellingen op {{date}} (SHA-256 {{sha}}…)",
-                noneApplied: "Er is nog geen configuratiepakket toegepast in Instellingen. Pas het daar eerst toe; versleutelde pakketten worden daar ontgrendeld.",
+                noneApplied:
+                    "Er is nog geen configuratiepakket toegepast in Instellingen. Pas het daar eerst toe; versleutelde pakketten worden daar ontgrendeld.",
                 preview: "Voorbeeld",
                 stale: "De waarden zijn gewijzigd. Bekijk het voorbeeld opnieuw voordat je importeert.",
                 create: "Maakt project “{{name}}” aan uit revisie {{revision}}.",

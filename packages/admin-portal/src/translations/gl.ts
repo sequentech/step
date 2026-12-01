@@ -360,7 +360,8 @@ const galegoTranslation: TranslationType = {
                 uploadFailed: "Non se puido subir o paquete.",
                 useApplied: "Usar o paquete aplicado en Axustes",
                 applied: "Aplicado en Axustes o {{date}} (SHA-256 {{sha}}…)",
-                noneApplied: "Aínda non se aplicou ningún paquete de configuración en Axustes. Aplícao alí primeiro; os paquetes cifrados desbloquéanse alí.",
+                noneApplied:
+                    "Aínda non se aplicou ningún paquete de configuración en Axustes. Aplícao alí primeiro; os paquetes cifrados desbloquéanse alí.",
                 preview: "Vista previa",
                 stale: "Os valores cambiaron. Volve previsualizar antes de importar.",
                 create: "Crea o proxecto «{{name}}» a partir da revisión {{revision}}.",

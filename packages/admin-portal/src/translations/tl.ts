@@ -365,7 +365,8 @@ const tagalogTranslation: TranslationType = {
                 uploadFailed: "Hindi ma-upload ang package.",
                 useApplied: "Gamitin ang package na inilapat sa Settings",
                 applied: "Inilapat sa Settings noong {{date}} (SHA-256 {{sha}}…)",
-                noneApplied: "Wala pang configuration package na inilapat sa Settings. Ilapat muna ito roon; doon ina-unlock ang mga naka-encrypt na package.",
+                noneApplied:
+                    "Wala pang configuration package na inilapat sa Settings. Ilapat muna ito roon; doon ina-unlock ang mga naka-encrypt na package.",
                 preview: "I-preview",
                 stale: "Nagbago ang mga value. Mag-preview muli bago mag-import.",
                 create: "Lilikha ng proyektong “{{name}}” mula sa rebisyon {{revision}}.",

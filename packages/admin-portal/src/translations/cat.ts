@@ -362,7 +362,8 @@ const catalanTranslation: TranslationType = {
                 uploadFailed: "No s'ha pogut pujar el paquet.",
                 useApplied: "Fes servir el paquet aplicat a Configuració",
                 applied: "Aplicat a Configuració el {{date}} (SHA-256 {{sha}}…)",
-                noneApplied: "Encara no s'ha aplicat cap paquet de configuració a Configuració. Apliqueu-lo primer allà; els paquets xifrats s'hi desbloquegen.",
+                noneApplied:
+                    "Encara no s'ha aplicat cap paquet de configuració a Configuració. Apliqueu-lo primer allà; els paquets xifrats s'hi desbloquegen.",
                 preview: "Previsualitza",
                 stale: "Els valors han canviat. Torna a previsualitzar abans d'importar.",
                 create: "Crea el projecte «{{name}}» a partir de la revisió {{revision}}.",

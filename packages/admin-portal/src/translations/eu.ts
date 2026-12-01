@@ -359,7 +359,8 @@ const basqueTranslation: TranslationType = {
                 uploadFailed: "Ezin izan da paketea igo.",
                 useApplied: "Erabili Ezarpenetan aplikatutako paketea",
                 applied: "Ezarpenetan aplikatua: {{date}} (SHA-256 {{sha}}…)",
-                noneApplied: "Oraindik ez da konfigurazio-paketerik aplikatu Ezarpenetan. Aplikatu han lehenik; pakete enkriptatuak han desblokeatzen dira.",
+                noneApplied:
+                    "Oraindik ez da konfigurazio-paketerik aplikatu Ezarpenetan. Aplikatu han lehenik; pakete enkriptatuak han desblokeatzen dira.",
                 preview: "Aurrebista",
                 stale: "Balioak aldatu dira. Egin aurrebista berriro inportatu aurretik.",
                 create: "«{{name}}» proiektua sortzen du {{revision}}. berrikuspenetik.",

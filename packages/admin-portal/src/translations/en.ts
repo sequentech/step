@@ -878,11 +878,13 @@ const englishTranslation = {
                 nameHelp: "Used only when the package has no project yet.",
                 timezoneHelp: "Only needed when the schedule names more than one timezone.",
                 choose: "Choose package",
-                encrypted: "This is an encrypted package (.ezip). Apply it in Settings, then use the package applied there.",
+                encrypted:
+                    "This is an encrypted package (.ezip). Apply it in Settings, then use the package applied there.",
                 uploadFailed: "The package could not be uploaded.",
                 useApplied: "Use the package applied in Settings",
                 applied: "Applied in Settings on {{date}} (SHA-256 {{sha}}…)",
-                noneApplied: "No configuration package has been applied in Settings yet. Apply it there first; encrypted packages are unlocked there.",
+                noneApplied:
+                    "No configuration package has been applied in Settings yet. Apply it there first; encrypted packages are unlocked there.",
                 preview: "Preview",
                 stale: "The values changed. Preview again before importing.",
                 create: "Creates project “{{name}}” from revision {{revision}}.",
