@@ -103,6 +103,11 @@ const catalanTranslation: TranslationType = {
                 signIn: "Tornar a iniciar la sessió",
                 erasePhrase:
                     "S'han emès o segellat paperetes. Per esborrar-les també, escriviu {{phrase}}",
+                deletesTenants:
+                    "Aquest és el llogater d'administració: el restabliment també esborra tots els altres llogaters, amb tot el que contenen:",
+                tenantToDelete:
+                    "{{slug}}: {{events}} esdeveniment(s) electoral(s), {{rows}} registre(s) desat(s)",
+                deleteTenantLabel: "Escriviu {{slug}} per esborrar aquest llogater",
                 confirmLabel: "Escriviu {{slug}} per confirmar",
                 confirm: "Restablir llogater",
                 cancel: "Cancel·lar",
@@ -110,8 +115,11 @@ const catalanTranslation: TranslationType = {
                 noTask: "El servidor no ha retornat la tasca de restabliment.",
                 refusal: {
                     disabled: "Els restabliments estan desactivats en aquest desplegament.",
-                    super_admin_tenant:
-                        "El llogater d'administració no es pot restablir mentre hi hagi altres llogaters.",
+                    other_tenant: "Llogater {{tenant}}: {{reason}}",
+                    operator_provisioned:
+                        "L'operador del desplegament l'ha configurat ({{tables}}), de manera que no es pot esborrar.",
+                    tenants_changed:
+                        "S'han creat llogaters des que heu confirmat quins esborra el restabliment. Torneu a obrir el restabliment.",
                     no_baseline:
                         "No es va registrar l'estat previ a la importació d'aquest llogater: el seu primer paquet de configuració es va importar abans que existissin els restabliments, o ja tenia aleshores un esdeveniment electoral.",
                     nothing_to_reset: "Encara no s'ha importat res en aquest llogater.",

@@ -1206,3 +1206,33 @@ async fn event_privacy_retention_visits_active_and_every_retired_copy() -> Resul
     }
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires ELECTORAL_LOG_PG_* with a role that may create databases"]
+async fn a_deleted_tenants_log_database_is_dropped() -> Result<()> {
+    let databases = databases()?;
+    let (tenant, other_tenant) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+    // Nothing to drop yet.
+    databases.drop_tenant(&tenant).await?;
+    databases.create_tenant(&tenant).await?;
+    databases.create_tenant(&other_tenant).await?;
+    let database = databases.tenant(&tenant).await?.unwrap().database_name;
+    databases.tenant_store(&tenant).await?;
+
+    databases.drop_tenant(&tenant).await?;
+    assert!(databases.tenant(&tenant).await?.is_none());
+    let catalog = databases.catalog().client().await?;
+    let exists: bool = catalog
+        .query_one(
+            "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)",
+            &[&database],
+        )
+        .await?
+        .get(0);
+    assert!(!exists, "{database} is still there");
+    // Another tenant's log is untouched, and dropping again is a no-op.
+    assert!(databases.tenant(&other_tenant).await?.is_some());
+    databases.drop_tenant(&tenant).await?;
+    databases.drop_tenant(&other_tenant).await?;
+    Ok(())
+}

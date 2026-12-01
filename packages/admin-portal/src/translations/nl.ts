@@ -106,6 +106,11 @@ const dutchTranslation: TranslationType = {
                 signIn: "Opnieuw aanmelden",
                 erasePhrase:
                     "Er zijn stembiljetten uitgebracht of verzegeld. Typ {{phrase}} om ze ook te wissen",
+                deletesTenants:
+                    "Dit is de beheertenant: het terugzetten verwijdert ook alle andere tenants, met alles erin:",
+                tenantToDelete:
+                    "{{slug}}: {{events}} verkiezingsevenement(en), {{rows}} opgeslagen record(s)",
+                deleteTenantLabel: "Typ {{slug}} om deze tenant te verwijderen",
                 confirmLabel: "Typ {{slug}} om te bevestigen",
                 confirm: "Tenant terugzetten",
                 cancel: "Annuleren",
@@ -113,8 +118,11 @@ const dutchTranslation: TranslationType = {
                 noTask: "De server heeft de terugzettaak niet teruggegeven.",
                 refusal: {
                     disabled: "Terugzetten is uitgeschakeld in deze installatie.",
-                    super_admin_tenant:
-                        "De beheertenant kan niet worden teruggezet zolang er andere tenants zijn.",
+                    other_tenant: "Tenant {{tenant}}: {{reason}}",
+                    operator_provisioned:
+                        "De beheerder van de installatie heeft dit ingericht ({{tables}}), dus het kan niet worden verwijderd.",
+                    tenants_changed:
+                        "Er zijn tenants aangemaakt sinds u bevestigde welke het terugzetten verwijdert. Open het terugzetten opnieuw.",
                     no_baseline:
                         "Voor deze tenant is geen toestand van vóór de import vastgelegd: het eerste configuratiepakket is geïmporteerd voordat terugzetten bestond, of de tenant had toen al een verkiezingsevenement.",
                     nothing_to_reset: "Er is nog niets in deze tenant geïmporteerd.",

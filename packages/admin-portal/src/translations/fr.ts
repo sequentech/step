@@ -107,6 +107,11 @@ const frenchTranslation: TranslationType = {
                 signIn: "Se reconnecter",
                 erasePhrase:
                     "Des bulletins ont été déposés ou scellés. Pour les effacer aussi, saisissez {{phrase}}",
+                deletesTenants:
+                    "Ceci est le locataire d’administration : la réinitialisation supprime aussi tous les autres locataires, avec tout leur contenu :",
+                tenantToDelete:
+                    "{{slug}} : {{events}} événement(s) électoral(aux), {{rows}} enregistrement(s) stocké(s)",
+                deleteTenantLabel: "Saisissez {{slug}} pour supprimer ce locataire",
                 confirmLabel: "Saisissez {{slug}} pour confirmer",
                 confirm: "Réinitialiser le locataire",
                 cancel: "Annuler",
@@ -114,8 +119,11 @@ const frenchTranslation: TranslationType = {
                 noTask: "Le serveur n’a pas renvoyé la tâche de réinitialisation.",
                 refusal: {
                     disabled: "Les réinitialisations sont désactivées dans ce déploiement.",
-                    super_admin_tenant:
-                        "Le locataire d’administration ne peut pas être réinitialisé tant que d’autres locataires existent.",
+                    other_tenant: "Locataire {{tenant}} : {{reason}}",
+                    operator_provisioned:
+                        "L’opérateur du déploiement l’a configuré ({{tables}}), il ne peut donc pas être supprimé.",
+                    tenants_changed:
+                        "Des locataires ont été créés depuis que vous avez confirmé ceux que la réinitialisation supprime. Rouvrez la réinitialisation.",
                     no_baseline:
                         "L’état antérieur à l’import de ce locataire n’a pas été enregistré : son premier paquet de configuration a été importé avant l’existence des réinitialisations, ou il avait déjà un événement électoral à ce moment-là.",
                     nothing_to_reset: "Rien n’a encore été importé dans ce locataire.",

@@ -103,6 +103,11 @@ const galegoTranslation: TranslationType = {
                 signIn: "Iniciar sesión de novo",
                 erasePhrase:
                     "Emitíronse ou seláronse papeletas. Para borralas tamén, escribe {{phrase}}",
+                deletesTenants:
+                    "Este é o inquilino de administración: o restablecemento tamén borra todos os demais inquilinos, con todo o que conteñen:",
+                tenantToDelete:
+                    "{{slug}}: {{events}} evento(s) electoral(es), {{rows}} rexistro(s) gardado(s)",
+                deleteTenantLabel: "Escribe {{slug}} para borrar este inquilino",
                 confirmLabel: "Escribe {{slug}} para confirmar",
                 confirm: "Restablecer inquilino",
                 cancel: "Cancelar",
@@ -110,8 +115,11 @@ const galegoTranslation: TranslationType = {
                 noTask: "O servidor non devolveu a tarefa de restablecemento.",
                 refusal: {
                     disabled: "Os restablecementos están desactivados neste despregamento.",
-                    super_admin_tenant:
-                        "O inquilino de administración non se pode restablecer mentres existan outros inquilinos.",
+                    other_tenant: "Inquilino {{tenant}}: {{reason}}",
+                    operator_provisioned:
+                        "Configurouno o operador do despregamento ({{tables}}), así que non se pode borrar.",
+                    tenants_changed:
+                        "Creáronse inquilinos desde que confirmaches cales borra o restablecemento. Abre de novo o restablecemento.",
                     no_baseline:
                         "Non se rexistrou o estado previo á importación deste inquilino: o seu primeiro paquete de configuración importouse antes de que existisen os restablecementos, ou xa tiña entón un evento electoral.",
                     nothing_to_reset: "Aínda non se importou nada neste inquilino.",

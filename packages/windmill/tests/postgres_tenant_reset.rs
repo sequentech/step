@@ -16,10 +16,10 @@ use uuid::Uuid;
 use windmill::postgres::tenant::allow_configuration_signing_change;
 use windmill::postgres::tenant_reset::{
     allow_tenant_reset, capture_rows, capture_tenant_row, claim_application, claim_reset,
-    get_baseline, hold_against_reset, lock_tenant, purge_tenant_rows, restore_rows,
-    restore_tenant_row, save_baseline, set_lifecycle_state, tenant_tables, try_application_lock,
-    ApplicationClaim, Baseline, LifecycleState, TableRole, NOT_RESTORED_TABLES, PRESERVED_TABLES,
-    TENANT_LOG_TABLES,
+    delete_tenant_rows, get_baseline, hold_against_reset, lock_tenant, operator_provisioned_tables,
+    other_tenants, purge_tenant_rows, restore_rows, restore_tenant_row, save_baseline,
+    set_lifecycle_state, tenant_tables, try_application_lock, ApplicationClaim, Baseline,
+    LifecycleState, TableRole, NOT_RESTORED_TABLES, PRESERVED_TABLES, TENANT_LOG_TABLES,
 };
 use windmill::postgres::trusted_write::trusted_write;
 use windmill::services::tenant_reset::{
@@ -749,26 +749,30 @@ async fn a_preview_says_why_a_reset_is_refused() {
 
     // Nothing imported yet: no baseline is needed.
     let fresh = tenant(&tx, "preview-fresh").await;
-    let preview = preview_in(&tx, &fresh.to_string(), 0).await.unwrap();
+    let preview = preview_in(&tx, &fresh.to_string(), 0, &BTreeMap::new())
+        .await
+        .unwrap();
     assert!(!preview.has_baseline && preview.baseline_captured_at.is_none());
     assert_eq!(preview.refusals, vec![Refusal::NothingToReset]);
 
     // Imported before resets existed: what it was before is unknown.
     let old = tenant(&tx, "preview-old").await;
     import(&tx, old).await;
-    let preview = preview_in(&tx, &old.to_string(), 0).await.unwrap();
+    let preview = preview_in(&tx, &old.to_string(), 0, &BTreeMap::new())
+        .await
+        .unwrap();
     assert_eq!(preview.refusals, vec![Refusal::NoBaseline]);
 
     let tenant = tenant(&tx, "preview").await;
     let id = tenant.to_string();
     seed(&tx, tenant).await;
     take_baseline(&tx, tenant).await;
-    let preview = preview_in(&tx, &id, 0).await.unwrap();
+    let preview = preview_in(&tx, &id, 0, &BTreeMap::new()).await.unwrap();
     assert!(preview.has_baseline && preview.baseline_captured_at.is_some());
     assert_eq!(preview.refusals, vec![Refusal::NothingToReset]);
 
     let event = import(&tx, tenant).await;
-    let preview = preview_in(&tx, &id, 0).await.unwrap();
+    let preview = preview_in(&tx, &id, 0, &BTreeMap::new()).await.unwrap();
     assert_eq!(preview.refusals, vec![], "an imported tenant resets");
     assert!(!preview.resetting);
     assert_eq!(preview.erase_ballots_phrase, ERASE_BALLOTS_PHRASE);
@@ -782,7 +786,7 @@ async fn a_preview_says_why_a_reset_is_refused() {
     assert_eq!(preview.rows.get("trustee"), Some(&2));
 
     // Ballots in the event databases.
-    let preview = preview_in(&tx, &id, 3).await.unwrap();
+    let preview = preview_in(&tx, &id, 3, &BTreeMap::new()).await.unwrap();
     assert_eq!(preview.cast_ballots, 3);
     assert!(matches!(
         preview.refusals.as_slice(),
@@ -803,7 +807,7 @@ async fn a_preview_says_why_a_reset_is_refused() {
         .await
         .unwrap()
         .get(0);
-    let preview = preview_in(&tx, &id, 0).await.unwrap();
+    let preview = preview_in(&tx, &id, 0, &BTreeMap::new()).await.unwrap();
     assert_eq!(
         preview.refusals,
         vec![Refusal::TaskRunning {
@@ -826,7 +830,7 @@ async fn a_preview_says_why_a_reset_is_refused() {
     )
     .await
     .unwrap();
-    let preview = preview_in(&tx, &id, 0).await.unwrap();
+    let preview = preview_in(&tx, &id, 0, &BTreeMap::new()).await.unwrap();
     assert_eq!(
         preview.refusals,
         vec![Refusal::VotingOpen {
@@ -839,7 +843,7 @@ async fn a_preview_says_why_a_reset_is_refused() {
     )
     .await
     .unwrap();
-    let preview = preview_in(&tx, &id, 0).await.unwrap();
+    let preview = preview_in(&tx, &id, 0, &BTreeMap::new()).await.unwrap();
     assert_eq!(
         preview.refusals,
         vec![Refusal::LockedDown {
@@ -851,5 +855,135 @@ async fn a_preview_says_why_a_reset_is_refused() {
     set_lifecycle_state(&tx, &id, LifecycleState::Resetting)
         .await
         .unwrap();
-    assert!(preview_in(&tx, &id, 0).await.unwrap().resetting);
+    assert!(
+        preview_in(&tx, &id, 0, &BTreeMap::new())
+            .await
+            .unwrap()
+            .resetting
+    );
+}
+
+#[tokio::test]
+async fn a_super_admin_reset_deletes_every_row_of_the_tenants_it_deletes() {
+    let pool = schema::pool().await;
+    let mut client = pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let kept = tenant(&tx, "kept").await;
+    seed(&tx, kept).await;
+    import(&tx, kept).await;
+    let kept_before = snapshot(&tx, kept).await;
+
+    let gone = tenant(&tx, "gone").await;
+    let id = gone.to_string();
+    seed(&tx, gone).await;
+    stage(&tx, gone).await;
+    take_baseline(&tx, gone).await;
+    import(&tx, gone).await;
+    // Rows a reset keeps: its own task and the tenant-level log rows.
+    tx.execute(
+        "INSERT INTO sequent_backend.tasks_execution (tenant_id, name, type, execution_status, executed_by_user) \
+         VALUES ($1, 'reset', 'RESET_TENANT', 'SUCCESS', 'admin')",
+        &[&gone],
+    )
+    .await
+    .unwrap();
+    assert!(other_tenants(&tx, &kept.to_string(), false)
+        .await
+        .unwrap()
+        .contains(&(gone, format!("gone-{gone}"))));
+
+    claim_reset(&tx, &id, false).await.unwrap();
+    allow_tenant_reset(&tx, &id).await.unwrap();
+    let counts = delete_tenant_rows(&tx, &id).await.unwrap();
+    assert_eq!(counts.get("election_event"), Some(&1));
+    assert_eq!(counts.get("tasks_execution"), Some(&2));
+    assert_eq!(counts.get("tenant_reset_baseline"), Some(&1));
+    assert_eq!(snapshot(&tx, gone).await, BTreeMap::new());
+    assert_eq!(
+        count(
+            &tx,
+            "SELECT count(*) FROM sequent_backend.tenant WHERE id = $1",
+            gone
+        )
+        .await,
+        0
+    );
+    assert!(!other_tenants(&tx, &kept.to_string(), false)
+        .await
+        .unwrap()
+        .iter()
+        .any(|(other, _)| *other == gone));
+    // Another tenant is untouched, and a second run deletes nothing.
+    assert_eq!(snapshot(&tx, kept).await, kept_before);
+    assert!(delete_tenant_rows(&tx, &id).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn operator_provisioned_rows_keep_a_tenant_from_being_deleted() {
+    let pool = schema::pool().await;
+    let mut client = pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let provisioned = tenant(&tx, "provisioned").await;
+    let id = provisioned.to_string();
+    take_baseline(&tx, provisioned).await;
+    assert!(operator_provisioned_tables(&tx, &id)
+        .await
+        .unwrap()
+        .is_empty());
+    tx.execute(
+        "INSERT INTO sequent_backend.operational_signing_required_tenant (tenant_id) VALUES ($1)",
+        &[&provisioned],
+    )
+    .await
+    .unwrap();
+    // The reset's own rows (its baseline and state) don't count.
+    claim_reset(&tx, &id, false).await.unwrap();
+    assert_eq!(
+        operator_provisioned_tables(&tx, &id).await.unwrap(),
+        ["operational_signing_required_tenant"]
+    );
+}
+
+#[tokio::test]
+async fn a_super_admin_preview_lists_the_tenants_its_reset_deletes() {
+    let pool = schema::pool().await;
+    let mut client = pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let admin = tenant(&tx, "super-admin").await;
+    let admin_id = admin.to_string();
+    seed(&tx, admin).await;
+    take_baseline(&tx, admin).await;
+    let other = tenant(&tx, "other").await;
+    let other_id = other.to_string();
+    import(&tx, other).await;
+
+    // No other test resets this tenant, whose ID is new.
+    std::env::set_var("SUPER_ADMIN_TENANT_ID", &admin_id);
+    let casts = BTreeMap::from([(other_id.clone(), 2)]);
+    let preview = preview_in(&tx, &admin_id, 0, &casts).await;
+    std::env::remove_var("SUPER_ADMIN_TENANT_ID");
+    let preview = preview.unwrap();
+
+    // Other tenants are something to reset, even with nothing imported here.
+    assert!(!preview.refusals.contains(&Refusal::NothingToReset));
+    assert!(!preview.tenants_to_delete.iter().any(|t| t.id == admin_id));
+    let listed = preview
+        .tenants_to_delete
+        .iter()
+        .find(|t| t.id == other_id)
+        .expect("the other tenant is listed");
+    assert_eq!(listed.slug, format!("other-{other}"));
+    assert_eq!(listed.election_events.len(), 1);
+    assert_eq!(listed.cast_ballots, 2);
+    assert!(listed.rows > 0);
+    assert!(preview.refusals.iter().any(|refusal| matches!(
+        refusal,
+        Refusal::OtherTenant { tenant_id, refusal, .. }
+            if *tenant_id == other_id
+                && matches!(**refusal, Refusal::Ballots { cast: 2, sealed: 0, .. })
+    )));
+
+    // Not the super-admin tenant: no other tenant is listed.
+    let preview = preview_in(&tx, &admin_id, 0, &casts).await.unwrap();
+    assert!(preview.tenants_to_delete.is_empty());
 }

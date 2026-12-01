@@ -13,6 +13,7 @@ enum EResetStory {
     READY = "READY",
     BALLOTS = "BALLOTS",
     UNFINISHED = "UNFINISHED",
+    TENANTS = "TENANTS",
 }
 
 interface Scenario {
@@ -42,6 +43,18 @@ const PREVIEWS: Record<EResetStory, TenantResetPreview> = {
         refusals: [{kind: "ballots", cast: 12, sealed: 0, overridable: true}],
     }),
     [EResetStory.UNFINISHED]: preview({resetting: true}),
+    [EResetStory.TENANTS]: preview({
+        tenants_to_delete: [
+            {
+                id: "44444444-4444-4444-8444-444444444444",
+                slug: "embassy-tokyo",
+                election_events: [{id: "55555555-5555-4555-8555-555555555555", name: "Tokyo"}],
+                rows: 120,
+                cast_ballots: 0,
+                sealed_ballots: 0,
+            },
+        ],
+    }),
 }
 
 const meta = {
@@ -110,5 +123,24 @@ export const Unfinished: Story = {
         const canvas = within(canvasElement)
         await expect(await canvas.findByTestId("tenant-reset-unfinished")).toBeVisible()
         await expect(canvas.getByRole("button", {name: "Finish the reset…"})).toBeVisible()
+    },
+}
+
+export const AdministrationTenant: Story = {
+    parameters: {widgets: ["TenantResetCardFor"]},
+    args: {preview: EResetStory.TENANTS},
+    play: async ({canvasElement}) => {
+        const dialog = await openDialog(canvasElement, "Reset tenant…")
+        const listed = await dialog.findByTestId("tenant-reset-tenants")
+        await waitFor(() => expect(listed).toBeVisible())
+        await expect(listed).toHaveTextContent(/embassy-tokyo: 1 election event/)
+        await userEvent.type(dialog.getByRole("textbox", {name: "Type acme to confirm"}), "acme")
+        const confirm = dialog.getByRole("button", {name: "Reset tenant"})
+        await expect(confirm).toBeDisabled()
+        await userEvent.type(
+            dialog.getByRole("textbox", {name: "Type embassy-tokyo to delete this tenant"}),
+            "embassy-tokyo"
+        )
+        await expect(confirm).toBeEnabled()
     },
 }

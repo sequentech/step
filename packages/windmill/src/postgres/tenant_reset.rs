@@ -47,6 +47,9 @@ pub const PRESERVED_TABLES: &[(&str, &str)] = &[
     ("tenant_reset_state", "marks the reset in progress"),
 ];
 
+/// The reset's own rows among `PRESERVED_TABLES`.
+const RESET_OWN_TABLES: &[&str] = &["tenant_reset_baseline", "tenant_reset_state"];
+
 /// Cast-vote sealing rows are removed with their election event (ON DELETE
 /// CASCADE), which is the only way their guard lets them go.
 const DELETED_WITH_THEIR_EVENT: &[&str] = &["cast_vote_sealing_required", "cast_vote_seal_key"];
@@ -332,6 +335,96 @@ pub async fn other_tenants_exist(
         .await
         .context("Error counting tenants")?;
     Ok(row.get(0))
+}
+
+/// The tenants other than `tenant_id`, with their slugs, by slug. With
+/// `lock`, it also takes the lock that keeps new tenants out until the
+/// transaction ends.
+pub async fn other_tenants(
+    tx: &Transaction<'_>,
+    tenant_id: &str,
+    lock: bool,
+) -> Result<Vec<(Uuid, String)>> {
+    let tenant = parse_uuid_v4(tenant_id)?;
+    if lock {
+        tx.batch_execute("LOCK TABLE sequent_backend.tenant IN SHARE ROW EXCLUSIVE MODE")
+            .await
+            .context("Error locking the tenant table")?;
+    }
+    let rows = tx
+        .query(
+            "SELECT id, slug FROM sequent_backend.tenant WHERE id <> $1 ORDER BY slug, id",
+            &[&tenant],
+        )
+        .await
+        .context("Error listing tenants")?;
+    Ok(rows.iter().map(|row| (row.get(0), row.get(1))).collect())
+}
+
+/// The operator-provisioned tables (`PRESERVED_TABLES`, except the reset's
+/// own) that have rows of the tenant. Their guards never let those rows go,
+/// so a tenant that has any can't be deleted.
+pub async fn operator_provisioned_tables(
+    tx: &Transaction<'_>,
+    tenant_id: &str,
+) -> Result<Vec<String>> {
+    let tenant = parse_uuid_v4(tenant_id)?;
+    let mut tables = vec![];
+    for table in tenant_tables(tx).await? {
+        if table.role != TableRole::Preserved || RESET_OWN_TABLES.contains(&table.name.as_str()) {
+            continue;
+        }
+        let sql = format!(
+            "SELECT EXISTS (SELECT 1 FROM sequent_backend.{} WHERE tenant_id = $1)",
+            quote_ident(&table.name)
+        );
+        let found: bool = tx
+            .query_one(sql.as_str(), &[&tenant])
+            .await
+            .with_context(|| format!("Error reading {}", table.name))?
+            .get(0);
+        if found {
+            tables.push(table.name);
+        }
+    }
+    Ok(tables)
+}
+
+/// Deletes every row of a tenant that the super-admin tenant's reset deletes,
+/// its tenant-level log rows and reset tasks included, then the tenant
+/// itself. A tenant with operator-provisioned rows can't be deleted
+/// (`operator_provisioned_tables`). Needs `allow_tenant_reset` for that tenant in the same
+/// transaction. A tenant already gone deletes nothing. Returns rows deleted
+/// per table.
+#[instrument(skip(tx), err)]
+pub async fn delete_tenant_rows(tx: &Transaction<'_>, tenant_id: &str) -> Result<TableCounts> {
+    let tenant = parse_uuid_v4(tenant_id)?;
+    let mut counts = TableCounts::new();
+    let mut tables = tenant_tables(tx).await?;
+    tables.reverse();
+    for table in tables {
+        // Operator-provisioned tables: the deletion is refused while the
+        // tenant has rows in them, and some guards refuse any DELETE
+        // statement on them, even one that matches nothing.
+        let provisioned =
+            table.role == TableRole::Preserved && !RESET_OWN_TABLES.contains(&table.name.as_str());
+        if provisioned || DELETED_WITH_THEIR_EVENT.contains(&table.name.as_str()) {
+            continue;
+        }
+        let sql = format!(
+            "DELETE FROM sequent_backend.{} WHERE tenant_id = $1",
+            quote_ident(&table.name)
+        );
+        let deleted = tx
+            .execute(sql.as_str(), &[&tenant])
+            .await
+            .with_context(|| format!("Error deleting the tenant's rows from {}", table.name))?;
+        if deleted > 0 {
+            counts.insert(table.name, deleted);
+        }
+    }
+    crate::postgres::tenant::delete_tenant(tx, tenant_id).await?;
+    Ok(counts)
 }
 
 /// Takes the configuration package Apply lock of the tenant until the

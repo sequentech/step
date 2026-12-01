@@ -16,13 +16,14 @@ use sequent_core::types::hasura::core::TasksExecution;
 use sequent_core::types::permissions::Permissions;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::BTreeSet;
 use tracing::instrument;
 use uuid::Uuid;
 use windmill::services::celery_app::get_celery_app;
 use windmill::services::database::get_hasura_pool;
 use windmill::services::tasks_execution::{post, update_fail};
 use windmill::services::tenant_reset::{
-    self, Preview, Refusal, ResetOptions, ERASE_BALLOTS_PHRASE,
+    self, Preview, Refusal, ResetOptions, TenantToDelete, ERASE_BALLOTS_PHRASE,
 };
 use windmill::tasks::reset_tenant::reset_tenant_t;
 use windmill::types::tasks::ETasksExecution;
@@ -54,6 +55,10 @@ pub struct ResetTenantInput {
     /// ballots where the deployment allows it.
     #[serde(default)]
     erase_ballots_confirmation: Option<String>,
+    /// The slugs of the other tenants the super-admin tenant's reset
+    /// deletes, each typed by the admin.
+    #[serde(default)]
+    delete_tenants_confirmation: Option<Vec<String>>,
 }
 
 #[derive(Serialize, Debug)]
@@ -117,26 +122,42 @@ async fn tenant_slug(tenant_id: &str) -> Result<String, RouteError> {
     Ok(row.get(0))
 }
 
-/// Refusals that stop a reset the admin confirmed: a ballot refusal does
-/// not when the deployment allows erasing them and the admin typed the
-/// phrase.
+/// Refusals that stop a reset the admin confirmed: a ballot refusal, of the
+/// tenant or of a tenant its reset deletes, does not when the deployment
+/// allows erasing them and the admin typed the phrase.
 pub fn blocking_refusals(
     refusals: &[Refusal],
     erase_ballots: bool,
 ) -> Vec<Refusal> {
+    fn lifted(refusal: &Refusal, erase_ballots: bool) -> bool {
+        match refusal {
+            Refusal::Ballots {
+                overridable: true, ..
+            } => erase_ballots,
+            Refusal::OtherTenant { refusal, .. } => {
+                lifted(refusal, erase_ballots)
+            }
+            _ => false,
+        }
+    }
     refusals
         .iter()
-        .filter(|refusal| {
-            !matches!(
-                refusal,
-                Refusal::Ballots {
-                    overridable: true,
-                    ..
-                } if erase_ballots
-            )
-        })
+        .filter(|refusal| !lifted(refusal, erase_ballots))
         .cloned()
         .collect()
+}
+
+/// The IDs of the tenants the reset deletes, once the admin typed the slug of
+/// each and no other.
+pub fn confirmed_tenants_to_delete(
+    tenants: &[TenantToDelete],
+    typed: &[String],
+) -> Option<BTreeSet<String>> {
+    let typed: BTreeSet<&str> = typed.iter().map(|slug| slug.trim()).collect();
+    let expected: BTreeSet<&str> =
+        tenants.iter().map(|tenant| tenant.slug.as_str()).collect();
+    (typed == expected)
+        .then(|| tenants.iter().map(|tenant| tenant.id.clone()).collect())
 }
 
 #[instrument(skip(claims))]
@@ -199,6 +220,18 @@ pub async fn reset_tenant_f(
             serde_json::to_string(&blocking).map_err(internal)?,
         ));
     }
+    let Some(delete_tenants) = confirmed_tenants_to_delete(
+        &preview.tenants_to_delete,
+        input
+            .delete_tenants_confirmation
+            .as_deref()
+            .unwrap_or_default(),
+    ) else {
+        return Err((
+            Status::BadRequest,
+            "Type the identifier of every tenant the reset deletes".to_string(),
+        ));
+    };
 
     let executor_name = claims
         .name
@@ -220,7 +253,10 @@ pub async fn reset_tenant_f(
         .send_task(reset_tenant_t::new(
             tenant_id.clone(),
             claims.hasura_claims.user_id.clone(),
-            ResetOptions { erase_ballots },
+            ResetOptions {
+                erase_ballots,
+                delete_tenants,
+            },
             task_execution.clone(),
             Some(audit::actor(&claims)),
         ))
@@ -258,6 +294,72 @@ mod tests {
         assert_eq!(
             blocking_refusals(&[Refusal::Disabled], true),
             [Refusal::Disabled]
+        );
+    }
+
+    fn to_delete(id: &str, slug: &str) -> TenantToDelete {
+        TenantToDelete {
+            id: id.into(),
+            slug: slug.into(),
+            election_events: vec![],
+            rows: 0,
+            cast_ballots: 0,
+            sealed_ballots: 0,
+        }
+    }
+
+    #[test]
+    fn the_tenants_a_reset_deletes_are_each_typed() {
+        let tenants = [to_delete("a", "alpha"), to_delete("b", "beta")];
+        let typed = |slugs: &[&str]| -> Vec<String> {
+            slugs.iter().map(|s| s.to_string()).collect()
+        };
+        assert_eq!(
+            confirmed_tenants_to_delete(&tenants, &typed(&["beta", " alpha "])),
+            Some(["a".to_string(), "b".to_string()].into())
+        );
+        for wrong in [
+            typed(&["alpha"]),
+            typed(&[]),
+            typed(&["alpha", "beta", "gamma"]),
+            typed(&["alpha", "Beta"]),
+        ] {
+            assert_eq!(
+                confirmed_tenants_to_delete(&tenants, &wrong),
+                None,
+                "{wrong:?}"
+            );
+        }
+        // No other tenant: nothing to type, nothing deleted.
+        assert_eq!(
+            confirmed_tenants_to_delete(&[], &[]),
+            Some(BTreeSet::new())
+        );
+        assert_eq!(confirmed_tenants_to_delete(&[], &typed(&["alpha"])), None);
+    }
+
+    #[test]
+    fn the_typed_phrase_also_lifts_ballot_refusals_of_tenants_to_delete() {
+        let other = |overridable| Refusal::OtherTenant {
+            tenant_id: "t".into(),
+            slug: "alpha".into(),
+            refusal: Box::new(Refusal::Ballots {
+                cast: 1,
+                sealed: 0,
+                overridable,
+            }),
+        };
+        assert!(blocking_refusals(&[other(true)], true).is_empty());
+        assert_eq!(blocking_refusals(&[other(true)], false), [other(true)]);
+        assert_eq!(blocking_refusals(&[other(false)], true), [other(false)]);
+        let provisioned = Refusal::OtherTenant {
+            tenant_id: "t".into(),
+            slug: "alpha".into(),
+            refusal: Box::new(Refusal::OperatorProvisioned { tables: vec![] }),
+        };
+        assert_eq!(
+            blocking_refusals(&[provisioned.clone()], true),
+            [provisioned]
         );
     }
 

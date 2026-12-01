@@ -108,6 +108,10 @@ const englishTranslation = {
                 freshLogin: "Sign in again to confirm it is you before resetting.",
                 signIn: "Sign in again",
                 erasePhrase: "Ballots were cast or sealed. To erase them too, type {{phrase}}",
+                deletesTenants:
+                    "This is the administration tenant: the reset also deletes every other tenant, with everything in them:",
+                tenantToDelete: "{{slug}}: {{events}} election event(s), {{rows}} stored record(s)",
+                deleteTenantLabel: "Type {{slug}} to delete this tenant",
                 confirmLabel: "Type {{slug}} to confirm",
                 confirm: "Reset tenant",
                 cancel: "Cancel",
@@ -115,8 +119,11 @@ const englishTranslation = {
                 noTask: "The server did not return the reset task.",
                 refusal: {
                     disabled: "Resets are turned off in this deployment.",
-                    super_admin_tenant:
-                        "The administration tenant can't be reset while other tenants exist.",
+                    other_tenant: "Tenant {{tenant}}: {{reason}}",
+                    operator_provisioned:
+                        "The deployment's operator set it up ({{tables}}), so it can't be deleted.",
+                    tenants_changed:
+                        "Tenants were created since you confirmed which ones the reset deletes. Open the reset again.",
                     no_baseline:
                         "No pre-import state was recorded for this tenant: its first configuration package was imported before resets existed, or it already had an election event then.",
                     nothing_to_reset: "Nothing was imported into this tenant yet.",

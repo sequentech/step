@@ -95,6 +95,19 @@ While a reset is running, the tenant takes no changes: no ballots, no imports an
 edits. If a reset fails, the tenant stays locked and the card says that a reset did not finish.
 Select **Finish the reset…** to run it again; it picks up what the earlier attempt left.
 
+### Resetting the administration tenant
+
+The administration tenant is the one that creates the other tenants, so its reset also deletes
+every other tenant, with everything in them: their election events, voters, accounts, logs and
+files. The dialog lists them, with their election events and stored records, and asks you to
+type the slug of each one as well as the administration tenant's. The reset deletes exactly the
+tenants you confirmed: if a tenant is created after you opened the dialog, the reset is refused
+and you confirm the new list. No tenant can be created while the reset runs.
+
+Each tenant to delete must be deletable too: the reasons a reset is refused (voting open, a task
+running, ballots) apply to it, and are shown with its slug. The administration tenant's log
+records the deletion of each tenant.
+
 ### When a reset is refused
 
 The dialog lists every reason that applies:
@@ -102,7 +115,9 @@ The dialog lists every reason that applies:
 | Reason | What to do |
 |---|---|
 | Resets are turned off in this deployment. | Ask the operator. |
-| The administration tenant can't be reset while other tenants exist. | The tenant that holds the administrators of other tenants can only be reset when it is the only tenant. |
+| Tenant *slug*: a reason above. | A tenant that the administration tenant's reset deletes can't be deleted now, for that reason. |
+| Tenant *slug*: the deployment's operator set it up. | The operator provisioned rows for that tenant (such as its signing requirement), which nothing deletes. Ask the operator. |
+| Tenants were created since you confirmed which ones the reset deletes. | Open the reset again and confirm the new list. |
 | No pre-import state was recorded for this tenant. | The first package was imported before resets existed, or the tenant already had an election event when its first package was uploaded. Such a tenant can't be reset. |
 | Nothing was imported into this tenant yet. | There is nothing to reset. |
 | Wait for the running task to finish. | Another task of the tenant is running. Try again when it ends. |

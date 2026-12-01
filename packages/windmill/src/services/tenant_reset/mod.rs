@@ -25,15 +25,17 @@ pub mod realm;
 
 use crate::postgres::tenant_reset::{
     allow_tenant_reset, capture_rows, capture_tenant_row, claim_reset, count_tenant_rows,
-    get_baseline, has_baseline, has_imported, lifecycle_state, lock_tenant, other_tenants_exist,
-    purge_tenant_rows, restore_rows, restore_tenant_row, save_baseline, set_lifecycle_state,
-    try_application_lock, Baseline, LifecycleState, TableCounts,
+    delete_tenant_rows, get_baseline, has_baseline, has_imported, lifecycle_state, lock_tenant,
+    operator_provisioned_tables, other_tenants, purge_tenant_rows, restore_rows,
+    restore_tenant_row, save_baseline, set_lifecycle_state, try_application_lock, Baseline,
+    LifecycleState, TableCounts,
 };
 use crate::services::audit_log::{stage, AdminAction, AuditActor, AuditObject};
 use crate::services::database::get_hasura_pool;
 use crate::services::delete_election_event::{
     delete_election_event_related_documents, delete_keycloak_realm,
 };
+use crate::services::delete_tenant::delete_tenant_related_documents;
 use crate::services::electoral_log_board::get_event_databases;
 use crate::services::serialize_tasks_logs::append_general_log;
 use crate::services::task_audit;
@@ -47,7 +49,7 @@ use sequent_core::services::s3;
 use sequent_core::types::hasura::core::TasksExecution;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use tracing::{info, instrument, warn};
 use uuid::Uuid;
 
@@ -59,6 +61,8 @@ pub const ALLOW_BALLOTS_ENV: &str = "TENANT_RESET_ALLOW_BALLOTS";
 pub const ERASE_BALLOTS_PHRASE: &str = "ERASE BALLOTS";
 /// The task's annotation with what the external cleanup needs.
 pub const MANIFEST_ANNOTATION: &str = "reset_manifest";
+/// The task's annotation with the other tenants a super-admin reset deletes.
+pub const DELETED_TENANTS_ANNOTATION: &str = "reset_deleted_tenants";
 pub const TASK_TYPE: &str = "RESET_TENANT";
 /// A task still IN_PROGRESS after this long is taken as dead, not running.
 const STALE_TASK_HOURS: i32 = 6;
@@ -79,9 +83,19 @@ pub fn ballots_override_allowed() -> bool {
 pub enum Refusal {
     /// Resets are turned off in this deployment.
     Disabled,
-    /// The super-admin tenant while other tenants exist: its realm holds
-    /// the admins of every other tenant.
-    SuperAdminTenant,
+    /// A tenant that the super-admin tenant's reset deletes can't be
+    /// deleted now, for `refusal`.
+    OtherTenant {
+        tenant_id: String,
+        slug: String,
+        refusal: Box<Refusal>,
+    },
+    /// The deployment's operator provisioned rows of the tenant in `tables`,
+    /// which nothing deletes.
+    OperatorProvisioned { tables: Vec<String> },
+    /// Tenants were created since the admin confirmed which ones the
+    /// super-admin tenant's reset deletes.
+    TenantsChanged,
     /// The tenant has no baseline: its first package was imported before
     /// resets existed, or while it had an election event, which a baseline
     /// can't hold. What it was before is unknown.
@@ -109,6 +123,21 @@ pub struct EventSummary {
     pub name: Option<String>,
 }
 
+/// A tenant that the super-admin tenant's reset deletes, with everything in
+/// it: the super-admin tenant is the only one that creates tenants, so its
+/// reset takes the deployment back to before them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TenantToDelete {
+    pub id: String,
+    /// What the admin types to confirm its deletion.
+    pub slug: String,
+    pub election_events: Vec<EventSummary>,
+    /// Its stored records, all tables together.
+    pub rows: u64,
+    pub cast_ballots: u64,
+    pub sealed_ballots: u64,
+}
+
 /// What a reset would delete, and whether it may run.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Preview {
@@ -124,6 +153,9 @@ pub struct Preview {
     pub sealed_ballots: u64,
     pub refusals: Vec<Refusal>,
     pub erase_ballots_phrase: &'static str,
+    /// The super-admin tenant's reset deletes every other tenant.
+    #[serde(default)]
+    pub tenants_to_delete: Vec<TenantToDelete>,
 }
 
 /// What the external cleanup needs, read before the rows that name it are
@@ -157,6 +189,19 @@ pub struct ResetOptions {
     /// The admin typed `ERASE_BALLOTS_PHRASE`.
     #[serde(default)]
     pub erase_ballots: bool,
+    /// The tenants the admin confirmed the super-admin tenant's reset
+    /// deletes, by ID. A reset that would delete any other is refused.
+    #[serde(default)]
+    pub delete_tenants: BTreeSet<String>,
+}
+
+/// A tenant the super-admin tenant's reset deletes, as its claim found it:
+/// what its external cleanup needs once its rows are gone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeletedTenant {
+    pub tenant_id: String,
+    pub slug: String,
+    pub manifest: Manifest,
 }
 
 /// What a reset did, kept in its task's annotations.
@@ -171,6 +216,9 @@ pub struct ResetSummary {
     pub realm: RealmRestoreSummary,
     /// What the reset could not clean, for the admin to know.
     pub not_cleaned: Vec<String>,
+    /// The other tenants deleted with the super-admin tenant's reset, by slug.
+    #[serde(default)]
+    pub tenants_deleted: Vec<String>,
 }
 
 async fn hasura_client() -> Result<deadpool_postgres::Object> {
@@ -268,6 +316,7 @@ async fn refusals(
     options: &ResetOptions,
     keep_task: Option<&Uuid>,
     retry: bool,
+    other_casts: &BTreeMap<String, u64>,
 ) -> Result<(Vec<Refusal>, u64)> {
     let tenant = Uuid::parse_str(tenant_id)?;
     let claiming = keep_task.is_some();
@@ -277,9 +326,11 @@ async fn refusals(
     }
     // When claiming, the lock is held until the claim commits; the reset
     // state row then refuses new tenants until the reset finishes.
-    if is_super_admin_tenant(tenant_id) && other_tenants_exist(tx, tenant_id, claiming).await? {
-        refused.push(Refusal::SuperAdminTenant);
-    }
+    let others = if is_super_admin_tenant(tenant_id) {
+        other_tenants(tx, tenant_id, claiming).await?
+    } else {
+        vec![]
+    };
     if !has_baseline(tx, tenant_id).await? {
         refused.push(if has_imported(tx, tenant_id).await? {
             Refusal::NoBaseline
@@ -287,12 +338,68 @@ async fn refusals(
             Refusal::NothingToReset
         });
     } else if !retry
+        && others.is_empty()
         && !has_imported(tx, tenant_id).await?
         && tenant_events(tx, &tenant).await?.is_empty()
     {
         refused.push(Refusal::NothingToReset);
     }
 
+    let take_lock = claiming && refused.is_empty();
+    let (activity, sealed) =
+        activity_refusals(tx, tenant_id, cast, options, keep_task, take_lock).await?;
+    refused.extend(activity);
+
+    for (other, slug) in &others {
+        let other_id = other.to_string();
+        let mut why = vec![];
+        let provisioned = operator_provisioned_tables(tx, &other_id).await?;
+        if !provisioned.is_empty() {
+            why.push(Refusal::OperatorProvisioned {
+                tables: provisioned,
+            });
+        }
+        let other_cast = other_casts.get(&other_id).copied().unwrap_or(0);
+        let take_lock = claiming && refused.is_empty() && why.is_empty();
+        let (activity, _) =
+            activity_refusals(tx, &other_id, other_cast, options, None, take_lock).await?;
+        why.extend(activity);
+        refused.extend(why.into_iter().map(|refusal| Refusal::OtherTenant {
+            tenant_id: other_id.clone(),
+            slug: slug.clone(),
+            refusal: Box::new(refusal),
+        }));
+    }
+    Ok((refused, sealed))
+}
+
+/// The tenant's sealed ballot boxes.
+async fn sealed_ballots(tx: &Transaction<'_>, tenant: &Uuid) -> Result<u64> {
+    let sealed: i64 = tx
+        .query_one(
+            "SELECT count(*) FROM sequent_backend.ballot_box_seal WHERE tenant_id = $1",
+            &[tenant],
+        )
+        .await?
+        .get(0);
+    Ok(sealed as u64)
+}
+
+/// What the tenant is doing that stops its rows going: a task running (other
+/// than `keep_task`), an Apply holding its lock (taken until the
+/// transaction ends when `take_application_lock`), voting open, an event
+/// locked down, and ballots, `cast` in its event databases or sealed.
+/// Returns them with the sealed ballots.
+async fn activity_refusals(
+    tx: &Transaction<'_>,
+    tenant_id: &str,
+    cast: u64,
+    options: &ResetOptions,
+    keep_task: Option<&Uuid>,
+    take_application_lock: bool,
+) -> Result<(Vec<Refusal>, u64)> {
+    let tenant = Uuid::parse_str(tenant_id)?;
+    let mut refused = vec![];
     for row in tx
         .query(
             "SELECT id::text, name FROM sequent_backend.tasks_execution \
@@ -310,7 +417,7 @@ async fn refusals(
         });
     }
     // An Apply holds its lock for its whole run, however old its task is.
-    if claiming && refused.is_empty() && !try_application_lock(tx, tenant_id).await? {
+    if take_application_lock && refused.is_empty() && !try_application_lock(tx, tenant_id).await? {
         let running = tx
             .query_opt(
                 "SELECT id::text, name FROM sequent_backend.tasks_execution \
@@ -354,14 +461,7 @@ async fn refusals(
         }
     }
 
-    let sealed: i64 = tx
-        .query_one(
-            "SELECT count(*) FROM sequent_backend.ballot_box_seal WHERE tenant_id = $1",
-            &[&tenant],
-        )
-        .await?
-        .get(0);
-    let sealed = sealed as u64;
+    let sealed = sealed_ballots(tx, &tenant).await?;
     if cast > 0 || sealed > 0 {
         let overridable = ballots_override_allowed();
         if !(overridable && options.erase_ballots) {
@@ -375,19 +475,48 @@ async fn refusals(
     Ok((refused, sealed))
 }
 
+/// The ballots cast in each other tenant's event databases, by tenant ID,
+/// when `tenant_id` is the super-admin tenant (its reset deletes them).
+async fn other_tenant_casts(tenant_id: &str) -> Result<BTreeMap<String, u64>> {
+    if !is_super_admin_tenant(tenant_id) {
+        return Ok(BTreeMap::new());
+    }
+    let others = {
+        let mut client = hasura_client().await?;
+        let tx = client.build_transaction().read_only(true).start().await?;
+        let others = other_tenants(&tx, tenant_id, false).await?;
+        tx.commit().await?;
+        others
+    };
+    let mut casts = BTreeMap::new();
+    for (other, _) in others {
+        let other = other.to_string();
+        let cast = cast_ballots(&other).await?;
+        casts.insert(other, cast);
+    }
+    Ok(casts)
+}
+
 /// What a reset of the tenant would do, and why it would be refused.
 #[instrument(err)]
 pub async fn preview(tenant_id: &str) -> Result<Preview> {
     let cast = cast_ballots(tenant_id).await?;
+    let other_casts = other_tenant_casts(tenant_id).await?;
     let mut client = hasura_client().await?;
     let tx = client.build_transaction().read_only(true).start().await?;
-    let preview = preview_in(&tx, tenant_id, cast).await?;
+    let preview = preview_in(&tx, tenant_id, cast, &other_casts).await?;
     tx.commit().await?;
     Ok(preview)
 }
 
-/// `preview` inside `tx`, with `cast` ballots counted in the event databases.
-pub async fn preview_in(tx: &Transaction<'_>, tenant_id: &str, cast: u64) -> Result<Preview> {
+/// `preview` inside `tx`, with `cast` ballots counted in the tenant's event
+/// databases and `other_casts` in those of the tenants its reset deletes.
+pub async fn preview_in(
+    tx: &Transaction<'_>,
+    tenant_id: &str,
+    cast: u64,
+    other_casts: &BTreeMap<String, u64>,
+) -> Result<Preview> {
     let tenant = Uuid::parse_str(tenant_id)?;
     let resetting = lifecycle_state(tx, tenant_id).await? == LifecycleState::Resetting;
     let (refused, sealed) = refusals(
@@ -397,8 +526,23 @@ pub async fn preview_in(tx: &Transaction<'_>, tenant_id: &str, cast: u64) -> Res
         &ResetOptions::default(),
         None,
         resetting,
+        other_casts,
     )
     .await?;
+    let mut tenants_to_delete = vec![];
+    if is_super_admin_tenant(tenant_id) {
+        for (other, slug) in other_tenants(tx, tenant_id, false).await? {
+            let other_id = other.to_string();
+            tenants_to_delete.push(TenantToDelete {
+                election_events: tenant_events(tx, &other).await?,
+                rows: count_tenant_rows(tx, &other_id).await?.values().sum(),
+                cast_ballots: other_casts.get(&other_id).copied().unwrap_or(0),
+                sealed_ballots: sealed_ballots(tx, &other).await?,
+                id: other_id,
+                slug,
+            });
+        }
+    }
     let captured_at: Option<String> = tx
         .query_opt(
             "SELECT captured_at::text FROM sequent_backend.tenant_reset_baseline WHERE tenant_id = $1",
@@ -419,6 +563,7 @@ pub async fn preview_in(tx: &Transaction<'_>, tenant_id: &str, cast: u64) -> Res
         // it when the deployment allows.
         refusals: refused,
         erase_ballots_phrase: ERASE_BALLOTS_PHRASE,
+        tenants_to_delete,
     };
     Ok(preview)
 }
@@ -572,6 +717,95 @@ async fn unfinished_manifests(tx: &Transaction<'_>, tenant: &Uuid) -> Result<Man
     Ok(merged)
 }
 
+/// The tenants of `others` that the admin did not confirm deleting.
+pub fn unconfirmed_tenants<'a>(
+    others: &'a [(Uuid, String)],
+    confirmed: &BTreeSet<String>,
+) -> Vec<&'a str> {
+    others
+        .iter()
+        .filter(|(id, _)| {
+            !confirmed
+                .iter()
+                .any(|c| Uuid::parse_str(c).is_ok_and(|c| c == *id))
+        })
+        .map(|(_, slug)| slug.as_str())
+        .collect()
+}
+
+/// Adds `found` to `deleted`, merging its manifest into the entry of the same
+/// tenant from an earlier attempt.
+pub fn merge_deleted_tenant(deleted: &mut Vec<DeletedTenant>, found: DeletedTenant) {
+    match deleted.iter_mut().find(|d| d.tenant_id == found.tenant_id) {
+        Some(earlier) => earlier.manifest.merge(found.manifest),
+        None => deleted.push(found),
+    }
+}
+
+/// The tenants that earlier, unfinished resets of the tenant (its own task
+/// included) were deleting: their rows may be gone, so they are only there.
+async fn unfinished_deleted_tenants(
+    tx: &Transaction<'_>,
+    tenant: &Uuid,
+) -> Result<Vec<DeletedTenant>> {
+    let mut deleted = vec![];
+    for row in tx
+        .query(
+            "SELECT annotations -> $2 FROM sequent_backend.tasks_execution \
+             WHERE tenant_id = $1 AND type = $3 \
+               AND execution_status <> 'SUCCESS' AND annotations ? $2",
+            &[tenant, &DELETED_TENANTS_ANNOTATION, &TASK_TYPE],
+        )
+        .await?
+    {
+        if let Some(value) = row.get::<_, Option<Value>>(0) {
+            match serde_json::from_value::<Vec<DeletedTenant>>(value) {
+                Ok(found) => found
+                    .into_iter()
+                    .for_each(|f| merge_deleted_tenant(&mut deleted, f)),
+                Err(error) => warn!("Ignoring unreadable deleted tenants: {error}"),
+            }
+        }
+    }
+    Ok(deleted)
+}
+
+/// What a deleted tenant has outside the database: its electoral-log
+/// databases (events, retired events and its own log), boards, files, event
+/// realms and tenant realm. Idempotent.
+async fn delete_tenant_external_data(tenant_id: &str, manifest: &Manifest) -> Result<()> {
+    drop_electoral_logs(tenant_id, manifest).await?;
+    get_event_databases().await?.drop_tenant(tenant_id).await?;
+    delete_boards(&manifest.board_names).await?;
+    for event in &manifest.election_event_ids {
+        delete_election_event_related_documents(tenant_id, event).await?;
+    }
+    delete_tenant_related_documents(tenant_id).await?;
+    s3::delete_files_from_s3(
+        s3::get_private_bucket()?,
+        format!("{STAGING_PREFIX}/tenant-{tenant_id}/"),
+        s3::S3Endpoint::Server,
+    )
+    .await
+    .map_err(|e| anyhow!("Error deleting staged packages: {e:?}"))?;
+    let keycloak = KeycloakAdminClient::pub_new().await?;
+    let mut realms: BTreeSet<String> = event_realms(&keycloak, tenant_id)
+        .await?
+        .into_iter()
+        .collect();
+    realms.extend(
+        manifest
+            .election_event_ids
+            .iter()
+            .map(|event| get_event_realm(tenant_id, event)),
+    );
+    realms.insert(get_tenant_realm(tenant_id));
+    for name in &realms {
+        delete_keycloak_realm(name).await?;
+    }
+    Ok(())
+}
+
 async fn annotate_task(tx: &Transaction<'_>, task: &Uuid, key: &str, value: Value) -> Result<()> {
     tx.execute(
         "UPDATE sequent_backend.tasks_execution \
@@ -697,14 +931,34 @@ pub async fn run_reset(
         check_caller(&keycloak, &get_tenant_realm(tenant_id), &realm, keep_user).await?;
     }
     let cast = cast_ballots(tenant_id).await?;
+    let other_casts = other_tenant_casts(tenant_id).await?;
     let mut summary = ResetSummary::default();
 
-    // 1. Claim.
-    let (manifest, retry) = {
+    // 1. Claim, with the other tenants a super-admin reset deletes.
+    let (manifest, retry, deleted_tenants) = {
         let mut client = hasura_client().await?;
         let tx = client.transaction().await?;
         let retry = lock_tenant(&tx, tenant_id).await? == LifecycleState::Resetting;
-        let (refused, _) = refusals(&tx, tenant_id, cast, options, Some(&task_id), retry).await?;
+        let (mut refused, _) = refusals(
+            &tx,
+            tenant_id,
+            cast,
+            options,
+            Some(&task_id),
+            retry,
+            &other_casts,
+        )
+        .await?;
+        // refusals took the lock that keeps new tenants out: these are all
+        // the others until the claim commits.
+        let others = if is_super_admin_tenant(tenant_id) {
+            other_tenants(&tx, tenant_id, false).await?
+        } else {
+            vec![]
+        };
+        if refused.is_empty() && !unconfirmed_tenants(&others, &options.delete_tenants).is_empty() {
+            refused.push(Refusal::TenantsChanged);
+        }
         if !refused.is_empty() {
             tx.rollback().await?;
             return Err(anyhow!(
@@ -723,8 +977,27 @@ pub async fn run_reset(
             serde_json::to_value(&manifest)?,
         )
         .await?;
+        // Each tenant to delete takes no new rows from now on either.
+        let mut deleted_tenants = unfinished_deleted_tenants(&tx, &tenant).await?;
+        for (other, slug) in &others {
+            let other_id = other.to_string();
+            claim_reset(&tx, &other_id, false).await?;
+            let found = DeletedTenant {
+                manifest: compute_manifest(&tx, &other_id, None).await?,
+                tenant_id: other_id,
+                slug: slug.clone(),
+            };
+            merge_deleted_tenant(&mut deleted_tenants, found);
+        }
+        annotate_task(
+            &tx,
+            &task_id,
+            DELETED_TENANTS_ANNOTATION,
+            serde_json::to_value(&deleted_tenants)?,
+        )
+        .await?;
         tx.commit().await?;
-        (manifest, retry)
+        (manifest, retry, deleted_tenants)
     };
     summary.election_events = manifest.election_event_ids.len();
 
@@ -732,27 +1005,63 @@ pub async fn run_reset(
     // before can still be on its way into a ballot box: count again once
     // none can be.
     if !(options.erase_ballots && ballots_override_allowed()) {
+        let mut late_refusals = vec![];
         settle_ballot_activity(tenant_id).await?;
         let late = cast_ballots(tenant_id).await?;
         if late > 0 {
+            late_refusals.push(Refusal::Ballots {
+                cast: late,
+                sealed: 0,
+                overridable: ballots_override_allowed(),
+            });
+        }
+        for deleted in &deleted_tenants {
+            settle_ballot_activity(&deleted.tenant_id).await?;
+            let late = cast_ballots(&deleted.tenant_id).await?;
+            if late > 0 {
+                late_refusals.push(Refusal::OtherTenant {
+                    tenant_id: deleted.tenant_id.clone(),
+                    slug: deleted.slug.clone(),
+                    refusal: Box::new(Refusal::Ballots {
+                        cast: late,
+                        sealed: 0,
+                        overridable: ballots_override_allowed(),
+                    }),
+                });
+            }
+        }
+        if !late_refusals.is_empty() {
             if !retry {
                 let mut client = hasura_client().await?;
                 let tx = client.transaction().await?;
                 set_lifecycle_state(&tx, tenant_id, LifecycleState::Active).await?;
+                for deleted in &deleted_tenants {
+                    set_lifecycle_state(&tx, &deleted.tenant_id, LifecycleState::Active).await?;
+                }
                 tx.commit().await?;
             }
             return Err(anyhow!(
                 "The tenant can't be reset: {}",
-                serde_json::to_string(&[Refusal::Ballots {
-                    cast: late,
-                    sealed: 0,
-                    overridable: ballots_override_allowed(),
-                }])?
+                serde_json::to_string(&late_refusals)?
             ));
         }
     }
 
-    // 2. Purge and restore.
+    // 2a. Delete the other tenants: their rows, then what they have
+    // outside the database. A retry finishes those whose rows are gone.
+    for deleted in &deleted_tenants {
+        {
+            let mut client = hasura_client().await?;
+            let tx = client.transaction().await?;
+            allow_tenant_reset(&tx, &deleted.tenant_id).await?;
+            delete_tenant_rows(&tx, &deleted.tenant_id).await?;
+            tx.commit().await?;
+        }
+        delete_tenant_external_data(&deleted.tenant_id, &deleted.manifest).await?;
+        summary.tenants_deleted.push(deleted.slug.clone());
+    }
+
+    // 2b. Purge and restore.
     let realm_baseline: Option<RealmBaseline> = {
         let mut client = hasura_client().await?;
         let tx = client.transaction().await?;
@@ -809,6 +1118,22 @@ pub async fn run_reset(
     let tx = client.transaction().await?;
     // The tenant is still RESETTING: the audit entry needs the reset's leave.
     allow_tenant_reset(&tx, tenant_id).await?;
+    // The super-admin tenant's log records each tenant its reset deleted,
+    // as it records a tenant deleted on its own.
+    for deleted in &deleted_tenants {
+        let change = task_audit::change(
+            actor.clone(),
+            task_audit::target(tenant_id, None)?,
+            AuditObject::new(task_audit::TENANT, &deleted.tenant_id, Some(&deleted.slug)),
+            AdminAction::Delete,
+        )
+        .with_extra(json!({
+            "task_id": task.id,
+            "election_events": deleted.manifest.election_event_ids,
+            "deleted_by_reset_of": tenant_id,
+        }));
+        stage(&tx, &change).await?;
+    }
     let change = task_audit::change(
         actor,
         task_audit::target(tenant_id, None)?,
@@ -824,6 +1149,7 @@ pub async fn run_reset(
         "users_deleted": summary.realm.users_deleted,
         "erase_ballots": options.erase_ballots,
         "cast_ballots": cast,
+        "tenants_deleted": summary.tenants_deleted,
     }));
     stage(&tx, &change).await?;
     annotate_task(
@@ -875,6 +1201,80 @@ async fn finished_summary(task: &Uuid) -> Result<Option<ResetSummary>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_confirmed_tenants_may_be_deleted() {
+        let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
+        let others = vec![(a, "alpha".to_string()), (b, "beta".to_string())];
+        let both: BTreeSet<String> = [a.to_string(), b.to_string().to_uppercase()].into();
+        assert!(unconfirmed_tenants(&others, &both).is_empty());
+        let only_a: BTreeSet<String> = [a.to_string()].into();
+        assert_eq!(unconfirmed_tenants(&others, &only_a), ["beta"]);
+        // A tenant created after the admin confirmed is never deleted.
+        assert_eq!(
+            unconfirmed_tenants(&others, &BTreeSet::new()),
+            ["alpha", "beta"]
+        );
+        // Confirming a tenant that no longer exists deletes nothing more.
+        let gone: BTreeSet<String> =
+            [a.to_string(), b.to_string(), Uuid::new_v4().to_string()].into();
+        assert!(unconfirmed_tenants(&others, &gone).is_empty());
+        assert!(unconfirmed_tenants(&[], &BTreeSet::new()).is_empty());
+    }
+
+    #[test]
+    fn a_retry_keeps_what_earlier_attempts_were_deleting() {
+        let deleted = |board: &str| DeletedTenant {
+            tenant_id: "t".into(),
+            slug: "alpha".into(),
+            manifest: Manifest {
+                board_names: [board.to_string()].into(),
+                ..Manifest::default()
+            },
+        };
+        let mut all = vec![deleted("first")];
+        merge_deleted_tenant(&mut all, deleted("second"));
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].manifest.board_names.len(), 2);
+        merge_deleted_tenant(
+            &mut all,
+            DeletedTenant {
+                tenant_id: "u".into(),
+                ..deleted("third")
+            },
+        );
+        assert_eq!(all.len(), 2);
+    }
+
+    #[test]
+    fn refusals_of_tenants_to_delete_name_their_tenant() {
+        let refusal = Refusal::OtherTenant {
+            tenant_id: "t".into(),
+            slug: "alpha".into(),
+            refusal: Box::new(Refusal::OperatorProvisioned {
+                tables: vec!["operational_setup_installation".into()],
+            }),
+        };
+        let value = serde_json::to_value(&refusal).unwrap();
+        assert_eq!(
+            value,
+            json!({
+                "kind": "other_tenant",
+                "tenant_id": "t",
+                "slug": "alpha",
+                "refusal": {"kind": "operator_provisioned", "tables": ["operational_setup_installation"]},
+            })
+        );
+        assert_eq!(serde_json::from_value::<Refusal>(value).unwrap(), refusal);
+        assert_eq!(
+            serde_json::to_value(Refusal::TenantsChanged).unwrap(),
+            json!({"kind": "tenants_changed"})
+        );
+        // Tasks queued before tenants could be deleted confirm none.
+        let options: ResetOptions =
+            serde_json::from_value(json!({"erase_ballots": false})).unwrap();
+        assert!(options.delete_tenants.is_empty());
+    }
 
     #[test]
     fn manifests_merge_to_the_earliest_import() {

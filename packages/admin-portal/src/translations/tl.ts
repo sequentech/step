@@ -102,6 +102,10 @@ const tagalogTranslation: TranslationType = {
                 signIn: "Mag-sign in muli",
                 erasePhrase:
                     "May mga balotang naihulog o na-seal. Para burahin din ang mga ito, i-type ang {{phrase}}",
+                deletesTenants:
+                    "Ito ang administration tenant: buburahin din ng reset ang lahat ng iba pang tenant, kasama ang lahat ng laman nito:",
+                tenantToDelete: "{{slug}}: {{events}} election event, {{rows}} naka-save na record",
+                deleteTenantLabel: "I-type ang {{slug}} para burahin ang tenant na ito",
                 confirmLabel: "I-type ang {{slug}} para kumpirmahin",
                 confirm: "I-reset ang tenant",
                 cancel: "Kanselahin",
@@ -109,8 +113,11 @@ const tagalogTranslation: TranslationType = {
                 noTask: "Hindi ibinalik ng server ang reset task.",
                 refusal: {
                     disabled: "Naka-off ang reset sa deployment na ito.",
-                    super_admin_tenant:
-                        "Hindi mare-reset ang administration tenant habang may iba pang tenant.",
+                    other_tenant: "Tenant {{tenant}}: {{reason}}",
+                    operator_provisioned:
+                        "Ini-set up ito ng operator ng deployment ({{tables}}), kaya hindi ito mabubura.",
+                    tenants_changed:
+                        "May mga tenant na nalikha mula nang kumpirmahin mo kung alin ang buburahin ng reset. Buksan muli ang reset.",
                     no_baseline:
                         "Walang naitalang kalagayan bago ang import para sa tenant na ito: na-import ang unang configuration package bago pa nagkaroon ng reset, o mayroon na itong election event noon.",
                     nothing_to_reset: "Wala pang na-import sa tenant na ito.",

@@ -6,6 +6,10 @@
 // it was before its first configuration package, so the package and its
 // roster can be imported again. The server checks everything again; this
 // card only shows what it said and asks for the typed confirmation.
+//
+// The super-admin tenant's reset also deletes every other tenant, since it
+// is the only one that creates them: the card lists them, and the admin
+// types each one's slug too.
 
 import React, {useContext, useEffect, useId, useState} from "react"
 import {useTranslation} from "react-i18next"
@@ -34,13 +38,24 @@ const POLL_INTERVAL_MS = 3000
 
 export type Refusal =
     | {kind: "disabled"}
-    | {kind: "super_admin_tenant"}
+    | {kind: "other_tenant"; tenant_id: string; slug: string; refusal: Refusal}
+    | {kind: "operator_provisioned"; tables: string[]}
+    | {kind: "tenants_changed"}
     | {kind: "no_baseline"}
     | {kind: "nothing_to_reset"}
     | {kind: "task_running"; task_id: string; name: string}
     | {kind: "voting_open"; election_event_id: string}
     | {kind: "locked_down"; election_event_id: string}
     | {kind: "ballots"; cast: number; sealed: number; overridable: boolean}
+
+export interface TenantToDelete {
+    id: string
+    slug: string
+    election_events: {id: string; name: string | null}[]
+    rows: number
+    cast_ballots: number
+    sealed_ballots: number
+}
 
 export interface TenantResetPreview {
     enabled: boolean
@@ -55,11 +70,21 @@ export interface TenantResetPreview {
     erase_ballots_phrase: string
     slug: string
     fresh_login_required: boolean
+    /** The other tenants the super-admin tenant's reset deletes. */
+    tenants_to_delete?: TenantToDelete[]
 }
+
+const lifted = (r: Refusal, eraseBallots: boolean): boolean =>
+    (r.kind === "ballots" && r.overridable && eraseBallots) ||
+    (r.kind === "other_tenant" && lifted(r.refusal, eraseBallots))
 
 /** Refusals that still stop a reset the admin confirmed. */
 export const blockingRefusals = (refusals: Refusal[], eraseBallots: boolean): Refusal[] =>
-    refusals.filter((r) => !(r.kind === "ballots" && r.overridable && eraseBallots))
+    refusals.filter((r) => !lifted(r, eraseBallots))
+
+/** A ballot refusal, of the tenant or of a tenant its reset deletes. */
+const ballotRefusalOf = (r: Refusal): Extract<Refusal, {kind: "ballots"}> | undefined =>
+    r.kind === "ballots" ? r : r.kind === "other_tenant" ? ballotRefusalOf(r.refusal) : undefined
 
 const totalRows = (rows: Record<string, number>): number =>
     Object.values(rows).reduce((sum, n) => sum + n, 0)
@@ -88,6 +113,8 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
     const [open, setOpen] = useState(false)
     const [confirmation, setConfirmation] = useState("")
     const [phrase, setPhrase] = useState("")
+    /** The slug typed for each tenant to delete, by tenant ID. */
+    const [typedTenants, setTypedTenants] = useState<Record<string, string>>({})
     const [phase, setPhase] = useState<Phase>("idle")
     const [taskId, setTaskId] = useState<string | null>(null)
     const [error, setError] = useState<string | null>(null)
@@ -151,8 +178,10 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
     }
 
     const preview = data?.tenant_reset_preview
-    const ballotRefusal = preview?.refusals.find(
-        (r): r is Extract<Refusal, {kind: "ballots"}> => r.kind === "ballots"
+    const ballotRefusal = preview?.refusals.map(ballotRefusalOf).find((r) => r?.overridable)
+    const tenantsToDelete = preview?.tenants_to_delete ?? []
+    const tenantsTyped = tenantsToDelete.every(
+        (tenant) => typedTenants[tenant.id]?.trim() === tenant.slug
     )
     const eraseBallots = !!preview && phrase.trim() === preview.erase_ballots_phrase
     const blocking = preview ? blockingRefusals(preview.refusals, eraseBallots) : []
@@ -161,11 +190,13 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
         !preview.fresh_login_required &&
         blocking.length === 0 &&
         confirmation.trim() === preview.slug &&
+        tenantsTyped &&
         phase === "idle"
 
     const openDialog = () => {
         setConfirmation("")
         setPhrase("")
+        setTypedTenants({})
         setError(null)
         setPhase("idle")
         setTaskId(null)
@@ -183,6 +214,9 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
                     tenant_id: tenantId,
                     confirmation: confirmation.trim(),
                     erase_ballots_confirmation: eraseBallots ? phrase.trim() : null,
+                    delete_tenants_confirmation: tenantsToDelete.map(
+                        (tenant) => typedTenants[tenant.id]?.trim() ?? ""
+                    ),
                 },
             })
             const id = result.data?.reset_tenant?.task_execution?.id
@@ -196,19 +230,36 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
         }
     }
 
+    const eventName = (id: string): string =>
+        [
+            ...(preview?.election_events ?? []),
+            ...tenantsToDelete.flatMap((tenant) => tenant.election_events),
+        ].find((e) => e.id === id)?.name ?? id
+
     const refusalText = (r: Refusal): string => {
         switch (r.kind) {
+            case "other_tenant":
+                return String(
+                    t("configurationPackage.reset.refusal.other_tenant", {
+                        tenant: r.slug,
+                        reason: refusalText(r.refusal),
+                    })
+                )
+            case "operator_provisioned":
+                return String(
+                    t("configurationPackage.reset.refusal.operator_provisioned", {
+                        tables: r.tables.join(", "),
+                    })
+                )
             case "task_running":
                 return String(t("configurationPackage.reset.refusal.task_running", {name: r.name}))
             case "voting_open":
-            case "locked_down": {
-                const event = preview?.election_events.find((e) => e.id === r.election_event_id)
+            case "locked_down":
                 return String(
                     t(`configurationPackage.reset.refusal.${r.kind}`, {
-                        event: event?.name ?? r.election_event_id,
+                        event: eventName(r.election_event_id),
                     })
                 )
-            }
             case "ballots":
                 return String(
                     t(
@@ -348,6 +399,24 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
                                     ))}
                                 </Box>
                             )}
+                            {tenantsToDelete.length > 0 && (
+                                <Alert severity="warning" data-testid="tenant-reset-tenants">
+                                    {t("configurationPackage.reset.deletesTenants", {
+                                        count: tenantsToDelete.length,
+                                    })}
+                                    <Box component="ul" sx={{m: 0, mt: 1, pl: 2}}>
+                                        {tenantsToDelete.map((tenant) => (
+                                            <li key={tenant.id}>
+                                                {t("configurationPackage.reset.tenantToDelete", {
+                                                    slug: tenant.slug,
+                                                    events: tenant.election_events.length,
+                                                    rows: tenant.rows,
+                                                })}
+                                            </li>
+                                        ))}
+                                    </Box>
+                                </Alert>
+                            )}
                             <Typography variant="body2">
                                 {t("configurationPackage.reset.keeps")}
                             </Typography>
@@ -391,6 +460,27 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
                                     inputProps={{"data-testid": "tenant-reset-phrase"}}
                                 />
                             )}
+                            {tenantsToDelete.map((tenant) => (
+                                <TextField
+                                    key={tenant.id}
+                                    label={t("configurationPackage.reset.deleteTenantLabel", {
+                                        slug: tenant.slug,
+                                    })}
+                                    value={typedTenants[tenant.id] ?? ""}
+                                    onChange={(e) =>
+                                        setTypedTenants((typed) => ({
+                                            ...typed,
+                                            [tenant.id]: e.target.value,
+                                        }))
+                                    }
+                                    autoComplete="off"
+                                    fullWidth
+                                    size="small"
+                                    inputProps={{
+                                        "data-testid": `tenant-reset-delete-${tenant.slug}`,
+                                    }}
+                                />
+                            ))}
                             <TextField
                                 label={t("configurationPackage.reset.confirmLabel", {
                                     slug: preview.slug,

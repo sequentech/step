@@ -14,11 +14,13 @@ export const RESET_TENANT = gql`
         $tenant_id: String!
         $confirmation: String!
         $erase_ballots_confirmation: String
+        $delete_tenants_confirmation: [String!]
     ) {
         reset_tenant(
             tenant_id: $tenant_id
             confirmation: $confirmation
             erase_ballots_confirmation: $erase_ballots_confirmation
+            delete_tenants_confirmation: $delete_tenants_confirmation
         )
     }
 `

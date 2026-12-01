@@ -1032,6 +1032,39 @@ impl EventDatabases {
         Ok(())
     }
 
+    /// Drop a tenant's log database and its catalog entry, closing every connection to
+    /// it, those of other processes included: what deleting the tenant does. Idempotent:
+    /// a tenant without a log database has nothing to drop.
+    pub async fn drop_tenant(&self, tenant_id: &str) -> Result<()> {
+        self.initialize().await?;
+        let tenant = canonical_uuid(tenant_id)?;
+        let database = match self.tenant(&tenant).await? {
+            Some(entry) => entry.database_name,
+            None => self.tenant_database_name(&tenant)?,
+        };
+        let pool = format!("{TENANT_POOL_PREFIX}{tenant}");
+        let client = self.locked_client().await?;
+        self.act_as_owner(&client).await?;
+        self.forget(&pool);
+        client
+            .batch_execute(&format!(
+                "DROP DATABASE IF EXISTS {} WITH (FORCE)",
+                quote_identifier(&database)
+            ))
+            .await
+            .with_context(|| format!("Error dropping database {database}"))?;
+        client
+            .execute(
+                "DELETE FROM electoral_log_tenants WHERE tenant_id = $1::text::uuid",
+                &[&tenant],
+            )
+            .await?;
+        // A request of this process may have opened the database again meanwhile.
+        self.forget(&pool);
+        Self::release(client).await;
+        Ok(())
+    }
+
     /// Close and drop the cached pool of an event and its ballot activity throttle.
     fn forget(&self, event: &str) {
         if let Some((store, _)) = self.lock_open().stores.remove(event) {

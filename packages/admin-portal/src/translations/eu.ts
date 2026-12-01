@@ -101,6 +101,11 @@ const basqueTranslation: TranslationType = {
                 signIn: "Hasi saioa berriro",
                 erasePhrase:
                     "Boto-txartelak eman edo zigilatu dira. Horiek ere ezabatzeko, idatzi {{phrase}}",
+                deletesTenants:
+                    "Hau administrazio-maizterra da: berrezartzeak beste maizter guztiak ere ezabatzen ditu, dauzkaten guztiarekin:",
+                tenantToDelete:
+                    "{{slug}}: {{events}} hauteskunde-gertaera, {{rows}} gordetako erregistro",
+                deleteTenantLabel: "Idatzi {{slug}} maizter hau ezabatzeko",
                 confirmLabel: "Idatzi {{slug}} berresteko",
                 confirm: "Berrezarri maizterra",
                 cancel: "Utzi",
@@ -108,8 +113,11 @@ const basqueTranslation: TranslationType = {
                 noTask: "Zerbitzariak ez du berrezarpen-zeregina itzuli.",
                 refusal: {
                     disabled: "Berrezarpenak desaktibatuta daude hedapen honetan.",
-                    super_admin_tenant:
-                        "Administrazio-maizterra ezin da berrezarri beste maizter batzuk dauden bitartean.",
+                    other_tenant: "{{tenant}} maizterra: {{reason}}",
+                    operator_provisioned:
+                        "Hedapenaren operadoreak konfiguratu du ({{tables}}), beraz ezin da ezabatu.",
+                    tenants_changed:
+                        "Maizterrak sortu dira berrezartzeak zein ezabatzen dituen berretsi zenuenetik. Ireki berriro berrezartzea.",
                     no_baseline:
                         "Ez zen maizter honen inportazio aurreko egoera erregistratu: lehen konfigurazio-paketea berrezarpenak egon aurretik inportatu zen, edo ordurako hauteskunde-gertaera bat zuen.",
                     nothing_to_reset: "Oraindik ez da ezer inportatu maizter honetan.",
