@@ -71,10 +71,26 @@ type SvgIconComponent = typeof SvgIcon
 
 const PublishActionsStyled = {
     Container: styled("div")`
-        display: flex;
-        margin-bottom: 8px;
-        justify-content: flex-end;
         width: 100%;
+        min-width: 0;
+        margin-bottom: 8px;
+
+        & > .list-actions {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: flex-end;
+            gap: 4px;
+        }
+
+        & > .list-actions .MuiButtonBase-root {
+            max-width: 100%;
+            min-height: 35px;
+            height: auto !important;
+            white-space: normal;
+            overflow-wrap: anywhere;
+            border-right: 1px solid #0f054c;
+        }
     `,
 }
 
@@ -862,15 +878,7 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
                 </Typography>
             ) : null}
             <PublishActionsStyled.Container>
-                <div
-                    className="list-actions"
-                    style={{
-                        display: "flex",
-                        gap: 0,
-                        alignItems: "center",
-                        justifyContent: "flex-end",
-                    }}
-                >
+                <div className="list-actions">
                     {type === EPublishActionsType.List ? (
                         <>
                             {showPublishColumns ? <SelectColumnsButton /> : null}

@@ -189,7 +189,11 @@ export const PublishList: React.FC<TPublishList> = ({
                 }
                 sort={{field: "created_at", order: "DESC"}}
                 filters={filters}
-                sx={{flexGrow: 2}}
+                sx={{
+                    flexGrow: 2,
+                    minWidth: 0,
+                    "& .RaList-actions": {flexWrap: "wrap", minWidth: 0},
+                }}
                 empty={<Empty />}
                 disableSyncWithLocation
             >
