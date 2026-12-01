@@ -5,9 +5,10 @@
 
 import React from "react"
 import {fireEvent, render, screen} from "@testing-library/react"
-import {useGetList} from "react-admin"
+import {useGetList, UseGetListHookValue} from "react-admin"
 import {IN_PROGRESS_TALLY_STATUSES, InProgressTallyAlert} from "./InProgressTallyAlert"
 import {ITallyExecutionStatus} from "@/types/ceremonies"
+import {Sequent_Backend_Tally_Session} from "@/gql/graphql"
 
 jest.mock("react-admin", () => ({
     useGetList: jest.fn(),
@@ -22,6 +23,14 @@ jest.mock("@/hooks/useZonedFormat", () => ({
 }))
 
 const useGetListMock = jest.mocked(useGetList)
+
+const tallySession = (id: string, createdAt: string) =>
+    ({id, created_at: createdAt}) as Sequent_Backend_Tally_Session
+
+const listResult = (data: Sequent_Backend_Tally_Session[]) =>
+    ({data, total: data.length, isLoading: false}) as Partial<
+        UseGetListHookValue<Sequent_Backend_Tally_Session>
+    > as UseGetListHookValue<Sequent_Backend_Tally_Session>
 
 const renderAlert = (onOpen = jest.fn()) => {
     render(
@@ -40,15 +49,15 @@ describe("InProgressTallyAlert", () => {
     })
 
     it("shows nothing when no tally session is in progress", () => {
-        useGetListMock.mockReturnValue({data: []} as any)
+        useGetListMock.mockReturnValue(listResult([]))
         renderAlert()
         expect(screen.queryByTestId("in-progress-tally-alert")).toBeNull()
     })
 
     it("opens the tally session that is in progress", () => {
-        useGetListMock.mockReturnValue({
-            data: [{id: "tally-1", created_at: "2026-12-01T10:00:00Z"}],
-        } as any)
+        useGetListMock.mockReturnValue(
+            listResult([tallySession("tally-1", "2026-12-01T10:00:00Z")])
+        )
         const onOpen = renderAlert()
 
         expect(screen.getByText("tally.inProgress.warning")).toBeTruthy()
@@ -57,7 +66,7 @@ describe("InProgressTallyAlert", () => {
     })
 
     it("queries only this election event's sessions that are still running", () => {
-        useGetListMock.mockReturnValue({data: []} as any)
+        useGetListMock.mockReturnValue(listResult([]))
         renderAlert()
 
         const [resource, params] = useGetListMock.mock.calls[0]
@@ -69,5 +78,6 @@ describe("InProgressTallyAlert", () => {
         })
         expect(IN_PROGRESS_TALLY_STATUSES).not.toContain(ITallyExecutionStatus.SUCCESS)
         expect(IN_PROGRESS_TALLY_STATUSES).not.toContain(ITallyExecutionStatus.CANCELLED)
+        expect(IN_PROGRESS_TALLY_STATUSES).not.toContain(ITallyExecutionStatus.NOT_STARTED)
     })
 })

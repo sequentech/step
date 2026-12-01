@@ -12,7 +12,6 @@ import {SettingsContext} from "@/providers/SettingsContextProvider"
 import {useEventZonedFormat} from "@/hooks/useZonedFormat"
 
 export const IN_PROGRESS_TALLY_STATUSES: ITallyExecutionStatus[] = [
-    ITallyExecutionStatus.NOT_STARTED,
     ITallyExecutionStatus.STARTED,
     ITallyExecutionStatus.CONNECTED,
     ITallyExecutionStatus.IN_PROGRESS,
