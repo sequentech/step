@@ -16,7 +16,10 @@ use windmill::postgres::document::{
     self as documents, DocumentPostScope, DocumentScopeError,
 };
 use windmill::postgres::rendered_document_source;
-use windmill::postgres::tally_provenance::{self, TallyDocumentProvenance};
+use windmill::postgres::tally_provenance::{
+    self, PostTallyRefusal, PostTallyRun, TallyDocumentProvenance,
+    TallyFileKind,
+};
 
 fn reader(event: &Event, permissions: &[Permissions]) -> Claims {
     Claims::new(&event.tenant_id, "document-reader").roles(permissions)
@@ -840,6 +843,7 @@ async fn a_recorded_sessions_file_is_never_left_unrecorded() {
         &sqlite,
         &unrecorded,
         &session,
+        TallyFileKind::Sqlite,
     )
     .await;
     assert!(unrecorded_file.is_err(), "{unrecorded_file:?}");
@@ -852,6 +856,258 @@ async fn a_recorded_sessions_file_is_never_left_unrecorded() {
         TallyDocumentProvenance::Recorded
     );
     assert_files_of(&services, &event, &[sqlite.as_str()], &north).await;
+}
+
+// Post-tally takes its results event from its task and checks it, and its
+// SQLite, against the tally worker's records: never against a tally session
+// or execution row, which admin-user may insert and edit.
+
+/// What post-tally of `session` does for the results event its task names.
+async fn post_tally_run_of(
+    services: &Services,
+    event: &Event,
+    session: &str,
+    results: Option<&str>,
+) -> Result<PostTallyRun, PostTallyRefusal> {
+    let mut db = services.hasura.get().await.expect("a connection");
+    let tx = db.transaction().await.expect("a transaction");
+    tally_provenance::get_post_tally_run(
+        &tx,
+        &event.tenant_id,
+        &event.election_event_id,
+        session,
+        results,
+    )
+    .await
+    .expect("the task's records are read")
+}
+
+/// Asserts that post-tally of `session` for `results` works on `results`
+/// and the SQLite `sqlite`.
+async fn assert_post_tally_reads(
+    services: &Services,
+    event: &Event,
+    session: &str,
+    results: &str,
+    sqlite: &str,
+) {
+    match post_tally_run_of(services, event, session, Some(results)).await {
+        Ok(PostTallyRun::Run(source)) => {
+            assert_eq!(uuid_of(&source.results_event_id), uuid_of(results));
+            assert_eq!(uuid_of(&source.sqlite_document_id), uuid_of(sqlite));
+        }
+        other => panic!("post-tally of {results} did not run: {other:?}"),
+    }
+}
+
+/// An execution of the session, newer than every other one, that names
+/// `results` and the SQLite `sqlite`, as admin-user may insert it.
+async fn fabricated_execution(
+    services: &Services,
+    event: &Event,
+    session: &str,
+    results: &str,
+    sqlite: &str,
+) {
+    rows::execute(
+        &services.hasura,
+        "INSERT INTO sequent_backend.tally_session_execution
+            (tenant_id, election_event_id, tally_session_id,
+             current_message_id, status, results_event_id, documents,
+             created_at)
+         VALUES ($1, $2, $3, 2,
+            '{\"logs\": [], \"trustees\": [], \"elections_status\": []}',
+            $4, $5, now() + interval '1 day')",
+        &[
+            &uuid_of(&event.tenant_id),
+            &uuid_of(&event.election_event_id),
+            &uuid_of(session),
+            &uuid_of(results),
+            &json!({"sqlite": sqlite}),
+        ],
+    )
+    .await;
+}
+
+/// A fabricated newer execution, or an edited one, naming another tally's
+/// results event and SQLite, or a forged SQLite of the session's own
+/// results, never redirects post-tally: it reads the results event its task
+/// names and that results event's recorded SQLite.
+#[rocket::async_test]
+async fn a_fabricated_execution_never_redirects_post_tally() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let north = event.labelled_election(&services.hasura, "north").await;
+    let south = event.labelled_election(&services.hasura, "south").await;
+    let (session, results, _, sqlite) =
+        north_tally_files(&services, &event, &north).await;
+    let other_session = event
+        .tally_session(&services.hasura, &[south.clone()], "SUCCESS")
+        .await;
+    let other_results = event.results_event(&services.hasura, json!({})).await;
+    event
+        .tally_results(
+            &services.hasura,
+            &other_results,
+            &other_session,
+            &[south.clone()],
+        )
+        .await;
+    let other_sqlite = document(&services, &event, None).await;
+    assert_eq!(
+        event
+            .tally_file(
+                &services.hasura,
+                &other_sqlite,
+                &other_results,
+                &other_session,
+            )
+            .await,
+        TallyDocumentProvenance::Recorded
+    );
+    let forged = document(&services, &event, None).await;
+
+    assert_post_tally_reads(&services, &event, &session, &results, &sqlite)
+        .await;
+    for (named_results, named_sqlite) in
+        [(&other_results, &other_sqlite), (&results, &forged)]
+    {
+        fabricated_execution(
+            &services,
+            &event,
+            &session,
+            named_results,
+            named_sqlite,
+        )
+        .await;
+        assert_post_tally_reads(&services, &event, &session, &results, &sqlite)
+            .await;
+    }
+    rows::execute(
+        &services.hasura,
+        "UPDATE sequent_backend.tally_session_execution
+         SET results_event_id = $2, documents = $3
+         WHERE tally_session_id = $1",
+        &[
+            &uuid_of(&session),
+            &uuid_of(&other_results),
+            &json!({"sqlite": other_sqlite}),
+        ],
+    )
+    .await;
+    assert_post_tally_reads(&services, &event, &session, &results, &sqlite)
+        .await;
+    // The forged SQLite stays a document no server row lists.
+    assert_eq!(
+        scope_of(&services, &event, &forged).await,
+        Ok(DocumentPostScope::Unlisted)
+    );
+}
+
+/// A task whose results event and tally session are not a pair the tally
+/// worker recorded is refused, as is a task with no results event (one
+/// queued before post-tally took it); a task of a results event that a
+/// newer one of its session superseded writes nothing.
+#[rocket::async_test]
+async fn a_post_tally_task_of_an_unrecorded_pair_is_refused() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let north = event.labelled_election(&services.hasura, "north").await;
+    let south = event.labelled_election(&services.hasura, "south").await;
+    let (session, results, _, _) =
+        north_tally_files(&services, &event, &north).await;
+    let (other_session, other_results, _, _) =
+        north_tally_files(&services, &event, &south).await;
+    let unrecorded = event.results_event(&services.hasura, json!({})).await;
+
+    for (task_session, task_results, refusal) in [
+        (
+            &session,
+            Some(other_results.as_str()),
+            PostTallyRefusal::NotTheSessions,
+        ),
+        (
+            &other_session,
+            Some(results.as_str()),
+            PostTallyRefusal::NotTheSessions,
+        ),
+        (&session, Some(unrecorded.as_str()), PostTallyRefusal::NotRecorded),
+        (&session, Some("results"), PostTallyRefusal::InvalidId),
+        (&session, None, PostTallyRefusal::NoResultsEvent),
+    ] {
+        assert_eq!(
+            post_tally_run_of(&services, &event, task_session, task_results)
+                .await,
+            Err(refusal),
+            "{task_results:?}"
+        );
+    }
+
+    let newer = event.results_event(&services.hasura, json!({})).await;
+    event
+        .tally_results(&services.hasura, &newer, &session, &[north.clone()])
+        .await;
+    let run =
+        post_tally_run_of(&services, &event, &session, Some(&results)).await;
+    match run {
+        Ok(PostTallyRun::Superseded {
+            latest_results_event_id,
+        }) => assert_eq!(uuid_of(&latest_results_event_id), uuid_of(&newer)),
+        other => panic!("post-tally of superseded results: {other:?}"),
+    }
+}
+
+/// A tally session with no provenance (a legacy one) is refused by
+/// post-tally (`LEGACY_POST_TALLY_POLICY`), whatever its executions name:
+/// nothing is recorded, and its Post's archive stays its Post's.
+#[rocket::async_test]
+async fn post_tally_of_a_legacy_session_is_refused_and_opens_nothing() {
+    assert_eq!(
+        tally_provenance::LEGACY_POST_TALLY_POLICY,
+        tally_provenance::LegacyPostTallyPolicy::Refuse
+    );
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let north = event.labelled_election(&services.hasura, "north").await;
+    event.labelled_election(&services.hasura, "south").await;
+    let session = event
+        .tally_session(&services.hasura, &[north.clone()], "SUCCESS")
+        .await;
+    let archive = document(&services, &event, None).await;
+    let sqlite = document(&services, &event, None).await;
+    let results = event
+        .results_event(&services.hasura, json!({"tar_gz": archive}))
+        .await;
+    event
+        .results_election(&services.hasura, &results, &north, json!({}))
+        .await;
+    fabricated_execution(&services, &event, &session, &results, &sqlite).await;
+
+    for task_results in [Some(results.as_str()), None] {
+        assert!(
+            post_tally_run_of(&services, &event, &session, task_results)
+                .await
+                .is_err(),
+            "{task_results:?}"
+        );
+    }
+    assert_eq!(
+        post_tally_run_of(&services, &event, &session, Some(&results)).await,
+        Err(PostTallyRefusal::Legacy)
+    );
+    let recorded = rows::query(
+        &services.hasura,
+        "SELECT document_id FROM sequent_backend.tally_document_provenance
+         WHERE election_event_id = $1",
+        &[&uuid_of(&event.election_event_id)],
+    )
+    .await;
+    assert!(recorded.is_empty());
+    assert_north_only(&services, &event, &archive).await;
+    assert_eq!(
+        scope_of(&services, &event, &sqlite).await,
+        Ok(DocumentPostScope::Unlisted)
+    );
 }
 
 /// The tally's records are never updated, and are deleted only with what

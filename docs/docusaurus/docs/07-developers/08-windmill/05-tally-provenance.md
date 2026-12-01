@@ -63,8 +63,34 @@ requested tally session must be the one `tally_results_provenance` records for t
 and the options come from that results event's archive: never from the session's newest results
 event, its last execution or any other `tally_session_execution` row. A report that two results
 events list is refused (403) whether or not a session is requested, as the results event that made it
-is not known. Post-tally renders the PDFs of its archive with the options of the results event it
-holds in memory, the one its SQLite was checked against.
+is not known. Post-tally renders the PDFs of its archive with the options of the results event its
+task names, once that results event is checked as below.
+
+## What post-tally reads
+
+`post_tally_task` takes the results event it works on as a task argument, `results_event_id`. The
+board (`process_board`) queues it with the newest results event `tally_results_provenance` records
+for the session, never with what the session or its executions name. In its transaction,
+`get_post_tally_run` (`windmill::postgres::tally_provenance`) then decides, from server-written rows
+only:
+
+- The results event must be recorded in `tally_results_provenance` for exactly that tenant, event
+  and tally session. One recorded for another session, one not recorded in a session that has
+  recorded results, and an id that is not a UUID are refused: post-tally fails and writes nothing.
+- The source SQLite is the newest `tally_document_provenance` row of kind `sqlite` for that results
+  event, and the SQLite's own results event must be that one. None recorded is refused. Rows
+  written before migration `1796130000000_tally_document_provenance_scope` have no kind and are
+  never taken as a source.
+- A results event that a newer recorded one of the session superseded (a recount ran since the task
+  was queued) is skipped: nothing is written, and the board queues post-tally again for the newer
+  one.
+- A task queued before the argument existed has no results event and is refused without writing
+  anything. Such tasks expire 15 seconds after they are queued, and the board queues the session
+  again, now with its results event.
+
+A newer execution that admin-user inserts, or an edited one, never changes the results event or the
+SQLite post-tally reads: the execution rows are read only to skip a run whose execution head
+changed, and to copy their own editable fields into the execution post-tally adds.
 
 ## Legacy tallies
 
@@ -86,3 +112,9 @@ Tallies run before these records existed, and imported tallies, have none. `Lega
 
 A document bound to a recorded tally is still refused (400) when the request names another tally
 session.
+
+Post-tally of a session with no provenance at all follows `LEGACY_POST_TALLY_POLICY`, which is
+`LegacyPostTallyPolicy::Refuse`: its results event and SQLite could only come from the session and
+execution rows, so it fails before it downloads or writes anything, and the board does not queue it.
+There is no variant that reads those rows. Such a session keeps the files its tally stored, with the
+Posts the server-written rows give them.

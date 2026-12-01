@@ -203,14 +203,35 @@ pub enum TallyDocumentProvenance {
     Legacy,
 }
 
+/// What a tally file that no results row lists is: post-tally takes its
+/// source only from a [`TallyFileKind::Sqlite`] row of its results event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TallyFileKind {
+    /// The execution's SQLite, as the tally or post-tally stored it.
+    Sqlite,
+    /// The XLSX export of a SQLite.
+    Xlsx,
+}
+
+impl TallyFileKind {
+    /// The `kind` the row is recorded with.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            TallyFileKind::Sqlite => "sqlite",
+            TallyFileKind::Xlsx => "xlsx",
+        }
+    }
+}
+
 /// Records that `document_id` is a file of results event `results_event_id`
-/// (an execution's SQLite). The results event must have been recorded for
-/// `tally_session_id`, the tally task's own; one recorded for another
-/// session fails. A results event with no provenance records nothing
-/// ([`TallyDocumentProvenance::Legacy`]) only when the tally session has no
-/// recorded results at all (a tally started before these rows existed);
-/// in a session with recorded results it fails, so a file is never left
-/// unrecorded because an editable execution named another results event.
+/// (an execution's SQLite, or the XLSX made from one: `kind`). The results
+/// event must have been recorded for `tally_session_id`, the tally task's
+/// own; one recorded for another session fails. A results event with no
+/// provenance records nothing ([`TallyDocumentProvenance::Legacy`]) only
+/// when the tally session has no recorded results at all (a tally started
+/// before these rows existed); in a session with recorded results it fails,
+/// so a file is never left unrecorded because an editable execution named
+/// another results event.
 /// The document must be of `tenant_id` and `election_event_id`.
 #[instrument(err, skip(hasura_transaction))]
 pub async fn record_tally_document_provenance(
@@ -220,6 +241,7 @@ pub async fn record_tally_document_provenance(
     document_id: &str,
     results_event_id: &str,
     tally_session_id: &str,
+    kind: TallyFileKind,
 ) -> Result<TallyDocumentProvenance> {
     let tenant = parse(tenant_id, "tenant_id")?;
     let event = parse(election_event_id, "election_event_id")?;
@@ -257,13 +279,14 @@ pub async fn record_tally_document_provenance(
         .query_opt(
             r#"
             INSERT INTO sequent_backend.tally_document_provenance
-                (document_id, tenant_id, election_event_id, results_event_id)
-            SELECT o.id, o.tenant_id, o.election_event_id, $4::uuid
+                (document_id, tenant_id, election_event_id, results_event_id,
+                 kind)
+            SELECT o.id, o.tenant_id, o.election_event_id, $4::uuid, $5
             FROM sequent_backend.document o
             WHERE o.tenant_id = $1 AND o.election_event_id = $2 AND o.id = $3
             RETURNING document_id
             "#,
-            &[&tenant, &event, &document, &results],
+            &[&tenant, &event, &document, &results, &kind.as_str()],
         )
         .await
         .context("Error recording the tally's file")?;
@@ -277,7 +300,8 @@ pub async fn record_tally_document_provenance(
 /// `source_document_id` (an XLSX of a SQLite, or the SQLite that post-tally
 /// rewrites), so it is a file of the same results event. A source recorded
 /// for another tally session than `tally_session_id`, or in another event,
-/// fails; a source with no provenance records nothing.
+/// fails; a source with no provenance records nothing. `kind` is what the
+/// new file is.
 #[instrument(err, skip(hasura_transaction))]
 pub async fn record_derived_tally_document_provenance(
     hasura_transaction: &Transaction<'_>,
@@ -286,6 +310,7 @@ pub async fn record_derived_tally_document_provenance(
     document_id: &str,
     source_document_id: &str,
     tally_session_id: &str,
+    kind: TallyFileKind,
 ) -> Result<TallyDocumentProvenance> {
     let tenant = parse(tenant_id, "tenant_id")?;
     let event = parse(election_event_id, "election_event_id")?;
@@ -317,8 +342,207 @@ pub async fn record_derived_tally_document_provenance(
         document_id,
         &results.to_string(),
         tally_session_id,
+        kind,
     )
     .await
+}
+
+/// What post-tally does for a tally session that has no provenance at all
+/// (a tally run before these rows existed, or an imported one).
+///
+/// Its results event and SQLite would have to come from the tally session
+/// and execution rows, which admin-user may edit, so the only policy is to
+/// refuse: post-tally fails before it stores or records anything, and no
+/// provenance is written for such a session. There is no variant that reads
+/// those rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LegacyPostTallyPolicy {
+    /// Fail with [`PostTallyRefusal::Legacy`]; nothing is written.
+    Refuse,
+}
+
+/// The policy post-tally applies (see [`post_tally_run`]).
+pub const LEGACY_POST_TALLY_POLICY: LegacyPostTallyPolicy = LegacyPostTallyPolicy::Refuse;
+
+/// The source a post-tally run reads: the results event its task names, as
+/// the tally worker recorded it for the task's tally session, and the newest
+/// SQLite recorded as that results event's file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PostTallySource {
+    pub results_event_id: String,
+    pub sqlite_document_id: String,
+}
+
+/// What a post-tally run does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PostTallyRun {
+    /// Work on this source.
+    Run(PostTallySource),
+    /// The session has a newer recorded results event than the task's (a
+    /// recount ran since it was queued): store nothing; the board queues
+    /// post-tally again for that one.
+    Superseded { latest_results_event_id: String },
+}
+
+/// Why post-tally refuses its task. It then fails and writes nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PostTallyRefusal {
+    /// The task names no results event: one queued before post-tally took
+    /// it as an argument. The board queues it again with one.
+    NoResultsEvent,
+    /// An id of the task is not a UUID.
+    InvalidId,
+    /// The tally session has no recorded results at all
+    /// ([`LEGACY_POST_TALLY_POLICY`]).
+    Legacy,
+    /// The results event is not recorded, in a session that has recorded
+    /// results.
+    NotRecorded,
+    /// The results event was recorded for another tally session.
+    NotTheSessions,
+    /// No SQLite is recorded as a file of the results event.
+    NoSqlite,
+}
+
+impl fmt::Display for PostTallyRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let reason = match self {
+            PostTallyRefusal::NoResultsEvent => "the task names no results event",
+            PostTallyRefusal::InvalidId => "an id of the task is not a UUID",
+            PostTallyRefusal::Legacy => "the tally session has no recorded results",
+            PostTallyRefusal::NotRecorded => "the results event is not recorded",
+            PostTallyRefusal::NotTheSessions => {
+                "the results event is not of the task's tally session"
+            }
+            PostTallyRefusal::NoSqlite => "no SQLite is recorded for the results event",
+        };
+        write!(f, "Post-tally refused: {reason}")
+    }
+}
+
+impl std::error::Error for PostTallyRefusal {}
+
+/// What the server-written rows say about a post-tally task's results event.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PostTallyRecords {
+    /// The tally session `tally_results_provenance` records for the task's
+    /// results event; `None` when it is not recorded.
+    pub results_session: Option<Uuid>,
+    /// The newest results event recorded for the task's tally session;
+    /// `None` for a session with no recorded results.
+    pub session_latest: Option<Uuid>,
+    /// The newest SQLite recorded as a file of the task's results event.
+    pub latest_sqlite: Option<Uuid>,
+}
+
+/// What post-tally of `session` for results event `results` does, given
+/// what the server-written rows say (see [`get_post_tally_run`]). No tally
+/// session or execution row is an input: an execution that names another
+/// results event or SQLite changes nothing here.
+pub fn post_tally_run(
+    session: Uuid,
+    results: Uuid,
+    records: &PostTallyRecords,
+) -> Result<PostTallyRun, PostTallyRefusal> {
+    let Some(results_session) = records.results_session else {
+        return match (records.session_latest, LEGACY_POST_TALLY_POLICY) {
+            (None, LegacyPostTallyPolicy::Refuse) => Err(PostTallyRefusal::Legacy),
+            (Some(_), _) => Err(PostTallyRefusal::NotRecorded),
+        };
+    };
+    if results_session != session {
+        return Err(PostTallyRefusal::NotTheSessions);
+    }
+    match records.session_latest {
+        Some(latest) if latest == results => {}
+        Some(latest) => {
+            return Ok(PostTallyRun::Superseded {
+                latest_results_event_id: latest.to_string(),
+            });
+        }
+        // The results event is recorded for the session, so the session has
+        // a latest one: a reader that says otherwise is not trusted.
+        None => return Err(PostTallyRefusal::NotRecorded),
+    }
+    let sqlite = records.latest_sqlite.ok_or(PostTallyRefusal::NoSqlite)?;
+    Ok(PostTallyRun::Run(PostTallySource {
+        results_event_id: results.to_string(),
+        sqlite_document_id: sqlite.to_string(),
+    }))
+}
+
+/// What post-tally of `tally_session_id` does for `results_event_id`, the
+/// results event its task names (`None` for a task queued before it named
+/// one, which is refused). Reads, in the caller's transaction, only
+/// `tally_results_provenance` (that exact tenant, event, results event and
+/// session) and the `sqlite` rows of `tally_document_provenance` for that
+/// results event: never a tally session or execution row. The outer error
+/// is a failed lookup; the inner one, a refusal.
+#[instrument(err, skip(hasura_transaction))]
+pub async fn get_post_tally_run(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    tally_session_id: &str,
+    results_event_id: Option<&str>,
+) -> Result<std::result::Result<PostTallyRun, PostTallyRefusal>> {
+    let Some(results_event_id) = results_event_id else {
+        return Ok(Err(PostTallyRefusal::NoResultsEvent));
+    };
+    let ids = (
+        Uuid::parse_str(tenant_id),
+        Uuid::parse_str(election_event_id),
+        Uuid::parse_str(tally_session_id),
+        Uuid::parse_str(results_event_id),
+    );
+    let (Ok(tenant), Ok(event), Ok(session), Ok(results)) = ids else {
+        return Ok(Err(PostTallyRefusal::InvalidId));
+    };
+    let results_session = hasura_transaction
+        .query_opt(
+            r#"
+            SELECT tally_session_id
+            FROM sequent_backend.tally_results_provenance
+            WHERE tenant_id = $1 AND election_event_id = $2
+                AND results_event_id = $3
+            "#,
+            &[&tenant, &event, &results],
+        )
+        .await
+        .context("Error reading the post-tally task's results")?
+        .map(|row| row.try_get::<_, Uuid>("tally_session_id"))
+        .transpose()?;
+    let session_latest = latest_session_results_event(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        tally_session_id,
+    )
+    .await?
+    .map(|latest| parse(&latest.results_event_id, "results_event_id"))
+    .transpose()?;
+    let latest_sqlite = hasura_transaction
+        .query_opt(
+            r#"
+            SELECT document_id
+            FROM sequent_backend.tally_document_provenance
+            WHERE tenant_id = $1 AND election_event_id = $2
+                AND results_event_id = $3 AND kind = $4
+            ORDER BY created_at DESC, document_id DESC
+            LIMIT 1
+            "#,
+            &[&tenant, &event, &results, &TallyFileKind::Sqlite.as_str()],
+        )
+        .await
+        .context("Error reading the results event's SQLite")?
+        .map(|row| row.try_get::<_, Uuid>("document_id"))
+        .transpose()?;
+    let records = PostTallyRecords {
+        results_session,
+        session_latest,
+        latest_sqlite,
+    };
+    Ok(post_tally_run(session, results, &records))
 }
 
 /// What a legacy tally document (one whose tally wrote no provenance: a
@@ -853,5 +1077,92 @@ mod tests {
                 None
             );
         }
+    }
+
+    const SQLITE: &str = "7b5d3f19-6e8a-4c2b-9d0f-1a3c5e7b9d20";
+
+    fn records(
+        results_session: Option<&str>,
+        session_latest: Option<&str>,
+        latest_sqlite: Option<&str>,
+    ) -> PostTallyRecords {
+        PostTallyRecords {
+            results_session: results_session.map(uuid),
+            session_latest: session_latest.map(uuid),
+            latest_sqlite: latest_sqlite.map(uuid),
+        }
+    }
+
+    fn run(records: &PostTallyRecords) -> Result<PostTallyRun, PostTallyRefusal> {
+        post_tally_run(uuid(SESSION), uuid(RESULTS), records)
+    }
+
+    #[test]
+    fn post_tally_works_on_its_tasks_recorded_results_and_sqlite() {
+        let recorded = records(Some(SESSION), Some(RESULTS), Some(SQLITE));
+        assert_eq!(
+            run(&recorded),
+            Ok(PostTallyRun::Run(PostTallySource {
+                results_event_id: RESULTS.to_string(),
+                sqlite_document_id: SQLITE.to_string(),
+            }))
+        );
+    }
+
+    #[test]
+    fn post_tally_of_another_sessions_results_is_refused() {
+        for results_session in [OTHER, OLDER] {
+            let recorded = records(Some(results_session), Some(RESULTS), Some(SQLITE));
+            assert_eq!(run(&recorded), Err(PostTallyRefusal::NotTheSessions));
+        }
+    }
+
+    #[test]
+    fn post_tally_of_unrecorded_results_in_a_recorded_session_is_refused() {
+        let recorded = records(None, Some(OLDER), Some(SQLITE));
+        assert_eq!(run(&recorded), Err(PostTallyRefusal::NotRecorded));
+        // A reader that finds the results event but no latest one for its
+        // session is not trusted either.
+        let inconsistent = records(Some(SESSION), None, Some(SQLITE));
+        assert_eq!(run(&inconsistent), Err(PostTallyRefusal::NotRecorded));
+    }
+
+    #[test]
+    fn post_tally_of_a_legacy_session_follows_its_policy() {
+        assert_eq!(LEGACY_POST_TALLY_POLICY, LegacyPostTallyPolicy::Refuse);
+        for sqlite in [None, Some(SQLITE)] {
+            assert_eq!(run(&records(None, None, sqlite)), Err(PostTallyRefusal::Legacy));
+        }
+    }
+
+    #[test]
+    fn post_tally_of_superseded_results_writes_nothing() {
+        let recorded = records(Some(SESSION), Some(OLDER), Some(SQLITE));
+        assert_eq!(
+            run(&recorded),
+            Ok(PostTallyRun::Superseded {
+                latest_results_event_id: OLDER.to_string(),
+            })
+        );
+    }
+
+    #[test]
+    fn post_tally_without_a_recorded_sqlite_is_refused() {
+        let recorded = records(Some(SESSION), Some(RESULTS), None);
+        assert_eq!(run(&recorded), Err(PostTallyRefusal::NoSqlite));
+    }
+
+    #[test]
+    fn post_tally_refusals_name_their_reason() {
+        assert_eq!(
+            PostTallyRefusal::NoResultsEvent.to_string(),
+            "Post-tally refused: the task names no results event"
+        );
+        assert_eq!(
+            PostTallyRefusal::Legacy.to_string(),
+            "Post-tally refused: the tally session has no recorded results"
+        );
+        assert_eq!(TallyFileKind::Sqlite.as_str(), "sqlite");
+        assert_eq!(TallyFileKind::Xlsx.as_str(), "xlsx");
     }
 }

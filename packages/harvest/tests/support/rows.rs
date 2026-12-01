@@ -647,6 +647,7 @@ impl Event {
             document_id,
             results_event_id,
             tally_session_id,
+            tally_provenance::TallyFileKind::Sqlite,
         )
         .await
         .expect("the tally's file is recorded");

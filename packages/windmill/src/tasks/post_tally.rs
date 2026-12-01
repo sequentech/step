@@ -10,12 +10,12 @@ use celery::error::TaskError;
 use deadpool_postgres::{Client as DbClient, Transaction as DbTransaction};
 use sequent_core::services::date::ISO8601;
 use sequent_core::temp_path::get_file_size;
-use sequent_core::types::hasura::core::TallySessionExecution;
-use tracing::{info, instrument, warn};
+use tracing::{info, instrument};
 use uuid::Uuid;
 
 use crate::postgres::tally_provenance::{
-    record_derived_tally_document_provenance, TallyDocumentProvenance,
+    get_post_tally_run, record_tally_document_provenance, PostTallyRun, TallyDocumentProvenance,
+    TallyFileKind,
 };
 use crate::postgres::tally_session_execution::get_last_tally_session_execution;
 use crate::postgres::tally_session_execution::insert_tally_session_execution;
@@ -28,7 +28,6 @@ use crate::services::reports::generation::{
 use crate::tasks::render_document_pdf::get_results_event_pdf_config;
 
 use rusqlite::Connection as SqliteConnection;
-use sequent_core::serialization::deserialize_with_path::deserialize_str;
 use sequent_core::services::pdf::sync::PdfRenderer;
 use sequent_core::sqlite::results_event::find_results_event_sqlite;
 use sequent_core::sqlite::results_event::update_results_event_documents_sqlite;
@@ -58,47 +57,29 @@ use tokio::time::Duration as ChronoDuration;
 use rayon::iter::IntoParallelIterator;
 use rayon::iter::ParallelIterator;
 
+/// Downloads the SQLite `sqlite_document_id`, the one
+/// `tally_provenance::get_post_tally_run` found recorded as a file of the
+/// task's results event: never one a tally session execution names.
 #[instrument(skip(hasura_transaction), err)]
-pub async fn download_sqlite_database(
+pub async fn download_recorded_sqlite(
     tenant_id: &str,
     election_event_id: &str,
-    tally_session_id: &str,
+    sqlite_document_id: &str,
     hasura_transaction: &DbTransaction<'_>,
-    tally_session_execution: &TallySessionExecution,
 ) -> AnyhowResult<NamedTempFile> {
-    // Recover sqlite database
-    let documents: TallySessionDocuments =
-        if let Some(documents) = &tally_session_execution.documents {
-            let documents = serde_json::to_string(documents)?;
-            deserialize_str::<TallySessionDocuments>(&documents)?
-        } else {
-            return Err(anyhow!(
-            "Could not recover documents from tally session execution with id {tally_session_id}"
-        )
-            .into());
-        };
-
-    let sqlite_database_document_id = if let Some(id) = documents.sqlite {
-        id
-    } else {
-        return Err(anyhow!(
-            "Could not recover sqlite database from tally session execution with id {tally_session_id}"
-        )
-        .into());
-    };
-
     let document = get_document(
-        &hasura_transaction,
-        &tenant_id,
+        hasura_transaction,
+        tenant_id,
         Some(election_event_id.to_string()),
-        &sqlite_database_document_id,
+        sqlite_document_id,
     )
     .await?
-    .ok_or_else(|| anyhow!("Can't find document {}", sqlite_database_document_id))?;
+    .ok_or_else(|| anyhow!("Can't find document {}", sqlite_document_id))?;
+    if document.id != sqlite_document_id {
+        return Err(anyhow!("Document {} is not the recorded SQLite", document.id));
+    }
 
-    let sqlite_database = get_document_as_temp_file(&tenant_id, &document).await?;
-
-    Ok(sqlite_database)
+    get_document_as_temp_file(tenant_id, &document).await
 }
 
 pub fn find_and_process_html_reports_parallel(
@@ -163,6 +144,7 @@ pub async fn post_tally_task_impl(
     tenant_id: String,
     election_event_id: String,
     tally_session_id: String,
+    results_event_id: Option<String>,
 ) -> Result<()> {
     let mut hasura_db_client: DbClient = get_hasura_pool()
         .await
@@ -174,6 +156,42 @@ pub async fn post_tally_task_impl(
         .await
         .map_err(|err| format!("Error starting hasura transaction: {err}"))?;
 
+    // The results event and SQLite this run reads come only from the
+    // server's records: the results event the task names, which must be
+    // recorded for this tally session in tally_results_provenance, and the
+    // newest SQLite recorded as its file. A tally session execution (which
+    // admin-user may insert and edit) never redirects them.
+    let source = match get_post_tally_run(
+        &hasura_transaction,
+        &tenant_id,
+        &election_event_id,
+        &tally_session_id,
+        results_event_id.as_deref(),
+    )
+    .await?
+    {
+        Ok(PostTallyRun::Run(source)) => source,
+        Ok(PostTallyRun::Superseded {
+            latest_results_event_id,
+        }) => {
+            info!(
+                "Skipping post-tally of results event {:?} of session {}: its latest \
+                 recorded results event is {}",
+                results_event_id, tally_session_id, latest_results_event_id,
+            );
+            hasura_transaction
+                .rollback()
+                .await
+                .with_context(|| "error rolling back superseded post-tally transaction")?;
+            return Ok(());
+        }
+        Err(refusal) => return Err(anyhow::Error::new(refusal).into()),
+    };
+    let results_event_id = source.results_event_id.clone();
+
+    // The execution is read only to finalize this run (see below) and for
+    // the editable fields its new execution copies; never for the results
+    // event or the files this run reads.
     let tally_session_execution = get_last_tally_session_execution(
         &hasura_transaction,
         &tenant_id,
@@ -184,21 +202,14 @@ pub async fn post_tally_task_impl(
     .ok_or(anyhow!("Could not find last tally session execution."))?;
     let starting_execution_id = tally_session_execution.id.clone();
 
-    let sqlite_file: NamedTempFile = download_sqlite_database(
+    let sqlite_file: NamedTempFile = download_recorded_sqlite(
         &tenant_id,
         &election_event_id,
-        &tally_session_id,
+        &source.sqlite_document_id,
         &hasura_transaction,
-        &tally_session_execution,
     )
     .await?;
 
-    let results_event_id = tally_session_execution
-        .results_event_id
-        .clone()
-        .ok_or(anyhow!(
-            "No results event id set in tally session execution"
-        ))?;
     let persisted_results_event = get_results_event_by_id(
         &hasura_transaction,
         &tenant_id,
@@ -232,7 +243,7 @@ pub async fn post_tally_task_impl(
 
     if results_event.id != results_event_id {
         return Err(anyhow!(
-            "SQLite results event id {} does not match tally execution results event id {}",
+            "SQLite results event id {} does not match the recorded results event id {}",
             results_event.id,
             results_event_id
         )
@@ -263,10 +274,8 @@ pub async fn post_tally_task_impl(
 
     let tally_path: tempfile::TempDir = extract_archive_to_temp_dir(tar_gz_file.path(), false)?;
 
-    // The options of the results event this run holds (from the execution
-    // it started from, checked against that execution's SQLite). This is no
-    // stronger than the execution row, which admin-user may edit. Binding it
-    // to tally_results_provenance for tally_session_id is follow-up work.
+    // The options of the results event this run holds: the one its task
+    // names, recorded for this tally session, and its recorded SQLite says.
     let pdf_options = get_results_event_pdf_config(
         &hasura_transaction,
         &tenant_id,
@@ -373,34 +382,32 @@ pub async fn post_tally_task_impl(
     )
     .await?;
 
-    let previous_tally_session_documents: TallySessionDocuments = serde_json::from_value(
-        tally_session_execution
-            .documents
-            .ok_or(anyhow!("No documents in tally session execution"))?,
-    )?;
-
-    // The new SQLite is a file of the same results event as the one it was
-    // made from, as the tally worker recorded it for this tally session.
-    let previous_sqlite = previous_tally_session_documents
-        .sqlite
-        .clone()
-        .ok_or(anyhow!("No sqlite document in tally session execution"))?;
-    let provenance = record_derived_tally_document_provenance(
+    // The new SQLite is a file of the results event this run holds, which
+    // is recorded for this tally session.
+    let provenance = record_tally_document_provenance(
         &hasura_transaction,
         &tenant_id,
         &election_event_id,
         &database_document_id,
-        &previous_sqlite,
+        &results_event_id,
         &tally_session_id,
+        TallyFileKind::Sqlite,
     )
     .await?;
-    if provenance == TallyDocumentProvenance::Legacy {
-        warn!("SQLite {previous_sqlite} has no provenance: its rewrite is not recorded");
+    if provenance != TallyDocumentProvenance::Recorded {
+        return Err(anyhow!("SQLite of results event {results_event_id} not recorded").into());
     }
+
+    // The XLSX the new execution lists is copied from the last one (an
+    // editable row, as the new one is): it lists nothing this run reads.
+    let previous_xlsx = match tally_session_execution.documents.clone() {
+        Some(documents) => serde_json::from_value::<TallySessionDocuments>(documents)?.xlsx,
+        None => None,
+    };
 
     let updated_documents = TallySessionDocuments {
         sqlite: Some(database_document_id.to_string()),
-        xlsx: previous_tally_session_documents.xlsx.clone(),
+        xlsx: previous_xlsx,
     };
 
     // Recount creation takes the same row lock before appending its marker.
@@ -483,6 +490,11 @@ pub async fn post_tally_task(
     tenant_id: String,
     election_event_id: String,
     tally_session_id: String,
+    // The results event the board read from tally_results_provenance when it
+    // queued the task. A task queued before this argument existed has none
+    // and is refused without writing anything (it expires after 15 seconds
+    // anyway): the board queues the session again, with it.
+    results_event_id: Option<String>,
 ) -> Result<()> {
     let _permit = acquire_semaphore().await?;
     let Ok(lock) = PgLock::acquire(
@@ -506,6 +518,7 @@ pub async fn post_tally_task(
         tenant_id,
         election_event_id,
         tally_session_id,
+        results_event_id,
     ));
     let _res = loop {
         tokio::select! {

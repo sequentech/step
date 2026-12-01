@@ -16,7 +16,7 @@ use crate::postgres::results_election::insert_results_elections;
 use crate::postgres::results_event::insert_results_event;
 use crate::postgres::tally_provenance::{
     fallback_results_event, latest_session_results_event, record_tally_document_provenance,
-    record_tally_results_provenance, TallyDocumentProvenance,
+    record_tally_results_provenance, TallyDocumentProvenance, TallyFileKind,
 };
 use crate::services::ceremonies::result_documents::save_result_documents;
 use crate::services::documents::upload_and_return_document;
@@ -575,6 +575,7 @@ pub async fn populate_results_tables(
             &document_id,
             results_event_id,
             tally_session_id,
+            TallyFileKind::Sqlite,
         )
         .await?;
         if provenance == TallyDocumentProvenance::Legacy {

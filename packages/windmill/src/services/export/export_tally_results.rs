@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::postgres::document::get_document;
 use crate::postgres::tally_provenance::{
-    record_derived_tally_document_provenance, TallyDocumentProvenance,
+    record_derived_tally_document_provenance, TallyDocumentProvenance, TallyFileKind,
 };
 use crate::postgres::tally_session_execution::get_last_tally_session_execution;
 use crate::postgres::tally_session_execution::update_tally_session_execution_documents;
@@ -107,6 +107,7 @@ pub async fn export_tally_results_to_xlsx(
         &document_id,
         &sqlite_document_id,
         &tally_session_id,
+        TallyFileKind::Xlsx,
     )
     .await?;
     if provenance == TallyDocumentProvenance::Legacy {
