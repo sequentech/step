@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::services::approval_matrix::evaluate::MatrixSource;
-use crate::services::approval_matrix::ApprovalMatrix;
+use crate::services::approval_matrix::{ApprovalMatrix, RuleOutcome};
 use serde_json::json;
 
 const SEARCH: &str = "firstName,middleName,lastName,dateOfBirth,embassy";
@@ -372,6 +372,49 @@ fn a_saved_matrix_compares_its_own_fields() {
     let (result, decision) = verify(vec![voter], &association, None, None);
     assert_eq!(result.application_status, ApplicationStatus::PENDING);
     assert_eq!(decision.rule, None);
+}
+
+#[test]
+fn details_that_differ_go_to_review_with_their_own_reason() {
+    let mut matrix = built_in();
+    matrix.version = 2;
+    matrix.source = MatrixSource::SAVED;
+    for rule in matrix.matrix.rules[4..].iter_mut() {
+        rule.then = RuleOutcome::pending(ApplicationRejectReason::DETAILS_DIFFER);
+    }
+
+    let voter = registry_voter("a", &[("middleName", "Reyes"), ("lastName", "Santos")]);
+    let (result, decision) = verify(vec![voter], &matrix, None, None);
+
+    assert_eq!(result.application_status, ApplicationStatus::PENDING);
+    assert_eq!(result.application_type, ApplicationType::MANUAL);
+    assert_eq!(result.user_id, None);
+    assert_eq!(
+        result.rejection_reason,
+        Some(ApplicationRejectReason::DETAILS_DIFFER)
+    );
+    let fields_match = result.fields_match.clone().unwrap();
+    assert_eq!(fields_match.get("middleName"), Some(&false));
+    assert_eq!(fields_match.get("lastName"), Some(&false));
+    assert_eq!(decision.rule, Some(7));
+    assert_eq!(
+        decision.reason,
+        Some(ApplicationRejectReason::DETAILS_DIFFER)
+    );
+    // Keycloak picks the finish page's and the notices' text by this name.
+    assert_eq!(
+        serde_json::to_value(&result).unwrap()["rejection_reason"],
+        "DETAILS_DIFFER"
+    );
+
+    let stored: ApplicationAnnotations = serde_json::from_value(json!({
+        "rejection_reason": result.rejection_reason,
+        "decision": decision,
+    }))
+    .unwrap();
+    let stored = serde_json::to_value(&stored).unwrap();
+    assert_eq!(stored["rejection_reason"], "DETAILS_DIFFER");
+    assert_eq!(stored["decision"]["reason"], "DETAILS_DIFFER");
 }
 
 #[test]

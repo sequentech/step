@@ -211,6 +211,76 @@ fn each_branch_is_decided_by_its_rule() {
     }
 }
 
+/// Version 1 telling the voters its rules send to a person that some of
+/// their details differ.
+fn version_1_with_details_differ() -> MatrixVersion {
+    let mut matrix = version_1();
+    for rule in matrix.matrix.rules[4..].iter_mut() {
+        rule.then = RuleOutcome::pending(DETAILS_DIFFER);
+    }
+    matrix
+}
+
+#[test]
+fn details_differ_changes_only_what_the_voter_is_told() {
+    let matrix = version_1_with_details_differ();
+    for combination in 0..(1u32 << COMELEC_FIELDS.len()) {
+        let differing: Vec<&str> = COMELEC_FIELDS
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| combination & (1 << index) != 0)
+            .map(|(_, field)| *field)
+            .collect();
+        for already_enrolled in [false, true] {
+            let mut candidate = voter("a", &differing);
+            candidate.inputs.already_enrolled = already_enrolled;
+
+            let before = one(candidate.clone());
+            let after = evaluate(&matrix, None, None, vec![candidate]);
+
+            let label = format!("differing {differing:?}, already enrolled {already_enrolled}");
+            let reason = match before.record.rule {
+                Some(5..=7) => Some(DETAILS_DIFFER),
+                _ => before.record.reason.clone(),
+            };
+            assert_eq!(
+                outcome(&after),
+                (before.record.decision.clone(), reason, before.record.rule),
+                "{label}"
+            );
+            assert_eq!(after.voter, before.voter, "{label}");
+        }
+    }
+}
+
+#[test]
+fn details_differ_is_recorded_for_the_rule_that_applies() {
+    let matrix = version_1_with_details_differ();
+
+    let evaluation = evaluate(
+        &matrix,
+        None,
+        None,
+        vec![voter("a", &["middleName", "lastName"])],
+    );
+
+    assert_eq!(
+        outcome(&evaluation),
+        (PENDING, Some(DETAILS_DIFFER), Some(7))
+    );
+    assert_eq!(evaluation.voter, None);
+    assert_eq!(
+        serde_json::to_value(&evaluation.record).unwrap()["reason"],
+        "DETAILS_DIFFER"
+    );
+    let dry_run = decide(&matrix.matrix, &evaluation.record.inputs);
+    assert_eq!(dry_run.outcome.reason, Some(DETAILS_DIFFER));
+
+    // Without a registry voter no detail can differ.
+    let evaluation = evaluate(&matrix, None, None, vec![]);
+    assert_eq!(outcome(&evaluation), (REJECTED, Some(NO_VOTER), None));
+}
+
 #[test]
 fn one_mismatch_other_than_the_post_goes_to_manual_review() {
     // meta#4134: these were accepted automatically.
