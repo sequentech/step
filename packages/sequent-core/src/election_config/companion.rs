@@ -38,6 +38,11 @@ pub const FINAL_TEST_EXTERNAL_ID_SUFFIX: &str = "-tfl";
 /// configuration's external id `X` gives the companion `X-ert`.
 pub const REHEARSAL_EXTERNAL_ID_SUFFIX: &str = "-ert";
 
+/// The stem of the ERT census member's name inside the event zip:
+/// `ert_census-<event id>.csv`. It never contains the official census's
+/// `export_voters`, so the official import never reads it.
+pub const ERT_CENSUS_MEMBER_STEM: &str = "ert_census";
+
 /// What a rehearsal companion's display name is followed by.
 pub const REHEARSAL_DISPLAY_NAME_SUFFIX: &str = "ERT";
 
@@ -132,11 +137,43 @@ pub enum CompanionEventsPolicy {
     None,
     /// The official event and its final-test companion, from one package.
     FinalTest,
+    /// The official event and its ERT (rehearsal) companion.
+    #[serde(rename = "ert")]
+    Rehearsal,
+    /// The official event, its final test and its ERT companion.
+    #[serde(rename = "final-test-and-ert")]
+    FinalTestAndRehearsal,
 }
 
 impl CompanionEventsPolicy {
     pub fn is_none(&self) -> bool {
         *self == CompanionEventsPolicy::None
+    }
+
+    /// The companion roles the policy declares, in their declared order.
+    pub fn roles(self) -> &'static [CompanionRole] {
+        match self {
+            CompanionEventsPolicy::None => &[],
+            CompanionEventsPolicy::FinalTest => &[CompanionRole::FinalTest],
+            CompanionEventsPolicy::Rehearsal => &[CompanionRole::Rehearsal],
+            CompanionEventsPolicy::FinalTestAndRehearsal => {
+                &[CompanionRole::FinalTest, CompanionRole::Rehearsal]
+            }
+        }
+    }
+
+    /// The same policy with an ERT companion: what a profile that always
+    /// rehearses makes of whatever the plan chose about its final test.
+    pub fn with_rehearsal(self) -> Self {
+        match self {
+            CompanionEventsPolicy::None | CompanionEventsPolicy::Rehearsal => {
+                CompanionEventsPolicy::Rehearsal
+            }
+            CompanionEventsPolicy::FinalTest
+            | CompanionEventsPolicy::FinalTestAndRehearsal => {
+                CompanionEventsPolicy::FinalTestAndRehearsal
+            }
+        }
     }
 }
 
@@ -145,23 +182,38 @@ pub fn companion_external_id(role: CompanionRole, external_id: &str) -> String {
     format!("{external_id}{}", role.external_id_suffix())
 }
 
-/// What a configuration under `policy`, with `external_id`, declares.
+/// What a configuration under `policy`, with `external_id`, declares, before
+/// any census is bound: an ERT companion comes out without one, which
+/// [`companion_problems`] refuses until [`companion_events_with_census`]
+/// binds it.
 pub fn companion_events(
     policy: CompanionEventsPolicy,
     external_id: &str,
 ) -> Vec<CompanionEvent> {
-    match policy {
-        CompanionEventsPolicy::None => Vec::new(),
-        CompanionEventsPolicy::FinalTest => vec![CompanionEvent {
-            role: CompanionRole::FinalTest,
-            external_id: companion_external_id(
-                CompanionRole::FinalTest,
-                external_id,
-            ),
-            display_name_suffix: None,
-            census: None,
-        }],
-    }
+    companion_events_with_census(policy, external_id, None)
+}
+
+/// What a configuration under `policy`, with `external_id`, declares, the
+/// ERT companion with `census` as its own census.
+pub fn companion_events_with_census(
+    policy: CompanionEventsPolicy,
+    external_id: &str,
+    census: Option<CompanionCensus>,
+) -> Vec<CompanionEvent> {
+    policy
+        .roles()
+        .iter()
+        .map(|role| CompanionEvent {
+            role: *role,
+            external_id: companion_external_id(*role, external_id),
+            display_name_suffix: role.display_name_suffix().map(str::to_string),
+            census: if role.has_own_census() {
+                census.clone()
+            } else {
+                None
+            },
+        })
+        .collect()
 }
 
 /// The companion of `role` the content declares, if any. Only meaningful

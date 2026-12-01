@@ -510,14 +510,53 @@ impl RevisionContent {
     ///
     /// [`CompanionEventsPolicy::None`]:
     ///     super::companion::CompanionEventsPolicy::None
+    ///
+    /// An ERT companion's census is the revision's own `ert_census-` member,
+    /// bound by the digest its signed file entry carries. A revision without
+    /// exactly one such member declares the ERT companion without a census,
+    /// which every verifier refuses: it is never imported with the official
+    /// roster instead.
     pub fn with_companion_events(
         mut self,
         policy: super::companion::CompanionEventsPolicy,
         external_id: &str,
     ) -> Self {
+        let census = ert_census_entry(&self.content.files).map(|entry| {
+            super::companion::CompanionCensus {
+                member: entry.path.clone(),
+                sha256: entry.sha256.clone(),
+            }
+        });
         self.content.companion_events =
-            super::companion::companion_events(policy, external_id);
+            super::companion::companion_events_with_census(
+                policy,
+                external_id,
+                census,
+            );
         self
+    }
+}
+
+/// The one ERT census member among the signed files, at any depth.
+fn ert_census_entry(files: &[FileEntry]) -> Option<&FileEntry> {
+    fn find<'a>(files: &'a [FileEntry], found: &mut Vec<&'a FileEntry>) {
+        for file in files {
+            let name = file.path.rsplit('/').next().unwrap_or(&file.path);
+            if name.starts_with(&format!(
+                "{}-",
+                super::companion::ERT_CENSUS_MEMBER_STEM
+            )) && name.ends_with(".csv")
+            {
+                found.push(file);
+            }
+            find(&file.members, found);
+        }
+    }
+    let mut found = Vec::new();
+    find(files, &mut found);
+    match found.as_slice() {
+        [one] => Some(one),
+        _ => None,
     }
 }
 

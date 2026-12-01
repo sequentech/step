@@ -1933,6 +1933,8 @@ pub fn validate_plan(plan: &Blueprint, sources: &Sources) -> Report {
 
     // Refused here, where the wizard can point at it, as every verifier will
     // refuse the signed package: a final test can't have its own.
+    // The ERT census is bound when the revision is made, from the package's
+    // own member; here only the companions' identities are checked.
     for problem in super::companion::companion_problems(
         &plan.external_id,
         &super::companion::companion_events(
@@ -1940,8 +1942,47 @@ pub fn validate_plan(plan: &Blueprint, sources: &Sources) -> Report {
             &plan.external_id,
         ),
         "companion_events",
-    ) {
+    )
+    .into_iter()
+    .filter(|problem| {
+        problem.id.as_deref() != Some("package.companion-census-missing")
+    }) {
         report.push(problem);
+    }
+    let rehearses = plan
+        .companion_events
+        .roles()
+        .contains(&super::companion::CompanionRole::Rehearsal);
+    let ert_rows = plan
+        .platform
+        .iter()
+        .filter(|sheet| {
+            super::sheet::normalise_sheet_name(&sheet.name)
+                == super::sheet::SHEET_ERT_VOTERS
+        })
+        .map(|sheet| sheet.rows.len())
+        .sum::<usize>();
+    if rehearses && ert_rows == 0 {
+        report.push(
+            Problem::error(
+                Code::MissingField,
+                "companion_events",
+                "the ERT event needs its synthetic test voters (the Voters rows \
+                 marked ert = TRUE); real voters are never its roster",
+            )
+            .id("ert.roster-missing"),
+        );
+    }
+    if !rehearses && ert_rows > 0 {
+        report.push(
+            Problem::error(
+                Code::ConflictingColumns,
+                "companion_events",
+                "the plan carries ERT test voters but declares no ERT event; \
+                 they are refused rather than imported with the official event",
+            )
+            .id("ert.roster-without-event"),
+        );
     }
 
     if let Err(problem) = super::messaging_config::from_plan(plan) {

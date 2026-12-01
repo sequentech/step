@@ -2820,6 +2820,12 @@ pub async fn process_document(
         (None, Some(_)) => bail!("The export has the electoral-log records but not their manifest"),
     };
 
+    // The census member the ERT companion's signed declaration names, if any.
+    let declared_ert_census: Option<String> = package
+        .as_deref()
+        .and_then(|verified| configuration_package::declared_ert_census(&verified.manifest))
+        .map(str::to_string);
+    let mut census_imported = false;
     let mut publication_entries = Vec::new();
     // Zip file processing
     if document_type == "application/ezip" || matches_mime("zip", &document_type) {
@@ -2858,8 +2864,15 @@ pub async fn process_document(
                 .context("Failed to import activity logs")?;
             }
 
-            // The census rule the configuration package contract shares.
-            if sequent_core::election_config::package_contract::is_census_member(&file_name) {
+            // Each member reads only its own census: the official one for the
+            // official event and its final test, the signed ERT census member
+            // for the ERT event. Never the other's.
+            if configuration_package::is_census_for(
+                member,
+                file_name,
+                declared_ert_census.as_deref(),
+            ) {
+                census_imported = true;
                 let mut temp_file = NamedTempFile::new()
                     .context("Failed to create activity logs temporary file")?;
                 io::copy(&mut cursor, &mut temp_file)
@@ -3113,6 +3126,17 @@ pub async fn process_document(
             }
         }
     };
+    // The ERT event is imported with its own synthetic census or not at all:
+    // never with the official roster, never with none.
+    ensure!(
+        census_imported
+            || member
+                != configuration_package::PackageMember::Companion(
+                    sequent_core::election_config::companion::CompanionRole::Rehearsal
+                ),
+        "The ERT event's census member {} is not in the event zip; nothing was imported",
+        declared_ert_census.as_deref().unwrap_or("(none declared)")
+    );
 
     // Parent rows precede children; tally foreign keys have been imported above.
     if let Some(boards) = &election_event_schema.protocol_boards {

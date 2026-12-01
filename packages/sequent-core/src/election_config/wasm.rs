@@ -1801,10 +1801,16 @@ pub fn open_from_historical(
         Ok(adapted) => adapted,
         Err(refusal) => return Ok(refused(refusal.report)),
     };
-    let read = match plan_from_workbook(&adapted.workbook) {
+    let mut read = match plan_from_workbook(&adapted.workbook) {
         Ok(read) => read,
         Err(report) => return Ok(refused(report)),
     };
+    // A profile that always rehearses (COMELEC) makes the ERT event from its
+    // decision, never from the Voters `ert` column.
+    if decisions.ert_test_elections {
+        read.plan.companion_events =
+            read.plan.companion_events.with_rehearsal();
+    }
     Ok(OpenedConfiguration {
         plan: Some(serde_json::to_value(&read.plan).map_err(|error| {
             JsError::new(&format!("this plan could not be read: {error}"))
