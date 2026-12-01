@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Tally provenance | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4604/docs/developers/windmill/windmill_tally_provenance"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Tally provenance | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4604/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4604/docs/developers/windmill/windmill_tally_provenance"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4604/docs/developers/windmill/windmill_tally_provenance" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4604/docs/developers/windmill/windmill_tally_provenance" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Tally provenance","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4604/docs/developers/windmill/windmill_tally_provenance"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4604/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4604/assets/js/runtime~main.a52b4bc7.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4604/assets/js/runtime~main.38e4250a.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4604/assets/js/main.ae40c935.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -24,10 +24,12 @@ its <code>election_event_id</code> included, is editable by <code>admin-user</co
 event of the tenant. The document row&#x27;s event never decides whether they are read or which of them
 match; it is only checked against them afterwards:</p>
 <ul>
-<li class="">No row lists the document: it is <code>DocumentPostScope::Unlisted</code>, the one case the download check
-leaves as it was before it existed.</li>
+<li class="">No row lists the document and no tally row references it: it is <code>DocumentPostScope::Unlisted</code>,
+the one case the download check leaves as it was before it existed.</li>
 <li class="">The rows are all of the document row&#x27;s event: it is <code>DocumentPostScope::Posts</code>, with the Posts
 they name.</li>
+<li class="">A tally row references the document and the rows give it no Post: it is a legacy tally file,
+<code>DocumentPostScope::EventWide</code> (see <a href="#legacy-tallies" class="">Legacy tallies</a>).</li>
 <li class="">The rows are of more than one event, or of another event than the document row (or the row has
 no event): the download and the render are refused with 403. An admin&#x27;s edit of the document row,
 or a document id reused in another event, can cause this, so it is treated as a refusal rather
@@ -118,9 +120,9 @@ Posts their results rows give.</p>
 <ul>
 <li class="">Their Posts come only from the server-written rows: a report or archive that their results rows,
 signing records or initialization record list keeps those Posts, and its event is checked as for
-any other document. A SQLite or XLSX file that only a tally session or execution lists is
-unlisted, as any document no server-written row lists. This does not depend on the policy: a
-missing provenance row never makes a listed document unlisted.</li>
+any other document. A missing provenance row never makes a listed document unlisted.</li>
+<li class="">A legacy tally file that those rows give no Post follows <code>LEGACY_TALLY_FILE_POLICY</code>, which is
+<code>LegacyTallyFilePolicy::Restrict</code> (see below).</li>
 <li class="">A render request that names a tally session for a document that no results event lists, or whose
 one results event has no recorded tally session, follows <code>LEGACY_TALLY_POLICY</code>, which is
 <code>DefaultPdfOptions</code>: the report is rendered with the default PDF options and the session is
@@ -135,6 +137,40 @@ session.</p>
 <code>LegacyPostTallyPolicy::Refuse</code>: its results event and SQLite could only come from the session and
 execution rows, so it fails before it downloads or writes anything, and the board does not queue it.
 There is no variant that reads those rows. Such a session keeps the files its tally stored, with the
-Posts the server-written rows give them.</p></div><footer class="theme-doc-footer docusaurus-mt-lg"><div class="row margin-top--sm theme-doc-footer-edit-meta-row"><div class="col noPrint_WFHX"><a href="https://github.com/sequentech/step/edit/main/docs/docusaurus/docs/07-developers/08-windmill/05-tally-provenance.md" target="_blank" rel="noopener noreferrer" class="theme-edit-this-page"><svg fill="currentColor" height="20" width="20" viewBox="0 0 40 40" class="iconEdit_Z9Sw" aria-hidden="true"><g><path d="m34.5 11.7l-3 3.1-6.3-6.3 3.1-3q0.5-0.5 1.2-0.5t1.1 0.5l3.9 3.9q0.5 0.4 0.5 1.1t-0.5 1.2z m-29.5 17.1l18.4-18.5 6.3 6.3-18.4 18.4h-6.3v-6.2z"></path></g></svg>Edit this page</a></div><div class="col lastUpdated_JAkA"></div></div></footer></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/docusaurus/pr-preview/pr-4604/docs/developers/windmill/windmill_voters_who_voted"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">List of voters who actually voted</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/docusaurus/pr-preview/pr-4604/docs/developers/windmill/developers_windmill"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Developers Windmill</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#binding-a-document-by-tenant-and-id" class="table-of-contents__link toc-highlight">Binding a document by tenant and id</a></li><li><a href="#the-records" class="table-of-contents__link toc-highlight">The records</a></li><li><a href="#the-tally-a-report-is-rendered-with" class="table-of-contents__link toc-highlight">The tally a report is rendered with</a></li><li><a href="#what-post-tally-reads" class="table-of-contents__link toc-highlight">What post-tally reads</a></li><li><a href="#legacy-tallies" class="table-of-contents__link toc-highlight">Legacy tallies</a></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="footer__bottom text--center"><div class="footer__copyright">Copyright © 2026 Sequent</div></div></div></footer></div>
+Posts the server-written rows give them.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="legacy-tally-files">Legacy tally files<a href="#legacy-tally-files" class="hash-link" aria-label="Direct link to Legacy tally files" title="Direct link to Legacy tally files" translate="no">​</a></h3>
+<p>A document is a tally file when a tally row references it (<code>get_tally_file_reference</code>):</p>
+<ul>
+<li class="">a value of a <code>tally_session_execution.documents</code> of the tenant, under any key and at any depth,
+compared in lower case;</li>
+<li class="">a value of the <code>documents</code> of a results event of the tenant that has no
+<code>tally_results_provenance</code> row.</li>
+</ul>
+<p>A PDF rendered from such a document counts too, through its <code>rendered_document_source</code>. The
+execution rows are editable by <code>admin-user</code>, so they are read only to restrict a document, never to
+open one or to give it a Post.</p>
+<p>A tally file that the server-written rows give no Post (a legacy SQLite or XLSX that only an
+execution references, or an archive of a legacy results event that no results row gives a Post)
+follows <code>LEGACY_TALLY_FILE_POLICY</code>, which is <code>LegacyTallyFilePolicy::Restrict</code>. It is
+<code>DocumentPostScope::EventWide</code>: it is downloaded and rendered only by callers whose permission
+labels reach every election of the document row&#x27;s event, an event-wide admin; everyone else gets
+403. A tally file whose document row has no event is refused (403). Posts from the server-written
+rows still apply as before, and the most restrictive answer wins: a reference never removes a Post,
+and a document that the rows place in another event stays refused. Documents that no tally row
+references, such as event exports, keep their access.</p>
+<p>Files of tallies run with these records are unchanged by the policy: they have Posts from their
+provenance, so neither a reference nor its removal changes their access.</p>
+<p><strong>Regeneration.</strong> There is no endpoint that writes provenance for a legacy file, and none is added.
+Files with Posts come from running the tally again: a recount whose run creates a new results event
+records it in <code>tally_results_provenance</code>, and its files, and those its post-tally stores, in
+<code>tally_document_provenance</code>, with the Posts it counted. Post-tally of a recorded results event
+records the PDF archive it writes. Post-tally of a legacy session is refused
+(<code>LEGACY_POST_TALLY_POLICY</code>), and a run that creates no results event in a legacy session records
+nothing, so a legacy tally needs a recount that creates results. The old files keep the restriction
+above.</p>
+<p><strong>Admin edits.</strong> A legacy tally file has no server-written record, so the restriction depends on the
+references above. An <code>admin-user</code> who removes an execution&#x27;s reference to a legacy SQLite or XLSX
+reopens it to every holder of <code>document-download</code>. That is the state before this policy existed, and
+regeneration closes it for the new files. An admin edit never opens a file that has provenance.</p></div><footer class="theme-doc-footer docusaurus-mt-lg"><div class="row margin-top--sm theme-doc-footer-edit-meta-row"><div class="col noPrint_WFHX"><a href="https://github.com/sequentech/step/edit/main/docs/docusaurus/docs/07-developers/08-windmill/05-tally-provenance.md" target="_blank" rel="noopener noreferrer" class="theme-edit-this-page"><svg fill="currentColor" height="20" width="20" viewBox="0 0 40 40" class="iconEdit_Z9Sw" aria-hidden="true"><g><path d="m34.5 11.7l-3 3.1-6.3-6.3 3.1-3q0.5-0.5 1.2-0.5t1.1 0.5l3.9 3.9q0.5 0.4 0.5 1.1t-0.5 1.2z m-29.5 17.1l18.4-18.5 6.3 6.3-18.4 18.4h-6.3v-6.2z"></path></g></svg>Edit this page</a></div><div class="col lastUpdated_JAkA"></div></div></footer></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/docusaurus/pr-preview/pr-4604/docs/developers/windmill/windmill_voters_who_voted"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">List of voters who actually voted</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/docusaurus/pr-preview/pr-4604/docs/developers/windmill/developers_windmill"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Developers Windmill</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#binding-a-document-by-tenant-and-id" class="table-of-contents__link toc-highlight">Binding a document by tenant and id</a></li><li><a href="#the-records" class="table-of-contents__link toc-highlight">The records</a></li><li><a href="#the-tally-a-report-is-rendered-with" class="table-of-contents__link toc-highlight">The tally a report is rendered with</a></li><li><a href="#what-post-tally-reads" class="table-of-contents__link toc-highlight">What post-tally reads</a></li><li><a href="#legacy-tallies" class="table-of-contents__link toc-highlight">Legacy tallies</a><ul><li><a href="#legacy-tally-files" class="table-of-contents__link toc-highlight">Legacy tally files</a></li></ul></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="footer__bottom text--center"><div class="footer__copyright">Copyright © 2026 Sequent</div></div></div></footer></div>
 </body>
 </html>
