@@ -628,6 +628,7 @@ fn cases() -> Vec<Case> {
         case!(UuidTenant, "/signing-requests/open-failures", {"request_id": ELECTION_ID, "file_name": "test.p12", "reason": "wrong-password"}, [], BACKEND),
         case!(UuidTenant, "/signing-requests/handover", {"request_id": ELECTION_ID}, [], BACKEND),
         case!(UuidTenant, "/signing-requests/cancel", {"request_id": ELECTION_ID}, [], BACKEND),
+        case!(UuidTenant, "/signing-requests/archive", {"election_event_id": UUID_EVENT_ID, "request_id": ELECTION_ID, "change": "archive"}, [SIGNING_REQUESTS_CANCEL], BACKEND, FORBIDDEN_JSON),
         case!(UuidTenant, "/signing-requests/export", {"election_event_id": UUID_EVENT_ID}, [SIGNING_REQUESTS_EXPORT], BACKEND, FORBIDDEN_JSON),
         case!(UuidTenant, "/signing-rules/put", {"election_event_id": UUID_EVENT_ID, "action": "close-voting", "requirement": "required", "signatures": 2, "requester_signing": "not-allowed", "expires_minutes": 60, "expected_revision": 0}, [SIGNING_RULES_WRITE], BACKEND, FORBIDDEN_JSON),
         case!(UuidTenant, "/signing-rules/put", {"election_event_id": UUID_EVENT_ID, "action": "close-voting", "requirement": "required", "signatures": 2, "requester_signing": "not-allowed", "expires_minutes": 60, "roles": {"add": ["test-group"]}, "expected_revision": 0}, [SIGNING_RULES_WRITE, ROLE_READ, ROLE_WRITE], BACKEND, FORBIDDEN_JSON),

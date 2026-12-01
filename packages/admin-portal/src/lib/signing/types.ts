@@ -607,6 +607,9 @@ export interface ISigningRequestListRow extends Pick<
     | "expires_at"
 > {
     requested_by_name?: string | null
+    /** Set while the finished request is archived: out of the default list. */
+    archived_at?: string | null
+    archived_by?: string | null
     approvals: Array<{
         id: string
         username: string

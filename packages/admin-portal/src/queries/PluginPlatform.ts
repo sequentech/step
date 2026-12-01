@@ -65,7 +65,10 @@ export const LATEST_APPLIED_PACKAGE = gql`
                 tenant_id: {_eq: $tenantId}
                 type: {_eq: "APPLY_CONFIGURATION_PACKAGE"}
                 execution_status: {_eq: "SUCCESS"}
-                annotations: {_contains: {application: {outcome: "applied"}}, _has_key: "documentId"}
+                annotations: {
+                    _contains: {application: {outcome: "applied"}}
+                    _has_key: "documentId"
+                }
             }
             order_by: {created_at: desc}
             limit: 1
