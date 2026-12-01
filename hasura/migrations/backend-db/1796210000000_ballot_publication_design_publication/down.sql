@@ -3,6 +3,8 @@
 
 -- The audit log keeps the design publication entries. Signing history is
 -- never deleted: the action can't be removed while any request of it exists.
+-- Only publish-design leaves the list; change-signing-rules (meta#15516)
+-- stays, whichever migration ran first.
 DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM sequent_backend.signing_request WHERE action = 'publish-design') THEN
@@ -16,7 +18,7 @@ ALTER TABLE sequent_backend.signing_request
         'initialize-voting', 'open-voting', 'close-voting',
         'generate-election-returns', 'generate-reports', 'transmit-results',
         'approve-voter', 'authorize-manual-verification', 'approve-configuration',
-        'key-ceremony', 'tally-key'
+        'change-signing-rules', 'key-ceremony', 'tally-key'
     ));
 DROP TRIGGER guard_design_publication ON sequent_backend.ballot_publication;
 DROP FUNCTION sequent_backend.guard_design_publication();

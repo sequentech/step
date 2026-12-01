@@ -52,11 +52,14 @@ FOR EACH ROW EXECUTE FUNCTION sequent_backend.guard_design_publication();
 -- their signatures never count for an approve-configuration (Publish)
 -- request. It has no rule of its own: it applies approve-configuration's, so
 -- signing_rule keeps refusing a publish-design row.
+-- The list also holds 'change-signing-rules' (meta#15516, step#4588), which
+-- redefines this constraint with the same union: whichever of the two
+-- migrations runs last, neither drops the other's action.
 ALTER TABLE sequent_backend.signing_request
     DROP CONSTRAINT signing_request_action_known,
     ADD CONSTRAINT signing_request_action_known CHECK (action IN (
         'initialize-voting', 'open-voting', 'close-voting',
         'generate-election-returns', 'generate-reports', 'transmit-results',
         'approve-voter', 'authorize-manual-verification', 'approve-configuration',
-        'key-ceremony', 'tally-key', 'publish-design'
+        'change-signing-rules', 'key-ceremony', 'tally-key', 'publish-design'
     ));
