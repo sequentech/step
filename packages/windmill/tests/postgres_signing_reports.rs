@@ -64,6 +64,10 @@ use windmill::services::signing::certificates::CertificateIdentity;
 use windmill::services::signing::executors::{PostCommit, PostCommitTask};
 use windmill::services::signing::guard::SigningRequestSummary;
 use windmill::services::signing::log::Actor;
+use windmill::services::signing::member_keys::{
+    HttpMemberKeyService, IssuerKey, MemberKeyPurpose, MemberKeyService, NewMemberKey, StepUpToken,
+    SIGNING_HSM,
+};
 use windmill::services::signing::pades::{signature_fields, verify_cms, CmsTrust};
 use windmill::services::signing::pdf::{
     report_signature_page, DocumentLink, PdfDocumentSigner, RevisionStore, SignerTitles,
@@ -654,6 +658,16 @@ async fn signed_by_keys(preset: &Preset) -> Signed {
 
 /// [`signed_by_keys`] in `w`, released to `target` when given.
 async fn signed_by_keys_to(w: World, preset: &Preset, target: Option<ReleaseTarget>) -> Signed {
+    signed_by_keys_with(w, preset, target, &FakeKeys::default()).await
+}
+
+/// [`signed_by_keys_to`], the members' keys held by `keys`.
+async fn signed_by_keys_with(
+    w: World,
+    preset: &Preset,
+    target: Option<ReleaseTarget>,
+    keys: &dyn MemberKeyService,
+) -> Signed {
     w.rule(ACTION, preset.required, RequesterSigning::NotAllowed, None)
         .await;
     let documents = Arc::new(Documents::default());
@@ -682,7 +696,6 @@ async fn signed_by_keys_to(w: World, preset: &Preset, target: Option<ReleaseTarg
         )),
         ..signing::services(FakeVerifier::knowing(&[]), executors(Arc::new(dispatcher)))
     };
-    let keys = FakeKeys::default();
     // OpenSSL verifies the real staff certificate against the wall clock.
     let now = at(0);
     let mut outcome = None;
@@ -692,7 +705,7 @@ async fn signed_by_keys_to(w: World, preset: &Preset, target: Option<ReleaseTarg
             sign_server_held(
                 &w,
                 &services,
-                &keys,
+                keys,
                 &signer,
                 summary.id,
                 signed_in(0, now),
@@ -718,7 +731,7 @@ async fn signed_by_keys_to(w: World, preset: &Preset, target: Option<ReleaseTarg
         let refusal = sign_server_held(
             &w,
             &services,
-            &keys,
+            keys,
             &third,
             summary.id,
             signed_in(0, at(2)),
@@ -827,6 +840,88 @@ async fn a_report_signed_by_server_held_keys_releases_all_embedded_signatures() 
         .unwrap();
         assert_eq!(again["document_id"], json!(document_id));
         assert_eq!(publications.published.lock().unwrap().len(), 1);
+    }
+}
+
+/// Members' keys on the signing service that `SIGNING_HSM_*` names, so each
+/// signature goes through its PKCS#11 token. Staff certificates come from an
+/// issuer key in memory, as in the other tests.
+struct ServiceKeys {
+    members: HttpMemberKeyService,
+    issuer: FakeKeys,
+}
+
+#[async_trait]
+impl MemberKeyService for ServiceKeys {
+    async fn create(&self, member: &str) -> anyhow::Result<NewMemberKey> {
+        self.members.create(member).await
+    }
+
+    async fn sign(
+        &self,
+        member: &str,
+        purpose: MemberKeyPurpose,
+        key: &SigningMemberKeyRow,
+        message: &[u8],
+        request_id: Option<&str>,
+    ) -> anyhow::Result<Vec<u8>> {
+        self.members
+            .sign(member, purpose, key, message, request_id)
+            .await
+    }
+
+    async fn issuer_key(&self, tenant_id: Uuid) -> anyhow::Result<IssuerKey> {
+        self.issuer.issuer_key(tenant_id).await
+    }
+
+    async fn sign_certificate(
+        &self,
+        tenant_id: Uuid,
+        issuer: &IssuerKey,
+        tbs_certificate: &[u8],
+        token: Option<&StepUpToken>,
+    ) -> anyhow::Result<Vec<u8>> {
+        self.issuer
+            .sign_certificate(tenant_id, issuer, tbs_certificate, token)
+            .await
+    }
+}
+
+/// The release of a report its members signed on a signing service with a
+/// PKCS#11 token (SoftHSM, or a device). Each released PDF is written to the
+/// `SIGNED_REPORT_PDF_DIR` directory, when set, for a PDF verifier to check.
+#[tokio::test]
+#[ignore = "needs a signing service: SIGNING_HSM_URL, SIGNING_HSM_CA, SIGNING_HSM_CLIENT_CERT and SIGNING_HSM_CLIENT_KEY"]
+async fn a_report_signed_on_the_signing_service_releases_its_embedded_signatures() {
+    let _turn = HELD_MAILS.lock().await;
+    let keys = ServiceKeys {
+        members: HttpMemberKeyService::from_settings(&SIGNING_HSM)
+            .unwrap()
+            .expect("SIGNING_HSM_URL names the signing service"),
+        issuer: FakeKeys::default(),
+    };
+    for preset in &PRESETS {
+        let s = signed_by_keys_with(world(preset.label).await, preset, None, &keys).await;
+        let publications = Arc::new(Publications::new(s.documents.clone(), false));
+        let effects = ReleaseEffects {
+            documents: s.documents.clone(),
+            publications: publications.clone(),
+        };
+        let mut client = s.w.pool.get().await.unwrap();
+        let run = run_dispatched(&mut client, &effects, &NoSeal, &s.task)
+            .await
+            .unwrap();
+        assert!(matches!(run, RunOutcome::Executed(_)), "{run:?}");
+        let published = publications.published.lock().unwrap().clone();
+        assert_eq!(published.len(), 1);
+        assert_embedded_signatures(&s, &published[0].1, preset.required).await;
+        let result = s.w.request(s.summary.id).await.execution_result.unwrap();
+        assert_eq!(result["pdf_signatures_embedded"], json!(true));
+        assert_eq!(result["sha256"], json!(sha256_hex(&published[0].1)));
+        if let Ok(dir) = std::env::var("SIGNED_REPORT_PDF_DIR") {
+            let path = std::path::Path::new(&dir).join(format!("{}.pdf", preset.label));
+            std::fs::write(path, &published[0].1).unwrap();
+        }
     }
 }
 

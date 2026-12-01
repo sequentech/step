@@ -241,7 +241,7 @@ pub const MEMBER_TRUSTEE: &str = "sbei-p1-1";
 pub async fn sign_server_held(
     w: &World,
     services: &SigningServices,
-    keys: &FakeKeys,
+    keys: &dyn MemberKeyService,
     caller: &SigningCaller,
     request_id: Uuid,
     login: MemberLogin,
@@ -259,7 +259,7 @@ pub async fn sign_server_held(
 pub async fn sign_server_held_as(
     w: &World,
     services: &SigningServices,
-    keys: &FakeKeys,
+    keys: &dyn MemberKeyService,
     caller: &SigningCaller,
     request_id: Uuid,
     login: MemberLogin,
