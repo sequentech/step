@@ -311,15 +311,15 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
             {preview &&
                 !preview.has_baseline &&
                 !preview.refusals.some((r) => r.kind === "nothing_to_reset") && (
-                <Typography
-                    variant="body2"
-                    color="text.secondary"
-                    sx={{mt: 1}}
-                    data-testid="tenant-reset-no-baseline"
-                >
-                    {t("configurationPackage.reset.noBaseline")}
-                </Typography>
-            )}
+                    <Typography
+                        variant="body2"
+                        color="text.secondary"
+                        sx={{mt: 1}}
+                        data-testid="tenant-reset-no-baseline"
+                    >
+                        {t("configurationPackage.reset.noBaseline")}
+                    </Typography>
+                )}
             <Box sx={{mt: 2}}>
                 <Button
                     variant="outlined"
