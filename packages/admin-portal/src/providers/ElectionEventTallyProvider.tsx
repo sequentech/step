@@ -66,6 +66,19 @@ const defaultElectionEventTallyContext: ElectionEventTallyContextProps = {
     setCustomFilter: () => undefined,
 }
 
+/**
+ * A Tally tab click goes back to the tally list unless a tally session is open
+ * and the user is coming back from another tab. Clicking the tab while already
+ * on it always goes back to the list.
+ */
+export const shouldResetTallyView = ({
+    tallyId,
+    isTallyTabActive,
+}: {
+    tallyId: string | null
+    isTallyTabActive: boolean
+}): boolean => !tallyId || isTallyTabActive
+
 export const ElectionEventTallyContext = createContext<ElectionEventTallyContextProps>(
     defaultElectionEventTallyContext
 )
