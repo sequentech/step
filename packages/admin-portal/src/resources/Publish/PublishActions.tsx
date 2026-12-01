@@ -804,14 +804,19 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
         )
     }
 
-    const isStopChannelDisabled = (info?: IChannelButtonInfo): boolean => {
+    const isStopChannelDisabled = (
+        channel: VotingStatusChannel,
+        info?: IChannelButtonInfo
+    ): boolean => {
         const channelEnabled = info?.is_channel_enabled ?? false
         const st = info?.status
-        // With Seal at close, an election's Stop closes any channel that
-        // isn't CLOSED, enabled or not and started or not, so none holds the
-        // seal: closing lets no ballot in (D1, R10 B1).
+        // With Seal at close, an election's Stop offers each channel that
+        // holds its seal, enabled or not and started or not, so it can be
+        // released: closing lets no ballot in (D1, R10 B1). A channel the
+        // election doesn't enable that never started holds nothing.
         if (sealsAtClose && publishType === EPublishType.Election) {
-            return st === EVotingStatus.CLOSED
+            const {holding, notEnabled} = sealProgress(sealChannels())
+            return !holding.includes(channel) && !notEnabled.includes(channel)
         }
         return !channelEnabled || st === EVotingStatus.CLOSED || st === EVotingStatus.NOT_STARTED
     }
@@ -855,10 +860,10 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
 
     const isStopButtonDisabled = (): boolean => {
         const allChannelsDisabled =
-            isStopChannelDisabled(kioskModeEnabled) &&
-            isStopChannelDisabled(onlineModeEnabled) &&
-            isStopChannelDisabled(earlyVotingEnabled) &&
-            isStopChannelDisabled(telephoneVotingEnabled)
+            isStopChannelDisabled(VotingStatusChannel.Kiosk, kioskModeEnabled) &&
+            isStopChannelDisabled(VotingStatusChannel.Online, onlineModeEnabled) &&
+            isStopChannelDisabled(VotingStatusChannel.EarlyVoting, earlyVotingEnabled) &&
+            isStopChannelDisabled(VotingStatusChannel.Telephone, telephoneVotingEnabled)
 
         return (
             changingStatus ||
@@ -1090,8 +1095,10 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
                                     >
                                         <StyledMenuItem
                                             disabled={
-                                                isStopChannelDisabled(onlineModeEnabled) ||
-                                                isVotingPeriodEndDisallowed
+                                                isStopChannelDisabled(
+                                                    VotingStatusChannel.Online,
+                                                    onlineModeEnabled
+                                                ) || isVotingPeriodEndDisallowed
                                             }
                                             onClick={() => {
                                                 setStopAnchorEl(null)
@@ -1105,7 +1112,10 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
                                             {t("publish.action.stopOnlineVoting")}
                                         </StyledMenuItem>
                                         <StyledMenuItem
-                                            disabled={isStopChannelDisabled(kioskModeEnabled)}
+                                            disabled={isStopChannelDisabled(
+                                                VotingStatusChannel.Kiosk,
+                                                kioskModeEnabled
+                                            )}
                                             onClick={() => {
                                                 setStopAnchorEl(null)
                                                 handleChangeVotingPeriod(
@@ -1118,7 +1128,10 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
                                             {t("publish.action.stopKioskVotingPeriod")}
                                         </StyledMenuItem>
                                         <StyledMenuItem
-                                            disabled={isStopChannelDisabled(earlyVotingEnabled)}
+                                            disabled={isStopChannelDisabled(
+                                                VotingStatusChannel.EarlyVoting,
+                                                earlyVotingEnabled
+                                            )}
                                             onClick={() => {
                                                 setStopAnchorEl(null)
                                                 handleChangeVotingPeriod(
@@ -1131,7 +1144,10 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
                                             {t("publish.action.stopEarlyVoting")}
                                         </StyledMenuItem>
                                         <StyledMenuItem
-                                            disabled={isStopChannelDisabled(telephoneVotingEnabled)}
+                                            disabled={isStopChannelDisabled(
+                                                VotingStatusChannel.Telephone,
+                                                telephoneVotingEnabled
+                                            )}
                                             onClick={() => {
                                                 setStopAnchorEl(null)
                                                 handleChangeVotingPeriod(
