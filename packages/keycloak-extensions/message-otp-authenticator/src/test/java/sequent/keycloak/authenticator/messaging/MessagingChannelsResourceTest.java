@@ -109,11 +109,12 @@ class MessagingChannelsResourceTest {
         Map.of("code_channels", List.of(), "reason", "Channel not offered for codes"),
         get(PROJECTION).getEntity());
 
-    // A voter without an email isn't offered email.
+    // A voter without an email is offered email too: they enter an address.
     when(voter.getEmail()).thenReturn(null);
     when(voter.getAttributeStream(MessagingAttributes.AUTHORIZED_ELECTIONS))
         .thenAnswer(i -> java.util.stream.Stream.of("election-c"));
-    assertEquals(Map.of("code_channels", List.of("WHATSAPP")), get(PROJECTION).getEntity());
+    assertEquals(
+        Map.of("code_channels", List.of("WHATSAPP", "EMAIL")), get(PROJECTION).getEntity());
   }
 
   /** The voter's token needs a CORS preflight: it allows the Authorization header. */

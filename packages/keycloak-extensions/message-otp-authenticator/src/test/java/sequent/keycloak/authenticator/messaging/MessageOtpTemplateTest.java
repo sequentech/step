@@ -9,16 +9,24 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import freemarker.cache.FileTemplateLoader;
+import freemarker.cache.MultiTemplateLoader;
+import freemarker.cache.StringTemplateLoader;
+import freemarker.cache.TemplateLoader;
 import freemarker.core.HTMLOutputFormat;
 import freemarker.template.Configuration;
 import freemarker.template.Template;
+import freemarker.template.TemplateMethodModelEx;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.StringWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 
 class MessageOtpTemplateTest {
@@ -183,6 +191,75 @@ class MessageOtpTemplateTest {
     assertTrue(template.contains("name=\"sequent.message-consent\""));
     assertTrue(template.contains("value=\"${messagingConsentVersion}:${option}\""));
     assertFalse(template.contains("sequent.notice-channel"));
+  }
+
+  /**
+   * The contact page rendered with a stand-in for Keycloak's layout, which prints only the page's
+   * header and form, and a {@code msg} that prints the message key and its parameters.
+   */
+  private static String contactPage(Map<String, Object> model) throws Exception {
+    Configuration configuration = new Configuration(Configuration.VERSION_2_3_32);
+    configuration.setOutputFormat(HTMLOutputFormat.INSTANCE);
+    configuration.setAutoEscapingPolicy(Configuration.ENABLE_IF_SUPPORTED_AUTO_ESCAPING_POLICY);
+    StringTemplateLoader layout = new StringTemplateLoader();
+    layout.putTemplate(
+        "template.ftl",
+        "<#macro registrationLayout displayInfo=false>"
+            + "<#nested \"header\"><#nested \"form\"></#macro>");
+    configuration.setTemplateLoader(
+        new MultiTemplateLoader(
+            new TemplateLoader[] {layout, new FileTemplateLoader(BASE_LOGIN.toFile())}));
+    Map<String, Object> page = new HashMap<>(model);
+    page.put("url", Map.of("loginAction", "https://keycloak.test/action"));
+    page.put("properties", Map.of());
+    page.put("i18nPrefix", "resetAppOtp");
+    page.put("messagingOrganization", "Synthetic Commission");
+    page.put("messagingConsentVersion", "1");
+    page.put("messagingChannels", List.of("WHATSAPP", "SMS", "EMAIL"));
+    page.put(
+        "msg",
+        (TemplateMethodModelEx)
+            arguments ->
+                ((List<?>) arguments)
+                    .stream().map(String::valueOf).collect(Collectors.joining(" ")));
+    StringWriter out = new StringWriter();
+    configuration.getTemplate("message-otp.enter-app-contact.ftl").process(page, out);
+    return out.toString();
+  }
+
+  /** The {@code <input>} tag with this id. */
+  private static String input(String page, String id) {
+    Matcher tag = Pattern.compile("<input[^>]*id=\"" + id + "\"[^>]*>").matcher(page);
+    assertTrue(tag.find(), id);
+    return tag.group();
+  }
+
+  /** Email asks for the address, filled with the account's, escaped like any value. */
+  @Test
+  void theContactPageAsksForTheEmailAddress() throws Exception {
+    String page = contactPage(Map.of("messagingEmail", "maria\"cruz@example.test"));
+    String email = input(page, "app-contact-EMAIL");
+    assertTrue(email.contains("type=\"email\""), email);
+    assertTrue(email.contains("name=\"contact\""), email);
+    assertTrue(email.contains("autocomplete=\"email\""), email);
+    assertTrue(email.contains("value=\"maria&quot;cruz@example.test\""), email);
+    assertTrue(page.contains("messaging.email.label"));
+    assertTrue(page.contains("messaging.email.help Synthetic Commission"));
+    assertTrue(input(page, "app-channel-WHATSAPP").contains("checked"));
+    assertFalse(input(page, "app-channel-EMAIL").contains("checked"));
+
+    assertTrue(input(contactPage(Map.of()), "app-contact-EMAIL").contains("value=\"\""));
+  }
+
+  /** After a refused entry, the voter's channel stays chosen, with what they typed. */
+  @Test
+  void theContactPageKeepsTheChosenChannelAndWhatWasTyped() throws Exception {
+    String page = contactPage(Map.of("messagingChosen", "SMS", "messagingNumber", "0917 555 0100"));
+    assertTrue(input(page, "app-channel-SMS").contains("checked"));
+    assertFalse(input(page, "app-channel-WHATSAPP").contains("checked"));
+    assertTrue(input(page, "app-contact-SMS").contains("value=\"0917 555 0100\""));
+    assertFalse(input(page, "app-contact-WHATSAPP").contains("value="));
+    assertFalse(input(page, "app-contact-EMAIL").contains("0917"));
   }
 
   private static String poll(String state, String link) throws Exception {
