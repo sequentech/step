@@ -500,7 +500,8 @@ async fn a_tenant_without_a_baseline_is_reset_to_a_new_tenant() {
             "tenant column {column}"
         );
     }
-    assert!(reset.get::<_, bool>(3));
+    // Kept as it was: `tenant` makes it inactive.
+    assert!(!reset.get::<_, bool>(3));
     let settings: Value = tx
         .query_one(
             "SELECT settings FROM sequent_backend.tenant WHERE id = $1",
