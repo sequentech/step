@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 import {SigningRequestStatus} from "@/lib/signing/types"
-import {ArchiveChange, archiveChangeOf} from "./ArchiveRequestButton"
+import {ArchiveChange, archiveChangeOf} from "./archiveChange"
 
 const ARCHIVED_AT = "2028-05-08T09:00:00Z"
 
