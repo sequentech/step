@@ -6058,6 +6058,7 @@ const basqueTranslation: TranslationType = {
                 off: "Desaktibatuta",
                 openRequest: "Ireki sinadura-eskaera",
                 downloadSigned: "Deskargatu sinatutako PDFa",
+                downloadReportPdf: "Deskargatu txostenaren PDFa",
                 print: "Inprimatu",
                 transmit: "Transmititu emaitzak",
                 sendTo: "Bidali {{count}} helburutara",

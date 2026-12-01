@@ -557,6 +557,40 @@ describe("held report request links", () => {
     })
 })
 
+describe("released report download labels", () => {
+    it.each<[string, Record<string, unknown>, string]>([
+        ["new embedded signatures", {pdf_signatures_embedded: true}, "downloadSigned"],
+        ["earlier PAdES revision", {revision: 2}, "downloadSigned"],
+        ["detached approvals", {sha256: "ab".repeat(32)}, "downloadReportPdf"],
+        ["invalid revision", {revision: 0}, "downloadReportPdf"],
+        [
+            "explicit false takes precedence",
+            {pdf_signatures_embedded: false, revision: 2},
+            "downloadReportPdf",
+        ],
+    ])("labels %s accurately", (_case, result, label) => {
+        const panel = {
+            request: {
+                id: "released",
+                action: SigningAction.GenerateReports,
+                status: SigningRequestStatus.Executed,
+                election_event_id: EVENT_ID,
+                execution_result: {document_id: "released-pdf", ...result},
+            },
+        } as unknown as ISigningPanelData
+        render(
+            <ApolloProvider client={client}>
+                <ReportCompletionActions data={panel} />
+            </ApolloProvider>
+        )
+        expect(screen.getByRole("button", {name: `signing.results.${label}`})).toBeInTheDocument()
+        const otherLabel = label === "downloadSigned" ? "downloadReportPdf" : "downloadSigned"
+        expect(
+            screen.queryByRole("button", {name: `signing.results.${otherLabel}`})
+        ).not.toBeInTheDocument()
+    })
+})
+
 describe("report transmission entry point", () => {
     const releasedPanel = () =>
         ({

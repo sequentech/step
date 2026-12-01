@@ -6521,6 +6521,7 @@ const spanishTranslation: TranslationType = {
                 off: "Desactivada",
                 openRequest: "Abrir la solicitud de firma",
                 downloadSigned: "Descargar PDF firmado",
+                downloadReportPdf: "Descargar PDF del informe",
                 print: "Imprimir",
                 transmit: "Transmitir resultados",
                 sendTo: "Enviar a {{count}} destinos",
