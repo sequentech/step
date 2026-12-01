@@ -953,7 +953,12 @@ pub fn paired_event_changes(
         let names = |events: Vec<&PairedEvent>| {
             events
                 .iter()
-                .map(|event| format!("{} '{}' ({})", event.role, event.external_id, event.event_id))
+                .map(|event| {
+                    format!(
+                        "{} '{}' ({})",
+                        event.role, event.external_id, event.event_id
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join(", ")
         };

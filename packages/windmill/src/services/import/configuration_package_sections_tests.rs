@@ -1281,7 +1281,10 @@ fn a_paired_package_previews_both_events_and_applies_them_only_together() {
         vec!["the event would be refused".into()],
     );
     assert!(!stopped.needs_apply);
-    assert!(stopped.blockers.iter().any(|b| b == "the event would be refused"));
+    assert!(stopped
+        .blockers
+        .iter()
+        .any(|b| b == "the event would be refused"));
     assert!(stopped
         .blockers
         .iter()

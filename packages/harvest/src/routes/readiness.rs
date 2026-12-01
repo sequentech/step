@@ -122,21 +122,23 @@ async fn refuse_companion_as_official(
     tenant: &str,
     official_event_id: &str,
 ) -> Result<(), JsonError> {
-    let role = windmill::postgres::configuration_packages::companion_role_of_event(
-        tx,
-        tenant,
-        official_event_id,
-    )
-    .await
-    .map_err(internal)?;
+    let role =
+        windmill::postgres::configuration_packages::companion_role_of_event(
+            tx,
+            tenant,
+            official_event_id,
+        )
+        .await
+        .map_err(internal)?;
     match role {
         Some(_) => Err(invalid(COMPANION_AS_OFFICIAL)),
         None => Ok(()),
     }
 }
 
-const COMPANION_AS_OFFICIAL: &str = "The official event is a final test created with another \
-event; run the readiness check from that official event";
+const COMPANION_AS_OFFICIAL: &str =
+    "The official event is a final test created with another event; run \
+     the readiness check from that official event";
 
 #[post("/readiness-check", format = "json", data = "<input>")]
 pub async fn readiness_check(
@@ -220,8 +222,7 @@ pub async fn readiness_check(
     }
     let tx = client.transaction().await.map_err(internal)?;
     authorize_events(&tx, &claims, &input).await?;
-    refuse_companion_as_official(&tx, tenant, &input.official_event_id)
-        .await?;
+    refuse_companion_as_official(&tx, tenant, &input.official_event_id).await?;
     windmill::services::readiness::lock_events(
         &tx,
         tenant,

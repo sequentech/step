@@ -7,6 +7,7 @@
 //! its own task row, so every section is recorded the way its standalone
 //! import is.
 
+use super::configuration_package::PackageMember;
 use super::configuration_package_apply::{
     PackageTarget, SectionPreview, SectionSubmission, TaskState,
 };
@@ -18,7 +19,6 @@ use super::configuration_package_sections::{
     read_group_roles, role_changes, tenant_configuration_changes, tenant_settings_changes,
     trustee_changes, ExistingAdmin,
 };
-use super::configuration_package::PackageMember;
 use super::configuration_package_sections::{
     admission_problem, carries_messaging, census_usernames, event_document, messaging_problem,
     paired_event_changes, trustee_reference_problems, EventState, PairedEvent,
@@ -1493,8 +1493,12 @@ mod tests {
         }
     }
 
-    fn verified(companions: serde_json::Value) -> sequent_core::election_config::package_verify::VerifiedPackage {
-        use sequent_core::election_config::package_verify::{CertificateIdentity, VerificationScheme, VerifiedPackage};
+    fn verified(
+        companions: serde_json::Value,
+    ) -> sequent_core::election_config::package_verify::VerifiedPackage {
+        use sequent_core::election_config::package_verify::{
+            CertificateIdentity, VerificationScheme, VerifiedPackage,
+        };
         VerifiedPackage {
             scheme: VerificationScheme::Certificate,
             manifest: serde_json::from_value(json!({

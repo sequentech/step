@@ -12,12 +12,12 @@ use std::io::Write;
 
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
+use sequent_core::election_config::companion::{companion_of, CompanionRole};
+use sequent_core::election_config::manifest::Manifest;
 use sequent_core::election_config::package_verify::{
     already_imported, crls_from_pem, importable_member, Admission, ConfigurationSigning, Freshness,
     VerifiedPackage, CONFIGURATION_SIGNING_SETTING,
 };
-use sequent_core::election_config::companion::{companion_of, CompanionRole};
-use sequent_core::election_config::manifest::Manifest;
 use sequent_core::election_config::problem::{Code, Problem};
 use sequent_core::election_config::Rejected;
 use tempfile::NamedTempFile;
@@ -179,7 +179,8 @@ pub async fn admit_document_as(
     let chain_key = member
         .chain_key(&verified.manifest)
         .map_err(|problem| reject(WHAT, problem))?;
-    let last = configuration_packages::last_import(hasura_transaction, tenant_id, &chain_key).await?;
+    let last =
+        configuration_packages::last_import(hasura_transaction, tenant_id, &chain_key).await?;
     match freshness(&verified, last.as_ref()) {
         Ok(Freshness::New) => {}
         Ok(Freshness::AlreadyImported) => {
@@ -395,7 +396,10 @@ mod tests {
             {"role": "final-test", "external_id": "ov-2028-tfl"}
         ]));
         let refused = PackageMember::Standalone.chain_key(&paired).unwrap_err();
-        assert_eq!(refused.id.as_deref(), Some("package.companions-unsupported"));
+        assert_eq!(
+            refused.id.as_deref(),
+            Some("package.companions-unsupported")
+        );
     }
 
     #[test]
@@ -406,13 +410,18 @@ mod tests {
             "ov-2028"
         );
         assert_eq!(
-            PackageMember::Standalone.stored_external_id(&single).unwrap(),
+            PackageMember::Standalone
+                .stored_external_id(&single)
+                .unwrap(),
             None
         );
         let refused = PackageMember::Companion(CompanionRole::FinalTest)
             .chain_key(&single)
             .unwrap_err();
-        assert_eq!(refused.id.as_deref(), Some("package.companion-not-declared"));
+        assert_eq!(
+            refused.id.as_deref(),
+            Some("package.companion-not-declared")
+        );
         assert!(PackageMember::Companion(CompanionRole::FinalTest)
             .stored_external_id(&single)
             .is_err());

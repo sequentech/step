@@ -18,11 +18,17 @@ use electoral_log::messages::statement::{StatementEventType, StatementLogType};
 use electoral_log::ports::ElectoralLogStore;
 use electoral_log::{ElectoralLogMessage, LogEntry, LogQuery};
 use event_database::{run, EventDatabase};
+use sequent_core::election_config::companion::{
+    companion_events, CompanionEventsPolicy, CompanionRole,
+};
 use sequent_core::election_config::design::{
     ballot_design_digests_with_algorithm, BallotDesign, DesignDigestAlgorithm, DesignKeys,
 };
 use sequent_core::election_config::manifest::{
     ConfigurationRevision, Content, Manifest, ManifestFormat, Produced,
+};
+use sequent_core::election_config::package_verify::{
+    CertificateIdentity, VerificationScheme, VerifiedPackage,
 };
 use sequent_core::services::keycloak::get_event_realm;
 use sequent_core::types::keycloak::AREA_ID_ATTR_NAME;
@@ -32,19 +38,13 @@ use uuid::Uuid;
 use voting_crypto::signing::{SigningKey, VerificationKey};
 use voting_crypto::{RecordDeserialize, RecordSerialize};
 use windmill::domain::readiness::CheckKind;
-use sequent_core::election_config::companion::{
-    companion_events, CompanionEventsPolicy, CompanionRole,
-};
-use sequent_core::election_config::package_verify::{
-    CertificateIdentity, VerificationScheme, VerifiedPackage,
-};
 use windmill::postgres::configuration_packages::{companion_role_of_event, record_import};
 use windmill::postgres::voter_import::{complete_import_task, record_voter_import};
-use windmill::services::import::configuration_package::PackageMember;
 use windmill::services::audit_log::AuditActor;
 use windmill::services::electoral_log_board::{
     create_protocol_manager_keys, get_board_signing_key,
 };
+use windmill::services::import::configuration_package::PackageMember;
 use windmill::services::readiness::{snapshot, verify};
 
 fn signed_receipt(event: &str, receipt: &VotersImportedEvidence, key: &SigningKey) -> LogEntry {
@@ -244,8 +244,7 @@ async fn paired_import(
     revision: u64,
     mut content: Content,
 ) -> String {
-    content.companion_events =
-        companion_events(CompanionEventsPolicy::FinalTest, "approved-2028");
+    content.companion_events = companion_events(CompanionEventsPolicy::FinalTest, "approved-2028");
     let manifest = Manifest {
         format: ManifestFormat::V1,
         configuration: ConfigurationRevision {
@@ -287,7 +286,10 @@ async fn paired_import(
     };
     for (ids, member) in [
         (official, PackageMember::Official),
-        (final_test, PackageMember::Companion(CompanionRole::FinalTest)),
+        (
+            final_test,
+            PackageMember::Companion(CompanionRole::FinalTest),
+        ),
     ] {
         let chain_key = member.chain_key(&package.manifest).unwrap();
         record_import(

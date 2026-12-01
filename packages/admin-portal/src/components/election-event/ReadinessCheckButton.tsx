@@ -150,8 +150,8 @@ export function ReadinessDialog({
                 collator.compare(alias(left), alias(right)) ||
                 String(left.id).localeCompare(String(right.id))
         )
-    const tested =
-        chosen === undefined ? (comparison === "production" ? finalTestOf(event, options) : null) : chosen
+    const preselected = comparison === "production" ? finalTestOf(event, options) : null
+    const tested = chosen === undefined ? preselected : chosen
 
     const run = async () => {
         if (!tested || tested.id === event.id || pending || loading || error) return

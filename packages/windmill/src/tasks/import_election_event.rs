@@ -191,8 +191,7 @@ pub(crate) async fn execute_with_package_snapshot(
                     *member,
                 )
                 .await?;
-                let name =
-                    imported_name(hasura_transaction, &tenant_id, election_event_id).await?;
+                let name = imported_name(hasura_transaction, &tenant_id, election_event_id).await?;
                 stage(
                     hasura_transaction,
                     &imported_entry(
