@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Ballot box seal | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/election_managers/reference/election-event/ballot_box_seal"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Ballot box seal | Sequent Online Voting"><meta data-rh="true" name="description" content="--&gt;"><meta data-rh="true" property="og:description" content="--&gt;"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4447/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/election_managers/reference/election-event/ballot_box_seal"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/election_managers/reference/election-event/ballot_box_seal" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/election_managers/reference/election-event/ballot_box_seal" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Ballot box seal","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4447/docs/election_managers/reference/election-event/ballot_box_seal"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4447/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4447/assets/js/runtime~main.b3f43f81.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4447/assets/js/runtime~main.abed80cd.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4447/assets/js/main.e9cc74b1.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -144,7 +144,9 @@ the seal too, Early Voting included, also once Online voting has started.</p>
 <p>A channel that was unchecked in the election&#x27;s enabled channels while it was
 open, or after it took ballots, still holds the seal. Stop it at the election:
 with Seal at close, the election&#x27;s <strong>Stop Voting</strong> menu offers every channel
-that isn&#x27;t Closed, enabled or not. Closing never lets a ballot in, so leave
+that holds the seal, enabled or not. A channel the election doesn&#x27;t enable
+that never started holds nothing, so the menu greys it out, and <strong>Stop
+Voting</strong> is disabled once no channel holds the seal. Closing never lets a ballot in, so leave
 the election&#x27;s enabled channels as they are (enabling the channel would open
 it to voters until you stop it). The Stop dialog and the Ballot boxes card say &quot;<em>Channel</em> isn&#x27;t closed and
 isn&#x27;t enabled for this Post: stop it to seal the ballot boxes.&quot;</p>
