@@ -90,12 +90,14 @@ impl fmt::Display for Problem {
 
 /// What the package task records when the readiness check fails: the
 /// task log is the tenant's, so it names no Post, contest or candidate. The
-/// details go to the server log, and Create Transmission Package shows the
-/// live records' details to a caller authorized for the Post.
+/// details, identifiers and field names only, go to the server log. (Create
+/// Transmission Package names the live records' problems to a caller
+/// authorized for the Post before any task; the completed tally's contests
+/// and candidates are only checked here.)
 pub const INCOMPLETE_CONFIGURATION: &str =
     "The transmission package can't be made: MIRU fields of the Post's \
      configuration or of its completed tally are missing or unreadable. \
-     Create Transmission Package shows which to a user of that Post.";
+     An administrator can find which in the server log.";
 
 /// The operator's error for `problems`, or None when there are none.
 pub fn readiness_error(problems: &[Problem]) -> Option<String> {
