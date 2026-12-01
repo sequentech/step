@@ -991,6 +991,48 @@ const catalanTranslation: TranslationType = {
                         lead: "Paquet de format 1 rebutjat",
                         text: "Paquet de format 1 rebutjat — aquest tenant només importa paquets de format 2.",
                     },
+                    "companion-display-name": {
+                        lead: "Sufix del nom incorrecte",
+                        text: "Sufix del nom incorrecte — el nom d'un esdeveniment ERT acaba en ERT, i el d'una prova final no porta sufix.",
+                    },
+                    "companion-census-missing": {
+                        lead: "L'esdeveniment ERT no té cens",
+                        text: "L'esdeveniment ERT no té cens — l'esdeveniment ERT necessita el seu propi cens sintètic al paquet; mai no s'importa amb els votants oficials.",
+                    },
+                    "companion-census-unexpected": {
+                        lead: "La prova final indica un cens",
+                        text: "La prova final indica un cens — un esdeveniment de prova final fa servir el cens oficial, així que no en pot indicar un de propi.",
+                    },
+                    "companion-census-member": {
+                        lead: "Ruta del cens ERT no vàlida",
+                        text: "Ruta del cens ERT no vàlida — el cens ERT ha de ser una ruta relativa a un fitxer dins del paquet.",
+                    },
+                    "companion-census-digest": {
+                        lead: "Empremta del cens ERT no vàlida",
+                        text: "Empremta del cens ERT no vàlida — l'empremta del cens ERT ha de tenir 64 dígits hexadecimals en minúscula.",
+                    },
+                    "companion-census-digest-mismatch": {
+                        lead: "L'empremta del cens ERT no coincideix",
+                        text: "L'empremta del cens ERT no coincideix — el cens ERT del paquet té una empremta diferent de la signada per a l'esdeveniment ERT.",
+                    },
+                    "companion-census-absent": {
+                        lead: "Cens ERT absent del paquet",
+                        text: "Cens ERT absent del paquet — el cens de l'esdeveniment ERT no és un fitxer signat del paquet.",
+                    },
+                    "companion-census-ambiguous": {
+                        lead: "Cens ERT indicat dues vegades",
+                        text: "Cens ERT indicat dues vegades — el cens de l'esdeveniment ERT coincideix amb més d'un fitxer signat del paquet.",
+                    },
+                },
+                "ert": {
+                    "roster-missing": {
+                        lead: "Sense votants ERT sintètics",
+                        text: "Sense votants ERT sintètics — l'esdeveniment ERT necessita els seus votants de prova: files de Voters amb ert = TRUE, area_name i authorized-election-ids. Els votants reals mai no són el seu cens.",
+                    },
+                    "roster-without-event": {
+                        lead: "Votants ERT sense esdeveniment ERT",
+                        text: "Votants ERT sense esdeveniment ERT — el pla inclou votants ERT sintètics però no declara cap esdeveniment ERT; es rebutgen en lloc d'importar-se amb l'esdeveniment oficial.",
+                    },
                 },
                 "plan": {
                     "not-a-plan": {

@@ -994,6 +994,48 @@ const galegoTranslation: TranslationType = {
                         lead: "Paquete de formato 1 rexeitado",
                         text: "Paquete de formato 1 rexeitado — este tenant só importa paquetes de formato 2.",
                     },
+                    "companion-display-name": {
+                        lead: "Sufixo do nome incorrecto",
+                        text: "Sufixo do nome incorrecto — o nome dun evento ERT remata en ERT, e o dunha proba final non leva sufixo.",
+                    },
+                    "companion-census-missing": {
+                        lead: "O evento ERT non ten censo",
+                        text: "O evento ERT non ten censo — o evento ERT precisa o seu propio censo sintético no paquete; nunca se importa cos votantes oficiais.",
+                    },
+                    "companion-census-unexpected": {
+                        lead: "A proba final nomea un censo",
+                        text: "A proba final nomea un censo — un evento de proba final usa o censo oficial, así que non pode nomear un propio.",
+                    },
+                    "companion-census-member": {
+                        lead: "Ruta do censo ERT non válida",
+                        text: "Ruta do censo ERT non válida — o censo ERT debe ser unha ruta relativa a un ficheiro dentro do paquete.",
+                    },
+                    "companion-census-digest": {
+                        lead: "Pegada do censo ERT non válida",
+                        text: "Pegada do censo ERT non válida — a pegada do censo ERT debe ter 64 díxitos hexadecimais en minúscula.",
+                    },
+                    "companion-census-digest-mismatch": {
+                        lead: "A pegada do censo ERT non coincide",
+                        text: "A pegada do censo ERT non coincide — o censo ERT do paquete ten outra pegada distinta da asinada para o evento ERT.",
+                    },
+                    "companion-census-absent": {
+                        lead: "Censo ERT ausente do paquete",
+                        text: "Censo ERT ausente do paquete — o censo do evento ERT non é un ficheiro asinado do paquete.",
+                    },
+                    "companion-census-ambiguous": {
+                        lead: "Censo ERT nomeado dúas veces",
+                        text: "Censo ERT nomeado dúas veces — o censo do evento ERT coincide con máis dun ficheiro asinado do paquete.",
+                    },
+                },
+                "ert": {
+                    "roster-missing": {
+                        lead: "Sen votantes ERT sintéticos",
+                        text: "Sen votantes ERT sintéticos — o evento ERT precisa os seus votantes de proba: filas de Voters con ert = TRUE, area_name e authorized-election-ids. Os votantes reais nunca son o seu censo.",
+                    },
+                    "roster-without-event": {
+                        lead: "Votantes ERT sen evento ERT",
+                        text: "Votantes ERT sen evento ERT — o plan inclúe votantes ERT sintéticos pero non declara ningún evento ERT; rexéitanse en lugar de importarse co evento oficial.",
+                    },
                 },
                 "plan": {
                     "not-a-plan": {
