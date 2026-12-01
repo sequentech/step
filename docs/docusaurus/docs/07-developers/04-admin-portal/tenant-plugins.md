@@ -122,7 +122,8 @@ Imports can be repeated. The project's id derives from the source key and each
 task's from its schedule key (such as `voting-period/<election id>`), so a
 reimport finds them again. It changes only the title, type and dates of the
 tasks it created, creates tasks for new scheduled events, and deletes tasks
-whose scheduled events are gone. Status, notes and order, the project's name
+whose scheduled events are gone, all of them when the schedule is now empty
+(a first import of an empty schedule is refused). Status, notes and order, the project's name
 and timezone, and tasks people added are kept. Importing the same package
 again changes no record. An older revision, or the same revision with other
 bytes, is refused. An edit keeps a task's link to the schedule, and no client

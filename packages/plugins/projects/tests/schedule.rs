@@ -716,3 +716,90 @@ async fn a_new_project_needs_one_timezone_and_a_valid_source() {
     assert!(empty.is_err());
     assert!(host.snapshot().is_empty());
 }
+
+#[tokio::test]
+async fn an_empty_schedule_clears_imported_tasks_and_keeps_manual_ones() {
+    let host = Host::default();
+    let text = schedule("2028-05-09T18:00:00+08:00", true);
+    let imported = run(
+        &host,
+        operations::IMPORT_SCHEDULE,
+        request(&source(1, 'a'), &text),
+    )
+    .await
+    .unwrap();
+    let project_id = imported["project"]["id"].clone();
+    run(
+        &host,
+        operations::SAVE_TASK,
+        json!({ "project_id": project_id, "id": null, "expected_version": null, "task": {
+            "title": "Print manuals", "type": "milestone", "start": "2028-03-05T09:00:00+08:00",
+            "end": null, "status": "not_started", "notes": "", "order": 5 } }),
+    )
+    .await
+    .unwrap();
+
+    // Revision 2 carries the member with its header and no rows; only
+    // stopped events count the same.
+    for (revision, digit, empty) in [
+        (2, 'b', HEADER.to_owned()),
+        (
+            3,
+            'c',
+            schedule("2028-05-09T18:00:00+08:00", false)
+                .lines()
+                .take(1)
+                .chain(schedule("2028-05-09T18:00:00+08:00", false).lines().last())
+                .collect::<Vec<_>>()
+                .join("\n")
+                + "\n",
+        ),
+    ] {
+        let preview = run(
+            &host,
+            operations::PREVIEW_SCHEDULE_IMPORT,
+            request(&source(revision, digit), &empty),
+        )
+        .await
+        .unwrap();
+        assert_eq!(preview["valid"], json!(true), "{preview}");
+        let cleared = run(
+            &host,
+            operations::IMPORT_SCHEDULE,
+            request(&source(revision, digit), &empty),
+        )
+        .await
+        .unwrap();
+        let expected_deleted = if revision == 2 { 5 } else { 0 };
+        assert_eq!(counts(&cleared), (0, 0, 0, expected_deleted, 1));
+        let detail = run(&host, operations::GET_PROJECT, json!({ "id": project_id }))
+            .await
+            .unwrap();
+        let tasks = detail["tasks"].as_array().unwrap();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0]["data"]["title"], json!("Print manuals"));
+        assert_eq!(
+            detail["project"]["data"]["source"]["revision"],
+            json!(revision)
+        );
+    }
+
+    // A first import still needs something to plan.
+    let other = ScheduleSource {
+        key: "CFG-OTHER".into(),
+        ..source(1, 'a')
+    };
+    let preview = run(
+        &host,
+        operations::PREVIEW_SCHEDULE_IMPORT,
+        request(&other, HEADER),
+    )
+    .await
+    .unwrap();
+    assert_eq!(preview["valid"], json!(false));
+    assert!(
+        run(&host, operations::IMPORT_SCHEDULE, request(&other, HEADER))
+            .await
+            .is_err()
+    );
+}

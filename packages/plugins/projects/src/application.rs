@@ -682,7 +682,10 @@ async fn plan_schedule(
             Change::Delete => counts.delete += 1,
         }
     }
-    if counts.create + counts.update + counts.unchanged == 0 {
+    // A first import needs something to plan. A reimport of a schedule that
+    // is now empty is valid: it deletes the tasks earlier imports created and
+    // keeps the ones people added.
+    if project.is_none() && counts.create == 0 {
         errors.push(problem("The schedule has no scheduled events to plan"));
     }
     if counts.kept + counts.create + counts.update + counts.unchanged > MAX_TASKS {
