@@ -203,19 +203,16 @@ it("shows forced simulation and locks the local-provider switch on", () => {
         provider_policy: EProviderPolicy.FAKE_ONLY,
     })
     expect(screen.getByText("messaging.providerChoice.forced")).toBeInTheDocument()
-    const name = screen.getByRole("textbox", {name: "messagingAccounts.field.name"})
-    expect(name).toHaveAccessibleDescription("messaging.providerChoice.local")
-    expect(
-        within(name.closest(".MuiFormControl-root")!.parentElement!).getByText(
-            "messaging.providerChoice.local"
-        )
-    ).toBeVisible()
+    expect(screen.getByText("messaging.providerChoice.local")).toBeVisible()
     const toggle = screen.getByRole("switch", localProviderSwitch)
+    expect(toggle).toHaveAccessibleDescription(
+        "messaging.providerChoice.local messaging.providerChoice.forced"
+    )
     expect(toggle).toBeChecked()
     expect(toggle).toBeDisabled()
 })
 
-it("keeps the saved local route visible next to the name while editing an unsaved switch", () => {
+it("keeps the saved local route visible while editing an unsaved switch", () => {
     renderEditor(
         viber({
             sender: {
@@ -228,10 +225,10 @@ it("keeps the saved local route visible next to the name while editing an unsave
         true,
         {fake_provider_available: true, provider_policy: EProviderPolicy.ANY}
     )
-    const name = screen.getByRole("textbox", {name: "messagingAccounts.field.name"})
-    expect(name).toHaveAccessibleDescription("messaging.providerChoice.local")
-    fireEvent.click(screen.getByRole("switch", localProviderSwitch))
-    expect(name).toHaveAccessibleDescription("messaging.providerChoice.local")
+    const toggle = screen.getByRole("switch", localProviderSwitch)
+    expect(toggle).toHaveAccessibleDescription("messaging.providerChoice.local")
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAccessibleDescription("messaging.providerChoice.local")
 })
 
 it("hides provider choices when this deployment has no local provider", () => {

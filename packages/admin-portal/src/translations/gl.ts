@@ -6608,7 +6608,7 @@ const galegoTranslation: TranslationType = {
                 local: "Provedor local",
                 real: "Provedor real",
                 useLocal: "Usar o provedor local",
-                forced: "Esta instalación usa o provedor local para todas as mensaxes",
+                forced: "A entrega local é obrigatoria en todas as canles de mensaxería.",
                 forcedChannel: "Esta instalación usa o provedor local para esta canle",
                 accountSelected: "Esta conta está configurada para usar o provedor local.",
                 forcedChannels: "Esta instalación usa o provedor local para {{channels}}.",

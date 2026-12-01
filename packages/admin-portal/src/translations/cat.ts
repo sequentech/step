@@ -6645,7 +6645,7 @@ const catalanTranslation: TranslationType = {
                 local: "Proveïdor local",
                 real: "Proveïdor real",
                 useLocal: "Fes servir el proveïdor local",
-                forced: "Aquest desplegament fa servir el proveïdor local per a tots els missatges",
+                forced: "L’enviament local és obligatori en tots els canals de missatgeria.",
                 forcedChannel:
                     "Aquest desplegament fa servir el proveïdor local per a aquest canal",
                 accountSelected: "Aquest compte està configurat per utilitzar el proveïdor local.",

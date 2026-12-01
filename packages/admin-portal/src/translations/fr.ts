@@ -6687,7 +6687,7 @@ const frenchTranslation: TranslationType = {
                 local: "Fournisseur local",
                 real: "Fournisseur réel",
                 useLocal: "Utiliser le fournisseur local",
-                forced: "Ce déploiement utilise le fournisseur local pour tous les messages",
+                forced: "La distribution locale est obligatoire sur tous les canaux de messagerie.",
                 forcedChannel: "Ce déploiement utilise le fournisseur local pour ce canal",
                 accountSelected: "Ce compte est configuré pour utiliser le fournisseur local.",
                 forcedChannels: "Ce déploiement utilise le fournisseur local pour {{channels}}.",

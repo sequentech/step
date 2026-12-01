@@ -6623,7 +6623,7 @@ const basqueTranslation: TranslationType = {
                 local: "Tokiko hornitzailea",
                 real: "Benetako hornitzailea",
                 useLocal: "Erabili tokiko hornitzailea",
-                forced: "Inplementazio honek tokiko hornitzailea erabiltzen du mezu guztietarako",
+                forced: "Tokiko bidalketa nahitaezkoa da mezularitza-kanal guztietan.",
                 forcedChannel:
                     "Inplementazio honek tokiko hornitzailea erabiltzen du kanal honetarako",
                 accountSelected: "Kontu hau tokiko hornitzailea erabiltzeko konfiguratuta dago.",

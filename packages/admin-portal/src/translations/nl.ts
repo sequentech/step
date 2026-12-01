@@ -6666,7 +6666,7 @@ const dutchTranslation: TranslationType = {
                 local: "Lokale provider",
                 real: "Echte provider",
                 useLocal: "Gebruik de lokale provider",
-                forced: "Deze implementatie gebruikt de lokale provider voor alle berichten",
+                forced: "Lokale bezorging is verplicht voor alle berichtenkanalen.",
                 forcedChannel: "Deze implementatie gebruikt de lokale provider voor dit kanaal",
                 accountSelected: "Dit account is ingesteld om de lokale provider te gebruiken.",
                 forcedChannels: "Deze implementatie gebruikt de lokale provider voor {{channels}}.",

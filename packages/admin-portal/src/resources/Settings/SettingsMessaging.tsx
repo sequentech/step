@@ -287,12 +287,17 @@ const MessagingAccountList: React.FC = () => {
                                             <Box
                                                 sx={{
                                                     display: "flex",
-                                                    alignItems: "center",
-                                                    flexWrap: "wrap",
-                                                    gap: 1,
+                                                    flexDirection: "column",
+                                                    alignItems: "flex-start",
+                                                    gap: 0.5,
                                                 }}
                                             >
-                                                {account.name}
+                                                <Typography
+                                                    variant="body2"
+                                                    sx={{overflowWrap: "anywhere"}}
+                                                >
+                                                    {account.name}
+                                                </Typography>
                                                 <AccountLocalProviderBadge
                                                     account={account}
                                                     deployment={deployment}

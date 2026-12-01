@@ -6746,7 +6746,7 @@ const tagalogTranslation: TranslationType = {
                 local: "Lokal na provider",
                 real: "Tunay na provider",
                 useLocal: "Gamitin ang lokal na provider",
-                forced: "Ginagamit ng deployment na ito ang lokal na provider para sa lahat ng mensahe",
+                forced: "Kinakailangan ang lokal na paghahatid sa lahat ng channel ng pagmemensahe.",
                 forcedChannel:
                     "Ginagamit ng deployment na ito ang lokal na provider para sa channel na ito",
                 accountSelected: "Nakatakda ang account na ito na gamitin ang lokal na provider.",

@@ -832,6 +832,7 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
     const {t} = useTranslation()
     const nameId = useId()
     const localProviderId = `${nameId}-local-provider`
+    const localPolicyId = `${nameId}-local-policy`
     const notify = useNotify()
     const [values, setValues] = useState<IAccountFormValues>(() =>
         account
@@ -871,6 +872,9 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
         setRefusal(null)
         setCheckRefused(false)
     }
+    const providerDescription =
+        [reason && localProviderId, policyReason && localPolicyId].filter(Boolean).join(" ") ||
+        undefined
     const providerActions =
         supportsLocal &&
         (providerDeployment?.fake_provider_available || reason || selectedLocal) ? (
@@ -886,10 +890,13 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
                                     : EProviderEndpoint.PROVIDER
                             )
                         }
-                        slotProps={{input: {role: "switch"}}}
+                        slotProps={{
+                            input: {"role": "switch", "aria-describedby": providerDescription},
+                        }}
                     />
                 }
                 label={t("messaging.providerChoice.useLocal")}
+                sx={{m: 0}}
             />
         ) : null
     const channelName = t(`messaging.channel.${values.channel}`)
@@ -1038,39 +1045,29 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
                 </Box>
             )}
 
-            <Box sx={{display: "flex", flexWrap: "wrap", alignItems: "flex-start", gap: 1}}>
-                <TextField
-                    id={nameId}
-                    label={t("messagingAccounts.field.name")}
-                    value={values.name}
-                    disabled={disabled}
-                    required
-                    error={!!errors.name}
-                    helperText={errorText("name")}
-                    onChange={(event) => setValues({...values, name: event.target.value})}
-                    sx={{flex: "1 1 10rem"}}
-                    slotProps={
-                        reason
-                            ? {
-                                  htmlInput: {
-                                      "aria-describedby": errors.name
-                                          ? `${nameId}-helper-text ${localProviderId}`
-                                          : localProviderId,
-                                  },
-                              }
-                            : undefined
-                    }
-                />
-                {reason && (
-                    <LocalProviderBadge
-                        id={localProviderId}
-                        reason={reason}
-                        sx={{mt: 2, flexShrink: 0}}
-                    />
-                )}
-            </Box>
-            {policyReason && (
-                <Alert severity="warning">{t(`messaging.providerChoice.${policyReason}`)}</Alert>
+            <TextField
+                id={nameId}
+                label={t("messagingAccounts.field.name")}
+                value={values.name}
+                disabled={disabled}
+                required
+                error={!!errors.name}
+                helperText={errorText("name")}
+                onChange={(event) => setValues({...values, name: event.target.value})}
+                fullWidth
+            />
+            {(providerActions || reason || policyReason) && (
+                <Box>
+                    <Box sx={{display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1}}>
+                        {providerActions}
+                        {reason && <LocalProviderBadge id={localProviderId} reason={reason} />}
+                    </Box>
+                    {policyReason && (
+                        <Typography id={localPolicyId} variant="body2" color="text.secondary">
+                            {t(`messaging.providerChoice.${policyReason}`)}
+                        </Typography>
+                    )}
+                </Box>
             )}
             {deploymentUnavailable && (
                 <Alert severity="warning">{t("messaging.providerChoice.statusUnavailable")}</Alert>
@@ -1081,26 +1078,23 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
                 </Alert>
             )}
             {senderFields(values.provider).map(({key, required}) => (
-                <React.Fragment key={`${values.provider}-${key}`}>
-                    <TextField
-                        label={t(`messagingAccounts.field.${key}`)}
-                        value={values.sender[key] ?? ""}
-                        disabled={disabled}
-                        required={required}
-                        error={!!fieldError(key)}
-                        helperText={
-                            fieldError(key) ??
-                            (FIELDS_WITH_HELP.has(key)
-                                ? t(`messagingAccounts.fieldHelp.${key}`)
-                                : undefined)
-                        }
-                        onChange={(event) => setSender(key, event.target.value)}
-                        fullWidth
-                    />
-                    {key === endpoint && providerActions}
-                </React.Fragment>
+                <TextField
+                    key={`${values.provider}-${key}`}
+                    label={t(`messagingAccounts.field.${key}`)}
+                    value={values.sender[key] ?? ""}
+                    disabled={disabled}
+                    required={required}
+                    error={!!fieldError(key)}
+                    helperText={
+                        fieldError(key) ??
+                        (FIELDS_WITH_HELP.has(key)
+                            ? t(`messagingAccounts.fieldHelp.${key}`)
+                            : undefined)
+                    }
+                    onChange={(event) => setSender(key, event.target.value)}
+                    fullWidth
+                />
             ))}
-            {!endpoint && providerActions}
             {pageChanged && (
                 <Alert severity="warning">
                     {t("messagingAccounts.warning.pageChange", {

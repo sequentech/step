@@ -7081,7 +7081,7 @@ const spanishTranslation: TranslationType = {
                 local: "Proveedor local",
                 real: "Proveedor real",
                 useLocal: "Usar el proveedor local",
-                forced: "Este despliegue usa el proveedor local para todos los mensajes",
+                forced: "La entrega local es obligatoria en todos los canales de mensajería.",
                 forcedChannel: "Este despliegue usa el proveedor local para este canal",
                 accountSelected: "Esta cuenta está configurada para usar el proveedor local.",
                 forcedChannels: "Este despliegue usa el proveedor local para {{channels}}.",

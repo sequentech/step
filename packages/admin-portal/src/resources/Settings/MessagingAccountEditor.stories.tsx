@@ -212,14 +212,18 @@ export const SavedLocalProvider: Story = {
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         const name = canvas.getByRole("textbox", {name: "Account name"})
-        await expect(name).toHaveAccessibleDescription("Local provider")
-        await expect(canvas.getByText("Local provider", {exact: true})).toBeVisible()
+        const badge = canvas.getByText("Local provider", {exact: true})
+        await expect(badge.getBoundingClientRect().top).toBeGreaterThan(
+            name.getBoundingClientRect().bottom
+        )
         const toggle = canvas.getByRole("switch", {name: "Use the local provider"})
+        await expect(toggle).toHaveAccessibleDescription("Local provider")
+        await expect(badge).toBeVisible()
         await expect(toggle).toBeChecked()
         await userEvent.click(toggle)
         await expect(toggle).not.toBeChecked()
-        await expect(name).toHaveAccessibleDescription("Local provider")
-        await expect(canvas.getByText("Local provider", {exact: true})).toBeVisible()
+        await expect(toggle).toHaveAccessibleDescription("Local provider")
+        await expect(badge).toBeVisible()
     },
 }
 
@@ -227,14 +231,11 @@ export const ForcedLocalProvider: Story = {
     args: {account: EStoryAccount.VIBER, providerPolicy: EProviderPolicy.FAKE_ONLY},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
-        await expect(
-            canvas.getByText("This deployment uses the local provider for every message")
-        ).toBeVisible()
+        const explanation = "Local delivery is required for every messaging channel."
+        await expect(canvas.getByText(explanation)).toBeVisible()
         await expect(canvas.getByText("Local provider", {exact: true})).toBeVisible()
-        await expect(
-            canvas.getByRole("textbox", {name: "Account name"})
-        ).toHaveAccessibleDescription("Local provider")
         const toggle = canvas.getByRole("switch", {name: "Use the local provider"})
+        await expect(toggle).toHaveAccessibleDescription(`Local provider ${explanation}`)
         await expect(toggle).toBeChecked()
         await expect(toggle).toBeDisabled()
     },

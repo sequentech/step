@@ -278,6 +278,27 @@ export const LocalChannelPolicy: Story = {
     },
 }
 
+export const LocalBadgesAlignUnderAccountNames: Story = {
+    args: {
+        deployment: {
+            fake_provider_available: true,
+            provider_policy: EProviderPolicy.FAKE_ONLY,
+        },
+    },
+    play: async ({canvasElement}) => {
+        const badgeBounds = []
+        for (const name of ["Council WhatsApp", "Council SMS"]) {
+            const row = within(await accountRow(canvasElement, name))
+            const account = row.getByText(name).getBoundingClientRect()
+            const badge = (await row.findByText("Local provider")).closest(".MuiChip-root")!
+            const bounds = badge.getBoundingClientRect()
+            await expect(bounds.top).toBeGreaterThanOrEqual(account.bottom)
+            badgeBounds.push(bounds)
+        }
+        await expect(badgeBounds[0].left).toBeCloseTo(badgeBounds[1].left)
+    },
+}
+
 export const LocalPolicyStatusUnavailable: Story = {
     args: {deployment: null},
     play: async ({canvasElement}) => {

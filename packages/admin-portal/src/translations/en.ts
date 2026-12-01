@@ -7156,7 +7156,7 @@ const englishTranslation = {
                 local: "Local provider",
                 real: "Real provider",
                 useLocal: "Use the local provider",
-                forced: "This deployment uses the local provider for every message",
+                forced: "Local delivery is required for every messaging channel.",
                 forcedChannel: "This deployment uses the local provider for this channel",
                 accountSelected: "This account is set to use the local provider.",
                 forcedChannels: "This deployment uses the local provider for {{channels}}.",
