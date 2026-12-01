@@ -4562,6 +4562,8 @@ const dutchTranslation: TranslationType = {
                     "no-matching-voter": "Geen overeenkomende kiezer",
                     "voter-already-approved": "Al goedgekeurd",
                     "EMAIL_IN_USE": "E-mail gebruikt door een andere kiezer",
+                    "PHONE_IN_USE": "Telefoon gebruikt door een andere kiezer",
+                    "PASSPORT_IN_USE": "Paspoort gebruikt door een andere kiezer",
                     "other": "Anders",
                 },
                 hint: {

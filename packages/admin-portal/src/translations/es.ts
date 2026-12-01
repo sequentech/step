@@ -4944,6 +4944,8 @@ const spanishTranslation: TranslationType = {
                     "no-matching-voter": "Votante no coincidente",
                     "voter-already-approved": "Ya aprobado",
                     "EMAIL_IN_USE": "Correo usado por otro votante",
+                    "PHONE_IN_USE": "Teléfono usado por otro votante",
+                    "PASSPORT_IN_USE": "Pasaporte usado por otro votante",
                     "other": "Otro",
                 },
                 hint: {

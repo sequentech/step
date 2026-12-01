@@ -4544,6 +4544,8 @@ const galegoTranslation: TranslationType = {
                     "no-matching-voter": "Votante non coincidente",
                     "voter-already-approved": "Xa aprobado",
                     "EMAIL_IN_USE": "Correo usado por outro votante",
+                    "PHONE_IN_USE": "Teléfono usado por outro votante",
+                    "PASSPORT_IN_USE": "Pasaporte usado por outro votante",
                     "other": "Outro",
                 },
                 hint: {

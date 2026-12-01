@@ -4588,6 +4588,8 @@ const frenchTranslation: TranslationType = {
                     "no-matching-voter": "Aucun électeur correspondant",
                     "voter-already-approved": "Déjà approuvé",
                     "EMAIL_IN_USE": "E-mail utilisé par un autre électeur",
+                    "PHONE_IN_USE": "Téléphone utilisé par un autre électeur",
+                    "PASSPORT_IN_USE": "Passeport utilisé par un autre électeur",
                     "other": "Autre",
                 },
                 hint: {

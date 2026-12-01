@@ -7,8 +7,9 @@ use super::approval_matrix::evaluate::{
 use super::approval_matrix::store::get_current_approval_matrix;
 use super::approval_matrix::{FieldMatch, IdentityMethod};
 use super::users::{
-    check_is_user_verified, get_realm_email_uniqueness, get_user_ids_by_email, get_username_by_id,
-    lookup_users, EmailUniqueness, FilterOption, ListUsersFilter,
+    check_is_user_verified, get_realm_attribute, get_realm_email_uniqueness,
+    get_user_ids_by_attribute, get_user_ids_by_email, get_username_by_id, lookup_users,
+    EmailUniqueness, FilterOption, ListUsersFilter,
 };
 use crate::postgres::application::get_permission_label_from_post;
 use crate::postgres::area::get_elections_by_area;
@@ -67,7 +68,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
-use strum_macros::Display;
+use strum_macros::{Display, EnumString};
 use tracing::{debug, event, info, instrument, warn, Level};
 use uuid::Uuid;
 
@@ -77,6 +78,7 @@ use unicode_normalization::char::decompose_canonical;
 
 const ID_CARD_TYPE_FIELD: &str = "sequent.read-only.id-card-type";
 const EMAIL_FIELD: &str = "email";
+const ID_CARD_NUMBER_FIELD: &str = "sequent.read-only.id-card-number";
 const FIRST_NAME_FIELD: &str = "firstName";
 const MIDDLE_NAME_FIELD: &str = "middleName";
 const FIRST_AND_MIDDLE_NAME_FIELD: &str = "firstName.middleName";
@@ -186,6 +188,8 @@ pub async fn verify_application(
         }
         _ => result,
     };
+    let result =
+        reject_duplicate_identities(keycloak_transaction, &realm, applicant_data, result).await?;
     info!("Verification result: {:?}", result);
 
     // Set the annotations
@@ -713,6 +717,149 @@ fn reject_duplicate_email(
         rejection_reason: Some(ApplicationRejectReason::EMAIL_IN_USE),
         ..result
     }
+}
+
+/// Whether enrollment lets an identity attribute repeat across the realm's
+/// voters. Set per attribute through a realm attribute (see
+/// [`IdentityField::policy_attribute`]); missing means `ALLOW`, today's
+/// behaviour.
+#[allow(non_camel_case_types)]
+#[derive(Display, EnumString, Debug, Default, PartialEq, Eq, Clone, Copy)]
+#[strum(ascii_case_insensitive)]
+pub enum DuplicateIdentityPolicy {
+    /// Another voter may have the same value.
+    #[default]
+    ALLOW,
+    /// An accepted enrollment whose value another voter already has is
+    /// rejected.
+    REJECT,
+}
+
+impl DuplicateIdentityPolicy {
+    /// The policy a realm attribute's value gives. An unknown value is
+    /// logged and taken as `ALLOW`, so a typo never blocks every enrollment.
+    fn from_setting(setting: Option<&str>, attribute: &str) -> Self {
+        match setting.map(str::trim).filter(|value| !value.is_empty()) {
+            None => DuplicateIdentityPolicy::ALLOW,
+            Some(value) => value.parse().unwrap_or_else(|_| {
+                warn!("Unknown {attribute} value {value:?}: duplicates are allowed");
+                DuplicateIdentityPolicy::ALLOW
+            }),
+        }
+    }
+}
+
+/// An identity attribute enrollment can keep from repeating across voters.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum IdentityField {
+    Phone,
+    Passport,
+}
+
+impl IdentityField {
+    const ALL: [IdentityField; 2] = [IdentityField::Phone, IdentityField::Passport];
+
+    /// The user attribute holding it, also its applicant data key.
+    fn attribute(self) -> &'static str {
+        match self {
+            IdentityField::Phone => MOBILE_PHONE_ATTR_NAME,
+            IdentityField::Passport => ID_CARD_NUMBER_FIELD,
+        }
+    }
+
+    /// The realm attribute holding its [`DuplicateIdentityPolicy`].
+    fn policy_attribute(self) -> &'static str {
+        match self {
+            IdentityField::Phone => "enrollmentDuplicatePhonePolicy",
+            IdentityField::Passport => "enrollmentDuplicatePassportPolicy",
+        }
+    }
+
+    /// Passport numbers are the same whatever their case.
+    fn ignores_case(self) -> bool {
+        self == IdentityField::Passport
+    }
+
+    fn rejection_reason(self) -> ApplicationRejectReason {
+        match self {
+            IdentityField::Phone => ApplicationRejectReason::PHONE_IN_USE,
+            IdentityField::Passport => ApplicationRejectReason::PASSPORT_IN_USE,
+        }
+    }
+
+    /// The applicant's value as the voter would store it: trimmed and, for
+    /// a passport number, upper case. `None` when there is none to compare.
+    fn applicant_value(self, applicant_data: &HashMap<String, String>) -> Option<String> {
+        let value = applicant_data.get(self.attribute())?.trim();
+        if value.is_empty() {
+            return None;
+        }
+        Some(if self.ignores_case() {
+            value.to_uppercase()
+        } else {
+            value.to_string()
+        })
+    }
+}
+
+/// Rejects an accepted enrollment whose identity attribute `field` another
+/// voter already has. The matched voter's own value doesn't count, so a voter
+/// enrolling again keeps whatever the matrix decided (`ALREADY_APPROVED`).
+fn reject_duplicate_identity(
+    result: ApplicationVerificationResult,
+    field: IdentityField,
+    holders: &[String],
+) -> ApplicationVerificationResult {
+    let user_id = result.user_id.as_deref();
+    if result.application_status != ApplicationStatus::ACCEPTED
+        || !holders
+            .iter()
+            .any(|holder| Some(holder.as_str()) != user_id)
+    {
+        return result;
+    }
+    ApplicationVerificationResult {
+        application_status: ApplicationStatus::REJECTED,
+        application_type: ApplicationType::AUTOMATIC,
+        rejection_reason: Some(field.rejection_reason()),
+        ..result
+    }
+}
+
+/// Applies the realm's duplicate phone and passport policies to an accepted
+/// enrollment. It runs after the identity scan, as the flow's last step
+/// sends the scanned passport number.
+async fn reject_duplicate_identities(
+    keycloak_transaction: &Transaction<'_>,
+    realm: &str,
+    applicant_data: &HashMap<String, String>,
+    mut result: ApplicationVerificationResult,
+) -> Result<ApplicationVerificationResult> {
+    for field in IdentityField::ALL {
+        if result.application_status != ApplicationStatus::ACCEPTED {
+            break;
+        }
+        let setting =
+            get_realm_attribute(keycloak_transaction, realm, field.policy_attribute()).await?;
+        let policy =
+            DuplicateIdentityPolicy::from_setting(setting.as_deref(), field.policy_attribute());
+        if policy != DuplicateIdentityPolicy::REJECT {
+            continue;
+        }
+        let Some(value) = field.applicant_value(applicant_data) else {
+            continue;
+        };
+        let holders = get_user_ids_by_attribute(
+            keycloak_transaction,
+            realm,
+            field.attribute(),
+            &value,
+            field.ignores_case(),
+        )
+        .await?;
+        result = reject_duplicate_identity(result, field, &holders);
+    }
+    Ok(result)
 }
 
 /// How the applicant's identity document gives the first and middle names.
@@ -1977,6 +2124,215 @@ mod tests {
         assert_eq!(
             result.rejection_reason,
             Some(ApplicationRejectReason::EMAIL_IN_USE)
+        );
+    }
+
+    fn identity_data(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn duplicate_identity_policy_defaults_to_allow() {
+        let attribute = "enrollmentDuplicatePhonePolicy";
+        assert_eq!(
+            DuplicateIdentityPolicy::default(),
+            DuplicateIdentityPolicy::ALLOW
+        );
+        assert_eq!(
+            DuplicateIdentityPolicy::from_setting(None, attribute),
+            DuplicateIdentityPolicy::ALLOW
+        );
+        assert_eq!(
+            DuplicateIdentityPolicy::from_setting(Some("  "), attribute),
+            DuplicateIdentityPolicy::ALLOW
+        );
+        assert_eq!(
+            DuplicateIdentityPolicy::from_setting(Some("REJCT"), attribute),
+            DuplicateIdentityPolicy::ALLOW
+        );
+        assert_eq!(
+            DuplicateIdentityPolicy::from_setting(Some("ALLOW"), attribute),
+            DuplicateIdentityPolicy::ALLOW
+        );
+    }
+
+    #[test]
+    fn duplicate_identity_policy_reads_reject() {
+        let attribute = "enrollmentDuplicatePassportPolicy";
+        assert_eq!(
+            DuplicateIdentityPolicy::from_setting(Some("REJECT"), attribute),
+            DuplicateIdentityPolicy::REJECT
+        );
+        assert_eq!(
+            DuplicateIdentityPolicy::from_setting(Some(" reject "), attribute),
+            DuplicateIdentityPolicy::REJECT
+        );
+        assert_eq!(DuplicateIdentityPolicy::REJECT.to_string(), "REJECT");
+        assert_eq!(
+            "ALLOW".parse::<DuplicateIdentityPolicy>().unwrap(),
+            DuplicateIdentityPolicy::ALLOW
+        );
+    }
+
+    #[test]
+    fn each_identity_field_has_its_own_policy_attribute() {
+        assert_eq!(
+            IdentityField::Phone.policy_attribute(),
+            "enrollmentDuplicatePhonePolicy"
+        );
+        assert_eq!(
+            IdentityField::Passport.policy_attribute(),
+            "enrollmentDuplicatePassportPolicy"
+        );
+        assert_eq!(
+            IdentityField::Phone.attribute(),
+            "sequent.read-only.mobile-number"
+        );
+        assert_eq!(
+            IdentityField::Passport.attribute(),
+            "sequent.read-only.id-card-number"
+        );
+    }
+
+    #[test]
+    fn identity_values_are_compared_as_stored() {
+        let data = identity_data(&[
+            ("sequent.read-only.mobile-number", " +639171234567 "),
+            ("sequent.read-only.id-card-number", " p1234567a "),
+        ]);
+        assert_eq!(
+            IdentityField::Phone.applicant_value(&data).as_deref(),
+            Some("+639171234567")
+        );
+        assert_eq!(
+            IdentityField::Passport.applicant_value(&data).as_deref(),
+            Some("P1234567A")
+        );
+        // The same number written differently compares the same.
+        let other = identity_data(&[
+            ("sequent.read-only.mobile-number", "+639171234567"),
+            ("sequent.read-only.id-card-number", "P1234567A"),
+        ]);
+        assert_eq!(
+            IdentityField::Phone.applicant_value(&data),
+            IdentityField::Phone.applicant_value(&other)
+        );
+        assert_eq!(
+            IdentityField::Passport.applicant_value(&data),
+            IdentityField::Passport.applicant_value(&other)
+        );
+        // Only the passport number ignores case.
+        assert!(IdentityField::Passport.ignores_case());
+        assert!(!IdentityField::Phone.ignores_case());
+    }
+
+    #[test]
+    fn missing_or_empty_identity_values_are_not_compared() {
+        let none = identity_data(&[]);
+        let empty = identity_data(&[
+            ("sequent.read-only.mobile-number", ""),
+            ("sequent.read-only.id-card-number", "   "),
+        ]);
+        for field in IdentityField::ALL {
+            assert_eq!(field.applicant_value(&none), None);
+            assert_eq!(field.applicant_value(&empty), None);
+        }
+    }
+
+    #[test]
+    fn accepted_enrollment_with_another_voters_phone_is_rejected() {
+        let result = reject_duplicate_identity(
+            accepted_census_result(),
+            IdentityField::Phone,
+            &["other-voter".to_string()],
+        );
+
+        assert_eq!(result.application_status, ApplicationStatus::REJECTED);
+        assert_eq!(result.application_type, ApplicationType::AUTOMATIC);
+        assert_eq!(
+            result.rejection_reason,
+            Some(ApplicationRejectReason::PHONE_IN_USE)
+        );
+    }
+
+    #[test]
+    fn accepted_enrollment_with_another_voters_passport_is_rejected() {
+        let result = reject_duplicate_identity(
+            accepted_census_result(),
+            IdentityField::Passport,
+            &["voter-id".to_string(), "other-voter".to_string()],
+        );
+
+        assert_eq!(result.application_status, ApplicationStatus::REJECTED);
+        assert_eq!(
+            result.rejection_reason,
+            Some(ApplicationRejectReason::PASSPORT_IN_USE)
+        );
+    }
+
+    #[test]
+    fn unused_or_own_identity_values_keep_the_enrollment_accepted() {
+        for field in IdentityField::ALL {
+            let unused = reject_duplicate_identity(accepted_census_result(), field, &[]);
+            assert_eq!(unused.application_status, ApplicationStatus::ACCEPTED);
+            assert_eq!(unused.rejection_reason, None);
+
+            let own = reject_duplicate_identity(
+                accepted_census_result(),
+                field,
+                &["voter-id".to_string()],
+            );
+            assert_eq!(own.application_status, ApplicationStatus::ACCEPTED);
+            assert_eq!(own.rejection_reason, None);
+        }
+    }
+
+    /// A voter enrolling again keeps the matrix's `ALREADY_APPROVED`, even
+    /// when another voter shares the phone or passport.
+    #[test]
+    fn already_approved_stays_already_approved() {
+        for field in IdentityField::ALL {
+            let already_approved = ApplicationVerificationResult {
+                application_status: ApplicationStatus::REJECTED,
+                rejection_reason: Some(ApplicationRejectReason::ALREADY_APPROVED),
+                ..accepted_census_result()
+            };
+            let result =
+                reject_duplicate_identity(already_approved, field, &["other-voter".to_string()]);
+            assert_eq!(
+                result.rejection_reason,
+                Some(ApplicationRejectReason::ALREADY_APPROVED)
+            );
+        }
+    }
+
+    #[test]
+    fn pending_enrollment_with_another_voters_identity_stays_pending() {
+        for field in IdentityField::ALL {
+            let (pending, _) = automatic_verification(
+                vec![census_voter()],
+                &census_matrix(),
+                &census_annotations(None),
+                &census_applicant("1990-02-02"),
+            )
+            .unwrap();
+            let result = reject_duplicate_identity(pending, field, &["other-voter".to_string()]);
+            assert_eq!(result.application_status, ApplicationStatus::PENDING);
+        }
+    }
+
+    #[test]
+    fn identity_in_use_reasons_have_stable_names() {
+        assert_eq!(
+            serde_json::to_value(ApplicationRejectReason::PHONE_IN_USE).unwrap(),
+            serde_json::json!("PHONE_IN_USE")
+        );
+        assert_eq!(
+            serde_json::to_value(ApplicationRejectReason::PASSPORT_IN_USE).unwrap(),
+            serde_json::json!("PASSPORT_IN_USE")
         );
     }
 
