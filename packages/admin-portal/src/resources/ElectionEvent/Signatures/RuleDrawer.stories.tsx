@@ -46,7 +46,7 @@ interface Scenario {
     onSaved: () => void
 }
 
-type GateAnswer = "request" | "waiting" | "expired" | "saved"
+type GateAnswer = "request" | "waiting" | "expired" | "conflict" | "forbidden" | "saved"
 
 /** The ids of the settings-change requests the gate starts, in turn. */
 const GATE_REQUESTS = [
@@ -90,6 +90,9 @@ function gateHandler(answers: GateAnswer[]) {
             case "waiting":
             case "expired":
                 return refusal({code: "request-closed", status: answer})
+            case "conflict":
+            case "forbidden":
+                return refusal({code: answer})
             case "saved":
                 return {
                     data: {
@@ -644,5 +647,65 @@ export const EndedSignedChangeStartsAgain: Story = {
         await userEvent.click(await panel.findByRole("button", {name: label("rule.applySigned")}))
         await waitFor(() => expect(args.onSaved).toHaveBeenCalledOnce())
         expect(sentRequests()).toEqual([null, GATE_REQUESTS[0], null, GATE_REQUESTS[1]])
+    },
+}
+
+/**
+ * sequentech/meta#15516: applying against a rule that moved on (stale
+ * revision) drops the request; the next save starts a new one, bound to the
+ * revision then current.
+ */
+export const StaleSignedChangeStartsAgain: Story = {
+    args: {gate: ["request", "conflict", "request", "saved"]},
+    play: async ({args}) => {
+        const panel = await drawer()
+        await startSignedChange(panel)
+        await userEvent.click(applyButton(panel))
+        await expect(await panel.findByText(label("rule.startAgain"))).toBeVisible()
+        expect(panel.queryByRole("button", {name: label("rule.applySigned")})).toBeNull()
+        expect(args.onSaved).not.toHaveBeenCalled()
+        await userEvent.click(saveButton(panel))
+        await userEvent.click(await panel.findByRole("button", {name: label("rule.applySigned")}))
+        await waitFor(() => expect(args.onSaved).toHaveBeenCalledOnce())
+        expect(sentRequests()).toEqual([null, GATE_REQUESTS[0], null, GATE_REQUESTS[1]])
+    },
+}
+
+/**
+ * sequentech/meta#15516: an apply the server refuses as not allowed drops
+ * the request and saves nothing.
+ */
+export const UnauthorizedSignedChangeSavesNothing: Story = {
+    args: {gate: ["request", "forbidden"]},
+    play: async ({args}) => {
+        const panel = await drawer()
+        await startSignedChange(panel)
+        await userEvent.click(applyButton(panel))
+        await expect(await panel.findByText(label("rule.startAgain"))).toBeVisible()
+        expect(panel.queryByRole("button", {name: label("rule.applySigned")})).toBeNull()
+        await expect(saveButton(panel)).toBeEnabled()
+        expect(args.onSaved).not.toHaveBeenCalled()
+        expect(sentRequests()).toEqual([null, GATE_REQUESTS[0]])
+    },
+}
+
+/**
+ * sequentech/meta#15516: a request covers only the change it was started
+ * for. Editing the draft afterwards drops it, and saving starts a new one
+ * for the edited change.
+ */
+export const EditedSignedChangeStartsAgain: Story = {
+    args: {gate: ["request", "request", "saved"]},
+    play: async ({args}) => {
+        const panel = await drawer()
+        await startSignedChange(panel)
+        await userEvent.clear(signaturesField(panel))
+        await userEvent.type(signaturesField(panel), "1")
+        expect(panel.queryByRole("button", {name: label("rule.applySigned")})).toBeNull()
+        await userEvent.click(saveButton(panel))
+        await userEvent.click(await panel.findByRole("button", {name: label("rule.applySigned")}))
+        await waitFor(() => expect(args.onSaved).toHaveBeenCalledOnce())
+        expect(sentRequests()).toEqual([null, null, GATE_REQUESTS[1]])
+        expect(savedRule()[2].variables).toMatchObject({signatures: 1})
     },
 }
