@@ -6,6 +6,7 @@ import React from "react"
 import {render, screen, within} from "@testing-library/react"
 import "@testing-library/jest-dom"
 import {EMessageChannel} from "@/types/messaging"
+import {ELocalProviderReason} from "@/services/messaging"
 import {SendTemplateAudience} from "./SendTemplateAudience"
 
 let mockAnswer: {data?: unknown; loading?: boolean; error?: Error} = {}
@@ -97,7 +98,9 @@ describe("Send Notification's each voter's channel", () => {
                 },
             },
         }
-        renderTable({localProviderAccountIds: new Set(["simulated-whatsapp"])})
+        renderTable({
+            localProviderReasons: new Map([["simulated-whatsapp", ELocalProviderReason.CHANNEL]]),
+        })
         expect(rows()).toEqual(["WHATSAPP", "VIBER", "SMS", "NONE"])
         const whatsapp = within(screen.getAllByRole("row")[1])
         expect(whatsapp.getByText("Staff Association WhatsApp")).toBeInTheDocument()

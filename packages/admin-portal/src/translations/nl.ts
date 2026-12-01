@@ -6668,6 +6668,10 @@ const dutchTranslation: TranslationType = {
                 useLocal: "Gebruik de lokale provider",
                 forced: "Deze implementatie gebruikt de lokale provider voor alle berichten",
                 forcedChannel: "Deze implementatie gebruikt de lokale provider voor dit kanaal",
+                accountSelected: "Dit account is ingesteld om de lokale provider te gebruiken.",
+                forcedChannels: "Deze implementatie gebruikt de lokale provider voor {{channels}}.",
+                statusUnavailable:
+                    "Er kon niet worden gecontroleerd of deze implementatie de lokale provider vereist.",
                 switchNeedsCredentials: "Voor de overstap zijn inloggegevens nodig",
                 keepCurrent: "Huidige provider behouden",
             },

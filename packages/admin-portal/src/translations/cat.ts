@@ -6648,6 +6648,11 @@ const catalanTranslation: TranslationType = {
                 forced: "Aquest desplegament fa servir el proveïdor local per a tots els missatges",
                 forcedChannel:
                     "Aquest desplegament fa servir el proveïdor local per a aquest canal",
+                accountSelected: "Aquest compte està configurat per utilitzar el proveïdor local.",
+                forcedChannels:
+                    "Aquest desplegament utilitza el proveïdor local per a {{channels}}.",
+                statusUnavailable:
+                    "No s’ha pogut comprovar si aquest desplegament requereix el proveïdor local.",
                 switchNeedsCredentials: "El canvi requereix credencials",
                 keepCurrent: "Mantén el proveïdor actual",
             },

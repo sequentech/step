@@ -6689,6 +6689,10 @@ const frenchTranslation: TranslationType = {
                 useLocal: "Utiliser le fournisseur local",
                 forced: "Ce déploiement utilise le fournisseur local pour tous les messages",
                 forcedChannel: "Ce déploiement utilise le fournisseur local pour ce canal",
+                accountSelected: "Ce compte est configuré pour utiliser le fournisseur local.",
+                forcedChannels: "Ce déploiement utilise le fournisseur local pour {{channels}}.",
+                statusUnavailable:
+                    "Impossible de vérifier si ce déploiement exige le fournisseur local.",
                 switchNeedsCredentials: "Le changement exige des identifiants",
                 keepCurrent: "Conserver le fournisseur actuel",
             },

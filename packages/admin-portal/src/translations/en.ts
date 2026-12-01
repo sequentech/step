@@ -7158,6 +7158,10 @@ const englishTranslation = {
                 useLocal: "Use the local provider",
                 forced: "This deployment uses the local provider for every message",
                 forcedChannel: "This deployment uses the local provider for this channel",
+                accountSelected: "This account is set to use the local provider.",
+                forcedChannels: "This deployment uses the local provider for {{channels}}.",
+                statusUnavailable:
+                    "Could not check whether this deployment requires the local provider.",
                 switchNeedsCredentials: "Switch needs credentials",
                 keepCurrent: "Keep the current provider",
             },

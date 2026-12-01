@@ -6626,6 +6626,11 @@ const basqueTranslation: TranslationType = {
                 forced: "Inplementazio honek tokiko hornitzailea erabiltzen du mezu guztietarako",
                 forcedChannel:
                     "Inplementazio honek tokiko hornitzailea erabiltzen du kanal honetarako",
+                accountSelected: "Kontu hau tokiko hornitzailea erabiltzeko konfiguratuta dago.",
+                forcedChannels:
+                    "Hedapen honek tokiko hornitzailea erabiltzen du {{channels}} kanaletan.",
+                statusUnavailable:
+                    "Ezin izan da egiaztatu hedapen honek tokiko hornitzailea behar duen.",
                 switchNeedsCredentials: "Aldaketak kredentzialak behar ditu",
                 keepCurrent: "Mantendu uneko hornitzailea",
             },

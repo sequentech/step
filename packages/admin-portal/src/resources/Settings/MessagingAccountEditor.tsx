@@ -48,13 +48,14 @@ import {
 } from "@/types/messaging"
 import {
     accountApproval,
-    deploymentSimulates,
+    ELocalProviderReason,
     hasWebhook,
     isMetaProvider,
     isUnsupportedProvider,
     providerCanUseLocal,
     typedCredentials,
-    usesLocalProvider,
+    localProviderPolicyReason,
+    localProviderReason,
     usesInfobipReports,
 } from "@/services/messaging"
 import {
@@ -805,6 +806,7 @@ export interface IMessagingAccountEditorProps {
     account?: IMessagingAccount
     canWrite: boolean
     deployment?: IMessagingProviderDeployment | null
+    deploymentUnavailable?: boolean
     /** The callback the save that created this account returned. */
     initialCallback?: ICallbackResult | null
     /** Called after anything was saved, so the list can be read again. */
@@ -821,6 +823,7 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
     account,
     canWrite,
     deployment,
+    deploymentUnavailable,
     initialCallback,
     onChanged,
     onCreated,
@@ -855,27 +858,27 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
     const unsupported = isUnsupportedProvider(values.provider)
     const disabled = !canWrite || saving || unsupported
     const providerDeployment = deployment ?? account?.provider_deployment
-    const forcedLocal = deploymentSimulates(values.provider, providerDeployment)
+    const policyReason = localProviderPolicyReason(values.provider, providerDeployment)
     const supportsLocal = providerCanUseLocal(values.provider)
-    const local = account
-        ? usesLocalProvider(account.sender, providerDeployment)
-        : supportsLocal &&
-          (forcedLocal || values.providerEndpoint === EProviderEndpoint.FAKE_PROVIDER)
+    const selectedLocal = values.providerEndpoint === EProviderEndpoint.FAKE_PROVIDER
+    const reason = account
+        ? localProviderReason(account.sender, providerDeployment)
+        : supportsLocal
+          ? (policyReason ?? (selectedLocal ? ELocalProviderReason.ACCOUNT : undefined))
+          : undefined
     const selectEndpoint = (providerEndpoint: EProviderEndpoint) => {
         setValues((current) => ({...current, providerEndpoint}))
         setRefusal(null)
         setCheckRefused(false)
     }
     const providerActions =
-        supportsLocal && providerDeployment?.fake_provider_available ? (
+        supportsLocal &&
+        (providerDeployment?.fake_provider_available || reason || selectedLocal) ? (
             <FormControlLabel
                 control={
                     <Switch
-                        checked={
-                            forcedLocal ||
-                            values.providerEndpoint === EProviderEndpoint.FAKE_PROVIDER
-                        }
-                        disabled={disabled || forcedLocal}
+                        checked={!!policyReason || selectedLocal}
+                        disabled={disabled || !!policyReason || !providerDeployment}
                         onChange={(event) =>
                             selectEndpoint(
                                 event.target.checked
@@ -1047,7 +1050,7 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
                     onChange={(event) => setValues({...values, name: event.target.value})}
                     sx={{flex: "1 1 10rem"}}
                     slotProps={
-                        local
+                        reason
                             ? {
                                   htmlInput: {
                                       "aria-describedby": errors.name
@@ -1058,12 +1061,21 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
                             : undefined
                     }
                 />
-                {local && <LocalProviderBadge id={localProviderId} sx={{mt: 2, flexShrink: 0}} />}
+                {reason && (
+                    <LocalProviderBadge
+                        id={localProviderId}
+                        reason={reason}
+                        sx={{mt: 2, flexShrink: 0}}
+                    />
+                )}
             </Box>
-            {forcedLocal && (
-                <Alert severity="warning">{t("messaging.providerChoice.forcedChannel")}</Alert>
+            {policyReason && (
+                <Alert severity="warning">{t(`messaging.providerChoice.${policyReason}`)}</Alert>
             )}
-            {local && providerDeployment && !providerDeployment.fake_provider_available && (
+            {deploymentUnavailable && (
+                <Alert severity="warning">{t("messaging.providerChoice.statusUnavailable")}</Alert>
+            )}
+            {reason && providerDeployment && !providerDeployment.fake_provider_available && (
                 <Alert severity="warning">
                     {t("messaging.blocker.FAKE_PROVIDER_NOT_CONFIGURED")}
                 </Alert>

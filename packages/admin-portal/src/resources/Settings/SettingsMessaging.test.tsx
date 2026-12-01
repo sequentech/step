@@ -18,6 +18,7 @@ import {SettingsMessaging} from "./SettingsMessaging"
 
 let mockAccounts: IMessagingAccount[] = []
 let mockDeployment: IMessagingProviderDeployment | undefined
+let mockDeploymentUnavailable = false
 const mockRefetch = jest.fn()
 
 jest.mock("@apollo/client", () => ({
@@ -45,6 +46,7 @@ jest.mock("@/hooks/useMessagingAccounts", () => ({
         error: undefined,
         refetch: mockRefetch,
         deployment: mockDeployment,
+        deploymentUnavailable: mockDeploymentUnavailable,
     }),
 }))
 jest.mock(
@@ -94,6 +96,7 @@ const viber = (overrides: Partial<IMessagingAccount> = {}): IMessagingAccount =>
 beforeEach(() => {
     mockAccounts = []
     mockDeployment = undefined
+    mockDeploymentUnavailable = false
 })
 
 it.each([
@@ -119,6 +122,24 @@ it.each([
         expect(within(accountName).getByText("messaging.providerChoice.local")).toBeVisible()
     }
 )
+
+it("calls out channels configured for local delivery even before accounts exist", () => {
+    mockDeployment = {
+        fake_provider_available: true,
+        provider_policy: EProviderPolicy.ANY,
+        simulated_channels: [EMessageChannel.VIBER],
+    }
+    render(<SettingsMessaging />)
+    expect(screen.getByRole("alert")).toHaveTextContent("messaging.providerChoice.forcedChannels")
+})
+
+it("reports when deployment routing could not be checked", () => {
+    mockDeploymentUnavailable = true
+    render(<SettingsMessaging />)
+    expect(screen.getByRole("alert")).toHaveTextContent(
+        "messaging.providerChoice.statusUnavailable"
+    )
+})
 
 it("shows the account as the list reads it again, not as it was when the drawer opened (R4-09)", () => {
     mockAccounts = [viber()]

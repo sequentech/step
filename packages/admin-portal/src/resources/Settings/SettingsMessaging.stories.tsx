@@ -8,7 +8,13 @@ import {AdminStoryProvider, TENANT_ID, graphqlBoundary} from "@/__stories__/Admi
 import {resourceBoundary} from "@/__stories__/resourceBoundary"
 import type {WidgetMeta} from "@/__stories__/widgetStory"
 import {IPermissions} from "@/types/keycloak"
-import {EMessageAttemptState, IMessagingAccount} from "@/types/messaging"
+import {
+    EMessageAttemptState,
+    EMessageChannel,
+    EProviderPolicy,
+    IMessagingAccount,
+    IMessagingProviderDeployment,
+} from "@/types/messaging"
 import {SettingsMessaging} from "./SettingsMessaging"
 import {TENANT_RESOURCE, settingsTenant} from "./__stories__/SettingsFixture"
 import {SMS_ACCOUNT_ID, callbackUrlHandler, messagingAccounts} from "./__stories__/MessagingFixture"
@@ -19,6 +25,7 @@ interface Scenario {
     reads: EReads
     empty: boolean
     roles: string[]
+    deployment?: IMessagingProviderDeployment | null
 }
 
 const READ_WRITE = [IPermissions.MESSAGING_ACCOUNT_READ, IPermissions.MESSAGING_ACCOUNT_WRITE]
@@ -41,9 +48,19 @@ const meta = {
         data = resourceBoundary({[TENANT_RESOURCE]: [settingsTenant()]})
         graphql = graphqlBoundary({
             GetMessagingAccounts: accountsReply(args.reads, args.empty ? [] : messagingAccounts()),
-            GetMessagingCallbackStatus: () => ({
-                data: {messaging_callback_status: {accounts: []}},
-            }),
+            GetMessagingCallbackStatus: () => {
+                if (args.deployment === null) throw new Error("Synthetic service unavailable")
+                return {
+                    data: {
+                        messaging_callback_status: {
+                            accounts: [],
+                            fake_provider_available: false,
+                            provider_policy: EProviderPolicy.ANY,
+                            ...args.deployment,
+                        },
+                    },
+                }
+            },
             CheckMessagingAccount: () => ({
                 data: {check_messaging_account: {status: {connected: true}}},
             }),
@@ -231,6 +248,46 @@ export const LoadError: Story = {
         await expect(
             await within(canvasElement).findByText("The sending accounts could not be loaded.")
         ).toBeVisible()
+    },
+}
+
+export const LocalChannelPolicy: Story = {
+    args: {
+        deployment: {
+            fake_provider_available: true,
+            provider_policy: EProviderPolicy.ANY,
+            simulated_channels: [EMessageChannel.SMS],
+        },
+    },
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        const row = await accountRow(canvasElement, "Council SMS")
+        await expect(
+            await canvas.findByText("This deployment uses the local provider for SMS.")
+        ).toBeVisible()
+        await userEvent.hover(await within(row).findByText("Local provider"))
+        await expect(await within(document.body).findByRole("tooltip")).toHaveTextContent(
+            "This deployment uses the local provider for this channel"
+        )
+        await userEvent.unhover(within(row).getByText("Local provider"))
+        await userEvent.click(within(row).getByRole("button", {name: "Edit Council SMS"}))
+        const editor = within(await within(document.body).findByRole("presentation"))
+        const toggle = await editor.findByRole("switch", {name: "Use the local provider"})
+        await expect(toggle).toBeChecked()
+        await expect(toggle).toBeDisabled()
+    },
+}
+
+export const LocalPolicyStatusUnavailable: Story = {
+    args: {deployment: null},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await expect(
+            await canvas.findByText(
+                "Could not check whether this deployment requires the local provider."
+            )
+        ).toBeVisible()
+        await expect(await accountRow(canvasElement, "Council SMS")).toBeVisible()
     },
 }
 

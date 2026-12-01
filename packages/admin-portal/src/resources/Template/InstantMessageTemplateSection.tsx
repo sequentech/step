@@ -32,7 +32,11 @@ import {
     templatePurpose,
 } from "@/services/templateApproval"
 import {LocalProviderBadge} from "@/components/LocalProviderBadge"
-import {accountCapabilities, defaultTemplateButtons, usesLocalProvider} from "@/services/messaging"
+import {
+    accountCapabilities,
+    defaultTemplateButtons,
+    localProviderReason,
+} from "@/services/messaging"
 import {
     EMessageChannel,
     EMessagePurpose,
@@ -139,6 +143,7 @@ const ApprovalStatus: React.FC<{channel: InstantMessageChannel}> = ({channel}) =
     }
     const rows = templateApprovalRows(account.status, purpose, languages)
     const sendsText = !accountCapabilities(account)?.template_required_for.includes(purpose)
+    const localReason = localProviderReason(account.sender, account.provider_deployment)
     return (
         <Box sx={{display: "flex", flexDirection: "column", gap: 1}}>
             <TextField
@@ -155,9 +160,9 @@ const ApprovalStatus: React.FC<{channel: InstantMessageChannel}> = ({channel}) =
                     </MenuItem>
                 ))}
             </TextField>
-            {usesLocalProvider(account.sender, account.provider_deployment) && (
+            {localReason && (
                 <Box>
-                    <LocalProviderBadge />
+                    <LocalProviderBadge reason={localReason} />
                 </Box>
             )}
             {sendsText ? (

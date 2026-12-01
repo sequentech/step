@@ -36,7 +36,7 @@ import {IEmail, IMethods, ISmsConfig} from "@/types/templates"
 import {EMessageChannel, IInstantMessageConfig} from "@/types/messaging"
 import {useMessagingAccounts} from "@/hooks/useMessagingAccounts"
 import {LocalProviderBadge} from "@/components/LocalProviderBadge"
-import {usesLocalProvider} from "@/services/messaging"
+import {localProviderReason} from "@/services/messaging"
 import {useEventMessagingConfig} from "@/hooks/useEventMessagingConfig"
 import {useLocation} from "react-router-dom"
 import {
@@ -217,10 +217,11 @@ export const SendTemplate: React.FC<SendTemplateProps> = ({
         [canReadMessaging, storedConfig]
     )
     const noticeChannels = notices.kind === "CHANNELS" ? notices.channels : []
-    const localProviderAccountIds = new Set(
-        accounts
-            .filter((account) => usesLocalProvider(account.sender, account.provider_deployment))
-            .map((account) => account.id)
+    const localProviderReasons = new Map(
+        accounts.flatMap((account) => {
+            const reason = localProviderReason(account.sender, account.provider_deployment)
+            return reason ? [[account.id, reason] as const] : []
+        })
     )
     const sendsFrom = (channel: EMessageChannel): React.ReactNode => {
         const account = sendingAccountFor(storedConfig, accounts, channel)
@@ -229,7 +230,12 @@ export const SendTemplate: React.FC<SendTemplateProps> = ({
         return (
             <>
                 {account.name}
-                {localProviderAccountIds.has(account.id) && <LocalProviderBadge sx={{ml: 1}} />}
+                {localProviderReasons.has(account.id) && (
+                    <LocalProviderBadge
+                        reason={localProviderReasons.get(account.id)}
+                        sx={{ml: 1}}
+                    />
+                )}
             </>
         )
     }
@@ -495,7 +501,7 @@ export const SendTemplate: React.FC<SendTemplateProps> = ({
                                 voterIds={template.audience.voter_ids}
                                 channels={noticeChannels}
                                 sendsFrom={sendsFrom}
-                                localProviderAccountIds={localProviderAccountIds}
+                                localProviderReasons={localProviderReasons}
                                 onPreview={setAudiencePreview}
                             />
                         ) : null}

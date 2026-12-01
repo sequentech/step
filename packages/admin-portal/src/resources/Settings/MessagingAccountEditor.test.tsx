@@ -202,7 +202,7 @@ it("shows forced simulation and locks the local-provider switch on", () => {
         fake_provider_available: true,
         provider_policy: EProviderPolicy.FAKE_ONLY,
     })
-    expect(screen.getByText("messaging.providerChoice.forcedChannel")).toBeInTheDocument()
+    expect(screen.getByText("messaging.providerChoice.forced")).toBeInTheDocument()
     const name = screen.getByRole("textbox", {name: "messagingAccounts.field.name"})
     expect(name).toHaveAccessibleDescription("messaging.providerChoice.local")
     expect(
@@ -241,6 +241,23 @@ it("hides provider choices when this deployment has no local provider", () => {
     })
     expect(screen.queryByRole("switch", localProviderSwitch)).toBeNull()
     expect(screen.queryByText("messaging.providerChoice.local")).toBeNull()
+})
+
+it("keeps a saved local selection visible when deployment status is unavailable", () => {
+    renderEditor(
+        messenger({
+            sender: {
+                provider: EMessagingProvider.MESSENGER_SEND_API,
+                page_id: "1234",
+                api_version: "v23.0",
+                provider_endpoint: EProviderEndpoint.FAKE_PROVIDER,
+            },
+        })
+    )
+    expect(screen.getByText("messaging.providerChoice.local")).toBeVisible()
+    const toggle = screen.getByRole("switch", localProviderSwitch)
+    expect(toggle).toBeChecked()
+    expect(toggle).toBeDisabled()
 })
 
 it("shows the full callback URL the backend gives, and Messenger's own description", () => {

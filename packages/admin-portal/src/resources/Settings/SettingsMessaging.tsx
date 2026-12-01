@@ -31,7 +31,7 @@ import SyncIcon from "@mui/icons-material/Sync"
 import VisibilityIcon from "@mui/icons-material/Visibility"
 import {ITenantSettings} from "@sequentech/ui-core"
 import {ChannelLabel, Dialog} from "@sequentech/ui-essentials"
-import {LocalProviderBadge} from "@/components/LocalProviderBadge"
+import {AccountLocalProviderBadge} from "@/components/LocalProviderBadge"
 import {AuthContext} from "@/providers/AuthContextProvider"
 import {useTenantStore} from "@/providers/TenantContextProvider"
 import {useMessagingAccounts} from "@/hooks/useMessagingAccounts"
@@ -48,7 +48,8 @@ import {
     accountSenderLabel,
     accountUnsupported,
     checkedForAnotherIdentity,
-    usesLocalProvider,
+    ELocalProviderReason,
+    localProviderReason,
 } from "@/services/messaging"
 import {actionRefusalReason, reasonText} from "@/services/messagingReasons"
 import {CHECK_MESSAGING_ACCOUNT} from "@/queries/CheckMessagingAccount"
@@ -119,13 +120,17 @@ const MessagingAccountList: React.FC = () => {
         error,
         refetch,
         deployment,
+        deploymentUnavailable,
     } = useMessagingAccounts({
         callbackStatus: true,
     })
     const accounts = useMemo(() => sortAccounts(unsorted), [unsorted])
     const forcedLocal = deployment?.provider_policy === EProviderPolicy.FAKE_ONLY
-    const hasLocalProviderAccounts = accounts.some((account) =>
-        usesLocalProvider(account.sender, deployment)
+    const simulatedChannels = deployment?.simulated_channels ?? []
+    const hasLocalProviderAccounts = accounts.some(
+        (account) =>
+            localProviderReason(account.sender, deployment ?? account.provider_deployment) ===
+            ELocalProviderReason.ACCOUNT
     )
     const {data: tenant} = useGetOne(
         "sequent_backend_tenant",
@@ -223,10 +228,23 @@ const MessagingAccountList: React.FC = () => {
                 )}
             </Box>
 
-            {(forcedLocal || hasLocalProviderAccounts) && (
+            {forcedLocal && (
+                <Alert severity="warning">{t("messaging.providerChoice.forced")}</Alert>
+            )}
+            {!forcedLocal && simulatedChannels.length > 0 && (
                 <Alert severity="warning">
-                    {t(`messaging.providerChoice.${forcedLocal ? "forced" : "accountsSimulated"}`)}
+                    {t("messaging.providerChoice.forcedChannels", {
+                        channels: new Intl.ListFormat(i18n.language).format(
+                            simulatedChannels.map((channel) => t(`messaging.channel.${channel}`))
+                        ),
+                    })}
                 </Alert>
+            )}
+            {hasLocalProviderAccounts && (
+                <Alert severity="warning">{t("messaging.providerChoice.accountsSimulated")}</Alert>
+            )}
+            {deploymentUnavailable && (
+                <Alert severity="warning">{t("messaging.providerChoice.statusUnavailable")}</Alert>
             )}
 
             {loading && accounts.length === 0 ? (
@@ -275,9 +293,10 @@ const MessagingAccountList: React.FC = () => {
                                                 }}
                                             >
                                                 {account.name}
-                                                {usesLocalProvider(account.sender, deployment) && (
-                                                    <LocalProviderBadge />
-                                                )}
+                                                <AccountLocalProviderBadge
+                                                    account={account}
+                                                    deployment={deployment}
+                                                />
                                             </Box>
                                         </TableCell>
                                         <TableCell>
@@ -475,6 +494,7 @@ const MessagingAccountList: React.FC = () => {
                         key="new"
                         canWrite={canWrite}
                         deployment={deployment}
+                        deploymentUnavailable={deploymentUnavailable}
                         onChanged={reload}
                         onCreated={created}
                         onClose={() => setDrawer({kind: "CLOSED"})}
@@ -486,6 +506,7 @@ const MessagingAccountList: React.FC = () => {
                         account={drawerAccount}
                         canWrite={canWrite}
                         deployment={deployment}
+                        deploymentUnavailable={deploymentUnavailable}
                         initialCallback={drawer.kind === "CREATED" ? drawer.callback : undefined}
                         onChanged={reload}
                         onClose={() => setDrawer({kind: "CLOSED"})}

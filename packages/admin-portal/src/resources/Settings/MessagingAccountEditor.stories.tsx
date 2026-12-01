@@ -228,7 +228,7 @@ export const ForcedLocalProvider: Story = {
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await expect(
-            canvas.getByText("This deployment uses the local provider for this channel")
+            canvas.getByText("This deployment uses the local provider for every message")
         ).toBeVisible()
         await expect(canvas.getByText("Local provider", {exact: true})).toBeVisible()
         await expect(

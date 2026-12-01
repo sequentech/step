@@ -6749,6 +6749,11 @@ const tagalogTranslation: TranslationType = {
                 forced: "Ginagamit ng deployment na ito ang lokal na provider para sa lahat ng mensahe",
                 forcedChannel:
                     "Ginagamit ng deployment na ito ang lokal na provider para sa channel na ito",
+                accountSelected: "Nakatakda ang account na ito na gamitin ang lokal na provider.",
+                forcedChannels:
+                    "Ginagamit ng deployment na ito ang lokal na provider para sa {{channels}}.",
+                statusUnavailable:
+                    "Hindi masuri kung kinakailangan ng deployment na ito ang lokal na provider.",
                 switchNeedsCredentials: "Kailangan ng mga kredensyal para lumipat",
                 keepCurrent: "Panatilihin ang kasalukuyang provider",
             },

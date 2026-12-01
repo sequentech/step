@@ -6610,6 +6610,10 @@ const galegoTranslation: TranslationType = {
                 useLocal: "Usar o provedor local",
                 forced: "Esta instalación usa o provedor local para todas as mensaxes",
                 forcedChannel: "Esta instalación usa o provedor local para esta canle",
+                accountSelected: "Esta conta está configurada para usar o provedor local.",
+                forcedChannels: "Esta instalación usa o provedor local para {{channels}}.",
+                statusUnavailable:
+                    "Non se puido comprobar se esta instalación require o provedor local.",
                 switchNeedsCredentials: "O cambio require credenciais",
                 keepCurrent: "Manter o provedor actual",
             },

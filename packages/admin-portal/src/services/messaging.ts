@@ -66,26 +66,44 @@ export const isUnsupportedProvider = (provider: EMessagingProvider): boolean =>
 export const providerCanUseLocal = (provider: EMessagingProvider): boolean =>
     provider !== EMessagingProvider.SMTP && !isUnsupportedProvider(provider)
 
-/** Whether the deployment simulates `provider`'s messages whatever the account's choice. */
-export const deploymentSimulates = (
+export enum ELocalProviderReason {
+    DEPLOYMENT = "forced",
+    CHANNEL = "forcedChannel",
+    ACCOUNT = "accountSelected",
+}
+
+/** Whether the deployment overrides the account choice and why. */
+export const localProviderPolicyReason = (
     provider: EMessagingProvider,
     deployment?: IMessagingProviderDeployment | null
-): boolean => {
+): ELocalProviderReason | undefined => {
+    if (deployment?.provider_policy === EProviderPolicy.FAKE_ONLY) {
+        return ELocalProviderReason.DEPLOYMENT
+    }
     const channel = providerChannel(provider)
+    if (channel !== null && deployment?.simulated_channels?.includes(channel)) {
+        return ELocalProviderReason.CHANNEL
+    }
+}
+
+export const localProviderReason = (
+    sender: IAccountSender,
+    deployment?: IMessagingProviderDeployment | null
+): ELocalProviderReason | undefined => {
+    if (!providerCanUseLocal(sender.provider)) return
     return (
-        deployment?.provider_policy === EProviderPolicy.FAKE_ONLY ||
-        (channel !== null && !!deployment?.simulated_channels?.includes(channel))
+        localProviderPolicyReason(sender.provider, deployment) ??
+        ("provider_endpoint" in sender &&
+        sender.provider_endpoint === EProviderEndpoint.FAKE_PROVIDER
+            ? ELocalProviderReason.ACCOUNT
+            : undefined)
     )
 }
 
 export const usesLocalProvider = (
     sender: IAccountSender,
     deployment?: IMessagingProviderDeployment | null
-): boolean =>
-    providerCanUseLocal(sender.provider) &&
-    (deploymentSimulates(sender.provider, deployment) ||
-        ("provider_endpoint" in sender &&
-            sender.provider_endpoint === EProviderEndpoint.FAKE_PROVIDER))
+): boolean => localProviderReason(sender, deployment) !== undefined
 
 export const accountRoutingBlocker = (
     account: IMessagingAccount

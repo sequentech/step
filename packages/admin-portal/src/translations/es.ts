@@ -7083,6 +7083,10 @@ const spanishTranslation: TranslationType = {
                 useLocal: "Usar el proveedor local",
                 forced: "Este despliegue usa el proveedor local para todos los mensajes",
                 forcedChannel: "Este despliegue usa el proveedor local para este canal",
+                accountSelected: "Esta cuenta está configurada para usar el proveedor local.",
+                forcedChannels: "Este despliegue usa el proveedor local para {{channels}}.",
+                statusUnavailable:
+                    "No se pudo comprobar si este despliegue requiere el proveedor local.",
                 switchNeedsCredentials: "El cambio requiere credenciales",
                 keepCurrent: "Mantener el proveedor actual",
             },
