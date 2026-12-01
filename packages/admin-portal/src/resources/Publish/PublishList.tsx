@@ -94,7 +94,7 @@ export const PublishList: React.FC<TPublishList> = ({
     const {globalSettings} = useContext(SettingsContext)
 
     const {canReadPublish, canPublishCreate, showPublishPreview, showPublishView} =
-        usePublishPermissions()
+        usePublishPermissions(publishType)
 
     /**
      * Specific Handler for "Publish Changes" Button: Incorporates

@@ -7,7 +7,7 @@ import {useContext} from "react"
 import {AuthContext} from "@/providers/AuthContextProvider"
 import {IPermissions} from "@/types/keycloak"
 import {EPublishType} from "./EPublishType"
-import {canWritePublication} from "./publicationWrite"
+import {canUsePublishAction, canWritePublication} from "./publicationWrite"
 
 export function usePublishPermissions(publishType?: EPublishType) {
     const [tenantId] = useTenantStore()
@@ -22,11 +22,14 @@ export function usePublishPermissions(publishType?: EPublishType) {
         publishType
     )
 
-    const canPublishCreate = authContext.isAuthorized(true, tenantId, IPermissions.PUBLISH_CREATE)
-    const canPublishRegenerate = authContext.isAuthorized(
-        true,
-        tenantId,
-        IPermissions.PUBLISH_REGENERATE
+    // An election's own publisher creates, regenerates and publishes its
+    // publication on the election's Publish tab (sequentech/meta#15537).
+    const holds = (permission: IPermissions) => authContext.isAuthorized(true, tenantId, permission)
+    const canPublishCreate = canUsePublishAction(holds, IPermissions.PUBLISH_CREATE, publishType)
+    const canPublishRegenerate = canUsePublishAction(
+        holds,
+        IPermissions.PUBLISH_REGENERATE,
+        publishType
     )
     const canPublishExport = authContext.isAuthorized(true, tenantId, IPermissions.PUBLISH_EXPORT)
     const canPublishStartVoting = authContext.isAuthorized(
@@ -44,7 +47,7 @@ export function usePublishPermissions(publishType?: EPublishType) {
         tenantId,
         IPermissions.PUBLISH_STOP_VOTING
     )
-    const canPublishChanges = authContext.isAuthorized(true, tenantId, IPermissions.PUBLISH_CHANGES)
+    const canPublishChanges = canUsePublishAction(holds, IPermissions.PUBLISH_CHANGES, publishType)
 
     const showPublishColumns = authContext.isAuthorized(
         true,
