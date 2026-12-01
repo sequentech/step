@@ -372,19 +372,6 @@ pub fn rule_warnings(
     warnings
 }
 
-/// The processors that only make sense for one election.
-pub fn is_election_scoped_only(processor: &EventProcessors) -> bool {
-    matches!(
-        processor,
-        EventProcessors::START_READINESS_TEST
-            | EventProcessors::END_READINESS_TEST
-            | EventProcessors::START_FINAL_TESTING
-            | EventProcessors::END_FINAL_TESTING
-            | EventProcessors::START_TEST_VOTING
-            | EventProcessors::END_TEST_VOTING
-    )
-}
-
 fn checks_voting_rules(processor: &EventProcessors) -> bool {
     matches!(
         processor,
@@ -436,9 +423,6 @@ pub async fn save_schedule(
         return Err(invalid(
             "A lockdown schedule must apply to the whole election event.",
         ));
-    }
-    if election_id.is_none() && is_election_scoped_only(event_processor) {
-        return Err(invalid(format!("{event_processor} needs an election")));
     }
     crate::postgres::scheduled_event::lock_scheduling_event(
         hasura_transaction,
