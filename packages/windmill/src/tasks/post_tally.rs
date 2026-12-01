@@ -14,8 +14,8 @@ use tracing::{info, instrument};
 use uuid::Uuid;
 
 use crate::postgres::tally_provenance::{
-    get_post_tally_run, record_tally_document_provenance, PostTallyRun, TallyDocumentProvenance,
-    TallyFileKind,
+    get_post_tally_run, record_results_documents_provenance, record_tally_document_provenance,
+    PostTallyRun, TallyDocumentProvenance, TallyFileKind,
 };
 use crate::postgres::tally_session_execution::get_last_tally_session_execution;
 use crate::postgres::tally_session_execution::insert_tally_session_execution;
@@ -335,6 +335,18 @@ pub async fn post_tally_task_impl(
         &results_event_id_clone,
         &election_event_id_clone,
         &documents,
+    )
+    .await?;
+    // The new archive (with its PDFs) is recorded as a file of the whole
+    // tally of this results event, in this transaction: its Posts come
+    // from tally_results_provenance, not from the row that lists it. Files
+    // already recorded (by the tally or an earlier run) keep their rows.
+    record_results_documents_provenance(
+        &hasura_transaction,
+        &tenant_id,
+        &election_event_id,
+        &results_event_id,
+        &tally_session_id,
     )
     .await?;
 

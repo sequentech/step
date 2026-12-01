@@ -1047,8 +1047,8 @@ async fn a_post_tally_task_of_an_unrecorded_pair_is_refused() {
     event
         .tally_results(&services.hasura, &newer, &session, &[north.clone()])
         .await;
-    let run =
-        post_tally_run_of(&services, &event, &session, Some(&results)).await;
+    let run = post_tally_run_of(&services, &event, &session, Some(&results))
+        .await;
     match run {
         Ok(PostTallyRun::Superseded {
             latest_results_event_id,
@@ -1081,7 +1081,8 @@ async fn post_tally_of_a_legacy_session_is_refused_and_opens_nothing() {
     event
         .results_election(&services.hasura, &results, &north, json!({}))
         .await;
-    fabricated_execution(&services, &event, &session, &results, &sqlite).await;
+    fabricated_execution(&services, &event, &session, &results, &sqlite)
+        .await;
 
     for task_results in [Some(results.as_str()), None] {
         assert!(
@@ -1092,7 +1093,8 @@ async fn post_tally_of_a_legacy_session_is_refused_and_opens_nothing() {
         );
     }
     assert_eq!(
-        post_tally_run_of(&services, &event, &session, Some(&results)).await,
+        post_tally_run_of(&services, &event, &session, Some(&results))
+            .await,
         Err(PostTallyRefusal::Legacy)
     );
     let recorded = rows::query(
@@ -1108,6 +1110,305 @@ async fn post_tally_of_a_legacy_session_is_refused_and_opens_nothing() {
         scope_of(&services, &event, &sqlite).await,
         Ok(DocumentPostScope::Unlisted)
     );
+}
+
+// Every file a tally or post-tally stores is recorded, in the transaction
+// that stores it, as a file of its results event: a file of the whole tally
+// has the Posts the tally worker recorded, and a Post's file that Post,
+// whatever its results row says later.
+
+/// The recorded `(results_event_id, kind, election_id)` of `document_id`.
+async fn recorded_file(
+    services: &Services,
+    document_id: &str,
+) -> Option<(uuid::Uuid, Option<String>, Option<uuid::Uuid>)> {
+    rows::query(
+        &services.hasura,
+        "SELECT results_event_id, kind, election_id
+         FROM sequent_backend.tally_document_provenance
+         WHERE document_id = $1",
+        &[&uuid_of(document_id)],
+    )
+    .await
+    .first()
+    .map(|row| (row.get(0), row.get(1), row.get(2)))
+}
+
+/// A document listed under each of `keys`, as an object of `documents`.
+async fn listed_files(
+    services: &Services,
+    event: &Event,
+    keys: &[&str],
+) -> (Vec<String>, Value) {
+    let mut ids = Vec::new();
+    let mut documents = serde_json::Map::new();
+    for key in keys {
+        let id = document(services, event, None).await;
+        documents.insert(key.to_string(), json!(id));
+        ids.push(id);
+    }
+    (ids, Value::Object(documents))
+}
+
+/// Every kind of file a tally of two Posts stores is recorded with its
+/// Posts: the archives with both, which only admins holding both labels
+/// fetch, and each Post's and country's reports with their own Post. They
+/// keep them once their results rows no longer list them.
+#[rocket::async_test]
+async fn every_file_a_tally_stores_is_recorded_with_its_posts() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let north = event.labelled_election(&services.hasura, "north").await;
+    let south = event.labelled_election(&services.hasura, "south").await;
+    let country = event.area(&services.hasura, "Country").await;
+    let posts = vec![north.clone(), south.clone()];
+    let session = event
+        .tally_session(&services.hasura, &posts, "SUCCESS")
+        .await;
+    let archive_keys = ["tar_gz", "tar_gz_original", "tar_gz_pdfs"];
+    let (archives, documents) =
+        listed_files(&services, &event, &archive_keys).await;
+    let results = event.results_event(&services.hasura, documents).await;
+    let post_keys = ["pdf", "html", "json", "all_areas_html", "all_areas_json"];
+    let (mut north_files, documents) =
+        listed_files(&services, &event, &post_keys).await;
+    event
+        .results_election(&services.hasura, &results, &north, documents)
+        .await;
+    let (country_files, documents) =
+        listed_files(&services, &event, &["pdf", "html"]).await;
+    event
+        .results_election_area(
+            &services.hasura,
+            &results,
+            &north,
+            &country,
+            documents,
+        )
+        .await;
+    north_files.extend(country_files);
+    let (south_files, documents) =
+        listed_files(&services, &event, &["pdf"]).await;
+    event
+        .results_election(&services.hasura, &results, &south, documents)
+        .await;
+    event
+        .tally_results(&services.hasura, &results, &session, &posts)
+        .await;
+
+    // Only the tally's own session records them.
+    let other_session = event
+        .tally_session(&services.hasura, &posts, "SUCCESS")
+        .await;
+    let mut db = services.hasura.get().await.expect("a connection");
+    let tx = db.transaction().await.expect("a transaction");
+    let refused = tally_provenance::record_results_documents_provenance(
+        &tx,
+        &event.tenant_id,
+        &event.election_event_id,
+        &results,
+        &other_session,
+    )
+    .await;
+    assert!(refused.is_err(), "{refused:?}");
+    drop(tx);
+
+    let all = archives.len() + north_files.len() + south_files.len();
+    assert_eq!(
+        event
+            .tally_files(&services.hasura, &results, &session)
+            .await,
+        all as u64
+    );
+    for (id, key) in archives.iter().zip(archive_keys) {
+        assert_eq!(
+            recorded_file(&services, id).await,
+            Some((uuid_of(&results), Some(key.to_string()), None))
+        );
+    }
+    for id in &north_files {
+        let (of_results, _, post) =
+            recorded_file(&services, id).await.expect("a recorded file");
+        assert_eq!(
+            (of_results, post),
+            (uuid_of(&results), Some(uuid_of(&north)))
+        );
+    }
+
+    for (table, column) in [
+        ("results_event", "id"),
+        ("results_election", "results_event_id"),
+        ("results_election_area", "results_event_id"),
+    ] {
+        let sql = format!(
+            "UPDATE sequent_backend.{table} SET documents = '{{}}'
+             WHERE {column} = $1"
+        );
+        rows::execute(&services.hasura, &sql, &[&uuid_of(&results)])
+            .await;
+    }
+
+    let mut both = posts.clone();
+    both.sort();
+    for id in &archives {
+        assert_eq!(
+            scope_of(&services, &event, id).await,
+            Ok(DocumentPostScope::Posts(both.clone()))
+        );
+        assert_fetches(
+            &services,
+            &event,
+            id,
+            &[
+                (&["north", "south"][..], Status::Ok),
+                (&["north"][..], Status::Forbidden),
+                (&["south"][..], Status::Forbidden),
+                (&[][..], Status::Forbidden),
+            ],
+        )
+        .await;
+    }
+    let north_ids: Vec<&str> = north_files.iter().map(String::as_str).collect();
+    assert_files_of(&services, &event, &north_ids, &north).await;
+    for id in &south_files {
+        assert_eq!(
+            scope_of(&services, &event, id).await,
+            Ok(DocumentPostScope::Posts(vec![south.clone()]))
+        );
+        assert_fetches(
+            &services,
+            &event,
+            id,
+            &[
+                (&["south"][..], Status::Ok),
+                (&["north", "south"][..], Status::Ok),
+                (&["north"][..], Status::Forbidden),
+                (&[][..], Status::Forbidden),
+            ],
+        )
+        .await;
+    }
+}
+
+/// A post-tally rerun's new archive and SQLite get rows of their own, and
+/// the next run reads that SQLite; a recount's files are recorded with its
+/// new results event. The rows of the earlier files are never changed.
+#[rocket::async_test]
+async fn a_reruns_files_get_their_own_records_and_leave_the_old_ones() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let north = event.labelled_election(&services.hasura, "north").await;
+    event.labelled_election(&services.hasura, "south").await;
+    let (session, results, archive, sqlite) =
+        north_tally_files(&services, &event, &north).await;
+    event
+        .results_election(&services.hasura, &results, &north, json!({}))
+        .await;
+    assert_eq!(
+        event
+            .tally_files(&services.hasura, &results, &session)
+            .await,
+        1
+    );
+    let before = rows::query(
+        &services.hasura,
+        "SELECT document_id, results_event_id, kind, election_id, created_at
+         FROM sequent_backend.tally_document_provenance
+         WHERE election_event_id = $1
+         ORDER BY document_id",
+        &[&uuid_of(&event.election_event_id)],
+    )
+    .await;
+    assert_eq!(before.len(), 2);
+
+    // A rerun stores a new archive and SQLite of the same results event.
+    let rerun_archive = document(&services, &event, None).await;
+    let rerun_sqlite = document(&services, &event, None).await;
+    rows::execute(
+        &services.hasura,
+        "UPDATE sequent_backend.results_event
+         SET documents = documents
+             || jsonb_build_object('tar_gz_pdfs', $2::text)
+         WHERE id = $1",
+        &[&uuid_of(&results), &rerun_archive],
+    )
+    .await;
+    assert_eq!(
+        event
+            .tally_files(&services.hasura, &results, &session)
+            .await,
+        1
+    );
+    assert_eq!(
+        event
+            .tally_file(&services.hasura, &rerun_sqlite, &results, &session)
+            .await,
+        TallyDocumentProvenance::Recorded
+    );
+    assert_post_tally_reads(
+        &services,
+        &event,
+        &session,
+        &results,
+        &rerun_sqlite,
+    )
+    .await;
+
+    // A recount records a new results event and its own archive.
+    let recount_archive = document(&services, &event, None).await;
+    let recount = event
+        .results_event(
+            &services.hasura,
+            json!({"tar_gz_pdfs": recount_archive}),
+        )
+        .await;
+    event
+        .tally_results(&services.hasura, &recount, &session, &[north.clone()])
+        .await;
+    assert_eq!(
+        event
+            .tally_files(&services.hasura, &recount, &session)
+            .await,
+        1
+    );
+    assert_eq!(
+        recorded_file(&services, &recount_archive).await,
+        Some((uuid_of(&recount), Some("tar_gz_pdfs".to_string()), None))
+    );
+
+    let kept = rows::query(
+        &services.hasura,
+        "SELECT document_id, results_event_id, kind, election_id, created_at
+         FROM sequent_backend.tally_document_provenance
+         WHERE election_event_id = $1 AND document_id = ANY($2)
+         ORDER BY document_id",
+        &[
+            &uuid_of(&event.election_event_id),
+            &vec![uuid_of(&archive), uuid_of(&sqlite)],
+        ],
+    )
+    .await;
+    let fields = |row: &tokio_postgres::Row| {
+        (
+            row.get::<_, uuid::Uuid>(0),
+            row.get::<_, uuid::Uuid>(1),
+            row.get::<_, Option<String>>(2),
+            row.get::<_, Option<uuid::Uuid>>(3),
+            row.get::<_, chrono::DateTime<chrono::Utc>>(4),
+        )
+    };
+    assert_eq!(
+        kept.iter().map(fields).collect::<Vec<_>>(),
+        before.iter().map(fields).collect::<Vec<_>>()
+    );
+    let files = [
+        archive.as_str(),
+        sqlite.as_str(),
+        rerun_archive.as_str(),
+        rerun_sqlite.as_str(),
+        recount_archive.as_str(),
+    ];
+    assert_files_of(&services, &event, &files, &north).await;
 }
 
 /// The tally's records are never updated, and are deleted only with what
@@ -1141,6 +1442,19 @@ async fn a_tallys_provenance_is_neither_updated_nor_deleted() {
              SET results_event_id = $2 WHERE document_id = $1",
             &sqlite,
             &other_results,
+        ),
+        (
+            "UPDATE sequent_backend.tally_document_provenance
+             SET election_id = $2 WHERE document_id = $1",
+            &sqlite,
+            &south,
+        ),
+        (
+            "UPDATE sequent_backend.tally_document_provenance
+             SET kind = 'xlsx' WHERE document_id = $1
+                AND $2::uuid IS NOT NULL",
+            &sqlite,
+            &south,
         ),
         (
             "DELETE FROM sequent_backend.tally_document_provenance

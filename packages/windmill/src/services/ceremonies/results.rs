@@ -15,8 +15,9 @@ use crate::postgres::results_contest_candidate::insert_results_contest_candidate
 use crate::postgres::results_election::insert_results_elections;
 use crate::postgres::results_event::insert_results_event;
 use crate::postgres::tally_provenance::{
-    fallback_results_event, latest_session_results_event, record_tally_document_provenance,
-    record_tally_results_provenance, TallyDocumentProvenance, TallyFileKind,
+    fallback_results_event, latest_session_results_event, record_results_documents_provenance,
+    record_tally_document_provenance, record_tally_results_provenance, TallyDocumentProvenance,
+    TallyFileKind,
 };
 use crate::services::ceremonies::result_documents::save_result_documents;
 use crate::services::documents::upload_and_return_document;
@@ -401,6 +402,28 @@ pub async fn process_results_tables(
             &results_event_id,
         )
         .await?;
+        // The results event's tally session and Posts, from this task
+        // and its results, in the transaction that inserted it: the
+        // tally session and execution rows are editable by admin-user.
+        // Recorded before the files, which are recorded as its own.
+        let tallied: Vec<String> = results
+            .iter()
+            .map(|result| result.election_id.clone())
+            .collect();
+        let recorded = !tallied.is_empty();
+        if recorded {
+            record_tally_results_provenance(
+                hasura_transaction,
+                tenant_id,
+                election_event_id,
+                &results_event_id,
+                tally_session_id,
+                &tallied,
+            )
+            .await?;
+        } else {
+            warn!("Results event {results_event_id} counts no Post: no provenance recorded");
+        }
         save_result_documents(
             hasura_transaction,
             results.clone(),
@@ -416,23 +439,16 @@ pub async fn process_results_tables(
             execution_complete,
         )
         .await?;
-        // The results event's tally session and Posts, from this task
-        // and its results, in the transaction that inserted it: the
-        // tally session and execution rows are editable by admin-user.
-        let tallied: Vec<String> = results
-            .iter()
-            .map(|result| result.election_id.clone())
-            .collect();
-        if tallied.is_empty() {
-            warn!("Results event {results_event_id} counts no Post: no provenance recorded");
-        } else {
-            record_tally_results_provenance(
+        // Every file the results rows of this results event now list (its
+        // archives, and each Post's, country's and contest's reports) is
+        // recorded as its file, with its Post, in this transaction.
+        if recorded {
+            record_results_documents_provenance(
                 hasura_transaction,
                 tenant_id,
                 election_event_id,
                 &results_event_id,
                 tally_session_id,
-                &tallied,
             )
             .await?;
         }

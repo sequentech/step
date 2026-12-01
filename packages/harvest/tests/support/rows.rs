@@ -655,6 +655,30 @@ impl Event {
         recorded
     }
 
+    /// Records, as the tally and post-tally do in the transaction that
+    /// stores them, every file the results rows of `results_event_id` list
+    /// and that has no record yet; returns how many it recorded.
+    pub async fn tally_files(
+        &self,
+        pool: &Pool,
+        results_event_id: &str,
+        tally_session_id: &str,
+    ) -> u64 {
+        let mut db = pool.get().await.expect("a connection");
+        let tx = db.transaction().await.expect("a transaction");
+        let recorded = tally_provenance::record_results_documents_provenance(
+            &tx,
+            &self.tenant_id,
+            &self.election_event_id,
+            results_event_id,
+            tally_session_id,
+        )
+        .await
+        .expect("the tally's files are recorded");
+        tx.commit().await.expect("the tally commits");
+        recorded
+    }
+
     /// The executions recorded for a tally session, oldest first.
     pub async fn tally_session_executions(
         &self,

@@ -302,11 +302,13 @@ pub fn document_post_scope(
 /// countries and contests), the signing requests and their PDF revisions,
 /// released and held reports, and the initialization record. A tally's
 /// archive (`results_event.documents`, such as `tar_gz_pdfs`) and the
-/// tally's own files (its SQLite and XLSX, recorded by the tally worker in
-/// `tally_document_provenance`) hold every Post of that tally, so they list
-/// the Posts of its results and those the tally worker recorded it counted
-/// (`tally_results_provenance`); they list the document even when they name
-/// no Post.
+/// tally's own files (its SQLite and XLSX) hold every Post of that tally, so
+/// they list the Posts of its results and those the tally worker recorded it
+/// counted (`tally_results_provenance`); they list the document even when
+/// they name no Post. The tally and post-tally record each file they store
+/// in `tally_document_provenance` (never updated): a file of the whole tally
+/// (no `election_id`) is listed with the tally's recorded Posts, and a
+/// Post's file with that Post, whatever its results row says later.
 ///
 /// A PDF rendered from a document (`rendered_document_source`, which only
 /// the render worker writes) is listed by that row, with the Posts its source
@@ -370,6 +372,7 @@ pub async fn get_document_listings(
                 SELECT d.election_event_id, d.results_event_id
                 FROM sequent_backend.tally_document_provenance d
                 WHERE d.tenant_id = $1
+                    AND d.election_id IS NULL
                     AND d.document_id IN (SELECT s.id FROM subject s)
             )
             SELECT DISTINCT found.election_event_id, found.election_id
@@ -420,6 +423,12 @@ pub async fn get_document_listings(
                 FROM sequent_backend.election_initialization i
                 WHERE i.tenant_id = $1
                     AND i.document_id IN (SELECT s.id FROM subject s)
+                UNION ALL
+                SELECT d.election_event_id, d.election_id
+                FROM sequent_backend.tally_document_provenance d
+                WHERE d.tenant_id = $1
+                    AND d.election_id IS NOT NULL
+                    AND d.document_id IN (SELECT s.id FROM subject s)
                 UNION ALL
                 SELECT t.election_event_id, NULL::uuid
                 FROM tally t

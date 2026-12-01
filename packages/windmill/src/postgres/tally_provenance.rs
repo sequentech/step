@@ -545,6 +545,186 @@ pub async fn get_post_tally_run(
     Ok(post_tally_run(session, results, &records))
 }
 
+/// Records every file that the results rows of results event
+/// `results_event_id` list (the results event's archives, and each Post's,
+/// country's and contest's reports) and that has no provenance yet, as a
+/// file of that results event, in the caller's transaction: the tally and
+/// post-tally call it in the transaction that stores the files, right after
+/// the server wrote those rows. Its `kind` is the key the file is listed
+/// under. A file that one Post's rows list, and no other row, is that Post's
+/// (`election_id`); any other is a file of the whole tally, which has every
+/// Post `tally_results_provenance` records. A file already recorded keeps
+/// its row (a rerun records only its new files): no row is ever updated.
+///
+/// The results event must be recorded for `tally_session_id` (else it fails
+/// and the caller rolls back). Returns how many files it recorded.
+#[instrument(err, skip(hasura_transaction))]
+pub async fn record_results_documents_provenance(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    results_event_id: &str,
+    tally_session_id: &str,
+) -> Result<u64> {
+    let tenant = parse(tenant_id, "tenant_id")?;
+    let event = parse(election_event_id, "election_event_id")?;
+    let results = parse(results_event_id, "results_event_id")?;
+    let session = parse(tally_session_id, "tally_session_id")?;
+    let recorded = hasura_transaction
+        .query_opt(
+            r#"
+            SELECT 1
+            FROM sequent_backend.tally_results_provenance
+            WHERE tenant_id = $1 AND election_event_id = $2
+                AND results_event_id = $3 AND tally_session_id = $4
+            "#,
+            &[&tenant, &event, &results, &session],
+        )
+        .await
+        .context("Error reading the tally's results")?;
+    if recorded.is_none() {
+        return Err(anyhow!(
+            "Results event {results_event_id} is not recorded for tally session \
+             {tally_session_id}"
+        ));
+    }
+    let statement = hasura_transaction
+        .prepare(
+            r#"
+            WITH listed AS (
+                SELECT NULL::uuid AS election_id, e.documents
+                FROM sequent_backend.results_event e
+                WHERE e.tenant_id = $1 AND e.election_event_id = $2
+                    AND e.id = $3
+                UNION ALL
+                SELECT r.election_id, r.documents
+                FROM sequent_backend.results_election r
+                WHERE r.tenant_id = $1 AND r.election_event_id = $2
+                    AND r.results_event_id = $3
+                UNION ALL
+                SELECT r.election_id, r.documents
+                FROM sequent_backend.results_election_area r
+                WHERE r.tenant_id = $1 AND r.election_event_id = $2
+                    AND r.results_event_id = $3
+                UNION ALL
+                SELECT r.election_id, r.documents
+                FROM sequent_backend.results_contest r
+                WHERE r.tenant_id = $1 AND r.election_event_id = $2
+                    AND r.results_event_id = $3
+                UNION ALL
+                SELECT r.election_id, r.documents
+                FROM sequent_backend.results_area_contest r
+                WHERE r.tenant_id = $1 AND r.election_event_id = $2
+                    AND r.results_event_id = $3
+            ),
+            files AS (
+                SELECT l.election_id, f.key, f.value
+                FROM listed l,
+                    jsonb_each_text(
+                        CASE WHEN jsonb_typeof(l.documents) = 'object'
+                            THEN l.documents ELSE '{}'::jsonb END
+                    ) f
+                WHERE f.value ~* ('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-'
+                    || '[0-9a-f]{4}-[0-9a-f]{12}$')
+            ),
+            per_file AS (
+                SELECT
+                    f.value::uuid AS document_id,
+                    min(CASE WHEN f.key ~ '^[a-z0-9_]{1,64}$'
+                        THEN f.key ELSE 'file' END) AS kind,
+                    CASE WHEN bool_or(f.election_id IS NULL)
+                            OR count(DISTINCT f.election_id) <> 1
+                        THEN NULL
+                        ELSE (array_agg(DISTINCT f.election_id))[1]
+                    END AS election_id
+                FROM files f
+                GROUP BY f.value::uuid
+            )
+            INSERT INTO sequent_backend.tally_document_provenance
+                (document_id, tenant_id, election_event_id, results_event_id,
+                 kind, election_id)
+            SELECT p.document_id, $1, $2, $3, p.kind, p.election_id
+            FROM per_file p
+            JOIN sequent_backend.document o
+                ON o.tenant_id = $1 AND o.election_event_id = $2
+                AND o.id = p.document_id
+            WHERE NOT EXISTS (
+                SELECT 1
+                FROM sequent_backend.tally_document_provenance d
+                WHERE d.document_id = p.document_id
+            )
+            "#,
+        )
+        .await?;
+    hasura_transaction
+        .execute(&statement, &[&tenant, &event, &results])
+        .await
+        .context("Error recording the tally's files")
+}
+
+/// Records that `document_id`, a PDF released for the Post `election_id`
+/// of results event `results_event_id` (`kind`, the key its results row
+/// lists it under), is that Post's file of that results event, in the
+/// transaction that lists it. A results event with no provenance records
+/// nothing ([`TallyDocumentProvenance::Legacy`]); a Post it did not count,
+/// a document of another event or one already recorded fails.
+#[instrument(err, skip(hasura_transaction))]
+pub async fn record_post_document_provenance(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: Uuid,
+    election_event_id: Uuid,
+    results_event_id: Uuid,
+    election_id: Uuid,
+    document_id: Uuid,
+    kind: &str,
+) -> Result<TallyDocumentProvenance> {
+    let counted = hasura_transaction
+        .query_opt(
+            r#"
+            SELECT $4::uuid = ANY(election_ids) AS counted
+            FROM sequent_backend.tally_results_provenance
+            WHERE tenant_id = $1 AND election_event_id = $2
+                AND results_event_id = $3
+            "#,
+            &[&tenant_id, &election_event_id, &results_event_id, &election_id],
+        )
+        .await
+        .context("Error reading the tally's results")?;
+    let Some(counted) = counted else {
+        return Ok(TallyDocumentProvenance::Legacy);
+    };
+    if !counted.try_get::<_, bool>("counted")? {
+        return Err(anyhow!("Results event {results_event_id} did not count Post {election_id}"));
+    }
+    let recorded = hasura_transaction
+        .query_opt(
+            r#"
+            INSERT INTO sequent_backend.tally_document_provenance
+                (document_id, tenant_id, election_event_id, results_event_id,
+                 kind, election_id)
+            SELECT o.id, o.tenant_id, o.election_event_id, $3::uuid, $6,
+                $4::uuid
+            FROM sequent_backend.document o
+            WHERE o.tenant_id = $1 AND o.election_event_id = $2 AND o.id = $5
+            RETURNING document_id
+            "#,
+            &[
+                &tenant_id,
+                &election_event_id,
+                &results_event_id,
+                &election_id,
+                &document_id,
+                &kind,
+            ],
+        )
+        .await
+        .context("Error recording the Post's file")?;
+    match recorded {
+        Some(_) => Ok(TallyDocumentProvenance::Recorded),
+        None => Err(anyhow!("Document {document_id} is not of the tally's event")),
+    }
+}
+
 /// What a legacy tally document (one whose tally wrote no provenance: a
 /// tally run before these rows existed, or an imported one) gets.
 ///

@@ -42,17 +42,33 @@ Migration `1796120000000_tally_provenance` adds two tables that Hasura does not 
   and the Posts it counted. `execute_tally_session` writes it in the transaction that inserts the
   results event, from its task's session and its results, never from a tally session or execution
   row.
-- `tally_document_provenance`: the tally files that no results row lists, with the results event
-  they belong to: the execution's SQLite (written with the results), the SQLite that post-tally
-  rewrites and the XLSX export (both copied from the SQLite they are made from, which must be of the
-  same tally session).
+- `tally_document_provenance`: every file a tally stores, with the results event it belongs to,
+  written in the transaction that stores it:
+  - the execution's SQLite (written with the results), the SQLite that post-tally rewrites and the
+    XLSX export (copied from the SQLite it is made from, which must be of the same tally session),
+    with `kind` `sqlite` or `xlsx`;
+  - every file the results rows of that results event list once the tally stored them
+    (`record_results_documents_provenance`): the archives `tar_gz`, `tar_gz_original` and, from
+    post-tally, `tar_gz_pdfs`, and each Post's, country's and contest's reports (`pdf`, `html`,
+    `json`, `all_areas_html`, `all_areas_json`, ...), with `kind` the key they are listed under. A
+    file that one Post's rows list, and no other row, has that Post in `election_id`; any other is
+    a file of the whole tally;
+  - a report released after its signatures for a Post (`set_result_pdf`), with that Post, which
+    the results event must have counted.
+
+  Migration `1796130000000_tally_document_provenance_scope` adds `kind` and `election_id`. Each
+  file gets one row: a rerun (post-tally again, a recount, a release) records only its new files,
+  and an earlier file keeps its row. The tally records the results event's provenance before its
+  files, and records nothing for a results event that counts no Post.
 
 Both are never updated. A trigger refuses an `UPDATE`, and a `DELETE` unless it comes from the
 cascade of the results event or the election event. A document has no foreign key from these rows,
 so deleting a document row and inserting another with the same id keeps the file's Posts.
 
-A tally file's Posts are those of its results event's results rows and those recorded in
-`tally_results_provenance`.
+A file of the whole tally has the Posts of its results event's results rows and those recorded in
+`tally_results_provenance`; a Post's file has its Post. Both come from these rows too, so a file
+keeps its Posts when its results row no longer lists it (a later post-tally replaces
+`tar_gz_pdfs`, for one).
 
 ## The tally a report is rendered with
 
