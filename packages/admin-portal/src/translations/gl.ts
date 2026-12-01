@@ -3626,6 +3626,11 @@ const galegoTranslation: TranslationType = {
             ceremonyTitle: "Eleccións para Escrutar",
             initializationTitle: "Eleccións para o Informe de Inicialización",
             ceremonySubTitle: "Elixe as eleccións que queres escrutar",
+            inProgress: {
+                warning:
+                    "Hai unha sesión de escrutinio creada o {{date}} que segue en curso. Ábrea antes de crear unha nova.",
+                open: "Abrir a sesión de escrutinio",
+            },
             tallyTitle: "Progreso do Escrutinio das Eleccións",
             logsTitle: "Rexistros",
             resultsTitle: "Resultados e Participación",

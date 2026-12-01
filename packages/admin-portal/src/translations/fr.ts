@@ -3664,6 +3664,11 @@ const frenchTranslation: TranslationType = {
             ceremonyTitle: "Élections pour le Comptage",
             initializationTitle: "Élections pour le rapport d'initialisation",
             ceremonySubTitle: "Sélectionnez les élections pour le comptage",
+            inProgress: {
+                warning:
+                    "Une session de dépouillement créée le {{date}} est toujours en cours. Ouvrez-la avant d'en créer une nouvelle.",
+                open: "Ouvrir la session de dépouillement",
+            },
             tallyTitle: "Progrès du Comptage des Élections",
             logsTitle: "Journaux",
             resultsTitle: "Résultats & Participation",
