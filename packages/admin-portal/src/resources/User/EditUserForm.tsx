@@ -32,6 +32,7 @@ import {
     Button,
 } from "@mui/material"
 import {SecretAttributeInput} from "./SecretAttributeInput"
+import {isRequiredOnVoterForm} from "./voterFieldRequirement"
 import {useSecretRevealGuard} from "./useSecretRevealGuard"
 import {ElectionHeaderStyles} from "@/components/styles/ElectionHeaderStyles"
 import {
@@ -193,14 +194,6 @@ const AttributeTextInput: React.FC<AttributeTextInputProps> = ({
             }}
             InputLabelProps={type === "date" ? {shrink: true} : undefined}
         />
-    )
-}
-
-const isFieldRequired = (config: UserProfileAttribute): boolean => {
-    // Keycloak controls requiredness. Username remains required by Step, while
-    // email keeps its existing optional behavior.
-    return Boolean(
-        (config?.required?.roles || config?.name === "username") && config?.name !== "email"
     )
 }
 
@@ -573,6 +566,17 @@ export const EditUserForm: React.FC<EditUserFormProps> = ({
             canEditVotersEmailTlf,
             canEditVotersWhoVoted,
         ]
+    )
+
+    // Read from the stored record, not the draft: what the voter already has
+    // decides whether an edit may leave the identity document empty.
+    const isFieldRequired = useCallback(
+        (attr: UserProfileAttribute) =>
+            isRequiredOnVoterForm(attr, {
+                createMode: Boolean(createMode),
+                storedValue: attr.name ? record?.attributes?.[attr.name] : undefined,
+            }),
+        [createMode, record]
     )
 
     const handleSelectedRolesOnCreate = useCallback(
@@ -1435,6 +1439,7 @@ export const EditUserForm: React.FC<EditUserFormProps> = ({
             canWritePermissionLabels,
             createMode,
             canEditField,
+            isFieldRequired,
         ]
     )
 
@@ -1477,7 +1482,7 @@ export const EditUserForm: React.FC<EditUserFormProps> = ({
                 </VoterField>
             )
         },
-        [renderFormInput, createMode]
+        [renderFormInput, createMode, isFieldRequired]
     )
     const formFields = (
         <VoterAttributeGroups
