@@ -344,6 +344,8 @@ pub fn companion_problems(
 /// with the same digest. The listed files' bytes are checked against their
 /// digests when the package is read, so this binds the census to the
 /// approved bytes: a companion can never be imported with another roster.
+/// Behind the manifest's feature, like every verifier that calls it.
+#[cfg(feature = "election_config_archive")]
 pub fn companion_census_problems(
     companions: &[CompanionEvent],
     files: &[super::manifest::FileEntry],
