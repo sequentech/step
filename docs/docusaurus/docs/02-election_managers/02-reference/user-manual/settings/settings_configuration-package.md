@@ -40,6 +40,15 @@ says which grants are missing.
    stay applied and the rest do not start; the page then offers to continue the same import
    once the cause is fixed.
 
+The package's role permissions give each group it lists exactly the permissions it lists, with
+two exceptions the receiving tenant manages itself: `tenant-reset` (see below), and
+`sign-change-signing-rules` on the `admin` group. That permission is the signature that
+Protected Actions settings changes need, and the tenant's upgrade gives it to `admin`. A
+workbook written before it existed has no row for it, so a package can't tell whether it was
+left out or revoked: importing one never removes it from `admin`, and never adds it to any
+group. Any other group gets exactly what the package lists, so leaving it out of another
+group's column removes it there.
+
 **History and receipts** lists earlier runs, and **On this tenant** shows the SHA-256 of the
 package applied, who applied it and the task.
 
