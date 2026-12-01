@@ -9,14 +9,18 @@ const username = process.env.IDP_INITIATED_USERNAME
 const password = process.env.IDP_INITIATED_PASSWORD
 const usernameSelector = process.env.IDP_INITIATED_USERNAME_SELECTOR ?? 'input[name="username"]'
 const passwordSelector = process.env.IDP_INITIATED_PASSWORD_SELECTOR ?? 'input[name="password"]'
+const expectedPageTitle = process.env.IDP_INITIATED_EXPECTED_PAGE_TITLE
+const expectedFaviconUrl = process.env.IDP_INITIATED_EXPECTED_FAVICON_URL
 const required = process.env.IDP_INITIATED_LOGIN_REQUIRED === "true"
 const identityProviderTimeoutMs = 30_000
 const votingPortalTimeoutMs = 60_000
 
-const configured = Boolean(ssoUrl && username && password)
+const configured = Boolean(
+    ssoUrl && username && password && expectedPageTitle && expectedFaviconUrl
+)
 if (!configured && required) {
     throw new Error(
-        "IDP_INITIATED_SSO_URL, IDP_INITIATED_USERNAME and IDP_INITIATED_PASSWORD are required when IDP_INITIATED_LOGIN_REQUIRED=true"
+        "IDP_INITIATED_SSO_URL, IDP_INITIATED_USERNAME, IDP_INITIATED_PASSWORD, IDP_INITIATED_EXPECTED_PAGE_TITLE and IDP_INITIATED_EXPECTED_FAVICON_URL are required when IDP_INITIATED_LOGIN_REQUIRED=true"
     )
 }
 
@@ -33,7 +37,9 @@ describe("login started at an external identity provider", function () {
             .assert.urlContains("/election-chooser")
             .assert.not.elementPresent(".neutral-loader")
             .assert.elementPresent(".voting-portal-wrapper .election-selection-screen")
-            .assert.elementPresent("link[data-page-branding]")
+            .assert.titleEquals(expectedPageTitle!)
+            .assert.attributeEquals("link[data-page-branding]", "href", expectedFaviconUrl!)
+            .assert.elementsCount("link[data-page-branding]", 1)
     })
 
     after(function (browser) {

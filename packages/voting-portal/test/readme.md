@@ -51,8 +51,10 @@ The event realm must have that identity provider configured for IdP-initiated SS
 
 - `IDP_INITIATED_SSO_URL`: the identity provider URL that starts the login for the event realm
 - `IDP_INITIATED_USERNAME` and `IDP_INITIATED_PASSWORD`: a test voter at the identity provider
+- `IDP_INITIATED_EXPECTED_PAGE_TITLE` and `IDP_INITIATED_EXPECTED_FAVICON_URL`: the page title
+  and favicon URL set in the election event's data, which the test expects in the browser tab
 - `IDP_INITIATED_USERNAME_SELECTOR` and `IDP_INITIATED_PASSWORD_SELECTOR`: the identity
   provider's form fields, when they are not `input[name="username"]` and `input[name="password"]`
 
-Run `yarn test:idp-initiated-login:e2e`. Without the three required variables the test is
+Run `yarn test:idp-initiated-login:e2e`. Without the five required variables the test is
 reported as skipped; set `IDP_INITIATED_LOGIN_REQUIRED=true` to make that a failure.
