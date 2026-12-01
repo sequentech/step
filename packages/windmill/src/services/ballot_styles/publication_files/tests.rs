@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use super::*;
+use anyhow::anyhow;
 use deadpool_postgres::Manager;
 
 #[test]
@@ -128,6 +129,61 @@ async fn a_failed_upload_fails_the_batch() {
     .await;
 
     assert_eq!(result.unwrap_err().to_string(), "upload refused");
+}
+
+/// Confirms a write with `outcome`, counting how often the object is read back.
+async fn confirm(outcome: PutOutcome, stored: Result<&[u8]>) -> (Result<()>, usize) {
+    let reads = std::sync::atomic::AtomicUsize::new(0);
+    let stored = stored.map(<[u8]>::to_vec);
+    let result = confirm_write(b"written", outcome, || async {
+        reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        stored
+    })
+    .await;
+    (result, reads.into_inner())
+}
+
+#[tokio::test]
+async fn a_stored_object_is_not_read_back() {
+    let (result, reads) = confirm(PutOutcome::Stored, Ok(b"other")).await;
+    assert!(result.is_ok());
+    assert_eq!(reads, 0);
+}
+
+#[tokio::test]
+async fn an_existing_object_with_the_same_bytes_is_accepted() {
+    let (result, reads) = confirm(PutOutcome::AlreadyExists, Ok(b"written")).await;
+    assert!(result.is_ok());
+    assert_eq!(reads, 1);
+}
+
+#[tokio::test]
+async fn an_existing_object_with_other_bytes_fails() {
+    let (result, _) = confirm(PutOutcome::AlreadyExists, Ok(b"other")).await;
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "Ballot publication object verification failed"
+    );
+}
+
+#[tokio::test]
+async fn an_existing_object_that_cannot_be_read_fails() {
+    let (result, _) = confirm(PutOutcome::AlreadyExists, Err(anyhow!("no such key"))).await;
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "Cannot validate ballot publication object"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_put_fails_without_reading_back() {
+    let (result, reads) =
+        confirm(PutOutcome::Failed(anyhow!("access denied")), Ok(b"written")).await;
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "Cannot upload ballot publication object"
+    );
+    assert_eq!(reads, 0);
 }
 
 async fn claim(pool: &Pool, tenant: &str, event: &str, publication: &str) -> Result<PgLock> {

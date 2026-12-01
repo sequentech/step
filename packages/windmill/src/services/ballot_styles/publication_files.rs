@@ -205,10 +205,47 @@ pub(crate) fn share_event_presentation(
     Ok(parsed)
 }
 
-/// Writes `value` at `key` once. S3 checks the body against its SHA-256 and
-/// refuses to overwrite, so a successful PUT stored exactly these bytes. Only
-/// an object that was already there (a retry after a lost PUT response, or
-/// anything else) is read back, and it must hold the same bytes.
+/// How a conditional PUT of a publication object ended.
+pub(crate) enum PutOutcome {
+    Stored,
+    /// The key already held an object (412), e.g. after a retried PUT whose
+    /// response was lost.
+    AlreadyExists,
+    Failed(anyhow::Error),
+}
+
+/// Decides whether a PUT stored `bytes`: a stored object is trusted, an
+/// existing one is read back with `read_back` and must hold the same bytes,
+/// and any other failure fails the upload.
+pub(crate) async fn confirm_write<F, Fut>(
+    bytes: &[u8],
+    outcome: PutOutcome,
+    read_back: F,
+) -> Result<()>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<Vec<u8>>>,
+{
+    match outcome {
+        PutOutcome::Stored => Ok(()),
+        PutOutcome::Failed(error) => Err(error.context("Cannot upload ballot publication object")),
+        PutOutcome::AlreadyExists => {
+            let stored = read_back()
+                .await
+                .context("Cannot validate ballot publication object")?;
+            if stored != bytes {
+                bail!("Ballot publication object verification failed");
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Writes `value` at `key` once. The PUT carries the body's SHA-256
+/// (`x-amz-checksum-sha256`) and refuses to overwrite, so the object's
+/// integrity relies on the store enforcing that checksum: a successful PUT is
+/// not read back. Only an object that was already there is read back, and it
+/// must hold the same bytes.
 pub(crate) async fn upload(client: &Client, bucket: &str, key: &str, value: &Value) -> Result<()> {
     tokio::time::timeout(Duration::from_secs(60), async {
         let bytes = serde_json::to_vec(value)?;
@@ -223,31 +260,32 @@ pub(crate) async fn upload(client: &Client, bucket: &str, key: &str, value: &Val
             .body(ByteStream::from(bytes.clone()))
             .send()
             .await;
-        let Err(error) = result else {
-            return Ok(());
+        let outcome = match result {
+            Ok(_) => PutOutcome::Stored,
+            Err(error)
+                if error
+                    .raw_response()
+                    .map(|response| response.status().as_u16())
+                    == Some(412) =>
+            {
+                PutOutcome::AlreadyExists
+            }
+            Err(error) => PutOutcome::Failed(error.into()),
         };
-        if error
-            .raw_response()
-            .map(|response| response.status().as_u16())
-            != Some(412)
-        {
-            return Err(error).context("Cannot upload ballot publication object");
-        }
-        let stored = client
-            .get_object()
-            .bucket(bucket)
-            .key(key)
-            .send()
-            .await
-            .context("Cannot validate ballot publication object")?
-            .body
-            .collect()
-            .await?
-            .into_bytes();
-        if stored.as_ref() != bytes.as_slice() {
-            bail!("Ballot publication object verification failed");
-        }
-        Ok(())
+        confirm_write(&bytes, outcome, || async {
+            Ok(client
+                .get_object()
+                .bucket(bucket)
+                .key(key)
+                .send()
+                .await?
+                .body
+                .collect()
+                .await?
+                .into_bytes()
+                .to_vec())
+        })
+        .await
     })
     .await
     .context("Ballot publication upload timed out")?

@@ -6,7 +6,7 @@ use super::publication_files;
 use crate::postgres::area::get_event_areas;
 use crate::postgres::area_contest::export_area_contests;
 use crate::postgres::ballot_publication::get_ballot_publication_by_id;
-use crate::postgres::ballot_style::{insert_ballot_styles, NewBallotStyle};
+use crate::postgres::ballot_style::{BallotStyleWriter, NewBallotStyle};
 use crate::postgres::candidate::export_candidates;
 use crate::postgres::contest::export_contests;
 use crate::postgres::election::export_elections;
@@ -63,7 +63,7 @@ struct GenerationIndex<'a> {
     elections: HashMap<&'a str, &'a Election>,
     contests: HashMap<&'a str, &'a Contest>,
     candidates_by_contest: HashMap<&'a str, Vec<&'a Candidate>>,
-    contests_by_area: HashMap<&'a str, Vec<&'a str>>,
+    contests_by_area: HashMap<&'a str, Vec<&'a AreaContest>>,
     /// Each area with its ancestors, from the root down.
     area_paths: HashMap<&'a str, Vec<&'a str>>,
 }
@@ -86,12 +86,12 @@ impl<'a> GenerationIndex<'a> {
                     .push(candidate);
             }
         }
-        let mut contests_by_area: HashMap<&str, Vec<&str>> = HashMap::new();
+        let mut contests_by_area: HashMap<&str, Vec<&AreaContest>> = HashMap::new();
         for area_contest in area_contests {
             contests_by_area
                 .entry(area_contest.area_id.as_str())
                 .or_default()
-                .push(area_contest.contest_id.as_str());
+                .push(area_contest);
         }
         let mut area_paths = HashMap::new();
         let mut pending: Vec<(&TreeNode, Vec<&str>)> = vec![(areas_tree, Vec::new())];
@@ -136,17 +136,16 @@ impl<'a> GenerationIndex<'a> {
             .get(area_id)
             .ok_or(anyhow!("area not found in tree"))?;
         let mut election_contests: HashMap<&str, HashSet<&str>> = HashMap::new();
-        for contest_id in path
+        for area_contest in path
             .iter()
             .filter_map(|area| self.contests_by_area.get(area))
             .flatten()
         {
-            let Some(contest) = self.contests.get(contest_id) else {
+            let Some(contest) = self.contests.get(area_contest.contest_id.as_str()) else {
                 event!(
                     Level::INFO,
-                    "missing contest {} for area {}",
-                    contest_id,
-                    area_id
+                    "missing contest for area contest: {}",
+                    area_contest.id
                 );
                 continue;
             };
@@ -162,6 +161,32 @@ impl<'a> GenerationIndex<'a> {
                 .insert(contest.id.as_str());
         }
         Ok(election_contests)
+    }
+
+    /// The dates and public key of each of the publication's elections.
+    fn election_inputs(
+        &self,
+        scheduled_events: &[ScheduledEvent],
+        keys_ceremonies: &[KeysCeremony],
+    ) -> HashMap<&'a str, ElectionInputs> {
+        self.publication_elections
+            .iter()
+            .filter_map(|election_id| self.elections.get(election_id))
+            .map(|election| {
+                let public_key = election.keys_ceremony_id.as_ref().and_then(|id| {
+                    keys_ceremonies
+                        .iter()
+                        .find(|keys_ceremony| &keys_ceremony.id == id)
+                        .and_then(|keys_ceremony| keys_ceremony.status().ok())
+                        .and_then(|status| status.public_key)
+                });
+                let inputs = ElectionInputs {
+                    dates: get_election_dates(election, scheduled_events).unwrap_or_default(),
+                    public_key,
+                };
+                (election.id.as_str(), inputs)
+            })
+            .collect()
     }
 
     fn candidates(&self, contest_ids: &HashSet<&str>) -> Vec<Candidate> {
@@ -180,30 +205,6 @@ struct ElectionInputs {
     public_key: Option<String>,
 }
 
-fn election_inputs(
-    elections: &[Election],
-    scheduled_events: &[ScheduledEvent],
-    keys_ceremonies: &[KeysCeremony],
-) -> HashMap<String, ElectionInputs> {
-    elections
-        .iter()
-        .map(|election| {
-            let public_key = election.keys_ceremony_id.as_ref().and_then(|id| {
-                keys_ceremonies
-                    .iter()
-                    .find(|keys_ceremony| &keys_ceremony.id == id)
-                    .and_then(|keys_ceremony| keys_ceremony.status().ok())
-                    .and_then(|status| status.public_key)
-            });
-            let inputs = ElectionInputs {
-                dates: get_election_dates(election, scheduled_events.to_vec()).unwrap_or_default(),
-                public_key,
-            };
-            (election.id.clone(), inputs)
-        })
-        .collect()
-}
-
 /// Builds the ballot style of each of the publication's elections that has
 /// contests in the area.
 fn area_ballot_styles(
@@ -211,7 +212,7 @@ fn area_ballot_styles(
     index: &GenerationIndex<'_>,
     voter_election_event: &ElectionEvent,
     all_contests: &[Contest],
-    election_inputs: &HashMap<String, ElectionInputs>,
+    election_inputs: &HashMap<&str, ElectionInputs>,
 ) -> Result<Vec<NewBallotStyle>> {
     let mut styles = Vec::new();
     for (election_id, contest_ids) in index.election_contests(&area.id)? {
@@ -273,8 +274,8 @@ fn area_ballot_styles(
 
         styles.push(NewBallotStyle {
             id: ballot_style_id,
-            election_id: Uuid::parse_str(&election.id).context("Invalid election id")?,
-            area_id: Uuid::parse_str(&area.id).context("Invalid area id")?,
+            election_id: election.id.clone(),
+            area_id: area.id.clone(),
             ballot_eml: publication_files::ordered_json_string(&election_dto)
                 .map_err(|error| Error::String(error.to_string()))?,
         });
@@ -447,30 +448,21 @@ async fn insert_publication_ballot_styles(
         &area_contests,
         &areas_tree,
     );
-    let election_inputs = election_inputs(&elections, &scheduled_events, &keys_ceremonies);
+    let inputs = index.election_inputs(&scheduled_events, &keys_ceremonies);
     let mut voter_election_event = election_event.clone();
     remove_datafix_annotations(voter_election_event.annotations.as_mut());
 
-    let tenant = Uuid::parse_str(tenant_id)?;
-    let event = Uuid::parse_str(election_event_id)?;
-    let publication = Uuid::parse_str(&ballot_publication.id)?;
-    let mut batch = Vec::with_capacity(INSERT_BATCH_SIZE);
+    let mut writer = BallotStyleWriter::new(
+        Uuid::parse_str(tenant_id).context("Invalid tenant id")?,
+        Uuid::parse_str(election_event_id).context("Invalid election event id")?,
+        Uuid::parse_str(&ballot_publication.id).context("Invalid ballot publication id")?,
+        INSERT_BATCH_SIZE,
+    );
     for area in &areas {
-        batch.extend(area_ballot_styles(
-            area,
-            &index,
-            &voter_election_event,
-            &contests,
-            &election_inputs,
-        )?);
-        if batch.len() >= INSERT_BATCH_SIZE {
-            insert_ballot_styles(transaction, tenant, event, publication, &batch).await?;
-            batch.clear();
-        }
+        let styles = area_ballot_styles(area, &index, &voter_election_event, &contests, &inputs)?;
+        writer.write(transaction, styles).await?;
     }
-    if !batch.is_empty() {
-        insert_ballot_styles(transaction, tenant, event, publication, &batch).await?;
-    }
+    writer.finish(transaction).await?;
     Ok(())
 }
 
@@ -552,7 +544,9 @@ mod generation_tests {
         .map(|(id, parent)| row(serde_json::json!({"id": id, "parent_id": parent})))
         .collect();
         let contest = |id: &str, election: &str| -> Contest {
-            row(serde_json::json!({"id": id, "election_id": election}))
+            row(serde_json::json!({
+                "id": id, "election_id": election, "counting_algorithm": "plurality-at-large"
+            }))
         };
         let area_contest = |area: &str, contest: &str| AreaContest {
             id: format!("{area}-{contest}"),
@@ -633,6 +627,88 @@ mod generation_tests {
         event.publication.election_ids = Some(vec![]);
         let error = index(&event).election_contests("leaf").unwrap_err();
         assert_eq!(error.to_string(), "No election ids");
+    }
+
+    #[test]
+    fn inputs_are_prepared_for_the_publication_elections_only() {
+        let event = event();
+        let inputs = index(&event).election_inputs(&[], &[]);
+        assert_eq!(sorted(inputs.keys().copied()), ["e1", "e2"]);
+    }
+
+    fn area_styles(event: &Event, area_id: &str) -> Vec<(NewBallotStyle, serde_json::Value)> {
+        if std::env::var("DEMO_PUBLIC_KEY").is_err() {
+            std::env::set_var("DEMO_PUBLIC_KEY", "demo-public-key");
+        }
+        let index = index(event);
+        let area: Area = row(serde_json::json!({ "id": area_id }));
+        let voter_event: ElectionEvent = row(serde_json::json!({
+            "id": "event", "is_archived": false, "encryption_protocol": "RSA_ElGamal"
+        }));
+        area_ballot_styles(
+            &area,
+            &index,
+            &voter_event,
+            &event.contests,
+            &index.election_inputs(&[], &[]),
+        )
+        .unwrap()
+        .into_iter()
+        .map(|style| {
+            let eml = serde_json::from_str(&style.ballot_eml).unwrap();
+            (style, eml)
+        })
+        .collect()
+    }
+
+    fn ids(values: &serde_json::Value) -> Vec<&str> {
+        sorted(
+            values
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|value| value["id"].as_str().unwrap()),
+        )
+    }
+
+    #[test]
+    fn an_area_gets_one_style_per_publication_election_with_its_contests_and_candidates() {
+        let event = event();
+        let mut styles = area_styles(&event, "leaf");
+        styles.sort_by(|a, b| a.0.election_id.cmp(&b.0.election_id));
+        assert_eq!(styles.len(), 2);
+
+        let (style, eml) = &styles[0];
+        assert_eq!(
+            (style.election_id.as_str(), style.area_id.as_str()),
+            ("e1", "leaf")
+        );
+        assert_eq!(eml["id"], style.id.to_string());
+        assert_eq!(eml["election_id"], "e1");
+        assert_eq!(eml["area_id"], "leaf");
+        assert_eq!(ids(&eml["contests"]), ["leaf-e1", "root-e1"]);
+        let candidates: Vec<&str> = sorted(
+            eml["contests"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|contest| contest["candidates"].as_array().unwrap())
+                .map(|candidate| candidate["id"].as_str().unwrap()),
+        );
+        assert_eq!(candidates, ["a", "b"]);
+
+        let (style, eml) = &styles[1];
+        assert_eq!(
+            (style.election_id.as_str(), style.area_id.as_str()),
+            ("e2", "leaf")
+        );
+        assert_eq!(ids(&eml["contests"]), ["child-e2"]);
+        assert_ne!(styles[0].0.id, styles[1].0.id);
+    }
+
+    #[test]
+    fn an_area_without_contests_gets_no_styles() {
+        assert!(area_styles(&event(), "other").is_empty());
     }
 
     #[test]
