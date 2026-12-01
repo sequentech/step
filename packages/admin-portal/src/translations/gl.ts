@@ -1386,6 +1386,9 @@ const galegoTranslation: TranslationType = {
             voterEnrollKioskURL: "Kiosk URL de inscripción de votantes",
             showQrCode: "Amosar código QR: {{link}}",
             closeQrCode: "Pechar",
+            copyUrl: "Copiar URL: {{link}}",
+            urlCopied: "URL copiada: {{link}}",
+            urlCopyError: "Non se puido copiar a URL: {{link}}",
             ballotBoxes: {
                 show: "Amosar as urnas",
                 loadError:
