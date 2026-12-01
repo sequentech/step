@@ -6085,6 +6085,7 @@ const catalanTranslation: TranslationType = {
                 off: "Desactivada",
                 openRequest: "Obrir la sol·licitud de signatura",
                 downloadSigned: "Baixar el PDF signat",
+                downloadReportPdf: "Baixar el PDF de l’informe",
                 print: "Imprimir",
                 transmit: "Transmetre resultats",
                 sendTo: "Enviar a {{count}} destins",

@@ -6628,6 +6628,7 @@ const englishTranslation = {
                 off: "Off",
                 openRequest: "Open the signing request",
                 downloadSigned: "Download signed PDF",
+                downloadReportPdf: "Download report PDF",
                 print: "Print",
                 transmit: "Transmit results",
                 sendTo: "Send to {{count}} destinations",

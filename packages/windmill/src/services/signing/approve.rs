@@ -34,7 +34,7 @@ use super::member_keys::{
 use super::operational_approval::{OperationalApprovalInput, OperationalEvidence};
 use super::operational_policy::local_scope::request_mode_and_latch;
 use super::operational_policy::{signing_mode, OperationalSigningMode};
-use super::pdf::{PanelDocument, PdfPrepared};
+use super::pdf::{PanelDocument, PdfPrepared, ServerHeldPdfApproval, ServerHeldPdfSignature};
 use super::requests::{
     cancel_request, execution_failure, expire_request, is_overdue, is_the_trustee, read_request,
     relock, stage_executed, stage_request_step, throttled, SigningExportStore,
@@ -121,6 +121,22 @@ pub trait DocumentSigner: Send + Sync {
         pdf_cms: Option<&[u8]>,
         revision: Option<i32>,
     ) -> SigningResult<()>;
+
+    /// Sign an incremental PDF revision with the caller's server-held key.
+    /// The caller holds the approval locks; the signed revision and the
+    /// approval are committed together. An unsupported document signer must
+    /// not accept a detached-only approval of a new PDF.
+    async fn sign_server_held_pdf(
+        &self,
+        _hasura_transaction: &Transaction<'_>,
+        _request: &SigningRequestRow,
+        _input: ServerHeldPdfApproval<'_>,
+    ) -> SigningResult<ServerHeldPdfSignature> {
+        Err(SigningError::invalid(
+            InvalidReason::Document,
+            "Server-held PDF signatures are not available.",
+        ))
+    }
 
     /// Why `username` can't sign the request's document with their
     /// server-held key, if they can't. Before their key has a certificate,
@@ -299,8 +315,9 @@ pub struct ServerHeldInput {
 /// which `keys` holds; their first signature makes it, and their first
 /// document signature certifies it ([`super::member_certificates`]). It
 /// signs only right after their `gold-mfa` step-up sign-in. A document
-/// signature carries the key's certificate; a transmission's also signs its
-/// EML. Owns its transaction on `client`.
+/// signature carries the key's certificate: a PDF gets an embedded PAdES
+/// revision and a transmission gets a detached signature of its EML.
+/// Owns its transaction on `client`.
 #[instrument(skip(client, services, keys, input), fields(request_id = %input.request_id), err)]
 pub async fn approve_server_held(
     client: &mut Client,
@@ -466,17 +483,19 @@ fn server_held_key_details(
     details
 }
 
-/// The document a server-held signature covers: the SHA-256 its payload
-/// names, and for an EML its signature itself.
+/// Evidence of the document signature in addition to the signed payload.
 fn server_held_document_details(
     request: &SigningRequestRow,
     document_signature: Option<&[u8]>,
+    pdf_signature: Option<&ServerHeldPdfSignature>,
 ) -> Value {
     match request.action.document() {
         DocumentKind::NoDocument => Value::Null,
         DocumentKind::Pdf => json!({
             "kind": DocumentKind::Pdf,
             "sha256": request.document_sha256,
+            "cms_sha256": pdf_signature.map(|signature| &signature.cms_sha256),
+            "revision": pdf_signature.map(|signature| signature.revision),
         }),
         DocumentKind::Eml => json!({
             "kind": DocumentKind::Eml,
@@ -1380,13 +1399,30 @@ async fn approve_server_held_in(
         )
         .await;
     }
-    // A PDF's members sign it with their certificates once a certificate
-    // signed it (in a revision of its own).
+    // Do not mix uploaded-certificate approvals with server-held approval
+    // evidence, even though both can embed PAdES signatures.
     let kind = request.action.document();
     let certificates_sign =
         kind == DocumentKind::Pdf && approvals.iter().any(|approval| !approval.is_server_held());
     if certificates_sign {
         let message = "Certificates sign this document; sign it with your certificate.";
+        return refusal(
+            transaction,
+            &request,
+            caller,
+            &SignRefusal::Document.to_string(),
+            message,
+            None,
+            SigningError::invalid(InvalidReason::Document, message),
+        )
+        .await;
+    }
+    if kind == DocumentKind::Pdf
+        && approvals
+            .iter()
+            .any(|approval| approval.document_signature.is_none())
+    {
+        let message = "This report has approvals from before PDF signatures were embedded. Generate the report again and request new signatures.";
         return refusal(
             transaction,
             &request,
@@ -1519,15 +1555,62 @@ async fn approve_server_held_in(
         )
         .await;
     }
+    let request_id = request.id.to_string();
     let payload_signature = sign_checked(
         keys,
         &caller.user_id,
         MemberKeyPurpose::Approval,
         &key,
         request.canonical_payload.as_bytes(),
-        Some(&request.id.to_string()),
+        Some(&request_id),
     )
     .await?;
+    let savepoint = transaction
+        .savepoint("server_held_signature")
+        .await
+        .context("Error starting the signature savepoint")?;
+    let pdf_signature = if kind == DocumentKind::Pdf {
+        let base_pdf = document
+            .as_deref()
+            .context("The report approval has no base PDF")?;
+        match services
+            .documents
+            .sign_server_held_pdf(
+                &savepoint,
+                &request,
+                ServerHeldPdfApproval {
+                    keys,
+                    key: &key,
+                    caller,
+                    base_pdf,
+                    prior_signatures: approvals.len(),
+                    now,
+                },
+            )
+            .await
+        {
+            Ok(signature) => Some(signature),
+            Err(error @ (SigningError::Invalid { .. } | SigningError::Refused { .. })) => {
+                savepoint
+                    .rollback()
+                    .await
+                    .context("Error rolling back the PDF signature")?;
+                return refusal(
+                    transaction,
+                    &request,
+                    caller,
+                    &SignRefusal::Document.to_string(),
+                    &error.to_string(),
+                    None,
+                    error,
+                )
+                .await;
+            }
+            Err(error) => return Err(error),
+        }
+    } else {
+        None
+    };
     let document_signature = match (kind, &document) {
         (DocumentKind::Eml, Some(eml)) => Some(
             sign_checked(
@@ -1536,14 +1619,17 @@ async fn approve_server_held_in(
                 MemberKeyPurpose::Document,
                 &key,
                 eml,
-                Some(&request.id.to_string()),
+                Some(&request_id),
             )
             .await?,
         ),
+        (DocumentKind::Pdf, _) => pdf_signature
+            .as_ref()
+            .map(|signature| signature.signature_der.clone()),
         _ => None,
     };
     let recorded = insert_server_held_approval(
-        transaction,
+        &savepoint,
         &NewServerHeldApproval {
             tenant_id,
             election_event_id: event_id,
@@ -1561,6 +1647,10 @@ async fn approve_server_held_in(
     )
     .await?;
     if recorded.is_none() {
+        savepoint
+            .rollback()
+            .await
+            .context("Error rolling back a duplicate signature")?;
         return refuse(
             transaction,
             &request,
@@ -1571,6 +1661,10 @@ async fn approve_server_held_in(
         )
         .await;
     }
+    savepoint
+        .commit()
+        .await
+        .context("Error keeping the signature")?;
     let count = approvals.len() as i64 + 1;
     let required = request.required;
     stage_request_step(
@@ -1588,7 +1682,7 @@ async fn approve_server_held_in(
             "signature": BASE64.encode(&payload_signature),
             "algorithm": SignatureAlgorithm::EcdsaP256Sha256.to_string(),
             "document_signature":
-                server_held_document_details(&request, document_signature.as_deref()),
+                server_held_document_details(&request, document_signature.as_deref(), pdf_signature.as_ref()),
             "auth_time": input.login.auth_time,
             "count": count,
             "required": required,

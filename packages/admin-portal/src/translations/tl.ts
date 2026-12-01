@@ -6177,6 +6177,7 @@ const tagalogTranslation: TranslationType = {
                 off: "Naka-off",
                 openRequest: "Buksan ang kahilingan sa pagpirma",
                 downloadSigned: "I-download ang pinirmahang PDF",
+                downloadReportPdf: "I-download ang PDF ng ulat",
                 print: "I-print",
                 transmit: "I-transmit ang mga resulta",
                 sendTo: "Ipadala sa {{count}} destinasyon",

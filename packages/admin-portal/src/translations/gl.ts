@@ -6056,6 +6056,7 @@ const galegoTranslation: TranslationType = {
                 off: "Desactivada",
                 openRequest: "Abrir a solicitude de sinatura",
                 downloadSigned: "Descargar o PDF asinado",
+                downloadReportPdf: "Descargar o PDF do informe",
                 print: "Imprimir",
                 transmit: "Transmitir resultados",
                 sendTo: "Enviar a {{count}} destinos",

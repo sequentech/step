@@ -6123,6 +6123,7 @@ const frenchTranslation: TranslationType = {
                 off: "Désactivée",
                 openRequest: "Ouvrir la demande de signature",
                 downloadSigned: "Télécharger le PDF signé",
+                downloadReportPdf: "Télécharger le PDF du rapport",
                 print: "Imprimer",
                 transmit: "Transmettre les résultats",
                 sendTo: "Envoyer à {{count}} destinations",

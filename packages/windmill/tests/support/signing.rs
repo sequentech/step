@@ -39,6 +39,8 @@ use windmill::services::signing::executors::{
 use windmill::services::signing::guard::{
     guard_at, GuardOutcome, GuardRequest, RequestScope, SigningRequestSummary,
 };
+use windmill::services::signing::member_keys::{sign_checked, MemberKeyPurpose};
+use windmill::services::signing::pdf::{ServerHeldPdfApproval, ServerHeldPdfSignature};
 use windmill::services::signing::requests::{SigningExportStore, StoredExport};
 use windmill::services::signing::{PostReach, SigningCaller, SigningResult};
 
@@ -703,6 +705,30 @@ impl DocumentSigner for AcceptingDocuments {
         _request: &SigningRequestRow,
     ) -> anyhow::Result<Option<Vec<u8>>> {
         Ok(Some(b"document".to_vec()))
+    }
+
+    // A policy-only fixture; the real PDF revisions and CMS are exercised by
+    // postgres_signing_reports. Keep the real member-key operation observable.
+    async fn sign_server_held_pdf(
+        &self,
+        _tx: &Transaction<'_>,
+        request: &SigningRequestRow,
+        input: ServerHeldPdfApproval<'_>,
+    ) -> SigningResult<ServerHeldPdfSignature> {
+        let signature = sign_checked(
+            input.keys,
+            &input.caller.user_id,
+            MemberKeyPurpose::Document,
+            input.key,
+            input.base_pdf,
+            Some(&request.id.to_string()),
+        )
+        .await?;
+        Ok(ServerHeldPdfSignature {
+            cms_sha256: hex::encode(Sha256::digest(&signature)),
+            signature_der: signature,
+            revision: i32::try_from(input.prior_signatures).unwrap() + 1,
+        })
     }
 
     async fn embed(

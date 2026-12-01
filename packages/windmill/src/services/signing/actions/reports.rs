@@ -11,18 +11,19 @@
 //! (per Post, and per Post and country for the election returns); the other
 //! reports where the Reports tab generates them. [`start_report_signing`]
 //! starts the request and keeps how the report will be released. Each
-//! signer with a certificate adds a PAdES revision; a signer's server-held
-//! key signs the payload, which names the SHA-256 of the report as held.
-//! Once the request runs, [`release_report`] releases the latest signed
-//! revision (or, signed by server-held keys, the report exactly as held)
-//! where the unsigned report would have gone, wrapped in its configured
+//! signer adds a PAdES revision, whether they bring their own certificate
+//! or use their certified server-held key. Once the request runs,
+//! [`release_report`] releases the latest signed PDF revision where the
+//! unsigned report would have gone, wrapped in its configured
 //! password as it would have been, and [`mail_held_report`] sends the
 //! e-mail it held back, after that commit and once.
 
 use super::super::guard::{GuardOutcome, GuardRequest, RequestScope, SigningDocument};
 use super::super::log::SystemOutcome;
+use super::super::pades::signature_fields;
 use super::super::pdf::{
-    latest_signed_document, report_signature_page, tally_signing_action, RevisionStore, SigningBase,
+    latest_signed_document, report_signature_page, tally_signing_action,
+    verify_member_pdf_revision, RevisionStore, SigningBase,
 };
 use super::super::requests::{cancel_request, last_signer, stage_request_step};
 use super::super::{SigningCaller, SigningError, SigningResult};
@@ -35,7 +36,7 @@ use crate::postgres::signing::{
     lock_signing_member_keys_for_share, lock_waiting_signing_request, SigningApprovalRow,
     SigningRequestRow,
 };
-use crate::postgres::signing_document_revision::list_document_revisions;
+use crate::postgres::signing_document_revision::{list_document_revisions, DocumentRevisionRow};
 use crate::postgres::signing_report_release::{
     area_votes_in_post, claim_report_mail, fail_stale_mail_claims, finish_report_mail,
     finish_tally_hold, get_report_release, insert_report_release, insert_tally_hold,
@@ -70,6 +71,7 @@ use sequent_core::types::hasura::core::DocumentAnnotations;
 use sequent_core::util::temp_path::{generate_temp_file, get_file_size};
 use serde::Serialize;
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::str::FromStr;
 use tracing::{instrument, warn};
 use uuid::Uuid;
@@ -574,6 +576,12 @@ pub async fn release_report(
                 format!("Signing request {} has no signed document", request.code),
             )
         })?;
+    if approvals.len() != usize::try_from(request.required).unwrap_or(usize::MAX) {
+        return Err(refuse(
+            "signatures-missing",
+            "The report does not have the required approval records",
+        ));
+    }
     if let (Some(released_at), Some(released)) = (release.released_at, &release.released) {
         // Released before: the same result again.
         return Ok(json!({
@@ -663,11 +671,10 @@ async fn publish_release(
     Ok(released)
 }
 
-/// [`release_report`] of a report its signers signed with server-held keys.
-/// Each signature is of the payload, which names the SHA-256 of the report
-/// as it was held, so that document is released exactly as it was signed,
-/// once the request has every signature it needs and each verifies under
-/// its key. Certificates' PAdES revisions don't mix with them.
+/// [`release_report`] for server-held keys. Check the signed payloads
+/// and the embedded revisions before releasing the final PDF. Historical
+/// approvals that all predate embedded signatures cover the unchanged
+/// base instead; their download never claims an embedded signature.
 async fn release_server_held_report(
     hasura_transaction: &Transaction<'_>,
     store: &dyn RevisionStore,
@@ -693,12 +700,60 @@ async fn release_server_held_report(
             format!("Signing request {} has no document", request.code),
         ));
     };
+    let embedded = approvals
+        .iter()
+        .filter(|approval| approval.document_signature.is_some())
+        .count();
+    let revisions =
+        list_document_revisions(hasura_transaction, tenant_id, event_id, request.id).await?;
+    let signed: Vec<_> = revisions
+        .iter()
+        .filter(|revision| revision.state == DocumentRevisionState::Signed)
+        .collect();
+    if (embedded != 0 && embedded != approvals.len()) || (embedded == 0 && !signed.is_empty()) {
+        return Err(refuse(
+            "mixed-signatures",
+            "This report has inconsistent embedded and detached signature evidence",
+        ));
+    }
+    let latest = match (embedded, signed.last()) {
+        (0, _) => None,
+        (count, Some(revision))
+            if count == signed.len()
+                && count == usize::try_from(request.required).unwrap_or(usize::MAX) =>
+        {
+            Some(*revision)
+        }
+        _ => {
+            return Err(refuse(
+                "signatures-missing",
+                "The report lacks a signed revision for each required approval",
+            ))
+        }
+    };
+    let result_sha256 = latest.map_or(sha256.as_str(), |revision| revision.sha256.as_str());
+    let revision = latest.map(|latest| latest.revision);
     if let (Some(released_at), Some(released)) = (release.released_at, &release.released) {
-        // Released before: the same result again.
+        // The execution result commits with the release. A result carrying
+        // this document's id attests what was actually published. Never
+        // infer an embedded signature for an already released document
+        // from the current revisions (an older worker could have released
+        // the base while upgrading).
+        if let Some(result) = request.execution_result.as_ref().filter(|result| {
+            result["document_id"]
+                .as_str()
+                .and_then(|id| Uuid::parse_str(id).ok())
+                == Some(released.document_id)
+        }) {
+            return Ok(result.clone());
+        }
         return Ok(json!({
             "document_id": released.document_id,
-            "sha256": sha256,
+            "sha256": latest.is_none().then_some(sha256),
+            "pdf_signatures_embedded": false,
             "released_at": released_at,
+            "protected": released.media_type == ENCRYPTED_MEDIA_TYPE
+                || release.release.encryption == ReleaseEncryption::ConfiguredPassword,
         }));
     }
     let mut ids: Vec<Uuid> = approvals
@@ -713,6 +768,7 @@ async fn release_server_held_report(
         .filter(|approval| {
             keys.iter().any(|key| {
                 Some(key.id) == approval.member_key_id
+                    && key.user_id == approval.user_id
                     && key.spki_sha256 == approval.spki_sha256
                     && verifies(
                         &key.public_point,
@@ -740,24 +796,91 @@ async fn release_server_held_report(
             ),
         ));
     }
-    let pdf = store
+    let base_pdf = store
         .load(hasura_transaction, tenant_id, event_id, document_id)
         .await?;
-    if sha256_hex(&pdf) != *sha256 {
+    if sha256_hex(&base_pdf) != *sha256 {
         return Err(refuse(
             "revision-changed",
-            "The signed document's bytes are not the signed ones",
+            "The base report's bytes are not the ones the approvals name",
         ));
     }
+    let pdf = if let Some(latest) = latest {
+        let id = latest
+            .document_id
+            .context("The signed revision has no document")?;
+        let pdf = store
+            .load(hasura_transaction, tenant_id, event_id, id)
+            .await?;
+        if sha256_hex(&pdf) != result_sha256 || !pdf.starts_with(&base_pdf) {
+            return Err(refuse("revision-changed", "The signed PDF's bytes changed"));
+        }
+        if let Err(error) =
+            check_member_pdf_signatures(&pdf, base_pdf.len(), sha256, &signed, approvals)
+        {
+            warn!(request_id = %request.id, "{error:#}");
+            return Err(refuse(
+                "signature-invalid",
+                "The report's embedded signatures do not match its approvals",
+            ));
+        }
+        pdf
+    } else {
+        base_pdf
+    };
 
     progress.reach_outside();
     let released = publish_release(hasura_transaction, publisher, request, release, &pdf).await?;
     Ok(json!({
         "document_id": released.document_id,
-        "sha256": sha256,
+        "sha256": result_sha256,
+        "revision": revision,
+        "pdf_signatures_embedded": latest.is_some(),
         "mail": release.release.email.is_some(),
         "protected": released.protected,
     }))
+}
+
+/// One incremental revision per approved member, in signature field order.
+/// Every revision must be an exact prefix of the final PDF, linked back to
+/// the base and signed by the recorded member. No bytes can follow the last
+/// revision, so nothing can supersede the signed content at release.
+fn check_member_pdf_signatures<'a>(
+    pdf: &[u8],
+    mut parent_len: usize,
+    mut parent_sha256: &'a str,
+    signed: &[&'a DocumentRevisionRow],
+    approvals: &[SigningApprovalRow],
+) -> Result<()> {
+    let fields = signature_fields(pdf)?;
+    anyhow::ensure!(
+        fields.len() == signed.len() && fields.iter().all(|field| field.signed),
+        "The report has unexpected PDF signature fields"
+    );
+    let mut users = HashSet::new();
+    for (field_index, &revision) in signed.iter().enumerate() {
+        let member = revision
+            .prepared_for_user
+            .as_deref()
+            .context("The PDF revision has no signer")?;
+        anyhow::ensure!(
+            users.insert(member)
+                && revision.field_index == Some(i32::try_from(field_index)?)
+                && revision.parent_sha256.as_deref() == Some(parent_sha256),
+            "The PDF signature revisions are inconsistent"
+        );
+        let approval = approvals
+            .iter()
+            .find(|approval| approval.user_id == member)
+            .context("No approval for the PDF revision's signer")?;
+        parent_len = verify_member_pdf_revision(pdf, parent_len, revision, approval)?;
+        parent_sha256 = revision.sha256.as_str();
+    }
+    anyhow::ensure!(
+        parent_len == pdf.len(),
+        "The PDF has bytes after the last signed revision"
+    );
+    Ok(())
 }
 
 /// What sending a released report's held e-mail did.

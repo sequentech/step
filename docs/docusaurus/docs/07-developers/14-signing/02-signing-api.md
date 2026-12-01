@@ -71,13 +71,21 @@ service with `SIGNING_HSM_URL`, `SIGNING_HSM_CA`, `SIGNING_HSM_CLIENT_CERT` and
 `SIGNING_HSM_CLIENT_KEY`; with no URL, `signingServerHeldSigning` answers `not-configured` and
 `signingApproveServerHeld` is `forbidden`.
 
-For a PDF, the canonical payload names its SHA-256 (`document_sha256`), so the key's
-signature covers those exact bytes. Harvest reads the PDF again before signing and refuses
-one whose SHA-256 isn't the request's. A PDF that server-held keys sign gets no embedded
-signature: it is released exactly as held, once its release finds each approval valid under
-its member's key and the PDF's SHA-256 unchanged. One PDF takes one kind of signature: after
-a certificate signed it, a server-held key is `invalid` with reason `document`, and so is a
-certificate after a server-held key. For a transmission, the payload names the EML's
+For a PDF, the canonical payload names the held PDF's SHA-256 (`document_sha256`).
+Harvest checks that hash, then the same member key also signs the detached CMS attributes
+for the next incremental PDF revision (purpose `step-signing-document`). This signature
+is the approval's `document_signature`, while the CMS and staff certificate are embedded
+in the PDF. Release verifies the recorded approvals and embedded revisions and reports
+`pdf_signatures_embedded: true` and the signed revision's SHA-256 only for the final PDF.
+Historical approvals that signed only the held report's hash remain separately recorded;
+their released PDFs are not labeled as embedded-signed PDFs, and an unfinished historical
+request must be regenerated to take new approvals. A PDF does not mix uploaded-certificate
+approvals with server-held ones. The intermediate signed PDFs are private to the signing
+service; the download serves the released document with its usual protections. On a
+rolling upgrade, update and drain old Windmill release workers before enabling PDF
+approvals in the new Harvest, so no old worker can release a new request's unsigned base.
+
+For a transmission, the payload names the EML's
 SHA-256 (`eml_sha256`), and the key also signs the EML bytes (purpose
 `step-signing-document`): that signature is the approval's `document_signature`, as on the
 certificate path, and the `SigningRequestSigned` entry's `document_signature.signature`.
