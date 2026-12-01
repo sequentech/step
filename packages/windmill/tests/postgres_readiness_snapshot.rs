@@ -32,7 +32,15 @@ use uuid::Uuid;
 use voting_crypto::signing::{SigningKey, VerificationKey};
 use voting_crypto::{RecordDeserialize, RecordSerialize};
 use windmill::domain::readiness::CheckKind;
+use sequent_core::election_config::companion::{
+    companion_events, CompanionEventsPolicy, CompanionRole,
+};
+use sequent_core::election_config::package_verify::{
+    CertificateIdentity, VerificationScheme, VerifiedPackage,
+};
+use windmill::postgres::configuration_packages::{companion_role_of_event, record_import};
 use windmill::postgres::voter_import::{complete_import_task, record_voter_import};
+use windmill::services::import::configuration_package::PackageMember;
 use windmill::services::audit_log::AuditActor;
 use windmill::services::electoral_log_board::{
     create_protocol_manager_keys, get_board_signing_key,
@@ -223,6 +231,76 @@ async fn imported_manifest(tx: &Transaction<'_>, ids: FixtureIds, revision: u64,
     let approvers = json!([{"subject":"CN=Fixture approver", "issuer":"CN=Fixture CA", "serial":"01", "fingerprint_sha256":"11".repeat(32)}]);
     let hash = sequent_core::election_config::manifest::sha256_hex(&manifest.to_bytes().unwrap());
     tx.execute("INSERT INTO sequent_backend.configuration_package (tenant_id, election_event_id, external_id, revision, manifest_sha256, manifest, signer_subject, signer_serial, signer_fingerprint, approvers) VALUES ($1, $2, 'approved-2028', $3, $4, $5, 'CN=Fixture signer', '02', $6, $7)", &[&ids.tenant, &ids.event, &i64::try_from(revision).unwrap(), &hash, &serde_json::to_value(&manifest).unwrap(), &"22".repeat(32), &approvers]).await.unwrap();
+}
+
+/// One package that creates both events, recorded as the importer records
+/// it: the same signed manifest, declaring its final test, under the
+/// configuration's external id for the official event and under the final
+/// test's own for the other.
+async fn paired_import(
+    tx: &Transaction<'_>,
+    official: FixtureIds,
+    final_test: FixtureIds,
+    revision: u64,
+    mut content: Content,
+) -> String {
+    content.companion_events =
+        companion_events(CompanionEventsPolicy::FinalTest, "approved-2028");
+    let manifest = Manifest {
+        format: ManifestFormat::V1,
+        configuration: ConfigurationRevision {
+            external_id: "approved-2028".into(),
+            name: "Approved configuration".into(),
+            revision,
+            previous: None,
+        },
+        content_sha256: content.sha256().unwrap(),
+        content,
+        approvals: vec![],
+        produced: Produced {
+            at: "2026-10-14T10:00:00Z".into(),
+            custodian: "Fixture custodian".into(),
+            key_label: "fixture".into(),
+            producer: Default::default(),
+        },
+        revocation_lists: vec![],
+        signing: None,
+    };
+    let identity = |subject: &str, serial: &str, byte: &str| CertificateIdentity {
+        subject: subject.into(),
+        issuer: "CN=Fixture CA".into(),
+        serial: serial.into(),
+        fingerprint_sha256: byte.repeat(32),
+        spki_sha256: byte.repeat(32),
+    };
+    let manifest_sha256 =
+        sequent_core::election_config::manifest::sha256_hex(&manifest.to_bytes().unwrap());
+    let package = VerifiedPackage {
+        scheme: VerificationScheme::Certificate,
+        manifest,
+        manifest_sha256: manifest_sha256.clone(),
+        signer: identity("CN=Fixture signer", "02", "22"),
+        approvers: vec![identity("CN=Fixture approver", "01", "11")],
+        members: vec![],
+        signer_id: None,
+        approver_ids: vec![],
+    };
+    for (ids, member) in [
+        (official, PackageMember::Official),
+        (final_test, PackageMember::Companion(CompanionRole::FinalTest)),
+    ] {
+        let chain_key = member.chain_key(&package.manifest).unwrap();
+        record_import(
+            tx,
+            &ids.tenant.to_string(),
+            &ids.event.to_string(),
+            &package,
+            &chain_key,
+        )
+        .await
+        .unwrap();
+    }
+    manifest_sha256
 }
 
 /// Store a genuine native signed seal, its immutable event-store guard and the
@@ -699,6 +777,106 @@ fn real_snapshot_requires_delivered_valid_receipt_and_current_full_census_withou
             passed.evidence.tested.sealed_boxes
         );
         assert_signed_report(&db, &key, &passed).await;
+
+        // The same pair as one package creates it: both events read one signed
+        // configuration, and the strict check passes on the same evidence.
+        tx.batch_execute("SAVEPOINT paired_package").await.unwrap();
+        let paired_manifest =
+            paired_import(&tx, official_ids, tested_ids, 10, official_content.clone()).await;
+        let paired = verify(
+            &tx,
+            &tenant_id,
+            &event_id,
+            &tested_event.to_string(),
+            &actor,
+        )
+        .await
+        .unwrap();
+        assert!(paired.passed, "{:#?}", paired.checks);
+        for configuration in [
+            paired.evidence.official.configuration.as_ref().unwrap(),
+            paired.evidence.tested.configuration.as_ref().unwrap(),
+        ] {
+            assert_eq!(configuration.external_id, "approved-2028");
+            assert_eq!(configuration.revision, 10);
+            assert_eq!(configuration.manifest_sha256, paired_manifest);
+        }
+        assert_signed_report(&db, &key, &paired).await;
+        assert_eq!(
+            companion_role_of_event(&tx, &tenant_id, &tested_event.to_string())
+                .await
+                .unwrap(),
+            Some(CompanionRole::FinalTest)
+        );
+        assert_eq!(
+            companion_role_of_event(&tx, &tenant_id, &event_id)
+                .await
+                .unwrap(),
+            None
+        );
+        // Nothing is relaxed for the pair: a final test whose registry no
+        // longer matches its certified voter file is refused like any other.
+        census
+            .execute(
+                "INSERT INTO user_entity VALUES ('tested-extra', $1, NULL)",
+                &[&tested_event.to_string()],
+            )
+            .await
+            .unwrap();
+        census
+            .execute(
+                "INSERT INTO user_attribute VALUES ('tested-extra', $1, $2)",
+                &[&AREA_ID_ATTR_NAME, &tested_area.to_string()],
+            )
+            .await
+            .unwrap();
+        let changed = verify(
+            &tx,
+            &tenant_id,
+            &event_id,
+            &tested_event.to_string(),
+            &actor,
+        )
+        .await
+        .unwrap();
+        census
+            .batch_execute(
+                "DELETE FROM user_attribute WHERE user_id = 'tested-extra'; \
+                 DELETE FROM user_entity WHERE id = 'tested-extra'",
+            )
+            .await
+            .unwrap();
+        assert!(!changed.passed);
+        assert!(changed
+            .checks
+            .iter()
+            .any(|check| check.kind == CheckKind::CertifiedVoters && !check.passed));
+        // Nor is the signed content: a final test recorded from another
+        // approved content is refused.
+        tx.execute(
+            "UPDATE sequent_backend.configuration_package SET manifest = jsonb_set(manifest, '{content_sha256}', to_jsonb($2::text)) WHERE election_event_id = $1 AND revision = 10",
+            &[&tested_event, &"ab".repeat(32)],
+        )
+        .await
+        .unwrap();
+        let tampered = verify(
+            &tx,
+            &tenant_id,
+            &event_id,
+            &tested_event.to_string(),
+            &actor,
+        )
+        .await
+        .unwrap();
+        assert!(!tampered.passed);
+        assert!(tampered
+            .checks
+            .iter()
+            .any(|check| check.kind == CheckKind::Configuration && !check.passed));
+        tx.batch_execute("ROLLBACK TO SAVEPOINT paired_package")
+            .await
+            .unwrap();
+
         // Real readiness entrypoint: the official event can be ready before
         // publishing anything, and the separately tested event still must
         // prove its own active publication and seals.

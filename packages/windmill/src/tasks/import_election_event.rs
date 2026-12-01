@@ -7,6 +7,7 @@ use crate::postgres::maintenance::vacuum_analyze_direct;
 use crate::services::audit_log::{stage, AdminAction, AdminChange, AuditActor, AuditObject};
 use crate::services::delete_election_event::drop_uncommitted_event_database;
 use crate::services::electoral_log::ElectoralLogAdminContext;
+use crate::services::import::configuration_package::PackageMember;
 use crate::services::import::import_users::ImportUsersPrivileges;
 use crate::services::import::rejection::problems_of;
 use crate::services::providers::transactions_provider::provide_hasura_transaction;
@@ -139,7 +140,7 @@ pub async fn execute(
 ) -> Result<()> {
     execute_with_package_snapshot(
         object,
-        election_event_id,
+        vec![(election_event_id, PackageMember::Standalone)],
         tenant_id,
         task_execution,
         None,
@@ -150,9 +151,13 @@ pub async fn execute(
 
 /// Only full-package Apply may pass its already-admitted original snapshot.
 /// It is not present on either of the serialized import task bodies.
+///
+/// Each of `events` is imported from the same document into its own event,
+/// in one transaction: a package's official event and the companions it
+/// declares exist together or not at all.
 pub(crate) async fn execute_with_package_snapshot(
     object: ImportElectionEventBody,
-    election_event_id: String,
+    events: Vec<(String, PackageMember)>,
     tenant_id: String,
     task_execution: TasksExecution,
     package_snapshot: Option<std::sync::Arc<[u8]>>,
@@ -160,39 +165,48 @@ pub(crate) async fn execute_with_package_snapshot(
         std::sync::Arc<crate::services::import::configuration_package_messaging::PackageMessaging>,
     >,
 ) -> Result<()> {
+    if events.is_empty() {
+        return Err("an import needs at least one event".into());
+    }
     // What the import left out, with its reason, for the task's log.
     let notes = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let result = provide_hasura_transaction(|hasura_transaction| {
         let object = object.clone();
         let tenant_id = tenant_id.clone();
-        let election_event_id = election_event_id.clone();
+        let events = events.clone();
         let notes = notes.clone();
         let package_snapshot = package_snapshot.clone();
         let package_messaging = package_messaging.clone();
 
         Box::pin(async move {
-            let imported = import_election_event_service::process_document(
-                hasura_transaction,
-                object.clone(),
-                election_event_id.clone(),
-                tenant_id.clone(),
-                package_snapshot.as_deref(),
-                package_messaging.as_deref(),
-            )
-            .await?;
-            let name = imported_name(hasura_transaction, &tenant_id, &election_event_id).await?;
-            stage(
-                hasura_transaction,
-                &imported_entry(
-                    &object,
-                    &tenant_id,
-                    &election_event_id,
-                    name.as_deref(),
-                    &imported,
-                )?,
-            )
-            .await?;
-            *notes.lock().unwrap_or_else(|e| e.into_inner()) = imported.notes;
+            let mut collected = Vec::new();
+            for (election_event_id, member) in &events {
+                let imported = import_election_event_service::process_document(
+                    hasura_transaction,
+                    object.clone(),
+                    election_event_id.clone(),
+                    tenant_id.clone(),
+                    package_snapshot.as_deref(),
+                    package_messaging.as_deref(),
+                    *member,
+                )
+                .await?;
+                let name =
+                    imported_name(hasura_transaction, &tenant_id, election_event_id).await?;
+                stage(
+                    hasura_transaction,
+                    &imported_entry(
+                        &object,
+                        &tenant_id,
+                        election_event_id,
+                        name.as_deref(),
+                        &imported,
+                    )?,
+                )
+                .await?;
+                collected.extend(imported.notes);
+            }
+            *notes.lock().unwrap_or_else(|e| e.into_inner()) = collected;
             Ok(())
         })
     })
@@ -219,7 +233,9 @@ pub(crate) async fn execute_with_package_snapshot(
         }
         Err(error) => {
             let err_str = format!("Error processing election event document: {error:#}");
-            drop_uncommitted_event_database(&tenant_id, &election_event_id).await;
+            for (election_event_id, _) in &events {
+                drop_uncommitted_event_database(&tenant_id, election_event_id).await;
+            }
             let _ = match problems_of(error) {
                 Some(problems) => {
                     update_fail_with_problems(&task_execution, &err_str, &problems).await

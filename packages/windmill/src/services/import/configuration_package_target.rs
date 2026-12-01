@@ -18,9 +18,10 @@ use super::configuration_package_sections::{
     read_group_roles, role_changes, tenant_configuration_changes, tenant_settings_changes,
     trustee_changes, ExistingAdmin,
 };
+use super::configuration_package::PackageMember;
 use super::configuration_package_sections::{
     admission_problem, carries_messaging, census_usernames, event_document, messaging_problem,
-    trustee_reference_problems, EventState,
+    paired_event_changes, trustee_reference_problems, EventState, PairedEvent,
 };
 use crate::postgres::election_event::get_election_event_by_id_if_exist;
 use crate::postgres::keycloak_realm::{realm_usernames, user_groups};
@@ -109,6 +110,67 @@ pub fn derived_event_id(tenant_id: &str, package_sha256: &str) -> String {
     uuid::Builder::from_random_bytes(bytes)
         .into_uuid()
         .to_string()
+}
+
+/// A companion event's id on this tenant: derived like the official event's,
+/// and apart from it by the companion's role.
+pub fn derived_companion_event_id(
+    tenant_id: &str,
+    package_sha256: &str,
+    role: sequent_core::election_config::companion::CompanionRole,
+) -> String {
+    derived_event_id(tenant_id, &format!("{package_sha256}\n{}", role.as_str()))
+}
+
+/// One event the event section imports: its id, how its package is admitted
+/// and recorded, and the external id it is stored under when that is not
+/// the one its document carries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventMember {
+    pub event_id: String,
+    pub member: PackageMember,
+    pub external_id: Option<String>,
+}
+
+/// The events a delivery's event section imports, official first: the
+/// configuration's own event and each companion its signed content
+/// declares, or the one event of a package that declares none.
+pub fn event_members(
+    tenant_id: &str,
+    package_sha256: &str,
+    verified: Option<&sequent_core::election_config::package_verify::VerifiedPackage>,
+) -> Vec<EventMember> {
+    let official = derived_event_id(tenant_id, package_sha256);
+    let companions = verified
+        .map(|package| package.manifest.content.companion_events.as_slice())
+        .unwrap_or_default();
+    if companions.is_empty() {
+        return vec![EventMember {
+            event_id: official,
+            member: PackageMember::Standalone,
+            external_id: None,
+        }];
+    }
+    let mut members = vec![EventMember {
+        event_id: official,
+        member: PackageMember::Official,
+        external_id: verified.map(|package| package.manifest.configuration.external_id.clone()),
+    }];
+    members.extend(companions.iter().map(|companion| EventMember {
+        event_id: derived_companion_event_id(tenant_id, package_sha256, companion.role),
+        member: PackageMember::Companion(companion.role),
+        external_id: Some(companion.external_id.clone()),
+    }));
+    members
+}
+
+impl EventMember {
+    fn role(&self) -> &'static str {
+        match self.member {
+            PackageMember::Companion(role) => role.as_str(),
+            PackageMember::Standalone | PackageMember::Official => "official",
+        }
+    }
 }
 
 pub struct PlatformTarget {
@@ -280,12 +342,6 @@ impl PlatformTarget {
         let Some(verified) = admitted else {
             return Ok(None);
         };
-        if let Some(problem) = super::configuration_package_sections::companion_admission_problem(
-            &verified.manifest.content.companion_events,
-            &verified.manifest.configuration.external_id,
-        ) {
-            return Ok(Some(format!("{}: {}", problem.path, problem.message)));
-        }
         if recheck == Recheck::Readmit {
             let bytes = self
                 .context
@@ -324,21 +380,32 @@ impl PlatformTarget {
                 }
             }
         }
-        let last = crate::postgres::configuration_packages::last_import_with_event(
-            &transaction,
+        let imported_by_this_run = self
+            .event_imported_by_this_run
+            .load(std::sync::atomic::Ordering::SeqCst);
+        // Every event the package creates keeps its own revision chain, and
+        // each is admitted on it exactly as a single event is.
+        for member in event_members(
             &self.context.tenant_id,
-            &verified.manifest.configuration.external_id,
-        )
-        .await?;
-        let event_id = derived_event_id(&self.context.tenant_id, &self.context.package_sha256);
-        if is_browser_verified(verified) {
-            return Ok(
+            &self.context.package_sha256,
+            Some(verified),
+        ) {
+            let chain_key = match member.member.chain_key(&verified.manifest) {
+                Ok(chain_key) => chain_key,
+                Err(problem) => return Ok(Some(format!("{}: {}", problem.path, problem.message))),
+            };
+            let last = crate::postgres::configuration_packages::last_import_with_event(
+                &transaction,
+                &self.context.tenant_id,
+                &chain_key,
+            )
+            .await?;
+            let event_id = member.event_id;
+            let blocker = if is_browser_verified(verified) {
                 match freshness(verified, last.as_ref().map(|(last, _)| last)) {
                     Ok(Freshness::New) => None,
                     Ok(Freshness::AlreadyImported)
-                        if self
-                            .event_imported_by_this_run
-                            .load(std::sync::atomic::Ordering::SeqCst)
+                        if imported_by_this_run
                             && last
                                 .as_ref()
                                 .is_some_and(|(_, imported)| imported == &event_id) =>
@@ -350,19 +417,23 @@ impl PlatformTarget {
                             .into(),
                     ),
                     Err(problem) => Some(format!("{}: {}", problem.path, problem.message)),
-                },
-            );
+                }
+            } else {
+                admission_problem(
+                    last.as_ref().map(|(last, imported_into)| {
+                        (freshness(verified, Some(last)), imported_into.as_str())
+                    }),
+                    &event_id,
+                    verified.manifest.format,
+                    verified.manifest.configuration.revision,
+                    imported_by_this_run,
+                )
+            };
+            if blocker.is_some() {
+                return Ok(blocker);
+            }
         }
-        Ok(admission_problem(
-            last.as_ref().map(|(last, imported_into)| {
-                (freshness(verified, Some(last)), imported_into.as_str())
-            }),
-            &event_id,
-            verified.manifest.format,
-            verified.manifest.configuration.revision,
-            self.event_imported_by_this_run
-                .load(std::sync::atomic::Ordering::SeqCst),
-        ))
+        Ok(None)
     }
 
     async fn tenant(&self) -> Result<sequent_core::types::hasura::core::Tenant> {
@@ -790,28 +861,79 @@ impl PlatformTarget {
                         BTreeSet::new()
                     }
                 };
-                let exists = get_election_event_by_id_if_exist(
-                    &transaction,
+                let members = event_members(
                     &self.context.tenant_id,
-                    &event_id,
-                )
-                .await?
-                .is_some();
+                    &self.context.package_sha256,
+                    self.context.verified.as_deref(),
+                );
                 let mut keycloak: DbClient = get_keycloak_pool().await.get().await?;
                 let keycloak = keycloak.transaction().await?;
-                let voters = realm_usernames(
-                    &keycloak,
-                    &get_event_realm(&self.context.tenant_id, &event_id),
-                )
-                .await?;
-                let state = match (exists, voters) {
-                    (true, voters) => EventState::Present {
-                        voters: voters.unwrap_or_default(),
-                    },
-                    (false, Some(_)) => EventState::RealmOnly,
-                    (false, None) => EventState::Absent,
+                let mut states = Vec::with_capacity(members.len());
+                for member in &members {
+                    let exists = get_election_event_by_id_if_exist(
+                        &transaction,
+                        &self.context.tenant_id,
+                        &member.event_id,
+                    )
+                    .await?
+                    .is_some();
+                    let voters = realm_usernames(
+                        &keycloak,
+                        &get_event_realm(&self.context.tenant_id, &member.event_id),
+                    )
+                    .await?;
+                    states.push(match (exists, voters) {
+                        (true, voters) => EventState::Present {
+                            voters: voters.unwrap_or_default(),
+                        },
+                        (false, Some(_)) => EventState::RealmOnly,
+                        (false, None) => EventState::Absent,
+                    });
+                }
+                let mut preview = match (members.as_slice(), states.as_slice()) {
+                    ([single], [state]) => {
+                        event_changes(&single.event_id, state, &census, problems)
+                    }
+                    _ => {
+                        let tenant = uuid::Uuid::parse_str(&self.context.tenant_id)?;
+                        for member in &members {
+                            let (PackageMember::Companion(_), Some(external_id)) =
+                                (member.member, member.external_id.as_ref())
+                            else {
+                                continue;
+                            };
+                            // The companion is found by this id, so no other
+                            // event may already carry it.
+                            let taken = transaction
+                                .query(
+                                    "SELECT id::text FROM sequent_backend.election_event
+                                     WHERE tenant_id = $1 AND external_id = $2 AND id::text <> $3",
+                                    &[&tenant, external_id, &member.event_id],
+                                )
+                                .await?;
+                            for row in taken {
+                                let other: String = row.get(0);
+                                problems.push(format!(
+                                    "event {other} already has the external id '{external_id}' \
+                                     that this package's {} event is created with; rename or \
+                                     remove it before applying",
+                                    member.role()
+                                ));
+                            }
+                        }
+                        let paired: Vec<PairedEvent> = members
+                            .iter()
+                            .zip(states)
+                            .map(|(member, state)| PairedEvent {
+                                event_id: member.event_id.clone(),
+                                external_id: member.external_id.clone().unwrap_or_default(),
+                                role: member.role(),
+                                state,
+                            })
+                            .collect();
+                        paired_event_changes(&paired, &census, problems)
+                    }
                 };
-                let mut preview = event_changes(&event_id, &state, &census, problems);
                 if let Some(change) = preview.changes.get_mut(0) {
                     if !warnings.is_empty() {
                         change["warnings"] = json!(warnings);
@@ -1287,6 +1409,11 @@ impl PackageTarget for PlatformTarget {
                     }
                 };
                 let task = self.task(task_id).await?;
+                let members = event_members(
+                    &self.context.tenant_id,
+                    &self.context.package_sha256,
+                    self.context.verified.as_deref(),
+                );
                 let event_id =
                     derived_event_id(&self.context.tenant_id, &self.context.package_sha256);
                 let mut body = self.context.event_import.clone();
@@ -1297,7 +1424,10 @@ impl PackageTarget for PlatformTarget {
                 body.sha256 = None;
                 let ran = crate::tasks::import_election_event::execute_with_package_snapshot(
                     body,
-                    event_id.clone(),
+                    members
+                        .iter()
+                        .map(|member| (member.event_id.clone(), member.member))
+                        .collect(),
                     self.context.tenant_id.clone(),
                     task.clone(),
                     protected_snapshot,
@@ -1308,6 +1438,20 @@ impl PackageTarget for PlatformTarget {
                 self.event_imported_by_this_run
                     .store(true, std::sync::atomic::Ordering::SeqCst);
                 submission.detail["electionEventId"] = json!(event_id);
+                let companions: Vec<Value> = members
+                    .iter()
+                    .filter(|member| matches!(member.member, PackageMember::Companion(_)))
+                    .map(|member| {
+                        json!({
+                            "electionEventId": member.event_id,
+                            "externalId": member.external_id,
+                            "role": member.role(),
+                        })
+                    })
+                    .collect();
+                if !companions.is_empty() {
+                    submission.detail["companionEvents"] = json!(companions);
+                }
                 Ok(submission)
             }
         }
@@ -1347,6 +1491,92 @@ mod tests {
         ] {
             assert_eq!(portable_blocker(&anyhow!(reason)), reason);
         }
+    }
+
+    fn verified(companions: serde_json::Value) -> sequent_core::election_config::package_verify::VerifiedPackage {
+        use sequent_core::election_config::package_verify::{CertificateIdentity, VerificationScheme, VerifiedPackage};
+        VerifiedPackage {
+            scheme: VerificationScheme::Certificate,
+            manifest: serde_json::from_value(json!({
+                "format": "sequent.configuration-manifest/1",
+                "configuration": {"external_id": "ov-2028", "name": "Election", "revision": 3, "previous": null},
+                "content_sha256": "cd".repeat(32),
+                "content": {"files": [], "ballot_designs": [], "reports": [], "companion_events": companions},
+                "approvals": [],
+                "produced": {"at": "2026-10-17T00:00:00Z", "custodian": "Custodian", "key_label": "configuration", "producer": {}}
+            }))
+            .unwrap(),
+            manifest_sha256: "ab".repeat(32),
+            signer: CertificateIdentity {
+                subject: "Signer".into(),
+                issuer: "Issuer".into(),
+                serial: "1".into(),
+                fingerprint_sha256: "ef".repeat(32),
+                spki_sha256: "12".repeat(32),
+            },
+            approvers: vec![],
+            members: vec![],
+            signer_id: None,
+            approver_ids: vec![],
+        }
+    }
+
+    #[test]
+    fn a_package_without_companions_imports_its_one_event_as_before() {
+        for package in [None, Some(verified(json!([])))] {
+            assert_eq!(
+                event_members("t1", "aaaa", package.as_ref()),
+                vec![EventMember {
+                    event_id: derived_event_id("t1", "aaaa"),
+                    member: PackageMember::Standalone,
+                    external_id: None,
+                }]
+            );
+        }
+    }
+
+    #[test]
+    fn a_paired_package_imports_the_official_event_and_its_final_test_apart() {
+        use sequent_core::election_config::companion::CompanionRole;
+        let package = verified(json!([{"role": "final-test", "external_id": "ov-2028-tfl"}]));
+        let members = event_members("t1", "aaaa", Some(&package));
+        assert_eq!(
+            members,
+            vec![
+                EventMember {
+                    event_id: derived_event_id("t1", "aaaa"),
+                    member: PackageMember::Official,
+                    external_id: Some("ov-2028".into()),
+                },
+                EventMember {
+                    event_id: derived_companion_event_id("t1", "aaaa", CompanionRole::FinalTest),
+                    member: PackageMember::Companion(CompanionRole::FinalTest),
+                    external_id: Some("ov-2028-tfl".into()),
+                },
+            ]
+        );
+        assert_eq!(members[0].role(), "official");
+        assert_eq!(members[1].role(), "final-test");
+    }
+
+    #[test]
+    fn the_final_test_id_is_stable_distinct_from_the_official_and_a_valid_v4() {
+        use sequent_core::election_config::companion::CompanionRole;
+        let final_test = derived_companion_event_id("t1", "aaaa", CompanionRole::FinalTest);
+        assert_eq!(
+            final_test,
+            derived_companion_event_id("t1", "aaaa", CompanionRole::FinalTest)
+        );
+        assert_ne!(final_test, derived_event_id("t1", "aaaa"));
+        assert_ne!(
+            final_test,
+            derived_companion_event_id("t2", "aaaa", CompanionRole::FinalTest)
+        );
+        assert_ne!(
+            final_test,
+            derived_companion_event_id("t1", "bbbb", CompanionRole::FinalTest)
+        );
+        assert!(sequent_core::services::uuid_validation::parse_uuid_v4(&final_test).is_ok());
     }
 
     #[test]

@@ -16,6 +16,9 @@ use sequent_core::election_config::package_verify::{
     already_imported, crls_from_pem, importable_member, Admission, ConfigurationSigning, Freshness,
     VerifiedPackage, CONFIGURATION_SIGNING_SETTING,
 };
+use sequent_core::election_config::companion::{companion_of, CompanionRole};
+use sequent_core::election_config::manifest::Manifest;
+use sequent_core::election_config::problem::{Code, Problem};
 use sequent_core::election_config::Rejected;
 use tempfile::NamedTempFile;
 use tracing::{info, instrument};
@@ -32,6 +35,68 @@ use electoral_log::messages::newtypes::{
 };
 
 const WHAT: &str = "configuration package";
+
+/// Which event of a signed configuration an import creates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackageMember {
+    /// The package on its own, as every import before companion events. A
+    /// package that declares companions is refused this way: its official
+    /// event would be imported without them.
+    Standalone,
+    /// The configuration's own event, imported in the same transaction as
+    /// every companion the package declares.
+    Official,
+    /// A companion the signed content declares, imported beside the official
+    /// event from the same verified manifest.
+    Companion(CompanionRole),
+}
+
+impl PackageMember {
+    /// The external id this member's import is recorded under, and whose
+    /// last imported revision it must be newer than: the configuration's own
+    /// for its event, the declared companion's for a companion. The signed
+    /// manifest is the same for both; only the record's key differs, so each
+    /// event keeps a revision chain of its own.
+    pub fn chain_key(self, manifest: &Manifest) -> Result<String, Problem> {
+        let configuration = &manifest.configuration.external_id;
+        let companions = &manifest.content.companion_events;
+        match self {
+            PackageMember::Standalone => {
+                match super::configuration_package_sections::companion_admission_problem(
+                    companions,
+                    configuration,
+                ) {
+                    Some(problem) => Err(problem),
+                    None => Ok(configuration.clone()),
+                }
+            }
+            PackageMember::Official => Ok(configuration.clone()),
+            PackageMember::Companion(role) => companion_of(companions, role)
+                .map(|companion| companion.external_id.clone())
+                .ok_or_else(|| {
+                    Problem::error(
+                        Code::InvalidValue,
+                        "manifest.content.companion_events",
+                        format!(
+                            "configuration '{configuration}' declares no {} companion event",
+                            role.as_str()
+                        ),
+                    )
+                    .id("package.companion-not-declared")
+                    .detail("role", role.as_str())
+                }),
+        }
+    }
+
+    /// The external id the imported event is stored with, where it differs
+    /// from the one its document carries: a companion's own.
+    pub fn stored_external_id(self, manifest: &Manifest) -> Result<Option<String>, Problem> {
+        match self {
+            PackageMember::Companion(_) => self.chain_key(manifest).map(Some),
+            PackageMember::Standalone | PackageMember::Official => Ok(None),
+        }
+    }
+}
 
 /// The tenant's `configuration_signing` setting, if it has one.
 pub async fn tenant_setting(
@@ -51,13 +116,15 @@ pub async fn tenant_setting(
         .transpose()
 }
 
-/// Admits the file at `temp_file`: returns the file the importer reads (the
-/// package's importable archive, for a package) and the verified package.
+/// Admits the file at `temp_file` as `member`: returns the file the importer
+/// reads (the package's importable archive, for a package) and the verified
+/// package.
 #[instrument(skip(hasura_transaction, temp_file), err)]
 pub async fn admit_document(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     temp_file: NamedTempFile,
+    member: PackageMember,
 ) -> Result<(NamedTempFile, Option<Box<VerifiedPackage>>)> {
     let bytes = std::fs::read(temp_file.path()).context("could not read the uploaded file")?;
     // One import per tenant at a time, from here until the importer records
@@ -79,7 +146,14 @@ pub async fn admit_document(
         chrono::Utc::now(),
         &policy,
     ) {
-        Ok(Admission::Unsigned) => return Ok((temp_file, None)),
+        Ok(Admission::Unsigned) if member == PackageMember::Standalone => {
+            return Ok((temp_file, None))
+        }
+        Ok(Admission::Unsigned) => {
+            return Err(anyhow!(
+                "an event paired with others is imported only from a signed configuration package"
+            ))
+        }
         Ok(Admission::Verified(verified)) => verified,
         Err(report) => return Err(anyhow::Error::new(Rejected::new(WHAT, report))),
     };
@@ -87,18 +161,10 @@ pub async fn admit_document(
     let configuration = &verified.manifest.configuration;
     // Before anything is read under its chain key: a package that also
     // creates a companion event is never imported as its official event alone.
-    if let Some(problem) = super::configuration_package_sections::companion_admission_problem(
-        &verified.manifest.content.companion_events,
-        &configuration.external_id,
-    ) {
-        return Err(reject(WHAT, problem));
-    }
-    let last = configuration_packages::last_import(
-        hasura_transaction,
-        tenant_id,
-        &configuration.external_id,
-    )
-    .await?;
+    let chain_key = member
+        .chain_key(&verified.manifest)
+        .map_err(|problem| reject(WHAT, problem))?;
+    let last = configuration_packages::last_import(hasura_transaction, tenant_id, &chain_key).await?;
     match freshness(&verified, last.as_ref()) {
         Ok(Freshness::New) => {}
         Ok(Freshness::AlreadyImported) => {
@@ -113,6 +179,7 @@ pub async fn admit_document(
     importable.flush()?;
     info!(
         external_id = %configuration.external_id,
+        chain_key = %chain_key,
         revision = configuration.revision,
         manifest_sha256 = %verified.manifest_sha256,
         "verified configuration package"
@@ -170,19 +237,25 @@ fn import_log_details(package: &VerifiedPackage) -> ConfigurationPackageImportDe
     }
 }
 
-/// Records an imported package and keeps the revocation lists it carried,
-/// so a revoked key's packages are refused from now on.
+/// Records an imported package as `member`, under its chain key, and keeps
+/// the revocation lists it carried, so a revoked key's packages are refused
+/// from now on.
 pub async fn record(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     election_event_id: &str,
     package: &VerifiedPackage,
+    member: PackageMember,
 ) -> Result<()> {
+    let chain_key = member
+        .chain_key(&package.manifest)
+        .map_err(|problem| reject(WHAT, problem))?;
     configuration_packages::record_import(
         hasura_transaction,
         tenant_id,
         election_event_id,
         package,
+        &chain_key,
     )
     .await?;
     let mut lists = Vec::new();
@@ -234,6 +307,87 @@ mod tests {
         assert_eq!(details.package.manifest_sha256, "ab".repeat(32));
         assert_eq!(details.package.external_id, "approved-configuration");
         assert_eq!(details.package.revision, 9);
+    }
+
+    fn manifest(companions: serde_json::Value) -> Manifest {
+        serde_json::from_value(serde_json::json!({
+            "format": "sequent.configuration-manifest/1",
+            "configuration": {"external_id": "ov-2028", "name": "Election", "revision": 3, "previous": null},
+            "content_sha256": "cd".repeat(32),
+            "content": {"files": [], "ballot_designs": [], "reports": [], "companion_events": companions},
+            "approvals": [],
+            "produced": {"at": "2026-10-17T00:00:00Z", "custodian": "Custodian", "key_label": "configuration", "producer": {}}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn each_member_of_a_paired_package_is_recorded_under_its_own_external_id() {
+        let paired = manifest(serde_json::json!([
+            {"role": "final-test", "external_id": "ov-2028-tfl"}
+        ]));
+        assert_eq!(
+            PackageMember::Official.chain_key(&paired).unwrap(),
+            "ov-2028"
+        );
+        assert_eq!(
+            PackageMember::Companion(CompanionRole::FinalTest)
+                .chain_key(&paired)
+                .unwrap(),
+            "ov-2028-tfl"
+        );
+        assert_eq!(
+            PackageMember::Companion(CompanionRole::FinalTest)
+                .stored_external_id(&paired)
+                .unwrap()
+                .as_deref(),
+            Some("ov-2028-tfl")
+        );
+        assert_eq!(
+            PackageMember::Official.stored_external_id(&paired).unwrap(),
+            None
+        );
+        assert_eq!(
+            crate::postgres::configuration_packages::companion_role(&paired, "ov-2028-tfl"),
+            Some(CompanionRole::FinalTest)
+        );
+        assert_eq!(
+            crate::postgres::configuration_packages::companion_role(&paired, "ov-2028"),
+            None
+        );
+    }
+
+    #[test]
+    fn a_paired_package_is_never_imported_as_its_official_event_alone() {
+        let paired = manifest(serde_json::json!([
+            {"role": "final-test", "external_id": "ov-2028-tfl"}
+        ]));
+        let refused = PackageMember::Standalone.chain_key(&paired).unwrap_err();
+        assert_eq!(refused.id.as_deref(), Some("package.companions-unsupported"));
+    }
+
+    #[test]
+    fn a_companion_the_package_does_not_declare_is_refused() {
+        let single = manifest(serde_json::json!([]));
+        assert_eq!(
+            PackageMember::Standalone.chain_key(&single).unwrap(),
+            "ov-2028"
+        );
+        assert_eq!(
+            PackageMember::Standalone.stored_external_id(&single).unwrap(),
+            None
+        );
+        let refused = PackageMember::Companion(CompanionRole::FinalTest)
+            .chain_key(&single)
+            .unwrap_err();
+        assert_eq!(refused.id.as_deref(), Some("package.companion-not-declared"));
+        assert!(PackageMember::Companion(CompanionRole::FinalTest)
+            .stored_external_id(&single)
+            .is_err());
+        assert_eq!(
+            crate::postgres::configuration_packages::companion_role(&single, "ov-2028"),
+            None
+        );
     }
 
     #[test]

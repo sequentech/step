@@ -54,8 +54,18 @@ import {
     type RehearsalVerdict,
 } from "@/services/readinessRehearsal"
 
-type Event = Pick<Sequent_Backend_Election_Event, "id" | "presentation">
+type Event = Pick<Sequent_Backend_Election_Event, "id" | "presentation" | "external_id">
 type TestedEvent = GetReadinessEventsQuery["sequent_backend_election_event"][number]
+
+/** The configuration's external id followed by this names its final test. */
+export const FINAL_TEST_EXTERNAL_ID_SUFFIX = "-tfl"
+
+/** The final test imported together with the official event, if any. */
+export const finalTestOf = (event: Event, options: TestedEvent[]): TestedEvent | null => {
+    if (!event.external_id) return null
+    const externalId = `${event.external_id}${FINAL_TEST_EXTERNAL_ID_SUFFIX}`
+    return options.find((option) => option.external_id === externalId) ?? null
+}
 
 /** The server's own message for a check that could not be completed. */
 const serverMessage = (errors: unknown): string | null => {
@@ -93,7 +103,8 @@ export function ReadinessDialog({
     const {t, i18n} = useTranslation()
     const alias = useAliasRenderer()
     const refresh = useRefresh()
-    const [tested, setTested] = useState<TestedEvent | null>(null)
+    // Undefined until an event is chosen: production checks start from the final test.
+    const [chosen, setTested] = useState<TestedEvent | null | undefined>(undefined)
     const [comparison, setComparison] = useState<ReadinessComparison>("production")
     const [report, setReport] = useState<IReadinessReport | null>(null)
     const [rehearsal, setRehearsal] = useState<IRehearsalReport | null>(null)
@@ -123,7 +134,14 @@ export function ReadinessDialog({
         setFailureDetail(null)
     }
     const eventLabel = (option: TestedEvent) =>
-        `${alias(option)} · ${option.id}${option.is_archived ? ` · ${t("readiness.archived")}` : ""}`
+        [
+            alias(option),
+            option.external_id,
+            option.id,
+            option.is_archived ? t("readiness.archived") : null,
+        ]
+            .filter(Boolean)
+            .join(" · ")
     const collator = new Intl.Collator(i18n.language, {numeric: true, sensitivity: "base"})
     const options = (data?.sequent_backend_election_event ?? [])
         .filter((option) => option.id !== event.id)
@@ -132,6 +150,8 @@ export function ReadinessDialog({
                 collator.compare(alias(left), alias(right)) ||
                 String(left.id).localeCompare(String(right.id))
         )
+    const tested =
+        chosen === undefined ? (comparison === "production" ? finalTestOf(event, options) : null) : chosen
 
     const run = async () => {
         if (!tested || tested.id === event.id || pending || loading || error) return
@@ -241,6 +261,9 @@ export function ReadinessDialog({
                                 : t(`readiness.rehearsal.roles.${currentRole}`)}
                         </Typography>
                         <Typography>{alias(event)}</Typography>
+                        {event.external_id && (
+                            <Typography variant="body2">{event.external_id}</Typography>
+                        )}
                         <Typography variant="body2">{event.id}</Typography>
                     </Box>
                     <Autocomplete

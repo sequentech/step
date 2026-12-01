@@ -1215,3 +1215,75 @@ fn a_package_declaring_companions_is_refused_until_the_importer_creates_them() {
         problem.message
     );
 }
+
+fn paired(official: EventState, final_test: EventState) -> Vec<PairedEvent> {
+    vec![
+        PairedEvent {
+            event_id: "official-id".into(),
+            external_id: "ov-2028".into(),
+            role: "official",
+            state: official,
+        },
+        PairedEvent {
+            event_id: "final-test-id".into(),
+            external_id: "ov-2028-tfl".into(),
+            role: "final-test",
+            state: final_test,
+        },
+    ]
+}
+
+#[test]
+fn a_paired_package_previews_both_events_and_applies_them_only_together() {
+    let census: BTreeSet<String> = ["ada".to_string(), "bob".to_string()].into();
+    let absent = paired_event_changes(
+        &paired(EventState::Absent, EventState::Absent),
+        &census,
+        vec![],
+    );
+    assert!(absent.needs_apply);
+    assert!(absent.blockers.is_empty(), "{:?}", absent.blockers);
+    assert_eq!(
+        absent.changes,
+        json!([
+            {"electionEventId": "official-id", "action": "import", "censusSize": 2,
+             "externalId": "ov-2028", "role": "official"},
+            {"electionEventId": "final-test-id", "action": "import", "censusSize": 2,
+             "externalId": "ov-2028-tfl", "role": "final-test"},
+        ])
+    );
+
+    let present = || EventState::Present {
+        voters: census.clone(),
+    };
+    let converged = paired_event_changes(&paired(present(), present()), &census, vec![]);
+    assert!(!converged.needs_apply);
+    assert!(converged.blockers.is_empty(), "{:?}", converged.blockers);
+
+    // One event without the other is never completed or recreated here.
+    for half in [
+        paired(present(), EventState::Absent),
+        paired(EventState::Absent, present()),
+    ] {
+        let preview = paired_event_changes(&half, &census, vec![]);
+        assert!(!preview.needs_apply);
+        assert_eq!(preview.blockers.len(), 1, "{:?}", preview.blockers);
+        assert!(
+            preview.blockers[0].contains("only some of them exist"),
+            "{}",
+            preview.blockers[0]
+        );
+    }
+
+    let stopped = paired_event_changes(
+        &paired(EventState::Absent, EventState::RealmOnly),
+        &census,
+        vec!["the event would be refused".into()],
+    );
+    assert!(!stopped.needs_apply);
+    assert!(stopped.blockers.iter().any(|b| b == "the event would be refused"));
+    assert!(stopped
+        .blockers
+        .iter()
+        .any(|b| b.contains("realm of event final-test-id exists without the event")));
+}
