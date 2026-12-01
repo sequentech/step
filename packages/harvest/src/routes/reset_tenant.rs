@@ -126,10 +126,14 @@ fn may_delete_tenants(claims: &JwtClaims) -> bool {
 }
 
 /// What an admin without `TENANT_DELETE` sees of a reset that deletes other
-/// tenants: a refusal, and not those tenants.
+/// tenants: a refusal, and nothing of those tenants, their refusals
+/// (which name them) included.
 fn without_tenant_deletion(mut preview: Preview) -> Preview {
     if !preview.tenants_to_delete.is_empty() {
         preview.tenants_to_delete.clear();
+        preview
+            .refusals
+            .retain(|refusal| !matches!(refusal, Refusal::OtherTenant { .. }));
         preview.refusals.push(Refusal::MissingPermission {
             permission: Permissions::TENANT_DELETE.to_string(),
         });
@@ -255,18 +259,18 @@ pub async fn reset_tenant_f(
     // Its refusals include the super-admin tenant's while other tenants
     // exist, which the claim checks again.
     let preview = tenant_reset::preview(&tenant_id).await.map_err(internal)?;
-    let blocking = blocking_refusals(&preview.refusals, erase_ballots);
-    if !blocking.is_empty() {
-        return Err((
-            Status::Conflict,
-            serde_json::to_string(&blocking).map_err(internal)?,
-        ));
-    }
     if !preview.tenants_to_delete.is_empty() && !may_delete_tenants(&claims) {
         return Err((
             Status::Forbidden,
             "Deleting the other tenants needs the tenant deletion permission"
                 .to_string(),
+        ));
+    }
+    let blocking = blocking_refusals(&preview.refusals, erase_ballots);
+    if !blocking.is_empty() {
+        return Err((
+            Status::Conflict,
+            serde_json::to_string(&blocking).map_err(internal)?,
         ));
     }
     let Some(delete_tenants) = confirmed_tenants_to_delete(
@@ -385,7 +389,17 @@ mod tests {
             rows: Default::default(),
             cast_ballots: 0,
             sealed_ballots: 0,
-            refusals: vec![],
+            refusals: vec![
+                Refusal::OtherTenant {
+                    tenant_id: "a".into(),
+                    slug: "alpha".into(),
+                    refusal: Box::new(Refusal::TaskRunning {
+                        task_id: "t".into(),
+                        name: "export".into(),
+                    }),
+                },
+                Refusal::NoBaseline,
+            ],
             erase_ballots_phrase: ERASE_BALLOTS_PHRASE,
             tenants_to_delete: vec![to_delete("a", "alpha")],
         };
@@ -393,9 +407,12 @@ mod tests {
         assert!(hidden.tenants_to_delete.is_empty());
         assert_eq!(
             hidden.refusals,
-            [Refusal::MissingPermission {
-                permission: "tenant-delete".into()
-            }]
+            [
+                Refusal::NoBaseline,
+                Refusal::MissingPermission {
+                    permission: "tenant-delete".into()
+                }
+            ]
         );
         // Nothing to delete: nothing to refuse.
         let alone = Preview {
