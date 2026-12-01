@@ -1149,6 +1149,211 @@ const PASSED_THROUGH: &[&str] = &[
     super::signing_sheet::SHEET_APPROVAL_MATRIX,
     super::signing_sheet::SHEET_SIGNING_NOTICES,
 ];
+/// The Voters column that marks a row as a synthetic ERT test voter. Only an
+/// explicit TRUE does: the flag is never inferred from a name or an address.
+pub(crate) const ERT_FLAG_COLUMN: &str = "ert";
+/// The area of a synthetic ERT row, by its configured area name. An official
+/// voter's area comes from SQL, so no other row may state one.
+pub(crate) const ERT_AREA_COLUMN: &str = "area_name";
+/// Account columns a synthetic ERT row may carry. No identity attribute: an
+/// ERT voter is not a person of the registry.
+const ERT_ROW_COLUMNS: &[&str] = &[
+    "username",
+    "email",
+    "email_verified",
+    "enabled",
+    "authorized-election-ids",
+    ERT_FLAG_COLUMN,
+    ERT_AREA_COLUMN,
+];
+/// Domains reserved for examples (RFC 2606, RFC 6761): an address there is
+/// nobody's, so a synthetic ERT voter carries no personal data.
+const SYNTHETIC_EMAIL_DOMAINS: &[&str] = &[
+    "example.test",
+    "example.invalid",
+    "example.com",
+    "example.org",
+    "example.net",
+];
+
+fn value_is_blank(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::String(text) => text.trim().is_empty(),
+        _ => false,
+    }
+}
+
+/// Whether a Voters row is flagged as a synthetic ERT test voter. Only TRUE
+/// or FALSE (a spreadsheet boolean, or that word) and blank are read; any
+/// other value is refused rather than guessed.
+fn ert_flag(row: &Row) -> Result<bool, Problem> {
+    match row.get(ERT_FLAG_COLUMN) {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(flag)) => Ok(*flag),
+        Some(Value::String(text)) => {
+            match text.trim().to_ascii_lowercase().as_str() {
+                "" | "false" => Ok(false),
+                "true" => Ok(true),
+                _ => Err(ert_problem(
+                    row,
+                    ERT_FLAG_COLUMN,
+                    "ert must be TRUE, FALSE or blank",
+                )),
+            }
+        }
+        Some(_) => Err(ert_problem(
+            row,
+            ERT_FLAG_COLUMN,
+            "ert must be TRUE, FALSE or blank",
+        )),
+    }
+}
+
+fn ert_problem(row: &Row, column: &str, message: &str) -> Problem {
+    let origin = row.origin(Some(column));
+    Problem::error(Code::InvalidValue, origin.to_string(), message).at(&origin)
+}
+
+/// The synthetic ERT test voters of the Voters sheet: each row flagged
+/// `ert = TRUE`, checked and resolved to its configured area. They are the
+/// ERT event's census alone, never merged into the official one.
+///
+/// A flagged row needs a username no SQL voter has and that no other ERT row
+/// repeats, an `area_name` that names exactly one configured area, and its
+/// eligibility stated explicitly in `authorized-election-ids` (blank would
+/// mean every election of its area). It carries no identity attribute, and an
+/// email only at a reserved example domain.
+fn ert_voter_rows(
+    sheet: Option<&Sheet>,
+    official: &[Row],
+    areas: &BTreeMap<String, Row>,
+) -> Result<Vec<Row>, Problem> {
+    let Some(sheet) = sheet else {
+        return Ok(Vec::new());
+    };
+    let official: BTreeSet<String> = official
+        .iter()
+        .filter_map(|voter| text(voter, "username").ok())
+        .collect();
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for given in &sheet.rows {
+        if !ert_flag(given)? {
+            continue;
+        }
+        for (column, value) in &given.cells {
+            if !ERT_ROW_COLUMNS.contains(&column.as_str())
+                && !value_is_blank(value)
+            {
+                return Err(ert_problem(
+                    given,
+                    column,
+                    "a synthetic ERT row carries only username, email, email_verified, enabled, authorized-election-ids, ert and area_name",
+                ));
+            }
+        }
+        let username = text(given, "username")?.trim().to_string();
+        if official.contains(&username) {
+            return Err(ert_problem(
+                given,
+                "username",
+                "a synthetic ERT voter's username is an official SQL voter's",
+            ));
+        }
+        if !seen.insert(username.clone()) {
+            let origin = given.origin(Some("username"));
+            return Err(Problem::error(
+                Code::DuplicateId,
+                origin.to_string(),
+                "synthetic ERT voter username is duplicated",
+            )
+            .at(&origin));
+        }
+        let area_name = text(given, ERT_AREA_COLUMN)?.trim().to_string();
+        let matching: Vec<&String> = areas
+            .iter()
+            .filter(|(_, area)| {
+                text(area, "name").is_ok_and(|name| name.trim() == area_name)
+            })
+            .map(|(id, _)| id)
+            .collect();
+        let area_id = match matching.as_slice() {
+            [id] => (*id).clone(),
+            [] => {
+                return Err(ert_problem(
+                    given,
+                    ERT_AREA_COLUMN,
+                    "area_name names no configured area",
+                ))
+            }
+            _ => {
+                return Err(ert_problem(
+                    given,
+                    ERT_AREA_COLUMN,
+                    "area_name names more than one configured area",
+                ))
+            }
+        };
+        let eligibility = given
+            .get("authorized-election-ids")
+            .filter(|value| !value_is_blank(value))
+            .ok_or_else(|| {
+                ert_problem(
+                    given,
+                    "authorized-election-ids",
+                    "a synthetic ERT voter states its test elections in authorized-election-ids",
+                )
+            })?;
+        if super::sheet::voter_election_keys(eligibility).is_err() {
+            return Err(ert_problem(
+                given,
+                "authorized-election-ids",
+                "invalid authorized-election-ids",
+            ));
+        }
+        if let Some(email) =
+            given.get("email").filter(|value| !value_is_blank(value))
+        {
+            let synthetic = email
+                .as_str()
+                .and_then(|email| email.trim().rsplit_once('@'))
+                .is_some_and(|(local, domain)| {
+                    !local.is_empty()
+                        && SYNTHETIC_EMAIL_DOMAINS
+                            .contains(&domain.to_ascii_lowercase().as_str())
+                });
+            if !synthetic {
+                return Err(ert_problem(
+                    given,
+                    "email",
+                    "a synthetic ERT voter's email must be at a reserved example domain such as example.test",
+                ));
+            }
+        }
+        let mut voter = row(
+            "Voters",
+            given.number.saturating_sub(2),
+            vec![
+                ("username", json!(username)),
+                ("area.external_id", json!(area_id)),
+                ("authorized-election-ids", eligibility.clone()),
+            ],
+        );
+        voter.sheet = given.sheet.clone();
+        voter.number = given.number;
+        for column in ["email", "email_verified", "enabled"] {
+            if let Some(value) =
+                given.get(column).filter(|value| !value_is_blank(value))
+            {
+                set(&mut voter, column, value.clone());
+            }
+        }
+        out.push(voter);
+    }
+    Ok(out)
+}
+
 /// Account fields absent from the SQL census. Identity and area stay source-owned.
 fn apply_voter_rows(
     sheet: Option<&Sheet>,
@@ -1167,17 +1372,23 @@ fn apply_voter_rows(
         "sequent.read-only.id-card-type",
         "sequent.read-only.id-card-number",
         "sequent.read-only.id-card-number-validated",
+        ERT_FLAG_COLUMN,
+        ERT_AREA_COLUMN,
     ];
     for column in &sheet.headers {
         if !column.is_empty() && !ALLOWED.contains(&column.as_str()) {
             let origin = Origin::column(&sheet.name, column);
             return Err(Problem::error(
                 Code::ConflictingColumns, origin.to_string(),
-                "historical Voters accepts only username, email, email_verified, enabled, authorized-election-ids and the reviewed id-card-type, id-card-number, id-card-number-validated attributes; identity and area come from SQL",
+                "historical Voters accepts only username, email, email_verified, enabled, authorized-election-ids, the reviewed id-card-type, id-card-number, id-card-number-validated attributes, and ert with area_name for synthetic ERT rows; identity and area come from SQL",
             ).at(&origin));
         }
     }
-    if !sheet.rows.is_empty() && census != CensusPolicy::PreserveSourceVoters {
+    let supplemental = sheet
+        .rows
+        .iter()
+        .any(|row| !matches!(ert_flag(row), Ok(true)));
+    if supplemental && census != CensusPolicy::PreserveSourceVoters {
         return Err(Problem::error(
             Code::NotApproved,
             "sheet Voters",
@@ -1187,6 +1398,23 @@ fn apply_voter_rows(
     let index = workbook_index(voters, "username")?;
     let mut seen = BTreeSet::new();
     for given in &sheet.rows {
+        // Synthetic ERT rows are partitioned out before the merge: they
+        // never supplement, or become, an official census account.
+        if ert_flag(given)? {
+            continue;
+        }
+        if given
+            .get(ERT_AREA_COLUMN)
+            .is_some_and(|value| !value_is_blank(value))
+        {
+            let origin = given.origin(Some(ERT_AREA_COLUMN));
+            return Err(Problem::error(
+                Code::ConflictingColumns,
+                origin.to_string(),
+                "area_name is only for synthetic ERT rows (ert = TRUE); an official voter's area comes from SQL",
+            )
+            .at(&origin));
+        }
         let username = text(given, "username")?;
         let origin = given.origin(Some("username"));
         if !seen.insert(username.clone()) {
@@ -1206,7 +1434,10 @@ fn apply_voter_rows(
             .at(&origin));
         };
         for (column, value) in &given.cells {
-            if column == "username" {
+            if column == "username"
+                || column == ERT_FLAG_COLUMN
+                || column == ERT_AREA_COLUMN
+            {
                 continue;
             }
             let valid = match column.as_str() {
@@ -2489,11 +2720,28 @@ fn map(
         }
         _ => Vec::new(),
     };
+    let ert_voters =
+        ert_voter_rows(workbook.sheet("voters"), &voter_rows, &output_areas)?;
     apply_voter_rows(
         workbook.sheet("voters"),
         &mut voter_rows,
         options.census,
     )?;
+    if let Some(first) = ert_voters.first() {
+        // Never dropped in silence: the ERT pair that imports them as the ERT
+        // event's own census is not written by this build yet.
+        let origin = first.origin(Some(ERT_FLAG_COLUMN));
+        return Err(Problem::error(
+            Code::NotApproved,
+            origin.to_string(),
+            format!(
+                "{} synthetic ERT voter row(s) are flagged, and this build does not yet write the ERT event's census; nothing was built",
+                ert_voters.len()
+            ),
+        )
+        .at(&origin)
+        .into());
+    }
     let provenance = json!({
         "profile": PROFILE,
         "sourceSchema": summary.source_schema,

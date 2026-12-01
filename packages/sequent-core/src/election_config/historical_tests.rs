@@ -6306,3 +6306,251 @@ fn an_elections_enrollment_close_is_refused_on_the_historical_plan_route() {
         "{refused}"
     );
 }
+
+fn ert_areas() -> BTreeMap<String, Row> {
+    [
+        ("area-th", "KINGDOM OF THAILAND"),
+        ("area-bd", "PEOPLES REPUBLIC OF BANGLADESH"),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(n, (id, name))| {
+        (
+            id.to_string(),
+            row(
+                "Areas",
+                n,
+                vec![("external_id", json!(id)), ("name", json!(name))],
+            ),
+        )
+    })
+    .collect()
+}
+
+fn official_voters() -> Vec<Row> {
+    vec![row(
+        "Voters",
+        0,
+        vec![
+            ("username", json!("v-0000")),
+            ("area.external_id", json!("area-th")),
+        ],
+    )]
+}
+
+fn ert_row(n: usize, extra: Vec<(&str, Value)>) -> Row {
+    let mut cells = vec![
+        ("username", json!(format!("ert-th-{n:03}"))),
+        ("ert", json!(true)),
+        ("area_name", json!("KINGDOM OF THAILAND")),
+        ("authorized-election-ids", json!(["e1-test"])),
+        ("email", json!(format!("ert-th-{n:03}@example.test"))),
+    ];
+    for (column, value) in extra {
+        cells.retain(|(name, _)| *name != column);
+        cells.push((column, value));
+    }
+    row("Voters", n, cells)
+}
+
+#[test]
+fn flagged_voters_rows_become_the_ert_census_and_never_the_official_one() {
+    let sheet = rows_sheet(
+        "Voters",
+        vec![
+            ert_row(0, vec![]),
+            ert_row(1, vec![("ert", json!("TRUE")), ("enabled", json!(true))]),
+            // An official supplement beside them, as before.
+            row(
+                "Voters",
+                2,
+                vec![
+                    ("username", json!("v-0000")),
+                    ("ert", json!(false)),
+                    ("email_verified", json!(true)),
+                ],
+            ),
+        ],
+    );
+    let ert =
+        ert_voter_rows(Some(&sheet), &official_voters(), &ert_areas()).unwrap();
+    assert_eq!(ert.len(), 2);
+    assert_eq!(ert[0].get("username"), Some(&json!("ert-th-000")));
+    assert_eq!(ert[0].get("area.external_id"), Some(&json!("area-th")));
+    assert_eq!(
+        ert[0].get("authorized-election-ids"),
+        Some(&json!(["e1-test"]))
+    );
+    assert_eq!(ert[0].get("email"), Some(&json!("ert-th-000@example.test")));
+    assert_eq!(ert[1].get("enabled"), Some(&json!(true)));
+    for voter in &ert {
+        assert!(voter.get("ert").is_none() && voter.get("area_name").is_none());
+    }
+
+    // The official census gets only its own supplement: no ERT account, and
+    // no "no source census row" refusal for the ERT usernames.
+    let mut official = official_voters();
+    apply_voter_rows(
+        Some(&sheet),
+        &mut official,
+        CensusPolicy::PreserveSourceVoters,
+    )
+    .unwrap();
+    assert_eq!(official.len(), 1);
+    assert_eq!(official[0].get("email_verified"), Some(&json!(true)));
+    assert!(official[0].get("ert").is_none());
+}
+
+#[test]
+fn an_unmarked_row_without_a_census_account_is_still_refused() {
+    for flag in [
+        None,
+        Some(json!(false)),
+        Some(json!("FALSE")),
+        Some(json!("")),
+    ] {
+        let mut cells = vec![
+            ("username", json!("ert-th-000")),
+            ("email", json!("x@example.test")),
+        ];
+        if let Some(flag) = flag.clone() {
+            cells.push(("ert", flag));
+        }
+        let sheet = rows_sheet("Voters", vec![row("Voters", 0, cells)]);
+        let mut official = official_voters();
+        let refused = apply_voter_rows(
+            Some(&sheet),
+            &mut official,
+            CensusPolicy::PreserveSourceVoters,
+        )
+        .unwrap_err();
+        assert_eq!(refused.code, Code::DanglingReference, "{flag:?}");
+        assert!(ert_voter_rows(Some(&sheet), &official, &ert_areas())
+            .unwrap()
+            .is_empty());
+    }
+    // An official row may not state an area: it comes from SQL.
+    let sheet = rows_sheet(
+        "Voters",
+        vec![row(
+            "Voters",
+            0,
+            vec![
+                ("username", json!("v-0000")),
+                ("area_name", json!("KINGDOM OF THAILAND")),
+            ],
+        )],
+    );
+    let refused = apply_voter_rows(
+        Some(&sheet),
+        &mut official_voters(),
+        CensusPolicy::PreserveSourceVoters,
+    )
+    .unwrap_err();
+    assert_eq!(refused.code, Code::ConflictingColumns);
+}
+
+#[test]
+fn a_flagged_row_is_refused_rather_than_guessed() {
+    let refusals: Vec<(Row, Option<&str>)> = vec![
+        // Only TRUE, FALSE or blank flag a row.
+        (ert_row(0, vec![("ert", json!("yes"))]), Some("ert")),
+        (ert_row(0, vec![("ert", json!(1))]), Some("ert")),
+        // Its area is a configured one, stated by name, exactly once.
+        (
+            ert_row(0, vec![("area_name", json!(""))]),
+            Some("area_name"),
+        ),
+        (
+            ert_row(0, vec![("area_name", json!("ATLANTIS"))]),
+            Some("area_name"),
+        ),
+        // Its eligibility is explicit: blank would be every election of its area.
+        (
+            ert_row(0, vec![("authorized-election-ids", json!(""))]),
+            Some("authorized-election-ids"),
+        ),
+        // It is nobody: no official username, no real address, no identity.
+        (
+            ert_row(0, vec![("username", json!("v-0000"))]),
+            Some("username"),
+        ),
+        (
+            ert_row(0, vec![("email", json!("someone@gmail.com"))]),
+            Some("email"),
+        ),
+        (
+            ert_row(
+                0,
+                vec![("sequent.read-only.id-card-number", json!("P123"))],
+            ),
+            Some("sequent.read-only.id-card-number"),
+        ),
+    ];
+    for (bad, column) in refusals {
+        let sheet = rows_sheet("Voters", vec![bad.clone()]);
+        let refused =
+            ert_voter_rows(Some(&sheet), &official_voters(), &ert_areas())
+                .expect_err(&format!("{:?}", bad.cells));
+        assert_eq!(
+            refused.at.as_ref().and_then(|at| at.column.as_deref()),
+            column,
+            "{:?}",
+            bad.cells
+        );
+    }
+    // The same synthetic voter twice.
+    let sheet =
+        rows_sheet("Voters", vec![ert_row(0, vec![]), ert_row(0, vec![])]);
+    let refused =
+        ert_voter_rows(Some(&sheet), &official_voters(), &ert_areas())
+            .unwrap_err();
+    assert_eq!(refused.code, Code::DuplicateId);
+    // An area name two configured areas share.
+    let mut areas = ert_areas();
+    areas.insert(
+        "area-th-2".into(),
+        row(
+            "Areas",
+            2,
+            vec![
+                ("external_id", json!("area-th-2")),
+                ("name", json!("KINGDOM OF THAILAND")),
+            ],
+        ),
+    );
+    let sheet = rows_sheet("Voters", vec![ert_row(0, vec![])]);
+    let refused =
+        ert_voter_rows(Some(&sheet), &official_voters(), &areas).unwrap_err();
+    assert!(
+        refused.message.contains("more than one"),
+        "{}",
+        refused.message
+    );
+}
+
+#[test]
+fn a_build_with_flagged_rows_refuses_until_it_writes_the_ert_census() {
+    let (sql, _) = overseas_voter_fixture("", "");
+    // A configured area of this source, as the build resolves it.
+    let plain = adapt(&sql, &voter_overlay(vec![]), &preserving()).unwrap();
+    let area = plain
+        .workbook
+        .rows("areas")
+        .iter()
+        .find_map(|area| match area.get("name") {
+            Some(Value::String(name)) => Some(name.clone()),
+            _ => None,
+        })
+        .expect("a configured area");
+    let xlsx =
+        voter_overlay(vec![ert_row(0, vec![("area_name", json!(area))])]);
+    let refused = adapt(&sql, &xlsx, &preserving()).unwrap_err();
+    let problem = &refused.report.problems[0];
+    assert_eq!(problem.code, Code::NotApproved, "{}", problem.message);
+    assert!(
+        problem.message.contains("synthetic ERT voter row"),
+        "{}",
+        problem.message
+    );
+}
