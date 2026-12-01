@@ -1799,7 +1799,7 @@ fn planned_report(row: &Row) -> Option<PlannedReport> {
     let report_type = ReportType::from_str(&cell("report_type")?).ok()?;
     let copies = match cell("copies") {
         Some(text) => text.parse::<u32>().ok().filter(|count| *count > 0)?,
-        None => 1,
+        None => report_type.default_copies(),
     };
     let formats = match cell("output_formats") {
         Some(text) => text

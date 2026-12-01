@@ -1997,6 +1997,38 @@ fn reports_rows_the_plan_can_hold_become_its_reports_and_the_rest_are_carried()
 }
 
 #[test]
+fn a_reports_row_without_copies_takes_its_types_default() {
+    use serde_json::json;
+    let read = plan_from_workbook(&minimal(vec![sheet_of(
+        "Reports",
+        vec![
+            vec![("report_type", json!("INITIALIZATION_REPORT"))],
+            vec![
+                ("report_type", json!("ELECTORAL_RESULTS")),
+                ("copies", json!(1)),
+            ],
+            vec![("report_type", json!("PARTICIPATION_REPORT"))],
+        ],
+    )]))
+    .expect("reads");
+
+    let copies: Vec<(ReportType, u32)> = read
+        .plan
+        .reports
+        .iter()
+        .map(|report| (report.report_type.clone(), report.copies))
+        .collect();
+    assert_eq!(
+        copies,
+        vec![
+            (ReportType::INITIALIZATION_REPORT, 10),
+            (ReportType::ELECTORAL_RESULTS, 1),
+            (ReportType::PARTICIPATION_REPORT, 1),
+        ]
+    );
+}
+
+#[test]
 fn a_reports_sheet_the_plan_holds_whole_is_not_carried_as_well() {
     use serde_json::json;
     let read = plan_from_workbook(&minimal(vec![sheet_of(

@@ -1358,8 +1358,9 @@ pub fn plan_in_delivery_js(bytes: &[u8]) -> Result<JsValue, JsError> {
     to_js_plan(&value)
 }
 
-/// Every report type and the formats it can be generated in, the first being
-/// its default, so the Reports step offers only what the platform renders.
+/// Every report type, the formats it can be generated in, the first being its
+/// default, and the copies it prints by default, so the Reports step offers
+/// only what the platform renders and starts a new report at its default.
 #[wasm_bindgen(js_name = reportCatalog)]
 pub fn report_catalog() -> Result<JsValue, JsError> {
     use crate::election_config::report::ReportType;
@@ -1368,6 +1369,7 @@ pub fn report_catalog() -> Result<JsValue, JsError> {
     struct Entry {
         report_type: String,
         formats: Vec<crate::election_config::report::ReportFormat>,
+        default_copies: u32,
     }
     to_js(
         &ReportType::ALL
@@ -1375,6 +1377,7 @@ pub fn report_catalog() -> Result<JsValue, JsError> {
             .map(|report_type| Entry {
                 report_type: report_type.to_string(),
                 formats: report_type.formats().to_vec(),
+                default_copies: report_type.default_copies(),
             })
             .collect::<Vec<_>>(),
     )

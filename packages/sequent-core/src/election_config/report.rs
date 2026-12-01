@@ -198,6 +198,14 @@ impl ReportType {
         }
     }
 
+    /// The default copies of the report type named `name`, as a report row
+    /// stores it: one for a name that is no report type.
+    pub fn default_copies_of(name: &str) -> u32 {
+        ReportType::from_str(name.trim())
+            .map(|kind| kind.default_copies())
+            .unwrap_or(1)
+    }
+
     /// The formats a generation of this report writes itself. The election
     /// returns' XML is not one of them: the transmission package writes it.
     pub fn generated_formats(&self) -> Vec<ReportFormat> {
@@ -279,11 +287,7 @@ impl Report {
     /// type's default when it sets none.
     pub fn copy_count(&self) -> u32 {
         self.copies
-            .unwrap_or_else(|| {
-                ReportType::from_str(&self.report_type)
-                    .map(|kind| kind.default_copies())
-                    .unwrap_or(1)
-            })
+            .unwrap_or_else(|| ReportType::default_copies_of(&self.report_type))
             .max(1)
     }
 }
@@ -388,6 +392,8 @@ mod tests {
             assert_eq!(report_of(&kind.to_string(), Some(3)).copy_count(), 3);
         }
         assert_eq!(report_of("NOT_A_REPORT_TYPE", None).copy_count(), 1);
+        assert_eq!(ReportType::default_copies_of(" ELECTORAL_RESULTS "), 10);
+        assert_eq!(ReportType::default_copies_of("NOT_A_REPORT_TYPE"), 1);
     }
 
     #[test]

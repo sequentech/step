@@ -526,9 +526,6 @@ const REPORT_TEMPLATE_COLUMN: &str = "template_alias";
 const REPORT_COPIES_COLUMN: &str = "copies";
 const REPORT_FORMATS_COLUMN: &str = "output_formats";
 
-/// How many copies a report prints when its row doesn't say.
-const DEFAULT_REPORT_COPIES: u32 = 1;
-
 /// The setting of every report the bundle's reports file creates: the plan's
 /// own and the rows of a Reports sheet the plan carries. Read from the file
 /// the importer reads, so no report is created that the approvers didn't see.
@@ -577,7 +574,11 @@ fn report_settings(
 
         let copies =
             match parse_copies(cell(row, REPORT_COPIES_COLUMN).as_deref()) {
-                Ok(copies) => copies.unwrap_or(DEFAULT_REPORT_COPIES),
+                // A row that doesn't say prints its type's default, and the
+                // approvers sign the number it prints.
+                Ok(copies) => copies.unwrap_or_else(|| {
+                    ReportType::default_copies_of(&report_type)
+                }),
                 Err(reason) => {
                     report.push(unreadable(reason));
                     continue;

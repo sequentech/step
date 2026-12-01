@@ -6748,6 +6748,56 @@ fn a_carried_reports_row_is_in_the_revisions_content() {
 }
 
 #[test]
+fn the_approvers_sign_the_copies_a_report_prints() {
+    use crate::election_config::manifest::revision_content;
+
+    // Carried rows that set no copies print their type's default; the one
+    // that sets 1 prints 1.
+    let carried = Sheet::from_grid(
+        "Reports",
+        &[
+            vec![Cell::text("report_type"), Cell::text("copies")],
+            vec![Cell::text("INITIALIZATION_REPORT"), Cell::Blank],
+            vec![Cell::text("ELECTORAL_RESULTS"), Cell::text("1")],
+            vec![Cell::text("ACTIVITY_LOGS"), Cell::Blank],
+        ],
+    )
+    .unwrap();
+    let plan = Blueprint {
+        platform: vec![carried],
+        ..sound()
+    };
+    let compiled = compiled_plan(&plan);
+    let revision = revision_content(&compiled, &[]).unwrap();
+    let signed: Vec<(String, u32)> = revision
+        .content
+        .reports
+        .iter()
+        .map(|report| (report.report_type.clone(), report.copies))
+        .collect();
+    assert_eq!(
+        signed,
+        vec![
+            ("INITIALIZATION_REPORT".to_string(), 10),
+            ("ELECTORAL_RESULTS".to_string(), 1),
+            ("ACTIVITY_LOGS".to_string(), 1),
+        ]
+    );
+
+    // The reports file leaves the unset ones blank, so the platform prints
+    // its default, and keeps the explicit 1.
+    let table = compiled.bundle.reports.as_ref().expect("a reports table");
+    let copies = table
+        .columns
+        .iter()
+        .position(|column| column == "copies")
+        .expect("a copies column");
+    let written: Vec<&str> =
+        table.rows.iter().map(|row| row[copies].as_str()).collect();
+    assert_eq!(written, vec!["", "1", ""]);
+}
+
+#[test]
 fn a_report_drawn_with_a_template_the_plan_lacks_has_no_content() {
     use crate::election_config::manifest::revision_content;
 
