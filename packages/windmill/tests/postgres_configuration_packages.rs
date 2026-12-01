@@ -677,6 +677,104 @@ async fn staged_row(tx: &Transaction<'_>, tenant: &str, uploaded_by: Option<&str
 }
 
 #[tokio::test]
+async fn sealed_staging_keys_are_owner_bound_consumed_on_publish_and_never_downgrade() {
+    use windmill::services::documents::publish_unwrapped_pointer;
+    use windmill::services::import::configuration_package_credentials::{
+        lock_staging, lock_staging_sealed, stage_unwrap_key, sweep_expired_unwrap_keys,
+    };
+
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let tenant_id = tenant(&tx, "optional").await;
+    let tenant = Uuid::parse_str(&tenant_id).unwrap();
+    let now = chrono::DateTime::from_timestamp(1_720_000_000, 0).unwrap();
+    let expires_at = now + chrono::Duration::minutes(60);
+    let legacy = staged_row(&tx, &tenant_id, Some("owner")).await;
+    let owned = staged_row(&tx, &tenant_id, Some("owner")).await;
+    let abandoned = staged_row(&tx, &tenant_id, Some("owner")).await;
+    let dummy_ciphertext = b"unreadable encrypted recipient fixture";
+    assert!(
+        stage_unwrap_key(&tx, &tenant, &owned, "other", dummy_ciphertext, expires_at)
+            .await
+            .is_err()
+    );
+    for staged in [owned, abandoned] {
+        stage_unwrap_key(&tx, &tenant, &staged, "owner", dummy_ciphertext, expires_at)
+            .await
+            .unwrap();
+    }
+    assert!(lock_staging(&tx, &tenant, &legacy, "owner").await.is_ok());
+    assert!(lock_staging_sealed(&tx, &tenant, &legacy, "owner", now)
+        .await
+        .is_err());
+    assert!(lock_staging(&tx, &tenant, &owned, "owner").await.is_err());
+    let pending = tx.query_one(
+        "SELECT uploaded_by, unwrap_owner FROM sequent_backend.configuration_package_staging WHERE document_id = $1",
+        &[&owned],
+    ).await.unwrap();
+    // A pre-upgrade direct route sees no matching uploader either.
+    assert_eq!(pending.get::<_, Option<String>>(0), None);
+    assert_eq!(pending.get::<_, String>(1), "owner");
+    assert!(lock_staging_sealed(&tx, &tenant, &owned, "other", now)
+        .await
+        .is_err());
+    assert!(
+        lock_staging_sealed(&tx, &Uuid::new_v4(), &owned, "owner", now)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        lock_staging_sealed(&tx, &tenant, &owned, "owner", now)
+            .await
+            .unwrap(),
+        (dummy_ciphertext.to_vec(), expires_at)
+    );
+    // A wrong password must not lose the active key; the shared unwrap
+    // workflow only changes state when publication succeeds.
+    assert!(lock_staging_sealed(&tx, &tenant, &owned, "owner", now)
+        .await
+        .is_ok());
+
+    let sibling = Uuid::new_v4();
+    publish_unwrapped_pointer(&tx, tenant, owned, sibling, expires_at)
+        .await
+        .unwrap();
+    let on_disk = tx.query_one(
+        "SELECT unwrapped_id, unwrap_key_ciphertext, uploaded_by FROM sequent_backend.configuration_package_staging WHERE document_id = $1",
+        &[&owned],
+    ).await.unwrap();
+    assert_eq!(on_disk.get::<_, Option<Uuid>>(0), Some(sibling));
+    assert_eq!(on_disk.get::<_, Option<Vec<u8>>>(1), None);
+    assert_eq!(on_disk.get::<_, String>(2), "owner");
+    assert!(lock_staging_sealed(&tx, &tenant, &owned, "owner", now)
+        .await
+        .is_err());
+
+    assert_eq!(sweep_expired_unwrap_keys(&tx, now, 100).await.unwrap(), 0);
+    assert!(
+        lock_staging_sealed(&tx, &tenant, &abandoned, "owner", expires_at)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        sweep_expired_unwrap_keys(&tx, expires_at, 100)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        sweep_expired_unwrap_keys(&tx, expires_at, 100)
+            .await
+            .unwrap(),
+        0
+    );
+    // Expired and swept is still sealed-only, not an invitation to downgrade.
+    assert!(lock_staging(&tx, &tenant, &abandoned, "owner")
+        .await
+        .is_err());
+}
+
+#[tokio::test]
 async fn server_unwrap_is_bound_to_the_uploader_publishes_once_and_expires() {
     use windmill::services::documents::publish_unwrapped_pointer;
     use windmill::services::import::configuration_package_credentials::{

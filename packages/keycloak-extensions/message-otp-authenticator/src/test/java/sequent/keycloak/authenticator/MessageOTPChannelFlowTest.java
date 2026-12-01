@@ -33,6 +33,7 @@ import org.keycloak.models.RealmModel;
 import org.keycloak.models.SubjectCredentialManager;
 import org.keycloak.models.ThemeManager;
 import org.keycloak.models.UserModel;
+import org.keycloak.models.UserProvider;
 import org.keycloak.representations.userprofile.config.UPConfig;
 import org.keycloak.sessions.AuthenticationSessionModel;
 import org.keycloak.sessions.RootAuthenticationSessionModel;
@@ -82,6 +83,11 @@ class MessageOTPChannelFlowTest {
   private final Response response = mock(Response.class);
   private final SmsSenderProvider sms = mock(SmsSenderProvider.class);
   private final MessageSenderProvider sender = mock(MessageSenderProvider.class);
+  private final UserProvider users = mock(UserProvider.class);
+
+  /** The voters of the realm that hold a contact: attribute (or "email") and value. */
+  private final Map<String, List<UserModel>> holders = new HashMap<>();
+
   private final Map<String, String> notes = new HashMap<>();
   private final Map<String, String> configMap = new HashMap<>();
   private final MultivaluedMap<String, String> parameters = new MultivaluedHashMap<>();
@@ -133,6 +139,22 @@ class MessageOTPChannelFlowTest {
     messages.setProperty(
         Utils.SEND_CODE_MESSAGE_I18N_KEY, "Your {0} verification code is {1}, valid {2} minutes.");
     when(theme.getEnhancedMessages(any(), any())).thenReturn(messages);
+
+    when(session.users()).thenReturn(users);
+    when(users.searchForUserByUserAttributeStream(any(), anyString(), anyString()))
+        .thenAnswer(
+            i ->
+                holders
+                    .getOrDefault(i.getArgument(1) + "=" + i.getArgument(2), List.of())
+                    .stream());
+    when(users.searchForUserStream(any(), anyMap(), any(), any()))
+        .thenAnswer(
+            i ->
+                holders
+                    .getOrDefault(
+                        "email=" + i.<Map<String, String>>getArgument(1).get(UserModel.SEARCH),
+                        List.of())
+                    .stream());
 
     when(user.getId()).thenReturn("voter-1");
     when(user.getAttributes()).thenReturn(Map.of());
@@ -1438,5 +1460,143 @@ class MessageOTPChannelFlowTest {
     }
     // The first page, and the page a forged Back shows, are the same for both.
     assertEquals(pages.get(true), pages.get(false));
+  }
+
+  // One contact, one voter, while enrolling (meta#15452).
+
+  /** Another voter of the realm who already holds the contact. */
+  private void heldByAnotherVoter(String attribute, String contact, String... voterIds) {
+    List<UserModel> voters = new java.util.ArrayList<>();
+    for (String id : voterIds) {
+      UserModel other = mock(UserModel.class);
+      when(other.getId()).thenReturn(id);
+      when(other.getEmail()).thenReturn("email".equals(attribute) ? contact : null);
+      voters.add(other);
+    }
+    holders.put(attribute + "=" + contact, voters);
+  }
+
+  /** The enrolling voter types the code that was sent to the contact. */
+  private void verifiesTheCodeSentTo(MessageChannel channel, String contact) {
+    liveCode(channel, "482619");
+    notes.put(MessagingAttributes.NOTE_CODE_DESTINATION, contact);
+    parameters.putSingle(Utils.CODE, "482619");
+    authenticator.action(context);
+  }
+
+  private void assertRefusedAsInUse() {
+    verify(context, never()).success();
+    verify(context).failureChallenge(eq(AuthenticationFlowError.INVALID_CREDENTIALS), any());
+    verify(event).error(MessageOTPAuthenticator.CONTACT_IN_USE);
+    verify(form).getMessage(MessageOTPAuthenticator.ACCOUNT_IN_USE_KEY);
+    assertNull(notes.get(MessagingAttributes.NOTE_VERIFIED_CHANNEL));
+    assertNull(notes.get(MessagingAttributes.NOTE_VERIFIED_DESTINATION));
+    assertNull(notes.get(Utils.EMAIL_VERIFIED));
+  }
+
+  @Test
+  void anEnrollmentWithAPhoneNumberAnotherVoterHasIsRefused() throws Exception {
+    enrolling(MessageChannel.SMS);
+    heldByAnotherVoter(MessageOTPAuthenticator.MOBILE_NUMBER_FIELD, PHONE, "voter-2");
+    verifiesTheCodeSentTo(MessageChannel.SMS, PHONE);
+    assertRefusedAsInUse();
+  }
+
+  /** WhatsApp, Viber and SMS share the voter's number: one voter holds it, whatever the app. */
+  @Test
+  void aNumberAnotherVoterUsesOnAMessagingAppIsRefusedForSmsToo() throws Exception {
+    enrolling(MessageChannel.SMS);
+    heldByAnotherVoter(MessagingAttributes.MESSAGE_NUMBER, PHONE, "voter-2");
+    verifiesTheCodeSentTo(MessageChannel.SMS, PHONE);
+    assertRefusedAsInUse();
+  }
+
+  @Test
+  void anEnrollmentWithAWhatsAppNumberAnotherVoterHasIsRefused() throws Exception {
+    enrolling(MessageChannel.WHATSAPP);
+    heldByAnotherVoter(MessageOTPAuthenticator.MOBILE_NUMBER_FIELD, WHATSAPP, "voter-2");
+    verifiesTheCodeSentTo(MessageChannel.WHATSAPP, WHATSAPP);
+    assertRefusedAsInUse();
+  }
+
+  @Test
+  void anEnrollmentWithAnEmailAnotherVoterHasIsRefusedBeforeTheIdentityCheck() throws Exception {
+    enrolling(MessageChannel.EMAIL);
+    heldByAnotherVoter("email", EMAIL, "voter-2");
+    verifiesTheCodeSentTo(MessageChannel.EMAIL, EMAIL);
+    assertRefusedAsInUse();
+  }
+
+  /**
+   * A search for an address also returns the addresses that contain it: only the same one counts.
+   */
+  @Test
+  void anEmailThatOnlyContainsTheAddressIsNotTheSameEmail() throws Exception {
+    enrolling(MessageChannel.EMAIL);
+    UserModel other = mock(UserModel.class);
+    when(other.getId()).thenReturn("voter-2");
+    when(other.getEmail()).thenReturn("another." + EMAIL);
+    holders.put("email=" + EMAIL, List.of(other));
+    verifiesTheCodeSentTo(MessageChannel.EMAIL, EMAIL);
+    verify(context).success();
+  }
+
+  @Test
+  void aContactNoOtherVoterHasEnrolls() throws Exception {
+    enrolling(MessageChannel.SMS);
+    heldByAnotherVoter(MessageOTPAuthenticator.MOBILE_NUMBER_FIELD, PHONE_B, "voter-2");
+    verifiesTheCodeSentTo(MessageChannel.SMS, PHONE);
+    verify(context).success();
+    assertEquals(PHONE, notes.get(MessagingAttributes.NOTE_VERIFIED_DESTINATION));
+  }
+
+  /** The same voter under both of their number attributes is one voter, not two. */
+  @Test
+  void theEventsLimitIsHowManyVotersShareAContact() throws Exception {
+    enrolling(MessageChannel.SMS);
+    configMap.put(Utils.MAX_RECEIVER_REUSE, "2");
+    heldByAnotherVoter(MessageOTPAuthenticator.MOBILE_NUMBER_FIELD, PHONE, "voter-2");
+    heldByAnotherVoter(MessagingAttributes.MESSAGE_NUMBER, PHONE, "voter-2");
+    verifiesTheCodeSentTo(MessageChannel.SMS, PHONE);
+    verify(context).success();
+  }
+
+  @Test
+  void aContactAtTheEventsLimitIsRefused() throws Exception {
+    enrolling(MessageChannel.SMS);
+    configMap.put(Utils.MAX_RECEIVER_REUSE, "2");
+    heldByAnotherVoter(MessageOTPAuthenticator.MOBILE_NUMBER_FIELD, PHONE, "voter-2", "voter-3");
+    verifiesTheCodeSentTo(MessageChannel.SMS, PHONE);
+    assertRefusedAsInUse();
+  }
+
+  @Test
+  void aLimitOfZeroLetsAnyNumberOfVotersShareAContact() throws Exception {
+    enrolling(MessageChannel.SMS);
+    configMap.put(Utils.MAX_RECEIVER_REUSE, "0");
+    heldByAnotherVoter(
+        MessageOTPAuthenticator.MOBILE_NUMBER_FIELD, PHONE, "voter-2", "voter-3", "voter-4");
+    verifiesTheCodeSentTo(MessageChannel.SMS, PHONE);
+    verify(context).success();
+  }
+
+  /** A realm saved before the setting existed, or with a value that is no number: one voter. */
+  @Test
+  void aMissingOrUnreadableLimitIsOneVoterPerContact() throws Exception {
+    enrolling(MessageChannel.SMS);
+    configMap.put(Utils.MAX_RECEIVER_REUSE, "many");
+    heldByAnotherVoter(MessageOTPAuthenticator.MOBILE_NUMBER_FIELD, PHONE, "voter-2");
+    verifiesTheCodeSentTo(MessageChannel.SMS, PHONE);
+    assertRefusedAsInUse();
+  }
+
+  /** At sign-in the contact is the voter's own: its holders are not counted. */
+  @Test
+  void signingInIsNotAnEnrollment() throws Exception {
+    recorded(MessageChannel.SMS, PHONE);
+    heldByAnotherVoter(MessageOTPAuthenticator.MOBILE_NUMBER_FIELD, PHONE, "voter-1", "voter-2");
+    verifiesTheCodeSentTo(MessageChannel.SMS, PHONE);
+    verify(context).success();
+    verify(users, never()).searchForUserByUserAttributeStream(any(), anyString(), anyString());
   }
 }

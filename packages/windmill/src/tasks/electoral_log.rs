@@ -4558,7 +4558,10 @@ mod batch_build_tests {
 
         let built = build_batch(&mut lookups, &events).await.unwrap();
 
-        assert_eq!(waiting_ids(&built), vec![("t1", WaitReason::SignerUnavailable)]);
+        assert_eq!(
+            waiting_ids(&built),
+            vec![("t1", WaitReason::SignerUnavailable)]
+        );
         assert!(built.waiting[0]
             .error
             .contains("the key service is unreachable"));

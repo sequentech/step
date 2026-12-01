@@ -22,8 +22,8 @@ const devProxy = (domain) => [
         context: ["/b4/"],
         target: harvestTarget(domain),
     },
-    // An encrypted configuration package's staging document and transfer
-    // password, never through Hasura. This server is plain HTTP, so the
+    // Legacy clients call Harvest's old direct route for package intake.
+    // New clients call the Hasura action. This server is plain HTTP, so the
     // scheme is overwritten (never passed through from the browser) and the
     // browser's Host is kept: Harvest then accepts only a loopback host.
     {

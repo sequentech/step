@@ -18,6 +18,7 @@
 /cast-ballot
 /change-application-status
 /configuration-package-intake/unwrap
+/unwrap-configuration-package
 /confirm-key-custody
 /configure-results-website-policy
 /count-users

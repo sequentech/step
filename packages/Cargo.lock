@@ -4682,6 +4682,7 @@ dependencies = [
  "handlebars",
  "hex",
  "indexmap 2.14.2",
+ "josekit",
  "jsonwebtoken",
  "keycloak",
  "lru",
@@ -5655,6 +5656,23 @@ checksum = "9afb3de4395d6b3e67a780b6de64b51c978ecf11cb9a462c66be7d4ca9039d33"
 dependencies = [
  "getrandom 0.3.4",
  "libc",
+]
+
+[[package]]
+name = "josekit"
+version = "0.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a808e078330e6af222eb0044b71d4b1ff981bfef43e7bc8133a88234e0c86a0c"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "flate2",
+ "openssl",
+ "regex",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.17",
+ "time",
 ]
 
 [[package]]
