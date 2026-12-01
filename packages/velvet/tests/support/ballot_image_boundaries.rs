@@ -301,6 +301,19 @@ async fn manifest_csv_quotes_special_characters_and_replaces_old_content() {
 /// A single area keeps the real file-to-PDF path cheap. The template has no
 /// network assets, so a disconnected worker can still verify every artifact.
 fn file_image_pipe(root: &Path, ballots: &[DecodedBallotChoices]) -> MCBallotImages {
+    file_image_pipe_with(
+        root,
+        ballots,
+        "{{#each data.ballot_data}}<p>{{encoded_vote}}</p>{{/each}}",
+    )
+}
+
+/// [`file_image_pipe`] drawing its ballots with `template`.
+fn file_image_pipe_with(
+    root: &Path,
+    ballots: &[DecodedBallotChoices],
+    template: &str,
+) -> MCBallotImages {
     use crate::config::PipeConfig;
     use crate::pipes::pipe_inputs::{AreaConfig, InputAreaConfig};
     use sequent_core::types::templates::ReportOptions;
@@ -349,7 +362,7 @@ fn file_image_pipe(root: &Path, ballots: &[DecodedBallotChoices]) -> MCBallotIma
     .unwrap();
 
     let mut config = PipeConfigBallotImages::mcballot();
-    config.template = "{{#each data.ballot_data}}<p>{{encoded_vote}}</p>{{/each}}".into();
+    config.template = template.into();
     config.system_template =
         "<!doctype html><html><body>{{{rendered_user_template}}}</body></html>".into();
     config.extra_data = json!({"title": "Receipt"});
@@ -564,5 +577,314 @@ fn the_images_of_a_signed_configuration_get_the_hash_manifest_of_their_folder() 
             "ab".repeat(32)
         )),
         "{index}"
+    );
+}
+
+/// The reusable template in `templates/ballot_images` (sequentech/meta#15511).
+const WORKBOOK_TEMPLATE: &str =
+    include_str!("../../templates/ballot_images/ballot_images_template.hbs");
+const EVENT_ALIAS: &str = "ballot-images";
+const ELECTION_ALIAS: &str = "ballot-images-council";
+const ELECTION_ONLY_MARK: &str = "election-scoped template";
+
+/// A synthetic workbook configured as the README says: the template in a
+/// Templates row and an event-wide BALLOT_IMAGES Reports row naming it. Plus a
+/// second, election-scoped BALLOT_IMAGES row with its own template, which the
+/// tally must not pick.
+fn configured_workbook() -> sequent_core::election_config::Bundle {
+    use sequent_core::election_config::{
+        build, sources::Sources, BuildOptions, Cell, Sheet, TemplateSet, Workbook,
+    };
+
+    let text = |value: &str| Cell::text(value);
+    let sheets: Vec<(&str, Vec<Vec<Cell>>)> = vec![
+        (
+            "ElectionEvent",
+            vec![
+                vec![text("external_id"), text("presentation.i18n.en.name")],
+                vec![text("synthetic-2027"), text("Synthetic Election 2027")],
+            ],
+        ),
+        (
+            "Elections",
+            vec![vec![text("external_id")], vec![text("council-election")]],
+        ),
+        (
+            "Contests",
+            vec![
+                vec![text("external_id"), text("election.external_id")],
+                vec![text("council"), text("council-election")],
+            ],
+        ),
+        (
+            "Areas",
+            vec![
+                vec![text("external_id"), text("name")],
+                vec![text("area-north"), text("North")],
+            ],
+        ),
+        (
+            "AreaContests",
+            vec![
+                vec![text("area.external_id"), text("contest.external_id")],
+                vec![text("area-north"), text("council")],
+            ],
+        ),
+        (
+            "Templates",
+            vec![
+                vec![
+                    text("alias"),
+                    text("name"),
+                    text("type"),
+                    text("template.document"),
+                ],
+                vec![
+                    text(EVENT_ALIAS),
+                    text("Ballot images"),
+                    text("BALLOT_IMAGES"),
+                    text(WORKBOOK_TEMPLATE),
+                ],
+                vec![
+                    text(ELECTION_ALIAS),
+                    text("Council ballot images"),
+                    text("BALLOT_IMAGES"),
+                    text(format!("<p>{ELECTION_ONLY_MARK}</p>").as_str()),
+                ],
+            ],
+        ),
+        (
+            "Reports",
+            vec![
+                vec![
+                    text("report_type"),
+                    text("election.external_id"),
+                    text("template.alias"),
+                    text("output_formats"),
+                ],
+                vec![
+                    text("BALLOT_IMAGES"),
+                    text("council-election"),
+                    text(ELECTION_ALIAS),
+                    text("pdf"),
+                ],
+                vec![
+                    text("BALLOT_IMAGES"),
+                    Cell::Blank,
+                    text(EVENT_ALIAS),
+                    text("pdf"),
+                ],
+            ],
+        ),
+    ];
+    let workbook = Workbook::new(
+        sheets
+            .into_iter()
+            .map(|(name, grid)| Sheet::from_grid(name, &grid).unwrap())
+            .collect(),
+    )
+    .unwrap();
+    build(
+        &workbook,
+        &TemplateSet::builtin().unwrap(),
+        &BuildOptions::default(),
+        &Sources::default(),
+    )
+    .expect("the workbook builds")
+}
+
+/// The tally's template alias for a report (windmill
+/// `get_template_alias_for_report`), over the reports CSV the import reads by
+/// position (`process_reports_file`: election 1, type 2, alias 3): the first row
+/// of that type for the election, else the first event-wide one. Ballot images
+/// ask with no election, so only event-wide rows count for them.
+fn template_alias_for(
+    reports_csv: &[u8],
+    report_type: &str,
+    election_id: Option<&str>,
+) -> Option<String> {
+    let rows = csv::Reader::from_reader(reports_csv)
+        .records()
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .unwrap();
+    let first = |election: Option<&str>| {
+        rows.iter().find(|row| {
+            &row[2] == report_type
+                && match election {
+                    None => row[1].is_empty(),
+                    Some(id) => &row[1] == id,
+                }
+        })
+    };
+    let row = match election_id {
+        Some(id) => first(Some(id)).or_else(|| first(None)),
+        None => first(None),
+    };
+    row.map(|row| row[3].to_string())
+        .filter(|alias| !alias.is_empty())
+}
+
+/// What the tally renders ballot images with for `bundle`: its exported files
+/// read back the way the platform imports them, then the alias looked up and
+/// joined to the stored template's `document`.
+fn looked_up_document(
+    bundle: &sequent_core::election_config::Bundle,
+    election_id: Option<&str>,
+) -> String {
+    use sequent_core::election_config::{layout, package_templates};
+    use sequent_core::types::templates::SendTemplateBody;
+
+    let files = layout(bundle);
+    let reports = files
+        .importable
+        .iter()
+        .find(|file| file.name.starts_with("export_reports"))
+        .expect("the reports CSV");
+    let alias = template_alias_for(&reports.bytes, "BALLOT_IMAGES", election_id)
+        .expect("a BALLOT_IMAGES report with a template");
+
+    let templates_name = format!("export_templates-{}.csv", bundle.tenant_id);
+    let templates = files
+        .auxiliary
+        .iter()
+        .find(|file| file.name == templates_name)
+        .expect("the templates CSV");
+    let stored = package_templates::read(&templates.bytes)
+        .unwrap()
+        .into_iter()
+        .find(|template| template.alias == alias)
+        .expect("the report's template");
+    assert_eq!(stored.template_type, "BALLOT_IMAGES");
+    serde_json::from_value::<SendTemplateBody>(stored.template)
+        .unwrap()
+        .document
+        .expect("a document")
+}
+
+/// The round trip the README promises: the template, pasted into a workbook's
+/// Templates sheet and named by a Reports row, is what the tally looks up, and
+/// it renders synthetic ballots through the ballot images pipe.
+#[test]
+fn a_workbook_ballot_images_template_imports_and_renders() {
+    // The reader turns a literal backslash-n or backslash-quote into a newline
+    // or a quote, so a backslash anywhere would be a silent edit.
+    assert!(!WORKBOOK_TEMPLATE.contains('\\'));
+
+    let bundle = configured_workbook();
+    // The event-wide row wins for ballot images, which ask with no election;
+    // the cell's outer whitespace is all the reader drops.
+    let document = looked_up_document(&bundle, None);
+    assert_eq!(document, WORKBOOK_TEMPLATE.trim());
+    // The election-scoped row is real, and is what an election would get.
+    let reports = bundle.reports.as_ref().expect("the Reports rows");
+    let column = |name: &str| reports.columns.iter().position(|c| c == name).unwrap();
+    let scoped = reports
+        .rows
+        .iter()
+        .find(|row| row[column("template_alias")] == ELECTION_ALIAS)
+        .expect("the election-scoped row");
+    let election_id = &scoped[column("election_id")];
+    assert!(!election_id.is_empty());
+    let scoped_document = looked_up_document(&bundle, Some(election_id.as_str()));
+    assert!(scoped_document.contains(ELECTION_ONLY_MARK));
+
+    // Render: one marked ballot, one blank one, a name that must be escaped.
+    let mut contest = contest();
+    contest.candidates[0].name = Some("<Ada & Co>".into());
+    let election = election();
+    let mut blank = ballot(&[]);
+    blank.serial_number = Some("000000002".into());
+    let ballots = convert_ballots(&election, vec![ballot(&["ada"]), blank]).unwrap();
+    let mut config = PipeConfigBallotImages::mcballot();
+    config.enable_pdfs = false;
+    config.template = document;
+    config.system_template = "<main>{{{rendered_user_template}}}</main>".into();
+    config.extra_data = json!({"title": "Ballot images"});
+    config.execution_annotations = Some(HashMap::from([(
+        "app_version".to_string(),
+        "0.0.0-synthetic".to_string(),
+    )]));
+    let (pdf, html) = image_pipe()
+        .print_ballot_images(&ballots, &vec![contest], &election, &config, "North")
+        .expect("the template renders");
+    assert!(pdf.is_none());
+    let html = String::from_utf8(html).unwrap();
+
+    assert_eq!(html.matches("class=\"bi-ballot\"").count(), 2, "{html}");
+    for expected in [
+        "<h1>Ballot images</h1>",
+        "<span class=\"bi-election\">Council election</span>",
+        "<span class=\"bi-area\">North</span>",
+        "data-ballot-id=\"000000001\"",
+        "data-ballot-id=\"000000002\"",
+        "<h2>Council</h2>",
+        "&lt;Ada &amp; Co&gt;",
+        "Undervotes: 1",
+        "BLANK",
+        "Version 0.0.0-synthetic",
+    ] {
+        assert!(html.contains(expected), "missing {expected:?} in {html}");
+    }
+    assert!(!html.contains("<Ada & Co>"), "{html}");
+    assert!(!html.contains("INVALID"), "{html}");
+    assert!(!html.contains(ELECTION_ONLY_MARK), "{html}");
+    // Only the first ballot carries a mark.
+    assert_eq!(
+        html.matches("<td class=\"bi-mark\">X</td>").count(),
+        1,
+        "{html}"
+    );
+}
+
+/// The PDF half of the round trip: the looked-up workbook template, through the
+/// pipe's own file output with PDFs on. Runs where CI provides the test browser.
+#[test]
+fn the_workbook_ballot_images_template_renders_a_pdf_per_batch() {
+    let document = looked_up_document(&configured_workbook(), None);
+    let directory = tempdir().unwrap();
+    let mut blank = ballot(&[]);
+    blank.serial_number = Some("000000002".into());
+    file_image_pipe_with(directory.path(), &[ballot(&["ada"]), blank], &document)
+        .exec()
+        .unwrap();
+
+    let output = image_output(directory.path());
+    let mut reader = csv::Reader::from_path(output.join("ballots_files.csv")).unwrap();
+    let rows = reader
+        .records()
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .unwrap();
+    // Two ballots at two per batch: one PDF.
+    assert_eq!(rows.len(), 1);
+    let bytes = fs::read(output.join(&rows[0][0])).unwrap();
+    assert!(bytes.starts_with(b"%PDF-"));
+    let digest = hex::encode(hash_sha256(&bytes).unwrap());
+    assert_eq!(
+        rows[0][0],
+        format!("ballots_POST_STATION_CLUSTER_000000001-000000002_{digest}.pdf")
+    );
+    // The template breaks the page after every ballot. Page objects are
+    // `/Type /Page`; the page tree root, `/Type /Pages`, is not one.
+    const PAGE: &[u8] = b"/Type /Page";
+    let pages = bytes
+        .windows(PAGE.len() + 1)
+        .filter(|window| window.starts_with(PAGE) && window[PAGE.len()] != b's')
+        .count();
+    assert!(pages >= 2, "{pages} pages");
+
+    let html = fs::read_to_string(output.join("ballots_batch-0.html")).unwrap();
+    assert_eq!(html.matches("class=\"bi-ballot\"").count(), 2, "{html}");
+    for expected in [
+        "data-ballot-id=\"000000001\"",
+        "data-ballot-id=\"000000002\"",
+        "<span class=\"bi-area\">North</span>",
+        "<td class=\"bi-mark\">X</td>",
+        "BLANK",
+    ] {
+        assert!(html.contains(expected), "missing {expected:?} in {html}");
+    }
+    eprintln!(
+        "ballot images workbook PDF: {} bytes, {pages} pages, sha256 {digest}",
+        bytes.len()
     );
 }
