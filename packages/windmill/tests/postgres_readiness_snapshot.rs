@@ -1511,12 +1511,14 @@ async fn a_post_publication_after_scheduled_enrollment_and_lockdown_is_still_the
         if unsigned_edit {
             assert_eq!(checked.mismatches.len(), 1, "{algorithm:?}");
             assert_eq!(checked.restored, None);
+            // Refused against its approved design (the callers add the
+            // request for a new signed revision).
+            let mismatch = &checked.mismatches[0];
+            assert_eq!(mismatch.expected.as_ref(), Some(&approved[0]));
+            assert_ne!(mismatch.actual, approved[0]);
             assert!(
-                checked.mismatches[0]
-                    .to_string()
-                    .contains("new configuration revision"),
-                "{}",
-                checked.mismatches[0]
+                mismatch.to_string().contains("not the approved design"),
+                "{mismatch}"
             );
         } else {
             assert!(
