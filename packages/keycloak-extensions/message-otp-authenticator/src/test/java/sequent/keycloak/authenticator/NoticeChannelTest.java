@@ -75,6 +75,8 @@ class NoticeChannelTest {
     when(session.theme()).thenReturn(themes);
     when(themes.getTheme(Theme.Type.LOGIN)).thenReturn(theme);
     messages.setProperty(Utils.SEND_PENDING_SMS_I18N_KEY, "Your enrollment is pending: {0}");
+    messages.setProperty("DETAILS_DIFFER", DETAILS_DIFFER_TEXT);
+    messages.setProperty("NO_VOTER", NO_VOTER_TEXT);
     when(theme.getEnhancedMessages(any(), any())).thenReturn(messages);
     when(session.getProvider(SmsSenderProvider.class)).thenReturn(sms);
     when(session.getProvider(EmailTemplateProvider.class))
@@ -162,8 +164,6 @@ class NoticeChannelTest {
 
   private void sendWithReason(boolean pending, Utils.MessageCourier courier, String reason)
       throws Exception {
-    messages.setProperty("DETAILS_DIFFER", DETAILS_DIFFER_TEXT);
-    messages.setProperty("NO_VOTER", NO_VOTER_TEXT);
     messages.setProperty(Utils.SEND_PENDING_SMS_I18N_KEY, "Pending. {0} Fields: {1}");
     messages.setProperty(Utils.SEND_REJECT_SMS_I18N_KEY, "Rejected. {0} Fields: {1}");
     HashMap<String, String> differing = new HashMap<>(Map.of("Last name", "Reyes"));
@@ -238,6 +238,42 @@ class NoticeChannelTest {
             any(),
             any(),
             any());
+  }
+
+  @Test
+  void aPendingSmsNamesAReasonByItsKeyWhenItsTextIsMalformed() throws Exception {
+    messages.setProperty("DETAILS_DIFFER", "Some of your {details differ.");
+    sendWithReason(true, Utils.MessageCourier.SMS, "DETAILS_DIFFER");
+
+    verify(sms)
+        .send(
+            eq(PHONE),
+            eq(Utils.SEND_PENDING_SMS_I18N_KEY),
+            eq(java.util.List.of("DETAILS_DIFFER", "Last name: Reyes")),
+            any(),
+            any(),
+            any());
+  }
+
+  @Test
+  void aReasonTextLosesItsTrailingSpace() {
+    messages.setProperty("NO_VOTER", NO_VOTER_TEXT + " ");
+
+    assertEquals(NO_VOTER_TEXT, Utils.reasonText(session, realm, "NO_VOTER"));
+  }
+
+  @Test
+  void aReasonWithoutTextIsNamedByItsKey() {
+    assertEquals("", Utils.reasonText(session, realm, null));
+    assertEquals("NOT_A_REASON", Utils.reasonText(session, realm, "NOT_A_REASON"));
+  }
+
+  @Test
+  void aReasonIsNamedByItsKeyWhenTheThemeCannotBeRead() throws Exception {
+    when(session.theme().getTheme(Theme.Type.LOGIN))
+        .thenThrow(new java.io.IOException("unreadable"));
+
+    assertEquals("NO_VOTER", Utils.reasonText(session, realm, "NO_VOTER"));
   }
 
   @Test

@@ -1140,17 +1140,17 @@ public class Utils {
 
   /**
    * What a pending or rejected enrollment's reason tells the voter, as the finish page says it: the
-   * reason's key when the theme has no text for it or can't be read.
+   * reason's key when the theme has no text for it, can't be read, or has a text MessageFormat
+   * refuses.
    */
   static String reasonText(KeycloakSession session, RealmModel realm, String reasonKey) {
     if (reasonKey == null) {
       return "";
     }
     try {
-      return formatLoginMessage(session, realm, null, reasonKey, List.of());
-    } catch (IOException e) {
-      log.warnv(
-          "reasonText(): the theme could not be read for {0}: {1}", reasonKey, e.getMessage());
+      return formatLoginMessage(session, realm, null, reasonKey, List.of()).trim();
+    } catch (IOException | IllegalArgumentException e) {
+      log.warnv("reasonText(): no text for {0}: {1}", reasonKey, e.getMessage());
       return reasonKey;
     }
   }
