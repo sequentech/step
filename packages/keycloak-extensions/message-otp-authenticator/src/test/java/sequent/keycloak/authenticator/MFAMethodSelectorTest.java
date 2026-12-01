@@ -25,8 +25,8 @@ import org.mockito.ArgumentCaptor;
 
 /**
  * The second-factor chooser completes only with a set-up the realm offers (meta#15536). Keycloak
- * drops a required action that is unknown or disabled, so any other choice would finish the
- * sign-in with the password alone: it must leave the chooser pending instead.
+ * drops a required action that is unknown or disabled, so any other choice would finish the sign-in
+ * with the password alone: it must leave the chooser pending instead.
  */
 class MFAMethodSelectorTest {
   private static final String TOTP = "CONFIGURE_TOTP";

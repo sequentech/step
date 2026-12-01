@@ -151,8 +151,7 @@ public class MFAMethodSelector implements RequiredActionFactory, RequiredActionP
                 realm
                     .getRequiredActionProvidersStream()
                     .anyMatch(
-                        action ->
-                            action.isEnabled() && requiredActionId.equals(action.getAlias())))
+                        action -> action.isEnabled() && requiredActionId.equals(action.getAlias())))
         .distinct()
         .collect(Collectors.toList());
   }
