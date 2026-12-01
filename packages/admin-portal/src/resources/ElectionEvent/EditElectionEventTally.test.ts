@@ -6,6 +6,7 @@
 import React from "react"
 import {act, render, screen} from "@testing-library/react"
 import {ETallyType} from "@/types/ceremonies"
+import {IMiruTransmissionPackageData} from "@/types/miru"
 import {
     ElectionEventTallyContextProvider,
     shouldResetTallyView,
@@ -26,6 +27,15 @@ jest.mock("../Tally/TallyCeremonyTrustees", () => ({
 jest.mock("@/components/MiruExportWizard", () => ({
     MiruExportWizard: () => require("react").createElement("div", null, "miru-wizard"),
 }))
+
+const miruExport: IMiruTransmissionPackageData = {
+    election_id: "election-1",
+    area_id: "area-1",
+    servers: [],
+    documents: [],
+    logs: [],
+    threshold: 1,
+}
 
 let store: ReturnType<typeof useElectionEventTallyStore>
 
@@ -59,6 +69,7 @@ describe("EditElectionEventTally", () => {
         ["a ceremony was created but not started", () => store.setCreatedFlag(true)],
         ["a tally session is open", () => store.setTallyId("tally-1")],
         ["a trustee tally session is open", () => store.setTallyId("tally-1", true)],
+        ["a MIRU export is open", () => store.setSelectedTallySessionData(miruExport)],
     ])("returns to the tally list after resetTallyView when %s", (_name, openWizard) => {
         renderTally()
 

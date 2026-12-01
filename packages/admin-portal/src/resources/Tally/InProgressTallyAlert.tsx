@@ -11,7 +11,6 @@ import {ITallyExecutionStatus} from "@/types/ceremonies"
 import {SettingsContext} from "@/providers/SettingsContextProvider"
 
 export const IN_PROGRESS_TALLY_STATUSES: ITallyExecutionStatus[] = [
-    ITallyExecutionStatus.NOT_STARTED,
     ITallyExecutionStatus.STARTED,
     ITallyExecutionStatus.CONNECTED,
     ITallyExecutionStatus.IN_PROGRESS,

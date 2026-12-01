@@ -126,6 +126,7 @@ export const ElectionEventTallyContextProvider = (
         setTallyId(null)
         setCreatingFlag(null)
         setCreatedFlag(false)
+        setSelectedTallySessionData(null)
     }
 
     const setTaskId = (value: string | Identifier | null): void => {
