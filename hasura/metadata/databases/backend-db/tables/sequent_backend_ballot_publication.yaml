@@ -271,9 +271,6 @@ select_permissions:
               - deleted_at
               - id
               - published_at
-              - design_published_at
-              - design_published_by
-              - design_signing_request_id
           filter:
               _and:
                   - tenant_id:

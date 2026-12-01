@@ -546,3 +546,61 @@ fn election_event_read_navigates_and_writes_nothing() {
         }
     }
 }
+
+/// Design Publish's record (sequentech/meta#15524) is admin data: only the
+/// Publish readers (and the service account) see it, scoped like the
+/// publication itself. A voter reads only the active publication's id and
+/// dates, never who design published it or which signing request authorized
+/// it; and no Hasura role writes it (only the Design Publish execution does,
+/// in a trusted write).
+#[test]
+fn design_publication_columns_are_admin_only_and_read_only() {
+    const DESIGN: [&str; 3] = [
+        "design_published_at",
+        "design_published_by",
+        "design_signing_request_id",
+    ];
+    let tables = tracked_tables();
+    let publication = &tables["ballot_publication"];
+    let readers: BTreeSet<String> = grants(publication, "select_permissions")
+        .into_iter()
+        .filter(|(_, permission)| {
+            let columns = columns(permission);
+            DESIGN.iter().any(|column| columns.contains(*column))
+        })
+        .map(|(role, _)| role)
+        .collect();
+    assert_eq!(
+        readers,
+        [
+            "admin-user",
+            "election-dashboard-tab",
+            "publish-read",
+            "publish-write",
+            "service-account",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect::<BTreeSet<_>>()
+    );
+    let voter = &grants(publication, "select_permissions")["user"];
+    assert_eq!(
+        columns(voter),
+        ["deleted_at", "id", "published_at"]
+            .into_iter()
+            .map(String::from)
+            .collect::<BTreeSet<_>>(),
+        "a voter reads only the active publication's id and dates"
+    );
+    for kind in ["insert_permissions", "update_permissions"] {
+        for (role, permission) in grants(publication, kind) {
+            let columns = columns(&permission);
+            for column in DESIGN {
+                assert!(
+                    !columns.contains(column),
+                    "{role} can write ballot_publication.{column} through Hasura"
+                );
+            }
+        }
+    }
+}
