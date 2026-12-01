@@ -3346,6 +3346,59 @@ mod imported_realm_sanitization_tests {
     }
 
     #[test]
+    fn brokered_mappers_follow_the_new_ids_through_an_import() {
+        let new_id = || uuid::Uuid::new_v4().to_string();
+        let (tenant, event, area) = (new_id(), new_id(), new_id());
+        let input = serde_json::json!({
+            "tenant_id": tenant,
+            "election_event": {
+                "id": event, "tenant_id": tenant, "is_archived": false,
+                "encryption_protocol": "RSA"
+            },
+            "elections": [], "contests": [], "candidates": [],
+            "areas": [{"id": area, "tenant_id": tenant, "election_event_id": event}],
+            "area_contests": [], "reports": [],
+            "keycloak_event_realm": brokered_realm(&tenant, &area),
+        });
+        let original: ImportElectionEventSchema = serde_json::from_value(input.clone()).unwrap();
+        let target_tenant = new_id();
+        let (imported, _) =
+            replace_ids(&input.to_string(), &original, None, target_tenant.clone()).unwrap();
+
+        let new_area = imported.areas[0].id.clone();
+        assert_ne!(new_area, area);
+        let scope = ImportedRealmScope {
+            tenant_id: target_tenant.clone(),
+            area_ids: HashSet::from([new_area.clone()]),
+        };
+        let sanitized = sanitize_imported_event_realm(
+            imported.keycloak_event_realm.as_ref().unwrap(),
+            &template_realm(),
+            ImportedRealmReconciliation::RejectForeignClaims,
+            &scope,
+        )
+        .expect("the imported mappers point at the imported event");
+        assert_eq!(
+            mapper_names(&sanitized),
+            ["voter-group", "tenant-id", "voter-id", "area"]
+        );
+        let config = |name: &str, key: &str| {
+            sanitized
+                .identity_provider_mappers
+                .iter()
+                .flatten()
+                .find(|mapper| mapper.name.as_deref() == Some(name))
+                .and_then(|mapper| mapper.config.as_ref()?.get(key).cloned())
+                .unwrap()
+        };
+        assert_eq!(config("tenant-id", "attribute.value"), target_tenant);
+        assert_eq!(
+            config("area", "lookup.table"),
+            format!("{new_area} = 01:0001..01:0100")
+        );
+    }
+
+    #[test]
     fn aligning_drops_claim_mappers_on_unknown_client_scopes() {
         let mut realm = template_realm();
         realm

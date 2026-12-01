@@ -15,9 +15,7 @@
 use keycloak::types::{
     GroupRepresentation, IdentityProviderMapperRepresentation, RealmRepresentation,
 };
-use regex::Regex;
 use std::collections::HashSet;
-use std::sync::LazyLock;
 
 /// Sequent's lookup mapper (`packages/keycloak-extensions/idp-attribute-mapper`).
 const LOOKUP_MAPPER: &str = "sequent-attribute-lookup-idp-mapper";
@@ -33,10 +31,15 @@ const USERNAME_MAPPERS: [&str; 2] = ["saml-username-idp-mapper", "oidc-username-
 
 const TENANT_ID_ATTRIBUTE: &str = "tenant-id";
 const AREA_ID_ATTRIBUTE: &str = "area-id";
+/// Read by name, not through its config, by the authorized-elections token mapper.
+const ELECTIONS_MAPPER_AREA_ATTRIBUTE: &str = "area_id";
+const AREA_ATTRIBUTES: [&str; 2] = [AREA_ID_ATTRIBUTE, ELECTIONS_MAPPER_AREA_ATTRIBUTE];
 
-static UUID_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}").expect("valid UUID regex")
-});
+/// Lookup mapper `target` that sets the username instead of an attribute.
+const USERNAME_TARGET: &str = "USERNAME";
+const USER_ATTRIBUTE_TARGET: &str = "USER_ATTRIBUTE";
+/// Lookup mapper `on.miss` that stores `default.value`.
+const DEFAULT_ON_MISS: &str = "DEFAULT";
 
 /// What the import grants, against which imported mappers are checked.
 #[derive(Debug, Clone, Default)]
@@ -76,6 +79,8 @@ impl<'a> IdpMapperPolicy<'a> {
             .flatten()
             .filter_map(|provider| provider.alias.clone())
             .collect();
+        let mut claim_attributes = claim_attributes;
+        claim_attributes.insert(ELECTIONS_MAPPER_AREA_ATTRIBUTE.to_string());
         Self {
             scope,
             claim_attributes,
@@ -111,24 +116,18 @@ impl<'a> IdpMapperPolicy<'a> {
                 .unwrap_or_default()
         };
         match kind {
-            LOOKUP_MAPPER => {
-                if config("target").trim().eq_ignore_ascii_case("USERNAME") {
-                    return None;
-                }
-                // Without a table it stores the provider's value as is.
-                if config("lookup.table").trim().is_empty() {
-                    return self.attribute_rejection(
-                        config("target.attribute"),
-                        AttributeValues::FromProvider,
-                    );
-                }
-                // The values it can write: the table's and the default.
-                let values = format!("{}\n{}", config("lookup.table"), config("default.value"));
-                self.attribute_rejection(
+            LOOKUP_MAPPER => match config("target") {
+                USERNAME_TARGET => None,
+                "" | USER_ATTRIBUTE_TARGET => self.attribute_rejection(
                     config("target.attribute"),
-                    AttributeValues::Listed(&values),
-                )
-            }
+                    lookup_values(
+                        config("lookup.table"),
+                        config("on.miss"),
+                        config("default.value"),
+                    ),
+                ),
+                target => Some(format!("its target '{target}' isn't valid")),
+            },
             HARDCODED_ATTRIBUTE_MAPPER => self.attribute_rejection(
                 config("attribute"),
                 AttributeValues::Exactly(config("attribute.value")),
@@ -154,17 +153,23 @@ impl<'a> IdpMapperPolicy<'a> {
         if !self.claim_attributes.contains(attribute) {
             return None;
         }
+        let in_scope_area = |value: &str| {
+            self.scope
+                .area_ids
+                .contains(value.to_ascii_lowercase().as_str())
+        };
         let allowed = match (attribute, values) {
-            (TENANT_ID_ATTRIBUTE, AttributeValues::Exactly(value)) => {
-                value.trim() == self.scope.tenant_id
+            (TENANT_ID_ATTRIBUTE, AttributeValues::Exactly(value)) => value == self.scope.tenant_id,
+            (attribute, AttributeValues::Exactly(value))
+                if AREA_ATTRIBUTES.contains(&attribute) =>
+            {
+                in_scope_area(value)
             }
-            (AREA_ID_ATTRIBUTE, AttributeValues::Exactly(value)) => {
-                self.scope.area_ids.contains(value.trim())
+            (attribute, AttributeValues::Listed(values))
+                if AREA_ATTRIBUTES.contains(&attribute) =>
+            {
+                values.iter().all(|value| in_scope_area(value))
             }
-            // Every id the mapper can write must be one of this event's areas.
-            (AREA_ID_ATTRIBUTE, AttributeValues::Listed(values)) => UUID_PATTERN
-                .find_iter(values)
-                .all(|id| self.scope.area_ids.contains(id.as_str())),
             _ => false,
         };
         (!allowed).then(|| {
@@ -178,10 +183,59 @@ impl<'a> IdpMapperPolicy<'a> {
 enum AttributeValues<'a> {
     /// A single fixed value.
     Exactly(&'a str),
-    /// Text holding every value the mapper can write.
-    Listed(&'a str),
+    /// Every value the mapper can write; never empty.
+    Listed(Vec<&'a str>),
     /// Whatever the identity provider sends.
     FromProvider,
+    /// A configuration Keycloak refuses, so what it writes can't be checked.
+    Invalid,
+}
+
+/// What a lookup mapper can write, read the way `LookupTable.java` and
+/// `MapperSettings.java` read its configuration.
+fn lookup_values<'a>(table: &'a str, on_miss: &str, default_value: &'a str) -> AttributeValues<'a> {
+    if table.chars().all(is_java_whitespace) {
+        // Keycloak ignores a blank table and stores the provider's value.
+        return AttributeValues::FromProvider;
+    }
+    let mut values = Vec::new();
+    for line in table.split('\n').map(java_strip) {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let value = match line.split_once('=') {
+            Some((_, keys)) if keys.split(',').any(|key| java_strip(key).is_empty()) => {
+                return AttributeValues::Invalid
+            }
+            Some((value, _)) => java_strip(value),
+            None => match line.split(',').collect::<Vec<_>>()[..] {
+                [key, value] if !java_strip(key).is_empty() => java_strip(value),
+                _ => return AttributeValues::Invalid,
+            },
+        };
+        if value.is_empty() {
+            return AttributeValues::Invalid;
+        }
+        values.push(value);
+    }
+    if values.is_empty() {
+        // Every lookup misses, so the table is as good as absent.
+        return AttributeValues::Invalid;
+    }
+    if on_miss == DEFAULT_ON_MISS {
+        values.push(default_value);
+    }
+    AttributeValues::Listed(values)
+}
+
+/// `Character.isWhitespace`, which Java's `strip` and `isBlank` use.
+fn is_java_whitespace(c: char) -> bool {
+    matches!(c, '\t'..='\r' | '\u{1c}'..='\u{1f}')
+        || (c.is_whitespace() && !matches!(c, '\u{85}' | '\u{a0}' | '\u{2007}' | '\u{202f}'))
+}
+
+fn java_strip(text: &str) -> &str {
+    text.trim_matches(is_java_whitespace)
 }
 
 fn collect_group_paths(groups: &[GroupRepresentation], paths: &mut HashSet<String>) {
@@ -309,6 +363,93 @@ mod tests {
         assert!(rejection(&mapper(
             LOOKUP_MAPPER,
             &[("target.attribute", "area-id"), ("sources", "area")]
+        ))
+        .is_some());
+    }
+
+    fn area_lookup(table: &str, extra: &[(&str, &str)]) -> Option<String> {
+        let mut config = vec![
+            ("target.attribute", "area-id"),
+            ("sources", "area"),
+            ("lookup.table", table),
+        ];
+        config.extend_from_slice(extra);
+        rejection(&mapper(LOOKUP_MAPPER, &config))
+    }
+
+    #[test]
+    fn drops_area_values_that_are_not_exactly_an_event_area() {
+        let unhyphenated = FOREIGN_AREA.replace('-', "");
+        for table in [
+            format!("{unhyphenated} = 1"),
+            format!("1,{unhyphenated}"),
+            format!("{{{FOREIGN_AREA}}} = 1"),
+            format!("x{AREA_A} = 1"),
+            "anything = 1".to_string(),
+        ] {
+            assert!(area_lookup(&table, &[]).is_some(), "{table}");
+        }
+        assert!(area_lookup(
+            &format!("{AREA_A} = 1"),
+            &[("on.miss", "DEFAULT"), ("default.value", &unhyphenated)]
+        )
+        .is_some());
+    }
+
+    #[test]
+    fn drops_area_tables_without_rows_or_that_keycloak_cant_parse() {
+        for table in [
+            "\u{1c}\u{1d}\u{1e}\u{1f}",
+            "# only a comment",
+            " = 1",
+            "1,2,3",
+        ] {
+            assert!(area_lookup(table, &[]).is_some(), "{table:?}");
+        }
+    }
+
+    #[test]
+    fn reads_area_values_as_keycloak_does() {
+        let table = format!(
+            "# was {FOREIGN_AREA}\n\n{} = 1, 2..9\r\n10,{AREA_B}\n",
+            AREA_A.to_uppercase()
+        );
+        assert_eq!(area_lookup(&table, &[]), None);
+        assert_eq!(
+            area_lookup(
+                &table,
+                &[("on.miss", "UNSET"), ("default.value", FOREIGN_AREA)]
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn checks_the_area_attribute_the_elections_mapper_reads() {
+        let mapper = |value: &str| {
+            mapper(
+                HARDCODED_ATTRIBUTE_MAPPER,
+                &[("attribute", "area_id"), ("attribute.value", value)],
+            )
+        };
+        assert_eq!(rejection(&mapper(AREA_A)), None);
+        assert!(rejection(&mapper(FOREIGN_AREA)).is_some());
+    }
+
+    #[test]
+    fn reads_target_and_tenant_exactly_as_keycloak_stores_them() {
+        for target in [" USERNAME", "username", "Username"] {
+            assert!(
+                area_lookup(&format!("{FOREIGN_AREA} = 1"), &[("target", target)]).is_some(),
+                "{target}"
+            );
+        }
+        assert!(rejection(&mapper(
+            HARDCODED_ATTRIBUTE_MAPPER,
+            &[
+                ("attribute", "tenant-id"),
+                ("attribute.value", &format!(" {TENANT}"))
+            ]
         ))
         .is_some());
     }
