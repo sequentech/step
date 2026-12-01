@@ -303,6 +303,8 @@ const catalanTranslation: TranslationType = {
             copyBallotId: "Copiar l'ID de la papereta",
             ballotIdCopied: "ID de la papereta copiat",
             ballotIdCopyError: "No s'ha pogut copiar l'ID de la papereta",
+            copyBallotIdShort: "Copiar",
+            ballotIdCopiedShort: "Copiat",
             reviewScreenHelpDialog: {
                 title: "Sobre la pantalla de revisió",
                 content:

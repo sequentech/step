@@ -303,6 +303,8 @@ const tagalogTranslation: TranslationType = {
             copyBallotId: "Kopyahin ang ballot ID",
             ballotIdCopied: "Nakopya ang ballot ID",
             ballotIdCopyError: "Hindi makopya ang ballot ID",
+            copyBallotIdShort: "Kopyahin",
+            ballotIdCopiedShort: "Nakopya",
             reviewScreenHelpDialog: {
                 title: "Tungkol sa screen ng pagsusuri",
                 content:

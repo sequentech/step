@@ -420,18 +420,20 @@ const SelectElection: React.FC<SelectElectionProps> = ({
                             </Typography>
                         ) : null}
                     </DatesContainer>
-                    <Box
-                        className="election-website-mobile"
-                        sx={{display: {xs: "block", md: "none"}}}
-                    >
-                        <StyledLink
-                            className="election-website-link"
-                            href={electionHomeUrl}
-                            target="_blank"
+                    {electionHomeUrl && (
+                        <Box
+                            className="election-website-mobile"
+                            sx={{display: {xs: "block", md: "none"}}}
                         >
-                            {t("selectElection.electionWebsite")}
-                        </StyledLink>
-                    </Box>
+                            <StyledLink
+                                className="election-website-link"
+                                href={electionHomeUrl}
+                                target="_blank"
+                            >
+                                {t("selectElection.electionWebsite")}
+                            </StyledLink>
+                        </Box>
+                    )}
                 </DatesUrlWrap>
                 <ElectionActions className="election-actions">
                     {displayBallotLocator && (

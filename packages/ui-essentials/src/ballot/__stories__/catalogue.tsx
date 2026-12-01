@@ -34,6 +34,16 @@ void instance.init({
                     castBallotButton: "Cast ballot",
                 },
                 confirmationScreen: {
+                    title: "Your vote has been cast",
+                    description:
+                        "Your ballot was cast successfully. Use the code below to verify that it was counted",
+                    ballotId: "Ballot ID",
+                    verifyCastTitle: "Verify that your ballot was cast",
+                    verifyCastDescription:
+                        "You can verify your ballot was cast correctly at any time using the QR code below",
+                    confirmationHelpDialog: {
+                        title: "About the confirmation screen",
+                    },
                     printButton: "Print",
                     finishButton: "Finish",
                 },
@@ -47,6 +57,7 @@ void instance.init({
                     },
                 },
                 a11y: {
+                    helpAbout: "Help about {{topic}}",
                     selectUpTo_one: "Select up to {{count}} option",
                     selectUpTo_other: "Select up to {{count}} options",
                     selectExactly_one: "Select {{count}} option",
