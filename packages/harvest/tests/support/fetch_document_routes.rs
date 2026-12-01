@@ -553,25 +553,98 @@ async fn a_transmission_report_of_a_post_needs_the_posts_label() {
     assert_north_only(&services, &event, &id).await;
 }
 
-/// A document of the whole event (a tally's archive of every Post, or one no
-/// Post's rows list) is answered as before, whatever the caller's labels.
+/// A tally's archive (`tar_gz_pdfs` holds every Post's election-returns PDF)
+/// is a document of each Post its results list: only admins whose labels
+/// reach all of them fetch it, whatever older tally it belongs to.
 #[rocket::async_test]
-async fn an_event_level_document_is_unchanged_by_the_post_check() {
+async fn a_tally_archive_of_a_labelled_post_needs_the_posts_label() {
     let services = Services::on_test_database().await;
     let event = rows::event(&services.hasura).await;
     let north = event.labelled_election(&services.hasura, "north").await;
+    event.labelled_election(&services.hasura, "south").await;
+
+    for key in ["tar_gz_pdfs", "tar_gz", "tar_gz_original", "all_areas_html"] {
+        let archive = document(&services, &event, None).await;
+        let mut documents = serde_json::Map::new();
+        documents.insert(key.to_string(), json!(archive));
+        let results = event
+            .results_event(&services.hasura, Value::Object(documents))
+            .await;
+        event
+            .results_election(&services.hasura, &results, &north, json!({}))
+            .await;
+        assert_north_only(&services, &event, &archive).await;
+    }
+}
+
+/// A tenant admin keeps a tally's archive when every Post of it is
+/// unlabelled, with or without labels of their own.
+#[rocket::async_test]
+async fn a_tally_archive_of_unlabelled_posts_stays_available_to_every_admin() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let open = event.election(&services.hasura).await;
+    event.labelled_election(&services.hasura, "north").await;
     let archive = document(&services, &event, None).await;
-    let unlisted = document(&services, &event, None).await;
     let results = event
-        .results_event(&services.hasura, json!({"tar_gz": archive}))
+        .results_event(&services.hasura, json!({"tar_gz_pdfs": archive}))
         .await;
     event
-        .results_election(&services.hasura, &results, &north, json!({}))
+        .results_election(&services.hasura, &results, &open, json!({}))
         .await;
 
-    for id in [&archive, &unlisted] {
-        assert_open_to_all(&services, &event, id).await;
+    assert_open_to_all(&services, &event, &archive).await;
+}
+
+/// A tally's archive whose Post has no results row, and the tally
+/// execution's own files (its SQLite and XLSX), are documents of the tally
+/// session's Posts.
+#[rocket::async_test]
+async fn a_tally_executions_files_need_the_labels_of_its_sessions_posts() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let north = event.labelled_election(&services.hasura, "north").await;
+    event.labelled_election(&services.hasura, "south").await;
+    let session = event
+        .tally_session(
+            &services.hasura,
+            std::slice::from_ref(&north),
+            "SUCCESS",
+        )
+        .await;
+    let archive = document(&services, &event, None).await;
+    let sqlite = document(&services, &event, None).await;
+    let results = event
+        .results_event(&services.hasura, json!({"tar_gz_pdfs": archive}))
+        .await;
+    rows::execute(
+        &services.hasura,
+        "UPDATE sequent_backend.tally_session_execution
+         SET results_event_id = $2, documents = $3
+         WHERE tally_session_id = $1",
+        &[
+            &uuid_of(&session),
+            &uuid_of(&results),
+            &json!({"sqlite": sqlite}),
+        ],
+    )
+    .await;
+
+    for id in [&archive, &sqlite] {
+        assert_north_only(&services, &event, id).await;
     }
+}
+
+/// A document of the event that no tally or Post lists is answered as
+/// before, whatever the caller's labels.
+#[rocket::async_test]
+async fn an_unlisted_event_document_is_unchanged_by_the_post_check() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    event.labelled_election(&services.hasura, "north").await;
+    let unlisted = document(&services, &event, None).await;
+
+    assert_open_to_all(&services, &event, &unlisted).await;
 }
 
 /// A receipt stays a missing document, also when a labelled Post's rows list
