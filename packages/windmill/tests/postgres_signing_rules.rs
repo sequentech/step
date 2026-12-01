@@ -1405,7 +1405,10 @@ async fn a_rule_save_needs_one_signature_over_the_exact_change_and_applies_once(
     // Starting it again answers the same request.
     assert_eq!(request_change(&w, &admin, &wanted).await, id);
     // Unsigned: refused, nothing saved.
-    assert_eq!(gate_error(apply_signed(&w, &admin, &wanted, id).await), "closed");
+    assert_eq!(
+        gate_error(apply_signed(&w, &admin, &wanted, id).await),
+        "closed"
+    );
     // Someone without the sign permission can't sign it.
     assert!(matches!(
         w.sign(&services, &editor, id, &certificate, chrono::Utc::now())
@@ -1423,13 +1426,19 @@ async fn a_rule_save_needs_one_signature_over_the_exact_change_and_applies_once(
         gate_error(apply_signed(&w, &admin, &input(2, 0), id).await),
         "conflict"
     );
-    assert_eq!(gate_error(apply_signed(&w, &editor, &wanted, id).await), "forbidden");
+    assert_eq!(
+        gate_error(apply_signed(&w, &editor, &wanted, id).await),
+        "forbidden"
+    );
     assert_eq!(w.request(id).await.status, SigningRequestStatus::Completed);
 
     // Applied once; a replay is refused.
     assert_eq!(apply_signed(&w, &admin, &wanted, id).await.unwrap(), 1);
     assert_eq!(w.request(id).await.status, SigningRequestStatus::Executed);
-    assert_eq!(gate_error(apply_signed(&w, &admin, &wanted, id).await), "conflict");
+    assert_eq!(
+        gate_error(apply_signed(&w, &admin, &wanted, id).await),
+        "conflict"
+    );
 
     // A change signed from revision 1, after the rule moved on: stale.
     let next = input(1, 1);
@@ -1448,6 +1457,9 @@ async fn a_rule_save_needs_one_signature_over_the_exact_change_and_applies_once(
             .unwrap();
         tx.commit().await.unwrap();
     }
-    assert_eq!(gate_error(apply_signed(&w, &admin, &next, id).await), "conflict");
+    assert_eq!(
+        gate_error(apply_signed(&w, &admin, &next, id).await),
+        "conflict"
+    );
     assert_eq!(w.request(id).await.status, SigningRequestStatus::Completed);
 }

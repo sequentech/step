@@ -246,10 +246,14 @@ pub async fn consume(
     .map_err(refusal)?;
     // The rule the change was made from is still the rule now: the signed
     // revision, read under the event's signing lock the caller holds.
-    let target_revision =
-        get_signing_rule(hasura_transaction, tenant_id, election_event_id, change.action)
-            .await?
-            .map_or(0, |row| row.rule.revision);
+    let target_revision = get_signing_rule(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        change.action,
+    )
+    .await?
+    .map_or(0, |row| row.rule.revision);
     if target_revision != change.expected_revision {
         return Err(refusal(SettingsGateRefusal::Stale));
     }
