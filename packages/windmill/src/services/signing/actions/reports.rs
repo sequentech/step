@@ -728,14 +728,26 @@ async fn release_server_held_report(
     let result_sha256 = latest.map_or(sha256.as_str(), |revision| revision.sha256.as_str());
     let revision = latest.map(|latest| latest.revision);
     if let (Some(released_at), Some(released)) = (release.released_at, &release.released) {
-        // Released before: don't publish it twice.
+        // The execution result commits with the release. A result carrying
+        // this document's id attests what was actually published. Never
+        // infer an embedded signature for an already released document
+        // from the current revisions (an older worker could have released
+        // the base while upgrading).
+        if let Some(result) = request.execution_result.as_ref().filter(|result| {
+            result["document_id"]
+                .as_str()
+                .and_then(|id| Uuid::parse_str(id).ok())
+                == Some(released.document_id)
+        }) {
+            return Ok(result.clone());
+        }
         return Ok(json!({
             "document_id": released.document_id,
-            "sha256": result_sha256,
-            "revision": revision,
-            "pdf_signatures_embedded": latest.is_some(),
+            "sha256": latest.is_none().then_some(sha256),
+            "pdf_signatures_embedded": false,
             "released_at": released_at,
-            "protected": released.protected,
+            "protected": released.media_type == ENCRYPTED_MEDIA_TYPE
+                || release.release.encryption == ReleaseEncryption::ConfiguredPassword,
         }));
     }
     let mut ids: Vec<Uuid> = approvals
@@ -750,6 +762,7 @@ async fn release_server_held_report(
         .filter(|approval| {
             keys.iter().any(|key| {
                 Some(key.id) == approval.member_key_id
+                    && key.user_id == approval.user_id
                     && key.spki_sha256 == approval.spki_sha256
                     && verifies(
                         &key.public_point,

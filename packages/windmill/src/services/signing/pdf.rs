@@ -1505,7 +1505,8 @@ impl DocumentSigner for PdfDocumentSigner {
             .issuer_name()
             .entries_by_nid(Nid::COMMONNAME)
             .next()
-            .and_then(|entry| entry.data().to_string().ok());
+            .and_then(|entry| entry.data().as_utf8().ok())
+            .map(|name| name.to_string());
         let appearance = StoredAppearance {
             lines: appearance_lines(
                 wording,

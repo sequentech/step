@@ -551,12 +551,6 @@ pub async fn ordinary_document_url_allowed(
     {
         return Ok(false);
     }
-    let hsm_tenant = signing_mode(tx, tenant).await? == OperationalSigningMode::HsmRequired;
-    // The direct-HSM build registers its MIRU output on a legacy-p12 tenant;
-    // that output is withheld like an HSM-required tenant's.
-    if !hsm_tenant && !direct_hsm_approval_build() {
-        return Ok(true);
-    }
     let event = document
         .election_event_id
         .as_deref()
@@ -564,6 +558,24 @@ pub async fn ordinary_document_url_allowed(
         .map(uuid::Uuid::parse_str)
         .transpose()?;
     let document_id = uuid::Uuid::parse_str(&document.id)?;
+    if let Some(event) = event {
+        if postgres::signing_document_revision::is_server_held_pdf_revision(
+            tx,
+            tenant,
+            event,
+            document_id,
+        )
+        .await?
+        {
+            return Ok(false);
+        }
+    }
+    let hsm_tenant = signing_mode(tx, tenant).await? == OperationalSigningMode::HsmRequired;
+    // The direct-HSM build registers its MIRU output on a legacy-p12 tenant;
+    // that output is withheld like an HSM-required tenant's.
+    if !hsm_tenant && !direct_hsm_approval_build() {
+        return Ok(true);
+    }
     let withheld: Option<bool> = tx
         .query_one(
             "SELECT sequent_backend.operational_miru_generic_withhold($1,$2,$3)",

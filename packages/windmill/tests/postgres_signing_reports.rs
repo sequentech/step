@@ -43,11 +43,11 @@ use windmill::postgres::election_initialization::{
 };
 use windmill::postgres::signing::*;
 use windmill::postgres::signing_document_revision::{
-    insert_document_revision, NewDocumentRevision,
+    insert_document_revision, is_server_held_pdf_revision, NewDocumentRevision,
 };
 use windmill::postgres::signing_report_release::{
-    get_report_release, report_awaits_signatures, set_result_pdf, ReleaseEncryption, ReleaseTarget,
-    ReleasedDocument, ReportEmail, ReportRelease,
+    get_report_release, mark_report_released, report_awaits_signatures, set_result_pdf,
+    ReleaseEncryption, ReleaseTarget, ReleasedDocument, ReportEmail, ReportRelease,
 };
 use windmill::services::signing::actions::reports::{
     held_report_requests, hold_tally_report, mail_held_report, release_report,
@@ -795,6 +795,27 @@ async fn a_report_signed_by_server_held_keys_releases_all_embedded_signatures() 
         assert!(release_row(&s.w, s.summary.id).await.released_at.is_some());
         // Released before: the same result, nothing published again.
         let tx = client.transaction().await.unwrap();
+        let revision_ids = tx
+            .query(
+                "SELECT document_id FROM sequent_backend.signing_document_revision
+                 WHERE request_id = $1 AND state = 'signed'",
+                &[&s.summary.id],
+            )
+            .await
+            .unwrap();
+        assert_eq!(revision_ids.len(), usize::from(preset.required));
+        for revision in revision_ids {
+            assert!(
+                is_server_held_pdf_revision(&tx, s.w.tenant, s.w.event, revision.get(0))
+                    .await
+                    .unwrap()
+            );
+        }
+        assert!(
+            !is_server_held_pdf_revision(&tx, s.w.tenant, s.w.event, document_id)
+                .await
+                .unwrap()
+        );
         let again = release_report(
             &tx,
             s.documents.as_ref(),
@@ -807,6 +828,38 @@ async fn a_report_signed_by_server_held_keys_releases_all_embedded_signatures() 
         assert_eq!(again["document_id"], json!(document_id));
         assert_eq!(publications.published.lock().unwrap().len(), 1);
     }
+}
+
+#[tokio::test]
+async fn an_older_worker_s_release_is_not_relabeled_from_its_signed_revisions() {
+    let s = signed_by_keys(&PRESETS[1]).await;
+    let request = row_of(&s).await;
+    assert!(request.execution_result.is_none());
+    let mut client = s.w.pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let base = s
+        .documents
+        .load(&tx, s.w.tenant, s.w.event, request.document_id.unwrap())
+        .await
+        .unwrap();
+    let publications = Publications::new(s.documents.clone(), false);
+    // An old worker can publish the held/base bytes even if a new worker
+    // wrote signed revisions. Model that publish before its result committed.
+    let released = publications
+        .publish(&tx, &request, &s.report.release, &base)
+        .await
+        .unwrap();
+    mark_report_released(&tx, s.w.tenant, s.w.event, request.id, &released)
+        .await
+        .unwrap();
+
+    let result = release_in(&tx, &s, &publications, &request).await.unwrap();
+    assert_eq!(result["document_id"], json!(released.document_id));
+    assert_ne!(result["pdf_signatures_embedded"], json!(true));
+    assert!(result["revision"].is_null());
+    let published = publications.published.lock().unwrap();
+    assert_eq!(published.len(), 1);
+    assert_eq!(published[0].1, base);
 }
 
 #[tokio::test]

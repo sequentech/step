@@ -80,7 +80,12 @@ in the PDF. Release verifies the recorded approvals and embedded revisions and r
 Historical approvals that signed only the held report's hash remain separately recorded;
 their released PDFs are not labeled as embedded-signed PDFs, and an unfinished historical
 request must be regenerated to take new approvals. A PDF does not mix uploaded-certificate
-approvals with server-held ones. For a transmission, the payload names the EML's
+approvals with server-held ones. The intermediate signed PDFs are private to the signing
+service; the download serves the released document with its usual protections. On a
+rolling upgrade, update and drain old Windmill release workers before enabling PDF
+approvals in the new Harvest, so no old worker can release a new request's unsigned base.
+
+For a transmission, the payload names the EML's
 SHA-256 (`eml_sha256`), and the key also signs the EML bytes (purpose
 `step-signing-document`): that signature is the approval's `document_signature`, as on the
 certificate path, and the `SigningRequestSigned` entry's `document_signature.signature`.
