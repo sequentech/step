@@ -102,7 +102,7 @@ const frenchTranslation: TranslationType = {
                 willDelete:
                     "Cela supprime {{events}} événement(s) électoral(aux) et {{rows}} enregistrement(s), avec leurs électeurs, bulletins, journaux, fichiers et domaines de connexion. C’est irréversible.",
                 keeps: "Conservés : le locataire lui-même, son journal, sa configuration de signature et les comptes du personnel et paramètres qu’il avait avant son premier paquet de configuration.",
-                gold: "La réinitialisation demande une vérification Gold : vous vous reconnectez, et la réinitialisation démarre dès votre retour.",
+                gold: "La réinitialisation demande une vérification Gold : vous confirmez avec votre second facteur (code de l’application d’authentification ou clé d’accès), et la réinitialisation démarre dès votre retour.",
                 goldIncomplete:
                     "La vérification Gold n’a pas abouti, rien n’a donc été réinitialisé. Vérifiez à nouveau avec Gold pour réinitialiser.",
                 confirmWithGold: "Vérifier avec Gold et réinitialiser",

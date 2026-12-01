@@ -98,7 +98,7 @@ const tagalogTranslation: TranslationType = {
                 willDelete:
                     "Buburahin nito ang {{events}} election event at {{rows}} naka-imbak na record, kasama ang kanilang mga botante, balota, log, file at sign-in realm. Hindi na ito maibabalik.",
                 keeps: "Pinapanatili: ang tenant mismo, ang sarili nitong log, ang signing setup nito at ang mga staff account at setting na mayroon ito bago ang unang configuration package.",
-                gold: "Para mag-reset, kailangan mong mag-verify gamit ang Gold: mag-sign in ka muli, at magsisimula ang reset pagbalik mo.",
+                gold: "Para mag-reset, kailangan mong mag-verify gamit ang Gold: kumpirmahin gamit ang iyong second factor (code ng authenticator app o passkey), at magsisimula ang reset pagbalik mo.",
                 goldIncomplete:
                     "Hindi natapos ang Gold verification, kaya walang na-reset. Mag-verify muli gamit ang Gold para mag-reset.",
                 confirmWithGold: "Mag-verify gamit ang Gold at mag-reset",

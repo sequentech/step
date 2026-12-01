@@ -105,7 +105,7 @@ const englishTranslation = {
                 willDelete:
                     "This deletes {{events}} election event(s) and {{rows}} stored record(s), with their voters, ballots, logs, files and sign-in realms. It cannot be undone.",
                 keeps: "Kept: the tenant itself, its own log, its signing setup and the staff accounts and settings it had before its first configuration package.",
-                gold: "Resetting asks you to verify with Gold: you sign in again, and the reset starts as soon as you are back.",
+                gold: "Resetting asks you to verify with Gold: you confirm with your second factor (authenticator code or passkey), and the reset starts as soon as you are back.",
                 goldIncomplete:
                     "The Gold verification did not complete, so nothing was reset. Verify with Gold again to reset.",
                 confirmWithGold: "Verify with Gold and reset",

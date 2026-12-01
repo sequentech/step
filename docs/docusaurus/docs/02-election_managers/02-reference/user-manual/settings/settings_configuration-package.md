@@ -87,9 +87,10 @@ and expire on their own schedule.
 1. Select **Reset tenant…**. The dialog shows how many election events and stored records
    would be deleted, and any reason the reset can't run now.
 2. Type the tenant's slug to confirm.
-3. Select **Verify with Gold and reset**. A reset needs a Gold sign-in made in the Admin Portal
-   less than a minute ago, as publishing does: you sign in again, and the reset starts as soon
-   as you are back on this page. If you signed in with Gold within the last minute, the button
+3. Select **Verify with Gold and reset**. A reset needs a Gold step-up made in the Admin Portal
+   less than a minute ago, as publishing does: you confirm with your second factor (the code
+   from your authenticator app, or your passkey), and the reset starts as soon as you are back
+   on this page. An account without a second factor can't get Gold, so it can't reset. If you signed in with Gold within the last minute, the button
    reads **Reset tenant** and starts the reset straight away.
 4. Keep the window open to follow the reset. When it finishes, the page says the package and
    its roster can be imported again.
