@@ -1415,6 +1415,8 @@ async fn design_publish_records_the_signed_design_before_keys_without_publishing
     assert_eq!(refused_code(refused), "design-not-approved");
     assert_eq!(design_row(&tx, edited_publication).await.0, None);
 
+    tx.rollback().await.unwrap();
+}
 
 /// Regression for meta#15524 (rc.39 field report, synthetic data): an event
 /// imported from a signed package, a Post-scoped publication of a labelled
