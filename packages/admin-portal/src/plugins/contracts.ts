@@ -47,6 +47,47 @@ export interface PackageScheduleRequest {
     name: string
     timezone: string | null
 }
+/**
+ * The configuration package the tenant applied last in Settings: the document
+ * the server read it from, as the application's task row keeps it. Encrypted
+ * packages reach it only through Settings' secure upload; the server
+ * re-verifies its bytes whenever a plan reads it.
+ */
+export interface AppliedPackage {
+    document_id: string
+    sha256: string
+    applied_at: string
+}
+/** A package application's task row, as Settings lists them. */
+export interface AppliedPackageRow {
+    created_at: string
+    execution_status: string | null
+    annotations: unknown
+}
+
+/**
+ * The newest application that applied its package and names the document it
+ * read. Previews, refusals and runs from before the document was recorded are
+ * skipped; the rows come newest first.
+ */
+export const latestApplied = (rows: AppliedPackageRow[]): AppliedPackage | null => {
+    for (const row of rows) {
+        const annotations = (row.annotations ?? {}) as Record<string, unknown>
+        const application = (annotations.application ?? {}) as Record<string, unknown>
+        const documentId = annotations.documentId
+        const sha256 = annotations.packageSha256
+        if (
+            row.execution_status === "SUCCESS" &&
+            application.outcome === "applied" &&
+            typeof documentId === "string" &&
+            typeof sha256 === "string"
+        ) {
+            return {document_id: documentId, sha256, applied_at: row.created_at}
+        }
+    }
+    return null
+}
+
 /** What the host gives a plugin's screen: its own operations and the user's permissions. */
 export interface PluginHost {
     execute: <T>(operation: string, data: Record<string, unknown>) => Promise<T>
@@ -58,6 +99,8 @@ export interface PluginHost {
      * server verifies the signed package and takes the schedule from it.
      */
     packageSchedule?: <T>(mode: PackageScheduleMode, request: PackageScheduleRequest) => Promise<T>
+    /** The package applied last in Settings, or null if none was. */
+    appliedPackage?: () => Promise<AppliedPackage | null>
 }
 export interface PluginContribution {
     id: string

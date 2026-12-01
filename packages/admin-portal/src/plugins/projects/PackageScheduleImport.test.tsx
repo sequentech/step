@@ -313,3 +313,54 @@ test("a failed upload can be retried with the same file", async () => {
     await waitFor(() => expect(button("projects.package.preview")).toBeEnabled())
     expect(server.uploadDocument).toHaveBeenCalledTimes(2)
 })
+
+describe("the package applied in Settings", () => {
+    const applied = {
+        document_id: "applied-doc",
+        sha256: SHA("b"),
+        applied_at: "2028-01-02T03:04:00Z",
+    }
+    const setupApplied = (server: FakePackageServer, found: typeof applied | null) => {
+        const appliedPackage = jest.fn(async () => found)
+        const host: PluginHost = {...server.host(), appliedPackage}
+        render(<PackageScheduleImport host={host} onClose={jest.fn()} onImported={jest.fn()} />)
+        return appliedPackage
+    }
+
+    test("is planned by reference: nothing is uploaded and only its document is sent", async () => {
+        const server = new FakePackageServer()
+        server.previews.push(preview({counts: counts({create: 1})}))
+        const appliedPackage = setupApplied(server, applied)
+        fireEvent.change(nameField(), {target: {value: "Overseas voting 2028"}})
+        fireEvent.click(button("projects.package.useApplied"))
+        await waitFor(() => expect(button("projects.package.preview")).toBeEnabled())
+        expect(appliedPackage).toHaveBeenCalledTimes(1)
+        const label = screen.getByText(/projects.package.applied/)
+        expect(label).toHaveTextContent(SHA("b").slice(0, 12))
+
+        fireEvent.click(button("projects.package.preview"))
+        await screen.findByRole("status")
+        expect(server.requests).toEqual([
+            [
+                PackageScheduleMode.Preview,
+                {document_id: "applied-doc", name: "Overseas voting 2028", timezone: null},
+            ],
+        ])
+        expect(server.uploadDocument).not.toHaveBeenCalled()
+    })
+
+    test("says to apply a package in Settings first when none was", async () => {
+        const server = new FakePackageServer()
+        setupApplied(server, null)
+        fireEvent.change(nameField(), {target: {value: "Overseas voting 2028"}})
+        fireEvent.click(button("projects.package.useApplied"))
+        expect(await screen.findByText("projects.package.noneApplied")).toBeInTheDocument()
+        expect(button("projects.package.preview")).toBeDisabled()
+        expect(server.requests).toEqual([])
+    })
+
+    test("is offered only when the host can find it", () => {
+        setup(new FakePackageServer())
+        expect(screen.queryByRole("button", {name: "projects.package.useApplied"})).toBeNull()
+    })
+})

@@ -57,6 +57,37 @@ export const PackageScheduleImport: React.FC<Props> = ({host, onClose, onImporte
     const counts = preview?.counts
     const changes = counts ? counts.create + counts.update + counts.delete : 0
 
+    // The package applied in Settings, by reference: encrypted packages are
+    // unlocked there, so no password, second upload or cleartext export is
+    // needed here. The server re-verifies the package on preview and import.
+    const chooseApplied = async () => {
+        setPreview(null)
+        setPreviewed(null)
+        setDocumentId("")
+        setError("")
+        setFileName("")
+        if (!host.appliedPackage) return
+        setBusy(true)
+        try {
+            const applied = await host.appliedPackage()
+            if (!applied) {
+                setError(t("projects.package.noneApplied"))
+                return
+            }
+            setFileName(
+                t("projects.package.applied", {
+                    date: formatDate(applied.applied_at, moment.tz.guess()),
+                    sha: applied.sha256.slice(0, 12),
+                })
+            )
+            setDocumentId(applied.document_id)
+        } catch (cause) {
+            setError(errorMessage(cause))
+        } finally {
+            setBusy(false)
+        }
+    }
+
     const choose = async (file?: File) => {
         setPreview(null)
         setPreviewed(null)
@@ -135,6 +166,11 @@ export const PackageScheduleImport: React.FC<Props> = ({host, onClose, onImporte
                         >
                             {t("projects.package.choose")}
                         </Button>
+                        {host.appliedPackage && (
+                            <Button variant="outlined" disabled={busy} onClick={chooseApplied}>
+                                {t("projects.package.useApplied")}
+                            </Button>
+                        )}
                         <input
                             ref={fileInput}
                             type="file"

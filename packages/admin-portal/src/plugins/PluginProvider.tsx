@@ -14,6 +14,7 @@ import {useTranslation} from "react-i18next"
 import {AuthContext} from "@/providers/AuthContextProvider"
 import {useTenantStore} from "@/providers/TenantContextProvider"
 import {GET_UPLOAD_URL} from "@/queries/GetUploadUrl"
+import {LIST_PACKAGE_APPLICATIONS} from "@/queries/ApplyConfigurationPackage"
 import {
     EXECUTE_PLUGIN,
     IMPORT_PROJECT_SCHEDULE,
@@ -22,6 +23,8 @@ import {
     TENANT_PLUGINS,
 } from "@/queries/PluginPlatform"
 import {
+    AppliedPackage,
+    AppliedPackageRow,
     PackageScheduleMode,
     PackageScheduleRequest,
     PluginErrorCode,
@@ -29,6 +32,7 @@ import {
     PluginState,
     TenantPlugin,
     errorMessage,
+    latestApplied,
 } from "./contracts"
 
 interface PluginContextValue {
@@ -41,6 +45,7 @@ interface PluginContextValue {
     execute: <T>(id: string, operation: string, data: Record<string, unknown>) => Promise<T>
     uploadDocument: (file: File) => Promise<string>
     packageSchedule: <T>(mode: PackageScheduleMode, request: PackageScheduleRequest) => Promise<T>
+    appliedPackage: () => Promise<AppliedPackage | null>
 }
 
 const unavailable = async (): Promise<never> => {
@@ -56,6 +61,7 @@ const PluginContext = createContext<PluginContextValue>({
     execute: unavailable,
     uploadDocument: unavailable,
     packageSchedule: unavailable,
+    appliedPackage: unavailable,
 })
 export const usePlugins = (): PluginContextValue => useContext(PluginContext)
 
@@ -238,6 +244,27 @@ export const PluginProvider: React.FC<React.PropsWithChildren> = ({children}) =>
         [client, refresh, scope, t, updateTokenAndPermissionLabels]
     )
 
+    const appliedPackage = useCallback(async (): Promise<AppliedPackage | null> => {
+        if (!scope) throw new PluginRequestError(t("plugins.signIn"), PluginErrorCode.Forbidden)
+        let rows: AppliedPackageRow[]
+        try {
+            const response = await client.query<{
+                sequent_backend_tasks_execution: AppliedPackageRow[]
+            }>({
+                query: LIST_PACKAGE_APPLICATIONS,
+                variables: {tenantId: scope},
+                fetchPolicy: "network-only",
+            })
+            rows = response.data?.sequent_backend_tasks_execution ?? []
+        } catch (cause) {
+            throw pluginError(cause)
+        }
+        if (scope !== currentScope.current) {
+            throw new PluginRequestError(t("plugins.signIn"), PluginErrorCode.Forbidden)
+        }
+        return latestApplied(rows)
+    }, [client, scope, t])
+
     const can = useCallback(
         (permission: string) => Boolean(scope) && hasRole(permission),
         [hasRole, scope]
@@ -253,9 +280,11 @@ export const PluginProvider: React.FC<React.PropsWithChildren> = ({children}) =>
             execute,
             uploadDocument,
             packageSchedule,
+            appliedPackage,
             setState,
         }),
         [
+            appliedPackage,
             can,
             error,
             execute,
