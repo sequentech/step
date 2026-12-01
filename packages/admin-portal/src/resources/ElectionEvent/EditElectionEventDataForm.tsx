@@ -77,6 +77,7 @@ import {
     ESupportMaterialsPolicy,
     getEffectiveSupportMaterialsPolicy,
     DEFAULT_NUMBER_FORMAT_POLICY,
+    isPageIconUrl,
 } from "@sequentech/ui-core"
 import {ListActions} from "@/components/ListActions"
 import {ImportDataDrawer} from "@/components/election-event/import-data/ImportDataDrawer"
@@ -1378,6 +1379,11 @@ export const EditElectionEventDataForm: React.FC<{
                             resettable={true}
                             source={"presentation.favicon_url"}
                             label={String(t("electionEventScreen.field.faviconUrl"))}
+                            validate={(value?: string | null) =>
+                                !value?.trim() || isPageIconUrl(value.trim())
+                                    ? undefined
+                                    : String(t("electionEventScreen.field.faviconUrlInvalid"))
+                            }
                         />
                         <TextInput
                             resettable={true}

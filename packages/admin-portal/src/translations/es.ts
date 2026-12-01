@@ -580,10 +580,12 @@ const spanishTranslation: TranslationType = {
                 logoUrl: "URL del logotipo",
                 faviconUrl: "URL del icono de la pestaña del navegador",
                 pageTitle: "Título de la pestaña del navegador",
+                faviconUrlInvalid:
+                    "Usa una dirección http o https, o una ruta del portal de votación.",
                 platformBrandingPolicy: {
                     policyLabel: "Marca de la plataforma",
                     helperText:
-                        "Se aplica al portal de votación: el logotipo y el icono de pestaña de la plataforma cuando el evento no define los suyos, el pie «desarrollado por» y la etiqueta de versión.",
+                        "Se aplica al portal de votación: el logotipo y el icono de pestaña de la plataforma cuando el evento no define los suyos, el pie «desarrollado por» y la etiqueta de versión. Los cambios llegan al portal de votación con la próxima publicación.",
                     options: {
                         show: "Mostrar",
                         hide: "Ocultar",

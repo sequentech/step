@@ -578,10 +578,12 @@ const galegoTranslation: TranslationType = {
                 logoUrl: "URL do Logo",
                 faviconUrl: "URL da icona da lapela do navegador",
                 pageTitle: "Título da lapela do navegador",
+                faviconUrlInvalid:
+                    "Usa un enderezo http ou https, ou unha ruta do portal de votación.",
                 platformBrandingPolicy: {
                     policyLabel: "Marca da plataforma",
                     helperText:
-                        "Aplícase ao portal de votación: o logotipo e a icona de lapela da plataforma cando o evento non define os seus, o pé «desenvolvido por» e a etiqueta de versión.",
+                        "Aplícase ao portal de votación: o logotipo e a icona de lapela da plataforma cando o evento non define os seus, o pé «desenvolvido por» e a etiqueta de versión. Os cambios chegan ao portal de votación coa próxima publicación.",
                     options: {
                         show: "Amosar",
                         hide: "Agochar",

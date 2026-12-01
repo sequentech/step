@@ -132,7 +132,7 @@ const App = () => {
     const {globalSettings} = useContext(SettingsContext)
     const location = useLocation()
     const {tenantId, eventId} = useParams<TenantEventType>()
-    const {isAuthenticated, setTenantEvent} = useContext(AuthContext)
+    const {isAuthenticated, authInitFailed, setTenantEvent} = useContext(AuthContext)
     const dispatch = useAppDispatch()
     const [loadElectionEventConfig] = useState(createElectionEventConfigLoader)
     const [settledEventConfigUrl, setSettledEventConfigUrl] = useState<string>()
@@ -319,6 +319,9 @@ const App = () => {
     // without the default header, footer or colours across those loads, and
     // keep it until the event's own presentation has been looked up.
     const awaitingLogin = !globalSettings.DISABLE_AUTH && !isAuthenticated
+    if (awaitingLogin && authInitFailed) {
+        throw new VotingPortalError(VotingPortalErrorType.INTERNAL_ERROR)
+    }
     // The platform's footer waits until the event is known to show it.
     const showFooter = !hidesPlatformBranding(presentation) && (!eventId || !!presentation)
     // A ballot already in the store, as in a publication preview, carries the
