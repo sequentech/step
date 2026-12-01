@@ -16,6 +16,8 @@ ARG VENDOR_IMAGE=scratch
 FROM ${VENDOR_IMAGE} AS vendor
 
 FROM node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 as builder
+# Build-time heap headroom for release bundles; not inherited by the runtime image.
+ENV NODE_OPTIONS=--max-old-space-size=12288
 WORKDIR /usr/src/app/
 
 
