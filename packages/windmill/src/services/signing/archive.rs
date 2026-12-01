@@ -128,11 +128,7 @@ async fn update_archived(
     user_id: &str,
     change: ArchiveChange,
 ) -> SigningResult<bool> {
-    let (tenant_id, event_id, id) = (
-        &request.tenant_id,
-        &request.election_event_id,
-        &request.id,
-    );
+    let (tenant_id, event_id, id) = (&request.tenant_id, &request.election_event_id, &request.id);
     let updated = match change {
         ArchiveChange::Archive => {
             hasura_transaction
