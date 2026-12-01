@@ -129,7 +129,9 @@ pub async fn render_document_pdf_wrap(
     let source_id = document.id.clone();
     let event_id = document.election_event_id.clone();
     if election_event_id.is_some() && election_event_id != event_id {
-        return Err(anyhow!("Document {document_id} is not of the requested event"));
+        return Err(anyhow!(
+            "Document {document_id} is not of the requested event"
+        ));
     }
     if document.media_type.as_deref() != Some("text/html") {
         return Err(anyhow!("Document {document_id} is not an HTML document"));
