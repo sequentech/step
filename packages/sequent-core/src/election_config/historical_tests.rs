@@ -6299,8 +6299,7 @@ fn an_elections_enrollment_close_is_refused_on_the_historical_plan_route() {
         ],
     );
     let refused = opened_with_schedule(vec![close])
-        .err()
-        .expect("an election's enrollment close is refused");
+        .expect_err("an election's enrollment close is refused");
     assert!(
         refused.errors().any(|p| p.message.contains("event-wide")
             && p.message.contains("END_ENROLLMENT_PERIOD")),
