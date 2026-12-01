@@ -3,7 +3,7 @@
 //! Transactional host adapter. Every statement binds the authenticated tenant
 //! and registered plugin. None of these selectors are supplied by plugin code.
 
-use crate::{authorize, Identity, ADMIN_USER, TENANT_WRITE};
+use crate::{authorize, authorize_host, Identity, ADMIN_USER, TENANT_WRITE};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use sequent_plugin_api::{
@@ -99,7 +99,15 @@ fn valid_manifest(manifest: &Manifest) -> bool {
             .operations
             .iter()
             .all(|op| manifest.permissions.contains(&op.permission))
-        && manifest.operations.iter().all(|op| names.insert(op.name))
+        && manifest
+            .host_operations
+            .iter()
+            .all(|op| manifest.permissions.contains(&op.permission))
+        && manifest
+            .operations
+            .iter()
+            .chain(manifest.host_operations)
+            .all(|op| names.insert(op.name))
 }
 
 /// Only code-bundled plugins can enter this registry.
@@ -253,6 +261,7 @@ impl Registry {
 
     /// Executes one operation in the caller's transaction. Any error must cause
     /// the caller to drop/roll back the transaction, including validation errors.
+    /// Host-only operations are not found here.
     pub async fn execute(
         &self,
         tx: &Transaction<'_>,
@@ -262,38 +271,76 @@ impl Registry {
         input: Value,
     ) -> Result<Value, PluginError> {
         let plugin = self.plugin(id)?;
-        let manifest = plugin.manifest();
-        authorize(manifest, operation, identity)?;
-        if serde_json::to_vec(&input).map_err(storage)?.len() > MAX_REQUEST_BYTES {
-            return Err(invalid("Plugin request exceeds 1 MiB"));
-        }
-        let row = tx
-            .query_opt(
-                "SELECT state, data_version FROM sequent_backend.plugin_tenant \
-                 WHERE tenant_id=$1 AND plugin_id=$2 FOR SHARE",
-                &[&identity.tenant_id, &id],
-            )
-            .await
-            .map_err(storage)?
-            .ok_or(PluginError::Disabled)?;
-        if PluginState::from_stored(&row.get::<_, String>("state")) != PluginState::Enabled {
-            return Err(PluginError::Disabled);
-        }
-        if row.get::<_, i32>("data_version") != manifest.data_version {
-            return Err(PluginError::Incompatible);
-        }
-        plugin
-            .execute(
-                operation,
-                input,
-                &ScopedStore {
-                    tx,
-                    identity,
-                    manifest,
-                },
-            )
-            .await
+        authorize(plugin.manifest(), operation, identity)?;
+        run(plugin, tx, identity, operation, input).await
     }
+
+    /// Checks that `identity` may run host-only `operation` of plugin `id`.
+    pub fn authorize_host(
+        &self,
+        identity: &Identity,
+        id: &str,
+        operation: &str,
+    ) -> Result<(), PluginError> {
+        authorize_host(self.plugin(id)?.manifest(), operation, identity)
+    }
+
+    /// Executes a host-only operation, with the same tenant scope, permission,
+    /// lifecycle, size limit and transaction as [`Registry::execute`]. Only
+    /// trusted host code calls it, with input it built and verified itself;
+    /// it must never forward a client's input as is.
+    pub async fn execute_host(
+        &self,
+        tx: &Transaction<'_>,
+        identity: &Identity,
+        id: &str,
+        operation: &str,
+        input: Value,
+    ) -> Result<Value, PluginError> {
+        let plugin = self.plugin(id)?;
+        authorize_host(plugin.manifest(), operation, identity)?;
+        run(plugin, tx, identity, operation, input).await
+    }
+}
+
+/// Runs an authorized operation for an enabled, compatible plugin.
+async fn run(
+    plugin: &dyn Plugin,
+    tx: &Transaction<'_>,
+    identity: &Identity,
+    operation: &str,
+    input: Value,
+) -> Result<Value, PluginError> {
+    let manifest = plugin.manifest();
+    if serde_json::to_vec(&input).map_err(storage)?.len() > MAX_REQUEST_BYTES {
+        return Err(invalid("Plugin request exceeds 1 MiB"));
+    }
+    let row = tx
+        .query_opt(
+            "SELECT state, data_version FROM sequent_backend.plugin_tenant \
+             WHERE tenant_id=$1 AND plugin_id=$2 FOR SHARE",
+            &[&identity.tenant_id, &manifest.id],
+        )
+        .await
+        .map_err(storage)?
+        .ok_or(PluginError::Disabled)?;
+    if PluginState::from_stored(&row.get::<_, String>("state")) != PluginState::Enabled {
+        return Err(PluginError::Disabled);
+    }
+    if row.get::<_, i32>("data_version") != manifest.data_version {
+        return Err(PluginError::Incompatible);
+    }
+    plugin
+        .execute(
+            operation,
+            input,
+            &ScopedStore {
+                tx,
+                identity,
+                manifest,
+            },
+        )
+        .await
 }
 
 /// Private fields prevent a plugin from choosing a different tenant/plugin.
