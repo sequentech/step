@@ -1415,5 +1415,118 @@ async fn design_publish_records_the_signed_design_before_keys_without_publishing
     assert_eq!(refused_code(refused), "design-not-approved");
     assert_eq!(design_row(&tx, edited_publication).await.0, None);
 
+
+/// Regression for meta#15524 (rc.39 field report, synthetic data): an event
+/// imported from a signed package, a Post-scoped publication of a labelled
+/// Post, signed and approved; then the schedule ran START_ENROLLMENT_PERIOD
+/// and START_LOCKDOWN_PERIOD, which rewrite the event presentation every
+/// ballot style embeds. Publishing refused it as publication-invalid ("the
+/// ballot … is not the approved design") although nobody changed the design.
+/// The check now accepts exactly those two runtime fields and still refuses
+/// an unsigned edit made alongside them.
+#[tokio::test]
+async fn a_post_publication_after_scheduled_enrollment_and_lockdown_is_still_the_approved_design() {
+    use sequent_core::ballot::{Enrollment, LockedDown};
+    use windmill::services::ballot_styles::design_check::check_publication_designs;
+
+    let mut db = schema::pool().await.get().await.unwrap();
+    let tx = db.transaction().await.unwrap();
+    let tenant = Uuid::new_v4();
+    tx.execute(
+        "INSERT INTO sequent_backend.tenant (id, slug) VALUES ($1, $2)",
+        &[&tenant, &format!("post-scheduled-{tenant}")],
+    )
+    .await
+    .unwrap();
+
+    // What the scheduled enrollment and lockdown tasks write.
+    let scheduled = |style: &mut sequent_core::ballot::BallotStyle| {
+        let presentation = style
+            .election_event_presentation
+            .get_or_insert_with(Default::default);
+        presentation.enrollment = Some(Enrollment::ENABLED);
+        presentation.locked_down = Some(LockedDown::LOCKED_DOWN);
+    };
+    for (revision, (algorithm, unsigned_edit)) in (1..).zip([
+        (DesignDigestAlgorithm::V1, false),
+        (DesignDigestAlgorithm::V2, false),
+        (DesignDigestAlgorithm::V2, true),
+    ]) {
+        let ids = FixtureIds {
+            tenant,
+            event: Uuid::new_v4(),
+            election: Uuid::new_v4(),
+            area: Uuid::new_v4(),
+        };
+        tx.execute("INSERT INTO sequent_backend.election_event (id, tenant_id, encryption_protocol, status) VALUES ($1, $2, 'RSA256', '{}'::jsonb)", &[&ids.event, &tenant]).await.unwrap();
+        // A labelled Post, as an embassy Post is.
+        tx.execute("INSERT INTO sequent_backend.election (id, tenant_id, election_event_id, status, permission_label) VALUES ($1, $2, $3, '{}'::jsonb, 'post-synthetic')", &[&ids.election, &tenant, &ids.event]).await.unwrap();
+        tx.execute("INSERT INTO sequent_backend.area (id, tenant_id, election_event_id, name) VALUES ($1, $2, $3, 'Synthetic Post area')", &[&ids.area, &tenant, &ids.event]).await.unwrap();
+        let (content, publication) =
+            published_content_with_algorithm(&tx, ids, algorithm, |style| {
+                scheduled(style);
+                if unsigned_edit {
+                    style
+                        .election_event_annotations
+                        .get_or_insert_with(Default::default)
+                        .insert("ballot-facing-copy".into(), "changed".into());
+                }
+            })
+            .await;
+        let approved: Vec<String> = content
+            .ballot_designs
+            .iter()
+            .map(|design| design.sha256.clone())
+            .collect();
+        imported_manifest(&tx, ids, revision, content).await;
+
+        // The publication is the Post's own.
+        let post: Option<Uuid> = tx
+            .query_one(
+                "SELECT election_id FROM sequent_backend.ballot_publication WHERE id = $1",
+                &[&publication],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(post, Some(ids.election));
+
+        let checked = check_publication_designs(
+            &tx,
+            &tenant.to_string(),
+            &ids.event.to_string(),
+            &publication.to_string(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        if unsigned_edit {
+            assert_eq!(checked.mismatches.len(), 1, "{algorithm:?}");
+            assert_eq!(checked.restored, None);
+            assert!(
+                checked.mismatches[0]
+                    .to_string()
+                    .contains("new configuration revision"),
+                "{}",
+                checked.mismatches[0]
+            );
+        } else {
+            assert!(
+                checked.mismatches.is_empty(),
+                "{algorithm:?}: {:?}",
+                checked.mismatches
+            );
+            let restored = checked.restored.clone().expect("scheduled values put back");
+            assert_eq!(restored.enrollment, None);
+            assert_eq!(restored.locked_down, None);
+            // What the publication's log entry records: the approved digests.
+            let logged: Vec<String> = checked
+                .digests
+                .iter()
+                .map(|digest| digest.sha256.clone())
+                .collect();
+            assert_eq!(logged, approved, "{algorithm:?}");
+        }
+    }
     tx.rollback().await.unwrap();
 }
