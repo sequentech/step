@@ -6750,10 +6750,17 @@ const tagalogTranslation: TranslationType = {
             providerChoice: {
                 accountsSimulated:
                     "Ang mga account na may label na Lokal na provider ay nagpapadala ng mga simuladong mensahe.",
-                fake: "Lokal na provider",
-                useFake: "Gamitin ang lokal na provider",
-                useReal: "Gamitin ang tunay na provider",
-                forced: "Sini-simulate ng deployment na ito ang lahat ng mensahe",
+                local: "Lokal na provider",
+                real: "Tunay na provider",
+                useLocal: "Gamitin ang lokal na provider",
+                forced: "Nakatakda ang deployment na ito na idaan ang lahat ng mensahe sa lokal na provider.",
+                forcedChannel:
+                    "Ginagamit ng deployment na ito ang lokal na provider para sa channel na ito",
+                accountSelected: "Nakatakda ang account na ito na gamitin ang lokal na provider.",
+                forcedChannels:
+                    "Ginagamit ng deployment na ito ang lokal na provider para sa {{channels}}.",
+                statusUnavailable:
+                    "Hindi masuri kung kinakailangan ng deployment na ito ang lokal na provider.",
                 switchNeedsCredentials: "Kailangan ng mga kredensyal para lumipat",
                 keepCurrent: "Panatilihin ang kasalukuyang provider",
             },
@@ -7012,6 +7019,8 @@ const tagalogTranslation: TranslationType = {
                 },
             },
             reason: {
+                REAL_CREDENTIALS_CHECK:
+                    "Sa tunay na provider lamang masusuri ang tunay na mga kredensyal",
                 CANDIDATE_REFUSED:
                     "Hindi nakakonekta ang mga bagong credential: pinanatili ang mga dati",
                 ACCOUNT_IN_USE:
@@ -7479,7 +7488,7 @@ const tagalogTranslation: TranslationType = {
             accountsTab: "Mga account",
             tabsLabel: "Mga seksyon ng pagmemensahe",
             description:
-                "Mga mensaheng natanggap ng demo provider ng development stack na ito, gaya ng ipapakita ng mga app ng mga botante. Wala sa mga ito ang nakarating sa tunay na botante. Lumalabas lang ang tab na ito kung saan naka-enable ang mga ruta ng demo provider.",
+                "Tingnan ang mga mensaheng natanggap ng lokal na provider gaya ng makikita ng mga botante. Simulado ang paghahatid.",
             modeLabel: "Ipakita ang mga mensahe mula sa",
             all: "Lahat",
             refresh: "I-refresh",
@@ -7520,7 +7529,7 @@ const tagalogTranslation: TranslationType = {
                 copied: "Nakopya ang code",
                 copyFailed: "Hindi makopya ang code",
                 truncated:
-                    "Pinutol: ang unang 64 KiB lang ng bawat field ang itinatago ng demo provider.",
+                    "Pinutol: ang unang 64 KiB lang ng bawat field ang itinatago ng lokal na provider.",
             },
             chat: {
                 phone: "{{channel}} sa isang telepono",
@@ -7552,7 +7561,7 @@ const tagalogTranslation: TranslationType = {
                 noContent: "Walang nilalaman ang email na ito.",
                 loading: "Nilo-load ang email…",
                 loadError:
-                    "Hindi mabasa ang HTML ng email: maaaring hindi na ito itinatago ng demo provider.",
+                    "Hindi mabasa ang HTML ng email: maaaring hindi na ito itinatago ng lokal na provider.",
             },
             reason: {
                 SEVERAL_ACCOUNTS: "Maraming account ang gumagamit ng nagpadalang ito",

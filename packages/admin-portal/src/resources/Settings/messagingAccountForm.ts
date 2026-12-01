@@ -12,7 +12,6 @@ import {
     EViberContentMode,
     IAccountLimits,
     IAccountSender,
-    ICredentialRecords,
     IMessagingAccount,
     IPurposeReadiness,
     IViberApprovedTemplates,
@@ -28,7 +27,6 @@ import {
     providersForChannel,
     purposeReadiness,
     requiredCredentials,
-    acceptedCredentials,
     typedCredentials,
 } from "@/services/messaging"
 
@@ -392,8 +390,8 @@ export const endpointChanged = (
     return (
         !!original &&
         original.provider === values.provider &&
-        (original.providerEndpoint !== values.providerEndpoint ||
-            (!!key && endpointOf(original.sender, key) !== endpointOf(values.sender, key)))
+        !!key &&
+        endpointOf(original.sender, key) !== endpointOf(values.sender, key)
     )
 }
 
@@ -404,22 +402,12 @@ export const endpointChanged = (
  */
 export const credentialsToReenter = (
     original: IAccountFormValues | undefined,
-    values: IAccountFormValues,
-    stored?: ICredentialRecords | null
+    values: IAccountFormValues
 ): ECredentialName[] => {
-    const switchProvider = !!original && original.providerEndpoint !== values.providerEndpoint
-    const aws = [EMessagingProvider.AWS_SES, EMessagingProvider.AWS_SNS].includes(values.provider)
-    const newFakeAws =
-        aws && !original && values.providerEndpoint === EProviderEndpoint.FAKE_PROVIDER
-    if (!newFakeAws && !endpointChanged(original, values)) return []
-    const names =
-        aws && (switchProvider || newFakeAws)
-            ? acceptedCredentials(values.provider)
-            : requiredCredentials(values.provider)
-    if (switchProvider && stored?.[ECredentialName.APP_SECRET]) {
-        names.push(ECredentialName.APP_SECRET)
+    if (!endpointChanged(original, values)) {
+        return []
     }
-    return names.filter((name) => !values.credentials[name]?.trim())
+    return requiredCredentials(values.provider).filter((name) => !values.credentials[name]?.trim())
 }
 
 // Provider endpoints carry the stored credentials, so they must be https.
@@ -429,8 +417,7 @@ const HTTPS_URL = /^https:\/\/\S+$/
 export const validateAccountForm = (
     values: IAccountFormValues,
     /** The stored account, when editing one. */
-    original?: IAccountFormValues,
-    stored?: ICredentialRecords | null
+    original?: IAccountFormValues
 ): Record<string, EAccountFormError> => {
     const errors: Record<string, EAccountFormError> = {}
     if (isUnsupportedProvider(values.provider)) {
@@ -496,12 +483,9 @@ export const validateAccountForm = (
     if (
         endpoint &&
         !errors[`sender.${endpoint}`] &&
-        credentialsToReenter(original, values, stored).length
+        credentialsToReenter(original, values).length
     ) {
         errors[`sender.${endpoint}`] = EAccountFormError.CREDENTIALS_FOLLOW_ENDPOINT
-    }
-    if (!endpoint && credentialsToReenter(original, values, stored).length) {
-        errors.providerEndpoint = EAccountFormError.CREDENTIALS_FOLLOW_ENDPOINT
     }
     return errors
 }

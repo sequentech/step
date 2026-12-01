@@ -6612,10 +6612,15 @@ const galegoTranslation: TranslationType = {
             providerChoice: {
                 accountsSimulated:
                     "As contas marcadas como Provedor local envían mensaxes simuladas.",
-                fake: "Provedor local",
-                useFake: "Usar o provedor local",
-                useReal: "Usar o provedor real",
-                forced: "Esta instalación simula todas as mensaxes",
+                local: "Provedor local",
+                real: "Provedor real",
+                useLocal: "Usar o provedor local",
+                forced: "Esta instalación está configurada para enviar todas as mensaxes a través do provedor local.",
+                forcedChannel: "Esta instalación usa o provedor local para esta canle",
+                accountSelected: "Esta conta está configurada para usar o provedor local.",
+                forcedChannels: "Esta instalación usa o provedor local para {{channels}}.",
+                statusUnavailable:
+                    "Non se puido comprobar se esta instalación require o provedor local.",
                 switchNeedsCredentials: "O cambio require credenciais",
                 keepCurrent: "Manter o provedor actual",
             },
@@ -6872,6 +6877,8 @@ const galegoTranslation: TranslationType = {
                 },
             },
             reason: {
+                REAL_CREDENTIALS_CHECK:
+                    "As credenciais reais só se poden comprobar co provedor real",
                 CANDIDATE_REFUSED: "As novas credenciais non conectaron: mantéñense as anteriores",
                 ACCOUNT_IN_USE:
                     "Úsana os axustes de mensaxería dun evento electoral: quítea de alí primeiro",
@@ -7327,7 +7334,7 @@ const galegoTranslation: TranslationType = {
             accountsTab: "Contas",
             tabsLabel: "Seccións de mensaxería",
             description:
-                "Mensaxes que recibiu o provedor de demostración deste contorno de desenvolvemento, tal como as amosarían as aplicacións dos votantes. Ningunha chegou a un votante real. Esta lapela só aparece onde as rutas do provedor de demostración están activadas.",
+                "Previsualiza as mensaxes recibidas polo provedor local tal como as verían os votantes. A entrega é simulada.",
             modeLabel: "Amosar mensaxes de",
             all: "Todas",
             refresh: "Actualizar",
@@ -7368,7 +7375,7 @@ const galegoTranslation: TranslationType = {
                 copied: "Código copiado",
                 copyFailed: "Non se puido copiar o código",
                 truncated:
-                    "Recortado: o provedor de demostración só conserva os primeiros 64 KiB de cada campo.",
+                    "Recortado: o provedor local só conserva os primeiros 64 KiB de cada campo.",
             },
             chat: {
                 phone: "{{channel}} nun teléfono",
@@ -7400,7 +7407,7 @@ const galegoTranslation: TranslationType = {
                 noContent: "Este correo non ten contido.",
                 loading: "Cargando o correo…",
                 loadError:
-                    "Non se puido ler o HTML do correo: pode que o provedor de demostración xa non o conserve.",
+                    "Non se puido ler o HTML do correo: pode que o provedor local xa non o conserve.",
             },
             reason: {
                 SEVERAL_ACCOUNTS: "Varias contas usan este remitente",

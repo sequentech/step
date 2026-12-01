@@ -7160,10 +7160,15 @@ const englishTranslation = {
         messaging: {
             providerChoice: {
                 accountsSimulated: "Accounts marked Local provider send simulated messages.",
-                fake: "Local provider",
-                useFake: "Use the local provider",
-                useReal: "Use the real provider",
-                forced: "This deployment simulates every message",
+                local: "Local provider",
+                real: "Real provider",
+                useLocal: "Use the local provider",
+                forced: "This deployment is set to route all messages through the local provider.",
+                forcedChannel: "This deployment uses the local provider for this channel",
+                accountSelected: "This account is set to use the local provider.",
+                forcedChannels: "This deployment uses the local provider for {{channels}}.",
+                statusUnavailable:
+                    "Could not check whether this deployment requires the local provider.",
                 switchNeedsCredentials: "Switch needs credentials",
                 keepCurrent: "Keep the current provider",
             },
@@ -7421,6 +7426,8 @@ const englishTranslation = {
                 },
             },
             reason: {
+                REAL_CREDENTIALS_CHECK:
+                    "Real credentials can only be checked with the real provider",
                 CANDIDATE_REFUSED: "The new credentials didn't connect: the previous ones are kept",
                 ACCOUNT_IN_USE:
                     "Used by an election event's messaging settings: remove it there first",
@@ -7870,7 +7877,7 @@ const englishTranslation = {
             accountsTab: "Accounts",
             tabsLabel: "Messaging sections",
             description:
-                "Messages the demo provider of this development stack received, shown as the voters' apps would show them. None of them reached a real voter. This tab is shown only where the demo provider routes are enabled.",
+                "Preview messages received by the local provider as they would appear to voters. Delivery is simulated.",
             modeLabel: "Show messages from",
             all: "All",
             refresh: "Refresh",
@@ -7910,7 +7917,7 @@ const englishTranslation = {
                 copyCode: "Copy code",
                 copied: "Code copied",
                 copyFailed: "The code could not be copied",
-                truncated: "Cut: the demo provider keeps only the first 64 KiB of each field.",
+                truncated: "Cut: the local provider keeps only the first 64 KiB of each field.",
             },
             chat: {
                 phone: "{{channel}} on a phone",
@@ -7942,7 +7949,7 @@ const englishTranslation = {
                 noContent: "This email has no content.",
                 loading: "Loading the email…",
                 loadError:
-                    "The email's HTML could not be read: the demo provider may no longer keep it.",
+                    "The email's HTML could not be read: the local provider may no longer keep it.",
             },
             reason: {
                 SEVERAL_ACCOUNTS: "Several accounts use this sender",

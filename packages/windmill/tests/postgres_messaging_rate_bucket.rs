@@ -920,9 +920,15 @@ async fn get_started(
     let mut mac = Hmac::<sha2::Sha256>::new_from_slice(APP_SECRET.as_bytes()).unwrap();
     mac.update(body.as_bytes());
     let signature = format!("sha256={}", hex::encode(mac.finalize().into_bytes()));
-    meta_callback(client, key, Some(&signature), body.as_bytes())
-        .await
-        .unwrap()
+    meta_callback(
+        client,
+        &Endpoints::default(),
+        key,
+        Some(&signature),
+        body.as_bytes(),
+    )
+    .await
+    .unwrap()
 }
 
 async fn link_state(client: &Client, tenant: &Uuid) -> (String, Option<String>) {

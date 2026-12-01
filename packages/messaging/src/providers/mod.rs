@@ -237,12 +237,6 @@ impl Endpoints {
         }
     }
 
-    /// Whether the deployment simulates some messages whatever their
-    /// account's choice.
-    pub fn simulates_any(&self) -> bool {
-        self.policy == ProviderPolicy::FAKE_ONLY || !self.simulated_channels.is_empty()
-    }
-
     pub fn endpoint_for(&self, sender: &AccountSender) -> Result<ProviderEndpoint> {
         match (
             self.policy_for(sender.provider().channel()),
@@ -254,22 +248,16 @@ impl Endpoints {
         }
     }
 
-    /// For an account with real credentials that the deployment forces to
-    /// the simulator, replace the entire outbound credential set.
+    /// Simulated requests use an account-specific outbound credential set
+    /// derived from the deployment key.
     pub fn simulated_credentials(
         &self,
         account_id: &str,
         sender: &AccountSender,
     ) -> Result<Option<BTreeMap<CredentialName, String>>> {
-        if self.policy_for(sender.provider().channel()) != ProviderPolicy::FAKE_ONLY
-            || sender.provider_endpoint() != Some(ProviderEndpoint::PROVIDER)
-        {
+        let Some(key) = self.simulation_key_for(sender)? else {
             return Ok(None);
-        }
-        let key = self
-            .simulation_key
-            .as_ref()
-            .ok_or_else(|| anyhow!("Simulator credentials are unavailable"))?;
+        };
         let provider = sender.provider();
         let names = match provider {
             MessagingProvider::AWS_SES | MessagingProvider::AWS_SNS => {
@@ -282,6 +270,32 @@ impl Endpoints {
             .map(|name| Ok((name, key.credential(account_id, name)?)))
             .collect::<Result<BTreeMap<_, _>>>()
             .map(Some)
+    }
+
+    /// Derive a credential for a simulated callback without exposing it to
+    /// the outbound provider adapter.
+    pub fn simulated_callback_credential(
+        &self,
+        account_id: &str,
+        sender: &AccountSender,
+        name: CredentialName,
+    ) -> Result<Option<String>> {
+        if self.fake_provider.is_none() {
+            return Ok(None);
+        }
+        self.simulation_key_for(sender)?
+            .map(|key| key.credential(account_id, name))
+            .transpose()
+    }
+
+    fn simulation_key_for(&self, sender: &AccountSender) -> Result<Option<&SimulationKey>> {
+        if self.endpoint_for(sender)? != ProviderEndpoint::FAKE_PROVIDER {
+            return Ok(None);
+        }
+        self.simulation_key
+            .as_ref()
+            .map(Some)
+            .ok_or_else(|| anyhow!("Simulator credentials are unavailable"))
     }
 
     /// Resolve the simulator when the account or deployment selects it.
@@ -874,7 +888,6 @@ mod tests {
             ProviderPolicy::FAKE_ONLY
         );
         assert_eq!(endpoints.policy_for(None), ProviderPolicy::ANY);
-        assert!(endpoints.simulates_any());
     }
 
     #[test]
@@ -904,7 +917,6 @@ mod tests {
         assert!(endpoints_by_channel(&providers)
             .iter()
             .all(|(_, endpoint)| *endpoint == ProviderEndpoint::PROVIDER));
-        assert!(!providers.simulates_any());
         let blank = endpoints_with(&[(SIMULATED_CHANNELS_ENV, " , ")]);
         assert!(blank.simulated_channels.is_empty());
     }
@@ -1079,14 +1091,15 @@ mod tests {
     #[tokio::test]
     async fn real_and_fake_infobip_accounts_send_to_their_own_addresses() {
         let reply = || Reply::Json(200, json!({"messages": [{"messageId": "k:1"}]}));
-        let real = TestServer::start(vec![reply()]).await;
+        let real = TestServer::start(vec![reply(), reply()]).await;
         let fake = TestServer::start(vec![reply()]).await;
-        let endpoints =
+        let mut endpoints =
             Endpoints::from_vars(vars(&[(FAKE_PROVIDER_URL_ENV, &fake.base_url)])).unwrap();
+        endpoints.simulation_key = Some(SimulationKey::new(b"simulation test").unwrap());
         let mut wire = serde_json::to_value(viber(&real.base_url)).unwrap();
         wire["provider_endpoint"] = json!("FAKE_PROVIDER");
         let fake_sender = serde_json::from_value(wire).unwrap();
-        for sender in [viber(&real.base_url), fake_sender] {
+        for sender in [viber(&real.base_url), fake_sender, viber(&real.base_url)] {
             let adapter = build(
                 &account(MessageChannel::VIBER, sender),
                 &reqwest::Client::new(),
@@ -1100,8 +1113,17 @@ mod tests {
                 "{outcome:?}"
             );
         }
-        assert_eq!(real.requests()[0].path, "/viber/2/messages");
+        let real_requests = real.requests();
+        assert_eq!(real_requests.len(), 2);
+        for request in real_requests {
+            assert_eq!(request.path, "/viber/2/messages");
+            assert_eq!(request.header("authorization"), Some("App key-1"));
+        }
         assert_eq!(fake.requests()[0].path, "/infobip/viber/2/messages");
+        assert!(fake.requests()[0]
+            .header("authorization")
+            .unwrap()
+            .starts_with("App STEPFAKE"));
     }
 
     #[tokio::test]
@@ -1121,11 +1143,8 @@ mod tests {
         )
         .await
         .err()
-        .expect("a fake AWS account needs its own credentials");
-        assert_eq!(
-            error.to_string(),
-            "The fake AWS provider needs an access key ID"
-        );
+        .expect("a fake AWS account needs simulator credentials");
+        assert_eq!(error.to_string(), "Simulator credentials are unavailable");
     }
 
     fn viber_notice() -> OutboundMessage {

@@ -207,29 +207,43 @@ const meta = {
 export default meta
 type Story = StoryObj<Scenario>
 
-export const SavedFakeProvider: Story = {
+export const SavedLocalProvider: Story = {
     args: {account: EStoryAccount.VIBER_FAKE, providerPolicy: EProviderPolicy.ANY},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         const name = canvas.getByRole("textbox", {name: "Account name"})
-        await expect(name).toHaveAccessibleDescription("Local provider")
-        await expect(canvas.getByText("Local provider", {exact: true})).toBeVisible()
-        await userEvent.click(canvas.getByRole("button", {name: "Use the real provider"}))
-        await expect(name).toHaveAccessibleDescription("Local provider")
-        await expect(canvas.getByText("Local provider", {exact: true})).toBeVisible()
+        const badge = canvas.getByText("Local provider", {exact: true})
+        await expect(badge.getBoundingClientRect().top).toBeGreaterThan(
+            name.getBoundingClientRect().bottom
+        )
+        const toggle = canvas.getByRole("switch", {name: "Use the local provider"})
+        await expect(toggle).toHaveAccessibleDescription("Local provider")
+        await expect(badge).toBeVisible()
+        await expect(toggle).toBeChecked()
+        await userEvent.click(toggle)
+        await expect(toggle).not.toBeChecked()
+        await expect(toggle).toHaveAccessibleDescription("Local provider")
+        await expect(badge).toBeVisible()
     },
 }
 
-export const ForcedFakeProvider: Story = {
+export const ForcedLocalProvider: Story = {
     args: {account: EStoryAccount.VIBER, providerPolicy: EProviderPolicy.FAKE_ONLY},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
-        await expect(canvas.getByText("This deployment simulates every message")).toBeVisible()
-        await expect(canvas.getByText("Local provider", {exact: true})).toBeVisible()
-        await expect(
-            canvas.getByRole("textbox", {name: "Account name"})
-        ).toHaveAccessibleDescription("Local provider")
-        await expect(canvas.getByRole("button", {name: "Use the real provider"})).toBeDisabled()
+        const explanation =
+            "This deployment is set to route all messages through the local provider."
+        await expect(canvas.getByText(explanation)).not.toBeVisible()
+        const badge = canvas.getByText("Local provider", {exact: true})
+        await expect(badge).toBeVisible()
+        const toggle = canvas.getByRole("switch", {name: "Use the local provider"})
+        await expect(toggle).toHaveAccessibleDescription(`Local provider ${explanation}`)
+        await expect(toggle).toBeChecked()
+        await expect(toggle).toBeDisabled()
+        await userEvent.hover(badge)
+        await expect(await within(document.body).findByRole("tooltip")).toHaveTextContent(
+            explanation
+        )
     },
 }
 

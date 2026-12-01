@@ -28,7 +28,7 @@ use sequent_core::types::keycloak::MESSENGER_PAGE_ATTR_NAME;
 use sequent_core::types::messaging::{
     purpose_readiness, AccountCheck, AccountIdentity, AccountSender, CallbackStatus, CheckSource,
     CredentialName, CredentialRecord, MessageChannel, MessagePurpose, MessagingProvider,
-    NumberChange, ProviderSupport, ReadinessBlocker, NUMBER_CHANGES_KEPT,
+    NumberChange, ProviderEndpoint, ProviderSupport, ReadinessBlocker, NUMBER_CHANGES_KEPT,
 };
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -490,6 +490,9 @@ pub fn candidate_check_needed(
         .any(|name| checked_by_provider(*name) && account.credentials.contains_key(name))
 }
 
+pub const REAL_CREDENTIALS_CHECK_REASON: &str =
+    "Real credentials can only be checked with the real provider";
+
 /// Checks typed credentials before anything is saved: the account's
 /// stored credentials with the typed ones in their place, sent as `sender`
 /// (the settings being saved with them). Nothing is written.
@@ -501,6 +504,15 @@ pub async fn check_candidate(
     endpoints: &Endpoints,
 ) -> Result<AccountCheck> {
     let entered = entered_credentials(account, values)?;
+    if matches!(
+        endpoints.endpoint_for(sender),
+        Ok(ProviderEndpoint::FAKE_PROVIDER)
+    ) {
+        return Ok(AccountCheck {
+            reason: Some(REAL_CREDENTIALS_CHECK_REASON.to_string()),
+            ..Default::default()
+        });
+    }
     let mut candidate = runtime_account(tx, account).await?;
     candidate.sender = sender.clone();
     candidate.credentials.extend(entered);

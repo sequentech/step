@@ -7084,10 +7084,15 @@ const spanishTranslation: TranslationType = {
             providerChoice: {
                 accountsSimulated:
                     "Las cuentas marcadas como Proveedor local envían mensajes simulados.",
-                fake: "Proveedor local",
-                useFake: "Usar el proveedor local",
-                useReal: "Usar el proveedor real",
-                forced: "Este despliegue simula todos los mensajes",
+                local: "Proveedor local",
+                real: "Proveedor real",
+                useLocal: "Usar el proveedor local",
+                forced: "Este despliegue está configurado para enviar todos los mensajes a través del proveedor local.",
+                forcedChannel: "Este despliegue usa el proveedor local para este canal",
+                accountSelected: "Esta cuenta está configurada para usar el proveedor local.",
+                forcedChannels: "Este despliegue usa el proveedor local para {{channels}}.",
+                statusUnavailable:
+                    "No se pudo comprobar si este despliegue requiere el proveedor local.",
                 switchNeedsCredentials: "El cambio requiere credenciales",
                 keepCurrent: "Mantener el proveedor actual",
             },
@@ -7346,6 +7351,8 @@ const spanishTranslation: TranslationType = {
                 },
             },
             reason: {
+                REAL_CREDENTIALS_CHECK:
+                    "Las credenciales reales solo se pueden comprobar con el proveedor real",
                 CANDIDATE_REFUSED:
                     "Las nuevas credenciales no conectaron: se mantienen las anteriores",
                 ACCOUNT_IN_USE:
@@ -7813,7 +7820,7 @@ const spanishTranslation: TranslationType = {
             accountsTab: "Cuentas",
             tabsLabel: "Secciones de mensajería",
             description:
-                "Mensajes que recibió el proveedor de demostración de este entorno de desarrollo, tal como los mostrarían las aplicaciones de los votantes. Ninguno llegó a un votante real. Esta pestaña solo aparece donde las rutas del proveedor de demostración están habilitadas.",
+                "Previsualiza los mensajes recibidos por el proveedor local tal como los verían los votantes. La entrega es simulada.",
             modeLabel: "Mostrar mensajes de",
             all: "Todos",
             refresh: "Actualizar",
@@ -7854,7 +7861,7 @@ const spanishTranslation: TranslationType = {
                 copied: "Código copiado",
                 copyFailed: "No se pudo copiar el código",
                 truncated:
-                    "Recortado: el proveedor de demostración solo conserva los primeros 64 KiB de cada campo.",
+                    "Recortado: el proveedor local solo conserva los primeros 64 KiB de cada campo.",
             },
             chat: {
                 phone: "{{channel}} en un teléfono",
@@ -7886,7 +7893,7 @@ const spanishTranslation: TranslationType = {
                 noContent: "Este correo no tiene contenido.",
                 loading: "Cargando el correo…",
                 loadError:
-                    "No se pudo leer el HTML del correo: puede que el proveedor de demostración ya no lo conserve.",
+                    "No se pudo leer el HTML del correo: puede que el proveedor local ya no lo conserve.",
             },
             reason: {
                 SEVERAL_ACCOUNTS: "Varias cuentas usan este remitente",

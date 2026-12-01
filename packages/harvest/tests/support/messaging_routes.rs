@@ -119,30 +119,6 @@ fn in_production() -> Reply {
     )
 }
 
-/// The loopback Graph API, as the deployment's Meta address, answering the
-/// check of a replaced Page token: the Page is found. The check's other
-/// requests find no answer, which it reports without refusing the token.
-/// The dispatcher reads it once per process: only in an isolated test,
-/// before the first request.
-async fn page_found() -> TestServer {
-    let server = TestServer::start(page_check_replies()).await;
-    set_test_simulator(&server.base_url);
-    server
-}
-
-fn page_check_replies() -> Vec<Reply> {
-    // The Page, then `debug_token`: a replacing token must be able to send
-    // (R5-11).
-    vec![
-        Reply::Json(200, json!({"id": "page-1", "name": "Elections"})),
-        Reply::Json(
-            200,
-            json!({"data": {"is_valid": true, "expires_at": 0,
-                            "scopes": ["pages_messaging"]}}),
-        ),
-    ]
-}
-
 /// The loopback provider, as the deployment's AWS endpoint. The dispatcher
 /// reads it once per process: only in an isolated test.
 async fn sns_answering(replies: Vec<Reply>) -> TestServer {
@@ -637,15 +613,15 @@ async fn replaced_credentials_are_named_and_the_verify_token_shown_once() {
     if !isolated("routes::messaging::route_tests::replaced_credentials_are_named_and_the_verify_token_shown_once") {
         return;
     }
-    // The replaced token is checked before it is saved.
-    let _graph = page_found().await;
+    let graph = TestServer::start(vec![]).await;
+    set_test_simulator(&graph.base_url);
     let services = services().await;
     let client = services.client().await;
     let event = rows::event(&services.hasura).await;
     let (id, token) = meta_account(&client, &event).await;
     assert_eq!(token.len(), 64, "{token}");
 
-    let (status, replaced) = json(
+    let (status, reason) = refusal(
         credentials(
             &client,
             &event,
@@ -654,14 +630,11 @@ async fn replaced_credentials_are_named_and_the_verify_token_shown_once() {
         .await,
     )
     .await;
-    assert_eq!(status, Status::Ok, "{replaced}");
-    assert_eq!(
-        replaced,
-        json!({
-            "replaced": ["ACCESS_TOKEN"], "verify_token": null,
-            "report_username": null, "report_password": null,
-        })
-    );
+    assert_eq!(status, Status::BadRequest);
+    assert!(reason.starts_with(
+        "Real credentials can only be checked with the real provider"
+    ));
+    assert!(graph.requests().is_empty());
     // Values never reach the account row, only when each was replaced.
     let recorded: Value = rows::query(
         &services.hasura,
@@ -2278,20 +2251,7 @@ async fn changes_whose_commit_fails_are_not_reported_as_done() {
         http::Exchange::json("PUT", &realm, 204, json!({})),
     ]);
     std::env::set_var("KEYCLOAK_URL", &peer.url);
-    // The deployment's one simulator answers the Page check and then SNS.
-    // The replacement token connects, so the save reaches its commit.
-    let mut replies = page_check_replies();
-    replies.extend([
-        Reply::Json(200, json!({"data": [{"id": "app-1"}]})),
-        Reply::Json(
-            200,
-            json!({"data": [{"get_started": {"payload": "GET_STARTED"}}]}),
-        ),
-        Reply::Json(200, json!({"data": []})),
-        Reply::Json(200, json!({"id": "page-1"})),
-        in_production(),
-    ]);
-    let simulator = TestServer::start(replies).await;
+    let simulator = TestServer::start(vec![in_production()]).await;
     set_test_simulator(&simulator.base_url);
     let client = services.client().await;
     let (id, _) = meta_account(&client, &event).await;
@@ -2323,7 +2283,7 @@ async fn changes_whose_commit_fails_are_not_reported_as_done() {
         ("/messaging/accounts/upsert", sns("Texts")),
         (
             "/messaging/accounts/credentials",
-            json!({"id": id, "credentials": {"ACCESS_TOKEN": "rotated"}}),
+            json!({"id": id, "credentials": {}, "generate_verify_token": true}),
         ),
         ("/messaging/accounts/check", json!({ "id": texts })),
         ("/messaging/accounts/delete", json!({ "id": id })),

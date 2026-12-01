@@ -38,7 +38,9 @@ import {
     withCallbackStatus,
     channelStatisticsKey,
     deliverySummary,
-    deploymentSimulates,
+    ELocalProviderReason,
+    localProviderPolicyReason,
+    localProviderReason,
     emptyEventMessagingConfig,
     enabledChannels,
     hasWebhook,
@@ -56,7 +58,7 @@ import {
     supportsOutOfWindow,
     templateFor,
     typedCredentials,
-    usesFakeProvider,
+    usesLocalProvider,
     validateEventMessagingConfig,
 } from "./messaging"
 
@@ -1215,26 +1217,41 @@ describe("check identity (R5-09)", () => {
             simulated_channels: [EMessageChannel.WHATSAPP, EMessageChannel.VIBER],
         }
         const email = {provider: EMessagingProvider.AWS_SES as const, from_address: "a@example.org"}
-        expect(usesFakeProvider(sender("2"), simulating)).toBe(true)
-        expect(accountIdentity(sender("2"), simulating).ids.provider_endpoint).toBe("FAKE_PROVIDER")
-        expect(usesFakeProvider(email, simulating)).toBe(false)
-        expect(deploymentSimulates(EMessagingProvider.AWS_SES, simulating)).toBe(false)
-        expect(deploymentSimulates(EMessagingProvider.VIBER_INFOBIP, simulating)).toBe(true)
+        expect(usesLocalProvider(sender("2"), simulating)).toBe(true)
+        const selected = {...sender("2"), provider_endpoint: EProviderEndpoint.FAKE_PROVIDER}
+        expect(localProviderReason(selected)).toBe(ELocalProviderReason.ACCOUNT)
+        expect(localProviderReason(selected, simulating)).toBe(ELocalProviderReason.CHANNEL)
         expect(
-            deploymentSimulates(EMessagingProvider.AWS_SES, {
+            localProviderReason(selected, {
                 ...simulating,
                 provider_policy: EProviderPolicy.FAKE_ONLY,
             })
-        ).toBe(true)
-        const older = {fake_provider_available: true, provider_policy: EProviderPolicy.ANY}
-        expect(deploymentSimulates(EMessagingProvider.WHATSAPP_CLOUD_API, older)).toBe(false)
+        ).toBe(ELocalProviderReason.DEPLOYMENT)
+        expect(accountIdentity(sender("2"), simulating).ids.provider_endpoint).toBe("FAKE_PROVIDER")
+        expect(usesLocalProvider(email, simulating)).toBe(false)
+        expect(localProviderPolicyReason(EMessagingProvider.AWS_SES, simulating)).toBeUndefined()
+        expect(localProviderPolicyReason(EMessagingProvider.VIBER_INFOBIP, simulating)).toBe(
+            ELocalProviderReason.CHANNEL
+        )
         expect(
-            deploymentSimulates(EMessagingProvider.WHATSAPP_CLOUD_API, {
+            localProviderPolicyReason(EMessagingProvider.AWS_SES, {
+                ...simulating,
+                provider_policy: EProviderPolicy.FAKE_ONLY,
+            })
+        ).toBe(ELocalProviderReason.DEPLOYMENT)
+        const older = {fake_provider_available: true, provider_policy: EProviderPolicy.ANY}
+        expect(
+            localProviderPolicyReason(EMessagingProvider.WHATSAPP_CLOUD_API, older)
+        ).toBeUndefined()
+        expect(
+            localProviderPolicyReason(EMessagingProvider.WHATSAPP_CLOUD_API, {
                 ...older,
                 simulated_channels: null,
             })
-        ).toBe(false)
-        expect(deploymentSimulates(EMessagingProvider.WHATSAPP_CLOUD_API, null)).toBe(false)
+        ).toBeUndefined()
+        expect(
+            localProviderPolicyReason(EMessagingProvider.WHATSAPP_CLOUD_API, null)
+        ).toBeUndefined()
     })
 
     it("makes an account whose check was of another number ready for nothing", () => {

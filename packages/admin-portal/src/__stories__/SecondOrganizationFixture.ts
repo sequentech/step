@@ -533,7 +533,7 @@ export const secondOrgTemplates = (): StoryRecord<Sequent_Backend_Template>[] =>
 ]
 
 // ---------------------------------------------------------------------------
-// The monthly volumes and the dev fake provider's Sent messages.
+// The monthly volumes and the dev local provider's Sent messages.
 
 export const secondOrgMonthlyVolumes = (): IMonthlyVolume[] => [
     {
@@ -585,7 +585,7 @@ const noReceipts = {
     reason: "This provider sends no delivery reports",
 }
 
-/** What the fake provider received from the organization's accounts. */
+/** What the local provider received from the organization's accounts. */
 export const secondOrgSentMessages = (): IFakeProviderMessage[] => [
     {
         id: "staff-1",

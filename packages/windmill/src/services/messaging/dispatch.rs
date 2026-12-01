@@ -363,7 +363,7 @@ impl Dispatcher {
         DISPATCHER
             .get_or_try_init(|| async {
                 let mut endpoints = Endpoints::from_env()?;
-                if endpoints.simulates_any() {
+                if endpoints.fake_provider.is_some() {
                     let master = crate::services::vault::get_master_secret().await?;
                     endpoints.simulation_key = Some(SimulationKey::new(master.as_slice())?);
                 }

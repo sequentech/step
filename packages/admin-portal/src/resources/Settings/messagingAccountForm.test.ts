@@ -228,7 +228,7 @@ describe("senderFromForm", () => {
         })
     })
 
-    it("preserves the fake provider and the saved real address on an unrelated edit", () => {
+    it("preserves the local provider and the saved real address on an unrelated edit", () => {
         const existing = account({
             sender: {
                 provider: EMessagingProvider.WHATSAPP_CLOUD_API,

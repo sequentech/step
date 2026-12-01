@@ -9,7 +9,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # Messaging provider cutover
 
-Messaging accounts can select the real provider or the deployment's fake
+Messaging accounts can select the real provider or the deployment's local
 provider. Configure `MESSAGING_FAKE_PROVIDER_URL` and the same
 `MESSAGING_PROVIDERS` policy on Harvest, Windmill, and beat. Upgrade the three
 services together. The old Meta, Infobip, and AWS address overrides have been

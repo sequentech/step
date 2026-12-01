@@ -6648,10 +6648,17 @@ const catalanTranslation: TranslationType = {
             providerChoice: {
                 accountsSimulated:
                     "Els comptes marcats com a Proveïdor local envien missatges simulats.",
-                fake: "Proveïdor local",
-                useFake: "Fes servir el proveïdor local",
-                useReal: "Fes servir el proveïdor real",
-                forced: "Aquest desplegament simula tots els missatges",
+                local: "Proveïdor local",
+                real: "Proveïdor real",
+                useLocal: "Fes servir el proveïdor local",
+                forced: "Aquest desplegament està configurat per enviar tots els missatges a través del proveïdor local.",
+                forcedChannel:
+                    "Aquest desplegament fa servir el proveïdor local per a aquest canal",
+                accountSelected: "Aquest compte està configurat per utilitzar el proveïdor local.",
+                forcedChannels:
+                    "Aquest desplegament utilitza el proveïdor local per a {{channels}}.",
+                statusUnavailable:
+                    "No s’ha pogut comprovar si aquest desplegament requereix el proveïdor local.",
                 switchNeedsCredentials: "El canvi requereix credencials",
                 keepCurrent: "Mantén el proveïdor actual",
             },
@@ -6909,6 +6916,8 @@ const catalanTranslation: TranslationType = {
                 },
             },
             reason: {
+                REAL_CREDENTIALS_CHECK:
+                    "Les credencials reals només es poden comprovar amb el proveïdor real",
                 CANDIDATE_REFUSED:
                     "Les noves credencials no s'han connectat: es mantenen les anteriors",
                 ACCOUNT_IN_USE:
@@ -7376,7 +7385,7 @@ const catalanTranslation: TranslationType = {
             accountsTab: "Comptes",
             tabsLabel: "Seccions de missatgeria",
             description:
-                "Missatges que ha rebut el proveïdor de demostració d'aquest entorn de desenvolupament, tal com els mostrarien les aplicacions dels votants. Cap no ha arribat a un votant real. Aquesta pestanya només apareix on les rutes del proveïdor de demostració estan habilitades.",
+                "Previsualitza els missatges rebuts pel proveïdor local tal com els veurien els votants. El lliurament és simulat.",
             modeLabel: "Mostra missatges de",
             all: "Tots",
             refresh: "Actualitza",
@@ -7417,7 +7426,7 @@ const catalanTranslation: TranslationType = {
                 copied: "Codi copiat",
                 copyFailed: "No s'ha pogut copiar el codi",
                 truncated:
-                    "Retallat: el proveïdor de demostració només conserva els primers 64 KiB de cada camp.",
+                    "Retallat: el proveïdor local només conserva els primers 64 KiB de cada camp.",
             },
             chat: {
                 phone: "{{channel}} en un telèfon",
@@ -7449,7 +7458,7 @@ const catalanTranslation: TranslationType = {
                 noContent: "Aquest correu no té contingut.",
                 loading: "S'està carregant el correu…",
                 loadError:
-                    "No s'ha pogut llegir l'HTML del correu: potser el proveïdor de demostració ja no el conserva.",
+                    "No s'ha pogut llegir l'HTML del correu: potser el proveïdor local ja no el conserva.",
             },
             reason: {
                 SEVERAL_ACCOUNTS: "Diversos comptes fan servir aquest remitent",

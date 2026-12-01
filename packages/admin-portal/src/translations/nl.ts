@@ -6670,10 +6670,15 @@ const dutchTranslation: TranslationType = {
             providerChoice: {
                 accountsSimulated:
                     "Accounts met het label Lokale provider versturen gesimuleerde berichten.",
-                fake: "Lokale provider",
-                useFake: "Gebruik de lokale provider",
-                useReal: "Gebruik de echte provider",
-                forced: "Deze implementatie simuleert alle berichten",
+                local: "Lokale provider",
+                real: "Echte provider",
+                useLocal: "Gebruik de lokale provider",
+                forced: "Deze implementatie is ingesteld om alle berichten via de lokale provider te versturen.",
+                forcedChannel: "Deze implementatie gebruikt de lokale provider voor dit kanaal",
+                accountSelected: "Dit account is ingesteld om de lokale provider te gebruiken.",
+                forcedChannels: "Deze implementatie gebruikt de lokale provider voor {{channels}}.",
+                statusUnavailable:
+                    "Er kon niet worden gecontroleerd of deze implementatie de lokale provider vereist.",
                 switchNeedsCredentials: "Voor de overstap zijn inloggegevens nodig",
                 keepCurrent: "Huidige provider behouden",
             },
@@ -6934,6 +6939,8 @@ const dutchTranslation: TranslationType = {
                 },
             },
             reason: {
+                REAL_CREDENTIALS_CHECK:
+                    "Echte inloggegevens kunnen alleen bij de echte provider worden gecontroleerd",
                 CANDIDATE_REFUSED:
                     "De nieuwe inloggegevens maakten geen verbinding: de vorige blijven in gebruik",
                 ACCOUNT_IN_USE:
@@ -7403,7 +7410,7 @@ const dutchTranslation: TranslationType = {
             accountsTab: "Verzendaccounts",
             tabsLabel: "Onderdelen van berichten",
             description:
-                "Berichten die de demoprovider van deze ontwikkelomgeving ontving, zoals de apps van de kiezers ze zouden tonen. Geen ervan heeft een echte kiezer bereikt. Dit tabblad verschijnt alleen waar de routes van de demoprovider zijn ingeschakeld.",
+                "Bekijk de berichten die de lokale provider heeft ontvangen zoals kiezers ze zouden zien. De bezorging wordt gesimuleerd.",
             modeLabel: "Berichten tonen van",
             all: "Alle",
             refresh: "Vernieuwen",
@@ -7444,7 +7451,7 @@ const dutchTranslation: TranslationType = {
                 copied: "Code gekopieerd",
                 copyFailed: "De code kon niet worden gekopieerd",
                 truncated:
-                    "Ingekort: de demoprovider bewaart alleen de eerste 64 KiB van elk veld.",
+                    "Ingekort: de lokale provider bewaart alleen de eerste 64 KiB van elk veld.",
             },
             chat: {
                 phone: "{{channel}} op een telefoon",
@@ -7476,7 +7483,7 @@ const dutchTranslation: TranslationType = {
                 noContent: "Deze e-mail heeft geen inhoud.",
                 loading: "E-mail laden…",
                 loadError:
-                    "De HTML van de e-mail kon niet worden gelezen: de demoprovider bewaart hem misschien niet meer.",
+                    "De HTML van de e-mail kon niet worden gelezen: de lokale provider bewaart hem misschien niet meer.",
             },
             reason: {
                 SEVERAL_ACCOUNTS: "Meerdere accounts gebruiken deze afzender",

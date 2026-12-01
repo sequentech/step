@@ -126,15 +126,14 @@ pub fn account_endpoint(sender: &AccountSender) -> Option<&str> {
     }
 }
 
-/// Whether the account's provider choice or saved address changed.
+/// Whether the address used with the account's saved credentials changed.
 pub fn endpoint_changed(current: &AccountSender, next: &AccountSender) -> bool {
-    current.provider_endpoint() != next.provider_endpoint()
-        || account_endpoint(current).map(|url| url.trim_end_matches('/'))
-            != account_endpoint(next).map(|url| url.trim_end_matches('/'))
+    account_endpoint(current).map(|url| url.trim_end_matches('/'))
+        != account_endpoint(next).map(|url| url.trim_end_matches('/'))
 }
 
 /// Whether the account moves to a new destination without the credentials
-/// it needs there. AWS switches require an explicit key pair.
+/// it needs there.
 pub fn endpoint_change_refusal(
     current: &AccountSender,
     next: &AccountSender,
@@ -143,16 +142,8 @@ pub fn endpoint_change_refusal(
     if !endpoint_changed(current, next) {
         return None;
     }
-    let provider = next.provider();
-    let required = match provider {
-        MessagingProvider::AWS_SES | MessagingProvider::AWS_SNS
-            if current.provider_endpoint() != next.provider_endpoint() =>
-        {
-            provider.accepted_credentials()
-        }
-        _ => provider.required_credentials(),
-    };
-    required
+    next.provider()
+        .required_credentials()
         .iter()
         .any(|name| !reentered.contains(name))
         .then_some(ENDPOINT_CREDENTIALS_REASON)
@@ -376,15 +367,6 @@ pub fn check_account_update(
     }
     if let Some(reason) = endpoint_change_refusal(&current.sender, &settings.sender, reentered) {
         return Err(anyhow!(reason));
-    }
-    // Meta can use its stored app secret during a candidate check.
-    if current.sender.provider_endpoint() != settings.sender.provider_endpoint()
-        && current
-            .credentials
-            .contains_key(&CredentialName::APP_SECRET)
-        && !reentered.contains(&CredentialName::APP_SECRET)
-    {
-        return Err(anyhow!(ENDPOINT_CREDENTIALS_REASON));
     }
     Ok(())
 }
