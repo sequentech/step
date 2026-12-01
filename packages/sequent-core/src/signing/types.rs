@@ -268,6 +268,16 @@ signing_enum! {
 }
 
 signing_enum! {
+    /// Whether a member's server-held key signs (`signing_member_key.status`).
+    /// A disabled key signs nothing more, and the waiting requests that count
+    /// its signatures end.
+    pub enum MemberKeyStatus {
+        Active,
+        Disabled,
+    }
+}
+
+signing_enum! {
     /// How a staff certificate was registered (`staff_certificate.registration`).
     pub enum StaffCertificateRegistration {
         FirstUse,

@@ -18,6 +18,7 @@
 /cast-ballot
 /change-application-status
 /configuration-package-intake/unwrap
+/unwrap-configuration-package
 /confirm-key-custody
 /configure-results-website-policy
 /count-users
@@ -112,6 +113,7 @@
 /insert-cast-vote
 /insert-election-event
 /insert-tenant
+/issue-voter-credential
 /custody-proof-signature-status
 /limit-access-by-countries
 /list-cast-vote-messages
@@ -186,6 +188,7 @@
 /set-user-role
 /set-voter-authentication
 /signing-issuers
+/signing-member-keys/disable
 /signing-requests/<id>/check-certificate
 /staff-certificates
 /staff-certificates/<id>/revoke
@@ -212,6 +215,8 @@
 /verify-application
 /signing-requests/get
 /signing-requests/approve
+/signing-requests/approve-server-held
+/signing-requests/server-held-signing
 /signing-requests/open-failures
 /signing-requests/handover
 /signing-requests/cancel

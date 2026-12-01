@@ -1097,6 +1097,7 @@ const basqueTranslation: TranslationType = {
                     expired: "Sinadura-eskaera iraungi da: {{action}}",
                     rejected: "Sinadura baztertu da",
                     progress: "({{approved}} / {{required}})",
+                    reference: "erreferentzia: {{reference}}",
                 },
             },
             scheduledOutcome: {
@@ -1395,7 +1396,7 @@ const basqueTranslation: TranslationType = {
                 sealed: "Bozketa itxi da ({{closed}}). Hautestontziak zigilatuta daude: ezin da botorik gehitu, aldatu edo ezabatu.",
                 failed: "Bozketa itxi da ({{closed}}). Hautestontzi bat ezin izan da zigilatu: blokeatuta geratzen da, eta gorabehera egunkarietan dago.",
                 closedBySignatures:
-                    "Itxi dutenak: {{names}}, beren ziurtagiriekin, {{code}} sinadura-kodearekin.",
+                    "Itxi dutenak: {{names}}, beren sinadurekin, {{code}} sinadura-kodearekin.",
                 closedByUser: "Itxi duena: {{username}}.",
                 closedBySchedule: "Programatutako bozketa-itxierak itxi du.",
                 column: {
@@ -1668,6 +1669,15 @@ const basqueTranslation: TranslationType = {
                             "Igotako grabazioak, edo nabigatzailearen ahotsa halakorik ez dagoenean",
                     },
                 },
+                screenCapturePolicy: {
+                    policyLabel: "Pantaila-kapturaren aurkako neurriak",
+                    options: {
+                        "disabled": "Bat ere ez",
+                        "warn": "Oharra, gogorarazpenak eta ur-marka",
+                        "warn-and-mask":
+                            "Oharra, gogorarazpenak eta ur-marka; txartela ezkutatu egiten da leihoa erabiltzen ez denean, eta ez da inprimatzen",
+                    },
+                },
                 showCastVoteLogs: {
                     policyLabel: "Erakutsi Logs Bozketa Taba",
                     options: {
@@ -1782,6 +1792,7 @@ const basqueTranslation: TranslationType = {
                     "policyLabel": "Bozkatzaile Sinadura Politika",
                     "no-signature": "Sinadurarik ez",
                     "with-signature": "Sinadura batekin",
+                    "with-credential": "Sinadura eta hautesle-kredentzialarekin",
                 },
                 receiptsPolicy: {
                     "policyLabel": "Hautetsontziak sinatutako ordezkagiriak",
@@ -2571,6 +2582,7 @@ const basqueTranslation: TranslationType = {
                 "tally-results-read": "Irakurri Zenbaketa Emaitzak",
                 "publish-read": "Irakurri Argitalpena",
                 "publish-write": "Editatu Argitalpena",
+                "publish-election-write": "Hauteskunde bat Argitaratu",
                 "publish-results-read": "Irakurri Emaitzen Argitalpena",
                 "publish-results-write": "Editatu Emaitzen Argitalpena",
                 "logs-read": "Irakurri Egunkariak",
@@ -3256,7 +3268,7 @@ const basqueTranslation: TranslationType = {
                 sealedTwo:
                     "Gorde zure <strong>zaintza-fitxategiaren</strong> bi kopia leku seguru desberdinetan.",
                 sealedThree:
-                    "<strong>Kargatu</strong> berriro fitxategia eta hasi saioa berriz pasahitzarekin eta autentifikatzailearen kodearekin; zure zaindariaren zerbitzariak gakoak irekitzen ditu eta sinatutako zaintza-froga sortzen du. Egin eskatzen den onarpen-sinadura, halakorik bada.",
+                    "<strong>Kargatu</strong> berriro fitxategia eta hasi saioa berriz bigarren faktorearekin; zure zaindariaren zerbitzariak gakoak irekitzen ditu eta sinatutako zaintza-froga sortzen du. Egin eskatzen den onarpen-sinadura, halakorik bada.",
             },
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
@@ -3286,10 +3298,9 @@ const basqueTranslation: TranslationType = {
                     "Zure zaintza dagoeneko berretsita dago. Berrespen gehigarri hau aukerakoa da.",
             },
             serverCustody: {
-                stepUpRedirect:
-                    "Saioa berriro hastera zaramatzagu, pasahitzarekin eta autentifikatzailearekin…",
+                stepUpRedirect: "Saioa berriro hastera zaramatzagu, bigarren faktorearekin…",
                 stepUpRequired:
-                    "Hasi saioa berriro pasahitzarekin eta autentifikatzailearekin, zure zaintza-fitxategia irekitzeko.",
+                    "Hasi saioa berriro bigarren faktorearekin, zure zaintza-fitxategia irekitzeko.",
                 signInAgain:
                     "Zure saioak ez du jada zure zaintza-fitxategia irekitzen uzten. Hasi saioa berriro jarraitzeko.",
                 signInAgainButton: "Hasi saioa berriro",
@@ -3308,11 +3319,11 @@ const basqueTranslation: TranslationType = {
                 sealedKeysPending:
                     "Zure zaintza-fitxategia prestatzen ari dira oraindik. Saiatu berriro minutu bat barru.",
                 sealedDownloadInstructions:
-                    "Zaintza-fitxategi honek zure zaindariaren gakoak ditu, plataformaren HSMak zifratuta. Ez du balio HSM hori gabe eta pasahitzarekin eta autentifikatzailearekin hasitako zure saioa gabe. Gorde bi kopia leku seguru desberdinetan; hura gabe zure zaindariak ezin izango du zenbaketa batean parte hartu.",
+                    "Zaintza-fitxategi honek zure zaindariaren gakoak ditu, plataformaren HSMak zifratuta. Ez du balio HSM hori gabe eta bigarren faktorearekin hasitako zure saioa gabe. Gorde bi kopia leku seguru desberdinetan; hura gabe zure zaindariak ezin izango du zenbaketa batean parte hartu.",
                 sealedUploadInstructions:
-                    "Kargatu gordetako zaintza-fitxategia. Saioa berriro hasiko duzu pasahitzarekin eta autentifikatzailearekin; ondoren plataformak fitxategia irekiko du eta zure zaintza berretsiko du.",
+                    "Kargatu gordetako zaintza-fitxategia. Saioa berriro hasiko duzu bigarren faktorearekin; ondoren plataformak fitxategia irekiko du eta zure zaintza berretsiko du.",
                 sealedTallyInstructions:
-                    "Kargatu gakoen zeremonian gordetako zaintza-fitxategia. Saioa berriro hasiko duzu pasahitzarekin eta autentifikatzailearekin; ondoren plataformak fitxategia irekiko du zenbaketa honetarako.",
+                    "Kargatu gakoen zeremonian gordetako zaintza-fitxategia. Saioa berriro hasiko duzu bigarren faktorearekin; ondoren plataformak fitxategia irekiko du zenbaketa honetarako.",
                 recoveryInstructions:
                     "Hauteskunde-ekitaldi hau inportatu baduzu edo gordetako fitxategia galdu baduzu, deskargatu hemen egungo zaintza-fitxategia. Gorde eta gero igo behean.",
                 fileFormat: "Onartutako formatua: JSON",
@@ -3915,7 +3926,7 @@ const basqueTranslation: TranslationType = {
                 error_preview: "Errorea argitalpena aurreikusterakoan",
                 diff: "Aldaketa guztiak errendatzeak orria erantzunik gabe utzi dezake. Ziur zaude jarraitu nahi duzula?",
                 confirmation:
-                    "Egiteko saiatzen ari zaren ekintza sentikorra da eta berrespena behar du. Mesedez, sartu zure pasahitza {{action}} ekintzarekin jarraitzeko.",
+                    "Egiteko saiatzen ari zaren ekintza sentikorra da eta berrespena behar du. Mesedez, hasi saioa berriro bigarren faktorearekin {{action}} ekintzarekin jarraitzeko.",
                 stopSealNotYet:
                     "Bozketa aldia gelditzera zoaz. {{holding}} Ziur zaude jarraitu nahi duzula?",
                 sealHolding_one:
@@ -4378,6 +4389,7 @@ const basqueTranslation: TranslationType = {
                     title: "Ez dago ezer hemen",
                     text: "Egoera hau duten izen-emateak hemen agertuko dira. Saiatu beste bilaketa edo egoera batekin.",
                 },
+                reference: "Erreferentzia: {{reference}}",
                 searchHelp:
                     "Izen bat, helbide elektroniko bat edo identifikazio-zenbaki bat, edo hautesleari emandako laguntza-erreferentzia, adibidez Q5KW-8RFX.",
                 referenceError: "Ezin izan da laguntza-erreferentzia bilatu.",
@@ -4483,6 +4495,9 @@ const basqueTranslation: TranslationType = {
                 compareJoint:
                     "Gidabaimenetan, itsasgizon-liburuetan eta eskanerrak irakurritako pasaporteetan, izena eta bigarren izena batera alderatzen dira.",
                 applicationId: "Eskaeraren IDa",
+                supportReference: "Laguntza-erreferentzia",
+                enrolledVoter: "Izena emandako hautesle",
+                openVoter: "Erakutsi hautesle hau Bozkatzaileak fitxan",
                 copy: "Kopiatu",
                 copied: "Kopiatuta",
                 approve: "Onartu izen-ematea",
@@ -4519,6 +4534,8 @@ const basqueTranslation: TranslationType = {
                     "no-matching-voter": "Ez dago bat datorren bozkatzailerik",
                     "voter-already-approved": "Dagoeneko onartua",
                     "EMAIL_IN_USE": "Beste hautesle batek erabilitako posta",
+                    "PHONE_IN_USE": "Beste hautesle batek erabilitako telefonoa",
+                    "PASSPORT_IN_USE": "Beste hautesle batek erabilitako pasaportea",
                     "other": "Bestelakoa",
                 },
                 hint: {
@@ -5398,7 +5415,7 @@ const basqueTranslation: TranslationType = {
                 register: "Erregistratu nire sinadura-gakoa",
                 phase: {
                     "setup-available":
-                        "Konfiguratu postu honetako sinadura-gakoa. Lehenik, egiaztatu pasahitza eta erabilera bakarreko kodea.",
+                        "Konfiguratu postu honetako sinadura-gakoa. Lehenik, egiaztatu bigarren faktorea.",
                     "waiting-for-setup-gold":
                         "Jarraitu saioa hasten konfigurazio honetarako zure identitatea egiaztatzeko.",
                     "setup-confirmation-required":
@@ -5774,7 +5791,7 @@ const basqueTranslation: TranslationType = {
                 "rule-changed": "Ekintzaren sinadura-araua aldatu zen",
                 "payload-changed": "Sinatzen duena aldatu zen",
                 "superseded": "Eskaera berriago batek ordezkatu zuen",
-                "certificate-revoked": "Hura sinatu zuen ziurtagiri bat baliogabetu zen",
+                "certificate-revoked": "Hura sinatu zuen ziurtagiri edo gako bat baliogabetu zen",
             },
             panel: {
                 rulePost:
@@ -6044,6 +6061,7 @@ const basqueTranslation: TranslationType = {
                 off: "Desaktibatuta",
                 openRequest: "Ireki sinadura-eskaera",
                 downloadSigned: "Deskargatu sinatutako PDFa",
+                downloadReportPdf: "Deskargatu txostenaren PDFa",
                 print: "Inprimatu",
                 transmit: "Transmititu emaitzak",
                 sendTo: "Bidali {{count}} helburutara",
@@ -6067,6 +6085,10 @@ const basqueTranslation: TranslationType = {
                 empty: "Ez dago ezer zure sinaduraren zain.",
                 loadError: "Ezin izan dira kargatu sinaduren zain dauden eskaerak.",
                 signedByYou: "Zuk sinatua",
+                open: "Ireki",
+                postNotice: "{{action}} sinaduren zain dago ({{count}}/{{total}}, kodea {{code}}).",
+                postNoticeSigned:
+                    "{{action}} gainerako sinaduren zain dago ({{count}}/{{total}}, kodea {{code}}). Zuk sinatu duzu.",
             },
             notes: {
                 afterApproval: "Onartu ondoren",
@@ -6605,11 +6627,18 @@ const basqueTranslation: TranslationType = {
         messaging: {
             providerChoice: {
                 accountsSimulated:
-                    "Hornitzaile simulatua etiketa duten kontuek simulatutako mezuak bidaltzen dituzte.",
-                fake: "Hornitzaile simulatua",
-                useFake: "Erabili hornitzaile simulatua",
-                useReal: "Erabili benetako hornitzailea",
-                forced: "Inplementazio honek mezu guztiak simulatzen ditu",
+                    "Tokiko hornitzailea etiketa duten kontuek simulatutako mezuak bidaltzen dituzte.",
+                local: "Tokiko hornitzailea",
+                real: "Benetako hornitzailea",
+                useLocal: "Erabili tokiko hornitzailea",
+                forced: "Hedapen hau mezu guztiak tokiko hornitzailearen bidez bidaltzeko konfiguratuta dago.",
+                forcedChannel:
+                    "Inplementazio honek tokiko hornitzailea erabiltzen du kanal honetarako",
+                accountSelected: "Kontu hau tokiko hornitzailea erabiltzeko konfiguratuta dago.",
+                forcedChannels:
+                    "Hedapen honek tokiko hornitzailea erabiltzen du {{channels}} kanaletan.",
+                statusUnavailable:
+                    "Ezin izan da egiaztatu hedapen honek tokiko hornitzailea behar duen.",
                 switchNeedsCredentials: "Aldaketak kredentzialak behar ditu",
                 keepCurrent: "Mantendu uneko hornitzailea",
             },
@@ -6662,7 +6691,7 @@ const basqueTranslation: TranslationType = {
                 NEEDS_APPROVED_TEMPLATE: "Txantiloi onartua behar du",
                 UNSUPPORTED_PROVIDER: "Hornitzaile ez onartua: ordeztu kontu hau",
                 CALLBACK_NOT_CONFIGURED: "Itzulera-helbidea ez dago konfiguratuta",
-                FAKE_PROVIDER_NOT_CONFIGURED: "Inplementazio honek ez du hornitzaile simulaturik",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Inplementazio honek ez du tokiko hornitzailerik",
                 REPORT_CREDENTIALS_MISSING: "Txostenen kredentzialak sortu gabe",
             },
             readiness: {
@@ -6868,6 +6897,8 @@ const basqueTranslation: TranslationType = {
                 },
             },
             reason: {
+                REAL_CREDENTIALS_CHECK:
+                    "Benetako kredentzialak benetako hornitzailearekin soilik egiazta daitezke",
                 CANDIDATE_REFUSED:
                     "Kredentzial berriek ez dute konektatu: aurrekoak mantentzen dira",
                 ACCOUNT_IN_USE:
@@ -6882,7 +6913,7 @@ const basqueTranslation: TranslationType = {
                 NOT_SUBSCRIBED: "Aplikazioa ez dago orrira harpidetuta",
                 NUMBER_STATUS_NOT_READ: "Ezin izan da zenbakiaren egoera irakurri",
                 CALLBACK_NOT_CONFIGURED: "Itzulera-helbidea ez dago konfiguratuta",
-                FAKE_PROVIDER_NOT_CONFIGURED: "Inplementazio honek ez du hornitzaile simulaturik",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Inplementazio honek ez du tokiko hornitzailerik",
                 UNSUPPORTED_PROVIDER: "Hornitzaile ez onartua: ordeztu kontu hau",
                 CREDENTIALS_FOLLOW_ENDPOINT: "Idatzi berriro kredentzialak helbide berrirako",
                 NO_CONTACT_CHANNEL: "Ez dago harremanetarako kanalik",
@@ -7330,7 +7361,7 @@ const basqueTranslation: TranslationType = {
             accountsTab: "Kontuak",
             tabsLabel: "Mezularitzaren atalak",
             description:
-                "Garapen-ingurune honetako demo hornitzaileak jasotako mezuak, hautesleen aplikazioek erakutsiko luketen bezala. Horietako bat ere ez zaio benetako hautesle bati iritsi. Fitxa hau demo hornitzailearen bideak gaituta dauden lekuetan bakarrik agertzen da.",
+                "Ikusi tokiko hornitzaileak jasotako mezuen aurrebista, hautesleek ikusiko luketen bezala. Bidalketa simulatua da.",
             modeLabel: "Erakutsi mezu hauek",
             all: "Guztiak",
             refresh: "Freskatu",
@@ -7371,7 +7402,7 @@ const basqueTranslation: TranslationType = {
                 copied: "Kodea kopiatuta",
                 copyFailed: "Ezin izan da kodea kopiatu",
                 truncated:
-                    "Moztuta: demo hornitzaileak eremu bakoitzaren lehen 64 KiB-ak bakarrik gordetzen ditu.",
+                    "Moztuta: tokiko hornitzaileak eremu bakoitzaren lehen 64 KiB-ak bakarrik gordetzen ditu.",
             },
             chat: {
                 phone: "{{channel}} telefono batean",
@@ -7403,7 +7434,7 @@ const basqueTranslation: TranslationType = {
                 noContent: "Mezu elektroniko honek ez du edukirik.",
                 loading: "Mezu elektronikoa kargatzen…",
                 loadError:
-                    "Ezin izan da mezuaren HTMLa irakurri: baliteke demo hornitzaileak jada ez gordetzea.",
+                    "Ezin izan da mezuaren HTMLa irakurri: baliteke tokiko hornitzaileak jada ez gordetzea.",
             },
             reason: {
                 SEVERAL_ACCOUNTS: "Hainbat kontuk erabiltzen dute igorle hau",

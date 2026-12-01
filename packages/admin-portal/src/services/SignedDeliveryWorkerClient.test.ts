@@ -4,18 +4,24 @@
 
 import {
     CREDENTIALS_DELIVERY_VERSION,
-    SERVER_UNWRAP_PATH,
-    passwordTransportAllowed,
+    secureUnwrapEndpoint,
     signedDeliveryVersion,
     unwrapOnServer,
+    type SealedPackageTransfer,
 } from "./SignedDeliveryWorkerClient"
 
 /** fetch's options, derived from fetch itself (no DOM global for lint). */
 type FetchInit = NonNullable<Parameters<typeof globalThis.fetch>[1]>
 
 const PASSWORD = "synthetic transfer password"
+const SEALED = "header..iv.ciphertext.tag" as SealedPackageTransfer
 const SHA = "ab".repeat(32)
 const DOCUMENT = "00000000-0000-4000-8000-000000000007"
+const PORTAL = "https://admin.example.invalid"
+const HASURA = "https://api.example.invalid/v1/graphql"
+const action = (result: {sha256: string | null; failure: string | null}) => ({
+    data: {unwrap_configuration_package: result},
+})
 
 const envelope = (version: number) =>
     new File(
@@ -35,130 +41,152 @@ describe("server unwrap of packages with messaging credentials", () => {
         ).toBe(undefined)
     })
 
-    it("allows HTTPS, or plain HTTP to this machine only", () => {
-        for (const ok of [
-            "https://admin.example.invalid",
-            "https://admin.example.invalid:8443",
-            "http://localhost:3002",
-            "http://127.0.0.1",
-            "http://[::1]:8080",
-        ]) {
-            expect(passwordTransportAllowed(new URL(ok))).toBe(true)
+    it("accepts the configured HTTPS GraphQL endpoint or same-machine HTTP in local development", () => {
+        expect(secureUnwrapEndpoint(HASURA, true, PORTAL)?.href).toBe(HASURA)
+        expect(secureUnwrapEndpoint("/v1/graphql", true, PORTAL)?.href).toBe(PORTAL + "/v1/graphql")
+        for (const host of ["localhost", "127.0.0.1", "[::1]"]) {
+            const localGraph = `http://${host}:8080/v1/graphql`
+            expect(secureUnwrapEndpoint(localGraph, true, "http://localhost:3002")?.href).toBe(
+                localGraph
+            )
+            expect(secureUnwrapEndpoint(localGraph, true, PORTAL)).toBeUndefined()
         }
         for (const refused of [
-            "http://admin.example.invalid",
-            "http://localhost.example.invalid",
-            "http://10.0.0.1",
-            "ftp://localhost",
+            "http://localhost.example.invalid/v1/graphql",
+            "http://192.168.8.11/v1/graphql",
+            "https://admin.example.invalid/configuration-package-intake/unwrap",
+            "https://user:pass@api.example.invalid/v1/graphql",
+            HASURA + "?query=leak",
+            HASURA + "#fragment",
+            "ftp://localhost/v1/graphql",
+            "",
+            undefined,
         ]) {
-            expect(passwordTransportAllowed(new URL(refused))).toBe(false)
+            expect(secureUnwrapEndpoint(refused, true, PORTAL)).toBeUndefined()
         }
+        expect(secureUnwrapEndpoint(HASURA, false, PORTAL)).toBeUndefined()
+        expect(secureUnwrapEndpoint(HASURA, true, "")).toBeUndefined()
     })
 
-    it("never sends the password over plain HTTP to another host, or without a token", async () => {
+    it("does not send the password without a token or secure configured endpoint", async () => {
         const fetchImpl = jest.fn()
         const signal = new AbortController().signal
-        for (const [secure, origin] of [
-            [true, "http://admin.example.invalid"],
-            [false, "https://admin.example.invalid"],
-            [true, ""],
-        ] as const) {
-            expect(
-                await unwrapOnServer(DOCUMENT, PASSWORD, "token", signal, fetchImpl, secure, origin)
-            ).toEqual({ok: false, reason: "insecure"})
-        }
+        expect(
+            await unwrapOnServer(HASURA, DOCUMENT, SEALED, "t", signal, fetchImpl, false, PORTAL)
+        ).toEqual({ok: false, reason: "insecure"})
         expect(
             await unwrapOnServer(
+                HASURA,
                 DOCUMENT,
-                PASSWORD,
+                SEALED,
                 undefined,
                 signal,
                 fetchImpl,
                 true,
-                "https://admin.example.invalid"
+                PORTAL
             )
         ).toEqual({ok: false, reason: "refused"})
         expect(fetchImpl).not.toHaveBeenCalled()
     })
 
-    it("posts same-origin with a bearer token, not cookies or GraphQL", async () => {
-        const fetchImpl = jest.fn(async () => answer(200, {sha256: SHA}))
+    it("never fetches when its input is not a compact JWE", async () => {
+        const fetchImpl = jest.fn()
+        expect(
+            await unwrapOnServer(
+                HASURA,
+                DOCUMENT,
+                PASSWORD as SealedPackageTransfer,
+                "t",
+                new AbortController().signal,
+                fetchImpl,
+                true,
+                PORTAL
+            )
+        ).toEqual({ok: false, reason: "decrypt"})
+        expect(fetchImpl).not.toHaveBeenCalled()
+    })
+
+    it("posts one mutation to configured Hasura with the bearer and without cookies or redirect", async () => {
+        const fetchImpl = jest.fn(async () => answer(200, action({sha256: SHA, failure: null})))
+        const signal = new AbortController().signal
         const reply = await unwrapOnServer(
+            HASURA,
             DOCUMENT,
-            PASSWORD,
+            SEALED,
             "token",
-            new AbortController().signal,
+            signal,
             fetchImpl,
             true,
-            "https://admin.example.invalid:8443"
+            PORTAL
         )
         expect(reply).toEqual({ok: true, sha256: SHA})
+        expect(fetchImpl).toHaveBeenCalledTimes(1)
         const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, FetchInit]
-        expect(url).toBe(`https://admin.example.invalid:8443${SERVER_UNWRAP_PATH}`)
+        expect(url).toBe(HASURA)
         expect(init).toMatchObject({
             method: "POST",
             credentials: "omit",
-            mode: "same-origin",
             cache: "no-store",
-            // The password is never sent on to wherever a redirect points.
             redirect: "error",
+            referrerPolicy: "no-referrer",
+            headers: {
+                "Authorization": "Bearer token",
+                "Content-Type": "application/json",
+                "x-hasura-role": "tenant-write",
+            },
         })
-        expect((init.headers as Record<string, string>).Authorization).toBe("Bearer token")
-        // No expected digest given: the field is absent, not null.
-        expect(JSON.parse(init.body as string)).toEqual({document_id: DOCUMENT, password: PASSWORD})
+        expect(init.signal).toBe(signal)
+        expect(JSON.parse(init.body as string)).toMatchObject({
+            operationName: "UnwrapConfigurationPackage",
+            query: expect.stringContaining("unwrap_configuration_package"),
+            variables: {documentId: DOCUMENT, sealedTransfer: SEALED},
+        })
+        expect(init.body).not.toContain(PASSWORD)
+        expect(JSON.parse(init.body as string).query).not.toContain("$password")
     })
 
-    it("sends the optional expected inner SHA-256 only in this direct request", async () => {
-        const fetchImpl = jest.fn(async () => answer(200, {sha256: SHA}))
-        await unwrapOnServer(
-            DOCUMENT,
-            PASSWORD,
-            "token",
-            new AbortController().signal,
-            fetchImpl,
-            true,
-            "https://admin.example.invalid",
-            SHA
-        )
-        const [, init] = fetchImpl.mock.calls[0] as unknown as [string, FetchInit]
-        expect(init.redirect).toBe("error")
-        expect(JSON.parse(init.body as string)).toEqual({
-            document_id: DOCUMENT,
-            password: PASSWORD,
-            expected_sha256: SHA,
-        })
-    })
-
-    it("treats a redirect as a failure rather than following it", async () => {
-        // fetch rejects when redirect is "error" and the server redirects.
+    it("stops on a redirect without a second request or direct-route fallback", async () => {
         const fetchImpl = jest.fn(async (_url: string, init?: FetchInit) => {
             if (init?.redirect === "error") throw new TypeError("redirect")
             return answer(302, {})
         })
         expect(
             await unwrapOnServer(
+                HASURA,
                 DOCUMENT,
-                PASSWORD,
-                "token",
+                SEALED,
+                "t",
                 new AbortController().signal,
                 fetchImpl as unknown as typeof fetch,
                 true,
-                "https://admin.example.invalid"
+                PORTAL
             )
         ).toEqual({ok: false, reason: "unavailable"})
         expect(fetchImpl).toHaveBeenCalledTimes(1)
     })
 
-    it("maps refusals to fixed reasons and never echoes the server body", async () => {
+    it("maps action and transport failures to fixed reasons and never echoes a response body", async () => {
         const signal = new AbortController().signal
-        const origin = "https://admin.example.invalid"
         const cases: [Response | Error, string][] = [
-            [answer(400, {detail: PASSWORD}), "decrypt"],
-            [answer(409, {}), "mismatch"],
-            [answer(403, {}), "refused"],
-            [answer(500, {}), "unavailable"],
-            [answer(200, {sha256: "not-a-digest"}), "unavailable"],
-            [new Error("network"), "unavailable"],
+            [answer(200, action({sha256: null, failure: "mismatch"})), "mismatch"],
+            [answer(200, action({sha256: null, failure: "decrypt"})), "decrypt"],
+            [answer(200, action({sha256: null, failure: "refused"})), "refused"],
+            [answer(200, action({sha256: null, failure: "unavailable"})), "unavailable"],
+            [answer(200, action({sha256: null, failure: PASSWORD})), "unavailable"],
+            [
+                answer(200, {errors: [{message: PASSWORD, extensions: {code: "access-denied"}}]}),
+                "refused",
+            ],
+            [
+                answer(200, {
+                    errors: [{message: PASSWORD, extensions: {code: "validation-failed"}}],
+                }),
+                "unavailable",
+            ],
+            [answer(200, action({sha256: "not-a-digest", failure: null})), "unavailable"],
+            [answer(403, {message: PASSWORD}), "refused"],
+            [answer(500, {message: PASSWORD}), "unavailable"],
+            [new Error(PASSWORD), "unavailable"],
         ]
         for (const [result, reason] of cases) {
             const fetchImpl = jest.fn(async () => {
@@ -166,13 +194,14 @@ describe("server unwrap of packages with messaging credentials", () => {
                 return result
             })
             const reply = await unwrapOnServer(
+                HASURA,
                 DOCUMENT,
-                PASSWORD,
+                SEALED,
                 "t",
                 signal,
                 fetchImpl,
                 true,
-                origin
+                PORTAL
             )
             expect(reply).toEqual({ok: false, reason})
             expect(JSON.stringify(reply)).not.toContain(PASSWORD)

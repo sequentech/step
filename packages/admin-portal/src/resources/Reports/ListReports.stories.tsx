@@ -170,7 +170,11 @@ const meta = {
                     ...panel.request,
                     execution_result:
                         args.signing === SigningRequestStatus.Executed
-                            ? {document_id: DOCUMENT_IDS.plain, sha256: "ab".repeat(32)}
+                            ? {
+                                  document_id: DOCUMENT_IDS.plain,
+                                  sha256: "ab".repeat(32),
+                                  pdf_signatures_embedded: true,
+                              }
                             : null,
                 },
             })

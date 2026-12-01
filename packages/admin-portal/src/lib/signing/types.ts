@@ -334,6 +334,8 @@ export interface ISigningSigner {
     certificate_subject: string | null
     /** The CN of the certificate they signed with. */
     certificate_cn?: string | null
+    /** Their server-held key, when it signed rather than a certificate. */
+    member_key_id?: string | null
 }
 
 /** A labelled value of what a request signs: one per field of its subject. */

@@ -20,7 +20,7 @@ import {
 } from "./__stories__/fixtures"
 
 interface Scenario {
-    /** Whether the member's last password and authenticator sign-in is recent enough. */
+    /** Whether the member's last step-up sign-in is recent enough. */
     fresh: boolean
     onClose: () => void
     onSigned: () => void
@@ -100,5 +100,31 @@ export const SignsInAgainBeforeSigning: Story = {
         await expect(reauth).toHaveBeenCalledWith(window.location.href)
         await expect(storage.getItem(SERVER_HELD_SIGNING_RESUME_KEY)).toContain(REQUEST_ID)
         await expect(api.approveServerHeld).not.toHaveBeenCalled()
+    },
+}
+
+export const SignsADocumentByItsHash: Story = {
+    beforeEach: async () => {
+        data = await makePanel({action: SigningAction.GenerateElectionReturns, required: 3})
+        api = {
+            ...fakeApi(data),
+            approveServerHeld: fn(async () => ({
+                status: SigningRequestStatus.Waiting,
+                count: 1,
+                required: 3,
+            })),
+        }
+    },
+    play: async ({args}) => {
+        const dialog = await openDialog()
+        await waitFor(() => expect(dialog.getByTestId("signing-document")).toBeVisible())
+        const sign = dialog.getByRole("button", {name: "Sign"})
+        await expect(sign).toBeDisabled()
+        await userEvent.click(dialog.getByRole("checkbox"))
+        await waitFor(() => expect(sign).toBeEnabled())
+        await userEvent.click(sign)
+        await waitFor(() => expect(dialog.getByRole("status")).toBeVisible())
+        await expect(api.approveServerHeld).toHaveBeenCalledWith(REQUEST_ID)
+        await expect(args.onSigned).toHaveBeenCalledTimes(1)
     },
 }

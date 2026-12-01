@@ -7,6 +7,8 @@ use std::collections::HashMap;
 use crate::{
     postgres::election::get_election_permission_label,
     services::application::ApplicationAnnotations,
+    services::application_post::{application_post_label, PostLabelArea},
+    services::enrollment_windows::POST_ATTRIBUTE,
     types::application::{ApplicationStatus, ApplicationType},
 };
 
@@ -105,6 +107,68 @@ pub async fn get_permission_label_from_post(
     let area_id = row.as_ref().and_then(|row| row.get("id"));
 
     Ok((permission_label, area_id))
+}
+
+/// The event's areas that vote in an election, one row per area and
+/// election, with the election's permission label.
+#[instrument(err, skip(hasura_transaction))]
+pub async fn get_post_label_areas(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+) -> Result<Vec<PostLabelArea>> {
+    let statement = hasura_transaction
+        .prepare(
+            r#"
+            SELECT DISTINCT
+                a.id AS area_id,
+                a.name,
+                a.description,
+                el.id AS election_id,
+                el.permission_label
+            FROM sequent_backend.area a
+                JOIN sequent_backend.area_contest ac
+                    ON ac.area_id = a.id
+                    AND ac.tenant_id = a.tenant_id
+                    AND ac.election_event_id = a.election_event_id
+                JOIN sequent_backend.contest con
+                    ON con.id = ac.contest_id
+                    AND con.tenant_id = a.tenant_id
+                    AND con.election_event_id = a.election_event_id
+                JOIN sequent_backend.election el
+                    ON el.id = con.election_id
+                    AND el.tenant_id = a.tenant_id
+                    AND el.election_event_id = a.election_event_id
+            WHERE
+                a.tenant_id = $1
+                AND a.election_event_id = $2
+            "#,
+        )
+        .await
+        .map_err(|err| anyhow!("Error preparing the post label areas query: {err}"))?;
+    let rows = hasura_transaction
+        .query(
+            &statement,
+            &[
+                &parse_uuid_v4(tenant_id)?,
+                &parse_uuid_v4(election_event_id)?,
+            ],
+        )
+        .await
+        .map_err(|err| anyhow!("Error querying the post label areas: {err}"))?;
+    rows.into_iter()
+        .map(|row| -> Result<PostLabelArea> {
+            Ok(PostLabelArea {
+                area_id: row.try_get::<_, Uuid>("area_id")?.to_string(),
+                name: row
+                    .try_get::<_, Option<String>>("name")?
+                    .unwrap_or_default(),
+                description: row.try_get("description")?,
+                election_id: row.try_get::<_, Uuid>("election_id")?.to_string(),
+                permission_label: row.try_get("permission_label")?,
+            })
+        })
+        .collect()
 }
 
 #[instrument(err, skip_all)]
@@ -624,6 +688,8 @@ pub async fn get_applications_by_election(
     Ok(results)
 }
 
+/// Inserts imported applications, each with the permission label of its
+/// Post (`services::application_post`).
 #[instrument(err, skip_all)]
 pub async fn insert_applications(
     hasura_transaction: &Transaction<'_>,
@@ -645,17 +711,39 @@ pub async fn insert_applications(
                 labels,
                 annotations,
                 verification_type,
-                status
+                status,
+                permission_label
             )
             VALUES (
-                $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
+                $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
             );
             "#,
         )
         .await
         .map_err(|err| anyhow!("Error preparing the insert applications query: {err}"))?;
 
+    let mut event_areas: HashMap<(&str, &str), Vec<PostLabelArea>> = HashMap::new();
     for application in applications {
+        let event = (
+            application.tenant_id.as_str(),
+            application.election_event_id.as_str(),
+        );
+        if !event_areas.contains_key(&event) {
+            let areas = get_post_label_areas(hasura_transaction, event.0, event.1).await?;
+            event_areas.insert(event, areas);
+        }
+        let permission_label = application_post_label(
+            event.1,
+            application
+                .applicant_data
+                .get(POST_ATTRIBUTE)
+                .and_then(Value::as_str),
+            application.area_id.as_deref(),
+            event_areas
+                .get(&event)
+                .map(Vec::as_slice)
+                .unwrap_or_default(),
+        );
         let area_id = application
             .area_id
             .as_ref()
@@ -677,6 +765,7 @@ pub async fn insert_applications(
                     &application.annotations,
                     &application.verification_type.to_string(),
                     &application.status.to_string(),
+                    &permission_label,
                 ],
             )
             .await

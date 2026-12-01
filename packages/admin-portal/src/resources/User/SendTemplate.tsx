@@ -35,8 +35,8 @@ import {SettingsContext} from "@/providers/SettingsContextProvider"
 import {IEmail, IMethods, ISmsConfig} from "@/types/templates"
 import {EMessageChannel, IInstantMessageConfig} from "@/types/messaging"
 import {useMessagingAccounts} from "@/hooks/useMessagingAccounts"
-import {FakeProviderBadge} from "@/components/FakeProviderBadge"
-import {usesFakeProvider} from "@/services/messaging"
+import {LocalProviderBadge} from "@/components/LocalProviderBadge"
+import {localProviderReason} from "@/services/messaging"
 import {useEventMessagingConfig} from "@/hooks/useEventMessagingConfig"
 import {useLocation} from "react-router-dom"
 import {
@@ -217,10 +217,11 @@ export const SendTemplate: React.FC<SendTemplateProps> = ({
         [canReadMessaging, storedConfig]
     )
     const noticeChannels = notices.kind === "CHANNELS" ? notices.channels : []
-    const fakeAccountIds = new Set(
-        accounts
-            .filter((account) => usesFakeProvider(account.sender, account.provider_deployment))
-            .map((account) => account.id)
+    const localProviderReasons = new Map(
+        accounts.flatMap((account) => {
+            const reason = localProviderReason(account.sender, account.provider_deployment)
+            return reason ? [[account.id, reason] as const] : []
+        })
     )
     const sendsFrom = (channel: EMessageChannel): React.ReactNode => {
         const account = sendingAccountFor(storedConfig, accounts, channel)
@@ -229,7 +230,12 @@ export const SendTemplate: React.FC<SendTemplateProps> = ({
         return (
             <>
                 {account.name}
-                {fakeAccountIds.has(account.id) && <FakeProviderBadge sx={{ml: 1}} />}
+                {localProviderReasons.has(account.id) && (
+                    <LocalProviderBadge
+                        reason={localProviderReasons.get(account.id)}
+                        sx={{ml: 1}}
+                    />
+                )}
             </>
         )
     }
@@ -495,7 +501,7 @@ export const SendTemplate: React.FC<SendTemplateProps> = ({
                                 voterIds={template.audience.voter_ids}
                                 channels={noticeChannels}
                                 sendsFrom={sendsFrom}
-                                fakeAccountIds={fakeAccountIds}
+                                localProviderReasons={localProviderReasons}
                                 onPreview={setAudiencePreview}
                             />
                         ) : null}

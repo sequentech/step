@@ -17,6 +17,7 @@ use crate::types::ceremonies::{
 };
 use crate::types::hasura::core as hasura_core;
 use crate::types::hasura::core::{Area, ElectionEvent};
+use crate::voter_credential::{VoterCredential, VoterCredentialIssuer};
 use ::core::convert::TryInto;
 use anyhow::anyhow;
 use borsh::{BorshDeserialize, BorshSerialize};
@@ -33,9 +34,12 @@ use std::{
     collections::{BTreeMap, HashMap},
     default::Default,
 };
-use strum_macros::{AsRefStr, Display, EnumIter, EnumString, IntoStaticStr};
+use strum_macros::{
+    AsRefStr, Display, EnumIter, EnumString, IntoStaticStr, VariantNames,
+};
 use voting_crypto::ballot::BallotCiphertext;
-use voting_crypto::signing::{Signature, SigningKey, VerificationKey};
+use voting_crypto::signing::{SigningKey, VerificationKey};
+use voting_crypto::voter_key::{VoterSignature, VoterVerificationKey};
 use voting_crypto::RecordSerialize;
 
 /// Version of the ballots encrypted by this crate. Their tracker covers the
@@ -118,6 +122,8 @@ pub struct AuditableBallot {
     pub ballot_hash: String,
     pub voter_signing_pk: Option<String>,
     pub voter_ballot_signature: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voter_credential: Option<VoterCredential>,
 }
 
 impl AuditableBallot {
@@ -173,6 +179,8 @@ pub struct SignedHashableBallot {
     pub ballot_style_hash: String,
     pub voter_signing_pk: Option<String>,
     pub voter_ballot_signature: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voter_credential: Option<VoterCredential>,
 }
 
 #[derive(PartialEq, Debug, Clone, Canonical)]
@@ -297,6 +305,7 @@ impl TryFrom<&AuditableBallot> for SignedHashableBallot {
             ballot_style_hash: ballot_style_hash,
             voter_signing_pk: value.voter_signing_pk.clone(),
             voter_ballot_signature: value.voter_ballot_signature.clone(),
+            voter_credential: value.voter_credential.clone(),
         })
     }
 }
@@ -341,12 +350,8 @@ pub fn sign_hashable_ballot_with_voter_signing_key(
     election_id: &str,
     hashable_ballot: &HashableBallot,
 ) -> Result<SignedContent, String> {
-    // Get ballot_bytes_for_signing
-    let content_bytes = hashable_ballot
-        .record_serialize()
-        .map_err(|err| format!("Error getting signature bytes: {err}"))?;
     let ballot_bytes =
-        get_ballot_bytes_for_signing(ballot_id, election_id, &content_bytes);
+        ballot_voter_signing_bytes(ballot_id, election_id, hashable_ballot)?;
 
     let public_key = VerificationKey::from_sk(secret_key)
         .map_err(|err| format!("Error generating public key: {err}"))?;
@@ -369,6 +374,22 @@ pub fn sign_hashable_ballot_with_voter_signing_key(
     })
 }
 
+/// What the voter signs for a ballot.
+pub fn ballot_voter_signing_bytes(
+    ballot_id: &str,
+    election_id: &str,
+    hashable_ballot: &HashableBallot,
+) -> Result<Vec<u8>, String> {
+    let content_bytes = hashable_ballot
+        .record_serialize()
+        .map_err(|err| format!("Error getting signature bytes: {err}"))?;
+    Ok(get_ballot_bytes_for_signing(
+        ballot_id,
+        election_id,
+        &content_bytes,
+    ))
+}
+
 /// Error for a ballot that carries only one of the voter signature and its
 /// public key.
 pub const INCOMPLETE_BALLOT_SIGNATURE_ERROR: &str =
@@ -380,7 +401,7 @@ pub fn verify_ballot_signature(
     ballot_id: &str,
     election_id: &str,
     signed_hashable_ballot: &SignedHashableBallot,
-) -> Result<Option<(VerificationKey, Signature)>, String> {
+) -> Result<Option<(VoterVerificationKey, VoterSignature)>, String> {
     let (voter_ballot_signature, voter_signing_pk) =
         if let (Some(voter_ballot_signature), Some(voter_signing_pk)) = (
             signed_hashable_ballot.voter_ballot_signature.clone(),
@@ -395,42 +416,39 @@ pub fn verify_ballot_signature(
             return Err(INCOMPLETE_BALLOT_SIGNATURE_ERROR.into());
         };
 
-    let voter_signing_pk = VerificationKey::from_b64_string(&voter_signing_pk)
-        .map_err(|err| {
-            format!(
-                "Failed to deserialize signature from hashable ballot: {}",
-                err
-            )
-        })?;
-
     let hashable_ballot: HashableBallot =
         signed_hashable_ballot.try_into().map_err(|err| {
             format!("Failed to convert to hashable ballot: {}", err)
         })?;
-
-    let content = hashable_ballot.record_serialize().map_err(|err| {
-        format!(
-            "Failed to get bytes for signing from hashable ballot: {}",
-            err
-        )
-    })?;
-
     let ballot_bytes =
-        get_ballot_bytes_for_signing(ballot_id, election_id, &content);
+        ballot_voter_signing_bytes(ballot_id, election_id, &hashable_ballot)?;
+    verify_voter_signature(
+        &voter_signing_pk,
+        &voter_ballot_signature,
+        &ballot_bytes,
+    )
+    .map(Some)
+}
 
-    let ballot_signature = Signature::from_b64_string(&voter_ballot_signature)
+/// Checks a voter's signature, both in base64 as ballots carry them, over
+/// `message`.
+pub fn verify_voter_signature(
+    voter_signing_pk: &str,
+    voter_ballot_signature: &str,
+    message: &[u8],
+) -> Result<(VoterVerificationKey, VoterSignature), String> {
+    let public_key = VoterVerificationKey::from_b64_string(voter_signing_pk)
         .map_err(|err| {
-            format!(
-                "Failed to deserialize signature from hashable ballot: {}",
-                err
-            )
+            format!("Failed to deserialize the voter's public key: {err}")
         })?;
-
-    voter_signing_pk
-        .verify(&ballot_signature, &ballot_bytes)
+    let signature = VoterSignature::from_b64_string(voter_ballot_signature)
+        .map_err(|err| {
+            format!("Failed to deserialize the voter's signature: {err}")
+        })?;
+    public_key
+        .verify_b64(voter_ballot_signature, message)
         .map_err(|err| format!("Failed to verify signature: {err}"))?;
-
-    Ok(Some((voter_signing_pk, ballot_signature)))
+    Ok((public_key, signature))
 }
 
 pub fn get_ballot_bytes_for_signing(
@@ -1379,6 +1397,13 @@ pub struct ElectionEventPresentation {
     /// Skipped in Borsh so that published ballot styles keep their hashes.
     #[borsh(skip)]
     pub audio_instructions_policy: Option<AudioInstructionsPolicy>,
+    /// Screen-capture deterrents on the ballot and review screens; read it
+    /// through [`ElectionEventPresentation::screen_capture_policy`]. Skipped
+    /// in Borsh so that published ballot styles keep their hashes, and not
+    /// written when unset, so re-serialized events don't gain the key.
+    #[borsh(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen_capture_policy: Option<ScreenCapturePolicy>,
     /// The event's configured timezones and its primary one (VOTE-LIFECYCLE).
     /// Display and configuration data only: skipped in Borsh so ballot-style
     /// hashes (and the auditable ballots that carry them) don't change.
@@ -1427,6 +1452,11 @@ impl ElectionEventPresentation {
     /// `PUBLIC` only when set; unset means `RESTRICTED`.
     pub fn ballot_box_seal_record_policy(&self) -> BallotBoxSealRecordPolicy {
         self.ballot_box_seal_record_policy.unwrap_or_default()
+    }
+
+    /// `DISABLED` when unset, as for events made before the policy existed.
+    pub fn screen_capture_policy(&self) -> ScreenCapturePolicy {
+        self.screen_capture_policy.unwrap_or_default()
     }
 }
 
@@ -2454,6 +2484,31 @@ pub enum VoterSigningPolicy {
     #[strum(serialize = "with-signature")]
     #[serde(rename = "with-signature")]
     WITH_SIGNATURE,
+    /// Each ballot is signed with a key the browser keeps, and carries the
+    /// platform's credential binding that key to the voter in the event
+    /// (`crate::voter_credential`). The ballot box refuses ballots without
+    /// both.
+    #[strum(serialize = "with-credential")]
+    #[serde(rename = "with-credential")]
+    WITH_CREDENTIAL,
+}
+
+impl VoterSigningPolicy {
+    /// Whether voters sign their ballots.
+    pub fn signs_ballots(&self) -> bool {
+        match self {
+            Self::NO_SIGNATURE => false,
+            Self::WITH_SIGNATURE | Self::WITH_CREDENTIAL => true,
+        }
+    }
+
+    /// Whether ballots must carry a voter credential.
+    pub fn requires_credential(&self) -> bool {
+        match self {
+            Self::NO_SIGNATURE | Self::WITH_SIGNATURE => false,
+            Self::WITH_CREDENTIAL => true,
+        }
+    }
 }
 
 /// Whether the ballot box receives and signs a ballot at review, so that its
@@ -2565,6 +2620,41 @@ pub enum AudioInstructionsPolicy {
     Disabled,
     Recorded,
     RecordedOrSynthesized,
+}
+
+/// The key of [`ScreenCapturePolicy`] in an event's presentation.
+pub const SCREEN_CAPTURE_POLICY_KEY: &str = "screen_capture_policy";
+
+/// The screen-capture deterrents the Voting Portal shows on the ballot and
+/// review screens. A web page cannot stop the operating system or another
+/// device from capturing the screen; these make capture visible and harder.
+#[derive(
+    BorshSerialize,
+    BorshDeserialize,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+    PartialEq,
+    Eq,
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    EnumString,
+    Display,
+    VariantNames,
+)]
+#[serde(rename_all = "kebab-case")]
+#[strum(serialize_all = "kebab-case")]
+pub enum ScreenCapturePolicy {
+    /// None of the deterrents.
+    #[default]
+    Disabled,
+    /// A notice, reminders and a watermark saying the ballot is secret.
+    Warn,
+    /// As `Warn`, and the ballot is covered while the page is hidden or
+    /// unfocused, and does not print.
+    WarnAndMask,
 }
 
 #[allow(non_camel_case_types)]
@@ -3410,6 +3500,11 @@ pub struct BallotStyle {
     #[borsh(skip)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ballot_box_key: Option<BallotBoxKey>,
+    /// Absent unless the event's voter signing policy is `with-credential`.
+    /// Skipped by Borsh, as `ballot_box_key` is.
+    #[borsh(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voter_credential_issuer: Option<VoterCredentialIssuer>,
 }
 
 #[derive(
@@ -3919,6 +4014,51 @@ mod presentation_borsh_compat_tests {
     }
 
     #[test]
+    fn screen_capture_policy_is_optional_and_strict() {
+        let parse = |presentation: serde_json::Value| {
+            serde_json::from_value::<ElectionEventPresentation>(presentation)
+        };
+        let legacy = parse(serde_json::json!({})).unwrap();
+        assert_eq!(legacy.screen_capture_policy, None);
+        assert_eq!(
+            legacy.screen_capture_policy(),
+            ScreenCapturePolicy::Disabled
+        );
+        assert!(serde_json::to_value(&legacy)
+            .unwrap()
+            .get("screen_capture_policy")
+            .is_none());
+
+        for (text, policy) in [
+            ("disabled", ScreenCapturePolicy::Disabled),
+            ("warn", ScreenCapturePolicy::Warn),
+            ("warn-and-mask", ScreenCapturePolicy::WarnAndMask),
+        ] {
+            let configured =
+                parse(serde_json::json!({ "screen_capture_policy": text }))
+                    .unwrap();
+            assert_eq!(configured.screen_capture_policy(), policy);
+            assert_eq!(
+                serde_json::to_value(&configured).unwrap()
+                    ["screen_capture_policy"],
+                text
+            );
+            assert_eq!(policy.to_string(), text);
+            assert_eq!(text.parse::<ScreenCapturePolicy>().unwrap(), policy);
+        }
+
+        for text in ["mask", "WARN", "", "true"] {
+            assert!(
+                parse(serde_json::json!({ "screen_capture_policy": text }))
+                    .is_err(),
+                "{text}"
+            );
+        }
+        assert!(parse(serde_json::json!({ "screen_capture_policy": true }))
+            .is_err());
+    }
+
+    #[test]
     fn batch_anonymity_policy_round_trips_through_borsh() {
         for policy in [BatchAnonymityPolicy::WARN, BatchAnonymityPolicy::REFUSE]
         {
@@ -3967,6 +4107,15 @@ mod presentation_borsh_compat_tests {
             ..ElectionEventPresentation::default()
         };
         assert_eq!(borsh::to_vec(&event_with_audio).unwrap(), event_bytes);
+
+        let event_with_screen_capture = ElectionEventPresentation {
+            screen_capture_policy: Some(ScreenCapturePolicy::WarnAndMask),
+            ..ElectionEventPresentation::default()
+        };
+        assert_eq!(
+            borsh::to_vec(&event_with_screen_capture).unwrap(),
+            event_bytes
+        );
 
         let election_presentation = ElectionPresentation::default();
         let election_bytes = borsh::to_vec(&election_presentation).unwrap();

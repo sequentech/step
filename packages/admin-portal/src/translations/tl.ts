@@ -1110,6 +1110,7 @@ const tagalogTranslation: TranslationType = {
                     expired: "Nag-expire ang kahilingan sa paglagda para sa {{action}}",
                     rejected: "Tinanggihan ang lagda",
                     progress: "({{approved}} sa {{required}})",
+                    reference: "reference {{reference}}",
                 },
             },
             scheduledOutcome: {
@@ -1411,7 +1412,7 @@ const tagalogTranslation: TranslationType = {
                 sealed: "Nagsara ang botohan noong {{closed}}. Naka-seal na ang mga ballot box: wala nang balotang maidadagdag, mababago o mabubura.",
                 failed: "Nagsara ang botohan noong {{closed}}. May ballot box na hindi na-seal: nananatili itong naka-lock, at nasa logs ang insidente.",
                 closedBySignatures:
-                    "Isinara nina {{names}} gamit ang kanilang mga certificate, signing code {{code}}.",
+                    "Isinara sa pamamagitan ng mga lagda nina {{names}}, signing code {{code}}.",
                 closedByUser: "Isinara ni {{username}}.",
                 closedBySchedule: "Isinara ng nakatakdang pagsasara ng botohan.",
                 column: {
@@ -1694,6 +1695,15 @@ const tagalogTranslation: TranslationType = {
                             "Mga in-upload na recording, o ang boses ng browser kung wala",
                     },
                 },
+                screenCapturePolicy: {
+                    policyLabel: "Mga hakbang laban sa screen capture",
+                    options: {
+                        "disabled": "Wala",
+                        "warn": "Paalala, mga pagpapaalala at watermark",
+                        "warn-and-mask":
+                            "Paalala, mga pagpapaalala at watermark; tinatakpan ang balota kapag hindi ginagamit ang window at hindi ito naipi-print",
+                    },
+                },
                 showCastVoteLogs: {
                     policyLabel: "Patakaran sa Ipakita ng mga Log ng Pagboto",
                     options: {
@@ -1808,6 +1818,7 @@ const tagalogTranslation: TranslationType = {
                     "policyLabel": "Patakaran sa Pagpirma ng Botante",
                     "no-signature": "Walang pirma",
                     "with-signature": "May pirma",
+                    "with-credential": "May pirma at kredensyal ng botante",
                 },
                 receiptsPolicy: {
                     "policyLabel": "Mga resibong pinirmahan ng ballot box",
@@ -2602,6 +2613,7 @@ const tagalogTranslation: TranslationType = {
                 "tally-results-read": "Basahin ang Mga Resulta ng Tally",
                 "publish-read": "Basahin ang Publish",
                 "publish-write": "I-edit ang Publish",
+                "publish-election-write": "I-publish ang isang Halalan",
                 "publish-results-read": "Basahin ang Results Publication",
                 "publish-results-write": "I-edit ang Results Publication",
                 "logs-read": "Basahin ang Logs",
@@ -3293,7 +3305,7 @@ const tagalogTranslation: TranslationType = {
                 sealedTwo:
                     "Mag-ingat ng dalawang kopya ng iyong <strong>file ng kustodiya</strong> sa magkaibang ligtas na lugar.",
                 sealedThree:
-                    "<strong>I-upload</strong> ulit ang file at mag-sign in muli gamit ang iyong password at ang code ng iyong authenticator; bubuksan ng iyong trustee server ang mga susi at gagawa ito ng nilagdaang patunay ng kustodiya. Kumpletuhin ang anumang kinakailangang lagda ng pag-apruba.",
+                    "<strong>I-upload</strong> ulit ang file at mag-sign in muli gamit ang iyong pangalawang factor; bubuksan ng iyong trustee server ang mga susi at gagawa ito ng nilagdaang patunay ng kustodiya. Kumpletuhin ang anumang kinakailangang lagda ng pag-apruba.",
             },
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
@@ -3325,9 +3337,9 @@ const tagalogTranslation: TranslationType = {
             },
             serverCustody: {
                 stepUpRedirect:
-                    "Dinadala ka para mag-sign in muli gamit ang iyong password at authenticator…",
+                    "Dinadala ka para mag-sign in muli gamit ang iyong pangalawang factor…",
                 stepUpRequired:
-                    "Mag-sign in muli gamit ang iyong password at authenticator upang mabuksan ang iyong file ng kustodiya.",
+                    "Mag-sign in muli gamit ang iyong pangalawang factor upang mabuksan ang iyong file ng kustodiya.",
                 signInAgain:
                     "Hindi na sapat ang iyong pag-sign in para mabuksan ang iyong file ng kustodiya. Mag-sign in muli upang magpatuloy.",
                 signInAgainButton: "Mag-sign in muli",
@@ -3346,11 +3358,11 @@ const tagalogTranslation: TranslationType = {
                 sealedKeysPending:
                     "Inihahanda pa ang iyong file ng kustodiya. Subukan muli pagkalipas ng isang minuto.",
                 sealedDownloadInstructions:
-                    "Nasa file ng kustodiya na ito ang mga susi ng iyong trustee, na naka-encrypt gamit ang HSM ng platform. Wala itong silbi kung wala ang HSM na iyon at ang iyong pag-sign in gamit ang password at authenticator. Mag-ingat ng dalawang kopya sa magkaibang ligtas na lugar; kung wala ito, hindi makakasali ang iyong trustee sa pagbibilang.",
+                    "Nasa file ng kustodiya na ito ang mga susi ng iyong trustee, na naka-encrypt gamit ang HSM ng platform. Wala itong silbi kung wala ang HSM na iyon at ang iyong pag-sign in gamit ang pangalawang factor. Mag-ingat ng dalawang kopya sa magkaibang ligtas na lugar; kung wala ito, hindi makakasali ang iyong trustee sa pagbibilang.",
                 sealedUploadInstructions:
-                    "I-upload ang iyong na-save na file ng kustodiya. Magsa-sign in ka muli gamit ang iyong password at authenticator; pagkatapos ay bubuksan ito ng platform at kukumpirmahin ang iyong kustodiya.",
+                    "I-upload ang iyong na-save na file ng kustodiya. Magsa-sign in ka muli gamit ang iyong pangalawang factor; pagkatapos ay bubuksan ito ng platform at kukumpirmahin ang iyong kustodiya.",
                 sealedTallyInstructions:
-                    "I-upload ang file ng kustodiya na itinago noong key ceremony. Magsa-sign in ka muli gamit ang iyong password at authenticator; pagkatapos ay bubuksan ito ng platform para sa pagbibilang na ito.",
+                    "I-upload ang file ng kustodiya na itinago noong key ceremony. Magsa-sign in ka muli gamit ang iyong pangalawang factor; pagkatapos ay bubuksan ito ng platform para sa pagbibilang na ito.",
                 recoveryInstructions:
                     "Kung na-import mo ang kaganapang ito sa halalan o nawala ang na-save na file, i-download dito ang kasalukuyang file ng kustodiya. I-save ito, pagkatapos ay i-upload sa ibaba.",
                 fileFormat: "Sinusuportahang format: JSON",
@@ -3960,7 +3972,7 @@ const tagalogTranslation: TranslationType = {
                 error_preview: "Error sa pag-preview ng publikasyon",
                 diff: "Ang pag-render ng lahat ng mga pagbabago ay maaaring magdulot ng pagka-antala sa pahina. Sigurado ka bang nais mong magpatuloy?",
                 confirmation:
-                    "Ang aksyong gagawin mo ay sensitibo at nangangailangan ng kumpirmasyon. Paki-enter ang iyong password para magpatuloy sa {{action}}.",
+                    "Ang aksyong gagawin mo ay sensitibo at nangangailangan ng kumpirmasyon. Mag-sign in muli gamit ang iyong pangalawang factor para magpatuloy sa {{action}}.",
                 stopSealNotYet:
                     "Ihihinto mo ang panahon ng pagboto. {{holding}} Sigurado ka bang gusto mong magpatuloy?",
                 sealHolding_one:
@@ -4424,6 +4436,7 @@ const tagalogTranslation: TranslationType = {
                     title: "Walang laman dito",
                     text: "Lalabas dito ang mga pagpapatalang may ganitong katayuan. Subukan ang ibang paghahanap o katayuan.",
                 },
+                reference: "Reference {{reference}}",
                 searchHelp:
                     "Isang pangalan, email o numero ng ID, o ang reference para sa suporta na ibinigay sa botante, gaya ng Q5KW-8RFX.",
                 referenceError: "Hindi mahanap ang reference para sa suporta.",
@@ -4530,6 +4543,9 @@ const tagalogTranslation: TranslationType = {
                 compareJoint:
                     "Para sa mga lisensya sa pagmamaneho, seafarer's book at pasaporteng binasa ng scanner, pinagsamang inihahambing ang unang pangalan at gitnang pangalan.",
                 applicationId: "ID ng aplikasyon",
+                supportReference: "Reference para sa suporta",
+                enrolledVoter: "Naka-enroll na botante",
+                openVoter: "Ipakita ang botanteng ito sa tab na Mga Botante",
                 copy: "Kopyahin",
                 copied: "Nakopya",
                 approve: "Aprubahan ang pagpapatala",
@@ -4567,6 +4583,8 @@ const tagalogTranslation: TranslationType = {
                     "no-matching-voter": "Walang tumutugmang botante",
                     "voter-already-approved": "Naaprubahan na",
                     "EMAIL_IN_USE": "Ginagamit ng ibang botante ang email",
+                    "PHONE_IN_USE": "Ginagamit ng ibang botante ang numero ng telepono",
+                    "PASSPORT_IN_USE": "Ginagamit ng ibang botante ang numero ng pasaporte",
                     "other": "Iba pa",
                 },
                 hint: {
@@ -5452,7 +5470,7 @@ const tagalogTranslation: TranslationType = {
                 register: "Irehistro ang aking susi sa pagpirma",
                 phase: {
                     "setup-available":
-                        "I-set up ang iyong susi sa pagpirma para sa Post na ito. Kumpirmahin muna ang iyong password at isang beses na code.",
+                        "I-set up ang iyong susi sa pagpirma para sa Post na ito. Kumpirmahin muna ang iyong pangalawang factor.",
                     "waiting-for-setup-gold":
                         "Magpatuloy sa pag-sign in upang makumpirma ang iyong pagkakakilanlan para sa pag-set up na ito.",
                     "setup-confirmation-required":
@@ -5466,14 +5484,22 @@ const tagalogTranslation: TranslationType = {
                 },
             },
             serverHeld: {
-                note: "Pipirma ang server gamit ang signing key na iniingatan nito para sa iyo. Bago ito pumirma, mag-sign in ka ulit gamit ang iyong password at authenticator code.",
+                note: "Pipirma ang server gamit ang signing key na iniingatan nito para sa iyo. Bago ito pumirma, mag-sign in ka ulit gamit ang iyong pangalawang factor.",
+                noteDocument:
+                    "Pinipirmahan ng server ang SHA-256 ng dokumentong ito gamit ang signing key na iniingatan nito para sa iyo. Bago ito pumirma, mag-sign in ka ulit gamit ang iyong pangalawang factor.",
                 signingIn: "Nagsa-sign in…",
                 signedWithKey: "Gamit ang iyong signing key na nasa server",
                 freshLogin:
-                    "Kailangan ng server ng mas bagong sign-in gamit ang iyong password at authenticator code. Pumirma ulit para mag-sign in muli.",
+                    "Kailangan ng server ng mas bagong sign-in gamit ang iyong pangalawang factor. Pumirma ulit para mag-sign in muli.",
                 forbidden:
                     "Hindi pumipirma ang server na ito gamit ang mga key na nasa server. Isara ang request at buksan itong muli.",
                 signInError: "Hindi masimulan ang sign-in. Subukang muli.",
+                keyDisabled:
+                    "Naka-disable ang signing key mo na nasa server, kaya hindi ka makakapirma gamit ito.",
+                transmissionConfiguration:
+                    "Hindi ka pinapayagan ng transmission configuration ng Post na pirmahan ang transmission na ito gamit ang iyong signing key na nasa server.",
+                noTrustee:
+                    "Hindi naka-link ang account mo sa isang trustee, kaya hindi makakakuha ng certificate ang iyong key; humingi ng tulong sa isang administrator.",
             },
             operational: {
                 signingAs: "Pipirma ka gamit ang iyong HSM key bilang {{name}}",
@@ -5882,7 +5908,7 @@ const tagalogTranslation: TranslationType = {
                 "rule-changed": "Nagbago ang patakaran sa pagpirma ng aksyon",
                 "payload-changed": "Nagbago ang pinipirmahan nito",
                 "superseded": "Pinalitan ito ng mas bagong kahilingan",
-                "certificate-revoked": "Binawi ang isang sertipikong pumirma rito",
+                "certificate-revoked": "Binawi ang isang sertipiko o key na pumirma rito",
             },
             panel: {
                 rulePost:
@@ -6153,6 +6179,7 @@ const tagalogTranslation: TranslationType = {
                 off: "Naka-off",
                 openRequest: "Buksan ang kahilingan sa pagpirma",
                 downloadSigned: "I-download ang pinirmahang PDF",
+                downloadReportPdf: "I-download ang PDF ng ulat",
                 print: "I-print",
                 transmit: "I-transmit ang mga resulta",
                 sendTo: "Ipadala sa {{count}} destinasyon",
@@ -6176,6 +6203,11 @@ const tagalogTranslation: TranslationType = {
                 empty: "Walang naghihintay ng iyong pirma.",
                 loadError: "Hindi ma-load ang mga kahilingang naghihintay ng mga pirma.",
                 signedByYou: "Pinirmahan mo",
+                open: "Buksan",
+                postNotice:
+                    "Naghihintay ng mga pirma ang {{action}} ({{count}} sa {{total}}, code {{code}}).",
+                postNoticeSigned:
+                    "Naghihintay ng iba pang pirma ang {{action}} ({{count}} sa {{total}}, code {{code}}). Nakapirma ka na.",
             },
             notes: {
                 afterApproval: "Pagkatapos ng pag-apruba",
@@ -6719,11 +6751,18 @@ const tagalogTranslation: TranslationType = {
         messaging: {
             providerChoice: {
                 accountsSimulated:
-                    "Ang mga account na may label na Simuladong provider ay nagpapadala ng mga simuladong mensahe.",
-                fake: "Simuladong provider",
-                useFake: "Gamitin ang simuladong provider",
-                useReal: "Gamitin ang tunay na provider",
-                forced: "Sini-simulate ng deployment na ito ang lahat ng mensahe",
+                    "Ang mga account na may label na Lokal na provider ay nagpapadala ng mga simuladong mensahe.",
+                local: "Lokal na provider",
+                real: "Tunay na provider",
+                useLocal: "Gamitin ang lokal na provider",
+                forced: "Nakatakda ang deployment na ito na idaan ang lahat ng mensahe sa lokal na provider.",
+                forcedChannel:
+                    "Ginagamit ng deployment na ito ang lokal na provider para sa channel na ito",
+                accountSelected: "Nakatakda ang account na ito na gamitin ang lokal na provider.",
+                forcedChannels:
+                    "Ginagamit ng deployment na ito ang lokal na provider para sa {{channels}}.",
+                statusUnavailable:
+                    "Hindi masuri kung kinakailangan ng deployment na ito ang lokal na provider.",
                 switchNeedsCredentials: "Kailangan ng mga kredensyal para lumipat",
                 keepCurrent: "Panatilihin ang kasalukuyang provider",
             },
@@ -6776,7 +6815,7 @@ const tagalogTranslation: TranslationType = {
                 NEEDS_APPROVED_TEMPLATE: "Kailangan ng aprubadong template",
                 UNSUPPORTED_PROVIDER: "Hindi suportadong provider: palitan ang account na ito",
                 CALLBACK_NOT_CONFIGURED: "Hindi naka-configure ang callback address",
-                FAKE_PROVIDER_NOT_CONFIGURED: "Walang simuladong provider sa deployment na ito",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Walang lokal na provider sa deployment na ito",
                 REPORT_CREDENTIALS_MISSING: "Hindi pa nabubuo ang mga kredensyal para sa ulat",
             },
             readiness: {
@@ -6982,6 +7021,8 @@ const tagalogTranslation: TranslationType = {
                 },
             },
             reason: {
+                REAL_CREDENTIALS_CHECK:
+                    "Sa tunay na provider lamang masusuri ang tunay na mga kredensyal",
                 CANDIDATE_REFUSED:
                     "Hindi nakakonekta ang mga bagong credential: pinanatili ang mga dati",
                 ACCOUNT_IN_USE:
@@ -6995,7 +7036,7 @@ const tagalogTranslation: TranslationType = {
                 NOT_SUBSCRIBED: "Hindi naka-subscribe ang app sa Page",
                 NUMBER_STATUS_NOT_READ: "Hindi mabasa ang status ng numero",
                 CALLBACK_NOT_CONFIGURED: "Hindi naka-configure ang callback address",
-                FAKE_PROVIDER_NOT_CONFIGURED: "Walang simuladong provider sa deployment na ito",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Walang lokal na provider sa deployment na ito",
                 UNSUPPORTED_PROVIDER: "Hindi suportadong provider: palitan ang account na ito",
                 CREDENTIALS_FOLLOW_ENDPOINT:
                     "Ilagay muli ang mga kredensyal para sa bagong address",
@@ -7449,7 +7490,7 @@ const tagalogTranslation: TranslationType = {
             accountsTab: "Mga account",
             tabsLabel: "Mga seksyon ng pagmemensahe",
             description:
-                "Mga mensaheng natanggap ng demo provider ng development stack na ito, gaya ng ipapakita ng mga app ng mga botante. Wala sa mga ito ang nakarating sa tunay na botante. Lumalabas lang ang tab na ito kung saan naka-enable ang mga ruta ng demo provider.",
+                "Tingnan ang mga mensaheng natanggap ng lokal na provider gaya ng makikita ng mga botante. Simulado ang paghahatid.",
             modeLabel: "Ipakita ang mga mensahe mula sa",
             all: "Lahat",
             refresh: "I-refresh",
@@ -7490,7 +7531,7 @@ const tagalogTranslation: TranslationType = {
                 copied: "Nakopya ang code",
                 copyFailed: "Hindi makopya ang code",
                 truncated:
-                    "Pinutol: ang unang 64 KiB lang ng bawat field ang itinatago ng demo provider.",
+                    "Pinutol: ang unang 64 KiB lang ng bawat field ang itinatago ng lokal na provider.",
             },
             chat: {
                 phone: "{{channel}} sa isang telepono",
@@ -7522,7 +7563,7 @@ const tagalogTranslation: TranslationType = {
                 noContent: "Walang nilalaman ang email na ito.",
                 loading: "Nilo-load ang email…",
                 loadError:
-                    "Hindi mabasa ang HTML ng email: maaaring hindi na ito itinatago ng demo provider.",
+                    "Hindi mabasa ang HTML ng email: maaaring hindi na ito itinatago ng lokal na provider.",
             },
             reason: {
                 SEVERAL_ACCOUNTS: "Maraming account ang gumagamit ng nagpadalang ito",

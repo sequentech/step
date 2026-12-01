@@ -49,6 +49,15 @@ pub static HEADER_RE: LazyLock<Regex> =
 static PBKDF2_ITERATIONS: LazyLock<NonZeroU32> =
     LazyLock::new(|| NonZeroU32::new(27_500).expect("PBKDF2_ITERATIONS must be non-zero"));
 const NUMBER_OF_ITERATIONS_COL_NAME: &str = "num_of_iterations";
+/// The required action that has an account choose its second factor among
+/// those its realm enables (the MFA method selector Keycloak extension).
+/// Every tenant realm account signs in with a password and a second factor,
+/// so a tenant account this import writes gets it (meta#15413, meta#15418).
+const MFA_METHOD_SELECTOR_ACTION: &str = "mfa-method-selector";
+/// Keycloak's required action that has an account set up an authenticator
+/// app: what a tenant account gets instead where its realm has the selector
+/// turned off.
+const CONFIGURE_TOTP_ACTION: &str = "CONFIGURE_TOTP";
 const SALT_COL_NAME: &str = "password_salt";
 const HASHED_PASSWORD_COL_NAME: &str = "hashed_password";
 const PASSWORD_COL_NAME: &str = "password";
@@ -404,12 +413,28 @@ fn get_copy_from_query(
     ))
 }
 
+/// Whose realm an import writes accounts into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ImportRealm {
+    /// The tenant's realm: its administrators, SBEI members and trustees,
+    /// who sign in with a password and a second factor.
+    Tenant,
+    /// An election event's realm, which its voters sign in to.
+    ElectionEvent,
+}
+
 /*
  * Insert the voters from the temporal voters table into the user_element
  * and user_attribute tables. For each user, we enter in a single query
  * (using WITH statements or similar if need be) the user in the
  * "user_entity" table and multiple user attributesin "user_attribute"
  * table.
+ *
+ * Accounts are written straight into Keycloak's database, so they get none
+ * of the realm's default required actions. A tenant realm account gets
+ * Configure OTP, when the realm has it enabled, so that it sets up an
+ * authenticator at its first sign-in; the realm's sign-in asks for it from
+ * then on. Election event (voter) accounts get no required action.
  */
 #[instrument(err)]
 fn get_insert_user_query(
@@ -417,6 +442,7 @@ fn get_insert_user_query(
     realm_id: String,
     voters_table: String,
     voters_table_columns: &Vec<String>,
+    realm: ImportRealm,
 ) -> anyhow::Result<String> {
     parse_uuid_v4(&tenant_id)
         .with_context(|| format!("invalid v4 UUID for tenant_id: {}", tenant_id))?;
@@ -664,6 +690,42 @@ fn get_insert_user_query(
         String::new()
     };
 
+    // The CSV creates people, never client-linked service accounts. A trustee
+    // attribute or service-account-looking username is not proof of machine
+    // identity; interactive users with either still enroll.
+    let second_factor_query = match realm {
+        ImportRealm::Tenant => format!(
+            r#",
+                second_factor AS (
+                INSERT
+                INTO user_required_action (user_id, required_action)
+                SELECT
+                    nu.id,
+                    rap.alias
+                FROM new_user nu
+                JOIN required_action_provider rap ON
+                    rap.realm_id = '{realm_id}'
+                    AND rap.enabled
+                    AND (
+                        rap.alias = '{MFA_METHOD_SELECTOR_ACTION}'
+                        OR (
+                            rap.alias = '{CONFIGURE_TOTP_ACTION}'
+                            AND NOT EXISTS (
+                                SELECT 1
+                                FROM required_action_provider selector
+                                WHERE
+                                    selector.realm_id = '{realm_id}'
+                                    AND selector.alias = '{MFA_METHOD_SELECTOR_ACTION}'
+                                    AND selector.enabled
+                            )
+                        )
+                    )
+                )
+                "#
+        ),
+        ImportRealm::ElectionEvent => String::new(),
+    };
+
     let ret = format!(
         r#"
             WITH 
@@ -672,6 +734,7 @@ fn get_insert_user_query(
                 )
                 {credentials_query}
                 {group_query}
+                {second_factor_query}
             {user_attribute_query};
             "#
     );
@@ -872,11 +935,16 @@ pub async fn import_users_file(
         }
     };
 
+    let import_realm = match election_event_id {
+        Some(_) => ImportRealm::ElectionEvent,
+        None => ImportRealm::Tenant,
+    };
     let insert_user_query = match get_insert_user_query(
         tenant_id.clone(),
         realm_id,
         voters_table,
         &voters_table_processed_columns_names,
+        import_realm,
     ) {
         Ok(query) => query,
         Err(err) => {
@@ -1340,6 +1408,7 @@ mod tests {
             TENANT_ID.to_string(),
             table,
             &processed_columns,
+            ImportRealm::ElectionEvent,
         )
         .unwrap();
         assert!(!insert.contains("election__"), "{insert}");
@@ -1350,6 +1419,10 @@ mod tests {
     const REALM_ID: &str = "33f18502-a67c-4853-8333-a58630663559";
 
     fn insert_query_for(columns: &[&str]) -> String {
+        insert_query_in(columns, ImportRealm::ElectionEvent)
+    }
+
+    fn insert_query_in(columns: &[&str], realm: ImportRealm) -> String {
         let columns = columns
             .iter()
             .map(|column| column.to_string())
@@ -1359,8 +1432,55 @@ mod tests {
             REALM_ID.to_string(),
             "temp_voters_1".to_string(),
             &columns,
+            realm,
         )
         .expect("query builds")
+    }
+
+    /// A tenant realm account the import writes chooses its second factor at
+    /// its first sign-in: one MFA method selector row per new account where
+    /// the realm has the selector enabled, or else Configure OTP where that is
+    /// enabled. Voters get no required action.
+    #[test]
+    fn tenant_accounts_choose_a_second_factor_and_voters_do_not() {
+        let columns = [
+            USERNAME_COL_NAME,
+            EMAIL_COL_NAME,
+            SALT_COL_NAME,
+            HASHED_PASSWORD_COL_NAME,
+            INTERNAL_USER_ID_COL_NAME,
+        ];
+        let tenant = insert_query_in(&columns, ImportRealm::Tenant);
+        assert_eq!(
+            tenant.matches("INTO user_required_action").count(),
+            1,
+            "{tenant}"
+        );
+        assert!(
+            tenant.contains("INTO user_required_action (user_id, required_action)"),
+            "{tenant}"
+        );
+        assert!(
+            tenant.contains(&format!("rap.realm_id = '{REALM_ID}'")),
+            "{tenant}"
+        );
+        assert!(
+            tenant.contains("rap.alias = 'mfa-method-selector'"),
+            "{tenant}"
+        );
+        assert!(tenant.contains("rap.alias = 'CONFIGURE_TOTP'"), "{tenant}");
+        assert!(
+            tenant.contains("selector.alias = 'mfa-method-selector'"),
+            "{tenant}"
+        );
+        assert!(tenant.contains("AND rap.enabled"), "{tenant}");
+        assert!(tenant.contains("FROM new_user nu"), "{tenant}");
+        // The password credential is still written, and nothing else changes.
+        assert!(tenant.contains("INTO credential ("), "{tenant}");
+        let voters = insert_query_in(&columns, ImportRealm::ElectionEvent);
+        assert!(!voters.contains("user_required_action"), "{voters}");
+        assert!(!voters.contains("second_factor"), "{voters}");
+        assert!(voters.contains("INTO credential ("), "{voters}");
     }
 
     fn privileges(

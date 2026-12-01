@@ -83,7 +83,7 @@ const meta = {
                         : made.request.document_sha256,
                 execution_result:
                     args.status === SigningRequestStatus.Executed
-                        ? {document_id: RELEASED_ID, protected: !!args.protected}
+                        ? {document_id: RELEASED_ID, protected: !!args.protected, revision: 2}
                         : null,
             },
         }

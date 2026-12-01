@@ -128,7 +128,10 @@ function Fixture({election, voting, votingStatus}: Scenario) {
                 <SettingsContext.Provider
                     value={{
                         ...settings,
-                        globalSettings: {...settings.globalSettings, QUERY_POLL_INTERVAL_MS: 50},
+                        globalSettings: {
+                            ...settings.globalSettings,
+                            QUERY_FAST_POLL_INTERVAL_MS: 50,
+                        },
                     }}
                 >
                     <RecordContextProvider

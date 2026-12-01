@@ -13,13 +13,13 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Consumer;
 import lombok.extern.jbosslog.JBossLog;
 import org.keycloak.authentication.InitiatedActionSupport;
 import org.keycloak.authentication.RequiredActionContext;
 import org.keycloak.authentication.RequiredActionFactory;
 import org.keycloak.authentication.RequiredActionProvider;
-import org.keycloak.email.EmailTemplateProvider;
 import org.keycloak.forms.login.LoginFormsProvider;
 import org.keycloak.models.AuthenticatorConfigModel;
 import org.keycloak.models.KeycloakSession;
@@ -30,6 +30,7 @@ import org.keycloak.provider.ProviderConfigProperty;
 import org.keycloak.sessions.AuthenticationSessionModel;
 import sequent.keycloak.authenticator.credential.MessageOTPCredentialProvider;
 import sequent.keycloak.authenticator.gateway.SmsSenderProvider;
+import sequent.keycloak.authenticator.messaging.ContactHolders;
 import sequent.keycloak.authenticator.messaging.MessageAttemptState;
 import sequent.keycloak.authenticator.messaging.MessageChannel;
 import sequent.keycloak.authenticator.messaging.MessageReason;
@@ -47,10 +48,12 @@ import sequent.keycloak.authenticator.messaging.VoterChannels;
  * one channel with another of their Post's channels.
  *
  * <ol>
- *   <li>The voter picks the channel, enters the number (WhatsApp, Viber, SMS) and agrees to its
- *       messages. Email uses the account's address; Messenger needs no number.
+ *   <li>The voter picks the channel, enters the number (WhatsApp, Viber, SMS) or the email address
+ *       (filled with the account's, if it has one) and agrees to its messages. Messenger needs no
+ *       contact.
  *   <li>A code goes to that contact; Messenger uses a one-time link and Get Started.
- *   <li>A correct code replaces all five channel attributes, the way enrollment saves them.
+ *   <li>A correct code replaces all five channel attributes, the way enrollment saves them. An
+ *       email address also becomes the account's verified email.
  * </ol>
  *
  * The action needs a recent sign-in (max auth age, 300 s by default), so holding an open session is
@@ -189,7 +192,6 @@ public class ResetMessagingAppOTPRequiredAction extends BaseResetMessageOTPRequi
 
   /**
    * The channels the voter's Post offers codes on, in the ticket's order, that something delivers.
-   * Email is the account's own address, so it is offered only when the account has one.
    */
   static List<MessageChannel> offered(RequiredActionContext context) {
     return ContactChange.offered(
@@ -210,32 +212,53 @@ public class ResetMessagingAppOTPRequiredAction extends BaseResetMessageOTPRequi
       return;
     }
     MessageChannel channel = chosen.get();
+    String entered = parameters.getFirst(CONTACT_PARAM);
     String number = null;
+    String address = null;
     if (VerifiedContacts.NUMBER_CHANNELS.contains(channel)) {
-      String entered = parameters.getFirst(CONTACT_PARAM);
       number = entered == null ? null : entered.trim();
       if (!VoterChannels.isE164(number)) {
-        entryError(context, config, form -> form.setError("messaging.number.invalid"));
+        entryError(
+            context, config, channel, entered, form -> form.setError("messaging.number.invalid"));
         return;
       }
       if (!isValidMobileNumber(number, config)) {
         entryError(
             context,
             config,
+            channel,
+            entered,
             form -> form.setError(ErrorType.INVALID_COUNTRY.toString(getI18nPrefix())));
         return;
       }
+    } else if (channel == MessageChannel.EMAIL) {
+      Optional<String> normalized = VoterChannels.normalizeEmail(entered);
+      if (normalized.isEmpty()) {
+        entryError(
+            context, config, channel, entered, form -> form.setError("messaging.email.invalid"));
+        return;
+      }
+      address = normalized.get();
     }
     String consent =
         VerifiedContacts.consentValue(VerifiedContacts.consentVersion(context.getRealm()), channel);
     if (!consent.equals(parameters.getFirst(MessagingAttributes.FORM_MESSAGE_CONSENT))) {
       String label = context.form().getMessage(channel.labelKey());
-      entryError(context, config, form -> form.setError("messaging.consent.required", label));
+      entryError(
+          context,
+          config,
+          channel,
+          entered,
+          form -> form.setError("messaging.consent.required", label));
       return;
     }
     if (!isSendAllowed(authSession, config)) {
       entryError(
-          context, config, form -> form.setError(ErrorType.RESEND_TIMER.toString(getI18nPrefix())));
+          context,
+          config,
+          channel,
+          entered,
+          form -> form.setError(ErrorType.RESEND_TIMER.toString(getI18nPrefix())));
       return;
     }
 
@@ -252,7 +275,7 @@ public class ResetMessagingAppOTPRequiredAction extends BaseResetMessageOTPRequi
         authSession.setAuthNote(note, number);
         authSession.setAuthNote(MessagingAttributes.NOTE_RESET_NUMBER_NOTE, note);
       }
-      case EMAIL -> authSession.setAuthNote("email", context.getUser().getEmail());
+      case EMAIL -> authSession.setAuthNote(UserModel.EMAIL, address);
       case MESSENGER -> {}
     }
     authSession.setAuthNote(MessagingAttributes.NOTE_VERIFIED_CONSENT, consent);
@@ -279,7 +302,11 @@ public class ResetMessagingAppOTPRequiredAction extends BaseResetMessageOTPRequi
     if (state == MessageAttemptState.FAILED) {
       clearEntry(authSession, noteKey);
       entryError(
-          context, config, form -> form.setError(ErrorType.SEND_ERROR.toString(getI18nPrefix())));
+          context,
+          config,
+          channel,
+          entered,
+          form -> form.setError(ErrorType.SEND_ERROR.toString(getI18nPrefix())));
       return;
     }
     context.challenge(
@@ -291,6 +318,27 @@ public class ResetMessagingAppOTPRequiredAction extends BaseResetMessageOTPRequi
       AuthenticatorConfigModel config,
       Consumer<LoginFormsProvider> error) {
     context.challenge(createEntryForm(context, error, config));
+  }
+
+  /** The entry page again with the error, keeping the voter's channel and what they typed. */
+  private void entryError(
+      RequiredActionContext context,
+      AuthenticatorConfigModel config,
+      MessageChannel channel,
+      String entered,
+      Consumer<LoginFormsProvider> error) {
+    entryError(
+        context,
+        config,
+        form -> {
+          form.setAttribute("messagingChosen", channel.name());
+          if (entered != null) {
+            form.setAttribute(
+                channel == MessageChannel.EMAIL ? "messagingEmail" : "messagingNumber",
+                entered.trim());
+          }
+          error.accept(form);
+        });
   }
 
   @Override
@@ -308,7 +356,7 @@ public class ResetMessagingAppOTPRequiredAction extends BaseResetMessageOTPRequi
             MessagingAttributes.FORM_MESSAGE_CONSENT,
             MessagingAttributes.NOTE_OFFERED_CHANNELS,
             MessageOTPAuthenticator.MOBILE_NUMBER_FIELD,
-            "email",
+            UserModel.EMAIL,
             MessagingAttributes.NOTE_VERIFIED_CONSENT,
             MessagingAttributes.NOTE_VERIFIED_CHANNEL,
             MessagingAttributes.NOTE_VERIFIED_DESTINATION,
@@ -348,7 +396,10 @@ public class ResetMessagingAppOTPRequiredAction extends BaseResetMessageOTPRequi
     return Optional.empty();
   }
 
-  /** Other voters who already use the verified contact. */
+  /**
+   * Other voters who already use the verified contact. An email address is another account's email,
+   * as enrollment checks it.
+   */
   @Override
   protected int usersWithSameValue(RequiredActionContext context, String value) {
     Optional<MessageChannel> channel = MessageChannel.parse(value);
@@ -356,20 +407,25 @@ public class ResetMessagingAppOTPRequiredAction extends BaseResetMessageOTPRequi
       return 0;
     }
     AuthenticationSessionModel authSession = context.getAuthenticationSession();
-    String attribute =
-        switch (channel.get()) {
-          case WHATSAPP, VIBER, SMS -> MessagingAttributes.MESSAGE_NUMBER;
-          case MESSENGER -> MessagingAttributes.MESSENGER_ID;
-          case EMAIL -> null;
-        };
     String contact =
         channel.get() == MessageChannel.MESSENGER
             ? authSession.getAuthNote(MessagingAttributes.NOTE_VERIFIED_MESSENGER_ID)
             : authSession.getAuthNote(MessagingAttributes.NOTE_CODE_DESTINATION);
-    if (attribute == null || contact == null) {
+    if (contact == null) {
       return 0;
     }
     String voterId = context.getUser().getId();
+    if (channel.get() == MessageChannel.EMAIL) {
+      Set<String> holders =
+          ContactHolders.holders(
+              context.getSession(), context.getRealm(), MessageChannel.EMAIL, contact, null);
+      holders.remove(voterId);
+      return holders.size();
+    }
+    String attribute =
+        channel.get() == MessageChannel.MESSENGER
+            ? MessagingAttributes.MESSENGER_ID
+            : MessagingAttributes.MESSAGE_NUMBER;
     return (int)
         context
             .getSession()
@@ -377,6 +433,21 @@ public class ResetMessagingAppOTPRequiredAction extends BaseResetMessageOTPRequi
             .searchForUserByUserAttributeStream(context.getRealm(), attribute, contact)
             .filter(other -> !other.getId().equals(voterId))
             .count();
+  }
+
+  /**
+   * In a realm that keeps emails unique (Keycloak's duplicate emails setting), an email address is
+   * in use as soon as another account has it, whatever the reuse limit: Keycloak could not save it.
+   * A realm that allows duplicate emails applies the reuse limit, as for the other channels.
+   */
+  @Override
+  protected boolean contactInUse(
+      RequiredActionContext context, String value, AuthenticatorConfigModel config) {
+    if (MessageChannel.EMAIL.name().equals(value)
+        && !context.getRealm().isDuplicateEmailsAllowed()) {
+      return usersWithSameValue(context, value) > 0;
+    }
+    return super.contactInUse(context, value, config);
   }
 
   @Override
@@ -391,7 +462,7 @@ public class ResetMessagingAppOTPRequiredAction extends BaseResetMessageOTPRequi
 
   /**
    * Replaces the voter's channel with the one the code verified, then tells the old channel about
-   * the change.
+   * the change. A verified email address becomes the account's email, verified.
    */
   @Override
   protected void saveVerifiedValue(RequiredActionContext context, String value) {
@@ -408,6 +479,13 @@ public class ResetMessagingAppOTPRequiredAction extends BaseResetMessageOTPRequi
         Utils.getRealmName(realm),
         VerifiedContacts.consentVersion(realm),
         Instant.now());
+    verified
+        .filter(now -> now.channel() == MessageChannel.EMAIL)
+        .ifPresent(
+            now -> {
+              user.setEmail(now.destination());
+              user.setEmailVerified(true);
+            });
     clearEntry(authSession, getNoteKey(authSession));
     previous
         .filter(old -> verified.map(now -> !sameContact(old, now)).orElse(false))
@@ -485,15 +563,18 @@ public class ResetMessagingAppOTPRequiredAction extends BaseResetMessageOTPRequi
           Map<String, Object> body = new HashMap<>();
           body.put("organization", organization);
           body.put("channel", channelLabel);
-          session
-              .getProvider(EmailTemplateProvider.class)
-              .setRealm(realm)
-              .setUser(user)
-              .send(
-                  CONTACT_CHANGED_SUBJECT_KEY,
-                  List.of(organization),
-                  CONTACT_CHANGED_EMAIL_FTL,
-                  body);
+          // To the old address itself: the account's email may already be the new one.
+          Utils.sendEmail(
+              session,
+              realm,
+              user,
+              CONTACT_CHANGED_SUBJECT_KEY,
+              List.of(organization),
+              CONTACT_CHANGED_EMAIL_FTL,
+              body,
+              notice.email(),
+              /* useEmailSender */ true,
+              null);
           Utils.keycloakSent(context, MessageChannel.EMAIL, notice.email());
         }
       } else if (!outcome.handedOver()) {
@@ -519,9 +600,9 @@ public class ResetMessagingAppOTPRequiredAction extends BaseResetMessageOTPRequi
     form.setAttribute("messagingChannels", VoterChannels.names(offered));
     form.setAttribute("messagingOrganization", Utils.getRealmName(realm));
     form.setAttribute("messagingConsentVersion", VerifiedContacts.consentVersion(realm));
-    if (offered.contains(MessageChannel.EMAIL)) {
-      form.setAttribute(
-          "messagingEmail", VoterChannels.mask(MessageChannel.EMAIL, context.getUser().getEmail()));
+    String accountEmail = context.getUser().getEmail();
+    if (offered.contains(MessageChannel.EMAIL) && !blank(accountEmail)) {
+      form.setAttribute("messagingEmail", accountEmail);
     }
     if (offered.contains(MessageChannel.MESSENGER)) {
       PublicMessagingChannels.fromRealm(realm)

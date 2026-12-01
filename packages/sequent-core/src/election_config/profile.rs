@@ -945,6 +945,9 @@ fn shape_of_a_plan() -> Value {
     // And again for `max_receiver_reuse`, the same kind of field: filled, so a
     // profile can lock or hide how many voters may share a contact.
     plan.max_receiver_reuse = Some(1);
+    // `companion_events` is skipped while `none`: set, so a profile can lock
+    // or hide whether a plan's package also creates its final test.
+    plan.companion_events = super::companion::CompanionEventsPolicy::FinalTest;
     // **The sixth.** `ivr` is an `Option` that serialises as `null`, which has no
     // keys to walk into, and its `flow` and `prompts` are empty collections — so a
     // shape built from defaults would make `ivr.phone_number` and every path under

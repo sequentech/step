@@ -129,7 +129,7 @@ pub fn decode_permission_labels(claims: &JwtClaims) -> Vec<String> {
 /**
  * Returns true only if the JWT has gold permissions and the JWT
  * authentication is fresh, i.e. performed less than 60 seconds ago.
- * The gold-mfa step-up, which also asks for an OTP, counts as gold.
+ * The gold-mfa step-up counts as gold: its acr maps to gold's level.
  */
 #[instrument(skip_all)]
 pub fn has_gold_permission(claims: &JwtClaims) -> bool {
@@ -169,8 +169,8 @@ pub fn has_gold_permission_at(
     is_fresh && is_gold_level(&claims.acr)
 }
 
-/// Whether a sign-in at `acr` is at least gold. The gold-mfa step-up, which
-/// also asks for an OTP, counts as gold.
+/// Whether a sign-in at `acr` is at least gold. The gold-mfa step-up counts
+/// as gold: its acr maps to gold's level.
 pub fn is_gold_level(acr: &str) -> bool {
     [Permissions::GOLD, Permissions::GOLD_MFA]
         .iter()

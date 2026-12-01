@@ -11975,6 +11975,11 @@ joi@^17.13.4:
     "@sideway/formula" "^3.0.1"
     "@sideway/pinpoint" "^2.0.0"
 
+jose@6.2.19:
+  version "6.2.19"
+  resolved "https://registry.npmjs.org/jose/-/jose-6.2.19.tgz#c7a81823ad688f0291bcc34ce72b4719d0d0a2c7"
+  integrity sha512-NnThKzdK4dJTUQOBoMB0bF3Xmw4EtbFTo4xzeLaoBwcuOdBVDQcKB3/86DUTWjVMXkZOdaqZVo2OU6DllhS+9Q==
+
 jotai@^2.6.0:
   version "2.17.1"
   resolved "https://registry.yarnpkg.com/jotai/-/jotai-2.17.1.tgz#ae7b50b003cb5f06ce334ca9eda45cdca98dceef"
@@ -16084,23 +16089,23 @@ sentence-case@^3.0.4:
 
 "sequent-core@file:./admin-portal/rust/sequent-core-0.1.0.tgz":
   version "0.1.0"
-  resolved "file:./admin-portal/rust/sequent-core-0.1.0.tgz#26563c5540ef279750c17bb1889e87c8ef296c5c"
+  resolved "file:./admin-portal/rust/sequent-core-0.1.0.tgz#17830f0d914792b7265bf99bfd9ff3a59b4f415f"
 
 "sequent-core@file:./ballot-verifier/rust/sequent-core-0.1.0.tgz":
   version "0.1.0"
-  resolved "file:./ballot-verifier/rust/sequent-core-0.1.0.tgz#26563c5540ef279750c17bb1889e87c8ef296c5c"
+  resolved "file:./ballot-verifier/rust/sequent-core-0.1.0.tgz#17830f0d914792b7265bf99bfd9ff3a59b4f415f"
 
 "sequent-core@file:./voting-portal/rust/sequent-core-0.1.0.tgz":
   version "0.1.0"
-  resolved "file:./voting-portal/rust/sequent-core-0.1.0.tgz#26563c5540ef279750c17bb1889e87c8ef296c5c"
+  resolved "file:./voting-portal/rust/sequent-core-0.1.0.tgz#17830f0d914792b7265bf99bfd9ff3a59b4f415f"
 
 "sequent-core@file:voting-portal/rust/sequent-core-0.1.0.tgz":
   version "0.1.0"
-  resolved "file:voting-portal/rust/sequent-core-0.1.0.tgz#26563c5540ef279750c17bb1889e87c8ef296c5c"
+  resolved "file:voting-portal/rust/sequent-core-0.1.0.tgz#17830f0d914792b7265bf99bfd9ff3a59b4f415f"
 
 "sequent-election-config@file:./admin-portal/rust/sequent-election-config-0.1.0.tgz":
   version "0.1.0"
-  resolved "file:./admin-portal/rust/sequent-election-config-0.1.0.tgz#b61b457d891e00e31d578e05cad4152d79e74581"
+  resolved "file:./admin-portal/rust/sequent-election-config-0.1.0.tgz#aad62c2fb79732012ec362adbc84c368c5a5a3af"
 
 serialize-javascript@^6.0.0, serialize-javascript@^6.0.2, serialize-javascript@^7.0.5:
   version "7.1.1"

@@ -79,6 +79,7 @@ function publicationWorkflow(portal: PortalServices) {
         executed_by_user: IDS.voter,
     })
     portal.settings.QUERY_POLL_INTERVAL_MS = 100
+    portal.settings.QUERY_FAST_POLL_INTERVAL_MS = 100
     portal.graphql.on("sequent_backend_election_event", () => ({
         data: {
             sequent_backend_election_event: [event()],
@@ -89,6 +90,13 @@ function publicationWorkflow(portal: PortalServices) {
         data: {sequent_backend_election_event: [event()]},
     }))
     portal.graphql.on("election_tree", () => ({data: {sequent_backend_election: []}}))
+    // An event-wide Start or Stop lists the event's elections (Seal at close): none here.
+    portal.graphql.on("sequent_backend_election", () => ({
+        data: {
+            sequent_backend_election: [],
+            sequent_backend_election_aggregate: {aggregate: {count: 0}},
+        },
+    }))
     portal.graphql.on("sequent_backend_ballot_publication", () => ({
         data: {
             sequent_backend_ballot_publication: started ? [publication()] : [],

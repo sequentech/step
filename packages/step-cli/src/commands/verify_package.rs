@@ -327,6 +327,7 @@ mod tests {
             ballot_design_digest_algorithm: Default::default(),
             ballot_designs: Vec::new(),
             reports: Vec::new(),
+            companion_events: Vec::new(),
         };
         let mut manifest = Manifest {
             format: ManifestFormat::V1,

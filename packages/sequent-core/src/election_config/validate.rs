@@ -402,8 +402,8 @@ fn check_ballot_identity(
     if receipts != Some("signed-by-ballot-box") {
         refuse("needs receipts.policy signed-by-ballot-box");
     }
-    if signing != Some("with-signature") {
-        refuse("needs voter_signing_policy with-signature");
+    if !matches!(signing, Some("with-signature" | "with-credential")) {
+        refuse("needs voter_signing_policy with-signature or with-credential");
     }
     if telephone(&event.voting_channels)
         || bundle
@@ -444,6 +444,10 @@ fn check_event_presentation(
         ("elections_order", ORDERINGS),
         ("show_cast_vote_logs", CAST_VOTE_LOGS),
         ("electoral_log_signer_policy", ELECTORAL_LOG_SIGNERS),
+        (
+            crate::ballot::SCREEN_CAPTURE_POLICY_KEY,
+            crate::ballot::ScreenCapturePolicy::VARIANTS,
+        ),
     ] {
         let Some(value) = presentation.get(key) else {
             continue;

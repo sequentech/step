@@ -171,11 +171,15 @@ const ActionButtons: React.FC<ActionButtonsProps> = ({
     const retryInterval = globalSettings.QUERY_POLL_INTERVAL_MS
 
     async function printBallotReceiptReport() {
-        setIsHitPrint(true)
+        // One receipt at a time: a second press while it is made does nothing.
+        if (isHitPrint) return
         if (isDemo) {
+            // A demo vote has no receipt, only the dialog that says so; Print must not
+            // stay busy behind it.
             setOpenPrintDemoModal(true)
             return
         }
+        setIsHitPrint(true)
         try {
             setErrorDialog(false)
             if (!documentId) {
@@ -449,7 +453,6 @@ const ConfirmationScreen: React.FC = () => {
             isFullyAcclaimed={isFullyAcclaimed}
             isBlankBallot={isBlankBallot}
             ballotId={ballotId.current ?? ""}
-            ballotIdOnPhone={t("ballotHash", {ballotId: ballotId.current})}
             ballotIdHref={isDemo ? undefined : ballotTrackerUrl}
             ballotIdTarget={isKiosk() ? null : "_blank"}
             onBallotIdClick={handleBallotIdLinkClick}
@@ -460,6 +463,10 @@ const ConfirmationScreen: React.FC = () => {
                           copy: t("reviewScreen.copyBallotId"),
                           copied: t("reviewScreen.ballotIdCopied"),
                           error: t("reviewScreen.ballotIdCopyError"),
+                          short: {
+                              copy: t("reviewScreen.copyBallotIdShort"),
+                              copied: t("reviewScreen.ballotIdCopiedShort"),
+                          },
                       }
                     : undefined
             }

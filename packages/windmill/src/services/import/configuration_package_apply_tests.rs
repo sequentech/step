@@ -16,7 +16,8 @@ fn zip(members: &[(&str, &[u8])]) -> Vec<u8> {
         out.start_file(
             *name,
             zip::write::SimpleFileOptions::default()
-                .compression_method(zip::CompressionMethod::Stored),
+                .compression_method(zip::CompressionMethod::Stored)
+                .last_modified_time(zip::DateTime::default()),
         )
         .unwrap();
         out.write_all(bytes).unwrap();

@@ -30,10 +30,10 @@ export interface ITrusteeKeysStepUpClaims {
     aud?: string | string[]
 }
 
-/** Whether the member signed in again recently enough, with password and
- * authenticator, and no earlier step used that sign-in yet. `nowSeconds` is
- * the server's time, as the token's issue time shows it; `spentAuthTime` is
- * the sign-in time of the step-up the last step used. */
+/** Whether the member signed in again at the gold-mfa level recently enough,
+ * and no earlier step used that sign-in yet. `nowSeconds` is the server's
+ * time, as the token's issue time shows it; `spentAuthTime` is the sign-in
+ * time of the step-up the last step used. */
 export function isFreshGoldMfaStepUp(
     claims: ITrusteeKeysStepUpClaims | undefined,
     nowSeconds: number,

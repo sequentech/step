@@ -44,12 +44,12 @@ const resume = {
 describe("isFreshServerHeldSigningStepUp", () => {
     const claims = {acr: IPermissions.GOLD_MFA_PERMISSION, auth_time: NOW - 10}
 
-    it("accepts a recent sign-in with password and authenticator", () => {
+    it("accepts a recent gold-mfa sign-in", () => {
         expect(isFreshServerHeldSigningStepUp(claims, NOW, null)).toBe(true)
     })
 
     it.each([
-        ["without the authenticator", {...claims, acr: IPermissions.GOLD_PERMISSION}],
+        ["at gold rather than gold-mfa", {...claims, acr: IPermissions.GOLD_PERMISSION}],
         ["without a sign-in time", {acr: IPermissions.GOLD_MFA_PERMISSION}],
         ["older than the window", {...claims, auth_time: NOW - 241}],
         ["too far ahead of the server's clock", {...claims, auth_time: NOW + 31}],

@@ -747,6 +747,12 @@ services:
       SIGNING_HSM_CA: ${SIGNING_HSM_CA:-}
       SIGNING_HSM_CLIENT_CERT: ${SIGNING_HSM_CLIENT_CERT:-}
       SIGNING_HSM_CLIENT_KEY: ${SIGNING_HSM_CLIENT_KEY:-}
+      # The HSM service that signs voter credentials, and the client
+      # certificate presented to it. Blank: events can't require them.
+      VOTER_CREDENTIAL_HSM_URL: ${VOTER_CREDENTIAL_HSM_URL:-}
+      VOTER_CREDENTIAL_HSM_CA: ${VOTER_CREDENTIAL_HSM_CA:-}
+      VOTER_CREDENTIAL_HSM_CLIENT_CERT: ${VOTER_CREDENTIAL_HSM_CLIENT_CERT:-}
+      VOTER_CREDENTIAL_HSM_CLIENT_KEY: ${VOTER_CREDENTIAL_HSM_CLIENT_KEY:-}
       # The OVCS's identity, as the ER transmission packages it re-seals name it.
       # A blank local value falls back to .env.development's demo identity
       # (kept equal by scripts/dev/test_compose_environment.py); set a
@@ -1226,6 +1232,12 @@ services:
       HASURA_ENDPOINT: ${HASURA_ENDPOINT}
       KEYCLOAK_URL: ${KEYCLOAK_URL}
       KEYCLOAK_PASSWORD_POLICY_CACHE_TTL_SECS: ${KEYCLOAK_PASSWORD_POLICY_CACHE_TTL_SECS:-30}
+      # The HSM service that signs voter credentials, and the client
+      # certificate presented to it. Blank: events can't require them.
+      VOTER_CREDENTIAL_HSM_URL: ${VOTER_CREDENTIAL_HSM_URL:-}
+      VOTER_CREDENTIAL_HSM_CA: ${VOTER_CREDENTIAL_HSM_CA:-}
+      VOTER_CREDENTIAL_HSM_CLIENT_CERT: ${VOTER_CREDENTIAL_HSM_CLIENT_CERT:-}
+      VOTER_CREDENTIAL_HSM_CLIENT_KEY: ${VOTER_CREDENTIAL_HSM_CLIENT_KEY:-}
       ELECTORAL_LOG_PG_HOST: ${ELECTORAL_LOG_PG_HOST}
       ELECTORAL_LOG_PG_PORT: ${ELECTORAL_LOG_PG_PORT}
       ELECTORAL_LOG_PG_USER: ${ELECTORAL_LOG_PG_USER}
@@ -1241,6 +1253,7 @@ services:
       # Granted read access to each election event's database when it is created.
       ELECTORAL_LOG_PG_READER_USER: ${ELECTORAL_LOG_PG_READER_USER:-electoral_log_reader}
       ELECTORAL_LOG_PG_SSLMODE: ${ELECTORAL_LOG_PG_SSLMODE}
+      ELECTORAL_LOG_TENANT_SIGNER_POLICY: ${ELECTORAL_LOG_TENANT_SIGNER_POLICY:-software}
       ELECTORAL_LOG_PG_SSLROOTCERT: ${ELECTORAL_LOG_PG_SSLROOTCERT:-}
       AWS_S3_PRIVATE_URI: ${AWS_S3_PRIVATE_URI}
       AWS_S3_PUBLIC_URI: ${AWS_S3_PUBLIC_URI}

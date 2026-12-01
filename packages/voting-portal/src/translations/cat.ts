@@ -151,6 +151,25 @@ const catalanTranslation: TranslationType = {
                     "Aquesta pàgina mostra documents que us ajuden a votar. Feu servir la tecla Tabulador per moure-us entre ells i premeu Retorn al botó d'un document per obrir-lo. Feu servir el botó per tornar a la llista d'eleccions.",
             },
         },
+        captureProtection: {
+            notice: {
+                title: "La vostra papereta és secreta",
+                text: "No feu captures de pantalla, enregistraments de pantalla, fotos ni impressions de la vostra papereta, i no l'ensenyeu a ningú.",
+            },
+            reminders: {
+                screenshot:
+                    "Si us plau, no feu captures de pantalla de la vostra papereta. És secreta: no la captureu ni l'ensenyeu a ningú.",
+                print: "No es permet imprimir la vostra papereta. És secreta: no la captureu ni l'ensenyeu a ningú.",
+                return: "Hola de nou. Recordeu que la vostra papereta és secreta: no la captureu, no hi feu fotos ni l'ensenyeu a ningú.",
+            },
+            close: "Tanca",
+            watermark: "Vot secret · no capturar",
+            cover: {
+                title: "La vostra papereta està amagada",
+                text: "Roman amagada mentre aquesta finestra no està en ús, i torna a aparèixer quan hi torneu.",
+            },
+            printBlocked: "No es permet imprimir la papereta.",
+        },
         a11y: {
             skipToContent: "Vés al contingut principal",
             helpAbout: "Ajuda sobre {{topic}}",
@@ -284,6 +303,8 @@ const catalanTranslation: TranslationType = {
             copyBallotId: "Copiar l'ID de la papereta",
             ballotIdCopied: "ID de la papereta copiat",
             ballotIdCopyError: "No s'ha pogut copiar l'ID de la papereta",
+            copyBallotIdShort: "Copiar",
+            ballotIdCopiedShort: "Copiat",
             reviewScreenHelpDialog: {
                 title: "Sobre la pantalla de revisió",
                 content:

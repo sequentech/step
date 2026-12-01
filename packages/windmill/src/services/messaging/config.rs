@@ -864,7 +864,7 @@ mod tests {
     }
 
     #[test]
-    fn switching_an_aws_account_requires_both_keys_even_when_the_region_is_unchanged() {
+    fn switching_provider_choice_keeps_credentials_at_their_saved_address() {
         use crate::postgres::messaging::{endpoint_change_refusal, ENDPOINT_CREDENTIALS_REASON};
         use sequent_core::types::messaging::{AccountSender, CredentialName};
 
@@ -877,26 +877,36 @@ mod tests {
             "provider_endpoint": "FAKE_PROVIDER"
         }))
         .unwrap();
-        let id_only = BTreeSet::from([CredentialName::AWS_ACCESS_KEY_ID]);
-        let pair = BTreeSet::from([
-            CredentialName::AWS_ACCESS_KEY_ID,
-            CredentialName::AWS_SECRET_ACCESS_KEY,
-        ]);
-        for (current, next) in [(&real, &fake), (&fake, &real)] {
-            assert_eq!(
-                endpoint_change_refusal(current, next, &BTreeSet::new()),
-                Some(ENDPOINT_CREDENTIALS_REASON)
-            );
-            assert_eq!(
-                endpoint_change_refusal(current, next, &id_only),
-                Some(ENDPOINT_CREDENTIALS_REASON)
-            );
-            assert_eq!(endpoint_change_refusal(current, next, &pair), None);
+        let infobip = |url: &str, endpoint: &str| -> AccountSender {
+            serde_json::from_value(json!({
+                "provider": "VIBER_INFOBIP", "base_url": url, "sender": "Elections",
+                "provider_endpoint": endpoint
+            }))
+            .unwrap()
+        };
+        let real_viber = infobip("https://a.example.org", "PROVIDER");
+        let fake_viber = infobip("https://a.example.org", "FAKE_PROVIDER");
+        let other_real = infobip("https://b.example.org", "PROVIDER");
+        let other_fake = infobip("https://b.example.org", "FAKE_PROVIDER");
+        let none = BTreeSet::new();
+        for (current, next) in [
+            (&real, &fake),
+            (&fake, &real),
+            (&real_viber, &fake_viber),
+            (&fake_viber, &real_viber),
+        ] {
+            assert_eq!(endpoint_change_refusal(current, next, &none), None);
         }
-        assert_eq!(
-            endpoint_change_refusal(&real, &real, &BTreeSet::new()),
-            None
-        );
+        for (current, next) in [(&fake_viber, &other_real), (&real_viber, &other_fake)] {
+            assert_eq!(
+                endpoint_change_refusal(current, next, &none),
+                Some(ENDPOINT_CREDENTIALS_REASON)
+            );
+            assert_eq!(
+                endpoint_change_refusal(current, next, &BTreeSet::from([CredentialName::API_KEY])),
+                None
+            );
+        }
     }
 
     #[test]

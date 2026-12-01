@@ -86,6 +86,10 @@ pub fn decrypt_signed_delivery_js(
 use crate::election_config::render::TemplateSet;
 #[cfg(feature = "election_config_xlsx")]
 use crate::election_config::xlsx::read_xlsx;
+#[cfg(feature = "election_config_xlsx")]
+use crate::election_config::xlsx_password::{
+    decrypt_workbook, workbook_encryption,
+};
 #[cfg(feature = "election_config_archive")]
 use crate::election_config::{
     architect, archive, build, presets, preview, profile, BuildOptions,
@@ -388,6 +392,34 @@ fn presets_for(
 #[wasm_bindgen(js_name = isOrdinaryWorkbook)]
 pub fn is_ordinary_workbook(bytes: &[u8]) -> bool {
     crate::election_config::demo_credentials::is_ordinary_workbook(bytes)
+}
+
+/// How a picked file is protected: `"none"`, `"agile"`, `"standard"` or
+/// `"unsupported"`. Reads the file's structure only, never the workbook, so it
+/// is cheap to ask about every file before deciding whether to ask for a
+/// password.
+#[cfg(feature = "election_config_xlsx")]
+#[wasm_bindgen(js_name = workbookEncryption)]
+pub fn workbook_encryption_js(bytes: &[u8]) -> String {
+    workbook_encryption(bytes).as_str().to_owned()
+}
+
+/// The `.xlsx` inside a workbook saved with a password; a file that is not
+/// encrypted comes back unchanged.
+///
+/// Throws a `Problem` rather than an `Error`, so a page can tell a mistyped
+/// password (`wrong_password`) from a file it cannot open
+/// (`unsupported_encryption`, `unreadable`, `integrity_mismatch`). The password
+/// is used for this call only, and is in nothing it returns or throws.
+#[cfg(feature = "election_config_xlsx")]
+#[wasm_bindgen(js_name = decryptWorkbook)]
+pub fn decrypt_workbook_js(
+    bytes: &[u8],
+    password: &str,
+) -> Result<Vec<u8>, JsValue> {
+    decrypt_workbook(bytes, password).map_err(|error| {
+        to_js(&error.problem()).unwrap_or_else(|failed| failed.into())
+    })
 }
 
 /// Build an importable bundle from a workbook the user picked.
@@ -2523,7 +2555,10 @@ pub fn approval_request_js(
         &[],
         super::design::DesignDigestAlgorithm::V2,
     ) {
-        Ok(revision) => revision,
+        Ok(revision) => revision.with_companion_events(
+            plan.companion_events,
+            &configuration.external_id,
+        ),
         Err(report) => return to_js(&refused(report)),
     };
     let request = match approval_request(

@@ -26,13 +26,15 @@ use super::direct_actions::{self, VerifiedActionProof};
 use super::direct_initialize::{self, VerifiedDirectProof};
 use super::executors::{ExecutionOutcome, PostCommit, SigningExecutorRegistry};
 use super::log::{Actor, SystemOutcome};
+use super::member_certificates::{certify_member_key, Certification, NO_TRUSTEE_REFUSAL};
 use super::member_keys::{
     member_key, sign_checked, LoginRefusal, MemberKeyPurpose, MemberKeyService, MemberLogin,
+    StepUpToken,
 };
 use super::operational_approval::{OperationalApprovalInput, OperationalEvidence};
 use super::operational_policy::local_scope::request_mode_and_latch;
 use super::operational_policy::{signing_mode, OperationalSigningMode};
-use super::pdf::{PanelDocument, PdfPrepared};
+use super::pdf::{PanelDocument, PdfPrepared, ServerHeldPdfApproval, ServerHeldPdfSignature};
 use super::requests::{
     cancel_request, execution_failure, expire_request, is_overdue, is_the_trustee, read_request,
     relock, stage_executed, stage_request_step, throttled, SigningExportStore,
@@ -50,8 +52,9 @@ use chrono::{DateTime, Utc};
 use deadpool_postgres::{Client, Transaction};
 use electoral_log::messages::newtypes::SigningStatementKind;
 use sequent_core::signing::{
-    sha256_hex, CancelReason, CertificateCheckId, DocumentKind, ExecutionMode, RequesterSigning,
-    SignatureAlgorithm, SigningRequestStatus, SigningRule, StaffCertificateStatus,
+    sha256_hex, CancelReason, CertificateCheckId, DocumentKind, ExecutionMode, MemberKeyStatus,
+    RequesterSigning, SignatureAlgorithm, SigningRequestStatus, SigningRule,
+    StaffCertificateStatus,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -118,6 +121,35 @@ pub trait DocumentSigner: Send + Sync {
         pdf_cms: Option<&[u8]>,
         revision: Option<i32>,
     ) -> SigningResult<()>;
+
+    /// Sign an incremental PDF revision with the caller's server-held key.
+    /// The caller holds the approval locks; the signed revision and the
+    /// approval are committed together. An unsupported document signer must
+    /// not accept a detached-only approval of a new PDF.
+    async fn sign_server_held_pdf(
+        &self,
+        _hasura_transaction: &Transaction<'_>,
+        _request: &SigningRequestRow,
+        _input: ServerHeldPdfApproval<'_>,
+    ) -> SigningResult<ServerHeldPdfSignature> {
+        Err(SigningError::invalid(
+            InvalidReason::Document,
+            "Server-held PDF signatures are not available.",
+        ))
+    }
+
+    /// Why `username` can't sign the request's document with their
+    /// server-held key, if they can't. Before their key has a certificate,
+    /// `fingerprint_sha256` is `None`.
+    async fn server_held_refusal(
+        &self,
+        _hasura_transaction: &Transaction<'_>,
+        _request: &SigningRequestRow,
+        _username: &str,
+        _fingerprint_sha256: Option<&str>,
+    ) -> SigningResult<Option<&'static str>> {
+        Ok(None)
+    }
 }
 
 /// No document side: no EML bytes and no PDF revisions, so actions with a
@@ -200,8 +232,8 @@ pub enum SignRefusal {
     /// The document signature doesn't fit the action, or this server
     /// can't take signatures of its document.
     Document,
-    /// A server-held key's signature without the member's recent sign-in
-    /// with their password and authenticator.
+    /// A server-held key's signature without the member's recent `gold-mfa`
+    /// step-up sign-in.
     FreshLogin,
 }
 
@@ -274,12 +306,19 @@ pub struct ServerHeldInput {
     pub request_id: Uuid,
     /// The caller's sign-in, as their token states it.
     pub login: MemberLogin,
+    /// The token itself, with which the tenant's issuer certifies the
+    /// caller's key at their first document signature.
+    pub official_token: StepUpToken,
 }
 
 /// Records `caller`'s signature of a request with their server-held key,
-/// which `keys` holds; their first signature makes it. It signs only right
-/// after their sign-in with password and authenticator, and only an action
-/// without a document. Owns its transaction on `client`.
+/// which `keys` holds; their first signature makes it, and their first
+/// document signature certifies it ([`super::member_certificates`]). It
+/// signs only right after their `gold-mfa` step-up sign-in, and only in a
+/// signing mode that takes certificate files' signatures. A document
+/// signature carries the key's certificate: a PDF gets an embedded PAdES
+/// revision and a transmission gets a detached signature of its EML.
+/// Owns its transaction on `client`.
 #[instrument(skip(client, services, keys, input), fields(request_id = %input.request_id), err)]
 pub async fn approve_server_held(
     client: &mut Client,
@@ -336,6 +375,15 @@ impl Ingress<'_> {
             (Self::Operational(input), OperationalSigningMode::HsmRequired) => Ok(input.request_id),
             _ => Err(Self::method_denied()),
         }
+    }
+}
+
+/// A server-held key signs in the signing modes a certificate file signs
+/// in. Where a signing device is required, only its receipts count.
+fn server_held_mode(mode: OperationalSigningMode) -> SigningResult<()> {
+    match mode {
+        OperationalSigningMode::LegacyP12 => Ok(()),
+        OperationalSigningMode::HsmRequired => Err(Ingress::method_denied()),
     }
 }
 
@@ -429,6 +477,41 @@ fn document_signature_details(request: &SigningRequestRow, input: &ApproveInput)
             "revision": input.revision,
         }),
         DocumentKind::NoDocument => Value::Null,
+    }
+}
+
+/// The server-held key that signed, and the certificate its approval
+/// carries.
+fn server_held_key_details(
+    key: &SigningMemberKeyRow,
+    certificate: Option<&MemberKeyCertificate>,
+) -> Value {
+    let mut details = json!({ "spki_sha256": key.spki_sha256 });
+    if let Some(certificate) = certificate {
+        details["certificate_fingerprint_sha256"] = json!(certificate.fingerprint_sha256);
+    }
+    details
+}
+
+/// Evidence of the document signature in addition to the signed payload.
+fn server_held_document_details(
+    request: &SigningRequestRow,
+    document_signature: Option<&[u8]>,
+    pdf_signature: Option<&ServerHeldPdfSignature>,
+) -> Value {
+    match request.action.document() {
+        DocumentKind::NoDocument => Value::Null,
+        DocumentKind::Pdf => json!({
+            "kind": DocumentKind::Pdf,
+            "sha256": request.document_sha256,
+            "cms_sha256": pdf_signature.map(|signature| &signature.cms_sha256),
+            "revision": pdf_signature.map(|signature| signature.revision),
+        }),
+        DocumentKind::Eml => json!({
+            "kind": DocumentKind::Eml,
+            "sha256": request.document_sha256,
+            "signature": document_signature.map(|signature| BASE64.encode(signature)),
+        }),
     }
 }
 
@@ -773,6 +856,21 @@ async fn approve_in(
         )
         .await;
     }
+    if request.action.document() == DocumentKind::Pdf
+        && approvals.iter().any(SigningApprovalRow::is_server_held)
+    {
+        let message = "Server-held keys sign this document; sign it with yours.";
+        return refusal(
+            transaction,
+            &request,
+            caller,
+            &SignRefusal::Document.to_string(),
+            message,
+            None,
+            SigningError::invalid(InvalidReason::Document, message),
+        )
+        .await;
+    }
 
     let evidence = match ingress {
         Ingress::Legacy(_) => None,
@@ -1001,11 +1099,102 @@ async fn approve_in(
     advance_approval(transaction, services, &request, caller, count).await
 }
 
+/// Checks the document a server-held signature covers, for an action with
+/// one: its bytes are read again and must hash to the SHA-256 the payload
+/// names. `Ok` holds them. `Err` is the refusal's message: this server
+/// takes no signatures of the document's kind, or its bytes are not the
+/// signed ones.
+async fn check_server_held_document(
+    transaction: &Transaction<'_>,
+    services: &SigningServices,
+    request: &SigningRequestRow,
+) -> SigningResult<Result<Option<Vec<u8>>, &'static str>> {
+    let kind = request.action.document();
+    if kind == DocumentKind::NoDocument {
+        return Ok(Ok(None));
+    }
+    if !services.documents.supports(kind) {
+        return Ok(Err(
+            "This action signs a document, which this server can't take signatures of yet.",
+        ));
+    }
+    let unreadable = "The request's document can't be read, or is not the one it signs.";
+    let bytes = match services
+        .documents
+        .document_bytes(transaction, request)
+        .await
+    {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Ok(Err(unreadable)),
+        Err(error) => {
+            warn!(request_id = %request.id, "{error:#}");
+            return Ok(Err(unreadable));
+        }
+    };
+    if request.document_sha256.as_deref() != Some(sha256_hex(&bytes).as_str()) {
+        return Ok(Err(unreadable));
+    }
+    Ok(Ok(Some(bytes)))
+}
+
+/// Share-locks the server-held keys of the signatures the request counts,
+/// in id order, so that disabling one waits for this step. A disabled one
+/// cancels the request.
+async fn counted_member_keys(
+    transaction: &Transaction<'_>,
+    request: &SigningRequestRow,
+    caller: &SigningCaller,
+    approvals: &[SigningApprovalRow],
+) -> SigningResult<Option<Step>> {
+    let mut ids: Vec<Uuid> = approvals
+        .iter()
+        .filter_map(|approval| approval.member_key_id)
+        .collect();
+    ids.sort();
+    ids.dedup();
+    let locked = lock_signing_member_keys_for_share(transaction, request.tenant_id, &ids).await?;
+    let Some(disabled) = ids.iter().find(|id| {
+        !locked
+            .iter()
+            .any(|row| row.id == **id && row.status == MemberKeyStatus::Active)
+    }) else {
+        return Ok(None);
+    };
+    let officer = locked
+        .iter()
+        .find(|row| row.id == *disabled)
+        .and_then(|row| {
+            row.disabled_by.as_ref().map(|user_id| Actor {
+                user_id: user_id.clone(),
+                username: row
+                    .disabled_by_name
+                    .clone()
+                    .unwrap_or_else(|| user_id.clone()),
+            })
+        })
+        .unwrap_or_else(|| caller.actor());
+    cancel_request(
+        transaction,
+        request,
+        CancelReason::CertificateRevoked,
+        officer,
+        None,
+    )
+    .await?;
+    Ok(Some(Step::Refused(SigningError::Closed {
+        status: SigningRequestStatus::Cancelled,
+        message: format!(
+            "Signing request {} was cancelled: the server-held key of a signature it counted was disabled.",
+            request.code
+        ),
+    })))
+}
+
 /// Share-locks the certificates of the signatures the request counts, and
 /// the caller's `own`, in id order, so a revocation waits for this step. A
-/// revoked one the request counts cancels the request; `own` revoked, or
-/// not the caller's, refuses the signature. `None` when the signature may
-/// go on.
+/// revoked one the request counts cancels the request, as does a disabled
+/// server-held key ([`counted_member_keys`]); `own` revoked, or not the
+/// caller's, refuses the signature. `None` when the signature may go on.
 async fn counted_certificates(
     transaction: &Transaction<'_>,
     request: &SigningRequestRow,
@@ -1013,6 +1202,9 @@ async fn counted_certificates(
     approvals: &[SigningApprovalRow],
     own: Option<(Uuid, &CertificateIdentity)>,
 ) -> SigningResult<Option<Step>> {
+    if let Some(step) = counted_member_keys(transaction, request, caller, approvals).await? {
+        return Ok(Some(step));
+    }
     let tenant_id = request.tenant_id;
     let event_id = request.election_event_id;
     let own_id = own.map(|(id, _)| id);
@@ -1109,23 +1301,31 @@ async fn approve_server_held_in(
     if super::operational_policy::direct_hsm_approval_build() {
         return Err(Ingress::method_denied());
     }
+    // Refused tenant-wide before the request is read, so the refusal says
+    // nothing about whether it exists.
+    let baseline = signing_mode(transaction, tenant_id)
+        .await
+        .map_err(blocked)?;
+    server_held_mode(baseline)?;
     let found = read_request(transaction, tenant_id, input.request_id).await?;
     let authorization = sign_refusal(transaction, caller, &found).await?;
-    let (_, direct) = request_mode_and_latch(transaction, &found)
+    let (mode, direct) = request_mode_and_latch(transaction, &found)
         .await
         .map_err(blocked)?;
     if direct.is_some() {
         return Err(Ingress::method_denied());
     }
+    server_held_mode(mode)?;
 
     // 1. Who may sign, and right after signing in.
     let request = relock(transaction, &found).await?;
-    let (_, direct) = request_mode_and_latch(transaction, &request)
+    let (mode, direct) = request_mode_and_latch(transaction, &request)
         .await
         .map_err(blocked)?;
     if direct.is_some() {
         return Err(Ingress::method_denied());
     }
+    server_held_mode(mode)?;
     if let Some((refused, message)) = authorization {
         return refusal(
             transaction,
@@ -1141,7 +1341,7 @@ async fn approve_server_held_in(
     if let Err(refused) = input.login.check(now) {
         let message = match refused {
             LoginRefusal::NotMultiFactor => {
-                "Sign in with your password and authenticator to sign with your server-held key."
+                "Sign in again with your second factor to sign with your server-held key."
             }
             LoginRefusal::Stale => "Sign in again to sign with your server-held key.",
         };
@@ -1217,9 +1417,13 @@ async fn approve_server_held_in(
         )
         .await;
     }
-    if request.action.document() != DocumentKind::NoDocument {
-        let message =
-            "This action also signs a document, which a server-held key doesn't sign yet.";
+    // Do not mix uploaded-certificate approvals with server-held approval
+    // evidence, even though both can embed PAdES signatures.
+    let kind = request.action.document();
+    let certificates_sign =
+        kind == DocumentKind::Pdf && approvals.iter().any(|approval| !approval.is_server_held());
+    if certificates_sign {
+        let message = "Certificates sign this document; sign it with your certificate.";
         return refusal(
             transaction,
             &request,
@@ -1231,14 +1435,130 @@ async fn approve_server_held_in(
         )
         .await;
     }
+    if kind == DocumentKind::Pdf
+        && approvals
+            .iter()
+            .any(|approval| approval.document_signature.is_none())
+    {
+        let message = "This report has approvals from before PDF signatures were embedded. Generate the report again and request new signatures.";
+        return refusal(
+            transaction,
+            &request,
+            caller,
+            &SignRefusal::Document.to_string(),
+            message,
+            None,
+            SigningError::invalid(InvalidReason::Document, message),
+        )
+        .await;
+    }
+    let document = match check_server_held_document(transaction, services, &request).await? {
+        Ok(document) => document,
+        Err(message) => {
+            return refusal(
+                transaction,
+                &request,
+                caller,
+                &SignRefusal::Document.to_string(),
+                message,
+                None,
+                SigningError::invalid(InvalidReason::Document, message),
+            )
+            .await;
+        }
+    };
     if let Some(step) =
         counted_certificates(transaction, &request, caller, &approvals, None).await?
     {
         return Ok(step);
     }
+    // Only who the document side lets sign it signs, with the certificate
+    // their key has (none yet before their first document signature),
+    // before the signing service is asked anything.
+    let stored = get_signing_member_key(transaction, tenant_id, &caller.user_id).await?;
+    let fingerprint = stored
+        .as_ref()
+        .and_then(|key| key.certificate.as_ref())
+        .map(|certificate| certificate.fingerprint_sha256.as_str());
+    if let Some(message) = services
+        .documents
+        .server_held_refusal(transaction, &request, &caller.username, fingerprint)
+        .await?
+    {
+        return refuse(
+            transaction,
+            &request,
+            caller,
+            CertificateCheckId::Registered,
+            message.into(),
+            None,
+        )
+        .await;
+    }
+    // The issuer key certifies a key only with the step-up token of a
+    // member linked to one of the tenant's trustees.
+    let uncertified = match &stored {
+        None => true,
+        Some(key) => key.status == MemberKeyStatus::Active && key.certificate.is_none(),
+    };
+    if kind != DocumentKind::NoDocument && uncertified && caller.trustee.is_none() {
+        return refuse(
+            transaction,
+            &request,
+            caller,
+            CertificateCheckId::TrustedIssuer,
+            NO_TRUSTEE_REFUSAL.into(),
+            None,
+        )
+        .await;
+    }
 
-    // 3. The member's key signs the request's payload.
+    // 3. The member's active key signs the request's payload, which names
+    // the document's SHA-256; a document signature carries its certificate.
     let key = member_key(transaction, keys, tenant_id, &caller.user_id).await?;
+    let key = if kind != DocumentKind::NoDocument && key.status == MemberKeyStatus::Active {
+        let certified = certify_member_key(
+            transaction,
+            keys,
+            tenant_id,
+            caller,
+            key,
+            &input.official_token,
+            now,
+        )
+        .await?;
+        match certified {
+            Certification::Certified(key) => key,
+            Certification::Refused(check, detail) => {
+                return refuse(transaction, &request, caller, check, detail.into(), None).await;
+            }
+        }
+    } else {
+        key
+    };
+    let locked = lock_signing_member_keys_for_share(transaction, tenant_id, &[key.id]).await?;
+    let Some(key) = locked
+        .into_iter()
+        .find(|row| row.id == key.id && row.status == MemberKeyStatus::Active)
+    else {
+        return refuse(
+            transaction,
+            &request,
+            caller,
+            CertificateCheckId::NotRevoked,
+            "Your server-held key is disabled.".into(),
+            None,
+        )
+        .await;
+    };
+    let certificate = match kind {
+        DocumentKind::NoDocument => None,
+        DocumentKind::Pdf | DocumentKind::Eml => {
+            Some(key.certificate.clone().ok_or_else(|| {
+                SigningError::Conflict("The member's key changed while signing.".into())
+            })?)
+        }
+    };
     if approvals
         .iter()
         .any(|approval| approval.spki_sha256 == key.spki_sha256)
@@ -1253,17 +1573,81 @@ async fn approve_server_held_in(
         )
         .await;
     }
+    let request_id = request.id.to_string();
     let payload_signature = sign_checked(
         keys,
         &caller.user_id,
         MemberKeyPurpose::Approval,
         &key,
         request.canonical_payload.as_bytes(),
-        Some(&request.id.to_string()),
+        Some(&request_id),
     )
     .await?;
+    let savepoint = transaction
+        .savepoint("server_held_signature")
+        .await
+        .context("Error starting the signature savepoint")?;
+    let pdf_signature = if kind == DocumentKind::Pdf {
+        let base_pdf = document
+            .as_deref()
+            .context("The report approval has no base PDF")?;
+        match services
+            .documents
+            .sign_server_held_pdf(
+                &savepoint,
+                &request,
+                ServerHeldPdfApproval {
+                    keys,
+                    key: &key,
+                    caller,
+                    base_pdf,
+                    prior_signatures: approvals.len(),
+                    now,
+                },
+            )
+            .await
+        {
+            Ok(signature) => Some(signature),
+            Err(error @ (SigningError::Invalid { .. } | SigningError::Refused { .. })) => {
+                savepoint
+                    .rollback()
+                    .await
+                    .context("Error rolling back the PDF signature")?;
+                return refusal(
+                    transaction,
+                    &request,
+                    caller,
+                    &SignRefusal::Document.to_string(),
+                    &error.to_string(),
+                    None,
+                    error,
+                )
+                .await;
+            }
+            Err(error) => return Err(error),
+        }
+    } else {
+        None
+    };
+    let document_signature = match (kind, &document) {
+        (DocumentKind::Eml, Some(eml)) => Some(
+            sign_checked(
+                keys,
+                &caller.user_id,
+                MemberKeyPurpose::Document,
+                &key,
+                eml,
+                Some(&request_id),
+            )
+            .await?,
+        ),
+        (DocumentKind::Pdf, _) => pdf_signature
+            .as_ref()
+            .map(|signature| signature.signature_der.clone()),
+        _ => None,
+    };
     let recorded = insert_server_held_approval(
-        transaction,
+        &savepoint,
         &NewServerHeldApproval {
             tenant_id,
             election_event_id: event_id,
@@ -1275,10 +1659,16 @@ async fn approve_server_held_in(
             member_key_id: key.id,
             spki_sha256: key.spki_sha256.clone(),
             payload_signature: payload_signature.clone(),
+            certificate: certificate.clone(),
+            document_signature: document_signature.clone(),
         },
     )
     .await?;
     if recorded.is_none() {
+        savepoint
+            .rollback()
+            .await
+            .context("Error rolling back a duplicate signature")?;
         return refuse(
             transaction,
             &request,
@@ -1289,6 +1679,10 @@ async fn approve_server_held_in(
         )
         .await;
     }
+    savepoint
+        .commit()
+        .await
+        .context("Error keeping the signature")?;
     let count = approvals.len() as i64 + 1;
     let required = request.required;
     stage_request_step(
@@ -1302,9 +1696,11 @@ async fn approve_server_held_in(
             request.code, count, required
         ),
         json!({
-            "server_held_key": { "spki_sha256": key.spki_sha256 },
+            "server_held_key": server_held_key_details(&key, certificate.as_ref()),
             "signature": BASE64.encode(&payload_signature),
             "algorithm": SignatureAlgorithm::EcdsaP256Sha256.to_string(),
+            "document_signature":
+                server_held_document_details(&request, document_signature.as_deref(), pdf_signature.as_ref()),
             "auth_time": input.login.auth_time,
             "count": count,
             "required": required,
@@ -1725,5 +2121,34 @@ mod ingress_tests {
             Err(SigningError::Forbidden(_))
         ));
         assert_eq!(p12.request_id(ordinary).unwrap(), request_id);
+    }
+
+    #[test]
+    fn server_held_keys_sign_in_the_modes_certificate_files_do() {
+        let legacy = ApproveInput {
+            request_id: Uuid::from_u128(1),
+            chain_pem: vec![],
+            algorithm: SignatureAlgorithm::EcdsaP256Sha256,
+            payload_signature: vec![],
+            document_signature: None,
+            pdf_cms: None,
+            revision: None,
+        };
+        let p12 = Ingress::Legacy(&legacy);
+        for mode in [
+            OperationalSigningMode::LegacyP12,
+            OperationalSigningMode::HsmRequired,
+        ] {
+            assert_eq!(
+                server_held_mode(mode).is_ok(),
+                p12.request_id(mode).is_ok(),
+                "{mode:?}"
+            );
+        }
+        assert!(server_held_mode(OperationalSigningMode::LegacyP12).is_ok());
+        assert!(matches!(
+            server_held_mode(OperationalSigningMode::HsmRequired),
+            Err(SigningError::Forbidden(_))
+        ));
     }
 }

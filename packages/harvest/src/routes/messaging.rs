@@ -709,8 +709,11 @@ async fn provider_callback(
         (CallbackProvider::META, CallbackMethod::POST) => {
             // Answered once the events are stored and the links bound; the
             // codes those links release are sent after the answer.
+            let dispatcher =
+                dispatcher().await.map_err(|_| Status::ServiceUnavailable)?;
             match meta_callback(
                 &mut client,
+                &dispatcher.endpoints,
                 key,
                 envelope.header("x-hub-signature-256"),
                 &body,

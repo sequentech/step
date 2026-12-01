@@ -32,7 +32,9 @@ use electoral_log::adapters::postgres::PostgresStore;
 use electoral_log::database_seal::{verify_database_with_boxes, DatabaseSealRecord};
 use electoral_log::messages::statement::StatementType;
 use electoral_log::ports::ElectoralLogStore;
-use electoral_log::seal::{verify_record, ExpectedKey, SealDisposition, SealRecord};
+use electoral_log::seal::{
+    verify_record, ExpectedKey, SealDisposition, SealRecord, SealRecordSignerKey,
+};
 use electoral_log::{Filter, LogEntry, LogQuery, SqlCompOperators, TextColumn};
 use event_database::{EventDatabase, Vote};
 use sequent_core::ballot::BallotBoxSealRecordPolicy;
@@ -378,6 +380,7 @@ fn ballot(seed: &str) -> (String, String) {
         ballot_style_hash: seed.to_string(),
         voter_signing_pk: None,
         voter_ballot_signature: None,
+        voter_credential: None,
     })
     .unwrap();
     let ballot_id = computed_ballot_id(&content, event_database::FORMAT).unwrap();
@@ -682,7 +685,9 @@ fn a_signed_close_records_its_request_and_signers() {
                 username: "chair".into(),
                 display_name: "Chair Person".into(),
                 signed_at: Utc::now(),
-                certificate_fingerprint: "ab12".into(),
+                key: SealRecordSignerKey::Certificate {
+                    certificate_sha256: "ab12".into(),
+                },
                 certificate_subject: None,
                 certificate_cn: None,
             }],
@@ -704,7 +709,9 @@ fn a_signed_close_records_its_request_and_signers() {
             &ClosedBy::Signed {
                 signers: Some(vec![ClosedBySigner {
                     name: "Chair Person".into(),
-                    certificate_sha256: "ab12".into(),
+                    key: SealRecordSignerKey::Certificate {
+                        certificate_sha256: "ab12".into(),
+                    },
                 }]),
                 signing_code: Some("CLOSE-1".into()),
             },

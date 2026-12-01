@@ -151,6 +151,25 @@ const frenchTranslation: TranslationType = {
                     "Cette page présente des documents qui vous aident à voter. Utilisez la touche Tabulation pour passer de l'un à l'autre et appuyez sur Entrée sur le bouton d'un document pour l'ouvrir. Utilisez le bouton de retour pour revenir à la liste des élections.",
             },
         },
+        captureProtection: {
+            notice: {
+                title: "Votre bulletin est secret",
+                text: "Ne faites ni captures d'écran, ni enregistrements d'écran, ni photos, ni impressions de votre bulletin, et ne le montrez à personne.",
+            },
+            reminders: {
+                screenshot:
+                    "Merci de ne pas faire de captures d'écran de votre bulletin. Il est secret : ne le capturez pas et ne le montrez à personne.",
+                print: "L'impression de votre bulletin n'est pas autorisée. Il est secret : ne le capturez pas et ne le montrez à personne.",
+                return: "Bon retour. Rappelez-vous que votre bulletin est secret : ne le capturez pas, ne le photographiez pas et ne le montrez à personne.",
+            },
+            close: "Fermer",
+            watermark: "Vote secret · ne pas capturer",
+            cover: {
+                title: "Votre bulletin est masqué",
+                text: "Il reste masqué tant que cette fenêtre n'est pas utilisée, et réapparaît à votre retour.",
+            },
+            printBlocked: "L'impression du bulletin n'est pas autorisée.",
+        },
         a11y: {
             skipToContent: "Aller au contenu principal",
             helpAbout: "Aide à propos de {{topic}}",
@@ -284,6 +303,8 @@ const frenchTranslation: TranslationType = {
             copyBallotId: "Copier l’identifiant du bulletin",
             ballotIdCopied: "Identifiant du bulletin copié",
             ballotIdCopyError: "Impossible de copier l’identifiant du bulletin",
+            copyBallotIdShort: "Copier",
+            ballotIdCopiedShort: "Copié",
             reviewScreenHelpDialog: {
                 title: "À propos de l'écran de révision",
                 content: "Cet écran vous permet de réviser vos sélections avant de voter.",

@@ -29,7 +29,7 @@ import AddIcon from "@mui/icons-material/Add"
 import ContentCopyIcon from "@mui/icons-material/ContentCopy"
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline"
 import {ChannelLabel} from "@sequentech/ui-essentials"
-import {FakeProviderBadge} from "@/components/FakeProviderBadge"
+import {LocalProviderBadge} from "@/components/LocalProviderBadge"
 import {IPermissions} from "@/types/keycloak"
 import {
     ECredentialsCheck,
@@ -48,13 +48,14 @@ import {
 } from "@/types/messaging"
 import {
     accountApproval,
-    deploymentSimulates,
+    ELocalProviderReason,
     hasWebhook,
     isMetaProvider,
     isUnsupportedProvider,
-    providerCanUseFake,
+    providerCanUseLocal,
     typedCredentials,
-    usesFakeProvider,
+    localProviderPolicyReason,
+    localProviderReason,
     usesInfobipReports,
 } from "@/services/messaging"
 import {
@@ -805,6 +806,7 @@ export interface IMessagingAccountEditorProps {
     account?: IMessagingAccount
     canWrite: boolean
     deployment?: IMessagingProviderDeployment | null
+    deploymentUnavailable?: boolean
     /** The callback the save that created this account returned. */
     initialCallback?: ICallbackResult | null
     /** Called after anything was saved, so the list can be read again. */
@@ -821,6 +823,7 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
     account,
     canWrite,
     deployment,
+    deploymentUnavailable,
     initialCallback,
     onChanged,
     onCreated,
@@ -828,7 +831,8 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
 }) => {
     const {t} = useTranslation()
     const nameId = useId()
-    const fakeProviderId = `${nameId}-fake-provider`
+    const localProviderId = `${nameId}-local-provider`
+    const localPolicyId = `${nameId}-local-policy`
     const notify = useNotify()
     const [values, setValues] = useState<IAccountFormValues>(() =>
         account
@@ -847,49 +851,53 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
         context: WRITE_ROLE,
     })
     const originalForm = useMemo(() => (account ? formFromAccount(account) : undefined), [account])
-    const errors = submitted ? validateAccountForm(values, originalForm, account?.credentials) : {}
+    const errors = submitted ? validateAccountForm(values, originalForm) : {}
     // Credentials that would go to a new address unless entered again.
-    const reenter = credentialsToReenter(originalForm, values, account?.credentials)
+    const reenter = credentialsToReenter(originalForm, values)
     const endpoint = endpointField(values.provider)
     // A removed provider's account can only be replaced: nothing is edited or saved.
     const unsupported = isUnsupportedProvider(values.provider)
     const disabled = !canWrite || saving || unsupported
     const providerDeployment = deployment ?? account?.provider_deployment
-    const forcedFake = deploymentSimulates(values.provider, providerDeployment)
-    const supportsFake = providerCanUseFake(values.provider)
-    const fake = account
-        ? usesFakeProvider(account.sender, providerDeployment)
-        : supportsFake &&
-          (forcedFake || values.providerEndpoint === EProviderEndpoint.FAKE_PROVIDER)
+    const policyReason = localProviderPolicyReason(values.provider, providerDeployment)
+    const supportsLocal = providerCanUseLocal(values.provider)
+    const selectedLocal = values.providerEndpoint === EProviderEndpoint.FAKE_PROVIDER
+    const reason = account
+        ? localProviderReason(account.sender, providerDeployment)
+        : supportsLocal
+          ? (policyReason ?? (selectedLocal ? ELocalProviderReason.ACCOUNT : undefined))
+          : undefined
     const selectEndpoint = (providerEndpoint: EProviderEndpoint) => {
-        setValues((current) => ({...current, providerEndpoint, credentials: {}}))
+        setValues((current) => ({...current, providerEndpoint}))
         setRefusal(null)
         setCheckRefused(false)
     }
+    const providerDescription =
+        [reason && localProviderId, policyReason && localPolicyId].filter(Boolean).join(" ") ||
+        undefined
     const providerActions =
-        supportsFake && providerDeployment?.fake_provider_available ? (
-            <Box sx={{display: "flex", flexWrap: "wrap", gap: 1}}>
-                <Button
-                    variant="outlined"
-                    disabled={
-                        disabled || values.providerEndpoint === EProviderEndpoint.FAKE_PROVIDER
-                    }
-                    onClick={() => selectEndpoint(EProviderEndpoint.FAKE_PROVIDER)}
-                >
-                    {t("messaging.providerChoice.useFake")}
-                </Button>
-                <Button
-                    variant="outlined"
-                    disabled={
-                        disabled ||
-                        forcedFake ||
-                        values.providerEndpoint === EProviderEndpoint.PROVIDER
-                    }
-                    onClick={() => selectEndpoint(EProviderEndpoint.PROVIDER)}
-                >
-                    {t("messaging.providerChoice.useReal")}
-                </Button>
-            </Box>
+        supportsLocal &&
+        (providerDeployment?.fake_provider_available || reason || selectedLocal) ? (
+            <FormControlLabel
+                control={
+                    <Switch
+                        checked={!!policyReason || selectedLocal}
+                        disabled={disabled || !!policyReason || !providerDeployment}
+                        onChange={(event) =>
+                            selectEndpoint(
+                                event.target.checked
+                                    ? EProviderEndpoint.FAKE_PROVIDER
+                                    : EProviderEndpoint.PROVIDER
+                            )
+                        }
+                        slotProps={{
+                            input: {"role": "switch", "aria-describedby": providerDescription},
+                        }}
+                    />
+                }
+                label={t("messaging.providerChoice.useLocal")}
+                sx={{m: 0}}
+            />
         ) : null
     const channelName = t(`messaging.channel.${values.channel}`)
     const needsApproval = requiresProviderApproval(values.provider, values.channel)
@@ -935,7 +943,7 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
         setSubmitted(true)
         setRefusal(null)
         setCheckRefused(false)
-        if (Object.keys(validateAccountForm(values, originalForm, account?.credentials)).length) {
+        if (Object.keys(validateAccountForm(values, originalForm)).length) {
             return
         }
         setSaving(true)
@@ -1037,63 +1045,59 @@ export const MessagingAccountEditor: React.FC<IMessagingAccountEditorProps> = ({
                 </Box>
             )}
 
-            <Box sx={{display: "flex", flexWrap: "wrap", alignItems: "flex-start", gap: 1}}>
-                <TextField
-                    id={nameId}
-                    label={t("messagingAccounts.field.name")}
-                    value={values.name}
-                    disabled={disabled}
-                    required
-                    error={!!errors.name}
-                    helperText={errorText("name")}
-                    onChange={(event) => setValues({...values, name: event.target.value})}
-                    sx={{flex: "1 1 10rem"}}
-                    slotProps={
-                        fake
-                            ? {
-                                  htmlInput: {
-                                      "aria-describedby": errors.name
-                                          ? `${nameId}-helper-text ${fakeProviderId}`
-                                          : fakeProviderId,
-                                  },
-                              }
-                            : undefined
-                    }
-                />
-                {fake && <FakeProviderBadge id={fakeProviderId} sx={{mt: 2, flexShrink: 0}} />}
-            </Box>
-            {forcedFake && <Alert severity="warning">{t("messaging.providerChoice.forced")}</Alert>}
-            {fake && providerDeployment && !providerDeployment.fake_provider_available && (
+            <TextField
+                id={nameId}
+                label={t("messagingAccounts.field.name")}
+                value={values.name}
+                disabled={disabled}
+                required
+                error={!!errors.name}
+                helperText={errorText("name")}
+                onChange={(event) => setValues({...values, name: event.target.value})}
+                fullWidth
+            />
+            {(providerActions || reason || policyReason) && (
+                <Box sx={{display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1}}>
+                    {providerActions}
+                    {reason && <LocalProviderBadge id={localProviderId} reason={reason} />}
+                    {policyReason && (
+                        <Typography
+                            id={localPolicyId}
+                            hidden={!!reason}
+                            variant="body2"
+                            color="text.secondary"
+                        >
+                            {t(`messaging.providerChoice.${policyReason}`)}
+                        </Typography>
+                    )}
+                </Box>
+            )}
+            {deploymentUnavailable && (
+                <Alert severity="warning">{t("messaging.providerChoice.statusUnavailable")}</Alert>
+            )}
+            {reason && providerDeployment && !providerDeployment.fake_provider_available && (
                 <Alert severity="warning">
                     {t("messaging.blocker.FAKE_PROVIDER_NOT_CONFIGURED")}
                 </Alert>
             )}
             {senderFields(values.provider).map(({key, required}) => (
-                <React.Fragment key={`${values.provider}-${key}`}>
-                    <TextField
-                        label={t(`messagingAccounts.field.${key}`)}
-                        value={values.sender[key] ?? ""}
-                        disabled={disabled}
-                        required={required}
-                        error={!!fieldError(key)}
-                        helperText={
-                            fieldError(key) ??
-                            (FIELDS_WITH_HELP.has(key)
-                                ? t(`messagingAccounts.fieldHelp.${key}`)
-                                : undefined)
-                        }
-                        onChange={(event) => setSender(key, event.target.value)}
-                        fullWidth
-                    />
-                    {key === endpoint && providerActions}
-                </React.Fragment>
+                <TextField
+                    key={`${values.provider}-${key}`}
+                    label={t(`messagingAccounts.field.${key}`)}
+                    value={values.sender[key] ?? ""}
+                    disabled={disabled}
+                    required={required}
+                    error={!!fieldError(key)}
+                    helperText={
+                        fieldError(key) ??
+                        (FIELDS_WITH_HELP.has(key)
+                            ? t(`messagingAccounts.fieldHelp.${key}`)
+                            : undefined)
+                    }
+                    onChange={(event) => setSender(key, event.target.value)}
+                    fullWidth
+                />
             ))}
-            {!endpoint && providerActions}
-            {!endpoint && reenter.length > 0 && (
-                <Alert severity="warning">
-                    {t("messagingAccounts.error.CREDENTIALS_FOLLOW_ENDPOINT")}
-                </Alert>
-            )}
             {pageChanged && (
                 <Alert severity="warning">
                     {t("messagingAccounts.warning.pageChange", {

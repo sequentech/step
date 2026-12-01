@@ -45,6 +45,7 @@ CRUD endpoints for:
 - tally-results-read
 - tally-resolution-submit
 - publish-read|write
+- publish-election-write (an election's own publication, not the whole election event's)
 - logs-read
 - tenant-logs-read|export (the tenant log in Settings > Logs)
 - electoral-log-audit

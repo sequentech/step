@@ -23,12 +23,12 @@ use std::collections::BTreeMap;
 use uuid::Uuid;
 use windmill::postgres::messaging::{
     get_messaging_account, insert_messaging_account, update_messaging_account,
-    update_messaging_account_reentering, update_messaging_account_status, AccountSettings,
+    update_messaging_account_status, AccountSettings,
 };
 use windmill::services::messaging::accounts::{
-    check_account, delete_account, flag_number_change, replace_checked_credentials,
-    replace_credentials, runtime_account, send_readiness, CheckOutcome, CredentialsOutcome,
-    DeleteOutcome,
+    check_account, check_candidate, delete_account, flag_number_change,
+    replace_checked_credentials, replace_credentials, runtime_account, send_readiness,
+    CheckOutcome, CredentialsOutcome, DeleteOutcome,
 };
 use windmill::services::messaging::keys::{tenant_key, TenantKey};
 
@@ -107,7 +107,7 @@ async fn stored_token(tx: &Transaction<'_>, world: &World, account: &Uuid) -> St
 }
 
 #[tokio::test]
-async fn a_previous_sender_snapshot_cannot_load_credentials_for_the_new_provider() {
+async fn switching_providers_preserves_credentials_and_rejects_stale_sender_snapshots() {
     use sequent_core::types::messaging::ProviderEndpoint;
 
     let pool = schema::pool().await;
@@ -118,12 +118,14 @@ async fn a_previous_sender_snapshot_cannot_load_credentials_for_the_new_provider
     let account = insert_messaging_account(&tx, &world.tenant, &settings, "snapshot-test")
         .await
         .unwrap();
-    let tokens = |token: &str| BTreeMap::from([(CredentialName::ACCESS_TOKEN, token.to_owned())]);
     replace_credentials(
         &tx,
         &world.tenant,
         &account.id,
-        &tokens("real-token"),
+        &BTreeMap::from([
+            (CredentialName::ACCESS_TOKEN, "real-token".to_owned()),
+            (CredentialName::APP_SECRET, "real-app-secret".to_owned()),
+        ]),
         false,
     )
     .await
@@ -139,31 +141,14 @@ async fn a_previous_sender_snapshot_cannot_load_credentials_for_the_new_provider
     )
     .await
     .unwrap();
-    let AccountSender::WHATSAPP_CLOUD_API {
-        provider_endpoint, ..
-    } = &mut settings.sender
-    else {
-        panic!("expected WhatsApp");
-    };
-    *provider_endpoint = ProviderEndpoint::FAKE_PROVIDER;
-    update_messaging_account_reentering(
-        &tx,
-        &world.tenant,
-        &account.id,
-        &settings,
-        &[CredentialName::ACCESS_TOKEN].into_iter().collect(),
-    )
-    .await
-    .unwrap();
-    replace_credentials(
-        &tx,
-        &world.tenant,
-        &account.id,
-        &tokens("fake-token"),
-        false,
-    )
-    .await
-    .unwrap();
+    settings
+        .sender
+        .set_provider_endpoint(ProviderEndpoint::FAKE_PROVIDER);
+    let simulated = update_messaging_account(&tx, &world.tenant, &account.id, &settings)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(simulated.credentials, previous.credentials);
     assert_eq!(
         runtime_account(&tx, &previous)
             .await
@@ -171,7 +156,24 @@ async fn a_previous_sender_snapshot_cannot_load_credentials_for_the_new_provider
             .to_string(),
         "The messaging account changed while loading its credentials"
     );
-    assert_eq!(stored_token(&tx, &world, &account.id).await, "fake-token");
+    settings
+        .sender
+        .set_provider_endpoint(ProviderEndpoint::PROVIDER);
+    let restored = update_messaging_account(&tx, &world.tenant, &account.id, &settings)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(restored.sender, previous.sender);
+    assert_eq!(restored.credentials, previous.credentials);
+    let restored = runtime_account(&tx, &restored).await.unwrap();
+    assert_eq!(
+        restored.credential(CredentialName::ACCESS_TOKEN).unwrap(),
+        "real-token"
+    );
+    assert_eq!(
+        restored.credential(CredentialName::APP_SECRET).unwrap(),
+        "real-app-secret"
+    );
     let detail = tx.query_one(
         "SELECT details FROM sequent_backend.audit_log_outbox
          WHERE tenant_id = $1 AND details #>> '{object,id}' = $2
@@ -180,6 +182,38 @@ async fn a_previous_sender_snapshot_cannot_load_credentials_for_the_new_provider
           &json!([{"path": "sender.provider_endpoint", "old": "PROVIDER", "new": "FAKE_PROVIDER"}])],
     ).await.unwrap().get::<_, serde_json::Value>(0);
     assert_eq!(detail["actor"]["user_id"], actor);
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn simulator_cannot_validate_a_replacement_for_a_real_credential() {
+    let pool = schema::pool().await;
+    let mut client = pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let world = world(&tx, 0xc051).await;
+    let settings = whatsapp("pn-1");
+    let account = insert_messaging_account(&tx, &world.tenant, &settings, "candidate-simulation")
+        .await
+        .unwrap();
+    let endpoints = Endpoints {
+        policy: messaging::providers::ProviderPolicy::FAKE_ONLY,
+        fake_provider: Some("http://127.0.0.1:9".into()),
+        ..Default::default()
+    };
+    let check = check_candidate(
+        &tx,
+        &account,
+        &settings.sender,
+        &BTreeMap::from([(CredentialName::ACCESS_TOKEN, "replacement".into())]),
+        &endpoints,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        check.reason.as_deref(),
+        Some("Real credentials can only be checked with the real provider")
+    );
+    assert!(!check.connected);
     tx.rollback().await.unwrap();
 }
 

@@ -274,7 +274,11 @@ impl Builder<'_> {
     }
 
     /// Patch the document's realm or the base export's, or emit none.
-    pub(super) fn build_realm(&mut self) -> Value {
+    pub(super) fn build_realm(
+        &mut self,
+        event: &Value,
+        areas: &Value,
+    ) -> Value {
         let receiver_reuse = self.receiver_reuse_limit();
         let base_realm = match self.base_export.get("keycloak_event_realm") {
             Some(Value::Object(realm)) => Some(realm.clone()),
@@ -383,6 +387,11 @@ impl Builder<'_> {
         realm.insert("id".to_string(), Value::String(self.event_id.clone()));
 
         let mut realm = self.apply_realm_patch(realm);
+        if let Err(problem) = crate::election_config::historical_locations::sync(
+            &mut realm, event, areas,
+        ) {
+            self.report.push(problem);
+        }
         if let Some(limit) = receiver_reuse {
             self.apply_receiver_reuse(&mut realm, limit);
         }

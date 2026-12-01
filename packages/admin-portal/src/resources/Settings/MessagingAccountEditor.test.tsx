@@ -146,7 +146,40 @@ it("renders only the selected provider's identifiers", () => {
     expect(screen.queryByLabelText(/messagingAccounts.field.phone_number_id/)).toBeNull()
 })
 
-it("clears typed credentials and requires fresh ones when switching to the fake provider", async () => {
+const localProviderSwitch = {name: "messaging.providerChoice.useLocal"}
+
+it.each([
+    [EProviderEndpoint.PROVIDER, EProviderEndpoint.FAKE_PROVIDER],
+    [EProviderEndpoint.FAKE_PROVIDER, undefined],
+])("switches from %s with the same address and no credential changes", async (from, to) => {
+    const account = viber({
+        sender: {
+            provider: EMessagingProvider.VIBER_INFOBIP,
+            base_url: "https://x.api.infobip.com",
+            sender: "Staff Association",
+            provider_endpoint: from,
+        },
+    })
+    mockUpsert.mockResolvedValue({data: {upsert_messaging_account: {id: account.id}}})
+    const {onClose} = renderEditor(account, true, {
+        fake_provider_available: true,
+        provider_policy: EProviderPolicy.ANY,
+    })
+    const toggle = screen.getByRole("switch", localProviderSwitch)
+    expect(toggle).toHaveProperty("checked", from === EProviderEndpoint.FAKE_PROVIDER)
+    fireEvent.click(toggle)
+    fireEvent.click(screen.getByRole("button", {name: "messagingAccounts.editor.save"}))
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
+    const variables = mockUpsert.mock.lastCall?.[0].variables
+    expect(variables).toMatchObject({
+        id: account.id,
+        sender: {base_url: "https://x.api.infobip.com"},
+        credentials: null,
+    })
+    expect(variables.sender.provider_endpoint).toBe(to)
+})
+
+it("keeps typed credentials when toggling the provider choice before saving", () => {
     renderEditor(messenger(), true, {
         fake_provider_available: true,
         provider_policy: EProviderPolicy.ANY,
@@ -154,40 +187,32 @@ it("clears typed credentials and requires fresh ones when switching to the fake 
     fireEvent.click(
         screen.getByRole("button", {name: "messagingAccounts.credentials.replaceNamed"})
     )
-    const token = screen.getByLabelText("messaging.credential.ACCESS_TOKEN")
-    fireEvent.change(token, {target: {value: "typed-for-real"}})
-    fireEvent.click(screen.getByRole("button", {name: "messaging.providerChoice.useFake"}))
-    expect(token).toHaveValue("")
-    fireEvent.click(screen.getByRole("button", {name: "messagingAccounts.editor.save"}))
-    expect(mockUpsert).not.toHaveBeenCalled()
-    fireEvent.change(token, {target: {value: "simulator-token"}})
-    mockUpsert.mockResolvedValue({data: {upsert_messaging_account: {id: "account-1"}}})
-    fireEvent.click(screen.getByRole("button", {name: "messagingAccounts.editor.save"}))
-    await waitFor(() =>
-        expect(mockUpsert.mock.calls[0]?.[0].variables).toMatchObject({
-            sender: {provider_endpoint: "FAKE_PROVIDER"},
-            credentials: {ACCESS_TOKEN: "simulator-token"},
-        })
-    )
+    fireEvent.change(screen.getByLabelText("messaging.credential.ACCESS_TOKEN"), {
+        target: {value: "typed-for-real"},
+    })
+    const toggle = screen.getByRole("switch", localProviderSwitch)
+    fireEvent.click(toggle)
+    expect(toggle).toBeChecked()
+    fireEvent.click(toggle)
+    expect(screen.getByLabelText("messaging.credential.ACCESS_TOKEN")).toHaveValue("typed-for-real")
 })
 
-it("shows forced simulation and disables the real-provider button", () => {
+it("shows forced simulation and locks the local-provider switch on", () => {
     renderEditor(messenger(), true, {
         fake_provider_available: true,
         provider_policy: EProviderPolicy.FAKE_ONLY,
     })
-    expect(screen.getByText("messaging.providerChoice.forced")).toBeInTheDocument()
-    const name = screen.getByRole("textbox", {name: "messagingAccounts.field.name"})
-    expect(name).toHaveAccessibleDescription("messaging.providerChoice.fake")
-    expect(
-        within(name.closest(".MuiFormControl-root")!.parentElement!).getByText(
-            "messaging.providerChoice.fake"
-        )
-    ).toBeVisible()
-    expect(screen.getByRole("button", {name: "messaging.providerChoice.useReal"})).toBeDisabled()
+    expect(screen.getByText("messaging.providerChoice.forced")).not.toBeVisible()
+    expect(screen.getByText("messaging.providerChoice.local")).toBeVisible()
+    const toggle = screen.getByRole("switch", localProviderSwitch)
+    expect(toggle).toHaveAccessibleDescription(
+        "messaging.providerChoice.local messaging.providerChoice.forced"
+    )
+    expect(toggle).toBeChecked()
+    expect(toggle).toBeDisabled()
 })
 
-it("keeps the saved fake route visible next to the name while editing an unsaved switch", () => {
+it("keeps the saved local route visible while editing an unsaved switch", () => {
     renderEditor(
         viber({
             sender: {
@@ -200,20 +225,36 @@ it("keeps the saved fake route visible next to the name while editing an unsaved
         true,
         {fake_provider_available: true, provider_policy: EProviderPolicy.ANY}
     )
-    const name = screen.getByRole("textbox", {name: "messagingAccounts.field.name"})
-    expect(name).toHaveAccessibleDescription("messaging.providerChoice.fake")
-    fireEvent.click(screen.getByRole("button", {name: "messaging.providerChoice.useReal"}))
-    expect(name).toHaveAccessibleDescription("messaging.providerChoice.fake")
+    const toggle = screen.getByRole("switch", localProviderSwitch)
+    expect(toggle).toHaveAccessibleDescription("messaging.providerChoice.local")
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAccessibleDescription("messaging.providerChoice.local")
 })
 
-it("hides provider choices when this deployment has no fake provider", () => {
+it("hides provider choices when this deployment has no local provider", () => {
     renderEditor(messenger(), true, {
         fake_provider_available: false,
         provider_policy: EProviderPolicy.ANY,
     })
-    expect(screen.queryByRole("button", {name: "messaging.providerChoice.useFake"})).toBeNull()
-    expect(screen.queryByRole("button", {name: "messaging.providerChoice.useReal"})).toBeNull()
-    expect(screen.queryByText("messaging.providerChoice.fake")).toBeNull()
+    expect(screen.queryByRole("switch", localProviderSwitch)).toBeNull()
+    expect(screen.queryByText("messaging.providerChoice.local")).toBeNull()
+})
+
+it("keeps a saved local selection visible when deployment status is unavailable", () => {
+    renderEditor(
+        messenger({
+            sender: {
+                provider: EMessagingProvider.MESSENGER_SEND_API,
+                page_id: "1234",
+                api_version: "v23.0",
+                provider_endpoint: EProviderEndpoint.FAKE_PROVIDER,
+            },
+        })
+    )
+    expect(screen.getByText("messaging.providerChoice.local")).toBeVisible()
+    const toggle = screen.getByRole("switch", localProviderSwitch)
+    expect(toggle).toBeChecked()
+    expect(toggle).toBeDisabled()
 })
 
 it("shows the full callback URL the backend gives, and Messenger's own description", () => {

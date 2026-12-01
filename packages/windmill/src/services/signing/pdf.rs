@@ -18,6 +18,9 @@
 //!   latest one, under its row lock, checks the digest, verifies the CMS and
 //!   keeps the signed revision. Another signer who went first makes the
 //!   revision stale (409): the signer prepares again.
+//! - Server-held approvals do the same preparation under their approval
+//!   lock, sign the CMS attributes through the member's signing service and
+//!   use the same PAdES verifier before retaining the revision.
 //! - [`latest_signed_document`] is the document as it stands, which an
 //!   executed request releases.
 //!
@@ -33,6 +36,7 @@ use super::certificates::CertificateIdentity;
 use super::directory::KeycloakUserDirectory;
 use super::guard::effective_rule;
 use super::log::Actor;
+use super::member_keys::{sign_checked, MemberKeyPurpose, MemberKeyService};
 use super::operational_cms::OperationalCms;
 use super::operational_policy::{require_legacy_request, require_legacy_signing};
 use super::pades::{
@@ -46,7 +50,9 @@ use super::requests::{
 use super::signers::{list_signers, GroupChange};
 use super::{InvalidReason, SigningCaller, SigningError, SigningResult};
 use crate::postgres::document::get_document;
-use crate::postgres::signing::{list_signing_approvals, SigningRequestRow};
+use crate::postgres::signing::{
+    list_signing_approvals, SigningApprovalRow, SigningMemberKeyRow, SigningRequestRow,
+};
 use crate::postgres::signing_document_revision::{
     count_recent_prepared_revisions, find_reusable_prepared_revision, get_latest_document_revision,
     get_prepared_document_revision, insert_document_revision, signing_document_access_restricted,
@@ -69,8 +75,8 @@ use openssl::x509::X509;
 use sequent_core::election_config::ReportType;
 use sequent_core::services::keycloak::get_tenant_realm;
 use sequent_core::signing::{
-    CertificateCheckId, DocumentKind, DocumentRevisionState, SigningAction, SigningRequestStatus,
-    SigningRule,
+    CertificateCheckId, DocumentKind, DocumentRevisionState, MemberKeyStatus, SigningAction,
+    SigningRequestStatus, SigningRule,
 };
 use sequent_core::util::temp_path::write_into_named_temp_file;
 use serde::{Deserialize, Serialize};
@@ -1172,6 +1178,128 @@ async fn prepare_in(
     }))
 }
 
+/// Inputs from a validated server-held approval, not from a browser or
+/// other signer. The transaction keeps the request and member key locked.
+pub struct ServerHeldPdfApproval<'a> {
+    pub keys: &'a dyn MemberKeyService,
+    pub key: &'a SigningMemberKeyRow,
+    pub caller: &'a SigningCaller,
+    pub base_pdf: &'a [u8],
+    pub prior_signatures: usize,
+    pub now: DateTime<Utc>,
+}
+
+/// The new PDF revision and the member's evidence from its detached CMS.
+/// Their approval and this revision are committed together.
+pub struct ServerHeldPdfSignature {
+    pub signature_der: Vec<u8>,
+    pub cms_sha256: String,
+    pub revision: i32,
+}
+
+/// Build detached CMS attributes for the exact digest and recorded
+/// certificate/key. The leaf goes first; the stored chain can include it.
+pub(super) fn prepare_member_pdf_cms(
+    leaf: &X509,
+    chain_pem: &str,
+    certificate_sha256: &str,
+    spki_sha256: &str,
+    digest: [u8; 32],
+) -> SigningResult<OperationalCms> {
+    let mut certificates = vec![leaf
+        .to_der()
+        .context("Error encoding the staff certificate")?];
+    for certificate in X509::stack_from_pem(chain_pem.as_bytes())
+        .context("Error reading the staff certificate chain")?
+    {
+        let der = certificate
+            .to_der()
+            .context("Error encoding the staff certificate chain")?;
+        if !certificates.contains(&der) {
+            certificates.push(der);
+        }
+    }
+    Ok(OperationalCms::prepare(
+        &certificates,
+        sha256_bytes(Some(certificate_sha256), "staff certificate")?,
+        sha256_bytes(Some(spki_sha256), "staff key")?,
+        digest,
+    )
+    .context("Error preparing the staff member's PDF signature")?)
+}
+
+/// A persisted member approval must match the CMS in this exact prefix of
+/// the final PDF. The prefix's length is the next signature's lower bound.
+pub(super) fn verify_member_pdf_revision(
+    pdf: &[u8],
+    parent_len: usize,
+    revision: &DocumentRevisionRow,
+    approval: &SigningApprovalRow,
+) -> anyhow::Result<usize> {
+    let (certificate, chain, fingerprint, signature) = match (
+        approval.certificate_pem.as_deref(),
+        approval.chain_pem.as_deref(),
+        approval.fingerprint_sha256.as_deref(),
+        approval.document_signature.as_deref(),
+    ) {
+        (Some(leaf), Some(chain), Some(fingerprint), Some(signature)) => {
+            (leaf, chain, fingerprint, signature)
+        }
+        _ => {
+            return Err(anyhow!(
+                "No certificate and document signature for this approval"
+            ))
+        }
+    };
+    let appearance = revision
+        .appearance
+        .as_ref()
+        .and_then(|a| a["certificate_sha256"].as_str());
+    anyhow::ensure!(
+        appearance == Some(fingerprint),
+        "The PDF revision was signed with a different certificate"
+    );
+    let range = revision
+        .byte_range
+        .clone()
+        .context("The PDF revision has no ByteRange")?;
+    let [start, a, b, c]: [usize; 4] = serde_json::from_value(range)?;
+    let end = b.checked_add(c).context("Invalid PDF ByteRange")?;
+    anyhow::ensure!(
+        start == 0 && parent_len < a && b.saturating_sub(a) > 2 && b < end && end <= pdf.len(),
+        "Invalid PDF ByteRange"
+    );
+    let prefix = &pdf[..end];
+    anyhow::ensure!(
+        sha256_hex(prefix) == revision.sha256,
+        "The PDF revision's bytes changed"
+    );
+    let mut covered = Sha256::new();
+    covered.update(&prefix[..a]);
+    covered.update(&prefix[b..]);
+    let digest: [u8; 32] = covered.finalize().into();
+    anyhow::ensure!(
+        Some(hex::encode(digest).as_str()) == revision.digest_sha256.as_deref(),
+        "The PDF revision's digest changed"
+    );
+
+    let leaf = X509::from_pem(certificate.as_bytes()).context("Invalid staff certificate")?;
+    let cms = prepare_member_pdf_cms(&leaf, chain, fingerprint, &approval.spki_sha256, digest)
+        .map_err(|error| anyhow!("{error}"))?
+        .finish(signature)
+        .context("The member's signature does not verify for this PDF revision")?;
+    let padded = &prefix[a + 1..b - 1];
+    let encoded = hex::encode(cms);
+    anyhow::ensure!(
+        prefix[a] == b'<'
+            && prefix[b - 1] == b'>'
+            && padded.starts_with(encoded.as_bytes())
+            && padded[encoded.len()..].iter().all(|byte| *byte == b'0'),
+        "The PDF revision does not contain this member's CMS signature"
+    );
+    Ok(end)
+}
+
 /// The PDF side of approvals: prepares revisions and completes them with
 /// the approval's CMS.
 pub struct PdfDocumentSigner {
@@ -1201,12 +1329,20 @@ impl DocumentSigner for PdfDocumentSigner {
         }
     }
 
+    /// A PDF request's own document, checked against the SHA-256 its
+    /// payload names: what a server-held key's signature covers.
     async fn document_bytes(
         &self,
-        _hasura_transaction: &Transaction<'_>,
-        _request: &SigningRequestRow,
+        hasura_transaction: &Transaction<'_>,
+        request: &SigningRequestRow,
     ) -> anyhow::Result<Option<Vec<u8>>> {
-        Ok(None)
+        if request.action.document() != DocumentKind::Pdf {
+            return Ok(None);
+        }
+        load_request_document(hasura_transaction, self.store.as_ref(), request)
+            .await
+            .map(Some)
+            .map_err(|error| anyhow!("{error}"))
     }
 
     async fn prepare_pdf(
@@ -1288,6 +1424,167 @@ impl DocumentSigner for PdfDocumentSigner {
             url: base_url,
             name: base.and_then(|link| link.name),
             revision,
+        })
+    }
+
+    #[instrument(skip_all, fields(request_id = %request.id), err)]
+    async fn sign_server_held_pdf(
+        &self,
+        hasura_transaction: &Transaction<'_>,
+        request: &SigningRequestRow,
+        input: ServerHeldPdfApproval<'_>,
+    ) -> SigningResult<ServerHeldPdfSignature> {
+        let ServerHeldPdfApproval {
+            keys,
+            key,
+            caller,
+            base_pdf,
+            prior_signatures,
+            now,
+        } = input;
+        if request.action.document() != DocumentKind::Pdf
+            || request.status != SigningRequestStatus::Waiting
+            || key.user_id != caller.user_id
+            || key.tenant_id != request.tenant_id
+            || key.status != MemberKeyStatus::Active
+        {
+            return Err(SigningError::Conflict(
+                "The report or the member's signing key changed while signing.".into(),
+            ));
+        }
+        let staff = key
+            .certificate
+            .as_ref()
+            .context("The member has no staff certificate")?;
+        let leaf =
+            X509::from_pem(staff.pem.as_bytes()).context("Error reading the staff certificate")?;
+        let (tenant_id, event_id) = (request.tenant_id, request.election_event_id);
+        let latest = ensure_base_revision(
+            hasura_transaction,
+            self.store.as_ref(),
+            request,
+            Some(base_pdf),
+        )
+        .await?;
+        let field_index = i32::try_from(prior_signatures).context("Invalid signature field")?;
+        let latest_matches = match latest.state {
+            DocumentRevisionState::Base => {
+                field_index == 0
+                    && latest.document_id == request.document_id
+                    && request.document_sha256.as_deref() == Some(latest.sha256.as_str())
+            }
+            DocumentRevisionState::Signed => {
+                field_index > 0 && latest.field_index == Some(field_index - 1)
+            }
+            DocumentRevisionState::Prepared => false,
+        };
+        if !latest_matches {
+            return Err(SigningError::Conflict(
+                "The report's existing PDF revisions do not match its approvals.".into(),
+            ));
+        }
+        let latest_bytes = if latest.state == DocumentRevisionState::Base
+            && sha256_hex(base_pdf) == latest.sha256
+        {
+            std::borrow::Cow::Borrowed(base_pdf)
+        } else {
+            std::borrow::Cow::Owned(
+                load_revision(hasura_transaction, self.store.as_ref(), &latest).await?,
+            )
+        };
+        let zone = event_time_zone(hasura_transaction, tenant_id, event_id).await?;
+        let wording = event_wording(hasura_transaction, tenant_id, event_id).await?;
+        let title = self
+            .titles
+            .title(tenant_id, request.action, &caller.user_id)
+            .await?;
+        let signing_time = now.trunc_subsecs(0);
+        let (_, common_name) = certificate_names(&staff.pem);
+        let signer_name = common_name.unwrap_or_else(|| caller.display_name.clone());
+        let issuer_name = leaf
+            .issuer_name()
+            .entries_by_nid(Nid::COMMONNAME)
+            .next()
+            .and_then(|entry| entry.data().as_utf8().ok())
+            .map(|name| name.to_string());
+        let appearance = StoredAppearance {
+            lines: appearance_lines(
+                wording,
+                &SignatureFacts {
+                    certificate_name: &signer_name,
+                    display_name: &caller.display_name,
+                    title: title.as_deref(),
+                    issuer: issuer_name.as_deref(),
+                    signing_time,
+                    zone: Some(zone),
+                    code: &request.code,
+                    document_sha256: request.document_sha256.as_deref(),
+                },
+            ),
+            signer_name,
+            signing_time,
+            reason: certification(wording, request.action).map(str::to_owned),
+            certificate_sha256: staff.fingerprint_sha256.clone(),
+        };
+        let prepared = prepare_revision(&latest_bytes, prior_signatures, &appearance.pades())
+            .map_err(pades_failure)?;
+        let cms = prepare_member_pdf_cms(
+            &leaf,
+            &staff.chain_pem,
+            &staff.fingerprint_sha256,
+            &key.spki_sha256,
+            prepared.digest_sha256(),
+        )?;
+        let signature_der = sign_checked(
+            keys,
+            &caller.user_id,
+            MemberKeyPurpose::Document,
+            key,
+            cms.exact_message(),
+            Some(&request.id.to_string()),
+        )
+        .await?;
+        let cms = cms
+            .finish(&signature_der)
+            .context("Error building the staff member's PDF signature")?;
+        // The approval's certificate is the one issued by the platform
+        // to this locked member key, not a certificate supplied by the request.
+        let signed = finalize(&prepared, &latest_bytes, &cms, &leaf, &CmsTrust::SignerOnly)
+            .map_err(pades_failure)?;
+        let document_id = self
+            .store
+            .store(
+                hasura_transaction,
+                tenant_id,
+                event_id,
+                &format!("{}-signature-{}.pdf", request.code, field_index + 1),
+                &signed,
+            )
+            .await?;
+        let row = insert_document_revision(
+            hasura_transaction,
+            &NewDocumentRevision {
+                tenant_id,
+                election_event_id: event_id,
+                request_id: request.id,
+                document_id: Some(document_id),
+                sha256: sha256_hex(&signed),
+                state: DocumentRevisionState::Signed,
+                prepared_for_user: Some(caller.user_id.clone()),
+                byte_range: Some(json!(prepared.byte_range())),
+                field_index: Some(field_index),
+                parent_sha256: Some(latest.sha256),
+                digest_sha256: Some(hex::encode(prepared.digest_sha256())),
+                appearance: Some(
+                    serde_json::to_value(appearance).context("Error keeping the appearance")?,
+                ),
+            },
+        )
+        .await?;
+        Ok(ServerHeldPdfSignature {
+            signature_der,
+            cms_sha256: sha256_hex(&cms),
+            revision: row.revision,
         })
     }
 

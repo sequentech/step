@@ -346,6 +346,9 @@ const spanishTranslation: TranslationType = {
                 sitePinned:
                     "El operador del sistema administra esta lista. No puedes reemplazarla aquí.",
                 manage: "Importar lista de firmantes",
+                replace: "Reemplazar lista de firmantes",
+                replacementRequired:
+                    "La lista activa pertenece a un origen anterior de Architect. La importación de paquetes seguirá bloqueada hasta que actives una lista de reemplazo para este receptor.",
                 alreadyActive: "Esta huella ya está activa para esta organización.",
                 activeConfirmed: "El receptor confirmó la nueva lista activa.",
                 independent:
@@ -1494,6 +1497,7 @@ const spanishTranslation: TranslationType = {
                     expired: "La solicitud de firma para {{action}} ha caducado",
                     rejected: "Firma rechazada",
                     progress: "({{approved}} de {{required}})",
+                    reference: "referencia {{reference}}",
                 },
             },
             scheduledOutcome: {
@@ -1783,7 +1787,7 @@ const spanishTranslation: TranslationType = {
                 sealed: "La votación se cerró a las {{closed}}. Las urnas están selladas: no se puede añadir, cambiar ni borrar ninguna papeleta.",
                 failed: "La votación se cerró a las {{closed}}. No se pudo sellar una urna: sigue bloqueada y la incidencia figura en los registros.",
                 closedBySignatures:
-                    "Cerrada por {{names}} con sus certificados, código de firma {{code}}.",
+                    "Cerrada con las firmas de {{names}}, código de firma {{code}}.",
                 closedByUser: "Cerrada por {{username}}.",
                 closedBySchedule: "Cerrada por el cierre programado de la votación.",
                 column: {
@@ -2064,6 +2068,15 @@ const spanishTranslation: TranslationType = {
                             "Grabaciones subidas, o la voz del navegador donde no haya",
                     },
                 },
+                screenCapturePolicy: {
+                    policyLabel: "Medidas contra la captura de pantalla",
+                    options: {
+                        "disabled": "Ninguna",
+                        "warn": "Aviso, recordatorios y marca de agua",
+                        "warn-and-mask":
+                            "Aviso, recordatorios y marca de agua; la papeleta se oculta cuando la ventana no está en uso y no se imprime",
+                    },
+                },
                 showCastVoteLogs: {
                     policyLabel: "Mostrar logs de votación",
                     options: {
@@ -2180,6 +2193,7 @@ const spanishTranslation: TranslationType = {
                     "policyLabel": "Política de Firma de Votantes",
                     "no-signature": "Sin firma",
                     "with-signature": "Con firma",
+                    "with-credential": "Con firma y credencial del votante",
                 },
                 receiptsPolicy: {
                     "policyLabel": "Recibos firmados por la urna",
@@ -2971,6 +2985,7 @@ const spanishTranslation: TranslationType = {
                 "tally-results-read": "Leer Resultados de Recuento",
                 "publish-read": "Leer Publicación",
                 "publish-write": "Editar Publicación",
+                "publish-election-write": "Publicar una Elección",
                 "publish-results-read": "Leer Publicación de Resultados",
                 "publish-results-write": "Editar Publicación de Resultados",
                 "logs-read": "Leer Registros",
@@ -3658,7 +3673,7 @@ const spanishTranslation: TranslationType = {
                 sealedTwo:
                     "Guarda dos copias de tu <strong>archivo de custodia</strong> en lugares seguros distintos.",
                 sealedThree:
-                    "<strong>Vuelve a cargarlo</strong> e inicia sesión de nuevo con tu contraseña y el código de tu autenticador; tu servidor custodio abre las claves y crea una prueba de custodia firmada. Completa cualquier firma de aprobación requerida.",
+                    "<strong>Vuelve a cargarlo</strong> e inicia sesión de nuevo con tu segundo factor; tu servidor custodio abre las claves y crea una prueba de custodia firmada. Completa cualquier firma de aprobación requerida.",
             },
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
@@ -3688,10 +3703,9 @@ const spanishTranslation: TranslationType = {
                     "Tu custodia ya está confirmada. Esta confirmación adicional es opcional.",
             },
             serverCustody: {
-                stepUpRedirect:
-                    "Te llevamos a iniciar sesión de nuevo con tu contraseña y tu autenticador…",
+                stepUpRedirect: "Te llevamos a iniciar sesión de nuevo con tu segundo factor…",
                 stepUpRequired:
-                    "Inicia sesión de nuevo con tu contraseña y tu autenticador para abrir tu archivo de custodia.",
+                    "Inicia sesión de nuevo con tu segundo factor para abrir tu archivo de custodia.",
                 signInAgain:
                     "Tu inicio de sesión ya no permite abrir tu archivo de custodia. Inicia sesión de nuevo para continuar.",
                 signInAgainButton: "Iniciar sesión de nuevo",
@@ -3710,11 +3724,11 @@ const spanishTranslation: TranslationType = {
                 sealedKeysPending:
                     "Tu archivo de custodia aún se está preparando. Inténtalo de nuevo en un minuto.",
                 sealedDownloadInstructions:
-                    "Este archivo de custodia contiene las claves de tu custodio, cifradas por el HSM de la plataforma. No sirve sin ese HSM y sin tu inicio de sesión con contraseña y autenticador. Guarda dos copias en lugares seguros distintos; sin él, tu custodio no podrá participar en un recuento.",
+                    "Este archivo de custodia contiene las claves de tu custodio, cifradas por el HSM de la plataforma. No sirve sin ese HSM y sin tu inicio de sesión con el segundo factor. Guarda dos copias en lugares seguros distintos; sin él, tu custodio no podrá participar en un recuento.",
                 sealedUploadInstructions:
-                    "Carga tu archivo de custodia guardado. Iniciarás sesión de nuevo con tu contraseña y tu autenticador; después la plataforma lo abrirá y confirmará tu custodia.",
+                    "Carga tu archivo de custodia guardado. Iniciarás sesión de nuevo con tu segundo factor; después la plataforma lo abrirá y confirmará tu custodia.",
                 sealedTallyInstructions:
-                    "Carga el archivo de custodia guardado durante la ceremonia de claves. Iniciarás sesión de nuevo con tu contraseña y tu autenticador; después la plataforma lo abrirá para este recuento.",
+                    "Carga el archivo de custodia guardado durante la ceremonia de claves. Iniciarás sesión de nuevo con tu segundo factor; después la plataforma lo abrirá para este recuento.",
                 recoveryInstructions:
                     "Si ha importado este evento electoral o ha perdido el archivo guardado, descargue aquí el archivo de custodia actual. Guárdelo y luego cárguelo a continuación.",
                 fileFormat: "Formato admitido: JSON",
@@ -4317,7 +4331,7 @@ const spanishTranslation: TranslationType = {
                 error_preview: "Error al obtener la vista previa de la publicación",
                 diff: "Renderizar todos los cambios podría hacer que la página no responda. ¿Estás seguro de que quieres continuar?",
                 confirmation:
-                    "La acción que estás a punto de realizar es sensible y requiere confirmación. Por favor, introduce tu contraseña para continuar con {{action}}.",
+                    "La acción que estás a punto de realizar es sensible y requiere confirmación. Por favor, vuelve a iniciar sesión con tu segundo factor para continuar con {{action}}.",
                 stopSealNotYet:
                     "Está a punto de detener el período de votación. {{holding}} ¿Está seguro de que desea continuar?",
                 sealHolding_one:
@@ -4785,6 +4799,7 @@ const spanishTranslation: TranslationType = {
                     title: "No hay nada aquí",
                     text: "Las inscripciones con este estado aparecerán aquí. Pruebe con otra búsqueda u otro estado.",
                 },
+                reference: "Referencia {{reference}}",
                 searchHelp:
                     "Un nombre, un correo electrónico o un número de identificación, o la referencia de soporte que se dio al votante, como Q5KW-8RFX.",
                 referenceError: "No se pudo buscar la referencia de soporte.",
@@ -4889,6 +4904,9 @@ const spanishTranslation: TranslationType = {
                 compareJoint:
                     "Para permisos de conducir, libretas de marino y pasaportes leídos por el escáner, el nombre y el segundo nombre se comparan juntos.",
                 applicationId: "ID de la solicitud",
+                supportReference: "Referencia de soporte",
+                enrolledVoter: "Votante inscrito",
+                openVoter: "Ver este votante en la pestaña Votantes",
                 copy: "Copiar",
                 copied: "Copiado",
                 approve: "Aprobar la inscripción",
@@ -4926,6 +4944,8 @@ const spanishTranslation: TranslationType = {
                     "no-matching-voter": "Votante no coincidente",
                     "voter-already-approved": "Ya aprobado",
                     "EMAIL_IN_USE": "Correo usado por otro votante",
+                    "PHONE_IN_USE": "Teléfono usado por otro votante",
+                    "PASSPORT_IN_USE": "Pasaporte usado por otro votante",
                     "other": "Otro",
                 },
                 hint: {
@@ -5802,7 +5822,7 @@ const spanishTranslation: TranslationType = {
                 register: "Registrar mi clave de firma",
                 phase: {
                     "setup-available":
-                        "Configura tu clave de firma para este puesto. Primero verifica tu contraseña y el código de un solo uso.",
+                        "Configura tu clave de firma para este puesto. Primero verifica tu segundo factor.",
                     "waiting-for-setup-gold":
                         "Continúa el inicio de sesión para verificar tu identidad en esta configuración.",
                     "setup-confirmation-required":
@@ -5816,14 +5836,22 @@ const spanishTranslation: TranslationType = {
                 },
             },
             serverHeld: {
-                note: "El servidor firma con la clave de firma que guarda para ti. Antes de firmar, vuelves a iniciar sesión con tu contraseña y el código de tu autenticador.",
+                note: "El servidor firma con la clave de firma que guarda para ti. Antes de firmar, vuelves a iniciar sesión con tu segundo factor.",
+                noteDocument:
+                    "El servidor firma el SHA-256 de este documento con la clave de firma que guarda para ti. Antes de firmar, vuelves a iniciar sesión con tu segundo factor.",
                 signingIn: "Iniciando sesión…",
                 signedWithKey: "Con tu clave de firma guardada en el servidor",
                 freshLogin:
-                    "El servidor necesita un inicio de sesión más reciente con tu contraseña y el código de tu autenticador. Vuelve a firmar para iniciar sesión otra vez.",
+                    "El servidor necesita un inicio de sesión más reciente con tu segundo factor. Vuelve a firmar para iniciar sesión otra vez.",
                 forbidden:
                     "Este servidor no firma con claves guardadas en el servidor. Cierra la solicitud y vuelve a abrirla.",
                 signInError: "No se pudo iniciar la sesión. Inténtalo de nuevo.",
+                keyDisabled:
+                    "Tu clave de firma guardada en el servidor está desactivada: no puedes firmar con ella.",
+                transmissionConfiguration:
+                    "La configuración de transmisión del puesto no te permite firmar esta transmisión con tu clave de firma guardada en el servidor.",
+                noTrustee:
+                    "Tu cuenta no está vinculada a una autoridad, así que tu clave no puede obtener su certificado; pide ayuda a un administrador.",
             },
             operational: {
                 signingAs: "Firmas con tu clave del HSM como {{name}}",
@@ -6226,7 +6254,7 @@ const spanishTranslation: TranslationType = {
                 "rule-changed": "Cambió la regla de firma de la acción",
                 "payload-changed": "Cambió lo que se firma",
                 "superseded": "Una solicitud más reciente la sustituyó",
-                "certificate-revoked": "Se revocó un certificado que la firmó",
+                "certificate-revoked": "Se revocó un certificado o una clave que la firmó",
             },
             panel: {
                 rulePost:
@@ -6496,6 +6524,7 @@ const spanishTranslation: TranslationType = {
                 off: "Desactivada",
                 openRequest: "Abrir la solicitud de firma",
                 downloadSigned: "Descargar PDF firmado",
+                downloadReportPdf: "Descargar PDF del informe",
                 print: "Imprimir",
                 transmit: "Transmitir resultados",
                 sendTo: "Enviar a {{count}} destinos",
@@ -6519,6 +6548,10 @@ const spanishTranslation: TranslationType = {
                 empty: "No hay nada pendiente de su firma.",
                 loadError: "No se pudieron cargar las solicitudes que esperan firmas.",
                 signedByYou: "Firmada por usted",
+                open: "Abrir",
+                postNotice: "{{action}} espera firmas ({{count}} de {{total}}, código {{code}}).",
+                postNoticeSigned:
+                    "{{action}} espera el resto de firmas ({{count}} de {{total}}, código {{code}}). Usted ya ha firmado.",
             },
             notes: {
                 afterApproval: "Tras la aprobación",
@@ -7052,11 +7085,16 @@ const spanishTranslation: TranslationType = {
         messaging: {
             providerChoice: {
                 accountsSimulated:
-                    "Las cuentas marcadas como Proveedor simulado envían mensajes simulados.",
-                fake: "Proveedor simulado",
-                useFake: "Usar el proveedor simulado",
-                useReal: "Usar el proveedor real",
-                forced: "Este despliegue simula todos los mensajes",
+                    "Las cuentas marcadas como Proveedor local envían mensajes simulados.",
+                local: "Proveedor local",
+                real: "Proveedor real",
+                useLocal: "Usar el proveedor local",
+                forced: "Este despliegue está configurado para enviar todos los mensajes a través del proveedor local.",
+                forcedChannel: "Este despliegue usa el proveedor local para este canal",
+                accountSelected: "Esta cuenta está configurada para usar el proveedor local.",
+                forcedChannels: "Este despliegue usa el proveedor local para {{channels}}.",
+                statusUnavailable:
+                    "No se pudo comprobar si este despliegue requiere el proveedor local.",
                 switchNeedsCredentials: "El cambio requiere credenciales",
                 keepCurrent: "Mantener el proveedor actual",
             },
@@ -7109,7 +7147,7 @@ const spanishTranslation: TranslationType = {
                 NEEDS_APPROVED_TEMPLATE: "Necesita una plantilla aprobada",
                 UNSUPPORTED_PROVIDER: "Proveedor no compatible: sustituya esta cuenta",
                 CALLBACK_NOT_CONFIGURED: "Dirección de retorno no configurada",
-                FAKE_PROVIDER_NOT_CONFIGURED: "Este despliegue no tiene ningún proveedor simulado",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Este despliegue no tiene ningún proveedor local",
                 REPORT_CREDENTIALS_MISSING: "Credenciales de informes no generadas",
             },
             readiness: {
@@ -7315,6 +7353,8 @@ const spanishTranslation: TranslationType = {
                 },
             },
             reason: {
+                REAL_CREDENTIALS_CHECK:
+                    "Las credenciales reales solo se pueden comprobar con el proveedor real",
                 CANDIDATE_REFUSED:
                     "Las nuevas credenciales no conectaron: se mantienen las anteriores",
                 ACCOUNT_IN_USE:
@@ -7329,7 +7369,7 @@ const spanishTranslation: TranslationType = {
                 NOT_SUBSCRIBED: "La aplicación no está suscrita a la página",
                 NUMBER_STATUS_NOT_READ: "No se pudo leer el estado del número",
                 CALLBACK_NOT_CONFIGURED: "Dirección de retorno no configurada",
-                FAKE_PROVIDER_NOT_CONFIGURED: "Este despliegue no tiene ningún proveedor simulado",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Este despliegue no tiene ningún proveedor local",
                 UNSUPPORTED_PROVIDER: "Proveedor no compatible: sustituya esta cuenta",
                 CREDENTIALS_FOLLOW_ENDPOINT:
                     "Vuelva a introducir las credenciales para la nueva dirección",
@@ -7782,7 +7822,7 @@ const spanishTranslation: TranslationType = {
             accountsTab: "Cuentas",
             tabsLabel: "Secciones de mensajería",
             description:
-                "Mensajes que recibió el proveedor de demostración de este entorno de desarrollo, tal como los mostrarían las aplicaciones de los votantes. Ninguno llegó a un votante real. Esta pestaña solo aparece donde las rutas del proveedor de demostración están habilitadas.",
+                "Previsualiza los mensajes recibidos por el proveedor local tal como los verían los votantes. La entrega es simulada.",
             modeLabel: "Mostrar mensajes de",
             all: "Todos",
             refresh: "Actualizar",
@@ -7823,7 +7863,7 @@ const spanishTranslation: TranslationType = {
                 copied: "Código copiado",
                 copyFailed: "No se pudo copiar el código",
                 truncated:
-                    "Recortado: el proveedor de demostración solo conserva los primeros 64 KiB de cada campo.",
+                    "Recortado: el proveedor local solo conserva los primeros 64 KiB de cada campo.",
             },
             chat: {
                 phone: "{{channel}} en un teléfono",
@@ -7855,7 +7895,7 @@ const spanishTranslation: TranslationType = {
                 noContent: "Este correo no tiene contenido.",
                 loading: "Cargando el correo…",
                 loadError:
-                    "No se pudo leer el HTML del correo: puede que el proveedor de demostración ya no lo conserve.",
+                    "No se pudo leer el HTML del correo: puede que el proveedor local ya no lo conserve.",
             },
             reason: {
                 SEVERAL_ACCOUNTS: "Varias cuentas usan este remitente",

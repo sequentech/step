@@ -8,13 +8,17 @@
 //! when the platform asks, and the platform checks every signature against
 //! the member's point before it uses it.
 //!
-//! A member signs with their key only right after signing in with their
-//! password and authenticator ([`MemberLogin`]).
+//! A member signs with their key only right after a `gold-mfa` step-up
+//! sign-in ([`MemberLogin`]).
 
+use super::log::Actor;
 use super::server_keys::{ServerKey, P256_POINT_BYTES};
+use super::staff_certificates::cancel_for_revocation;
 use super::{SigningError, SigningResult};
 use crate::postgres::signing::{
-    get_signing_member_key, insert_signing_member_key, SigningMemberKeyRow,
+    disable_signing_member_key, get_signing_member_key, insert_signing_member_key,
+    lock_signing_event, lock_signing_member_key_for_update, waiting_requests_signed_by_member_key,
+    SigningMemberKeyRow, SigningRequestRow,
 };
 use anyhow::{anyhow, bail, Context, Result};
 use async_trait::async_trait;
@@ -30,10 +34,12 @@ use openssl::nid::Nid;
 use openssl::pkey::{PKey, Public};
 use openssl::sign::Verifier;
 use sequent_core::services::jwt::JwtClaims;
+use sequent_core::signing::MemberKeyStatus;
 use sequent_core::types::permissions::Permissions;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use strum_macros::Display;
@@ -48,8 +54,35 @@ pub const SIGNING_HSM_CLIENT_CERT: &str = "SIGNING_HSM_CLIENT_CERT";
 /// The PEM file of the platform's PKCS#8 client key.
 pub const SIGNING_HSM_CLIENT_KEY: &str = "SIGNING_HSM_CLIENT_KEY";
 
+/// The names of the settings that give an HSM service's URL and the files of
+/// its CA and of the platform's client certificate and key.
+pub struct HsmServiceSettings {
+    pub url: &'static str,
+    pub ca: &'static str,
+    pub client_cert: &'static str,
+    pub client_key: &'static str,
+}
+
+/// The settings of the service that holds the members' signing keys.
+pub const SIGNING_HSM: HsmServiceSettings = HsmServiceSettings {
+    url: SIGNING_HSM_URL,
+    ca: SIGNING_HSM_CA,
+    client_cert: SIGNING_HSM_CLIENT_CERT,
+    client_key: SIGNING_HSM_CLIENT_KEY,
+};
+
 const CREATE_PATH: &str = "/v1/member-keys/create";
 const SIGN_PATH: &str = "/v1/member-keys/sign";
+const DESCRIBE_PATH: &str = "/v1/keys/describe";
+const KEY_SIGN_PATH: &str = "/v1/sign";
+/// A tenant's staff certificate issuer key is this prefix and the tenant's
+/// id.
+pub const STAFF_CA_KEY_PREFIX: &str = "staff-ca/";
+/// What the issuer key signs, as the signing service names it: a staff
+/// certificate, or its own.
+pub const STAFF_CERTIFICATE_PURPOSE: &str = "staff-certificate";
+/// The state of the key version that signs.
+const ACTIVE_KEY_VERSION: &str = "active";
 const SERVICE_TIMEOUT: Duration = Duration::from_secs(30);
 /// The length of a raw `r || s` P-256 signature.
 const RAW_SIGNATURE_BYTES: usize = 64;
@@ -65,7 +98,8 @@ pub enum MemberKeyPurpose {
     /// A signing request's canonical payload.
     #[strum(serialize = "step-signing-approval")]
     Approval,
-    /// The signed attributes of a document's signature.
+    /// A document the approved payload names by its SHA-256: a
+    /// transmission's EML, or CMS signed attributes binding a PDF revision.
     #[strum(serialize = "step-signing-document")]
     Document,
     /// A PKCS#10 request for the member's own key.
@@ -81,7 +115,39 @@ pub struct NewMemberKey {
     pub wrapped_key: Vec<u8>,
 }
 
-/// The signing service that holds members' keys.
+/// The tenant's staff certificate issuer key, as the signing service
+/// describes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IssuerKey {
+    /// The active version.
+    pub version: u32,
+    /// The active version's uncompressed SEC1 P-256 point.
+    pub point: [u8; P256_POINT_BYTES],
+}
+
+/// A member's step-up token, as their sign-in to sign issued it: the
+/// signing service certifies their key only with it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct StepUpToken(String);
+
+impl StepUpToken {
+    pub fn new(token: impl Into<String>) -> Self {
+        StepUpToken(token.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for StepUpToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("StepUpToken(<redacted>)")
+    }
+}
+
+/// The signing service that holds members' keys, and each tenant's staff
+/// certificate issuer key that certifies them.
 #[async_trait]
 pub trait MemberKeyService: Send + Sync {
     /// Makes a key for `member`, which the service hands out wrapped.
@@ -96,6 +162,20 @@ pub trait MemberKeyService: Send + Sync {
         message: &[u8],
         request_id: Option<&str>,
     ) -> Result<Vec<u8>>;
+
+    /// The tenant's staff certificate issuer key.
+    async fn issuer_key(&self, tenant_id: Uuid) -> Result<IssuerKey>;
+
+    /// ECDSA P-256 with SHA-256 of a DER TBS certificate by `issuer`, as raw
+    /// `r || s`. A member's certificate is signed only with the member's
+    /// step-up token; the issuer's own, without one.
+    async fn sign_certificate(
+        &self,
+        tenant_id: Uuid,
+        issuer: &IssuerKey,
+        tbs_certificate: &[u8],
+        token: Option<&StepUpToken>,
+    ) -> Result<Vec<u8>>;
 }
 
 /// The member's sign-in, as their token states it.
@@ -109,7 +189,7 @@ pub struct MemberLogin {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Display)]
 #[strum(serialize_all = "kebab-case")]
 pub enum LoginRefusal {
-    /// Not signed in with password and authenticator.
+    /// Not signed in again at `gold-mfa`.
     NotMultiFactor,
     /// Signed in too long ago, or at a time still to come.
     Stale,
@@ -125,7 +205,7 @@ impl MemberLogin {
         }
     }
 
-    /// Whether the member signed in with password and authenticator at most
+    /// Whether the member signed in again at `gold-mfa` at most
     /// [`MEMBER_LOGIN_MAX_AGE_SECONDS`] before `now`.
     pub fn check(&self, now: DateTime<Utc>) -> Result<(), LoginRefusal> {
         if self.acr != Permissions::GOLD_MFA.to_string() {
@@ -237,6 +317,113 @@ pub async fn member_key(
     }
 }
 
+/// The longest reason an officer gives for disabling a member's key.
+pub const MAX_DISABLE_REASON_CHARS: usize = 500;
+
+/// What disabling a member's key did.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DisableOutcome {
+    /// Disabled now, with the waiting requests that counted its signatures
+    /// and were cancelled.
+    Disabled {
+        key: SigningMemberKeyRow,
+        cancelled_requests: Vec<SigningRequestRow>,
+    },
+    /// The member has no key in the tenant.
+    NotFound,
+    AlreadyDisabled(SigningMemberKeyRow),
+}
+
+/// Disables `member`'s server-held key: it signs nothing more, and each
+/// waiting request that counts one of its signatures is cancelled, as for
+/// a revoked certificate. The signing lock of every event with such a
+/// request is taken before the key's row lock: when the key turns out to
+/// have signed in another event meanwhile, the locks are taken again, in a
+/// new savepoint, with that event too.
+pub async fn disable_member_key(
+    hasura_transaction: &mut Transaction<'_>,
+    tenant_id: Uuid,
+    member: &Actor,
+    reason: &str,
+    officer: &Actor,
+    officer_name: Option<&str>,
+) -> Result<DisableOutcome> {
+    let reason = reason.trim();
+    if reason.is_empty() || reason.chars().count() > MAX_DISABLE_REASON_CHARS {
+        bail!("disabling a key needs a reason of at most {MAX_DISABLE_REASON_CHARS} characters");
+    }
+    let Some(target) =
+        get_signing_member_key(hasura_transaction, tenant_id, &member.user_id).await?
+    else {
+        return Ok(DisableOutcome::NotFound);
+    };
+    let mut events: BTreeSet<Uuid> =
+        waiting_requests_signed_by_member_key(hasura_transaction, tenant_id, target.id)
+            .await?
+            .into_iter()
+            .map(|(event, _)| event)
+            .collect();
+    // Each round locks more events than the last, so this ends.
+    loop {
+        let savepoint = hasura_transaction
+            .savepoint("disable_member_key")
+            .await
+            .context("Error starting the savepoint that disables the key")?;
+        for event in &events {
+            lock_signing_event(&savepoint, tenant_id, *event).await?;
+        }
+        let Some(current) =
+            lock_signing_member_key_for_update(&savepoint, tenant_id, &member.user_id).await?
+        else {
+            return Ok(DisableOutcome::NotFound);
+        };
+        if current.status != MemberKeyStatus::Active {
+            return Ok(DisableOutcome::AlreadyDisabled(current));
+        }
+        let signed =
+            waiting_requests_signed_by_member_key(&savepoint, tenant_id, current.id).await?;
+        if signed.iter().any(|(event, _)| !events.contains(event)) {
+            savepoint
+                .rollback()
+                .await
+                .context("Error releasing the locks to take them again")?;
+            events.extend(signed.into_iter().map(|(event, _)| event));
+            continue;
+        }
+        let key = disable_signing_member_key(
+            &savepoint,
+            tenant_id,
+            current.id,
+            &officer.user_id,
+            officer_name,
+            reason,
+        )
+        .await?
+        .ok_or_else(|| anyhow!("The member's key changed while it was disabled"))?;
+        let cause = format!(
+            "the server-held key of {} that signed it was disabled",
+            member.username
+        );
+        let mut cancelled_requests = vec![];
+        for (event, request_id) in signed {
+            if let Some(request) =
+                cancel_for_revocation(&savepoint, tenant_id, event, request_id, officer, &cause)
+                    .await?
+            {
+                cancelled_requests.push(request);
+            }
+        }
+        savepoint
+            .commit()
+            .await
+            .context("Error keeping the disabled key")?;
+        return Ok(DisableOutcome::Disabled {
+            key,
+            cancelled_requests,
+        });
+    }
+}
+
 /// A member's key as a [`ServerKey`] that signs for one purpose.
 pub struct MemberServerKey {
     service: Arc<dyn MemberKeyService>,
@@ -317,6 +504,38 @@ struct SignedBody {
     signature: String,
 }
 
+#[derive(Serialize)]
+struct KeyRefBody {
+    key_id: String,
+}
+
+#[derive(Deserialize)]
+struct KeyVersionBody {
+    version: u32,
+    state: String,
+    /// Hex of the uncompressed P-256 point.
+    public_key: String,
+}
+
+#[derive(Deserialize)]
+struct KeyRecordBody {
+    versions: Vec<KeyVersionBody>,
+}
+
+#[derive(Serialize)]
+struct KeySignBody<'a> {
+    key_id: String,
+    purpose: &'a str,
+    message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    official_token: Option<&'a str>,
+    key_version: u32,
+}
+
+fn issuer_key_id(tenant_id: Uuid) -> String {
+    format!("{STAFF_CA_KEY_PREFIX}{tenant_id}")
+}
+
 /// The signing service over HTTPS, with the platform's client certificate.
 pub struct HttpMemberKeyService {
     base: String,
@@ -327,29 +546,35 @@ impl HttpMemberKeyService {
     /// The service [`SIGNING_HSM_URL`] names, or `None` when it is unset
     /// or blank.
     pub fn from_env() -> Result<Option<Self>> {
-        let Some(url) = std::env::var(SIGNING_HSM_URL)
+        Self::from_settings(&SIGNING_HSM)
+    }
+
+    /// The service `settings.url` names, or `None` when it is unset or
+    /// blank.
+    pub fn from_settings(settings: &HsmServiceSettings) -> Result<Option<Self>> {
+        let url_name = settings.url;
+        let Some(url) = std::env::var(url_name)
             .ok()
             .filter(|url| !url.trim().is_empty())
         else {
             return Ok(None);
         };
-        let base =
-            reqwest::Url::parse(&url).with_context(|| format!("{SIGNING_HSM_URL} is not a URL"))?;
+        let base = reqwest::Url::parse(&url).with_context(|| format!("{url_name} is not a URL"))?;
         if base.scheme() != "https" {
-            bail!("{SIGNING_HSM_URL} is not an https URL");
+            bail!("{url_name} is not an https URL");
         }
         let read = |name: &str| -> Result<Vec<u8>> {
             let path = std::env::var(name).with_context(|| format!("{name} is not set"))?;
             std::fs::read(&path).with_context(|| format!("Error reading {name}"))
         };
-        let roots = reqwest::Certificate::from_pem_bundle(&read(SIGNING_HSM_CA)?)
+        let roots = reqwest::Certificate::from_pem_bundle(&read(settings.ca)?)
             .context("Error reading the signing service's CA")?;
         if roots.is_empty() {
-            bail!("{SIGNING_HSM_CA} has no certificates");
+            bail!("{} has no certificates", settings.ca);
         }
-        let mut identity = read(SIGNING_HSM_CLIENT_CERT)?;
+        let mut identity = read(settings.client_cert)?;
         identity.push(b'\n');
-        identity.extend(read(SIGNING_HSM_CLIENT_KEY)?);
+        identity.extend(read(settings.client_key)?);
         let identity = reqwest::Identity::from_pem(&identity)
             .map_err(|_| anyhow!("the client certificate and key cannot be used"))?;
         let mut builder = reqwest::Client::builder()
@@ -372,7 +597,11 @@ impl HttpMemberKeyService {
         }))
     }
 
-    async fn post<B: Serialize, T: DeserializeOwned>(&self, path: &str, body: &B) -> Result<T> {
+    pub(crate) async fn post<B: Serialize, T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<T> {
         let response = self
             .client
             .post(format!("{}{path}", self.base))
@@ -424,6 +653,49 @@ impl MemberKeyService for HttpMemberKeyService {
             request_id,
         };
         let signed: SignedBody = self.post(SIGN_PATH, &body).await?;
+        BASE64.decode(signed.signature).context("signature")
+    }
+
+    async fn issuer_key(&self, tenant_id: Uuid) -> Result<IssuerKey> {
+        let record: KeyRecordBody = self
+            .post(
+                DESCRIBE_PATH,
+                &KeyRefBody {
+                    key_id: issuer_key_id(tenant_id),
+                },
+            )
+            .await?;
+        let active = record
+            .versions
+            .into_iter()
+            .filter(|version| version.state == ACTIVE_KEY_VERSION)
+            .max_by_key(|version| version.version)
+            .ok_or_else(|| anyhow!("the tenant's issuer key has no active version"))?;
+        let point = hex::decode(&active.public_key)
+            .ok()
+            .and_then(|point| <[u8; P256_POINT_BYTES]>::try_from(point).ok())
+            .ok_or_else(|| anyhow!("the tenant's issuer key is not a P-256 point"))?;
+        Ok(IssuerKey {
+            version: active.version,
+            point,
+        })
+    }
+
+    async fn sign_certificate(
+        &self,
+        tenant_id: Uuid,
+        issuer: &IssuerKey,
+        tbs_certificate: &[u8],
+        token: Option<&StepUpToken>,
+    ) -> Result<Vec<u8>> {
+        let body = KeySignBody {
+            key_id: issuer_key_id(tenant_id),
+            purpose: STAFF_CERTIFICATE_PURPOSE,
+            message: BASE64.encode(tbs_certificate),
+            official_token: token.map(StepUpToken::as_str),
+            key_version: issuer.version,
+        };
+        let signed: SignedBody = self.post(KEY_SIGN_PATH, &body).await?;
         BASE64.decode(signed.signature).context("signature")
     }
 }
@@ -512,7 +784,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_recent_sign_in_with_an_authenticator_signs() {
+    fn only_a_recent_gold_mfa_sign_in_signs() {
         let now = Utc::now();
         let gold = Permissions::GOLD_MFA.to_string();
         for age in [
@@ -584,6 +856,20 @@ mod tests {
             };
             Ok(raw_of(&der_signature(&key, message)))
         }
+
+        async fn issuer_key(&self, _tenant_id: Uuid) -> Result<IssuerKey> {
+            bail!("no issuer key")
+        }
+
+        async fn sign_certificate(
+            &self,
+            _tenant_id: Uuid,
+            _issuer: &IssuerKey,
+            _tbs_certificate: &[u8],
+            _token: Option<&StepUpToken>,
+        ) -> Result<Vec<u8>> {
+            bail!("no issuer key")
+        }
     }
 
     fn row(point: &[u8]) -> SigningMemberKeyRow {
@@ -595,6 +881,12 @@ mod tests {
             spki_sha256: spki_sha256(point).unwrap(),
             wrapped_key: vec![1, 2, 3],
             created_at: Utc::now(),
+            status: MemberKeyStatus::Active,
+            disabled_at: None,
+            disabled_by: None,
+            disabled_by_name: None,
+            disabled_reason: None,
+            certificate: None,
         }
     }
 

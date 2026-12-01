@@ -150,6 +150,25 @@ const galegoTranslation: TranslationType = {
                     "Esta páxina mostra documentos que lle axudan a votar. Use a tecla Tabulador para moverse entre eles e prema Intro no botón dun documento para abrilo. Use o botón para volver á lista de eleccións.",
             },
         },
+        captureProtection: {
+            notice: {
+                title: "A súa papeleta é secreta",
+                text: "Non faga capturas de pantalla, gravacións de pantalla, fotos nin impresións da súa papeleta, e non lla amose a ninguén.",
+            },
+            reminders: {
+                screenshot:
+                    "Por favor, non faga capturas de pantalla da súa papeleta. É secreta: non a capture nin lla amose a ninguén.",
+                print: "Non está permitido imprimir a súa papeleta. É secreta: non a capture nin lla amose a ninguén.",
+                return: "Ola de novo. Lembre que a súa papeleta é secreta: non a capture, non lle faga fotos nin lla amose a ninguén.",
+            },
+            close: "Pechar",
+            watermark: "Voto secreto · non capturar",
+            cover: {
+                title: "A súa papeleta está oculta",
+                text: "Permanece oculta mentres esta xanela non está en uso, e volve amosarse cando vostede regresa.",
+            },
+            printBlocked: "Non está permitido imprimir a papeleta.",
+        },
         a11y: {
             skipToContent: "Ir ao contido principal",
             helpAbout: "Axuda sobre {{topic}}",
@@ -283,6 +302,8 @@ const galegoTranslation: TranslationType = {
             copyBallotId: "Copiar o ID da papeleta",
             ballotIdCopied: "ID da papeleta copiado",
             ballotIdCopyError: "Non se puido copiar o ID da papeleta",
+            copyBallotIdShort: "Copiar",
+            ballotIdCopiedShort: "Copiado",
             reviewScreenHelpDialog: {
                 title: "Sobre a pantalla de revisión",
                 content:

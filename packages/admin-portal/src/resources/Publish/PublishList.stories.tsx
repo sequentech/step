@@ -5,12 +5,13 @@ import React from "react"
 import type {StoryObj} from "@storybook/react-vite"
 import {expect, fn, userEvent, waitFor, within} from "storybook/test"
 import type {Identifier} from "react-admin"
-import {EVotingStatus, browserTimeZone, i18n} from "@sequentech/ui-core"
+import {EInitializeReportPolicy, EVotingStatus, browserTimeZone, i18n} from "@sequentech/ui-core"
 import {formatZoned} from "@/lib/timezones/zonedFormat"
 import {AdminStoryProvider, EVENT_ID, graphqlBoundary} from "@/__stories__/AdminStoryProvider"
 import {resourceBoundary} from "@/__stories__/resourceBoundary"
 import type {WidgetMeta} from "@/__stories__/widgetStory"
 import {STORY_IDS, storyId} from "@/__stories__/fixtures"
+import {atViewport} from "../../../../test-support/storybook/viewport"
 import type {Sequent_Backend_Ballot_Publication} from "@/gql/graphql"
 import {IPermissions} from "@/types/keycloak"
 import {PublishList} from "./PublishList"
@@ -132,6 +133,8 @@ const meta = {
                 electionPresentation={null}
                 electionEventId={EVENT_ID}
                 electionId={args.election ? STORY_IDS.election : undefined}
+                onInitialize={() => {}}
+                initializationReportPolicy={EInitializeReportPolicy.REQUIRED}
                 canRead
                 canWrite
                 kioskModeEnabled={channel(false)}
@@ -276,4 +279,76 @@ export const WithoutReadPermission: Story = {
         expect(canvas.queryByRole("button")).toBeNull()
         expect(data.calls).toEqual([])
     },
+}
+
+/**
+ * The full toolbar at a narrow and a wide content width in a desktop window:
+ * every button stays inside the panel, and only the narrow one wraps. Nothing
+ * in the panel, the history table included, makes it wider, and the empty
+ * filter form leaves no blank line above the buttons.
+ */
+const toolbarStaysInside =
+    (buttonCount: number): Story["play"] =>
+    async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        const content = canvas.getByTestId("post-content")
+        await row(canvasElement, PUBLICATION_IDS.latest)
+        const publish = await canvas.findByRole("button", {name: "Publish Changes"})
+        const toolbar = publish.closest(".list-actions")!
+        const toolbarRow = publish.closest(".RaList-actions")!
+        for (const width of [420, 1600]) {
+            content.style.width = `${width}px`
+            await waitFor(() => {
+                const bounds = content.getBoundingClientRect()
+                const buttons = within(toolbar as HTMLElement).getAllByRole("button")
+                expect(buttons).toHaveLength(buttonCount)
+                const rects = buttons.map((button) => button.getBoundingClientRect())
+                for (const rect of rects) {
+                    expect(rect.width).toBeGreaterThan(0)
+                    expect(rect.left).toBeGreaterThanOrEqual(bounds.left - 1)
+                    expect(rect.right).toBeLessThanOrEqual(bounds.right + 1)
+                }
+                const wrapped = rects[rects.length - 1].top >= rects[0].bottom
+                expect(wrapped).toBe(width === 420)
+                expect(content.scrollWidth).toBeLessThanOrEqual(content.clientWidth + 1)
+                if (width === 1600) {
+                    expect(toolbarRow.getBoundingClientRect().height).toBeLessThan(80)
+                }
+            })
+        }
+    }
+
+const FULL_TOOLBAR_ROLES = [
+    ...ALL_ROLES,
+    IPermissions.EE_PUBLISH_COLUMNS,
+    IPermissions.EE_PUBLISH_FILTERS,
+    IPermissions.ADMIN_CEREMONY,
+    IPermissions.ELECTION_STATE_WRITE,
+    IPermissions.PUBLISH_START_VOTING,
+    IPermissions.PUBLISH_PAUSE_VOTING,
+    IPermissions.PUBLISH_STOP_VOTING,
+]
+
+const narrowPanel: NonNullable<Story["decorators"]> = [
+    (Story) => (
+        <div data-testid="post-content" style={{width: 420}}>
+            <Story />
+        </div>
+    ),
+]
+
+/** The election's toolbar, with the initialization report. */
+export const ResponsivePostActions: Story = {
+    ...atViewport(1280),
+    args: {election: true, roles: FULL_TOOLBAR_ROLES},
+    decorators: narrowPanel,
+    play: toolbarStaysInside(7),
+}
+
+/** The event's toolbar, which shares the layout but has no initialization report. */
+export const ResponsiveEventActions: Story = {
+    ...atViewport(1280),
+    args: {election: false, roles: FULL_TOOLBAR_ROLES},
+    decorators: narrowPanel,
+    play: toolbarStaysInside(6),
 }

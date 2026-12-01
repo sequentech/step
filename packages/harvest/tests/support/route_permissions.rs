@@ -85,6 +85,7 @@ const PEM: &str =
 enum Reply {
     Json(Status),
     Text(Status),
+    UnwrapFailure(&'static str),
 }
 
 /// The first backend call panicked and the catcher answered, or the route
@@ -155,6 +156,7 @@ impl Identity {
 }
 
 const UNWRAP_PATH: &str = "/configuration-package-intake/unwrap";
+const UNWRAP_ACTION_PATH: &str = "/unwrap-configuration-package";
 
 struct Case {
     identity: Identity,
@@ -197,7 +199,22 @@ impl Case {
             tokio::time::timeout(Duration::from_secs(3), request.dispatch())
                 .await
                 .map_err(|_| "no answer within 3 s".to_string())?;
-        reply(&response)
+        let shape = reply(&response)?;
+        if self.path == UNWRAP_ACTION_PATH && shape == Reply::Json(Status::Ok) {
+            let body: Value = response.into_json().await.ok_or_else(|| {
+                "unexpected unwrap action response".to_string()
+            })?;
+            return match body.get("failure").and_then(Value::as_str) {
+                Some("decrypt") if body["sha256"].is_null() => {
+                    Ok(Reply::UnwrapFailure("decrypt"))
+                }
+                Some("refused") if body["sha256"].is_null() => {
+                    Ok(Reply::UnwrapFailure("refused"))
+                }
+                _ => Err("unexpected unwrap action result".into()),
+            };
+        }
+        Ok(shape)
     }
 }
 
@@ -440,6 +457,7 @@ fn cases() -> Vec<Case> {
         // package messaging. A well-formed body with UUID tenant and document
         // passes parsing; the first backend call is the database pool.
         case!(UuidTenant, "/configuration-package-intake/unwrap", {"document_id": ELECTION_ID, "password": "synthetic-transfer-password"}, [TENANT_WRITE, USER_WRITE, ROLE_WRITE, TRUSTEE_CREATE, TRUSTEE_WRITE, ELECTION_EVENT_CREATE, MESSAGING_ACCOUNT_READ, MESSAGING_ACCOUNT_WRITE, MESSAGING_CONFIG_WRITE], BACKEND, UNAUTHORIZED),
+        case!(UuidTenant, "/unwrap-configuration-package", {"document_id": "not-a-uuid", "sealed_transfer": "synthetic-jwe"}, [TENANT_WRITE, USER_WRITE, ROLE_WRITE, TRUSTEE_CREATE, TRUSTEE_WRITE, ELECTION_EVENT_CREATE, MESSAGING_ACCOUNT_READ, MESSAGING_ACCOUNT_WRITE, MESSAGING_CONFIG_WRITE], Reply::UnwrapFailure("decrypt"), Reply::UnwrapFailure("refused")),
         case!(RosterOperator, "/get-architect-signer-roster-status", {"tenant_id": TENANT_ID}, [TENANT_WRITE, USER_WRITE, ROLE_WRITE, TRUSTEE_CREATE, TRUSTEE_WRITE, ELECTION_EVENT_CREATE], BACKEND, UNAUTHORIZED_JSON),
         case!(RosterOperator, "/get-architect-signer-roster-status", {"tenant_id": OTHER_TENANT_ID}, [TENANT_WRITE, USER_WRITE, ROLE_WRITE, TRUSTEE_CREATE, TRUSTEE_WRITE, ELECTION_EVENT_CREATE], UNAUTHORIZED_JSON, UNAUTHORIZED_JSON),
         case!(RosterOperator, "/preview-architect-signer-roster", {"tenant_id": TENANT_ID, "roster_json": roster_json, "expected_sha256": roster_sha256}, [TENANT_WRITE, USER_WRITE, ROLE_WRITE, TRUSTEE_CREATE, TRUSTEE_WRITE, ELECTION_EVENT_CREATE], FORBIDDEN_JSON, UNAUTHORIZED_JSON),
@@ -456,6 +474,7 @@ fn cases() -> Vec<Case> {
         case!(Admin, "/insert-election-event", {"tenant_id": TENANT_ID, "name": "test-event"}, [ELECTION_EVENT_CREATE], BACKEND, UNAUTHORIZED),
         // The task row is written before the permission check.
         case!(SuperAdmin, "/insert-tenant", {"slug": "test-slug"}, [TENANT_CREATE], BACKEND, BACKEND),
+        case!(Voter, "/issue-voter-credential", {"election_id": ELECTION_ID, "voter_signing_pk": "test-key"}, [CAST_VOTE], BACKEND, UNAUTHORIZED_JSON),
         case!(Admin, "/limit-access-by-countries", {"voting_countries": [], "enroll_countries": []}, [CLOUDFLARE_WRITE], BACKEND, UNAUTHORIZED_JSON),
         case!(Voter, "/list-cast-vote-messages", {"tenant_id": TENANT_ID, "election_event_id": EVENT_ID, "election_id": ELECTION_ID, "ballot_id": "test-ballot-id"}, [CAST_VOTE], BACKEND, UNAUTHORIZED_JSON),
         // Either ceremony permission is enough.
@@ -563,6 +582,7 @@ fn cases() -> Vec<Case> {
         case!(UuidTenant, "/signing-requests/<id>/check-certificate", {"chain_pem": [PEM]}, [SIGN_CLOSE_VOTING], BACKEND, Reply::Json(Status::NotFound)),
         // A certificate that doesn't parse is refused before any backend.
         case!(UuidTenant, "/signing-issuers", {"election_event_id": UUID_EVENT_ID, "pem": PEM}, [SIGNING_ISSUERS_WRITE], Reply::Json(Status::BadRequest), FORBIDDEN_JSON),
+        case!(UuidTenant, "/signing-member-keys/disable", {"user_id": USER_ID, "reason": "token lost"}, [SIGNING_CERTIFICATES_REVOKE], BACKEND, FORBIDDEN_JSON),
         case!(UuidTenant, "/staff-certificates", {"election_event_id": UUID_EVENT_ID, "user_id": USER_ID, "pem": PEM}, [SIGNING_CERTIFICATES_REGISTER], BACKEND, FORBIDDEN_JSON),
         case!(UuidTenant, "/staff-certificates/<id>/revoke", {"election_event_id": UUID_EVENT_ID, "reason": "token lost"}, [SIGNING_CERTIFICATES_REVOKE], BACKEND, FORBIDDEN_JSON),
         case!(Admin, "/submit-tally-resolution", {"election_event_id": EVENT_ID, "tally_session_id": "test-session", "resolutions": [{"contest_id": "test-contest", "selected_candidate_id": "test-candidate"}]}, [TALLY_RESOLUTION_SUBMIT], BACKEND, UNAUTHORIZED),
@@ -613,6 +633,19 @@ fn cases() -> Vec<Case> {
         case!(UuidTenant, "/signing-reports/requests", {"election_event_id": UUID_EVENT_ID}, [SIGNING_REQUESTS_READ], BACKEND, FORBIDDEN_JSON),
         case!(UuidTenant, "/signing-reports/requests", {"election_event_id": UUID_EVENT_ID}, [SIGN_GENERATE_ELECTION_RETURNS], BACKEND, FORBIDDEN_JSON),
         case!(UuidTenant, "/signing-requests/pdf-prepare", {"request_id": ELECTION_ID, "chain_pem": [PEM]}, [], BACKEND),
+        // Any signed-in member of the tenant asks whether server-held keys
+        // sign here; this server has no member key service.
+        case!(
+            UuidTenant,
+            "/signing-requests/server-held-signing",
+            {},
+            [],
+            Reply::Json(Status::Ok)
+        ),
+        // Without a member key service a server-held approval is refused
+        // before any backend; with one, the request's own sign permission
+        // and the member's recent step-up are checked once it is read.
+        case!(UuidTenant, "/signing-requests/approve-server-held", {"request_id": ELECTION_ID}, [], FORBIDDEN_JSON),
     ]
 }
 

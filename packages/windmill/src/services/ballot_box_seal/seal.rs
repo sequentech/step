@@ -1189,6 +1189,7 @@ mod tests {
             ballot_style_hash: seed.to_string(),
             voter_signing_pk: None,
             voter_ballot_signature: None,
+            voter_credential: None,
         })
         .unwrap();
         let ballot_id = computed_ballot_id(&content, SINGLE).unwrap();

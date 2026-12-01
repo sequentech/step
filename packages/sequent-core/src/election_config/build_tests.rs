@@ -226,6 +226,126 @@ fn a_column_becomes_a_nested_field() {
 }
 
 #[test]
+fn a_built_event_has_capture_deterrents_unless_its_row_says_otherwise() {
+    let bundle = built(&sound());
+    assert_eq!(
+        bundle.export["election_event"]["presentation"]
+            ["screen_capture_policy"],
+        json!("warn-and-mask")
+    );
+
+    let bundle = built(&with_sheet(
+        "ElectionEvent",
+        vec![
+            vec![
+                text("external_id"),
+                text("presentation.i18n.en.name"),
+                text("presentation.screen_capture_policy"),
+            ],
+            vec![
+                text("union-2027"),
+                text("Union Election 2027"),
+                text("disabled"),
+            ],
+        ],
+    ));
+    assert_eq!(
+        bundle.export["election_event"]["presentation"]
+            ["screen_capture_policy"],
+        json!("disabled")
+    );
+}
+
+#[test]
+fn an_existing_event_keeps_its_screen_capture_policy_or_its_absence() {
+    let templates = TemplateSet::builtin().unwrap();
+    for (named, expected) in [
+        (
+            json!({"screen_capture_policy": "disabled"}),
+            json!("disabled"),
+        ),
+        (json!({"screen_capture_policy": "warn"}), json!("warn")),
+        (json!({}), Value::Null),
+    ] {
+        let bundle = build(
+            &sound(),
+            &templates,
+            &BuildOptions {
+                base_export: Some(
+                    json!({"election_event": {"presentation": named}}),
+                ),
+                ..BuildOptions::default()
+            },
+            &Sources::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            event_presentation(&bundle)["screen_capture_policy"],
+            expected,
+            "{named}"
+        );
+    }
+
+    // Written from a reopened event before its row named the policy: no
+    // base export and no column, but the event it came from is named.
+    let bundle = built(&with_source_event_marker(None));
+    assert_eq!(
+        event_presentation(&bundle)["screen_capture_policy"],
+        Value::Null
+    );
+    let bundle = built(&with_source_event_marker(Some((
+        "election_event.presentation.screen_capture_policy",
+        "warn",
+    ))));
+    assert_eq!(
+        event_presentation(&bundle)["screen_capture_policy"],
+        json!("warn")
+    );
+}
+
+#[test]
+fn only_a_new_event_that_names_no_screen_capture_policy_gets_the_default() {
+    let mut event = Map::new();
+    default_screen_capture_policy(&mut event, &EventOrigin::New);
+    assert_eq!(
+        event["presentation"],
+        json!({"screen_capture_policy": "warn-and-mask"})
+    );
+
+    for named in [json!(null), json!(""), json!("  ")] {
+        let mut event = Map::from_iter([(
+            "presentation".to_string(),
+            json!({"screen_capture_policy": named}),
+        )]);
+        default_screen_capture_policy(&mut event, &EventOrigin::New);
+        assert_eq!(
+            event["presentation"]["screen_capture_policy"],
+            json!("warn-and-mask"),
+            "{named}"
+        );
+    }
+
+    let mut event = Map::from_iter([(
+        "presentation".to_string(),
+        json!({"screen_capture_policy": "warn"}),
+    )]);
+    default_screen_capture_policy(&mut event, &EventOrigin::New);
+    assert_eq!(
+        event["presentation"]["screen_capture_policy"],
+        json!("warn")
+    );
+
+    let mut event = Map::from_iter([("presentation".to_string(), json!({}))]);
+    default_screen_capture_policy(&mut event, &EventOrigin::Existing(None));
+    assert_eq!(event["presentation"], json!({}));
+
+    let mut event =
+        Map::from_iter([("presentation".to_string(), json!("not an object"))]);
+    default_screen_capture_policy(&mut event, &EventOrigin::New);
+    assert_eq!(event["presentation"], json!("not an object"));
+}
+
+#[test]
 fn a_control_column_is_consumed_rather_than_merged() {
     // `election.external_id` names a reference; it must not become a field called
     // `external_id` on an object called `election`.
@@ -1247,6 +1367,50 @@ fn two_voters_may_not_share_a_username() {
         vec![text("m-1001"), text("area-south")],
     ]));
     assert!(has_error_saying(&report, "already used by row 2"));
+}
+
+#[test]
+fn a_username_used_again_names_the_row_that_used_it_first_every_time() {
+    let report = refused(&with_voters(vec![
+        vec![text("username"), text("area.external_id")],
+        vec![text("m-1001"), text("area-north")],
+        vec![text("m-1002"), text("area-south")],
+        vec![text("m-1001"), text("area-south")],
+        vec![text("m-1003"), text("area-north")],
+        vec![text("m-1002"), text("area-north")],
+        vec![text("m-1001"), text("area-north")],
+    ]));
+    let duplicates: Vec<&str> = report
+        .errors()
+        .filter(|problem| problem.code == Code::DuplicateId)
+        .map(|problem| problem.message.as_str())
+        .collect();
+    assert_eq!(
+        duplicates,
+        vec![
+            "username 'm-1001' is already used by row 2",
+            "username 'm-1002' is already used by row 3",
+            "username 'm-1001' is already used by row 2",
+        ]
+    );
+}
+
+#[test]
+fn voters_keep_the_sheet_order_in_the_census() {
+    let bundle = built(&with_voters(vec![
+        vec![text("username"), text("area.external_id")],
+        vec![text("m-3"), text("area-north")],
+        vec![text("m-1"), text("area-south")],
+        vec![text("m-2"), text("area-north")],
+    ]));
+    let username = bundle.voters.column("username").expect("username");
+    let usernames: Vec<&str> = bundle
+        .voters
+        .rows
+        .iter()
+        .map(|row| row[username].as_str())
+        .collect();
+    assert_eq!(usernames, vec!["m-3", "m-1", "m-2"]);
 }
 
 #[test]
@@ -5077,6 +5241,73 @@ fn a_blank_or_null_parameter_keeps_an_existing_events_mode() {
             );
         }
     }
+}
+
+// -- contest encryption policy --------------------------------------------
+
+/// The policy every ballot style of `bundle` carries, as the publication
+/// builder writes it.
+fn ballot_style_policies(
+    bundle: &Bundle,
+) -> Vec<Option<crate::ballot::ContestEncryptionPolicy>> {
+    use crate::election_config::preview::{
+        preview_publication, PreviewOptions,
+    };
+    let preview = preview_publication(bundle, &PreviewOptions::default())
+        .unwrap_or_else(|report| panic!("expected a preview, got:\n{report}"));
+    assert!(!preview.ballot_styles.is_empty());
+    preview
+        .ballot_styles
+        .iter()
+        .map(|style| {
+            style.election_event_presentation.as_ref().and_then(
+                |presentation| presentation.contest_encryption_policy.clone(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn an_event_that_names_no_contest_encryption_policy_encrypts_contests_apart() {
+    use crate::ballot::ContestEncryptionPolicy;
+
+    let bundle = built(&sound());
+    assert_eq!(
+        event_presentation(&bundle)["contest_encryption_policy"],
+        json!("single-contest")
+    );
+    assert!(
+        ballot_style_policies(&bundle)
+            .iter()
+            .all(|policy| *policy
+                == Some(ContestEncryptionPolicy::SINGLE_CONTEST))
+    );
+}
+
+#[test]
+fn a_multiple_contests_policy_in_a_continued_presentation_reaches_every_ballot_style(
+) {
+    use crate::ballot::ContestEncryptionPolicy;
+
+    // A workbook carries a presentation longer than a cell can hold in
+    // `presentation` and the `presentation+` columns after it.
+    let whole = r#"{"theme": "dark", "contest_encryption_policy": "multiple-contests"}"#;
+    let (head, tail) = whole.split_at(whole.find("multiple").unwrap());
+    let bundle = built(&with_event_columns(vec![
+        ("presentation", text(head)),
+        ("presentation+", text(tail)),
+    ]));
+
+    let presentation = event_presentation(&bundle);
+    assert_eq!(
+        presentation["contest_encryption_policy"],
+        json!("multiple-contests")
+    );
+    assert_eq!(presentation["theme"], json!("dark"));
+    assert!(ballot_style_policies(&bundle)
+        .iter()
+        .all(|policy| *policy
+            == Some(ContestEncryptionPolicy::MULTIPLE_CONTESTS)));
 }
 
 // -- what a pseudonymous default brings with it ---------------------------

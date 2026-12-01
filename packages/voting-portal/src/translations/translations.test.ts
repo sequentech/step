@@ -62,6 +62,14 @@ describe.each(languages)("%s voting portal catalogue", (language) => {
         expect(untranslated).toEqual([])
     })
 
+    it("translates the screen-capture notice, reminders, watermark and cover", () => {
+        const local = new Map(leaves(translated.captureProtection as Tree))
+        const untranslated = leaves(english.captureProtection as Tree)
+            .filter(([key, value]) => !local.get(key) || local.get(key) === value)
+            .map(([key]) => key)
+        expect(untranslated).toEqual([])
+    })
+
     it("translates the ballot locator's Logs tab", () => {
         const tabs = (translated.ballotLocator as Tree).tabs as Tree
         const englishTabs = (english.ballotLocator as Tree).tabs as Tree

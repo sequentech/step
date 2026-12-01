@@ -1108,6 +1108,7 @@ const dutchTranslation: TranslationType = {
                     expired: "Handtekeningverzoek verlopen voor {{action}}",
                     rejected: "Handtekening geweigerd",
                     progress: "({{approved}} van {{required}})",
+                    reference: "referentie {{reference}}",
                 },
             },
             scheduledOutcome: {
@@ -1405,7 +1406,7 @@ const dutchTranslation: TranslationType = {
                 sealed: "De stemming is gesloten om {{closed}}. De stembussen zijn verzegeld: er kan geen stembiljet meer worden toegevoegd, gewijzigd of verwijderd.",
                 failed: "De stemming is gesloten om {{closed}}. Een stembus kon niet worden verzegeld: deze blijft vergrendeld en het incident staat in de logs.",
                 closedBySignatures:
-                    "Gesloten door {{names}} met hun certificaten, ondertekeningscode {{code}}.",
+                    "Gesloten met de handtekeningen van {{names}}, ondertekeningscode {{code}}.",
                 closedByUser: "Gesloten door {{username}}.",
                 closedBySchedule: "Gesloten door de geplande sluiting van de stemming.",
                 column: {
@@ -1685,6 +1686,15 @@ const dutchTranslation: TranslationType = {
                             "Geüploade opnamen, of de stem van de browser waar er geen is",
                     },
                 },
+                screenCapturePolicy: {
+                    policyLabel: "Maatregelen tegen schermopnames",
+                    options: {
+                        "disabled": "Geen",
+                        "warn": "Melding, herinneringen en watermerk",
+                        "warn-and-mask":
+                            "Melding, herinneringen en watermerk; het stembiljet wordt afgedekt als het venster niet in gebruik is en wordt niet afgedrukt",
+                    },
+                },
                 showCastVoteLogs: {
                     policyLabel: "Logboeken stemmen tonen",
                     options: {
@@ -1800,6 +1810,7 @@ const dutchTranslation: TranslationType = {
                     "policyLabel": "Ondertekeningsbeleid kiezer",
                     "no-signature": "Geen handtekening",
                     "with-signature": "Met handtekening",
+                    "with-credential": "Met handtekening en kiezersreferentie",
                 },
                 receiptsPolicy: {
                     "policyLabel": "Ontvangstbewijzen ondertekend door de stembus",
@@ -2593,6 +2604,7 @@ const dutchTranslation: TranslationType = {
                 "tally-results-read": "Telresultaten Lezen",
                 "publish-read": "Publicatie Lezen",
                 "publish-write": "Publicatie Bewerken",
+                "publish-election-write": "Een Verkiezing Publiceren",
                 "publish-results-read": "Resultatenpublicatie Lezen",
                 "publish-results-write": "Resultatenpublicatie Bewerken",
                 "logs-read": "Logs Lezen",
@@ -3277,7 +3289,7 @@ const dutchTranslation: TranslationType = {
                 sealedTwo:
                     "Bewaar twee kopieën van uw <strong>bewaringsbestand</strong> op verschillende veilige plaatsen.",
                 sealedThree:
-                    "<strong>Upload</strong> het bestand weer en meld u opnieuw aan met uw wachtwoord en de code van uw authenticator; uw trusteeserver opent de sleutels en maakt een ondertekend bewijs van bewaring. Voltooi een eventueel vereiste goedkeuringshandtekening.",
+                    "<strong>Upload</strong> het bestand weer en meld u opnieuw aan met uw tweede factor; uw trusteeserver opent de sleutels en maakt een ondertekend bewijs van bewaring. Voltooi een eventueel vereiste goedkeuringshandtekening.",
             },
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
@@ -3309,9 +3321,9 @@ const dutchTranslation: TranslationType = {
             },
             serverCustody: {
                 stepUpRedirect:
-                    "U wordt doorgestuurd om opnieuw aan te melden met uw wachtwoord en authenticator…",
+                    "U wordt doorgestuurd om opnieuw aan te melden met uw tweede factor…",
                 stepUpRequired:
-                    "Meld u opnieuw aan met uw wachtwoord en authenticator om uw bewaringsbestand te openen.",
+                    "Meld u opnieuw aan met uw tweede factor om uw bewaringsbestand te openen.",
                 signInAgain:
                     "Met uw aanmelding kan uw bewaringsbestand niet meer worden geopend. Meld u opnieuw aan om verder te gaan.",
                 signInAgainButton: "Opnieuw aanmelden",
@@ -3330,11 +3342,11 @@ const dutchTranslation: TranslationType = {
                 sealedKeysPending:
                     "Uw bewaringsbestand wordt nog voorbereid. Probeer het over een minuut opnieuw.",
                 sealedDownloadInstructions:
-                    "Dit bewaringsbestand bevat de sleutels van uw trustee, versleuteld door de HSM van het platform. Zonder die HSM en uw aanmelding met wachtwoord en authenticator is het onbruikbaar. Bewaar twee kopieën op verschillende veilige plaatsen; zonder dit bestand kan uw trustee niet aan een telling deelnemen.",
+                    "Dit bewaringsbestand bevat de sleutels van uw trustee, versleuteld door de HSM van het platform. Zonder die HSM en uw aanmelding met de tweede factor is het onbruikbaar. Bewaar twee kopieën op verschillende veilige plaatsen; zonder dit bestand kan uw trustee niet aan een telling deelnemen.",
                 sealedUploadInstructions:
-                    "Upload uw opgeslagen bewaringsbestand. U meldt zich opnieuw aan met uw wachtwoord en authenticator; daarna opent het platform het bestand en bevestigt het uw bewaring.",
+                    "Upload uw opgeslagen bewaringsbestand. U meldt zich opnieuw aan met uw tweede factor; daarna opent het platform het bestand en bevestigt het uw bewaring.",
                 sealedTallyInstructions:
-                    "Upload het bewaringsbestand dat u tijdens de sleutelceremonie hebt bewaard. U meldt zich opnieuw aan met uw wachtwoord en authenticator; daarna opent het platform het bestand voor deze telling.",
+                    "Upload het bewaringsbestand dat u tijdens de sleutelceremonie hebt bewaard. U meldt zich opnieuw aan met uw tweede factor; daarna opent het platform het bestand voor deze telling.",
                 recoveryInstructions:
                     "Als u deze verkiezing hebt geïmporteerd of het opgeslagen bestand kwijt bent, download dan hier het huidige bewaringsbestand. Sla het op en upload het hieronder.",
                 fileFormat: "Ondersteund formaat: JSON",
@@ -3940,7 +3952,7 @@ const dutchTranslation: TranslationType = {
                 error_preview: "Fout bij voorbeeldweergave publicatie",
                 diff: "Het weergeven van alle wijzigingen kan de pagina traag maken. Weet u zeker dat u wilt doorgaan?",
                 confirmation:
-                    "De actie die u gaat uitvoeren is gevoelig en vereist bevestiging. Voer uw wachtwoord in om door te gaan met {{action}}.",
+                    "De actie die u gaat uitvoeren is gevoelig en vereist bevestiging. Meld u opnieuw aan met uw tweede factor om door te gaan met {{action}}.",
                 stopSealNotYet:
                     "U staat op het punt de stemperiode te stoppen. {{holding}} Weet u zeker dat u wilt doorgaan?",
                 sealHolding_one:
@@ -4402,6 +4414,7 @@ const dutchTranslation: TranslationType = {
                     title: "Hier staat niets",
                     text: "Inschrijvingen met deze status verschijnen hier. Probeer een andere zoekopdracht of status.",
                 },
+                reference: "Referentie {{reference}}",
                 searchHelp:
                     "Een naam, e-mailadres of identiteitsnummer, of de ondersteuningsreferentie die de kiezer kreeg, zoals Q5KW-8RFX.",
                 referenceError: "De ondersteuningsreferentie kon niet worden opgezocht.",
@@ -4507,6 +4520,9 @@ const dutchTranslation: TranslationType = {
                 compareJoint:
                     "Bij rijbewijzen, zeemansboekjes en door de scanner gelezen paspoorten worden voornaam en tweede naam samen vergeleken.",
                 applicationId: "Aanvraag-ID",
+                supportReference: "Ondersteuningsreferentie",
+                enrolledVoter: "Ingeschreven kiezer",
+                openVoter: "Deze kiezer tonen op het tabblad Kiezers",
                 copy: "Kopiëren",
                 copied: "Gekopieerd",
                 approve: "Inschrijving goedkeuren",
@@ -4546,6 +4562,8 @@ const dutchTranslation: TranslationType = {
                     "no-matching-voter": "Geen overeenkomende kiezer",
                     "voter-already-approved": "Al goedgekeurd",
                     "EMAIL_IN_USE": "E-mail gebruikt door een andere kiezer",
+                    "PHONE_IN_USE": "Telefoon gebruikt door een andere kiezer",
+                    "PASSPORT_IN_USE": "Paspoort gebruikt door een andere kiezer",
                     "other": "Anders",
                 },
                 hint: {
@@ -5435,7 +5453,7 @@ const dutchTranslation: TranslationType = {
                 register: "Mijn ondertekeningssleutel registreren",
                 phase: {
                     "setup-available":
-                        "Stel uw ondertekeningssleutel voor deze post in. Verifieer eerst uw wachtwoord en eenmalige code.",
+                        "Stel uw ondertekeningssleutel voor deze post in. Verifieer eerst uw tweede factor.",
                     "waiting-for-setup-gold":
                         "Ga verder met aanmelden om uw identiteit voor deze instelling te verifiëren.",
                     "setup-confirmation-required":
@@ -5811,7 +5829,8 @@ const dutchTranslation: TranslationType = {
                 "rule-changed": "De ondertekeningsregel van de actie is gewijzigd",
                 "payload-changed": "Wat het ondertekent, is gewijzigd",
                 "superseded": "Een nieuwer verzoek heeft het vervangen",
-                "certificate-revoked": "Een certificaat waarmee het is ondertekend, is ingetrokken",
+                "certificate-revoked":
+                    "Een certificaat of sleutel waarmee het is ondertekend, is ingetrokken",
             },
             panel: {
                 rulePost:
@@ -6082,6 +6101,7 @@ const dutchTranslation: TranslationType = {
                 off: "Uit",
                 openRequest: "Het ondertekeningsverzoek openen",
                 downloadSigned: "Ondertekende pdf downloaden",
+                downloadReportPdf: "Rapport als pdf downloaden",
                 print: "Afdrukken",
                 transmit: "Resultaten verzenden",
                 sendTo: "Verzenden naar {{count}} bestemmingen",
@@ -6107,6 +6127,11 @@ const dutchTranslation: TranslationType = {
                 loadError:
                     "De verzoeken die op handtekeningen wachten, konden niet worden geladen.",
                 signedByYou: "Door u ondertekend",
+                open: "Openen",
+                postNotice:
+                    "{{action}} wacht op handtekeningen ({{count}} van {{total}}, code {{code}}).",
+                postNoticeSigned:
+                    "{{action}} wacht op de andere handtekeningen ({{count}} van {{total}}, code {{code}}). U hebt ondertekend.",
             },
             notes: {
                 afterApproval: "Na goedkeuring",
@@ -6646,11 +6671,16 @@ const dutchTranslation: TranslationType = {
         messaging: {
             providerChoice: {
                 accountsSimulated:
-                    "Accounts met het label Simulatieprovider versturen gesimuleerde berichten.",
-                fake: "Simulatieprovider",
-                useFake: "Gebruik de simulatieprovider",
-                useReal: "Gebruik de echte provider",
-                forced: "Deze implementatie simuleert alle berichten",
+                    "Accounts met het label Lokale provider versturen gesimuleerde berichten.",
+                local: "Lokale provider",
+                real: "Echte provider",
+                useLocal: "Gebruik de lokale provider",
+                forced: "Deze implementatie is ingesteld om alle berichten via de lokale provider te versturen.",
+                forcedChannel: "Deze implementatie gebruikt de lokale provider voor dit kanaal",
+                accountSelected: "Dit account is ingesteld om de lokale provider te gebruiken.",
+                forcedChannels: "Deze implementatie gebruikt de lokale provider voor {{channels}}.",
+                statusUnavailable:
+                    "Er kon niet worden gecontroleerd of deze implementatie de lokale provider vereist.",
                 switchNeedsCredentials: "Voor de overstap zijn inloggegevens nodig",
                 keepCurrent: "Huidige provider behouden",
             },
@@ -6704,7 +6734,7 @@ const dutchTranslation: TranslationType = {
                 NEEDS_APPROVED_TEMPLATE: "Goedgekeurde sjabloon nodig",
                 UNSUPPORTED_PROVIDER: "Niet-ondersteunde provider: vervang dit account",
                 CALLBACK_NOT_CONFIGURED: "Callbackadres niet ingesteld",
-                FAKE_PROVIDER_NOT_CONFIGURED: "Deze implementatie heeft geen nepprovider",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Deze implementatie heeft geen lokale provider",
                 REPORT_CREDENTIALS_MISSING: "Inloggegevens voor rapporten niet gegenereerd",
             },
             readiness: {
@@ -6911,6 +6941,8 @@ const dutchTranslation: TranslationType = {
                 },
             },
             reason: {
+                REAL_CREDENTIALS_CHECK:
+                    "Echte inloggegevens kunnen alleen bij de echte provider worden gecontroleerd",
                 CANDIDATE_REFUSED:
                     "De nieuwe inloggegevens maakten geen verbinding: de vorige blijven in gebruik",
                 ACCOUNT_IN_USE:
@@ -6925,7 +6957,7 @@ const dutchTranslation: TranslationType = {
                 NOT_SUBSCRIBED: "De app is niet geabonneerd op de pagina",
                 NUMBER_STATUS_NOT_READ: "De status van het nummer kon niet worden gelezen",
                 CALLBACK_NOT_CONFIGURED: "Callbackadres niet ingesteld",
-                FAKE_PROVIDER_NOT_CONFIGURED: "Deze implementatie heeft geen nepprovider",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Deze implementatie heeft geen lokale provider",
                 UNSUPPORTED_PROVIDER: "Niet-ondersteunde provider: vervang dit account",
                 CREDENTIALS_FOLLOW_ENDPOINT:
                     "Voer de inloggegevens opnieuw in voor het nieuwe adres",
@@ -7380,7 +7412,7 @@ const dutchTranslation: TranslationType = {
             accountsTab: "Verzendaccounts",
             tabsLabel: "Onderdelen van berichten",
             description:
-                "Berichten die de demoprovider van deze ontwikkelomgeving ontving, zoals de apps van de kiezers ze zouden tonen. Geen ervan heeft een echte kiezer bereikt. Dit tabblad verschijnt alleen waar de routes van de demoprovider zijn ingeschakeld.",
+                "Bekijk de berichten die de lokale provider heeft ontvangen zoals kiezers ze zouden zien. De bezorging wordt gesimuleerd.",
             modeLabel: "Berichten tonen van",
             all: "Alle",
             refresh: "Vernieuwen",
@@ -7421,7 +7453,7 @@ const dutchTranslation: TranslationType = {
                 copied: "Code gekopieerd",
                 copyFailed: "De code kon niet worden gekopieerd",
                 truncated:
-                    "Ingekort: de demoprovider bewaart alleen de eerste 64 KiB van elk veld.",
+                    "Ingekort: de lokale provider bewaart alleen de eerste 64 KiB van elk veld.",
             },
             chat: {
                 phone: "{{channel}} op een telefoon",
@@ -7453,7 +7485,7 @@ const dutchTranslation: TranslationType = {
                 noContent: "Deze e-mail heeft geen inhoud.",
                 loading: "E-mail laden…",
                 loadError:
-                    "De HTML van de e-mail kon niet worden gelezen: de demoprovider bewaart hem misschien niet meer.",
+                    "De HTML van de e-mail kon niet worden gelezen: de lokale provider bewaart hem misschien niet meer.",
             },
             reason: {
                 SEVERAL_ACCOUNTS: "Meerdere accounts gebruiken deze afzender",

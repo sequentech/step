@@ -42,6 +42,9 @@ export type ProblemCode =
     | "untrusted_signer"
     | "not_approved"
     | "rollback"
+    | "password_required"
+    | "wrong_password"
+    | "unsupported_encryption"
     | (string & {})
 
 export interface Problem {

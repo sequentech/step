@@ -115,7 +115,7 @@ export const PublishGenerate: React.FC<TPublishGenerate> = ({
         showPublishButtonBack,
         showPublishColumns,
         showPublishFilters,
-    } = usePublishPermissions()
+    } = usePublishPermissions(publishType)
 
     const onPreviewClick = () => {
         if (ballotPublicationId) {

@@ -60,7 +60,9 @@ class MessagingMessagesTest {
                   "messageOtp.messenger.scanStep3",
                   "messageOtp.messenger.getStarted",
                   "messaging.number.SMS",
-                  "messaging.email.account",
+                  "messaging.email.label",
+                  "messaging.email.help",
+                  "messaging.email.invalid",
                   "forgotPassword.success.contact.message",
                   "newPassword.success.neutral.message",
                   "messaging.channelChoice.label",
@@ -136,7 +138,10 @@ class MessagingMessagesTest {
         english.getProperty("forgotPassword.success.contact.message"));
   }
 
-  /** No "another way", no picker, no linking word and no notice preference in any language. */
+  /**
+   * No "another way", no picker, no linking word, no notice preference and no account-only email in
+   * any language.
+   */
   @Test
   void removedTextsAreGoneEverywhere() throws IOException {
     for (String language : LANGUAGES) {
@@ -146,6 +151,7 @@ class MessagingMessagesTest {
                 || key.startsWith("messageOtp.choose.")
                 || key.equals("messageOtp.messenger.word")
                 || key.equals("messaging.noticeChannel")
+                || key.equals("messaging.email.account")
                 || key.equals("forgotPassword.success.channel.message"),
             language + ": " + key);
       }

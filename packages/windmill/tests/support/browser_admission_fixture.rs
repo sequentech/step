@@ -123,6 +123,7 @@ pub(super) fn fixture(tenant: &str) -> Fixture {
         ballot_design_digest_algorithm: Default::default(),
         ballot_designs: vec![],
         reports: vec![],
+        companion_events: Vec::new(),
     };
     let manifest = Manifest {
         format: ManifestFormat::V1,

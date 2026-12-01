@@ -4,6 +4,7 @@
 
 pub mod admin_public_key;
 pub mod application;
+pub mod application_post;
 pub mod approval_matrix;
 pub mod audit_log;
 pub mod audit_log_export;
@@ -110,6 +111,7 @@ pub mod trustee_updates;
 pub mod users;
 pub mod vault;
 pub mod vote_privacy;
+pub mod voter_credentials;
 pub mod voter_secret_attributes;
 pub mod voting_status;
 pub mod weight_batches;

@@ -319,6 +319,7 @@ pub(crate) fn cast_vote_error_response(
         ),
         CastVoteError::BallotVoterSignatureFailed(_)
         | CastVoteError::BallotVoterSignatureRequired
+        | CastVoteError::BallotVoterCredentialFailed(_)
         | CastVoteError::BallotStyleMismatch(_)
         | CastVoteError::BallotNotReceived
         | CastVoteError::BallotCastSignatureRequired

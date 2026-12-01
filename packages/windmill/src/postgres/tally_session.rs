@@ -517,6 +517,8 @@ pub async fn get_tally_sessions_by_election_id(
     Ok(tally_sessions)
 }
 
+/// Sets the session's execution status, and whether its execution
+/// completed.
 #[instrument(err, skip_all)]
 pub async fn update_tally_session_status(
     hasura_transaction: &Transaction<'_>,
@@ -555,11 +557,12 @@ pub async fn update_tally_session_status(
             ],
         )
         .await
-        .map_err(|err| anyhow!("Error running query update tally sesstion status: {err}"))?;
+        .context("Error running the update_tally_session_status query")?;
 
     Ok(())
 }
 
+/// Marks the session's post-tally task completed.
 #[instrument(err, skip_all)]
 pub async fn set_post_tally_task_completed(
     hasura_transaction: &Transaction<'_>,
@@ -592,11 +595,13 @@ pub async fn set_post_tally_task_completed(
             ],
         )
         .await
-        .map_err(|err| anyhow!("Error running query update tally sesstion status: {err}"))?;
+        .context("Error running the set_post_tally_task_completed query")?;
 
     Ok(())
 }
 
+/// Marks the session's execution completed with `execution_status`, and
+/// its post-tally task as not completed yet.
 #[instrument(err, skip_all)]
 pub async fn set_tally_session_completed(
     hasura_transaction: &Transaction<'_>,
@@ -633,7 +638,7 @@ pub async fn set_tally_session_completed(
             ],
         )
         .await
-        .map_err(|err| anyhow!("Error running query update tally sesstion status: {err}"))?;
+        .context("Error running the set_tally_session_completed query")?;
 
     Ok(())
 }

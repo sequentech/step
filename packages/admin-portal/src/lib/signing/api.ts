@@ -14,7 +14,7 @@
 //            POST /signing-requests/get. `panel` = ISigningPanelData: the
 //            ISigningRequestPanel {request, rule, count, signers, document_url};
 //            signers are {user_id, username, display_name, title, is_you,
-//            status, signed_at, certificate_cn}
+//            status, signed_at, certificate_cn, member_key_id}
 //            plus the optional election_name, area_name, document_name,
 //            document_pages, details [{key, label?, value}], and time_zone
 //            (the election event's primary IANA zone from its
@@ -31,8 +31,9 @@
 //            payload_signature_b64: String!, document_signature_b64: String,
 //            pdf_cms_b64: String, revision: Int): {status: String!, count: Int!, required: Int!}
 //   mutation signingApproveServerHeld(request_id: uuid!): {status: String!, count: Int!, required: Int!}
-//            Signs with the signer's server-held key; the token must come from a
-//            sign-in with password and authenticator at most five minutes old.
+//            Signs with the signer's server-held key, and a document by its
+//            SHA-256; the token must come from a gold-mfa step-up sign-in at
+//            most five minutes old.
 //   query    signingServerHeldSigning: {availability: String!} ("available" | "not-configured")
 //   mutation signingOpenFailure(request_id: uuid!, file_name: String!, reason: String!): {request_id: uuid!}
 //            reason = CertificateOpenFailure (wrong-password | unreadable | no-key).
@@ -54,7 +55,7 @@
 //   stale-revision   (409) the prepared PDF revision is stale: the only case prepared again
 //   forbidden        (403) the permission is missing, or the server holds no signers' keys
 //   invalid          (400) with `reason` fresh-login: the sign-in is too old for a
-//                    server-held signature, or wasn't made with an authenticator
+//                    server-held signature, or wasn't a gold-mfa step-up
 //   not-found (404), invalid (400), conflict (409), locked-down (409): shown as a failure
 // A 409 without a code counts as stale-revision.
 //
@@ -167,7 +168,7 @@ export interface ISigningApi {
     fetchDocument(url: string): Promise<Uint8Array<ArrayBuffer>>
     /** Whether this server signs with signers' server-held keys; asked once. */
     serverHeldSigning?(): Promise<ServerHeldSigningAvailability>
-    /** Signs an action without a document with the signer's server-held key. */
+    /** Signs with the signer's server-held key: an action without a document, or a PDF's SHA-256. */
     approveServerHeld?(requestId: string): Promise<IApproveSigningRequestOutput>
 }
 
@@ -186,7 +187,7 @@ export enum SigningApiErrorKind {
     /** The request no longer waits for signatures. */
     Closed = "closed",
     Forbidden = "forbidden",
-    /** The sign-in is too old, or without an authenticator, for a server-held signature. */
+    /** The sign-in is too old, or not a gold-mfa step-up, for a server-held signature. */
     FreshLogin = "fresh-login",
     Other = "other",
 }

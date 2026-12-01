@@ -57,6 +57,11 @@ pub mod branding;
 pub mod canonical;
 pub mod census_csv;
 
+/// Companion events a signed configuration declares beside its own: the
+/// final test of the official event. Ungated: the plan, the manifest and
+/// the importer share the value space.
+pub mod companion;
+
 /// A ballot design's digest, the same before and after an import. Needs
 /// `sha2`, which `default_features` brings; windmill computes it at
 /// publication with the same function.
@@ -182,6 +187,9 @@ pub mod render;
     feature = "election_config_archive"
 ))]
 pub mod historical;
+
+#[cfg(feature = "election_config_templates")]
+mod historical_locations;
 pub mod report;
 pub mod schema;
 pub mod sheet;
@@ -228,6 +236,10 @@ pub mod xlsx;
 /// carries the spreadsheet library at all can go both ways with it.
 #[cfg(feature = "election_config_xlsx")]
 pub mod xlsx_write;
+
+/// Opening an `.xlsx` saved with a password, before it is read.
+#[cfg(feature = "election_config_xlsx")]
+pub mod xlsx_password;
 
 /// Reading a workbook back as a plan — the inverse of `architect::to_workbook`.
 #[cfg(feature = "election_config_templates")]

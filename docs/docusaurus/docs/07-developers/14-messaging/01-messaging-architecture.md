@@ -50,7 +50,7 @@ from outside, and they reach harvest only through the
 | `harvest/src/routes/messaging.rs` | Internal Keycloak routes, account actions and the relayed callback route |
 | `harvest/src/routes/messaging_insights.rs` | Event statistics, voter counts and recount, audience preview, monthly volumes and the support reference search |
 | `harvest/src/services/otp_capacity.rs` | The places and budgets of the sends Keycloak asks for |
-| `harvest/src/routes/fake_provider.rs` | Development only: the [fake provider routes](03-messaging-development.md#fake-provider-routes), mounted only by `MESSAGING_FAKE_PROVIDER_ROUTES` |
+| `harvest/src/routes/fake_provider.rs` | Development only: the [local provider routes](03-messaging-development.md#fake-provider-routes), mounted only by `MESSAGING_FAKE_PROVIDER_ROUTES` |
 | `keycloak-extensions/message-otp-authenticator/.../messaging` | The `messageSender` SPI and its `harvest` implementation |
 
 Keycloak stays the authority on codes: it generates, expires, counts
@@ -222,7 +222,7 @@ Hasura verifies their tokens.
 | Permission | Reaches |
 |---|---|
 | `messaging-account-read` | The account list, with `credentials` holding only when each credential was last replaced (never a value), and without `webhook_key` |
-| `messaging-account-write` | Account actions: upsert (with the credentials typed with it), credentials, check, test, delete, callback URL, `messaging_account_change_impact`; and, only where the fake provider routes are mounted, `messaging_fake_provider_messages`, `messaging_fake_provider_message` and `messaging_fake_provider_get_started` |
+| `messaging-account-write` | Account actions: upsert (with the credentials typed with it), credentials, check, test, delete, callback URL, `messaging_account_change_impact`; and, only where the local provider routes are mounted, `messaging_fake_provider_messages`, `messaging_fake_provider_message` and `messaging_fake_provider_get_started` |
 | `messaging-config-read` | The event configuration, `message` (including `logical_key`, to tell a message's latest attempt), the safe `messaging_account` columns and `messaging_callback_status`, for the event tab, Send Notification, Logs and the voter drawer; the actions `messaging_event_stats`, `messaging_voter_counts`, `messaging_recount_voters` and `messaging_audience_preview` |
 | `messaging-account-read` or `messaging-config-read` | `messaging_monthly_volumes` |
 | `messaging-config-write` | `update_event_messaging_config` |
@@ -713,7 +713,7 @@ marked as such.
 | `--spi-message-sender-harvest-timeout-seconds` | Keycloak | How long Keycloak waits for harvest, 10 s by default. Harvest answers within 8 s; keep it above that |
 | `reconcile_messages_interval` | beat | Seconds between reconciliation passes, 60 by default |
 | `MESSAGING_VOTER_RECOUNT_TIMEOUT_SECS` | windmill | Statement timeout of a voter recount, 600 by default |
-| `MESSAGING_FAKE_PROVIDER_ROUTES` | harvest | `ENABLED` mounts the internal [fake provider routes](03-messaging-development.md#fake-provider-routes). Defaults to `DISABLED` |
+| `MESSAGING_FAKE_PROVIDER_ROUTES` | harvest | `ENABLED` mounts the internal [local provider routes](03-messaging-development.md#fake-provider-routes). Defaults to `DISABLED` |
 
 Real accounts use their saved API address or the provider's default.
 Simulator accounts resolve the deployment URL at send and check time.
