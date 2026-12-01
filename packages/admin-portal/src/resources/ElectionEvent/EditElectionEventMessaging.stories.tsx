@@ -467,6 +467,25 @@ const channelRow = async (canvasElement: HTMLElement, channel: EMessageChannel) 
 const purposeSwitch = (row: HTMLElement, purpose: string) =>
     row.querySelector(`input[aria-label$=": ${purpose}"]`) as HTMLInputElement
 
+const verticalCenter = (element: Element) => {
+    const {top, height} = element.getBoundingClientRect()
+    return top + height / 2
+}
+
+const expectAccountLabel = async (picker: HTMLElement, name: string, floating: boolean) => {
+    const field = picker.closest(".MuiFormControl-root")
+    expect(field).not.toBeNull()
+    const label = within(field as HTMLElement).getByText(name, {
+        selector: "label",
+    })
+    await expect(label).toBeVisible()
+    await expect(label).toHaveAttribute("data-shrink", String(floating))
+    await waitFor(() => {
+        const reference = floating ? picker.getBoundingClientRect().top : verticalCenter(picker)
+        expect(Math.abs(verticalCenter(label) - reference)).toBeLessThan(4)
+    })
+}
+
 /** Waits for a notification, which slides in. */
 const notified = async (text: string) => {
     const message = await within(document.body).findByText(text)
@@ -518,15 +537,11 @@ export const Populated: Story = {
         ).toBeVisible()
         const whatsapp = await channelRow(canvasElement, EMessageChannel.WHATSAPP)
         await waitFor(() => expect(purposeSwitch(whatsapp, "OTPs")).toBeDisabled())
-        const center = (element: Element) => {
-            const {top, height} = element.getBoundingClientRect()
-            return top + height / 2
-        }
         const account = within(whatsapp).getByRole("combobox", {name: "WhatsApp account"})
         expect(account).toHaveTextContent("Council WhatsApp")
-        expect(within(whatsapp).queryAllByText("WhatsApp account", {exact: true})).toHaveLength(0)
+        await expectAccountLabel(account, "WhatsApp account", true)
         const otp = purposeSwitch(whatsapp, "OTPs").closest(".MuiSwitch-root")!
-        expect(Math.abs(center(account) - center(otp))).toBeLessThan(3)
+        expect(Math.abs(verticalCenter(account) - verticalCenter(otp))).toBeLessThan(3)
         expect(within(whatsapp).getAllByText(/^Missing: Needs provider approval/)).toHaveLength(2)
         const messenger = await channelRow(canvasElement, EMessageChannel.MESSENGER)
         expect(
@@ -622,12 +637,17 @@ export const NotConfigured: Story = {
         // Its refused messages are counted as they are, not "unavailable".
         expect(email.queryByText("Delivery unavailable")).toBeNull()
         const picker = await canvas.findByRole("combobox", {name: "SMS account"})
-        await expect(picker).toHaveTextContent("Not used")
+        await expectAccountLabel(picker, "SMS account", false)
         await userEvent.click(picker)
         await userEvent.click(
             await within(document.body).findByRole("option", {name: "Council SMS"})
         )
         await expect(picker).toHaveTextContent("Council SMS")
+        await expectAccountLabel(picker, "SMS account", true)
+        await userEvent.click(picker)
+        await userEvent.click(await within(document.body).findByRole("option", {name: "Not used"}))
+        await userEvent.click(canvas.getByRole("columnheader", {name: "Sends from"}))
+        await expectAccountLabel(picker, "SMS account", false)
     },
 }
 

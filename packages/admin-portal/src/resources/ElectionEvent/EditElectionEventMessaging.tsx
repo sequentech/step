@@ -19,7 +19,6 @@ import {
     IconButton,
     Link,
     MenuItem,
-    Select,
     Switch,
     Table,
     TableBody,
@@ -264,16 +263,17 @@ export const MessagingChannels: React.FC<MessagingChannelsProps> = ({
                                 <TableCell>
                                     <Box sx={channelControl}>
                                         {options.length || entry ? (
-                                            <Select
+                                            <TextField
+                                                select
                                                 size="small"
                                                 fullWidth
-                                                displayEmpty
-                                                sx={{my: 0}}
-                                                inputProps={{
-                                                    "aria-label": t("messagingEvent.accountLabel", {
-                                                        channel: channelName,
-                                                    }),
+                                                sx={{
+                                                    // Adjust the whole field so the label stays aligned with its outline.
+                                                    my: -2,
                                                 }}
+                                                label={t("messagingEvent.accountLabel", {
+                                                    channel: channelName,
+                                                })}
                                                 value={entry?.account_id ?? ""}
                                                 disabled={!canEdit}
                                                 onChange={(event) =>
@@ -299,7 +299,7 @@ export const MessagingChannels: React.FC<MessagingChannelsProps> = ({
                                                         {t("messagingEvent.missingAccount")}
                                                     </MenuItem>
                                                 ) : null}
-                                            </Select>
+                                            </TextField>
                                         ) : (
                                             <Helper>{t("messagingEvent.noAccount")}</Helper>
                                         )}
