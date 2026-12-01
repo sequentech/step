@@ -135,6 +135,7 @@ import {useAliasRenderer} from "@/hooks/useAliasRenderer"
 import {GENERATE_VOTER_INFORMATION_LETTER} from "@/queries/VoterInformationLetter"
 import {VoterInformationLetterPasswordAccess} from "@/resources/Tasks/VoterInformationLetterPasswordAccess"
 import {getVoterInformationLetterPasswordPolicyError} from "./editPasswordError"
+import {attributeSource, omittedColumns} from "./voterDefaultColumns"
 
 export const AUTHORIZED_ELECTION_IDS = "authorized-election-ids"
 export const VOTED_CHANNEL = "voted-channel"
@@ -1228,7 +1229,7 @@ export const ListUsers: React.FC<ListUsersProps> = ({
     const listFields = useMemo(() => {
         const basicInfoFields: UserProfileAttribute[] = []
         const attributesFields: UserProfileAttribute[] = []
-        const omitFields = ["id", "email_verified", "email", "messaging_channel"]
+        const attributeNames: string[] = []
 
         visibleUserAttributes?.forEach((attr) => {
             if (attr.name && userBasicInfo.includes(attr.name)) {
@@ -1239,10 +1240,19 @@ export const ListUsers: React.FC<ListUsersProps> = ({
             ) {
                 // These have dedicated columns instead of generic attribute fields.
             } else {
-                omitFields.push(`attributes['${attr.name}']`)
+                if (attr.name) {
+                    attributeNames.push(attr.name)
+                }
                 attributesFields.push(attr)
             }
         })
+        // The Voters tab's own defaults apply only inside an election event;
+        // a saved column selection still wins (see voterDefaultColumns).
+        const omitFields = omittedColumns(
+            ["id", "email_verified", "email", "messaging_channel"],
+            attributeNames,
+            Boolean(electionEventId)
+        )
         return {basicInfoFields, attributesFields, omitFields}
     }, [electionEventId, visibleUserAttributes])
 
@@ -1275,6 +1285,14 @@ export const ListUsers: React.FC<ListUsersProps> = ({
                 return (
                     <FunctionField
                         key={attr.name}
+                        // A source, so the column can be hidden by default like
+                        // every other attribute; not sortable, as it is a list.
+                        source={
+                            attr.name && userBasicInfo.includes(attr.name)
+                                ? attr.name
+                                : attributeSource(attr.name ?? "")
+                        }
+                        sortable={false}
                         label={getTranslationLabel(attr.name, attr.display_name, t)}
                         render={(record: IUser, source: string | undefined) => {
                             let value: any =
