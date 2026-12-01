@@ -1,0 +1,78 @@
+/** @jest-environment jsdom */
+// SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+//
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import React from "react"
+import {act, render, screen} from "@testing-library/react"
+import {ETallyType} from "@/types/ceremonies"
+import {
+    ElectionEventTallyContextProvider,
+    useElectionEventTallyStore,
+} from "@/providers/ElectionEventTallyProvider"
+import {EditElectionEventTally} from "./EditElectionEventTally"
+
+jest.mock("../Tally/ListTally", () => ({
+    ListTally: () => require("react").createElement("div", null, "tally-list"),
+}))
+jest.mock("../Tally/TallyCeremony", () => ({
+    TallyCeremony: () => require("react").createElement("div", null, "tally-wizard"),
+}))
+jest.mock("../Tally/TallyCeremonyTrustees", () => ({
+    TallyCeremonyTrustees: () =>
+        require("react").createElement("div", null, "tally-trustee-wizard"),
+}))
+jest.mock("@/components/MiruExportWizard", () => ({
+    MiruExportWizard: () => require("react").createElement("div", null, "miru-wizard"),
+}))
+
+let store: ReturnType<typeof useElectionEventTallyStore>
+
+const StoreProbe: React.FC = () => {
+    store = useElectionEventTallyStore()
+    return null
+}
+
+const renderTally = () =>
+    render(
+        React.createElement(
+            ElectionEventTallyContextProvider,
+            null,
+            React.createElement(StoreProbe),
+            React.createElement(EditElectionEventTally)
+        )
+    )
+
+describe("EditElectionEventTally", () => {
+    it("shows the tally list by default", () => {
+        renderTally()
+        expect(screen.getByText("tally-list")).toBeTruthy()
+    })
+
+    it.each([
+        ["a tally creation was started", () => store.setCreatingFlag(ETallyType.ELECTORAL_RESULTS)],
+        [
+            "an initialization report was started",
+            () => store.setCreatingFlag(ETallyType.INITIALIZATION_REPORT),
+        ],
+        ["a ceremony was created but not started", () => store.setCreatedFlag(true)],
+        ["a tally session is open", () => store.setTallyId("tally-1")],
+        ["a trustee tally session is open", () => store.setTallyId("tally-1", true)],
+    ])("returns to the tally list after resetTallyView when %s", (_name, openWizard) => {
+        renderTally()
+
+        act(() => openWizard())
+        expect(screen.queryByText("tally-list")).toBeNull()
+
+        act(() => store.resetTallyView())
+        expect(screen.getByText("tally-list")).toBeTruthy()
+    })
+
+    it("keeps the wizard when only the tally id is cleared", () => {
+        renderTally()
+
+        act(() => store.setCreatingFlag(ETallyType.ELECTORAL_RESULTS))
+        act(() => store.setTallyId(null))
+        expect(screen.getByText("tally-wizard")).toBeTruthy()
+    })
+})
