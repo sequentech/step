@@ -119,12 +119,23 @@ class BuildImageMatrixTests(unittest.TestCase):
             steps["Configure AWS credentials"]["with"]["aws-region"], "eu-west-1"
         )
         self.assertIn(
-            "europe-docker.pkg.dev/sequent-production/sequent/", push["run"]
+            '--immutable "$prod:$TAG" "$prod_regional:$TAG"', push["run"]
+        )
+        self.assertIn(
+            'prod="docker://europe-docker.pkg.dev/sequent-production/sequent/$SERVICE"',
+            push["run"],
+        )
+        # Until prod7-use1 and prod9-euw1 pull from the europe/us registries and
+        # their rollback window is over, us-east1 keeps getting every release
+        # (meta#14855), so reverting the move never points at a missing image.
+        self.assertIn(
+            'prod_regional="docker://us-east1-docker.pkg.dev/sequent-production/sequent/$SERVICE"',
+            push["run"],
         )
         self.assertIn(
             "europe-west4-docker.pkg.dev/sequentech-dev/sequent/", push["run"]
         )
-        for copy in ("us-east1-docker.pkg.dev", "us-docker.pkg.dev",
+        for copy in ("us-docker.pkg.dev",
                      "europe-west1-docker.pkg.dev", "ca-central-1", "ca-west-1",
                      "us-east-1"):
             self.assertNotIn(copy, push["run"])
@@ -135,7 +146,8 @@ class BuildImageMatrixTests(unittest.TestCase):
         }
         self.assertEqual(
             registries,
-            {"docker.io", "europe-docker.pkg.dev", "europe-west4-docker.pkg.dev"},
+            {"docker.io", "europe-docker.pkg.dev", "us-east1-docker.pkg.dev",
+             "europe-west4-docker.pkg.dev"},
         )
 
     def test_architect_scope_excludes_delivery(self):
