@@ -25,10 +25,12 @@ Both lookups read the server-written rows that list a document by tenant and doc
 event of the tenant. The document row's event never decides whether they are read or which of them
 match; it is only checked against them afterwards:
 
-- No row lists the document: it is `DocumentPostScope::Unlisted`, the one case the download check
-  leaves as it was before it existed.
+- No row lists the document and no tally row references it: it is `DocumentPostScope::Unlisted`,
+  the one case the download check leaves as it was before it existed.
 - The rows are all of the document row's event: it is `DocumentPostScope::Posts`, with the Posts
   they name.
+- A tally row references the document and the rows give it no Post: it is a legacy tally file,
+  `DocumentPostScope::EventWide` (see [Legacy tallies](#legacy-tallies)).
 - The rows are of more than one event, or of another event than the document row (or the row has
   no event): the download and the render are refused with 403. An admin's edit of the document row,
   or a document id reused in another event, can cause this, so it is treated as a refusal rather
@@ -123,9 +125,9 @@ Tallies run before these records existed, and imported tallies, have none. `Lega
 
 - Their Posts come only from the server-written rows: a report or archive that their results rows,
   signing records or initialization record list keeps those Posts, and its event is checked as for
-  any other document. A SQLite or XLSX file that only a tally session or execution lists is
-  unlisted, as any document no server-written row lists. This does not depend on the policy: a
-  missing provenance row never makes a listed document unlisted.
+  any other document. A missing provenance row never makes a listed document unlisted.
+- A legacy tally file that those rows give no Post follows `LEGACY_TALLY_FILE_POLICY`, which is
+  `LegacyTallyFilePolicy::Restrict` (see below).
 - A render request that names a tally session for a document that no results event lists, or whose
   one results event has no recorded tally session, follows `LEGACY_TALLY_POLICY`, which is
   `DefaultPdfOptions`: the report is rendered with the default PDF options and the session is
@@ -142,3 +144,43 @@ Post-tally of a session with no provenance at all follows `LEGACY_POST_TALLY_POL
 execution rows, so it fails before it downloads or writes anything, and the board does not queue it.
 There is no variant that reads those rows. Such a session keeps the files its tally stored, with the
 Posts the server-written rows give them.
+
+### Legacy tally files
+
+A document is a tally file when a tally row references it (`get_tally_file_reference`):
+
+- a value of a `tally_session_execution.documents` of the tenant, under any key and at any depth,
+  compared in lower case;
+- a value of the `documents` of a results event of the tenant that has no
+  `tally_results_provenance` row.
+
+A PDF rendered from such a document counts too, through its `rendered_document_source`. The
+execution rows are editable by `admin-user`, so they are read only to restrict a document, never to
+open one or to give it a Post.
+
+A tally file that the server-written rows give no Post (a legacy SQLite or XLSX that only an
+execution references, or an archive of a legacy results event that no results row gives a Post)
+follows `LEGACY_TALLY_FILE_POLICY`, which is `LegacyTallyFilePolicy::Restrict`. It is
+`DocumentPostScope::EventWide`: it is downloaded and rendered only by callers whose permission
+labels reach every election of the document row's event, an event-wide admin; everyone else gets
+403. A tally file whose document row has no event is refused (403). Posts from the server-written
+rows still apply as before, and the most restrictive answer wins: a reference never removes a Post,
+and a document that the rows place in another event stays refused. Documents that no tally row
+references, such as event exports, keep their access.
+
+Files of tallies run with these records are unchanged by the policy: they have Posts from their
+provenance, so neither a reference nor its removal changes their access.
+
+**Regeneration.** There is no endpoint that writes provenance for a legacy file, and none is added.
+Files with Posts come from running the tally again: a recount whose run creates a new results event
+records it in `tally_results_provenance`, and its files, and those its post-tally stores, in
+`tally_document_provenance`, with the Posts it counted. Post-tally of a recorded results event
+records the PDF archive it writes. Post-tally of a legacy session is refused
+(`LEGACY_POST_TALLY_POLICY`), and a run that creates no results event in a legacy session records
+nothing, so a legacy tally needs a recount that creates results. The old files keep the restriction
+above.
+
+**Admin edits.** A legacy tally file has no server-written record, so the restriction depends on the
+references above. An `admin-user` who removes an execution's reference to a legacy SQLite or XLSX
+reopens it to every holder of `document-download`. That is the state before this policy existed, and
+regeneration closes it for the new files. An admin edit never opens a file that has provenance.

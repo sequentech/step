@@ -1813,3 +1813,51 @@ async fn an_admin_without_labels_renders_unlabelled_and_event_reports() {
         assert_eq!(services.tasks.sent().len(), queued);
     }
 }
+
+/// A legacy report that only a results event with no provenance lists, and
+/// no results row gives a Post, is rendered only by admins whose labels
+/// reach every election of the event (`LegacyTallyFilePolicy::Restrict`).
+#[rocket::async_test]
+async fn a_legacy_report_without_a_post_is_rendered_only_event_wide() {
+    let services = Services::on_test_database().await;
+    let client = services.client().await;
+    let event = rows::event(&services.hasura).await;
+    event.labelled_election(&services.hasura, "north").await;
+    event.labelled_election(&services.hasura, "south").await;
+    let html = html_document(&services, &event).await;
+    event
+        .results_event(&services.hasura, json!({"html": html}))
+        .await;
+
+    for labels in [&[][..], &["north"][..], &["south"][..]] {
+        let response = post(
+            &client,
+            "/render-document-pdf",
+            &reader(&event, &[Permissions::REPORT_READ])
+                .permission_labels(labels),
+            &render_request(&event, &html),
+        )
+        .await;
+        assert_eq!(
+            text(response).await,
+            (Status::Forbidden, POST_DENIED.to_string()),
+            "{labels:?}"
+        );
+    }
+    assert!(services.ledger.tasks().is_empty());
+    assert!(services.tasks.sent().is_empty());
+
+    let (status, body) = json(
+        post(
+            &client,
+            "/render-document-pdf",
+            &reader(&event, &[Permissions::REPORT_READ])
+                .permission_labels(&["north", "south"]),
+            &render_request(&event, &html),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, Status::Ok, "{body}");
+    assert_eq!(services.tasks.sent().len(), 1);
+}

@@ -732,10 +732,10 @@ pub async fn record_post_document_provenance(
 /// download or render a document: that is decided by
 /// `document::DocumentPostScope`, from the rows the server writes (the
 /// results rows, the signing and initialization records, the rendered
-/// source), so a legacy file that only an execution or a tally session lists
-/// is unlisted, and a listed report whose results event has no provenance
-/// keeps the Posts its rows give it. Editable tally metadata never adds or
-/// removes a Post.
+/// source), so a listed report whose results event has no provenance keeps
+/// the Posts its rows give it, and a legacy tally file those rows give no
+/// Post follows [`LegacyTallyFilePolicy`]. Editable tally metadata never adds
+/// a Post, and never opens a document.
 ///
 /// The policy decides what a render request that names a tally session gets
 /// for a document that no results event lists, or whose one results event
@@ -754,6 +754,27 @@ pub enum LegacyTallyPolicy {
 
 /// The policy the render route and the render worker apply.
 pub const LEGACY_TALLY_POLICY: LegacyTallyPolicy = LegacyTallyPolicy::DefaultPdfOptions;
+
+/// Who may fetch or render a legacy tally file: a document that a tally row
+/// references (an execution's `documents`, under any key, or the
+/// `documents` of a results event with no `tally_results_provenance`) and
+/// that no server-written row gives a Post. Its tally wrote no provenance,
+/// so which Posts it holds is not known.
+///
+/// The execution rows are editable by admin-user, so they are read only to
+/// restrict: removing a reference never opens a file that has provenance,
+/// as its Posts come from server-written rows. Running post-tally again, or
+/// a recount, writes provenance for the files it stores.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LegacyTallyFilePolicy {
+    /// Only callers whose permission labels reach every election of the
+    /// document's event (`document::DocumentPostScope::EventWide`); a
+    /// document row of no event is refused.
+    Restrict,
+}
+
+/// The policy the download and render checks apply.
+pub const LEGACY_TALLY_FILE_POLICY: LegacyTallyFilePolicy = LegacyTallyFilePolicy::Restrict;
 
 /// A tally session a document is bound to, with the results event (of that
 /// session) whose archive gives a render its PDF options.

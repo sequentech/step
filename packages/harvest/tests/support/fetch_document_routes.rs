@@ -655,6 +655,28 @@ async fn assert_files_of(
     }
 }
 
+/// Asserts that `id`, a legacy tally file no server-written row gives a
+/// Post (`LegacyTallyFilePolicy::Restrict`), is fetched only by admins whose
+/// labels reach every election of the event ("north" and "south").
+async fn assert_event_wide_only(services: &Services, event: &Event, id: &str) {
+    assert_eq!(
+        scope_of(services, event, id).await,
+        Ok(DocumentPostScope::EventWide)
+    );
+    assert_fetches(
+        services,
+        event,
+        id,
+        &[
+            (&["north", "south"][..], Status::Ok),
+            (&["north"][..], Status::Forbidden),
+            (&["south"][..], Status::Forbidden),
+            (&[][..], Status::Forbidden),
+        ],
+    )
+    .await;
+}
+
 /// A tally's archive whose Post has no results row, and the tally
 /// execution's own files (its SQLite and XLSX), are documents of the Posts
 /// the tally worker recorded the tally counted.
@@ -727,9 +749,9 @@ async fn edited_tally_rows_neither_open_nor_change_a_tally_files_posts() {
 /// A legacy tally file (its tally recorded no provenance) is a document of
 /// the Posts that the server-written rows give it, never of those its
 /// session or execution rows name: an archive its results event lists
-/// keeps its results' Post, and a SQLite that only an execution lists is a
-/// unlisted, as a document no server row lists is (`LegacyTallyPolicy`
-/// changes only a render's PDF options).
+/// keeps its results' Post, and a SQLite that only an execution lists has
+/// no Post, so it is for event-wide admins only (`LegacyTallyFilePolicy`;
+/// `LegacyTallyPolicy` changes only a render's PDF options).
 #[rocket::async_test]
 async fn a_legacy_tally_file_gets_its_posts_only_from_server_rows() {
     let services = Services::on_test_database().await;
@@ -768,11 +790,128 @@ async fn a_legacy_tally_file_gets_its_posts_only_from_server_rows() {
     );
 
     assert_north_only(&services, &event, &archive).await;
+    assert_event_wide_only(&services, &event, &sqlite).await;
+}
+
+/// A legacy tally's SQLite and XLSX that only an execution references, under
+/// any key and at any depth, are for event-wide admins only
+/// (`LegacyTallyFilePolicy::Restrict`): denied to one Post's labels and to
+/// none. A tally file whose row is moved to no event is refused to everyone.
+#[rocket::async_test]
+async fn a_legacy_tally_file_only_an_execution_references_is_event_wide() {
     assert_eq!(
-        scope_of(&services, &event, &sqlite).await,
+        tally_provenance::LEGACY_TALLY_FILE_POLICY,
+        tally_provenance::LegacyTallyFilePolicy::Restrict
+    );
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let north = event.labelled_election(&services.hasura, "north").await;
+    event.labelled_election(&services.hasura, "south").await;
+    let session = event
+        .tally_session(&services.hasura, &[north.clone()], "SUCCESS")
+        .await;
+    let sqlite = document(&services, &event, None).await;
+    let xlsx = document(&services, &event, None).await;
+    rows::execute(
+        &services.hasura,
+        "UPDATE sequent_backend.tally_session_execution SET documents = $2
+         WHERE tally_session_id = $1",
+        &[
+            &uuid_of(&session),
+            &json!({"sqlite": sqlite, "exports": [{"x": xlsx.to_uppercase()}]}),
+        ],
+    )
+    .await;
+
+    for id in [&sqlite, &xlsx] {
+        assert_event_wide_only(&services, &event, id).await;
+    }
+    rows::execute(
+        &services.hasura,
+        "UPDATE sequent_backend.document SET election_event_id = NULL
+         WHERE id = $1",
+        &[&uuid_of(&sqlite)],
+    )
+    .await;
+    assert_refused_outside_its_event(
+        &services,
+        &event,
+        &json!({"document_id": sqlite}),
+    )
+    .await;
+}
+
+/// An archive of a legacy results event (no provenance) that no results row
+/// gives a Post is for event-wide admins only.
+#[rocket::async_test]
+async fn a_legacy_archive_without_a_post_is_event_wide() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    event.labelled_election(&services.hasura, "north").await;
+    event.labelled_election(&services.hasura, "south").await;
+
+    for key in ["tar_gz", "tar_gz_original", "tar_gz_pdfs"] {
+        let archive = document(&services, &event, None).await;
+        let mut documents = serde_json::Map::new();
+        documents.insert(key.to_string(), json!(archive));
+        event
+            .results_event(&services.hasura, Value::Object(documents))
+            .await;
+        assert_event_wide_only(&services, &event, &archive).await;
+    }
+}
+
+/// An event's document that no tally row references, such as an export,
+/// keeps today's access next to legacy tally files.
+#[rocket::async_test]
+async fn an_event_export_no_tally_row_references_stays_open() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let north = event.labelled_election(&services.hasura, "north").await;
+    event.labelled_election(&services.hasura, "south").await;
+    let session = event
+        .tally_session(&services.hasura, &[north.clone()], "SUCCESS")
+        .await;
+    let archive = document(&services, &event, None).await;
+    let sqlite = document(&services, &event, None).await;
+    let export = document(&services, &event, None).await;
+    let results = event
+        .results_event(&services.hasura, json!({"tar_gz": archive}))
+        .await;
+    fabricated_execution(&services, &event, &session, &results, &sqlite)
+        .await;
+
+    assert_eq!(
+        scope_of(&services, &event, &export).await,
         Ok(DocumentPostScope::Unlisted)
     );
-    assert_open_to_all(&services, &event, &sqlite).await;
+    assert_open_to_all(&services, &event, &export).await;
+}
+
+/// A recorded tally's files keep their Post whatever the executions
+/// reference: the legacy policy never applies to them, and removing every
+/// reference (an admin edit) opens nothing.
+#[rocket::async_test]
+async fn a_recorded_tallys_files_are_unchanged_by_the_legacy_policy() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let north = event.labelled_election(&services.hasura, "north").await;
+    event.labelled_election(&services.hasura, "south").await;
+    let (session, results, archive, sqlite) =
+        north_tally_files(&services, &event, &north).await;
+    let files = [archive.as_str(), sqlite.as_str()];
+
+    fabricated_execution(&services, &event, &session, &results, &sqlite)
+        .await;
+    assert_files_of(&services, &event, &files, &north).await;
+    rows::execute(
+        &services.hasura,
+        "UPDATE sequent_backend.tally_session_execution SET documents = NULL
+         WHERE tally_session_id = $1",
+        &[&uuid_of(&session)],
+    )
+    .await;
+    assert_files_of(&services, &event, &files, &north).await;
 }
 
 /// In a tally session with recorded results, editable tally rows never leave
@@ -1060,7 +1199,9 @@ async fn a_post_tally_task_of_an_unrecorded_pair_is_refused() {
 
 /// A tally session with no provenance (a legacy one) is refused by
 /// post-tally (`LEGACY_POST_TALLY_POLICY`), whatever its executions name:
-/// nothing is recorded, and its Post's archive stays its Post's.
+/// nothing is recorded, its Post's archive stays its Post's, and its SQLite,
+/// which only an execution references, stays for event-wide admins only
+/// (`LEGACY_TALLY_FILE_POLICY`).
 #[rocket::async_test]
 async fn post_tally_of_a_legacy_session_is_refused_and_opens_nothing() {
     assert_eq!(
@@ -1107,10 +1248,7 @@ async fn post_tally_of_a_legacy_session_is_refused_and_opens_nothing() {
     .await;
     assert!(recorded.is_empty());
     assert_north_only(&services, &event, &archive).await;
-    assert_eq!(
-        scope_of(&services, &event, &sqlite).await,
-        Ok(DocumentPostScope::Unlisted)
-    );
+    assert_event_wide_only(&services, &event, &sqlite).await;
 }
 
 // Every file a tally or post-tally stores is recorded, in the transaction

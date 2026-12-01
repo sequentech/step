@@ -58,6 +58,9 @@ pub async fn record_rendered_document_source(
     {
         DocumentPostScope::Unlisted => Vec::new(),
         DocumentPostScope::Posts(election_ids) => election_ids,
+        // A legacy tally file has no Posts to copy. Its PDF stays event-wide
+        // while a tally row references the source, as the source does.
+        DocumentPostScope::EventWide => Vec::new(),
     };
     let election_ids = source_posts
         .iter()

@@ -32,9 +32,14 @@ of its event, is refused to everyone, as is a report that two tallies list.
 Which Posts a tally's files belong to, and which tally a report is rendered with, is recorded by the
 server when the tally runs. Editing a tally session or its executions (their elections, results or
 files) changes neither. Tallies run before this release, and imported tallies, have no such record:
-their reports and archives keep the Posts of their results, but a SQLite or XLSX file of such a tally
-that no results list is available as any other document of the event, and their reports are rendered
-with the default PDF settings even when a tally session is chosen.
+their reports and archives keep the Posts of their results, and their reports are rendered with the
+default PDF settings even when a tally session is chosen. A file of such a tally that no results
+give a Post (its SQLite or XLSX, or an archive of a tally whose results list no Post) is downloaded
+or rendered only by users whose labels reach every election of the event; a user with only some of
+those labels, or none, is refused. To get files with their Posts, recount the tally: a tally run
+that creates new results records them, and the files it and its post-tally store, with the Posts it
+counted. Post-tally of a tally without that record is refused. Exports and other documents of the
+event that no tally lists are not affected.
 
 Tenants created before this change keep the roles they were created with. After upgrading, open
 **Users and Roles** > **Roles**, edit the `trustee` and `admin-lockdown` roles of each tenant, and

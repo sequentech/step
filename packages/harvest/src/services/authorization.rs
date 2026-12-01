@@ -66,12 +66,17 @@ pub async fn explicit_participation_elections(
 /// row's event (editable by admin-user) never decides whether they are read
 /// or which of them count. Then:
 ///
-/// - No row lists it ([`DocumentPostScope::Unlisted`]): the document is left
-///   as it was before this check (LEGACY, documented on that variant).
+/// - No row lists it and no tally row references it
+///   ([`DocumentPostScope::Unlisted`]): the document is left as it was
+///   before this check (LEGACY, documented on that variant).
+/// - A legacy tally file that no row gives a Post
+///   ([`DocumentPostScope::EventWide`]): only a caller whose labels reach
+///   every election of the document's event gets it.
 /// - The rows are of more than one event, or of another event than the
-///   document row (or the row has none): refused with 403, as a document
-///   the caller cannot be shown to reach. It is not a server fault, since
-///   an admin's edit of the document row can cause it.
+///   document row (or the row has none), or the document is a legacy tally
+///   file of no event: refused with 403, as a document the caller cannot be
+///   shown to reach. It is not a server fault, since an admin's edit of the
+///   document row can cause it.
 /// - Otherwise each Post they name must be among the document's event's
 ///   elections the caller may see: an id that is no election of the event
 ///   fails closed.
@@ -96,14 +101,19 @@ pub async fn authorize_document_elections(
     })?;
     let election_ids = match scope {
         DocumentPostScope::Unlisted => return Ok(()),
-        DocumentPostScope::Posts(election_ids) => election_ids,
+        DocumentPostScope::Posts(ids) if ids.is_empty() => return Ok(()),
+        DocumentPostScope::Posts(ids) => Some(ids),
+        // A legacy tally file: every election of the event, labelled or not.
+        DocumentPostScope::EventWide => None,
     };
-    if election_ids.is_empty() {
-        return Ok(());
-    }
     // The scope is of the document row's event, so it has one.
     let Some(event_id) = document.election_event_id.as_deref() else {
         return Err((Status::Forbidden, DOCUMENT_OUTSIDE_ITS_EVENT.to_string()));
+    };
+    let Some(election_ids) = election_ids else {
+        let event_wide =
+            authorize_election_permission_labels(tx, claims, event_id, None);
+        return event_wide.await;
     };
     let permitted =
         explicit_participation_elections(tx, claims, event_id).await?;

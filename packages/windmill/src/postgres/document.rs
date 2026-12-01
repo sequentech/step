@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
+use crate::postgres::tally_provenance::{LegacyTallyFilePolicy, LEGACY_TALLY_FILE_POLICY};
 use crate::services::signing::operational_policy::{
     direct_hsm_approval_build, signing_mode, OperationalSigningMode,
 };
@@ -220,23 +221,41 @@ pub struct DocumentListing {
 ///
 /// LEGACY: [`DocumentPostScope::Unlisted`] is the only class the Post check
 /// leaves as it was before it existed. It means that no server-written row
-/// of the tenant lists the document id (a document no tally, Post, signing
-/// or initialization record produced, a legacy tally file that only a tally
-/// session or execution row names, or a tenant document). A lookup error, a
-/// listing in another event than the document row's, or a missing tally
-/// provenance row never makes a document `Unlisted`: the first two are
-/// errors, and a listed document with no provenance keeps the Posts its
-/// other rows give it. `tally_provenance::LegacyTallyPolicy` changes only a
-/// render's PDF options, never this class.
+/// of the tenant lists the document id and no tally row references it (a
+/// document no tally, Post, signing or initialization record produced, such
+/// as an event export, or a tenant document). A lookup error, a listing in
+/// another event than the document row's, or a missing tally provenance row
+/// never makes a document `Unlisted`: the first two are errors, a listed
+/// document with no provenance keeps the Posts its other rows give it, and a
+/// tally file no server-written row gives a Post follows
+/// [`LEGACY_TALLY_FILE_POLICY`]. `tally_provenance::LegacyTallyPolicy`
+/// changes only a render's PDF options, never this class.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DocumentPostScope {
-    /// No server-written row of the tenant lists the document id.
+    /// No server-written row of the tenant lists the document id, and no
+    /// tally row references it.
     Unlisted,
     /// Server-written rows list the document, all of them in the document
     /// row's own event. These are the Posts they name, sorted and once each;
-    /// empty when they name none (an archive of a results event with no
-    /// results row, or a PDF of an unlisted report).
+    /// empty when they name none (a PDF of an unlisted report) and the
+    /// document is no tally file.
     Posts(Vec<String>),
+    /// A legacy tally file ([`LegacyTallyFilePolicy::Restrict`]): a tally
+    /// row references it, no server-written row gives it a Post, and its row
+    /// is of an event. Only callers who may see every election of the
+    /// document row's event get it.
+    EventWide,
+}
+
+/// Whether a tally row references a document (see
+/// [`get_tally_file_reference`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TallyFileReference {
+    /// No tally row references the document.
+    Unreferenced,
+    /// An execution of the tenant, or a results event with no recorded
+    /// tally, references the document.
+    Referenced,
 }
 
 /// Why the server-written rows that list a document give it no consistent
@@ -250,6 +269,8 @@ pub enum DocumentScopeError {
     /// The rows that list the document are of one event, and the document
     /// row is of another one, or of none.
     NotTheDocumentsEvent,
+    /// A legacy tally file whose document row is of no event.
+    TallyFileWithoutEvent,
 }
 
 impl std::fmt::Display for DocumentScopeError {
@@ -261,17 +282,42 @@ impl std::fmt::Display for DocumentScopeError {
             DocumentScopeError::NotTheDocumentsEvent => {
                 write!(f, "The document is not of the election event that lists it")
             }
+            DocumentScopeError::TallyFileWithoutEvent => {
+                write!(f, "The tally file is of no election event")
+            }
         }
     }
 }
 
 impl std::error::Error for DocumentScopeError {}
 
-/// The scope of a document whose row is of `document_event_id` and that
-/// `listings` list (see [`get_document_listings`]): `Unlisted` only when no
-/// row lists it; else the Posts of the listings, which must all be of the
-/// document row's event.
+/// The scope of a document whose row is of `document_event_id`, that
+/// `listings` list (see [`get_document_listings`]) and that a tally row may
+/// reference (`tally_file`): the Posts of the listings, which must all be of
+/// the document row's event. A tally file the listings give no Post follows
+/// `legacy`; any other document no row lists is `Unlisted`. The tally
+/// reference only ever restricts: it never removes a listing's Post.
 pub fn document_post_scope(
+    document_event_id: Option<&str>,
+    listings: &[DocumentListing],
+    tally_file: TallyFileReference,
+    legacy: LegacyTallyFilePolicy,
+) -> std::result::Result<DocumentPostScope, DocumentScopeError> {
+    let scope = listed_post_scope(document_event_id, listings)?;
+    let has_posts = matches!(&scope, DocumentPostScope::Posts(posts) if !posts.is_empty());
+    if has_posts || tally_file == TallyFileReference::Unreferenced {
+        return Ok(scope);
+    }
+    match legacy {
+        LegacyTallyFilePolicy::Restrict => document_event_id
+            .and_then(|id| Uuid::parse_str(id).ok())
+            .map(|_| DocumentPostScope::EventWide)
+            .ok_or(DocumentScopeError::TallyFileWithoutEvent),
+    }
+}
+
+/// [`document_post_scope`] from the listings alone.
+fn listed_post_scope(
     document_event_id: Option<&str>,
     listings: &[DocumentListing],
 ) -> std::result::Result<DocumentPostScope, DocumentScopeError> {
@@ -473,9 +519,74 @@ pub async fn get_document_listings(
         .collect()
 }
 
+/// Whether a tally row of `tenant_id` references `document_id`, or the
+/// document a PDF of that id was rendered from (`rendered_document_source`):
+/// a value of an execution's `documents`, under any key and at any depth,
+/// or of the `documents` of a results event the tally worker never recorded
+/// (no `tally_results_provenance`). The execution rows are editable by
+/// admin-user, so this is read only to restrict a document (see
+/// [`LegacyTallyFilePolicy`]), never to open one or to give it a Post.
+#[instrument(err, skip(hasura_transaction))]
+pub async fn get_tally_file_reference(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    document_id: &str,
+) -> Result<TallyFileReference> {
+    let tenant = Uuid::parse_str(tenant_id).context("Error parsing tenant_id as UUID")?;
+    let document = Uuid::parse_str(document_id).context("Error parsing document_id as UUID")?;
+    // Values are compared in lower case: matching more only restricts more.
+    let statement = hasura_transaction
+        .prepare(
+            r#"
+            WITH subject AS (
+                SELECT $2::uuid AS id
+                UNION
+                SELECT rs.source_document_id
+                FROM sequent_backend.rendered_document_source rs
+                WHERE rs.tenant_id = $1 AND rs.document_id = $2
+            ),
+            subject_text AS (SELECT s.id::text AS id FROM subject s)
+            SELECT EXISTS (
+                SELECT 1
+                FROM sequent_backend.tally_session_execution x
+                CROSS JOIN LATERAL jsonb_path_query(x.documents, 'strict $.**') v
+                WHERE x.tenant_id = $1
+                    AND jsonb_typeof(v) = 'string'
+                    AND lower(v #>> '{}') IN (SELECT t.id FROM subject_text t)
+            ) OR EXISTS (
+                SELECT 1
+                FROM sequent_backend.results_event e
+                CROSS JOIN LATERAL jsonb_path_query(e.documents, 'strict $.**') v
+                WHERE e.tenant_id = $1
+                    AND jsonb_typeof(v) = 'string'
+                    AND lower(v #>> '{}') IN (SELECT t.id FROM subject_text t)
+                    AND NOT EXISTS (
+                        SELECT 1
+                        FROM sequent_backend.tally_results_provenance p
+                        WHERE p.tenant_id = e.tenant_id
+                            AND p.election_event_id = e.election_event_id
+                            AND p.results_event_id = e.id
+                    )
+            ) AS referenced
+            "#,
+        )
+        .await?;
+    let row = hasura_transaction
+        .query_one(&statement, &[&tenant, &document])
+        .await
+        .map_err(|err| anyhow!("Error reading the document's tally references: {err}"))?;
+    let referenced: bool = row.try_get("referenced")?;
+    Ok(if referenced {
+        TallyFileReference::Referenced
+    } else {
+        TallyFileReference::Unreferenced
+    })
+}
+
 /// The scope of `document_id`, whose row is of `document_event_id`: the
 /// rows that list it are read by tenant and id, in every event of the
-/// tenant, and then must all be of the document row's event (see
+/// tenant, and then must all be of the document row's event, and a tally
+/// file they give no Post follows [`LEGACY_TALLY_FILE_POLICY`] (see
 /// [`document_post_scope`]). The outer error is a failed lookup; the inner
 /// one, rows that give the document no consistent scope.
 #[instrument(err, skip(hasura_transaction))]
@@ -486,7 +597,13 @@ pub async fn get_document_post_scope(
     document_event_id: Option<&str>,
 ) -> Result<std::result::Result<DocumentPostScope, DocumentScopeError>> {
     let listings = get_document_listings(hasura_transaction, tenant_id, document_id).await?;
-    Ok(document_post_scope(document_event_id, &listings))
+    let tally_file = get_tally_file_reference(hasura_transaction, tenant_id, document_id).await?;
+    Ok(document_post_scope(
+        document_event_id,
+        &listings,
+        tally_file,
+        LEGACY_TALLY_FILE_POLICY,
+    ))
 }
 
 /// The file names of `document_ids`, by id, among the event's documents and
@@ -925,6 +1042,27 @@ mod document_post_scope_tests {
         }
     }
 
+    /// The scope of a document no tally row references.
+    fn document_post_scope(
+        event: Option<&str>,
+        listings: &[DocumentListing],
+    ) -> std::result::Result<DocumentPostScope, DocumentScopeError> {
+        scope_of(event, listings, TallyFileReference::Unreferenced)
+    }
+
+    fn scope_of(
+        document_event_id: Option<&str>,
+        listings: &[DocumentListing],
+        tally_file: TallyFileReference,
+    ) -> std::result::Result<DocumentPostScope, DocumentScopeError> {
+        super::document_post_scope(
+            document_event_id,
+            listings,
+            tally_file,
+            LegacyTallyFilePolicy::Restrict,
+        )
+    }
+
     #[test]
     fn a_document_no_row_lists_is_unlisted_in_any_event() {
         for document_event in [None, Some(EVENT), Some(OTHER_EVENT)] {
@@ -976,5 +1114,71 @@ mod document_post_scope_tests {
                 Err(DocumentScopeError::ManyEvents)
             );
         }
+    }
+
+    #[test]
+    fn the_legacy_tally_file_policy_restricts() {
+        assert_eq!(LEGACY_TALLY_FILE_POLICY, LegacyTallyFilePolicy::Restrict);
+    }
+
+    #[test]
+    fn a_tally_file_no_row_gives_a_post_is_event_wide() {
+        for listings in [&[][..], &[listing(EVENT, None)][..]] {
+            assert_eq!(
+                scope_of(Some(EVENT), listings, TallyFileReference::Referenced),
+                Ok(DocumentPostScope::EventWide)
+            );
+        }
+    }
+
+    #[test]
+    fn a_tally_file_of_no_event_is_refused() {
+        for document_event in [None, Some("not-a-uuid")] {
+            assert_eq!(
+                scope_of(document_event, &[], TallyFileReference::Referenced),
+                Err(DocumentScopeError::TallyFileWithoutEvent)
+            );
+        }
+    }
+
+    #[test]
+    fn a_tally_reference_never_removes_a_listed_post() {
+        let listings = [listing(EVENT, None), listing(EVENT, Some(NORTH))];
+        for reference in [
+            TallyFileReference::Referenced,
+            TallyFileReference::Unreferenced,
+        ] {
+            assert_eq!(
+                scope_of(Some(EVENT), &listings, reference),
+                Ok(DocumentPostScope::Posts(vec![NORTH.to_string()]))
+            );
+        }
+    }
+
+    #[test]
+    fn a_tally_reference_never_hides_an_inconsistent_listing() {
+        let referenced = TallyFileReference::Referenced;
+        let listings = [listing(EVENT, Some(NORTH))];
+        assert_eq!(
+            scope_of(Some(OTHER_EVENT), &listings, referenced),
+            Err(DocumentScopeError::NotTheDocumentsEvent)
+        );
+        let listings = [listing(EVENT, None), listing(OTHER_EVENT, None)];
+        assert_eq!(
+            scope_of(Some(EVENT), &listings, referenced),
+            Err(DocumentScopeError::ManyEvents)
+        );
+    }
+
+    #[test]
+    fn an_unreferenced_document_keeps_its_scope() {
+        assert_eq!(
+            document_post_scope(Some(EVENT), &[listing(EVENT, None)]),
+            Ok(DocumentPostScope::Posts(vec![]))
+        );
+        assert_eq!(
+            document_post_scope(None, &[]),
+            Ok(DocumentPostScope::Unlisted)
+        );
     }
 }
