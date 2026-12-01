@@ -549,6 +549,26 @@ settings with that courier. A step set to send no code (`NONE`) is left
 as it is, so it never starts sending; the migration logs it as *left
 NONE: the step sends no code*. It logs each step it changes.
 
+Email is offered whenever the Post offers it for codes, also to a voter
+whose account has no email address: the voter types the address. The field
+shows the account's address when there is one; the voter keeps it or types
+another. The address is checked before anything is sent (Keycloak's email
+format, at most 255 characters, a dot in the domain), and the code goes to
+the address typed. Only the correct code saves it, together with the
+channel and the consent: the address becomes the account's email, marked
+verified. A wrong or expired code changes nothing. The code's lifetime, the
+wait between resends and the attempt limit are those of the other channels.
+The voter's side is described in
+[Change How We Contact You](../../03-voters/01-tutorials/04-voter_change_contact_method.md).
+
+An address that another account has is refused once the code is correct,
+with the message enrollment shows: *Another voter already uses this
+contact. Contact administrator.* A realm that doesn't allow duplicate
+emails (Keycloak's **Duplicate emails** realm setting, off by default)
+refuses it whatever the action's **Maximum users with the same
+Phone/Email**; a realm that allows them applies that setting, as it does
+for numbers (1 by default, 0 for no limit).
+
 After the change, the **old** channel gets one security notice: *Your
 contact for the organization was changed to the new channel. If this
 wasn't you, contact support.* No code is needed on the old channel. On
