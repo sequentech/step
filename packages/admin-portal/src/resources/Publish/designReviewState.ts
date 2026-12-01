@@ -19,6 +19,16 @@ export interface DesignReviewState {
     mismatches: string[]
 }
 
+/**
+ * Whether a publication in the history shows as design published: recorded
+ * as the signed design and not (yet) published, so never for voting. A
+ * normal Publish with verified keys supersedes it.
+ */
+export const isDesignPublishedOnly = (record: {
+    design_published_at?: string | null
+    published_at?: string | null
+}): boolean => Boolean(record.design_published_at) && !record.published_at
+
 export function designReviewState(review: IDesignReview): DesignReviewState {
     const design: DesignVerdict = !review.signed
         ? "unsigned"

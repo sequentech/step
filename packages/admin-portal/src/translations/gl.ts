@@ -3922,6 +3922,7 @@ const galegoTranslation: TranslationType = {
                 designPublishWaiting:
                     "A publicación do deseño agarda {{count}} sinaturas (solicitude {{code}}).",
                 designPublishFailed: "Non se puido publicar o deseño.",
+                listColumn: "Deseño",
             },
             skippedElections: {
                 dismiss: "Descartar",

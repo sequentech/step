@@ -3911,6 +3911,7 @@ const basqueTranslation: TranslationType = {
                 designPublishWaiting:
                     "Diseinuaren argitalpenak {{count}} sinadura itxaroten ditu ({{code}} eskaera).",
                 designPublishFailed: "Ezin izan da diseinua argitaratu.",
+                listColumn: "Diseinua",
             },
             skippedElections: {
                 dismiss: "Baztertu",

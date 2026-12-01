@@ -3933,6 +3933,7 @@ const dutchTranslation: TranslationType = {
                 designPublishWaiting:
                     "De ontwerppublicatie wacht op {{count}} handtekeningen (verzoek {{code}}).",
                 designPublishFailed: "Het ontwerp kon niet worden gepubliceerd.",
+                listColumn: "Ontwerp",
             },
             skippedElections: {
                 dismiss: "Sluiten",

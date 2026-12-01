@@ -3935,6 +3935,7 @@ const catalanTranslation: TranslationType = {
                 designPublishWaiting:
                     "La publicació del disseny espera {{count}} signatures (sol·licitud {{code}}).",
                 designPublishFailed: "No s'ha pogut publicar el disseny.",
+                listColumn: "Disseny",
             },
             skippedElections: {
                 dismiss: "Descartar",

@@ -3953,6 +3953,7 @@ const tagalogTranslation: TranslationType = {
                 designPublishWaiting:
                     "Naghihintay ang paglalathala ng disenyo ng {{count}} lagda (kahilingan {{code}}).",
                 designPublishFailed: "Hindi mailathala ang disenyo.",
+                listColumn: "Disenyo",
             },
             skippedElections: {
                 dismiss: "Isara",

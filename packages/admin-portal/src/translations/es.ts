@@ -4312,6 +4312,7 @@ const spanishTranslation: TranslationType = {
                 designPublishWaiting:
                     "La publicación del diseño espera {{count}} firmas (solicitud {{code}}).",
                 designPublishFailed: "No se pudo publicar el diseño.",
+                listColumn: "Diseño",
             },
             skippedElections: {
                 dismiss: "Descartar",

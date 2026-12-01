@@ -3954,6 +3954,7 @@ const frenchTranslation: TranslationType = {
                 designPublishWaiting:
                     "La publication de la conception attend {{count}} signatures (demande {{code}}).",
                 designPublishFailed: "La conception n'a pas pu être publiée.",
+                listColumn: "Conception",
             },
             skippedElections: {
                 dismiss: "Fermer",

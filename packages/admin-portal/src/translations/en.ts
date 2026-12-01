@@ -4427,6 +4427,7 @@ const englishTranslation = {
                 designPublishWaiting:
                     "Design Publish waits for {{count}} signatures (request {{code}}).",
                 designPublishFailed: "The design couldn't be published.",
+                listColumn: "Design",
             },
             skippedElections: {
                 dismiss: "Dismiss",
