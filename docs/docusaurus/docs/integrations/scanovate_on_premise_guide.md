@@ -748,21 +748,30 @@ How it is done, and its limits:
   reach its window. It changes what that page asks the browser for when it
   opens the camera (`keycloak-ui`, `login/scanovate/camera.ts`): a request
   that names a side gets the front one, as a preference, and no longer
-  requires the rear camera the page picked. For the front camera it also adds
-  a style that mirrors that camera's video, and zooms an ultra wide one in
-  (see below). Nothing else of Scanovate's page is copied or changed. **With
-  Scanovate's pages on another origin the browser allows none of it, and the
-  choice isn't offered.**
-- It follows what `version_3.9.0_bec7df8_295` asks the browser for. A later
-  version of the page that opens its camera differently would leave the
-  choice without effect (the rear camera opens), not break the scan. Check it
-  on a tablet with each new OCR image.
+  requires the rear camera the page picked. For the front camera it also
+  shows that camera as a mirror, and zooms an ultra wide one in (see below).
+  Nothing else of Scanovate's page is copied or changed. **With Scanovate's
+  pages on another origin the browser allows none of it, and the choice isn't
+  offered.**
+- It follows what `version_3.9.0_bec7df8_295` asks the browser for, and how
+  it shows the camera: the video in a box of its own (`div.video-container`,
+  which has no transform), with the canvas of the photo and the frame of the
+  document beside it. A later version of the page that opens its camera
+  differently would leave the choice without effect (the rear camera opens),
+  not break the scan. Check it on a tablet with each new OCR image.
 - Each change of camera opens the page again, in the same frame, which starts
   a new Scanovate session with the same token, of which a token allows a few.
 - On a phone or tablet Scanovate's page shows its camera unmirrored (`mobile`
   in `sequent_video.json`). The front camera the login page chose is shown as
-  a mirror, as a selfie camera is: only that video, whose frames, sent to the
-  service, stay as the camera gives them. The rear camera shows what it sees.
+  a mirror, as a selfie camera is: only what is shown, whose frames, sent to
+  the service, stay as the camera gives them. The rear camera shows what it
+  sees. The mirror is on the box the video is in, from the first frame: a
+  transform of the video itself, which Safari on an iPad drops once the camera
+  plays, is set aside, the page's own `mirror_view` with it, and the box's
+  other parts, such as the frame the document goes in, are turned back where
+  they were. Scanovate's page only gets attributes and a style of the login
+  page's: nothing is added to it or moved in it. A video with no box of its
+  own is mirrored itself.
 - A front camera usually has a lower resolution and a fixed focus. Scanovate
   advises a rear camera for documents: expect more failed scans, and don't
   relax the document checks to make up for it.
@@ -880,6 +889,13 @@ is zoomed in to 2× (`NORMAL_FIELD_ZOOM`), about the field of a phone's front
 camera, for the photo holding the document and for the document scan alike:
 the preview and the photo show the same. Any other camera keeps its field.
 
+The face check's camera is zoomed in the same way. Liveness Plus opens it by
+itself, and how it does is left as it is (see below): the login page finds
+the camera in the video the page shows, inside the page's own elements too
+where they are open (open shadow roots), and asks it for the zoom once
+(`keepFrameField`). Where it can't find the video, the face check keeps the
+whole field, as before.
+
 The OCR and Liveness Plus pages are Scanovate's, served from their images, and
 open the camera themselves inside the iframe. Their configuration
 (`video_config`, `ui_theme`, texts, URL parameters) has no setting to choose
@@ -896,7 +912,8 @@ genuine voters fail or weaken the check. A camera choice for the face check
 has to come from Scanovate, as a supported setting (a `video_config` key or a
 page URL parameter for the side or the device) or a switch in their page,
 that keeps IAD's checks as they are. Until then, a tablet that opens its rear
-camera for the face check can't be corrected from our page.
+camera for the face check can't be corrected from our page. Only the zoom of
+the camera it opened is set, as any page may set it for a camera it shows.
 
 #### The document page after the device is turned
 
