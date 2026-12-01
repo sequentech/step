@@ -8191,11 +8191,10 @@ fn an_event_wide_window_and_an_enrollment_schedule_travel_together() {
     let mut plan = four_posts();
     plan.schedule.voting_opens = Some(at("2027-03-01T09:00"));
     plan.schedule.voting_closes = Some(at("2027-03-15T17:00"));
-    let event_wide_opening =
-        [("", "START_ENROLLMENT_PERIOD", ENROLLMENT_OPENS_AT)];
-    let mut schedule = enrollment_schedule();
-    schedule.retain(|(_, kind, _)| *kind == "END_ENROLLMENT_PERIOD");
-    schedule.extend(event_wide_opening);
+    let schedule = [
+        ("", "START_ENROLLMENT_PERIOD", ENROLLMENT_OPENS_AT),
+        ("", "END_ENROLLMENT_PERIOD", ENROLLMENT_CLOSES_AT),
+    ];
     let (plan, compiled) =
         opened_and_compiled(&with_scheduled(&plan, &schedule));
     assert!(plan.schedule.voting_opens.is_some());
