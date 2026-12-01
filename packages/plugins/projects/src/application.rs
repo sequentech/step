@@ -3,7 +3,8 @@
 //! Use cases consume scoped capabilities, never election or platform tables.
 use crate::{
     csv_io,
-    domain::{Project, ProjectState, Task, MAX_TASKS},
+    domain::{instant, Project, ProjectState, Task, MAX_TASKS},
+    schedule::{self, ScheduleSource},
 };
 use async_trait::async_trait;
 use sequent_plugin_api::{
@@ -11,6 +12,7 @@ use sequent_plugin_api::{
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashMap};
 use uuid::Uuid;
 
 /// Operation names, part of the plugin's versioned API.
@@ -25,6 +27,8 @@ pub mod operations {
     pub const COMMIT_IMPORT: &str = "commit-import";
     pub const EXPORT: &str = "export";
     pub const HISTORY: &str = "history";
+    pub const PREVIEW_SCHEDULE_IMPORT: &str = "preview-schedule-import";
+    pub const IMPORT_SCHEDULE: &str = "import-schedule";
 }
 use operations::*;
 
@@ -35,11 +39,12 @@ const PROJECT: &str = "project";
 const TASK: &str = "task";
 const ACTION_IMPORT: &str = "import";
 const ACTION_EXPORT: &str = "export";
+const ACTION_IMPORT_SCHEDULE: &str = "import-schedule";
 const DEFAULT_PAGE_SIZE: u32 = 50;
 
 pub static MANIFEST: Manifest = Manifest {
     id: "projects",
-    version: "1.0.0",
+    version: "1.1.0",
     api_major: 1,
     data_version: 1,
     label_key: "projects.title",
@@ -87,6 +92,16 @@ pub static MANIFEST: Manifest = Manifest {
         Operation {
             name: HISTORY,
             permission: READ,
+        },
+        // A schedule import can create a project and delete the tasks it
+        // created earlier, so both need the permission that creates projects.
+        Operation {
+            name: PREVIEW_SCHEDULE_IMPORT,
+            permission: MANAGE,
+        },
+        Operation {
+            name: IMPORT_SCHEDULE,
+            permission: MANAGE,
         },
     ],
 };
@@ -242,6 +257,7 @@ async fn create_project(
         name: name.trim().into(),
         timezone,
         state: ProjectState::Active,
+        source: None,
     };
     data.validate()?;
     host.create(PROJECT, host.new_id(), None, output(data)?)
@@ -306,16 +322,30 @@ impl Plugin for Projects {
                 )
             }
             SAVE_TASK => {
-                let request: SaveTask = input(value)?;
+                let mut request: SaveTask = input(value)?;
                 request.task.validate()?;
                 editable(host, request.project_id).await?;
                 let saved = match (request.id, request.expected_version) {
                     (Some(id), Some(version)) if version > 0 => {
-                        task_in_project(host, request.project_id, id).await?;
+                        let stored = task_in_project(host, request.project_id, id).await?;
+                        // Only a schedule import links a task to its source;
+                        // an edit keeps the link and cannot move it.
+                        let stored: Task = input(stored.data)?;
+                        if request.task.source.is_some() && request.task.source != stored.source {
+                            return Err(invalid(
+                                "A task's schedule source is set by schedule imports only",
+                            ));
+                        }
+                        request.task.source = stored.source;
                         host.replace(TASK, id, version, output(request.task)?)
                             .await?
                     }
                     (None, None) => {
+                        if request.task.source.is_some() {
+                            return Err(invalid(
+                                "A task's schedule source is set by schedule imports only",
+                            ));
+                        }
                         if tasks(host, request.project_id).await?.len() >= MAX_TASKS
                         {
                             return Err(invalid(
@@ -413,7 +443,321 @@ impl Plugin for Projects {
                         .await?,
                 }))
             }
+            PREVIEW_SCHEDULE_IMPORT => {
+                let request: ScheduleImport = input(value)?;
+                output(plan_schedule(host, &request).await?.preview)
+            }
+            IMPORT_SCHEDULE => {
+                let request: ScheduleImport = input(value)?;
+                // Planned again inside the operation's transaction; a preview
+                // response is never accepted as the plan.
+                let plan = plan_schedule(host, &request).await?;
+                if !plan.preview.valid {
+                    return Err(invalid(
+                        "The schedule can't be imported. Preview it to see why",
+                    ));
+                }
+                output(commit_schedule(host, plan).await?)
+            }
             _ => Err(PluginError::NotFound),
         }
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScheduleImport {
+    source: ScheduleSource,
+    /// The name of a new project; a reimport keeps the project's own name.
+    name: String,
+    /// The timezone of a new project, when the schedule does not name a
+    /// single one; a reimport keeps the project's own timezone.
+    timezone: Option<String>,
+    /// The `export_scheduled_events` member of the package, as it is.
+    schedule: String,
+    /// Election names by id, for task titles.
+    #[serde(default)]
+    elections: HashMap<String, String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Change {
+    Create,
+    Update,
+    Unchanged,
+    Delete,
+}
+
+#[derive(Serialize)]
+struct TaskChange {
+    id: Uuid,
+    key: String,
+    change: Change,
+    /// What the task will be (or, for a deletion, what it is).
+    task: Task,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    processors: Vec<String>,
+    #[serde(skip)]
+    version: i32,
+}
+
+#[derive(Default, Serialize)]
+struct Counts {
+    create: usize,
+    update: usize,
+    unchanged: usize,
+    delete: usize,
+    /// Tasks added by people, which an import never touches.
+    kept: usize,
+}
+
+#[derive(Serialize)]
+struct SchedulePreview {
+    project_id: Uuid,
+    project_exists: bool,
+    name: String,
+    timezone: Option<String>,
+    source: ScheduleSource,
+    /// The source recorded by the previous import, if any.
+    previous_source: Option<ScheduleSource>,
+    valid: bool,
+    errors: Vec<schedule::RowError>,
+    skipped: Vec<schedule::RowError>,
+    tasks: Vec<TaskChange>,
+    counts: Counts,
+}
+
+struct SchedulePlan {
+    preview: SchedulePreview,
+    project: Option<(Record, Project)>,
+}
+
+fn problem(message: impl ToString) -> schedule::RowError {
+    schedule::RowError {
+        line: 0,
+        message: message.to_string(),
+    }
+}
+
+/// The schedule's fields an import owns; status, notes and order belong to
+/// the people planning and survive every reimport.
+fn same_plan(current: &Task, planned: &Task) -> Result<bool, PluginError> {
+    let end = |task: &Task| task.end.as_deref().map(instant).transpose();
+    Ok(current.title == planned.title
+        && current.kind == planned.kind
+        && instant(&current.start)? == instant(&planned.start)?
+        && end(current)? == end(planned)?)
+}
+
+async fn plan_schedule(
+    host: &dyn HostPorts,
+    request: &ScheduleImport,
+) -> Result<SchedulePlan, PluginError> {
+    request.source.validate()?;
+    let mapping = schedule::map(&request.schedule, &request.elections)?;
+    let mut errors = mapping.errors;
+    let project_id = request.source.project_id();
+    let project = match host.get(PROJECT, project_id).await {
+        Ok(saved) => {
+            let data: Project = input(saved.data.clone())?;
+            Some((saved, data))
+        }
+        Err(PluginError::NotFound) => None,
+        Err(error) => return Err(error),
+    };
+
+    let (name, timezone, previous_source) = match &project {
+        Some((_, data)) => {
+            match &data.source {
+                Some(previous) if previous.key == request.source.key => {
+                    if request.source.revision < previous.revision {
+                        errors.push(problem(format!(
+                            "Revision {} is older than revision {}, which this project already plans",
+                            request.source.revision, previous.revision
+                        )));
+                    } else if request.source.revision == previous.revision
+                        && request.source.sha256 != previous.sha256
+                    {
+                        errors.push(problem(format!(
+                            "Revision {} was imported before from a different package",
+                            request.source.revision
+                        )));
+                    }
+                }
+                _ => return Err(invalid("This project was not imported from that schedule")),
+            }
+            if data.state == ProjectState::Archived {
+                errors.push(problem(
+                    "Restore this archived project before importing its schedule again",
+                ));
+            }
+            (
+                data.name.clone(),
+                Some(data.timezone.clone()),
+                data.source.clone(),
+            )
+        }
+        None => {
+            let timezone = request.timezone.clone().or(mapping.timezone.clone());
+            let candidate = Project {
+                name: request.name.trim().into(),
+                timezone: timezone.clone().unwrap_or_default(),
+                state: ProjectState::Active,
+                source: Some(request.source.clone()),
+            };
+            if timezone.is_none() {
+                errors.push(problem(
+                    "The schedule doesn't name a single timezone. Choose the project's timezone",
+                ));
+            } else if let Err(error) = candidate.validate() {
+                errors.push(problem(error));
+            }
+            (candidate.name, timezone, None)
+        }
+    };
+
+    let mut current: BTreeMap<String, Record> = BTreeMap::new();
+    let mut kept = 0;
+    if project.is_some() {
+        for row in tasks(host, project_id).await? {
+            let task: Task = input(row.data.clone())?;
+            match task.source {
+                Some(key) => {
+                    current.insert(key, row);
+                }
+                None => kept += 1,
+            }
+        }
+    }
+
+    let mut changes = Vec::new();
+    for planned in mapping.tasks {
+        let id = schedule::task_id(project_id, &planned.key);
+        let (change, task, version) = match current.remove(&planned.key) {
+            Some(row) => {
+                let mut task: Task = input(row.data)?;
+                if same_plan(&task, &planned.task)? {
+                    (Change::Unchanged, task, row.version)
+                } else {
+                    task.title = planned.task.title;
+                    task.kind = planned.task.kind;
+                    task.start = planned.task.start;
+                    task.end = planned.task.end;
+                    (Change::Update, task, row.version)
+                }
+            }
+            None => (Change::Create, planned.task, 0),
+        };
+        changes.push(TaskChange {
+            id,
+            key: planned.key,
+            change,
+            task,
+            processors: planned.processors,
+            version,
+        });
+    }
+    // Planned by an earlier revision and gone from this one.
+    for (key, row) in current {
+        changes.push(TaskChange {
+            id: row.id,
+            key,
+            change: Change::Delete,
+            task: input(row.data)?,
+            processors: Vec::new(),
+            version: row.version,
+        });
+    }
+
+    let mut counts = Counts {
+        kept,
+        ..Counts::default()
+    };
+    for change in &changes {
+        match change.change {
+            Change::Create => counts.create += 1,
+            Change::Update => counts.update += 1,
+            Change::Unchanged => counts.unchanged += 1,
+            Change::Delete => counts.delete += 1,
+        }
+    }
+    if counts.create + counts.update + counts.unchanged == 0 {
+        errors.push(problem("The schedule has no scheduled events to plan"));
+    }
+    if counts.kept + counts.create + counts.update + counts.unchanged > MAX_TASKS {
+        errors.push(problem("A project can contain at most 1000 tasks"));
+    }
+
+    Ok(SchedulePlan {
+        preview: SchedulePreview {
+            project_id,
+            project_exists: project.is_some(),
+            name,
+            timezone,
+            source: request.source.clone(),
+            previous_source,
+            valid: errors.is_empty(),
+            errors,
+            skipped: mapping.skipped,
+            tasks: changes,
+            counts,
+        },
+        project,
+    })
+}
+
+async fn commit_schedule(host: &dyn HostPorts, plan: SchedulePlan) -> Result<Value, PluginError> {
+    let preview = plan.preview;
+    let project = match plan.project {
+        None => {
+            let data = Project {
+                name: preview.name.clone(),
+                timezone: preview.timezone.clone().unwrap_or_default(),
+                state: ProjectState::Active,
+                source: Some(preview.source.clone()),
+            };
+            data.validate()?;
+            host.create(PROJECT, preview.project_id, None, output(data)?)
+                .await?
+        }
+        Some((saved, mut data)) => {
+            if data.source.as_ref() == Some(&preview.source) {
+                saved
+            } else {
+                data.source = Some(preview.source.clone());
+                host.replace(PROJECT, saved.id, saved.version, output(data)?)
+                    .await?
+            }
+        }
+    };
+    for change in preview.tasks {
+        match change.change {
+            Change::Unchanged => {}
+            Change::Create => {
+                host.create(TASK, change.id, Some(project.id), output(change.task)?)
+                    .await?;
+            }
+            Change::Update => {
+                host.replace(TASK, change.id, change.version, output(change.task)?)
+                    .await?;
+            }
+            Change::Delete => {
+                host.delete(TASK, change.id, change.version).await?;
+            }
+        }
+    }
+    let summary = json!({
+        "source": preview.source,
+        "previous_source": preview.previous_source,
+        "counts": preview.counts,
+    });
+    host.record(
+        ACTION_IMPORT_SCHEDULE,
+        Some(project.id),
+        None,
+        Some(summary.clone()),
+    )
+    .await?;
+    output(json!({ "project": project, "import": summary }))
 }

@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        package: [e2e, mock_server]
+        package: [e2e, mock_server, sequent-plugin-api, sequent-plugin-host, sequent-plugin-projects]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:

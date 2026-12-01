@@ -96,6 +96,38 @@ Requests and CSV files are at most 1 MiB, records 64 KiB, pages 1000 rows.
 Projects allows 1000 tasks per project, 200-character names and titles,
 16,000-character notes and dates from 1900 to 2200.
 
+### Projects: the configuration package schedule
+
+`preview-schedule-import` and `import-schedule` (both `projects-manage`) turn
+the `export_scheduled_events` member of a configuration package into a
+project. The input is the member exactly as Election Architect writes it (a
+CSV whose every field is a JSON literal), the package's source (`key`,
+`revision`, `sha256`), a name and, where the scheduled events don't share one
+timezone, the project's timezone. Election names by id are optional and only
+change task titles.
+
+| Scheduled events | Planning task |
+|---|---|
+| `START_`/`END_` of `LOCKDOWN_PERIOD`, `ENROLLMENT_PERIOD`, `READINESS_TEST`, `FINAL_TESTING`, `TEST_VOTING`, `VOTING_PERIOD`, per election | One task from the start to the end; a start or end alone is a milestone |
+| `ALLOW_INIT_REPORT`, `ALLOW_VOTING_PERIOD_END`, `ALLOW_TALLY`, per election | A milestone |
+| `CREATE_REPORT`, `SEND_TEMPLATE` | A milestone per scheduled event |
+| Stopped or archived | Left out, and listed in the preview |
+| Unknown processor, cron expression, missing offset, duplicate, end not after start | An error with the row's line; nothing is imported |
+
+The mapping is one way. Tasks are plugin records: they carry no event
+processor, payload or task id, and nothing in the plugin can create, change or
+run a scheduled event.
+
+Imports can be repeated. The project's id derives from the source key and each
+task's from its schedule key (such as `voting-period/<election id>`), so a
+reimport finds them again. It changes only the title, type and dates of the
+tasks it created, creates tasks for new scheduled events, and deletes tasks
+whose scheduled events are gone. Status, notes and order, the project's name
+and timezone, and tasks people added are kept. Importing the same package
+again changes no record. An older revision, or the same revision with other
+bytes, is refused. An edit keeps a task's link to the schedule, and no client
+can set or change it.
+
 ## Gateway
 
 Hasura exposes three actions to the `admin-user` role, all forwarded to
