@@ -270,6 +270,9 @@ async fn cast_ballots(tenant_id: &str) -> Result<u64> {
             .get(0);
         cast += count as u64;
     }
+    // Deleted events' retired copies keep their ballots until erased, and a
+    // reset drops them: they count, so erasing them needs ERASE_BALLOTS too.
+    cast += databases.retired_ballots(tenant_id).await?;
     Ok(cast)
 }
 

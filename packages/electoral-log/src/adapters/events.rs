@@ -712,6 +712,38 @@ impl EventDatabases {
             .await
     }
 
+    /// The ballots in the tenant's retired event databases: those of election
+    /// events deleted earlier, kept until erased. A tenant reset drops these
+    /// databases, so it counts them as ballots it would erase. Each copy is
+    /// read the way historical verification reads it.
+    pub async fn retired_ballots(&self, tenant_id: &str) -> Result<u64> {
+        let mut ballots = 0u64;
+        for retired in self.retired_events(tenant_id).await? {
+            let count = self
+                .read_retired_event(&retired, |store| async move {
+                    let client = store.client().await?;
+                    // A copy older than the ballot box has none.
+                    let exists: bool = client
+                        .query_one("SELECT to_regclass('ballot_box_ballot') IS NOT NULL", &[])
+                        .await?
+                        .get(0);
+                    if !exists {
+                        return Ok(0i64);
+                    }
+                    Ok(client
+                        .query_one("SELECT count(*) FROM ballot_box_ballot", &[])
+                        .await?
+                        .get(0))
+                })
+                .await
+                .with_context(|| {
+                    format!("Error counting the ballots of {}", retired.database_name)
+                })?;
+            ballots += count as u64;
+        }
+        Ok(ballots)
+    }
+
     /// Visit the active database and every retained copy of this event. Each
     /// copy uses its own bounded transaction; retries finish partially purged
     /// copies without changing their public ballot/log evidence.

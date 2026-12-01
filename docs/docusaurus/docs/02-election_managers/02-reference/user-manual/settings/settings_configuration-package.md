@@ -124,7 +124,7 @@ The dialog lists every reason that applies:
 | Wait for the running task to finish. | Another task of the tenant is running. Try again when it ends. |
 | Voting is open in an election event. | Close voting first. |
 | An election event is locked down. | A locked-down event can't be reset. |
-| Ballots were cast or sealed. | By default, a tenant with ballots can't be reset. A deployment can allow it; the dialog then asks you to type `ERASE BALLOTS` to erase them too. |
+| Ballots were cast or sealed. | By default, a tenant with ballots can't be reset. A deployment can allow it; the dialog then asks you to type `ERASE BALLOTS` to erase them too. The count includes the ballots kept from election events deleted earlier, whose electoral-log copies the reset also erases. |
 | You would lose a role, or a sign-in setting stops the reset. | The reset keeps your account and the roles your groups give you today. It refuses if restoring the recorded groups would take one of them away, or if the realm's sign-in settings would not let it restore the recorded accounts. |
 
 ### Deployment settings
