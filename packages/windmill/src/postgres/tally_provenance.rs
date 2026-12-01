@@ -78,7 +78,9 @@ pub async fn record_tally_results_provenance(
         .context("Error recording the tally's results")?;
     match recorded {
         Some(_) => Ok(()),
-        None => Err(anyhow!("Results event {results_event_id} is not of the tally's event")),
+        None => Err(anyhow!(
+            "Results event {results_event_id} is not of the tally's event"
+        )),
     }
 }
 
@@ -292,7 +294,9 @@ pub async fn record_tally_document_provenance(
         .context("Error recording the tally's file")?;
     match recorded {
         Some(_) => Ok(TallyDocumentProvenance::Recorded),
-        None => Err(anyhow!("Document {document_id} is not of the tally's event")),
+        None => Err(anyhow!(
+            "Document {document_id} is not of the tally's event"
+        )),
     }
 }
 
@@ -333,7 +337,9 @@ pub async fn record_derived_tally_document_provenance(
     let of_event: Uuid = row.try_get("election_event_id")?;
     let results: Uuid = row.try_get("results_event_id")?;
     if of_tenant != tenant || of_event != event {
-        return Err(anyhow!("Tally file {source_document_id} is not of the tally's event"));
+        return Err(anyhow!(
+            "Tally file {source_document_id} is not of the tally's event"
+        ));
     }
     record_tally_document_provenance(
         hasura_transaction,
@@ -686,7 +692,12 @@ pub async fn record_post_document_provenance(
             WHERE tenant_id = $1 AND election_event_id = $2
                 AND results_event_id = $3
             "#,
-            &[&tenant_id, &election_event_id, &results_event_id, &election_id],
+            &[
+                &tenant_id,
+                &election_event_id,
+                &results_event_id,
+                &election_id,
+            ],
         )
         .await
         .context("Error reading the tally's results")?;
@@ -694,7 +705,9 @@ pub async fn record_post_document_provenance(
         return Ok(TallyDocumentProvenance::Legacy);
     };
     if !counted.try_get::<_, bool>("counted")? {
-        return Err(anyhow!("Results event {results_event_id} did not count Post {election_id}"));
+        return Err(anyhow!(
+            "Results event {results_event_id} did not count Post {election_id}"
+        ));
     }
     let recorded = hasura_transaction
         .query_opt(
@@ -721,7 +734,9 @@ pub async fn record_post_document_provenance(
         .context("Error recording the Post's file")?;
     match recorded {
         Some(_) => Ok(TallyDocumentProvenance::Recorded),
-        None => Err(anyhow!("Document {document_id} is not of the tally's event")),
+        None => Err(anyhow!(
+            "Document {document_id} is not of the tally's event"
+        )),
     }
 }
 
@@ -1275,10 +1290,7 @@ mod tests {
     fn a_run_counting_a_post_its_results_did_not_fails() {
         let latest = recorded(RESULTS, &[SESSION]);
         for tallied in [posts(&[SESSION, OTHER]), posts(&["post"])] {
-            assert_eq!(
-                fallback(Some(&latest), Some(RESULTS), Some(&tallied)),
-                None
-            );
+            assert_eq!(fallback(Some(&latest), Some(RESULTS), Some(&tallied)), None);
         }
     }
 
@@ -1334,7 +1346,10 @@ mod tests {
     fn post_tally_of_a_legacy_session_follows_its_policy() {
         assert_eq!(LEGACY_POST_TALLY_POLICY, LegacyPostTallyPolicy::Refuse);
         for sqlite in [None, Some(SQLITE)] {
-            assert_eq!(run(&records(None, None, sqlite)), Err(PostTallyRefusal::Legacy));
+            assert_eq!(
+                run(&records(None, None, sqlite)),
+                Err(PostTallyRefusal::Legacy)
+            );
         }
     }
 

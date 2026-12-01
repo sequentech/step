@@ -149,7 +149,10 @@ async fn rendering_an_html_document_queues_its_pdf_behind_a_task_row() {
     assert_eq!(kwargs["executer_username"], USERNAME);
     // The PDF uses the options of its report's own tally, in its event.
     assert_eq!(kwargs["tally_session_id"], session.as_str());
-    assert_eq!(kwargs["election_event_id"], event.election_event_id.as_str());
+    assert_eq!(
+        kwargs["election_event_id"],
+        event.election_event_id.as_str()
+    );
 }
 
 // A render uses a tally's PDF options only when that tally is the report's
@@ -481,7 +484,10 @@ async fn a_report_outside_the_event_that_lists_it_is_not_rendered() {
     let (moved, session) = tally_html(&services, &event, &election).await;
     let elsewhere = Some(uuid_of(&other.election_event_id));
     for (moved_to, body) in [
-        (None, json!({"document_id": moved, "tally_session_id": session})),
+        (
+            None,
+            json!({"document_id": moved, "tally_session_id": session}),
+        ),
         (elsewhere, json!({"document_id": moved})),
         (elsewhere, render_request_in(&other, &moved, &session)),
     ] {

@@ -921,8 +921,7 @@ async fn an_event_export_no_tally_row_references_stays_open() {
     let results = event
         .results_event(&services.hasura, json!({"tar_gz": archive}))
         .await;
-    fabricated_execution(&services, &event, &session, &results, &sqlite)
-        .await;
+    fabricated_execution(&services, &event, &session, &results, &sqlite).await;
 
     assert_eq!(
         scope_of(&services, &event, &export).await,
@@ -944,8 +943,7 @@ async fn a_recorded_tallys_files_are_unchanged_by_the_legacy_policy() {
         north_tally_files(&services, &event, &north).await;
     let files = [archive.as_str(), sqlite.as_str()];
 
-    fabricated_execution(&services, &event, &session, &results, &sqlite)
-        .await;
+    fabricated_execution(&services, &event, &session, &results, &sqlite).await;
     assert_files_of(&services, &event, &files, &north).await;
     rows::execute(
         &services.hasura,
@@ -979,11 +977,7 @@ async fn a_recorded_sessions_file_is_never_left_unrecorded() {
         "UPDATE sequent_backend.tally_session_execution
          SET results_event_id = $2, session_ids = $3
          WHERE tally_session_id = $1",
-        &[
-            &uuid_of(&session),
-            &uuid_of(&unrecorded),
-            &session_ids,
-        ],
+        &[&uuid_of(&session), &uuid_of(&unrecorded), &session_ids],
     )
     .await;
 
@@ -998,10 +992,7 @@ async fn a_recorded_sessions_file_is_never_left_unrecorded() {
     .await
     .expect("the session's results are read")
     .expect("the session has recorded results");
-    assert_eq!(
-        uuid_of(&latest.results_event_id),
-        uuid_of(&results)
-    );
+    assert_eq!(uuid_of(&latest.results_event_id), uuid_of(&results));
     assert_eq!(latest.election_ids, vec![north.clone()]);
 
     let tallied = vec![north.clone()];
@@ -1214,7 +1205,11 @@ async fn a_post_tally_task_of_an_unrecorded_pair_is_refused() {
             Some(results.as_str()),
             PostTallyRefusal::NotTheSessions,
         ),
-        (&session, Some(unrecorded.as_str()), PostTallyRefusal::NotRecorded),
+        (
+            &session,
+            Some(unrecorded.as_str()),
+            PostTallyRefusal::NotRecorded,
+        ),
         (&session, Some("results"), PostTallyRefusal::InvalidId),
         (&session, None, PostTallyRefusal::NoResultsEvent),
     ] {
@@ -1230,8 +1225,8 @@ async fn a_post_tally_task_of_an_unrecorded_pair_is_refused() {
     event
         .tally_results(&services.hasura, &newer, &session, &[north.clone()])
         .await;
-    let run = post_tally_run_of(&services, &event, &session, Some(&results))
-        .await;
+    let run =
+        post_tally_run_of(&services, &event, &session, Some(&results)).await;
     match run {
         Ok(PostTallyRun::Superseded {
             latest_results_event_id,
@@ -1266,8 +1261,7 @@ async fn post_tally_of_a_legacy_session_is_refused_and_opens_nothing() {
     event
         .results_election(&services.hasura, &results, &north, json!({}))
         .await;
-    fabricated_execution(&services, &event, &session, &results, &sqlite)
-        .await;
+    fabricated_execution(&services, &event, &session, &results, &sqlite).await;
 
     for task_results in [Some(results.as_str()), None] {
         assert!(
@@ -1278,8 +1272,7 @@ async fn post_tally_of_a_legacy_session_is_refused_and_opens_nothing() {
         );
     }
     assert_eq!(
-        post_tally_run_of(&services, &event, &session, Some(&results))
-            .await,
+        post_tally_run_of(&services, &event, &session, Some(&results)).await,
         Err(PostTallyRefusal::Legacy)
     );
     let recorded = rows::query(
@@ -1426,8 +1419,7 @@ async fn every_file_a_tally_stores_is_recorded_with_its_posts() {
             "UPDATE sequent_backend.{table} SET documents = '{{}}'
              WHERE {column} = $1"
         );
-        rows::execute(&services.hasura, &sql, &[&uuid_of(&results)])
-            .await;
+        rows::execute(&services.hasura, &sql, &[&uuid_of(&results)]).await;
     }
 
     let mut both = posts.clone();
@@ -2053,7 +2045,11 @@ async fn render_and_complete(
         "INSERT INTO sequent_backend.document
             (id, tenant_id, election_event_id, name, media_type, size)
          VALUES ($1, $2, $3, 'report.pdf', 'application/pdf', 10)",
-        &[&uuid_of(pdf), &uuid_of(&event.tenant_id), &uuid_of(event_id)],
+        &[
+            &uuid_of(pdf),
+            &uuid_of(&event.tenant_id),
+            &uuid_of(event_id),
+        ],
     )
     .await;
     let source = kwargs["document_id"].as_str().expect("a source");
