@@ -44,7 +44,7 @@ const DEFAULT_PAGE_SIZE: u32 = 50;
 
 pub static MANIFEST: Manifest = Manifest {
     id: "projects",
-    version: "1.1.0",
+    version: "1.2.0",
     api_major: 1,
     data_version: 1,
     label_key: "projects.title",
@@ -93,8 +93,12 @@ pub static MANIFEST: Manifest = Manifest {
             name: HISTORY,
             permission: READ,
         },
-        // A schedule import can create a project and delete the tasks it
-        // created earlier, so both need the permission that creates projects.
+    ],
+    // The schedule, revision and digest come from a signed configuration
+    // package the host read and verified itself, so no client can call these.
+    // An import can create a project and delete the tasks it created earlier,
+    // so both need the permission that creates projects.
+    host_operations: &[
         Operation {
             name: PREVIEW_SCHEDULE_IMPORT,
             permission: MANAGE,

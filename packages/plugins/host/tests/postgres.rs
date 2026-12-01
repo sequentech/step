@@ -138,6 +138,20 @@ async fn execute(
     Ok(result)
 }
 
+/// A trusted host call, as the verified-package route makes it.
+async fn execute_host(
+    db: &mut TestDb,
+    registry: &Registry,
+    who: &Identity,
+    op: &str,
+    input: Value,
+) -> Result<Value, PluginError> {
+    let tx = db.client.transaction().await.unwrap();
+    let result = registry.execute_host(&tx, who, PROJECTS, op, input).await?;
+    tx.commit().await.unwrap();
+    Ok(result)
+}
+
 async fn set_state(
     db: &mut TestDb,
     registry: &Registry,
@@ -1102,11 +1116,10 @@ async fn schedule_imports_repeat_without_changes_per_tenant_and_leave_elections_
     // Writers can plan but not import a schedule.
     let mut writer = a.clone();
     writer.roles.retain(|role| role != "projects-manage");
-    let refused = execute(
+    let refused = execute_host(
         &mut db,
         &registry,
         &writer,
-        PROJECTS,
         "import-schedule",
         schedule_import(1, 'a', &first),
     )
@@ -1117,11 +1130,10 @@ async fn schedule_imports_repeat_without_changes_per_tenant_and_leave_elections_
     );
     assert_eq!(db.count("plugin_record", a.tenant_id).await, 0);
 
-    let imported = execute(
+    let imported = execute_host(
         &mut db,
         &registry,
         &a,
-        PROJECTS,
         "import-schedule",
         schedule_import(1, 'a', &first),
     )
@@ -1133,11 +1145,10 @@ async fn schedule_imports_repeat_without_changes_per_tenant_and_leave_elections_
     let events = db.count("plugin_record_event", a.tenant_id).await;
 
     // The same package again: no record changes, one audit entry.
-    let again = execute(
+    let again = execute_host(
         &mut db,
         &registry,
         &a,
-        PROJECTS,
         "import-schedule",
         schedule_import(1, 'a', &first),
     )
@@ -1151,11 +1162,10 @@ async fn schedule_imports_repeat_without_changes_per_tenant_and_leave_elections_
     );
 
     // Another tenant importing the same configuration gets its own project.
-    let other = execute(
+    let other = execute_host(
         &mut db,
         &registry,
         &b,
-        PROJECTS,
         "import-schedule",
         schedule_import(1, 'a', &first),
     )
@@ -1167,11 +1177,10 @@ async fn schedule_imports_repeat_without_changes_per_tenant_and_leave_elections_
 
     // A new revision updates the moved task in place.
     let second = schedule("2028-05-10T18:00:00+08:00");
-    let updated = execute(
+    let updated = execute_host(
         &mut db,
         &registry,
         &a,
-        PROJECTS,
         "import-schedule",
         schedule_import(2, 'b', &second),
     )
@@ -1194,21 +1203,19 @@ async fn schedule_imports_repeat_without_changes_per_tenant_and_leave_elections_
     // An invalid or stale import rolls back and writes nothing.
     let events = db.count("plugin_record_event", a.tenant_id).await;
     let bad = second.replace("END_VOTING_PERIOD", "OPEN_THE_POLLS");
-    assert!(execute(
+    assert!(execute_host(
         &mut db,
         &registry,
         &a,
-        PROJECTS,
         "import-schedule",
         schedule_import(3, 'c', &bad)
     )
     .await
     .is_err());
-    assert!(execute(
+    assert!(execute_host(
         &mut db,
         &registry,
         &a,
-        PROJECTS,
         "import-schedule",
         schedule_import(1, 'a', &first)
     )
@@ -1224,5 +1231,78 @@ async fn schedule_imports_repeat_without_changes_per_tenant_and_leave_elections_
         .unwrap()
         .get(0);
     assert_eq!(core, "untouched");
+    db.remove().await;
+}
+
+#[tokio::test]
+#[ignore = "needs PLUGIN_TEST_DATABASE_URL of a disposable PostgreSQL server"]
+async fn the_gateway_cannot_import_and_an_empty_schedule_clears_only_imported_tasks() {
+    let mut db = TestDb::new().await;
+    let registry = registry();
+    let a = db.tenant().await;
+    enable(&mut db, &registry, &a).await;
+    let first = schedule("2028-05-09T18:00:00+08:00");
+
+    // A client request can't name either schedule operation, even with every
+    // permission: the schedule must come from a package the host verified.
+    for op in ["import-schedule", "preview-schedule-import"] {
+        let refused = execute(
+            &mut db,
+            &registry,
+            &a,
+            PROJECTS,
+            op,
+            schedule_import(1, 'a', &first),
+        )
+        .await;
+        assert!(matches!(refused, Err(PluginError::NotFound)), "{refused:?}");
+        assert!(matches!(
+            registry.authorize(&a, PROJECTS, op),
+            Err(PluginError::NotFound)
+        ));
+    }
+    assert_eq!(db.count("plugin_record", a.tenant_id).await, 0);
+
+    let imported = execute_host(
+        &mut db,
+        &registry,
+        &a,
+        "import-schedule",
+        schedule_import(1, 'a', &first),
+    )
+    .await
+    .unwrap();
+    let project_id = imported["project"]["id"].clone();
+    let manual = record(
+        execute(
+            &mut db,
+            &registry,
+            &a,
+            PROJECTS,
+            "save-task",
+            json!({"project_id": project_id, "task": task("Print manuals")}),
+        )
+        .await
+        .unwrap(),
+    );
+
+    // Revision 2's member has its header and no rows.
+    let header = first.lines().next().unwrap().to_owned() + "\n";
+    let cleared = execute_host(
+        &mut db,
+        &registry,
+        &a,
+        "import-schedule",
+        schedule_import(2, 'b', &header),
+    )
+    .await
+    .unwrap();
+    assert_eq!(cleared["import"]["counts"]["delete"], json!(2));
+    assert_eq!(cleared["import"]["counts"]["kept"], json!(1));
+    let rows = record_versions(&db, a.tenant_id).await;
+    assert_eq!(rows.len(), 2, "the project and the manual task");
+    assert!(rows
+        .iter()
+        .any(|(id, version, _)| *id == manual.id && *version == manual.version));
     db.remove().await;
 }

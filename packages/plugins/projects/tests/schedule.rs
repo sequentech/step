@@ -454,12 +454,17 @@ fn counts(value: &Value) -> (u64, u64, u64, u64, u64) {
 }
 
 #[test]
-fn schedule_imports_need_the_manage_permission() {
+fn schedule_imports_are_host_only_and_need_the_manage_permission() {
     for name in [
         operations::PREVIEW_SCHEDULE_IMPORT,
         operations::IMPORT_SCHEDULE,
     ] {
-        assert_eq!(MANIFEST.operation(name).unwrap().permission, MANAGE);
+        assert_eq!(MANIFEST.host_operation(name).unwrap().permission, MANAGE);
+        // Host-only: a client request through the gateway can't name them.
+        assert!(matches!(
+            MANIFEST.operation(name),
+            Err(PluginError::NotFound)
+        ));
     }
     MANIFEST.check_compatible().unwrap();
 }
