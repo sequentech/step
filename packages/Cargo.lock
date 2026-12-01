@@ -11761,6 +11761,7 @@ dependencies = [
  "js-sys",
  "rand 0.9.3",
  "serde",
+ "sha1_smol",
  "wasm-bindgen",
 ]
 

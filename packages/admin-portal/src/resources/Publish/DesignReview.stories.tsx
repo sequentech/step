@@ -56,6 +56,13 @@ export const NotCheckedYet: Story = {
     },
 }
 
+/**
+ * The "Not for voting" notice. The story frame has another status region
+ * (the router's "Current location"), so it is found by its title.
+ */
+const notForVoting = (canvasElement: HTMLElement) =>
+    within(canvasElement).getByText("Not for voting").closest('[role="status"]')
+
 /** The approved design before the keys ceremony: for design review only. */
 export const ApprovedBeforeKeys: Story = {
     args: {review: draft()},
@@ -66,7 +73,7 @@ export const ApprovedBeforeKeys: Story = {
             canvas.getByText("Every ballot is the design approved in signed revision 3.")
         ).toBeVisible()
         await expect(canvas.getByText("Not for voting")).toBeVisible()
-        await expect(canvas.getByRole("status")).toHaveTextContent("no official election keys")
+        await expect(notForVoting(canvasElement)).toHaveTextContent("no official election keys")
     },
 }
 
@@ -95,8 +102,7 @@ export const NotTheApprovedDesign: Story = {
 export const OfficialKeysNotPublished: Story = {
     args: {review: draft({official_keys: true})},
     play: async ({canvasElement}) => {
-        const canvas = within(canvasElement)
-        await expect(canvas.getByRole("status")).toHaveTextContent("isn't published")
+        await expect(notForVoting(canvasElement)).toHaveTextContent("isn't published")
     },
 }
 

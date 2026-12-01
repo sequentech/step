@@ -7,6 +7,7 @@ import {expect, userEvent, waitFor, within} from "storybook/test"
 import {i18n} from "@sequentech/ui-core"
 import {EVENT_ID, graphqlBoundary} from "@/__stories__/AdminStoryProvider"
 import type {WidgetMeta} from "@/__stories__/widgetStory"
+import type {Operation} from "@apollo/client"
 import {SigningAction, SigningRequirement} from "@/lib/signing/types"
 import {ProtectedActionsTab} from "./ProtectedActionsTab"
 import {expiryKey, ruleOf, signaturesAccess} from "./signingSettings"
@@ -17,6 +18,7 @@ import {
     applyOverrides,
     councilText,
     organizationOf,
+    refusal,
     signingHandlers,
     signingRecords,
     type ISigningOrganization,
@@ -30,6 +32,11 @@ interface Scenario {
     lockedDown: boolean
     /** The event has published no configuration version yet. */
     beforeFirstPublication?: boolean
+    /**
+     * A signed rule change goes stale: the rule and its signer roles change
+     * meanwhile, and the reloaded capacity answers late (sequentech/meta#15516).
+     */
+    staleSignedChange?: boolean
 }
 
 let graphql: ReturnType<typeof graphqlBoundary>
@@ -47,7 +54,11 @@ const meta = {
         const organization = args.beforeFirstPublication
             ? unpublished(organizationOf(args.organization))
             : organizationOf(args.organization)
-        graphql = graphqlBoundary(signingHandlers(organization))
+        graphql = graphqlBoundary(
+            args.staleSignedChange
+                ? staleSignedChangeHandlers(organization)
+                : signingHandlers(organization)
+        )
         data = signingRecords(organization)
         return applyOverrides(organization)
     },
@@ -283,5 +294,164 @@ export const BeforeTheFirstPublication: Story = {
             )
         ).toBeVisible()
         expect(canvas.queryByText(/version 0\b/)).toBeNull()
+    },
+}
+
+const STALE_ACTION = SigningAction.GenerateElectionReturns
+const STALE_REQUESTS = [
+    "6a3f8f0e-6a1b-4d8e-9f62-1c4b1d0e7b01",
+    "6a3f8f0e-6a1b-4d8e-9f62-1c4b1d0e7b02",
+]
+/** Lets the reloaded capacity answer: until then it is held back. */
+let releaseCapacity = () => {}
+
+/**
+ * The organization's handlers where the second apply of a signed change to
+ * the election returns rule is refused as stale. From then on the rule is one
+ * revision on, with one signature, and its capacity lists one more signer
+ * group; the capacity answers only when released.
+ */
+function staleSignedChangeHandlers(organization: ISigningOrganization) {
+    const base = signingHandlers(organization)
+    const capacity = organization.capacities[STALE_ACTION]!
+    const moved = signingHandlers({
+        ...organization,
+        rules: organization.rules.map((rule) =>
+            rule.action === STALE_ACTION
+                ? {...rule, signatures: 1, revision: rule.revision + 1}
+                : rule
+        ),
+        capacities: {
+            ...organization.capacities,
+            [STALE_ACTION]: {
+                ...capacity,
+                roles: [
+                    ...capacity.roles,
+                    {id: "group-returns-auditors", name: "Returns auditors", path: "/x"},
+                ],
+            },
+        },
+    })
+    const held = new Promise<void>((resolve) => (releaseCapacity = resolve))
+    const answers = ["request", "conflict", "request", "saved"]
+    let stale = false
+    let started = 0
+    return {
+        ...base,
+        GetSigningRules: (operation: Operation) =>
+            (stale ? moved : base).GetSigningRules(operation),
+        GetSigningRuleCapacities: async (operation: Operation) => {
+            if (!stale) return base.GetSigningRuleCapacities(operation)
+            await held
+            return moved.GetSigningRuleCapacities(operation)
+        },
+        SigningPutRule: ({variables}: Operation) => {
+            const answer = answers.shift()
+            const expected = Number(variables.expected_revision)
+            const none = {
+                revision: null,
+                cancelled: null,
+                rule: null,
+                short_posts: null,
+                warnings: null,
+                applies: null,
+                outcome_changes: null,
+                signing_request: null,
+                expected_revision: null,
+            }
+            if (answer === "conflict") {
+                stale = true
+                return refusal({code: "conflict"})
+            }
+            if (answer === "request") {
+                const request = {id: STALE_REQUESTS[started++], code: "GATE-1", required: 1}
+                return {
+                    data: {
+                        signingPutRule: {
+                            ...none,
+                            signing_request: {...request, expires_at: null},
+                            expected_revision: expected,
+                        },
+                    },
+                }
+            }
+            return {
+                data: {
+                    signingPutRule: {
+                        ...none,
+                        revision: expected + 1,
+                        cancelled: [],
+                        rule: {...variables, revision: expected + 1},
+                        short_posts: [],
+                        warnings: [],
+                    },
+                },
+            }
+        },
+    }
+}
+
+/**
+ * sequentech/meta#15516: a stale signed change closes the drawer, which
+ * reopens only once both the rule and its signer roles are read again, so a
+ * late capacity can't leave old roles in the form. The reopened form shows the
+ * rule as it is now; the change is signed again, bound to the new revision,
+ * and sends no role change the user didn't make.
+ */
+export const StaleSignedChangeReopensOnBothReads: Story = {
+    args: {staleSignedChange: true},
+    play: async ({canvasElement}) => {
+        const body = within(document.body)
+        const action = label("actions.generate-election-returns.label")
+        const open = () => body.findByRole("dialog", {name: action})
+        const signatures = (drawer: ReturnType<typeof within>) =>
+            drawer.getByRole("spinbutton", {name: label("rule.signaturesNeeded")})
+        const apply = (drawer: ReturnType<typeof within>) =>
+            drawer.findByRole("button", {name: label("rule.applySigned")})
+        const puts = () => graphql.calls.filter(({name}) => name === "SigningPutRule")
+        const ruleReads = () => graphql.calls.filter(({name}) => name === "GetSigningRules")
+
+        await userEvent.click(
+            await within(canvasElement).findByRole("button", {
+                name: label("protectedActions.edit", {action}),
+            })
+        )
+        let drawer = within(await open())
+        await userEvent.clear(signatures(drawer))
+        await userEvent.type(signatures(drawer), "2")
+        await userEvent.click(drawer.getByRole("button", {name: label("rule.save")}))
+        const reads = ruleReads().length
+        await userEvent.click(await apply(drawer))
+
+        // Refused as stale: the drawer closes; the rule is read again at once,
+        // but the capacity is held back, so the drawer stays closed.
+        await waitFor(() => expect(body.queryByRole("dialog")).toBeNull())
+        await waitFor(() => expect(ruleReads().length).toBeGreaterThan(reads))
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        expect(body.queryByRole("dialog")).toBeNull()
+
+        releaseCapacity()
+        drawer = within(await open())
+        await expect(await drawer.findByText(label("rule.refreshed"))).toBeVisible()
+        await expect(signatures(drawer)).toHaveValue(1)
+        expect(drawer.queryByRole("button", {name: label("rule.applySigned")})).toBeNull()
+
+        await userEvent.clear(signatures(drawer))
+        await userEvent.type(signatures(drawer), "2")
+        await userEvent.click(drawer.getByRole("button", {name: label("rule.save")}))
+        await userEvent.click(await apply(drawer))
+        await waitFor(() => expect(puts()).toHaveLength(4))
+        expect(
+            puts().map(({variables}) => [
+                variables.expected_revision,
+                variables.signing_request_id ?? null,
+                variables.roles,
+            ])
+        ).toEqual([
+            [3, null, null],
+            [3, STALE_REQUESTS[0], null],
+            [4, null, null],
+            [4, STALE_REQUESTS[1], null],
+        ])
     },
 }

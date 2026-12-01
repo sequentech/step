@@ -101,10 +101,152 @@ fn an_import_never_takes_tenant_reset_away() {
 }
 
 #[test]
-fn only_tenant_reset_is_kept_on_import() {
-    assert!(kept_on_import("tenant-reset"));
-    assert!(!kept_on_import("tenant-delete"));
-    assert!(!kept_on_import("tally"));
+fn only_the_receiver_managed_grants_are_kept_on_import() {
+    for group in ["admin", "sbei", "auditor"] {
+        assert!(kept_on_import(group, "tenant-reset"));
+        assert!(!kept_on_import(group, "tenant-delete"));
+        assert!(!kept_on_import(group, "tally"));
+        assert!(!kept_on_import(group, APPROVE));
+    }
+    assert!(kept_on_import("admin", SIGNER));
+    assert!(!kept_on_import("sbei", SIGNER));
+    assert!(!kept_on_import("admin-light", SIGNER));
+    assert!(!kept_on_import("Admin", SIGNER));
+}
+
+/// The Protected Actions settings gate's signer role (sequentech/meta#15516).
+const SIGNER: &str = "sign-change-signing-rules";
+const APPROVE: &str = "sign-approve-configuration";
+
+/// The realm as this release leaves it: the gate's signer role exists.
+fn upgraded_realm() -> BTreeSet<String> {
+    let mut roles = realm_roles();
+    roles.insert(SIGNER.to_string());
+    roles.insert(APPROVE.to_string());
+    roles
+}
+
+/// The roles file of a workbook written before the gate's signer role
+/// existed (rc.42): its Permissions matrix has no row for it, so no group
+/// lists it, whatever the operator meant.
+const OLD_WORKBOOK: &[u8] = b"role,permissions
+admin,tally|sign-approve-configuration
+sbei,sign-approve-configuration
+";
+
+/// A newer workbook's roles file that grants the gate's signer role.
+const NEW_WORKBOOK: &[u8] = b"role,permissions
+admin,tally|sign-change-signing-rules
+";
+
+#[test]
+fn an_older_workbook_leaves_the_administrators_rules_signature() {
+    let wanted = read_group_roles(OLD_WORKBOOK).unwrap();
+    let mut current = members(&[("sbei", &[APPROVE])]);
+    current.insert("admin".into(), set(&["tally", APPROVE, SIGNER]));
+    let preview = role_changes(&wanted, &current, &upgraded_realm());
+    assert!(preview.blockers.is_empty());
+    assert!(!preview.needs_apply);
+    assert_eq!(
+        preview.changes,
+        json!([
+            {"group": "admin", "action": "unchanged", "add": [], "remove": []},
+            {"group": "sbei", "action": "unchanged", "add": [], "remove": []},
+        ])
+    );
+}
+
+#[test]
+fn an_import_never_grants_the_rules_signature_it_keeps() {
+    // An administrator group without it stays without it, and a new one
+    // gets only what the package lists.
+    let wanted = read_group_roles(OLD_WORKBOOK).unwrap();
+    let current = members(&[("admin", &["tally", APPROVE]), ("sbei", &[APPROVE])]);
+    let preview = role_changes(&wanted, &current, &upgraded_realm());
+    assert!(!preview.needs_apply);
+    assert_eq!(
+        preview.changes,
+        json!([
+            {"group": "admin", "action": "unchanged", "add": [], "remove": []},
+            {"group": "sbei", "action": "unchanged", "add": [], "remove": []},
+        ])
+    );
+    let preview = role_changes(&wanted, &BTreeMap::new(), &upgraded_realm());
+    assert_eq!(
+        preview.changes,
+        json!([
+            {"group": "admin", "action": "create", "add": [APPROVE, "tally"], "remove": []},
+            {"group": "sbei", "action": "create", "add": [APPROVE], "remove": []},
+        ])
+    );
+}
+
+#[test]
+fn another_group_loses_the_rules_signature_the_package_omits() {
+    let wanted = read_group_roles(OLD_WORKBOOK).unwrap();
+    let mut current = members(&[("admin", &["tally", APPROVE])]);
+    current.insert("sbei".into(), set(&[APPROVE, SIGNER]));
+    let preview = role_changes(&wanted, &current, &upgraded_realm());
+    assert!(preview.needs_apply);
+    assert_eq!(
+        preview.changes[1],
+        json!({"group": "sbei", "action": "update", "add": [], "remove": [SIGNER]})
+    );
+}
+
+#[test]
+fn the_administrators_other_omitted_roles_are_still_removed() {
+    let wanted = read_group_roles(OLD_WORKBOOK).unwrap();
+    let mut current = members(&[("sbei", &[APPROVE])]);
+    let held = set(&["tally", APPROVE, "election-event-write", SIGNER]);
+    current.insert("admin".into(), held);
+    let preview = role_changes(&wanted, &current, &upgraded_realm());
+    assert_eq!(
+        preview.changes[0],
+        json!({"group": "admin", "action": "update", "add": [], "remove": ["election-event-write"]})
+    );
+}
+
+#[test]
+fn preview_and_apply_remove_the_same_roles() {
+    // The importer reads a group's roles into a HashSet, the preview into a
+    // BTreeSet; both remove exactly what removed_on_import returns.
+    let ordered = set(&["tally", "election-event-write", SIGNER, "tenant-reset"]);
+    let hashed: std::collections::HashSet<String> = ordered.iter().cloned().collect();
+    let listed = set(&["tally"]);
+    for (group, expected) in [
+        ("admin", vec!["election-event-write"]),
+        ("sbei", vec!["election-event-write", SIGNER]),
+    ] {
+        let previewed = removed_on_import(group, &ordered, |role| listed.contains(role));
+        let mut applied = removed_on_import(group, &hashed, |role| listed.contains(role));
+        applied.sort();
+        assert_eq!(previewed, applied);
+        assert_eq!(previewed, expected);
+    }
+}
+
+#[test]
+fn the_kept_grant_is_the_one_the_realm_upgrade_gives() {
+    use crate::tasks::migrate_realm_permissions::TEMPLATE_GROUP_GRANTS;
+    let granted: Vec<(&str, String)> = TEMPLATE_GROUP_GRANTS
+        .iter()
+        .flat_map(|(group, roles)| roles.iter().map(move |role| (*group, role.to_string())))
+        .filter(|(group, role)| kept_on_import(group, role) && role != "tenant-reset")
+        .collect();
+    assert_eq!(granted, vec![(RULES_SIGNER_GROUP, SIGNER.to_string())]);
+}
+
+#[test]
+fn a_newer_workbook_naming_the_rules_signature_blocks_on_an_older_realm() {
+    // Why the shared rc.42 workbook must not gain the row before receivers
+    // upgrade: a realm without the role refuses the whole section.
+    let wanted = read_group_roles(NEW_WORKBOOK).unwrap();
+    let preview = role_changes(&wanted, &BTreeMap::new(), &realm_roles());
+    assert_eq!(
+        preview.blockers,
+        vec!["group 'admin' requests roles the realm does not define: sign-change-signing-rules"]
+    );
 }
 
 #[test]

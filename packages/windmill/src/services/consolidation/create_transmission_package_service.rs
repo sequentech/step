@@ -97,11 +97,31 @@ pub async fn download_tally_tar_gz_to_file(
         .clone()
         .ok_or_else(|| anyhow!("Missing results_event_id in tally session execution"))?;
 
-    let result_event = get_results_event_by_id(
+    download_results_event_tar_gz_to_file(
         hasura_transaction,
         tenant_id,
         election_event_id,
         &results_event_id,
+    )
+    .await
+}
+
+/// The original tally archive (`tar_gz_original`) of results event
+/// `results_event_id`, of `tenant_id` and `election_event_id`, as a temporary
+/// file. It reads only `results_event` and `document` rows, never a tally
+/// session's executions.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn download_results_event_tar_gz_to_file(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    results_event_id: &str,
+) -> Result<NamedTempFile> {
+    let result_event = get_results_event_by_id(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        results_event_id,
     )
     .await
     .with_context(|| "Error fetching results event")?;

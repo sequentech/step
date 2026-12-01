@@ -44,11 +44,43 @@ pub fn read_group_roles(csv_bytes: &[u8]) -> Result<Vec<GroupRoles>> {
     Ok(rows)
 }
 
-/// Whether an import must leave `role` on a group that has it. `tenant-reset`
-/// belongs to the receiving tenant: a package can grant it, but revoking it
-/// would take away the right to reset the very import that revoked it.
-pub fn kept_on_import(role: &str) -> bool {
+/// The template group the receiving tenant keeps `sign-change-signing-rules`
+/// on (see [`kept_on_import`]).
+pub const RULES_SIGNER_GROUP: &str = "admin";
+
+/// Whether an import must leave `role` on `group` when the group has it.
+/// Preview and apply both decide with this, and it only ever keeps a grant
+/// the group holds directly: it never adds one.
+///
+/// - `tenant-reset` belongs to the receiving tenant: a package can grant it,
+///   but revoking it would take away the right to reset the very import that
+///   revoked it.
+/// - `sign-change-signing-rules` on the `admin` group is receiver-managed
+///   (sequentech/meta#15516): the release that adds it grants it to `admin`
+///   when the realm upgrades, and a workbook written before that release has
+///   no row for it, so its roles file cannot tell "never heard of it" from
+///   "revoked". Keeping it there stops an older workbook from silently
+///   removing the only signer of Protected Actions changes. Any other group
+///   gets exactly what the package lists, so an SBEI group's omission still
+///   removes it.
+pub fn kept_on_import(group: &str, role: &str) -> bool {
     role == Permissions::TENANT_RESET.to_string()
+        || (group == RULES_SIGNER_GROUP
+            && role == Permissions::SIGN_CHANGE_SIGNING_RULES.to_string())
+}
+
+/// The roles an import takes from `group`: those it holds directly that the
+/// package does not list, except the ones [`kept_on_import`] leaves. Preview
+/// and apply both remove exactly these.
+pub fn removed_on_import<'a>(
+    group: &str,
+    assigned: impl IntoIterator<Item = &'a String>,
+    listed: impl Fn(&String) -> bool,
+) -> Vec<&'a String> {
+    assigned
+        .into_iter()
+        .filter(|role| !listed(*role) && !kept_on_import(group, role))
+        .collect()
 }
 
 /// The role section's changes. `current` maps each existing group to the
@@ -96,10 +128,8 @@ pub fn role_changes(
             }
             Some(assigned) => {
                 let add: Vec<&String> = row.roles.difference(assigned).collect();
-                let remove: Vec<&String> = assigned
-                    .difference(&row.roles)
-                    .filter(|role| !kept_on_import(role))
-                    .collect();
+                let remove =
+                    removed_on_import(&row.group, assigned, |role| row.roles.contains(role));
                 let action = if add.is_empty() && remove.is_empty() {
                     "unchanged"
                 } else {
