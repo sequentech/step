@@ -314,7 +314,8 @@ pub struct ServerHeldInput {
 /// Records `caller`'s signature of a request with their server-held key,
 /// which `keys` holds; their first signature makes it, and their first
 /// document signature certifies it ([`super::member_certificates`]). It
-/// signs only right after their `gold-mfa` step-up sign-in. A document
+/// signs only right after their `gold-mfa` step-up sign-in, and only in a
+/// signing mode that takes certificate files' signatures. A document
 /// signature carries the key's certificate: a PDF gets an embedded PAdES
 /// revision and a transmission gets a detached signature of its EML.
 /// Owns its transaction on `client`.
@@ -374,6 +375,15 @@ impl Ingress<'_> {
             (Self::Operational(input), OperationalSigningMode::HsmRequired) => Ok(input.request_id),
             _ => Err(Self::method_denied()),
         }
+    }
+}
+
+/// A server-held key signs in the signing modes a certificate file signs
+/// in. Where a signing device is required, only its receipts count.
+fn server_held_mode(mode: OperationalSigningMode) -> SigningResult<()> {
+    match mode {
+        OperationalSigningMode::LegacyP12 => Ok(()),
+        OperationalSigningMode::HsmRequired => Err(Ingress::method_denied()),
     }
 }
 
@@ -1291,23 +1301,31 @@ async fn approve_server_held_in(
     if super::operational_policy::direct_hsm_approval_build() {
         return Err(Ingress::method_denied());
     }
+    // Refused tenant-wide before the request is read, so the refusal says
+    // nothing about whether it exists.
+    let baseline = signing_mode(transaction, tenant_id)
+        .await
+        .map_err(blocked)?;
+    server_held_mode(baseline)?;
     let found = read_request(transaction, tenant_id, input.request_id).await?;
     let authorization = sign_refusal(transaction, caller, &found).await?;
-    let (_, direct) = request_mode_and_latch(transaction, &found)
+    let (mode, direct) = request_mode_and_latch(transaction, &found)
         .await
         .map_err(blocked)?;
     if direct.is_some() {
         return Err(Ingress::method_denied());
     }
+    server_held_mode(mode)?;
 
     // 1. Who may sign, and right after signing in.
     let request = relock(transaction, &found).await?;
-    let (_, direct) = request_mode_and_latch(transaction, &request)
+    let (mode, direct) = request_mode_and_latch(transaction, &request)
         .await
         .map_err(blocked)?;
     if direct.is_some() {
         return Err(Ingress::method_denied());
     }
+    server_held_mode(mode)?;
     if let Some((refused, message)) = authorization {
         return refusal(
             transaction,
@@ -2103,5 +2121,34 @@ mod ingress_tests {
             Err(SigningError::Forbidden(_))
         ));
         assert_eq!(p12.request_id(ordinary).unwrap(), request_id);
+    }
+
+    #[test]
+    fn server_held_keys_sign_in_the_modes_certificate_files_do() {
+        let legacy = ApproveInput {
+            request_id: Uuid::from_u128(1),
+            chain_pem: vec![],
+            algorithm: SignatureAlgorithm::EcdsaP256Sha256,
+            payload_signature: vec![],
+            document_signature: None,
+            pdf_cms: None,
+            revision: None,
+        };
+        let p12 = Ingress::Legacy(&legacy);
+        for mode in [
+            OperationalSigningMode::LegacyP12,
+            OperationalSigningMode::HsmRequired,
+        ] {
+            assert_eq!(
+                server_held_mode(mode).is_ok(),
+                p12.request_id(mode).is_ok(),
+                "{mode:?}"
+            );
+        }
+        assert!(server_held_mode(OperationalSigningMode::LegacyP12).is_ok());
+        assert!(matches!(
+            server_held_mode(OperationalSigningMode::HsmRequired),
+            Err(SigningError::Forbidden(_))
+        ));
     }
 }
