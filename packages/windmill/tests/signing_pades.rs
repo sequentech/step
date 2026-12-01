@@ -915,6 +915,92 @@ fn a_chain_to_an_untrusted_root_fails() {
     assert!(matches!(err, PadesError::CmsVerification(_)), "{err}");
 }
 
+/// What a released file earns: whether each embedded CMS verifies to the
+/// issuer root over its own ByteRange, and whether the last signed revision
+/// ends at the end of the file.
+fn released_verdicts(pdf: &[u8], sigs: &[EmbeddedSignature], pki: &TestPki) -> (Vec<bool>, bool) {
+    let verified = sigs
+        .iter()
+        .enumerate()
+        .map(|(i, sig)| {
+            verify_cms(
+                &sig.cms,
+                &covered(pdf, sig.byte_range),
+                &pki.signers[i].cert,
+                &pki.chain(),
+            )
+            .is_ok()
+        })
+        .collect();
+    let end = sigs
+        .iter()
+        .map(|sig| sig.byte_range[2] + sig.byte_range[3])
+        .max()
+        .unwrap();
+    (verified, end == pdf.len())
+}
+
+#[test]
+fn a_released_pdf_verifies_as_a_whole_and_any_change_after_release_fails() {
+    let pki = test_pki();
+    let mut released = base(XrefLayout::Table, &ENGLISH);
+    for i in 0..3 {
+        let (_, signed) = sign(
+            &released,
+            i,
+            &pki,
+            &ENGLISH,
+            &CmsOptions::browser(&pki.signers[i].cert),
+        );
+        released = signed;
+    }
+    // The ranges are read once, from the untouched release.
+    let sigs = embedded_signatures(&released);
+    assert_eq!(sigs.len(), signature_fields(&released).unwrap().len());
+    assert_eq!(
+        released_verdicts(&released, &sigs, &pki),
+        (vec![true, true, true], true)
+    );
+
+    // A byte of the last revision: only the last signature breaks.
+    let mut tampered = released.clone();
+    let n = tampered.len();
+    tampered[n - 2] ^= 1;
+    assert_eq!(
+        released_verdicts(&tampered, &sigs, &pki),
+        (vec![true, true, false], true)
+    );
+
+    // A byte of the first revision: every signature breaks.
+    let mut tampered = released.clone();
+    tampered[10] ^= 1;
+    assert_eq!(
+        released_verdicts(&tampered, &sigs, &pki),
+        (vec![false, false, false], true)
+    );
+
+    // An appended incremental update keeps every CMS valid; only the
+    // whole-file coverage rule refuses it.
+    let mut appended = released.clone();
+    appended.extend_from_slice(b"\n1 0 obj\n(x)\nendobj\n%%EOF\n");
+    assert_eq!(
+        released_verdicts(&appended, &sigs, &pki),
+        (vec![true, true, true], false)
+    );
+
+    // A root other than the issuer's trusts none of them.
+    let other_root = issue("Other Root", KeyKind::Ec, Role::Ca, None, 99);
+    let foreign = CmsTrust::Chain {
+        anchors: std::slice::from_ref(&other_root.cert),
+        intermediates: std::slice::from_ref(&pki.intermediate.cert),
+    };
+    for (i, sig) in sigs.iter().enumerate() {
+        let content = covered(&released, sig.byte_range);
+        let err = verify_cms(&sig.cms, &content, &pki.signers[i].cert, &foreign).unwrap_err();
+        assert!(matches!(err, PadesError::CmsVerification(_)), "{err}");
+    }
+}
+
 #[test]
 fn a_prepare_on_an_older_revision_is_stale() {
     let pki = test_pki();
