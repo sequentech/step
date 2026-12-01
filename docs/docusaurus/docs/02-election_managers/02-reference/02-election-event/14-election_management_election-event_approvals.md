@@ -138,9 +138,10 @@ A rule decides one of:
 
 What the voter is told is one of: No matching voter, Already approved, Missing data, Identity not
 verified, Details differ and Other. The rule editor shows the message the voter sees for each.
-Details differ is for rules that send to a person an enrollment whose voter was found with some
-details that differ: the voter is told that an election officer will review the enrollment, and
-the last enrollment page and the pending email and SMS list the details that differ.
+Details differ is only for rules that send the enrollment to a person, and is meant for a voter
+found with some details that differ: the voter is told that an election officer will review the
+enrollment, and the last enrollment page and the pending email and SMS list the details that
+differ.
 
 An enrollment the rules approve is still rejected, as Email used by another voter, when another
 voter of the election event already has its email: each email can belong to one voter only. The
