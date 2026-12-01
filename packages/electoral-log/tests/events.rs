@@ -246,6 +246,58 @@ async fn a_reset_drops_its_tenants_retired_databases_only() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+#[ignore = "requires ELECTORAL_LOG_PG_* with a role that may create databases"]
+async fn a_retirement_stopped_after_the_rename_finishes_when_run_again() -> Result<()> {
+    let databases = databases()?;
+    let (tenant, event) = (Uuid::new_v4(), Uuid::new_v4());
+    let board = board(&tenant, &event);
+    let event_id = event.to_string();
+    databases
+        .create_event(&tenant.to_string(), &event_id)
+        .await?;
+    let client = BoardClient::new(Arc::new(databases.clone()));
+    client.create_board(&board).await?;
+    client.append(&board, &entries(0..3)).await?;
+
+    // The database was renamed, but the run stopped before its catalog entry moved.
+    let database = databases.database_name(&event_id)?;
+    let retired_name = databases.retired_database_name(&event_id, 1_791_000_030)?;
+    let catalog = databases.catalog().client().await?;
+    catalog
+        .batch_execute(&format!(
+            "ALTER DATABASE \"{database}\" WITH ALLOW_CONNECTIONS false"
+        ))
+        .await?;
+    catalog
+        .execute(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
+             WHERE datname = $1 AND pid <> pg_backend_pid()",
+            &[&database],
+        )
+        .await?;
+    catalog
+        .batch_execute(&format!(
+            "ALTER DATABASE \"{database}\" RENAME TO \"{retired_name}\""
+        ))
+        .await?;
+    assert!(databases.has_event(&event_id).await?);
+
+    let retired = databases
+        .retire_event(&tenant.to_string(), &event_id, 1_791_000_030)
+        .await?
+        .unwrap();
+    assert_eq!(retired.database_name, retired_name);
+    assert!(!databases.has_event(&event_id).await?);
+    assert!(!database_exists(&databases, &database).await?);
+    assert_eq!(
+        databases.retired_events(&tenant.to_string()).await?,
+        vec![retired.clone()]
+    );
+    databases.drop_retired(&retired).await?;
+    Ok(())
+}
+
 async fn database_exists(databases: &EventDatabases, database: &str) -> Result<bool> {
     Ok(databases
         .catalog()

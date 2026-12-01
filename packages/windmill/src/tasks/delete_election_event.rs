@@ -5,7 +5,9 @@ use crate::postgres::election_event::delete_election_event as delete_election_ev
 use crate::postgres::election_event::get_election_event_by_id_if_exist;
 use crate::services::audit_log::AuditActor;
 use crate::services::ballot_box_seal::refuse_sealed_event_delete;
-use crate::services::tasks_execution::{update_complete, update_fail};
+use crate::services::tasks_execution::{
+    update_complete_if_in_progress, update_fail_if_in_progress,
+};
 use crate::tasks::audit_log_outbox::kick_audit_log_outbox;
 use crate::{
     services::{
@@ -20,9 +22,10 @@ use crate::{
 };
 use anyhow::{anyhow, Result as AnyhowResult};
 use celery::error::TaskError;
+use celery::task::Task;
 use futures::try_join;
 use sequent_core::types::hasura::core::TasksExecution;
-use tracing::{info, instrument};
+use tracing::{info, instrument, warn};
 
 /// Deletes the event's documents and its Keycloak realm. Both succeed when
 /// their target is already gone, so they can run again.
@@ -127,12 +130,26 @@ async fn delete_election_event(
     let cleaned = delete_election_event_related_data(&tenant_id, &election_event_id, &realm)
         .await
         .map_err(|err| anyhow!("Error deleting the election event's documents or realm: {err}"));
-    match (retired, cleaned) {
-        (Ok(()), Ok(())) => Ok(()),
-        (Err(err), Ok(())) | (Ok(()), Err(err)) => Err(err),
-        (Err(retire_err), Err(clean_err)) => Err(anyhow!("{retire_err}; {clean_err}")),
+    let error = match (retired, cleaned) {
+        (Ok(()), Ok(())) => return Ok(()),
+        (Err(err), Ok(())) | (Ok(()), Err(err)) => err.to_string(),
+        (Err(retire_err), Err(clean_err)) => format!("{retire_err}; {clean_err}"),
+    };
+    Err(CleanupFailed(error).into())
+}
+
+/// A step after the event's deletion committed failed. Running the task again
+/// finishes it, so it is retried; any other failure touched nothing and is not.
+#[derive(Debug)]
+struct CleanupFailed(String);
+
+impl std::fmt::Display for CleanupFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
     }
 }
+
+impl std::error::Error for CleanupFailed {}
 
 /// The task's annotation that records, in the transaction that deleted them,
 /// that this task deleted the event's rows.
@@ -208,12 +225,18 @@ pub async fn delete_election_event_in(
 
 /// Acknowledged only after it runs: workers start without `--acks-late`,
 /// so without this a worker killed mid-delete loses the message and the
-/// task stays `IN_PROGRESS`. Running it again is safe, see
-/// [`delete_election_event`].
-#[instrument(err)]
+/// task stays `IN_PROGRESS`. A cleanup that failed after the deletion
+/// committed is retried by Celery with the same message (so the same mark and
+/// `retired_at`), up to `max_retries` times, `min_retry_delay` seconds apart;
+/// only the last attempt marks the task `FAILED`. A refused delete fails at
+/// once. Running it again is safe, see [`delete_election_event`]. The task's
+/// status is set only while it is in progress, so a duplicate delivery cannot
+/// change how it ended.
+#[instrument(skip(task), err)]
 #[wrap_map_err::wrap_map_err(TaskError)]
-#[celery::task(acks_late = true)]
+#[celery::task(bind = true, acks_late = true, max_retries = 4, min_retry_delay = 60)]
 pub async fn delete_election_event_t(
+    task: &Self,
     tenant_id: String,
     election_event_id: String,
     realm: String,
@@ -233,15 +256,20 @@ pub async fn delete_election_event_t(
     )
     .await;
 
-    let _ = match res {
-        Ok(_) => {
-            update_complete(&task_execution, None).await?;
+    match res {
+        Ok(()) => {
+            update_complete_if_in_progress(&task_execution).await?;
         }
         Err(err) => {
             let error = format!("Error deleting election event: {err}");
-            update_fail(&task_execution, &error).await?;
+            let retryable = err.downcast_ref::<CleanupFailed>().is_some();
+            if retryable && task.request.retries < task.max_retries().unwrap_or(0) {
+                warn!(retries = task.request.retries, "{error}, retrying");
+                return Err(anyhow!(error).into());
+            }
+            update_fail_if_in_progress(&task_execution, &error).await?;
         }
-    };
+    }
     Ok(())
 }
 
@@ -253,5 +281,19 @@ mod tests {
     #[test]
     fn election_event_deletes_ack_only_after_execution() {
         assert_eq!(delete_election_event_t::DEFAULTS.acks_late, Some(true));
+    }
+
+    #[test]
+    fn failed_election_event_cleanups_are_retried() {
+        assert_eq!(delete_election_event_t::DEFAULTS.max_retries, Some(4));
+        assert_eq!(delete_election_event_t::DEFAULTS.min_retry_delay, Some(60));
+    }
+
+    #[test]
+    fn only_cleanup_failures_are_retryable() {
+        let cleanup: anyhow::Error = super::CleanupFailed("realm".to_string()).into();
+        assert!(cleanup.downcast_ref::<super::CleanupFailed>().is_some());
+        let refused = anyhow::anyhow!("Election event not found");
+        assert!(refused.downcast_ref::<super::CleanupFailed>().is_none());
     }
 }
