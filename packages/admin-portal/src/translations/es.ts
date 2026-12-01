@@ -6110,6 +6110,8 @@ const spanishTranslation: TranslationType = {
                     "Este cambio necesita antes una firma. Cuando esté firmado, aplícalo aquí.",
                 applySigned: "Aplicar el cambio firmado",
                 notSignedYet: "El cambio aún no está firmado. Aplícalo cuando lo esté.",
+                startAgain:
+                    "Esta solicitud firmada ya no puede aplicar el cambio. Guarda de nuevo para iniciar otra.",
                 savedShort_one:
                     "Se guardó la regla de firma. {{posts}} aún no puede alcanzar el número: añada un firmante allí.",
                 savedShort_other:

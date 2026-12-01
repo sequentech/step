@@ -5711,6 +5711,8 @@ const frenchTranslation: TranslationType = {
                 applySigned: "Appliquer la modification signée",
                 notSignedYet:
                     "La modification n'est pas encore signée. Appliquez-la une fois signée.",
+                startAgain:
+                    "Cette demande signée ne peut plus appliquer la modification. Enregistrez à nouveau pour en lancer une autre.",
                 savedShort_one:
                     "La règle de signature a été enregistrée. {{posts}} ne peut pas encore atteindre ce nombre : ajoutez-y un signataire.",
                 savedShort_other:

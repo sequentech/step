@@ -5764,6 +5764,8 @@ const tagalogTranslation: TranslationType = {
                 applySigned: "Ilapat ang napirmahang pagbabago",
                 notSignedYet:
                     "Hindi pa napipirmahan ang pagbabago. Ilapat ito kapag napirmahan na.",
+                startAgain:
+                    "Hindi na mailalapat ng napirmahang kahilingang ito ang pagbabago. I-save muli para magsimula ng bago.",
                 savedShort_one:
                     "Na-save ang patakaran sa pagpirma. Hindi pa maaabot ng {{posts}} ang bilang: magdagdag ng pumipirma doon.",
                 savedShort_other:

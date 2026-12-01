@@ -45,7 +45,6 @@ import {
 } from "@/lib/signing/types"
 import {
     SignaturesProblem,
-    SigningErrorCode,
     checkSignatures,
     draftChanged,
     draftOf,
@@ -60,6 +59,7 @@ import {
     type IRuleDraft,
 } from "./signingSettings"
 import {usePutRule, useWriteErrorMessage} from "./useSigningSettings"
+import {SignedChangeRetry, signedChangeRetry} from "./signedChange"
 import {RuleChangeNotice, appliesKey, useRuleChangePreview} from "./RuleChangeNotice"
 
 export interface IRuleDrawerProps {
@@ -85,9 +85,6 @@ interface ISignedChange {
     ruleRevision: number
     draft: IRuleDraft
 }
-
-/** A refusal after which the request can't apply: the next save starts a new one. */
-const UNUSABLE = [SigningErrorCode.Conflict, SigningErrorCode.NotFound, SigningErrorCode.Forbidden]
 
 /** The value of the expiry select; the select can't hold null. */
 const NO_LIMIT = "none"
@@ -218,15 +215,22 @@ export const RuleDrawer: React.FC<IRuleDrawerProps> = ({
                   expected_revision: pending.expectedRevision,
                   signing_request_id: pending.requestId,
               }
-            : {...input, roles: input.roles ?? null, signing_request_id: null}
+            : {...input, roles: input.roles ?? null}
         let saved: ISaveSigningRuleOutput | undefined
         try {
             const {data} = await putRule({variables})
             saved = data?.signingPutRule
         } catch (error) {
-            if (pending && UNUSABLE.includes(signingError(error).code)) setSignedChange(null)
-            const fallback = pending ? "signing.rule.notSignedYet" : "signing.rule.saveError"
-            setSaveError(writeErrorMessage(error, fallback, {lockedDown}))
+            const retry = pending ? signedChangeRetry(signingError(error)) : SignedChangeRetry.Keep
+            // A request that can never apply is dropped: the next save starts a new one.
+            if (retry === SignedChangeRetry.StartNew) setSignedChange(null)
+            setSaveError(
+                retry === SignedChangeRetry.AwaitSignatures
+                    ? t("signing.rule.notSignedYet")
+                    : retry === SignedChangeRetry.StartNew
+                      ? t("signing.rule.startAgain")
+                      : writeErrorMessage(error, "signing.rule.saveError", {lockedDown})
+            )
             return
         }
         // Nothing saved yet: the change waits for its signature, then applies with it.

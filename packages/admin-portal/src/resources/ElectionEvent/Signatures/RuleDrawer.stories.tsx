@@ -9,6 +9,7 @@ import {EVENT_ID, graphqlBoundary} from "@/__stories__/AdminStoryProvider"
 import type {WidgetMeta} from "@/__stories__/widgetStory"
 import {RequesterSigning, SigningAction, SigningRequirement} from "@/lib/signing/types"
 import {IPermissions} from "@/types/keycloak"
+import type {Operation} from "@apollo/client"
 import {RuleDrawer} from "./RuleDrawer"
 import {ruleOf, signaturesAccess} from "./signingSettings"
 import {
@@ -18,6 +19,7 @@ import {
     applyOverrides,
     capacityOf,
     councilText,
+    refusal,
     organizationOf,
     roleId,
     signingHandlers,
@@ -35,8 +37,76 @@ interface Scenario {
     refuse?: Record<string, unknown>
     /** The Posts the save reports as short of signers. */
     shortPosts?: Array<{election_id: string; name: string; count: number}>
+    /**
+     * The answers successive saves get from the settings gate
+     * (sequentech/meta#15516): a new request, a refusal of the apply, or the save.
+     */
+    gate?: GateAnswer[]
     onClose: () => void
     onSaved: () => void
+}
+
+type GateAnswer = "request" | "waiting" | "expired" | "saved"
+
+/** The ids of the settings-change requests the gate starts, in turn. */
+const GATE_REQUESTS = [
+    "6a3f8f0e-6a1b-4d8e-9f62-1c4b1d0e7a01",
+    "6a3f8f0e-6a1b-4d8e-9f62-1c4b1d0e7a02",
+]
+
+/** A rule save behind the settings gate: each call takes the next answer. */
+function gateHandler(answers: GateAnswer[]) {
+    let started = 0
+    return ({variables}: Operation) => {
+        const answer = answers.shift()
+        const expected = Number(variables.expected_revision)
+        const none = {
+            revision: null,
+            cancelled: null,
+            rule: null,
+            short_posts: null,
+            warnings: null,
+            applies: null,
+            outcome_changes: null,
+            signing_request: null,
+            expected_revision: null,
+        }
+        switch (answer) {
+            case "request":
+                return {
+                    data: {
+                        signingPutRule: {
+                            ...none,
+                            signing_request: {
+                                id: GATE_REQUESTS[started++],
+                                code: "GATE-1",
+                                required: 1,
+                                expires_at: null,
+                            },
+                            expected_revision: expected,
+                        },
+                    },
+                }
+            case "waiting":
+            case "expired":
+                return refusal({code: "request-closed", status: answer})
+            case "saved":
+                return {
+                    data: {
+                        signingPutRule: {
+                            ...none,
+                            revision: expected + 1,
+                            cancelled: [],
+                            rule: {...variables, revision: expected + 1},
+                            short_posts: [],
+                            warnings: [],
+                        },
+                    },
+                }
+            default:
+                throw new Error("No more gate answers")
+        }
+    }
 }
 
 let graphql: ReturnType<typeof graphqlBoundary>
@@ -60,12 +130,13 @@ const meta = {
     },
     beforeEach: ({args}) => {
         const organization = organizationOf(args.organization)
+        const handlers = signingHandlers(organization, {
+            failWrites: args.failWrites,
+            refuse: args.refuse ? {SigningPutRule: args.refuse} : {},
+            shortPosts: args.shortPosts,
+        })
         graphql = graphqlBoundary(
-            signingHandlers(organization, {
-                failWrites: args.failWrites,
-                refuse: args.refuse ? {SigningPutRule: args.refuse} : {},
-                shortPosts: args.shortPosts,
-            })
+            args.gate ? {...handlers, SigningPutRule: gateHandler([...args.gate])} : handlers
         )
         data = signingRecords(organization)
         return applyOverrides(organization)
@@ -517,4 +588,61 @@ export const AutomaticTallyStepRefused: Story = {
         refuse: {code: "invalid", reason: "automated-ceremonies"},
     },
     play: automatedCeremoniesRefusal,
+}
+
+const applyButton = (panel: ReturnType<typeof within>) =>
+    panel.getByRole("button", {name: label("rule.applySigned")})
+
+/** The settings-change request ids the saves sent, in order (none: a new request). */
+const sentRequests = () => savedRule().map(({variables}) => variables.signing_request_id ?? null)
+
+/** Changes the number of signatures and saves: the gate answers a request. */
+async function startSignedChange(panel: ReturnType<typeof within>) {
+    await userEvent.clear(signaturesField(panel))
+    await userEvent.type(signaturesField(panel), "2")
+    await userEvent.click(saveButton(panel))
+    await expect(await panel.findByText(label("rule.signatureNeeded"))).toBeVisible()
+    await expect(applyButton(panel)).toBeEnabled()
+}
+
+/**
+ * sequentech/meta#15516: a request still waiting for its signature stays
+ * behind "Apply signed change", and applies the same change once signed.
+ */
+export const SignedChangeWaitsForItsSignature: Story = {
+    args: {gate: ["request", "waiting", "saved"]},
+    play: async ({args}) => {
+        const panel = await drawer()
+        await startSignedChange(panel)
+        await userEvent.click(applyButton(panel))
+        await expect(await panel.findByText(label("rule.notSignedYet"))).toBeVisible()
+        // Still the same request.
+        await expect(applyButton(panel)).toBeEnabled()
+        expect(args.onSaved).not.toHaveBeenCalled()
+        await userEvent.click(applyButton(panel))
+        await waitFor(() => expect(args.onSaved).toHaveBeenCalledOnce())
+        expect(sentRequests()).toEqual([null, GATE_REQUESTS[0], GATE_REQUESTS[0]])
+        // The change is applied with the revision the request binds.
+        expect(savedRule()[2].variables).toMatchObject({signatures: 2, expected_revision: 3})
+    },
+}
+
+/**
+ * sequentech/meta#15516: a request that ended (here, expired) is dropped
+ * instead of kept behind "Apply": the next save starts a new one.
+ */
+export const EndedSignedChangeStartsAgain: Story = {
+    args: {gate: ["request", "expired", "request", "saved"]},
+    play: async ({args}) => {
+        const panel = await drawer()
+        await startSignedChange(panel)
+        await userEvent.click(applyButton(panel))
+        await expect(await panel.findByText(label("rule.startAgain"))).toBeVisible()
+        await expect(saveButton(panel)).toBeEnabled()
+        expect(panel.queryByRole("button", {name: label("rule.applySigned")})).toBeNull()
+        await userEvent.click(saveButton(panel))
+        await userEvent.click(await panel.findByRole("button", {name: label("rule.applySigned")}))
+        await waitFor(() => expect(args.onSaved).toHaveBeenCalledOnce())
+        expect(sentRequests()).toEqual([null, GATE_REQUESTS[0], null, GATE_REQUESTS[1]])
+    },
 }

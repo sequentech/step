@@ -5685,6 +5685,8 @@ const dutchTranslation: TranslationType = {
                 applySigned: "Ondertekende wijziging toepassen",
                 notSignedYet:
                     "De wijziging is nog niet ondertekend. Pas haar toe zodra ze ondertekend is.",
+                startAgain:
+                    "Dit ondertekende verzoek kan de wijziging niet meer toepassen. Sla opnieuw op om een nieuw te starten.",
                 savedShort_one:
                     "De ondertekeningsregel is opgeslagen. {{posts}} kan het aantal nog niet halen: voeg daar een ondertekenaar toe.",
                 savedShort_other:

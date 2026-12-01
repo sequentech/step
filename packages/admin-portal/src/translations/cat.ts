@@ -5674,6 +5674,8 @@ const catalanTranslation: TranslationType = {
                     "Aquest canvi necessita abans una signatura. Quan estigui signat, aplica'l aquí.",
                 applySigned: "Aplica el canvi signat",
                 notSignedYet: "El canvi encara no està signat. Aplica'l quan ho estigui.",
+                startAgain:
+                    "Aquesta sol·licitud signada ja no pot aplicar el canvi. Desa de nou per iniciar-ne una altra.",
                 savedShort_one:
                     "S'ha desat la regla de signatura. {{posts}} encara no pot arribar al nombre: afegiu-hi un signant.",
                 savedShort_other:

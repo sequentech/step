@@ -5646,6 +5646,8 @@ const basqueTranslation: TranslationType = {
                     "Aldaketa honek sinadura bat behar du lehenik. Sinatuta dagoenean, aplikatu hemen.",
                 applySigned: "Aplikatu sinatutako aldaketa",
                 notSignedYet: "Aldaketa ez dago oraindik sinatuta. Aplikatu sinatuta dagoenean.",
+                startAgain:
+                    "Sinatutako eskaera honek ezin du aldaketa aplikatu. Gorde berriro beste bat hasteko.",
                 savedShort_one:
                     "Sinadura-araua gorde da. {{posts}} ezin da oraindik kopurura iritsi: gehitu sinatzaile bat bertan.",
                 savedShort_other:

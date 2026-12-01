@@ -6199,6 +6199,8 @@ const englishTranslation = {
                     "This change needs a signature first. Once it is signed, apply it here.",
                 applySigned: "Apply signed change",
                 notSignedYet: "The change isn't signed yet. Apply it once it is.",
+                startAgain:
+                    "This signed request can no longer apply the change. Save again to start a new one.",
                 savedShort_one:
                     "The signing rule was saved. {{posts}} can't reach the number yet: add a signer there.",
                 savedShort_other:
