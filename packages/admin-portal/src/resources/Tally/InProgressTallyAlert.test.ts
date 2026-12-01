@@ -32,7 +32,7 @@ const listResult = (data: Sequent_Backend_Tally_Session[]) =>
         UseGetListHookValue<Sequent_Backend_Tally_Session>
     > as UseGetListHookValue<Sequent_Backend_Tally_Session>
 
-const renderAlert = (onOpen = jest.fn()) => {
+const renderAlert = (onOpen: (tallySessionId: string) => void = jest.fn()) => {
     render(
         React.createElement(InProgressTallyAlert, {
             tenantId: "tenant-1",
@@ -40,7 +40,6 @@ const renderAlert = (onOpen = jest.fn()) => {
             onOpen,
         })
     )
-    return onOpen
 }
 
 describe("InProgressTallyAlert", () => {
@@ -58,7 +57,8 @@ describe("InProgressTallyAlert", () => {
         useGetListMock.mockReturnValue(
             listResult([tallySession("tally-1", "2026-12-01T10:00:00Z")])
         )
-        const onOpen = renderAlert()
+        const onOpen = jest.fn()
+        renderAlert(onOpen)
 
         expect(screen.getByText("tally.inProgress.warning")).toBeTruthy()
         fireEvent.click(screen.getByText("tally.inProgress.open"))
