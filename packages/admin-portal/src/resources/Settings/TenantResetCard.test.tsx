@@ -9,6 +9,7 @@ import {
     blockingRefusals,
     PENDING_RESET_KEY,
     PENDING_RESET_MAX_AGE_MS,
+    PENDING_RESET_PARAM,
     readPendingReset,
     TenantResetCard,
     type TenantResetPreview,
@@ -77,6 +78,7 @@ beforeEach(() => {
     mockAuthorized = true
     mockGold = true
     window.sessionStorage.clear()
+    window.history.replaceState(null, "", "/")
     mockReauthWithGold.mockResolvedValue(undefined)
     mockPreview = preview()
     mockTasks = null
@@ -133,7 +135,10 @@ test("shows what the server refused and keeps the reset off", () => {
 })
 
 const pending = () => JSON.parse(window.sessionStorage.getItem(PENDING_RESET_KEY) ?? "null")
-const savePending = (over: Record<string, unknown> = {}) =>
+const NONCE = "n0nce"
+/** Saves a confirmed reset waiting for Gold; `returned` makes this page the
+ * return from its Gold sign-in. */
+const savePending = (over: Record<string, unknown> = {}, returned = true) => {
     window.sessionStorage.setItem(
         PENDING_RESET_KEY,
         JSON.stringify({
@@ -141,9 +146,18 @@ const savePending = (over: Record<string, unknown> = {}) =>
             confirmation: "acme",
             phrase: "",
             savedAt: Date.now(),
+            nonce: NONCE,
             ...over,
         })
     )
+    if (returned) {
+        window.history.replaceState(
+            null,
+            "",
+            `/?tabId=configuration-package&${PENDING_RESET_PARAM}=${NONCE}`
+        )
+    }
+}
 
 test("without fresh Gold, a confirmed reset waits while the admin verifies with Gold", async () => {
     mockGold = false
@@ -159,6 +173,8 @@ test("without fresh Gold, a confirmed reset waits while the admin verifies with 
     expect(forceFresh).toBe(true)
     expect(new URL(url).searchParams.get("tabId")).toBe("configuration-package")
     expect(pending()).toMatchObject({tenantId: TENANT, confirmation: "acme", phrase: ""})
+    // The return URL carries the reset's own code.
+    expect(new URL(url).searchParams.get(PENDING_RESET_PARAM)).toBe(pending().nonce)
     expect(mockReset).not.toHaveBeenCalled()
 })
 
@@ -177,6 +193,7 @@ test("back from Gold, the confirmed reset is sent once and not kept", async () =
     )
     expect(mockReset).toHaveBeenCalledTimes(1)
     expect(window.sessionStorage.getItem(PENDING_RESET_KEY)).toBeNull()
+    expect(new URL(window.location.href).searchParams.has(PENDING_RESET_PARAM)).toBe(false)
     expect(await screen.findByText("configurationPackage.reset.running")).toBeInTheDocument()
 })
 
@@ -197,6 +214,17 @@ test("back from Gold, a reset the server now refuses is not sent", async () => {
     expect(mockReset).not.toHaveBeenCalled()
 })
 
+test("a reset whose Gold sign-in was abandoned is not sent by a later Gold sign-in", () => {
+    // Fresh Gold from something else, and the page reached without the code.
+    savePending({}, false)
+    render(<TenantResetCard tenantId={TENANT} />)
+    expect(mockReset).not.toHaveBeenCalled()
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    // Another code in the address is not this reset's either.
+    window.history.replaceState(null, "", `/?${PENDING_RESET_PARAM}=other`)
+    expect(readPendingReset(TENANT)).toBeNull()
+})
+
 test("a waiting reset of another tenant, or an old one, is never sent", () => {
     const now = Date.now()
     savePending({tenantId: "22222222-2222-4222-8222-222222222222", savedAt: now})
@@ -204,6 +232,8 @@ test("a waiting reset of another tenant, or an old one, is never sent", () => {
     savePending({savedAt: now - PENDING_RESET_MAX_AGE_MS - 1})
     expect(readPendingReset(TENANT, now)).toBeNull()
     savePending({savedAt: now + 1})
+    expect(readPendingReset(TENANT, now)).toBeNull()
+    savePending({savedAt: now, nonce: ""})
     expect(readPendingReset(TENANT, now)).toBeNull()
     window.sessionStorage.setItem(PENDING_RESET_KEY, "{not json")
     expect(readPendingReset(TENANT, now)).toBeNull()

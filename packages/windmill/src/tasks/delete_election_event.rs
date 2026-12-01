@@ -20,7 +20,7 @@ use crate::{
 };
 use anyhow::{anyhow, Result as AnyhowResult};
 use celery::error::TaskError;
-use futures::try_join;
+use futures::join;
 use sequent_core::types::hasura::core::TasksExecution;
 use tracing::instrument;
 
@@ -33,12 +33,29 @@ async fn delete_election_event_related_data(
     election_event_id: &str,
     realm: &str,
 ) -> AnyhowResult<()> {
-    let documents_future = delete_election_event_related_documents(tenant_id, election_event_id);
-    let keycloak_future = delete_keycloak_realm(realm);
-    let custom_urls_future = delete_election_event_custom_urls(tenant_id, election_event_id);
-    try_join!(documents_future, keycloak_future, custom_urls_future)?;
+    let (documents, keycloak, custom_urls) = join!(
+        delete_election_event_related_documents(tenant_id, election_event_id),
+        delete_keycloak_realm(realm),
+        delete_election_event_custom_urls(tenant_id, election_event_id),
+    );
+    all_done(vec![
+        ("files", documents),
+        ("realm", keycloak),
+        ("custom URLs", custom_urls.map(|_| ())),
+    ])
+}
 
-    Ok(())
+/// Ok when every step succeeded, else one error naming each step that failed.
+fn all_done(steps: Vec<(&str, AnyhowResult<()>)>) -> AnyhowResult<()> {
+    let failures: Vec<String> = steps
+        .into_iter()
+        .filter_map(|(step, result)| result.err().map(|err| format!("{step}: {err:#}")))
+        .collect();
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(anyhow!(failures.join("; ")))
+    }
 }
 
 #[instrument(err)]
@@ -89,15 +106,18 @@ async fn delete_election_event(
     .await?;
 
     kick_audit_log_outbox();
-    delete_election_event_related_data(&tenant_id, &election_event_id, &realm)
-        .await
-        .map_err(|e| anyhow!("Error deleting related non-transactional data: {e}"))?;
+    // The event is gone and can't be deleted again, so each step below runs
+    // whatever happens to the others, and the task reports every failure.
+    let related = delete_election_event_related_data(&tenant_id, &election_event_id, &realm).await;
     // Retiring a database can't be rolled back, so it runs once the event's deletion
     // is committed. The database is kept, closed to connections, until it is erased
     // under the retention policy.
-    retire_election_event_electoral_log(&tenant_id, &election_event_id, retired_at)
-        .await
-        .map_err(|err| anyhow!("Error retiring the election event's electoral-log database: {err}"))
+    let retired =
+        retire_election_event_electoral_log(&tenant_id, &election_event_id, retired_at).await;
+    all_done(vec![
+        ("non-transactional data", related),
+        ("electoral-log database", retired),
+    ])
 }
 
 /// Deletes the election event in `hasura_transaction`, and archives its
@@ -157,4 +177,22 @@ pub async fn delete_election_event_t(
         }
     };
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_failed_step_is_reported_and_none_hides_another() {
+        assert!(all_done(vec![("files", Ok(())), ("realm", Ok(()))]).is_ok());
+        let error = all_done(vec![
+            ("files", Err(anyhow!("S3 down"))),
+            ("realm", Ok(())),
+            ("custom URLs", Err(anyhow!("Cloudflare 503"))),
+        ])
+        .unwrap_err()
+        .to_string();
+        assert_eq!(error, "files: S3 down; custom URLs: Cloudflare 503");
+    }
 }

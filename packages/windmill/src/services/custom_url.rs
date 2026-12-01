@@ -730,11 +730,15 @@ fn tenant_custom_urls<'a>(
                 tenant_id,
                 event,
             );
-            let rule = rules.iter().find(|rule| forwards_to(rule, &redirect_to));
+            // Every rule that forwards there: Cloudflare lets duplicates exist.
+            let matching: Vec<&PageRule> = rules
+                .iter()
+                .filter(|rule| forwards_to(rule, &redirect_to))
+                .collect();
             let record = find_owned_dns_record(
                 records,
                 &custom_url_dns_comment(tenant_id, event, kind),
-                rule.and_then(page_rule_host),
+                matching.first().and_then(|rule| page_rule_host(rule)),
                 dns_content,
             );
             if let Some(record) = record {
@@ -742,7 +746,7 @@ fn tenant_custom_urls<'a>(
                     found_records.push(record);
                 }
             }
-            if let Some(rule) = rule {
+            for rule in matching {
                 if !found_rules.iter().any(|found| found.id == rule.id) {
                     found_rules.push(rule);
                 }
@@ -1248,6 +1252,25 @@ mod tests {
                 vec!["enroll".into(), "login".into(), "saml".into()],
                 vec!["r-enroll".into(), "r-login".into(), "r-saml".into()],
             )
+        );
+    }
+
+    #[test]
+    fn a_reset_deletes_duplicate_page_rules_too() {
+        let records = vec![tagged_dns_record(
+            "login",
+            "vote.example.com",
+            TENANT_ID,
+            ELECTION_EVENT_ID,
+        )];
+        let forward = redirect_for(CustomUrlKind::Login, TENANT_ID, ELECTION_EVENT_ID);
+        let rules = vec![
+            page_rule("r-1", "https://vote.example.com", &forward),
+            page_rule("r-2", "https://vote.example.com", &forward),
+        ];
+        assert_eq!(
+            cleanup_ids(&[ELECTION_EVENT_ID], &records, &rules),
+            (vec!["login".into()], vec!["r-1".into(), "r-2".into()])
         );
     }
 

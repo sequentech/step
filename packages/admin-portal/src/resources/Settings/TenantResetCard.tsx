@@ -42,16 +42,26 @@ export const CONFIGURATION_PACKAGE_TAB_ID = "configuration-package"
 export const PENDING_RESET_KEY = "tenant-reset-pending"
 /** A confirmation older than this is dropped instead of sent. */
 export const PENDING_RESET_MAX_AGE_MS = 5 * 60 * 1000
+/** The return URL's parameter that ties the Gold sign-in to the reset. */
+export const PENDING_RESET_PARAM = "resetGold"
 
 export interface PendingReset {
     tenantId: string
     confirmation: string
     phrase: string
     savedAt: number
+    /** Also in the Gold return URL: only that return resumes the reset. */
+    nonce: string
 }
 
-/** The tenant's confirmed reset waiting for Gold, if it is recent. */
-export const readPendingReset = (tenantId: string, now = Date.now()): PendingReset | null => {
+/** The tenant's confirmed reset waiting for Gold, if it is recent and this
+ * page is the return from its own Gold sign-in: one abandoned midway is
+ * never sent by a later, unrelated Gold sign-in. */
+export const readPendingReset = (
+    tenantId: string,
+    now = Date.now(),
+    url = window.location.href
+): PendingReset | null => {
     let raw: string | null
     try {
         raw = window.sessionStorage.getItem(PENDING_RESET_KEY)
@@ -62,9 +72,13 @@ export const readPendingReset = (tenantId: string, now = Date.now()): PendingRes
     try {
         const pending = JSON.parse(raw) as Partial<PendingReset>
         const age = now - (pending.savedAt ?? Number.NaN)
+        const returned = new URL(url).searchParams.get(PENDING_RESET_PARAM)
         return pending.tenantId === tenantId &&
             typeof pending.confirmation === "string" &&
             typeof pending.phrase === "string" &&
+            typeof pending.nonce === "string" &&
+            pending.nonce !== "" &&
+            returned === pending.nonce &&
             age >= 0 &&
             age <= PENDING_RESET_MAX_AGE_MS
             ? (pending as PendingReset)
@@ -83,11 +97,20 @@ const clearPendingReset = () => {
 }
 
 /** This page on the configuration package tab, where Gold comes back to. */
-const goldReturnUrl = (): string => {
+const goldReturnUrl = (nonce: string): string => {
     const url = new URL(window.location.href)
     url.searchParams.delete("tabIndex")
     url.searchParams.set("tabId", CONFIGURATION_PACKAGE_TAB_ID)
+    url.searchParams.set(PENDING_RESET_PARAM, nonce)
     return url.toString()
+}
+
+/** Drops the Gold return's parameter, so the address can't resume it again. */
+const forgetGoldReturn = () => {
+    const url = new URL(window.location.href)
+    if (!url.searchParams.has(PENDING_RESET_PARAM)) return
+    url.searchParams.delete(PENDING_RESET_PARAM)
+    window.history.replaceState(window.history.state, "", url.toString())
 }
 
 export type Refusal =
@@ -186,6 +209,7 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
     // It is sent once at most, and a reload never sends it again.
     useEffect(() => {
         if (resumed) clearPendingReset()
+        forgetGoldReturn()
     }, [resumed])
 
     // Errors show through `previewError`.
@@ -274,10 +298,11 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
             confirmation: confirmation.trim(),
             phrase: eraseBallots ? phrase.trim() : "",
             savedAt: Date.now(),
+            nonce: `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`,
         }
         try {
             window.sessionStorage.setItem(PENDING_RESET_KEY, JSON.stringify(pending))
-            await auth.reauthWithGold(goldReturnUrl(), true)
+            await auth.reauthWithGold(goldReturnUrl(pending.nonce), true)
         } catch (e) {
             clearPendingReset()
             setError(e instanceof Error ? e.message : String(e))

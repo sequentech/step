@@ -798,16 +798,19 @@ pub async fn run_reset(
     summary.boards_deleted = delete_boards(&manifest.board_names).await?;
     // After the rows, so b4 never serves a message without its body. The
     // manifest keeps the boards' names for a retry.
-    match board_bodies::BodyStoreSettings::from_env()? {
-        Some(store) => {
-            summary.board_bodies_deleted =
-                board_bodies::delete_board_bodies(&store, &manifest.board_names).await?;
+    // Read only when there are boards: a tenant without any never needs
+    // b4's bucket, however its settings are.
+    if !manifest.board_names.is_empty() {
+        match board_bodies::BodyStoreSettings::from_env()? {
+            Some(store) => {
+                summary.board_bodies_deleted =
+                    board_bodies::delete_board_bodies(&store, &manifest.board_names).await?;
+            }
+            None => summary.not_cleaned.push(format!(
+                "protocol board message bodies in the board service's bucket ({} is not set)",
+                board_bodies::BUCKET_ENV
+            )),
         }
-        None if !manifest.board_names.is_empty() => summary.not_cleaned.push(format!(
-            "protocol board message bodies in the board service's bucket ({} is not set)",
-            board_bodies::BUCKET_ENV
-        )),
-        None => {}
     }
     delete_files(tenant_id, &manifest).await?;
     summary.custom_urls =
@@ -912,6 +915,19 @@ async fn finished_summary(task: &Uuid) -> Result<Option<ResetSummary>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_summary_written_before_bodies_and_custom_urls_still_reads() {
+        let summary: ResetSummary = serde_json::from_value(json!({
+            "rows_deleted": {}, "rows_restored": {}, "election_events": 1,
+            "electoral_log_databases_dropped": 1, "boards_deleted": 2,
+            "realms_deleted": [], "realm": RealmRestoreSummary::default(),
+            "not_cleaned": ["protocol board message bodies in the board service's bucket"],
+        }))
+        .unwrap();
+        assert_eq!(summary.board_bodies_deleted, 0);
+        assert_eq!(summary.custom_urls, CustomUrlCleanup::default());
+    }
 
     #[test]
     fn a_reset_is_recorded_in_its_tenants_log_and_the_super_admins() {
