@@ -13,6 +13,8 @@ const mockOtherMutation = jest.fn()
 const mockNotify = jest.fn()
 const mockRefetch = jest.fn()
 const mockRefresh = jest.fn()
+const mockUseQuery = jest.fn()
+const mockUseGetOne = jest.fn()
 const mockRecord = {id: "event", status: {}, presentation: {}}
 const mockT = (key: string) => key
 let mockPublication: {id: string; is_generated: boolean} | undefined
@@ -28,17 +30,23 @@ jest.mock("@apollo/client", () => ({
               : mockOtherMutation,
         {},
     ],
-    useQuery: (_query: string, options: {skip?: boolean}) => ({
-        data: options.skip
-            ? undefined
-            : {sequent_backend_tasks_execution: mockTask ? [mockTask] : []},
-    }),
+    useQuery: (query: string, options: {skip?: boolean}) => {
+        mockUseQuery(query, options)
+        return {
+            data: options.skip
+                ? undefined
+                : {sequent_backend_tasks_execution: mockTask ? [mockTask] : []},
+        }
+    },
 }))
 jest.mock("react-admin", () => ({
     useNotify: () => mockNotify,
     useRefresh: () => mockRefresh,
     useRecordContext: () => mockRecord,
-    useGetOne: () => ({refetch: mockRefetch, data: mockPublication}),
+    useGetOne: (...args: unknown[]) => {
+        mockUseGetOne(...args)
+        return {refetch: mockRefetch, data: mockPublication}
+    },
 }))
 jest.mock("react-i18next", () => ({useTranslation: () => ({t: mockT})}))
 jest.mock("@/providers/TenantContextProvider", () => ({useTenantStore: () => ["tenant"]}))
@@ -50,7 +58,7 @@ jest.mock("@/providers/AuthContextProvider", () => ({
 }))
 jest.mock("@/providers/SettingsContextProvider", () => ({
     SettingsContext: require("react").createContext({
-        globalSettings: {QUERY_POLL_INTERVAL_MS: 100},
+        globalSettings: {QUERY_POLL_INTERVAL_MS: 100, QUERY_FAST_POLL_INTERVAL_MS: 20},
     }),
 }))
 jest.mock("@/lib/helpers", () => ({convertToNumber: () => undefined}))
@@ -102,6 +110,42 @@ beforeEach(() => {
             },
         },
     })
+})
+
+it("polls a running generation at the fast interval", async () => {
+    render(React.createElement(Publish, props))
+    await act(async () => fireEvent.click(screen.getByText("Publish changes")))
+    await screen.findByText("Publish ballot")
+    const taskQueries = mockUseQuery.mock.calls.filter(([query]) =>
+        query.includes("query GetTaskById(")
+    )
+    expect(taskQueries.at(-1)?.[1]).toMatchObject({
+        variables: {task_id: "task"},
+        skip: false,
+        pollInterval: 20,
+    })
+})
+
+it("polls the election's record only on the election's Publish tab", () => {
+    const view = render(
+        React.createElement(Publish, {
+            ...props,
+            electionId: "election",
+            type: EPublishType.Election,
+        })
+    )
+    expect(mockUseGetOne).toHaveBeenCalledWith(
+        "sequent_backend_election",
+        {id: "election"},
+        {enabled: true, refetchInterval: 100}
+    )
+    mockUseGetOne.mockClear()
+    view.rerender(React.createElement(Publish, props))
+    expect(mockUseGetOne).toHaveBeenCalledWith(
+        "sequent_backend_election",
+        {id: undefined},
+        {enabled: false, refetchInterval: 100}
+    )
 })
 
 it("keeps an asynchronous generation failure visible on the publication details", async () => {

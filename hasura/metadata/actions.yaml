@@ -1593,6 +1593,7 @@ actions:
           - role: publish-regenerate
           - role: publish-create
           - role: publish-write
+          - role: publish-election-write
           - role: admin-user
     - name: generate_google_meet
       definition:
@@ -2387,6 +2388,7 @@ actions:
               version: 2
       permissions:
           - role: publish-write
+          - role: publish-election-write
           - role: admin-user
     - name: render_document_pdf
       definition:
@@ -3246,6 +3248,7 @@ actions:
           - role: miru-create
           - role: application-write
           - role: voter-manually-verify
+          - role: publish-election-write
           - role: publish-write
           - role: trustee-ceremony
       comment: Cancel a waiting signing request

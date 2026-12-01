@@ -133,6 +133,10 @@ pub enum Permissions {
     PUBLISH_READ,
     #[strum(serialize = "publish-write")]
     PUBLISH_WRITE,
+    /// Generate and publish one election's own publication, not the whole
+    /// election event's. `publish-write` covers both.
+    #[strum(serialize = "publish-election-write")]
+    PUBLISH_ELECTION_WRITE,
     #[strum(serialize = "publish-results-read")]
     PUBLISH_RESULTS_READ,
     #[strum(serialize = "publish-results-write")]

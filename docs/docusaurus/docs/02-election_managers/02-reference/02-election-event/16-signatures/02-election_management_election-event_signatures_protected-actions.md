@@ -82,7 +82,10 @@ Who can sign an action is a permission on roles: each action has a `sign-<action
 permission, the same one **Users and Roles** shows as "Sign: *action*". It applies to the
 role in every election event of the tenant. A signer also needs access to the request's
 Post: staff whose roles carry permission labels sign only for the Posts those labels
-allow; staff without labels can sign for any Post.
+allow; staff without labels can sign for any Post. Approving a configuration version
+belongs to a Post when it publishes that Post's own publication, so only that Post's
+signers can sign it; publishing the whole election event belongs to no Post, so anyone
+holding `sign-approve-configuration` can.
 
 In the drawer, someone who also holds `role-write` can add or remove roles; the change is
 checked against the Posts' capacity before it is applied, and logged as

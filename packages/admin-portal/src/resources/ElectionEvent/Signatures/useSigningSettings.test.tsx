@@ -196,6 +196,48 @@ describe("the requests waiting for a signer", () => {
         )
     })
 
+    it("reads again while the page is open, so a request started later shows up", async () => {
+        jest.useFakeTimers()
+        try {
+            const rows: Record<string, Array<{id: string; created_at: string}>> = {}
+            const {client, sent} = roleClient(rows)
+            const wrapper = holding(client, [IPermissions.SIGN_OPEN_VOTING])
+            const {result} = renderHook(
+                () => useWaitingSigningRequests("event", {refreshMs: 1000}),
+                {wrapper}
+            )
+            await waitFor(() => expect(result.current.requests).toEqual([]))
+            const before = sent.length
+            // Another official starts a request after the page was opened.
+            rows[IPermissions.SIGN_OPEN_VOTING] = [
+                {id: "later", created_at: "2028-05-08T10:00:00Z"},
+            ]
+            await act(async () => {
+                jest.advanceTimersByTime(1000)
+            })
+            await waitFor(() =>
+                expect(result.current.requests?.map(({id}) => id)).toEqual(["later"])
+            )
+            expect(sent.length).toBeGreaterThan(before)
+        } finally {
+            jest.useRealTimers()
+        }
+    })
+
+    it("reads again when the window gets the focus back", async () => {
+        const {client, sent} = roleClient({})
+        const wrapper = holding(client, [IPermissions.SIGN_OPEN_VOTING])
+        const {result} = renderHook(() => useWaitingSigningRequests("event", {refreshMs: 0}), {
+            wrapper,
+        })
+        await waitFor(() => expect(result.current.requests).toEqual([]))
+        expect(sent).toHaveLength(1)
+        act(() => {
+            window.dispatchEvent(new Event("focus"))
+        })
+        await waitFor(() => expect(sent).toHaveLength(2))
+    })
+
     it("reads nothing without a sign permission", async () => {
         const {client, sent} = roleClient({})
         const wrapper = holding(client, [IPermissions.SIGNING_REQUESTS_READ])

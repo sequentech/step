@@ -111,13 +111,8 @@ async fn generate_ballot_publication_response(
         return Err((Status::Forbidden, "Insufficient privileges".into()));
     }
 
-    authorize(
-        &claims,
-        true,
-        Some(claims.hasura_claims.tenant_id.clone()),
-        vec![Permissions::PUBLISH_WRITE],
-    )?;
     let input = body.into_inner();
+    authorize_publication_write(&claims, input.election_id.is_some())?;
     let tenant_id = claims.hasura_claims.tenant_id.clone();
     let user_id = claims.hasura_claims.user_id.clone();
 
@@ -284,6 +279,68 @@ async fn authorize_publication_permission_labels(
     }
 }
 
+/// Writing a publication: `publish-write` covers every publication,
+/// `publish-election-write` only one election's own (`single_election`).
+fn authorize_publication_write(
+    claims: &JwtClaims,
+    single_election: bool,
+) -> Result<(), (Status, String)> {
+    let tenant_id = Some(claims.hasura_claims.tenant_id.clone());
+    let everything = authorize(
+        claims,
+        true,
+        tenant_id.clone(),
+        vec![Permissions::PUBLISH_WRITE],
+    );
+    if everything.is_err() && single_election {
+        authorize(
+            claims,
+            true,
+            tenant_id,
+            vec![Permissions::PUBLISH_ELECTION_WRITE],
+        )
+    } else {
+        everything
+    }
+}
+
+/// Publishing an existing publication: the caller's election permission
+/// labels must cover it, and without `publish-write` it must be one
+/// election's own, not the whole election event's.
+async fn authorize_publication_target(
+    hasura_transaction: &Transaction<'_>,
+    claims: &JwtClaims,
+    election_event_id: &str,
+    ballot_publication_id: &str,
+) -> Result<(), (Status, String)> {
+    let publication = get_ballot_publication_by_id(
+        hasura_transaction,
+        &claims.hasura_claims.tenant_id,
+        election_event_id,
+        ballot_publication_id,
+    )
+    .await
+    .map_err(|e| (Status::InternalServerError, format!("{e:?}")))?;
+    let Some(publication) = publication else {
+        return Ok(());
+    };
+    authorize_publication_write(claims, publication.election_id.is_some())
+        .map_err(|_| {
+            (
+                Status::Forbidden,
+                "Publishing the whole election event needs publish-write."
+                    .to_string(),
+            )
+        })?;
+    authorize_election_permission_labels(
+        hasura_transaction,
+        claims,
+        election_event_id,
+        publication.election_ids.as_deref(),
+    )
+    .await
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 pub struct PublishBallotInput {
     election_event_id: String,
@@ -328,21 +385,19 @@ pub async fn publish_ballot(
     claims: JwtClaims,
     services: &State<HarvestServices>,
 ) -> Result<Json<PublishBallotOutput>, Guarded<JsonError>> {
-    authorize(
-        &claims,
-        true,
-        Some(claims.hasura_claims.tenant_id.clone()),
-        vec![Permissions::PUBLISH_WRITE],
-    )
-    .map_err(|(status, message)| {
-        let code =
-            if status == Status::Unauthorized || status == Status::Forbidden {
+    // Whether the publication is one election's is checked once it is read.
+    authorize_publication_write(&claims, true).map_err(
+        |(status, message)| {
+            let code = if status == Status::Unauthorized
+                || status == Status::Forbidden
+            {
                 ErrorCode::Unauthorized
             } else {
                 ErrorCode::UnknownError
             };
-        ErrorResponse::new(status, &message, code)
-    })?;
+            ErrorResponse::new(status, &message, code)
+        },
+    )?;
     let input = body.into_inner();
     let tenant_id = claims.hasura_claims.tenant_id.clone();
     let user_id = claims.hasura_claims.user_id.clone();
@@ -371,7 +426,7 @@ pub async fn publish_ballot(
     audit::act_for(&hasura_transaction, &claims)
         .await
         .map_err(audit::json_error)?;
-    authorize_publication_permission_labels(
+    authorize_publication_target(
         &hasura_transaction,
         &claims,
         &input.election_event_id,
@@ -654,3 +709,48 @@ mod ballot_publication_errors;
 #[cfg(test)]
 #[path = "../../tests/support/ballot_publication_routes.rs"]
 mod route_tests;
+
+#[cfg(test)]
+mod publication_write_tests {
+    use super::*;
+
+    fn admin(roles: &[&str]) -> JwtClaims {
+        serde_json::from_value(serde_json::json!({
+            "exp": 1, "iat": 0, "jti": "test", "iss": "test",
+            "sub": "admin", "typ": "Bearer", "azp": "admin-portal",
+            "acr": "1", "allowed-origins": [], "scope": "openid",
+            "email_verified": false,
+            "https://hasura.io/jwt/claims": {
+                "x-hasura-default-role": "admin-user",
+                "x-hasura-tenant-id": "tenant",
+                "x-hasura-user-id": "admin",
+                "x-hasura-allowed-roles": roles
+            }
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn publish_write_covers_every_publication() {
+        let claims = admin(&["admin-user", "publish-write"]);
+        assert!(authorize_publication_write(&claims, false).is_ok());
+        assert!(authorize_publication_write(&claims, true).is_ok());
+    }
+
+    #[test]
+    fn publish_election_write_covers_one_election_only() {
+        let claims = admin(&["admin-user", "publish-election-write"]);
+        assert!(authorize_publication_write(&claims, true).is_ok());
+        assert_eq!(
+            authorize_publication_write(&claims, false).unwrap_err().0,
+            Status::Unauthorized
+        );
+    }
+
+    #[test]
+    fn neither_permission_writes_nothing() {
+        let claims = admin(&["admin-user", "publish-read"]);
+        assert!(authorize_publication_write(&claims, true).is_err());
+        assert!(authorize_publication_write(&claims, false).is_err());
+    }
+}

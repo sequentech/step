@@ -14,7 +14,7 @@ import {
 } from "@sequentech/ui-core"
 import {SettingsContext, displayedAppVersion} from "@/providers/SettingsContextProvider"
 import {TenantContext} from "@/providers/TenantContextProvider"
-import {Sequent_Backend_Tenant} from "@/gql/graphql"
+import {Sequent_Backend_Election, Sequent_Backend_Tenant} from "@/gql/graphql"
 import SequentLogo from "@sequentech/ui-essentials/public/Sequent_logo.svg"
 import BlankLogoImg from "@sequentech/ui-essentials/public/blank_logo.svg"
 import {useMatch} from "react-router-dom"
@@ -23,7 +23,17 @@ import {WaitingForMySignature} from "@/resources/ElectionEvent/Signatures/Waitin
 export const CustomAppBar: React.FC = () => {
     const authContext = useContext(AuthContext)
     const eventRoute = useMatch("/sequent_backend_election_event/:eventId/*")
-    const eventId = eventRoute?.params.eventId
+    // A Post's pages (where its officials start and sign its actions) belong to
+    // its event too: the waiting requests show there as well.
+    const electionRoute = useMatch("/sequent_backend_election/:electionId/*")
+    const electionId = eventRoute ? undefined : electionRoute?.params.electionId
+    const {data: election} = useGetOne<Sequent_Backend_Election>(
+        "sequent_backend_election",
+        {id: electionId ?? ""},
+        {enabled: !!electionId && electionId !== "create"}
+    )
+    const eventId =
+        eventRoute?.params.eventId ?? (electionId ? election?.election_event_id : undefined)
     const {globalSettings} = useContext(SettingsContext)
     const {tenantId, tenant, setTenant} = useContext(TenantContext)
     const {data: tenantData} = useGetOne<Sequent_Backend_Tenant>("sequent_backend_tenant", {
