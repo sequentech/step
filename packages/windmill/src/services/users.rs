@@ -1883,6 +1883,66 @@ pub async fn get_user_ids_by_email(
         .collect()
 }
 
+/// The ids of the realm's users whose `attribute` has `value`, compared
+/// after trimming both sides and, with `ignore_case`, regardless of case.
+#[instrument(skip(keycloak_transaction, value), err)]
+pub async fn get_user_ids_by_attribute(
+    keycloak_transaction: &Transaction<'_>,
+    realm: &str,
+    attribute: &str,
+    value: &str,
+    ignore_case: bool,
+) -> Result<Vec<String>> {
+    let statement = keycloak_transaction
+        .prepare(
+            r#"
+            SELECT DISTINCT ua.user_id AS id
+            FROM user_attribute ua
+            INNER JOIN user_entity u ON u.id = ua.user_id
+            INNER JOIN realm AS ra ON ra.id = u.realm_id
+            WHERE ra.name = $1
+              AND ua.name = $2
+              AND CASE WHEN $4
+                  THEN upper(btrim(ua.value)) = upper(btrim($3))
+                  ELSE btrim(ua.value) = btrim($3)
+              END
+            "#,
+        )
+        .await?;
+    let rows = keycloak_transaction
+        .query(&statement, &[&realm, &attribute, &value, &ignore_case])
+        .await
+        .with_context(|| format!("Error looking up users by attribute {attribute}"))?;
+    rows.iter()
+        .map(|row| row.try_get::<_, String>("id").map_err(anyhow::Error::from))
+        .collect()
+}
+
+/// A realm attribute's value (the realm `attributes` map), if set.
+#[instrument(skip(keycloak_transaction), err)]
+pub async fn get_realm_attribute(
+    keycloak_transaction: &Transaction<'_>,
+    realm: &str,
+    name: &str,
+) -> Result<Option<String>> {
+    let row = keycloak_transaction
+        .query_opt(
+            r#"
+            SELECT rat.value
+            FROM realm_attribute rat
+            INNER JOIN realm AS ra ON ra.id = rat.realm_id
+            WHERE ra.name = $1 AND rat.name = $2
+            "#,
+            &[&realm, &name],
+        )
+        .await
+        .with_context(|| format!("Error reading the realm attribute {name}"))?;
+    Ok(match row {
+        Some(row) => row.try_get::<_, Option<String>>("value")?,
+        None => None,
+    })
+}
+
 /// Whether a Keycloak realm keeps its users' emails unique.
 #[allow(non_camel_case_types)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

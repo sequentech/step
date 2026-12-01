@@ -4583,6 +4583,8 @@ const tagalogTranslation: TranslationType = {
                     "no-matching-voter": "Walang tumutugmang botante",
                     "voter-already-approved": "Naaprubahan na",
                     "EMAIL_IN_USE": "Ginagamit ng ibang botante ang email",
+                    "PHONE_IN_USE": "Ginagamit ng ibang botante ang numero ng telepono",
+                    "PASSPORT_IN_USE": "Ginagamit ng ibang botante ang numero ng pasaporte",
                     "other": "Iba pa",
                 },
                 hint: {

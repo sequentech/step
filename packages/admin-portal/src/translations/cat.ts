@@ -4564,6 +4564,8 @@ const catalanTranslation: TranslationType = {
                     "no-matching-voter": "Votant no trobat",
                     "voter-already-approved": "Ja aprovat",
                     "EMAIL_IN_USE": "Correu usat per un altre votant",
+                    "PHONE_IN_USE": "Telèfon usat per un altre votant",
+                    "PASSPORT_IN_USE": "Passaport usat per un altre votant",
                     "other": "Altre",
                 },
                 hint: {

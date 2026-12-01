@@ -64,6 +64,31 @@ a matrix from being saved: `NO_COMPARED_FIELDS`, `DUPLICATE_COMPARED_FIELD`, `UN
 on a field that is not compared), `ACCEPTS_MANUAL_ENTRY`, `ACCEPTS_ALREADY_ENROLLED`,
 `ACCEPTS_WITHOUT_VOTER`, `OTHERWISE_ACCEPTS`, `MISSING_REASON` and `UNEXPECTED_REASON`.
 
+## Duplicate phone and passport numbers
+
+Two realm attributes make enrollment reject a phone or passport number that another voter of the
+event realm already has. Each takes `ALLOW` or `REJECT`; a missing, empty or unknown value means
+`ALLOW`, which keeps the behaviour from before these settings (an unknown value is logged).
+
+| Realm attribute | Compared user attribute | Rejection reason |
+| --- | --- | --- |
+| `enrollmentDuplicatePhonePolicy` | `sequent.read-only.mobile-number` | `PHONE_IN_USE` |
+| `enrollmentDuplicatePassportPolicy` | `sequent.read-only.id-card-number` | `PASSPORT_IN_USE` |
+
+`verify_application` applies them after the matrix, and only to an enrollment it accepted. The
+enrollment flow's last step sends it, so the passport number is the one the identity scan wrote.
+The value is compared as stored: trimmed, and for the passport number regardless of case. A missing
+or empty value is not compared. The matched voter's own value doesn't count, so a voter enrolling
+again keeps the matrix's `ALREADY_APPROVED`. Like `EMAIL_IN_USE`, neither reason is a rule's, and
+Keycloak shows the rejection without the mismatched fields.
+
+Set them in a deployment's configuration workbook as dotted override rows on the event realm's
+`attributes` map, for example `attributes.enrollmentDuplicatePhonePolicy` = `REJECT`. COMELEC sets
+both to `REJECT`.
+
+There is no later check like the one for emails: Keycloak has no uniqueness constraint on these
+attributes. Two enrollments with the same number decided at the same moment can both be accepted.
+
 ## Evaluation
 
 `approval_matrix/evaluate.rs`:
