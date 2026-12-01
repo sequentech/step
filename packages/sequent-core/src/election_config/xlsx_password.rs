@@ -696,10 +696,12 @@ pub(crate) fn parse_info(info: &[u8]) -> Result<Info, UnlockError> {
 }
 
 /// The plain size at the head of `EncryptedPackage`, and the whole blocks of
-/// ciphertext that hold that many bytes.
+/// ciphertext that hold that many bytes. The field is eight bytes, but other
+/// readers take the size from the low four and skip the rest, which a writer
+/// may leave set; no file under `MAX_FILE_LEN` needs more than four.
 fn package_parts(package: &[u8]) -> Result<(usize, &[u8]), UnlockError> {
     let damaged = UnlockError::Unreadable(Damage::Package);
-    let size = le64(package, 0).ok_or(damaged)?;
+    let size = le32(package, 0).ok_or(damaged)?;
     let size = usize::try_from(size).map_err(|_| damaged)?;
     let padded = size.checked_next_multiple_of(BLOCK_LEN).ok_or(damaged)?;
     let end = padded.checked_add(8).ok_or(damaged)?;

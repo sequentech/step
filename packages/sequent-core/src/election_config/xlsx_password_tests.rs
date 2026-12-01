@@ -344,6 +344,19 @@ fn a_size_the_file_cannot_hold_is_refused_before_anything_is_allocated() {
 }
 
 #[test]
+fn the_reserved_half_of_the_package_size_is_not_read() {
+    // LibreOffice and other readers take the size from the low four bytes and
+    // skip the other four, so a writer may leave something there.
+    let mut standard = STANDARD.to_vec();
+    let at = sector_at(start_of(STANDARD, "EncryptedPackage"));
+    standard[at + 4..at + 8].copy_from_slice(&[0x5A; 4]);
+    assert_eq!(
+        decrypt_workbook(&standard, FAKE_PASSWORD).unwrap(),
+        decrypt_workbook(STANDARD, FAKE_PASSWORD).unwrap()
+    );
+}
+
+#[test]
 fn a_header_no_tool_writes_is_refused() {
     for (at, value) in [(0x1A, 5u16), (0x1C, 0xFEFF), (0x1E, 30), (0x20, 7)] {
         let mut odd = AGILE.to_vec();
