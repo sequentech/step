@@ -162,8 +162,8 @@ impl Builder<'_> {
         self.check_csv_headers(&columns, "Voters");
 
         let mut rows: Vec<Vec<String>> = Vec::new();
-        // An index rather than a list: a census of a hundred thousand voters
-        // searched row by row held the browser for a minute.
+        // An index, not a list: every voter is checked against all the earlier
+        // ones, so a list makes the census build quadratic in its size.
         let mut seen: BTreeMap<String, usize> = BTreeMap::new();
 
         for row in &sheet.rows {
