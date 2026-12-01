@@ -1095,6 +1095,41 @@ async fn the_transmission_configuration_decides_who_signs_with_a_server_held_key
     assert_eq!(outcome.count, 1);
 }
 
+#[tokio::test]
+async fn a_transmission_signer_of_another_post_signs_nothing() {
+    let t = transmission(&PRESETS[0]).await;
+    let keys = FakeKeys::default();
+    // The same configured member with the same permission, holding another
+    // Post's label: refused before the signing service is asked anything.
+    let outsider = SigningCaller {
+        labels: vec!["other-post".to_owned()],
+        ..t.signatories[0].caller.clone()
+    };
+    let refused = sign_server_held(
+        &t.w,
+        &t.services,
+        &keys,
+        &outsider,
+        t.id(),
+        signed_in(0, at(1)),
+        at(1),
+    )
+    .await;
+    assert!(
+        matches!(refused, Err(SigningError::Forbidden(_))),
+        "{refused:?}"
+    );
+    assert!(keys.created().is_empty() && keys.signed().is_empty() && keys.certified().is_empty());
+    assert!(t.w.approvals(t.id()).await.is_empty());
+    assert!(t.sent.lock().unwrap().is_empty());
+    // With their own label, they sign.
+    let outcome = t
+        .sign_server_held_with(&t.services, &keys, 0)
+        .await
+        .unwrap();
+    assert_eq!(outcome.count, 1);
+}
+
 #[test]
 fn fingerprints_compare_in_any_format() {
     let hex = "ab".repeat(32);

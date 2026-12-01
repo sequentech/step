@@ -756,6 +756,100 @@ async fn signed_by_keys_with(
     }
 }
 
+/// The `check` the refusals of `w` logged, in order.
+async fn refusal_checks(w: &World) -> Vec<String> {
+    w.pool
+        .get()
+        .await
+        .unwrap()
+        .query(
+            "SELECT body->'details'->>'check' FROM sequent_backend.signing_log_outbox
+             WHERE election_event_id = $1 AND statement_kind = 'SigningSignatureRefused'
+                 AND entry = 1 ORDER BY id",
+            &[&w.event],
+        )
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| row.get(0))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_report_signer_of_another_post_signs_nothing() {
+    let preset = &PRESETS[0];
+    let w = world(preset.label).await;
+    w.rule(ACTION, preset.required, RequesterSigning::NotAllowed, None)
+        .await;
+    let documents = Arc::new(Documents::default());
+    let base_id = Uuid::new_v4();
+    let base = {
+        let mut client = w.pool.get().await.unwrap();
+        let tx = client.transaction().await.unwrap();
+        report_signature_page(&tx, w.tenant, w.event, ACTION, &report_pdf("Test report"))
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    documents.put(base_id, &base);
+    let mut report = to_sign(&w, preset, base_id);
+    report.base.sha256 = sha256_hex(&base);
+    let summary = start(&w, &operator(&w), &report).await.unwrap();
+    let dispatcher = RecordingDispatcher::default();
+    let sent = dispatcher.0.clone();
+    let services = SigningServices {
+        documents: Arc::new(PdfDocumentSigner::with_titles(
+            documents.clone(),
+            Arc::new(NoSignerTitles),
+        )),
+        ..signing::services(FakeVerifier::knowing(&[]), executors(Arc::new(dispatcher)))
+    };
+    let keys = FakeKeys::default();
+    let now = at(0);
+
+    // The same member with the same sign permission, holding another Post's
+    // label: refused and logged, with no approval and no key.
+    let own = w.signer("sbei-0", ACTION);
+    let outsider = SigningCaller {
+        labels: vec!["other-post".to_owned()],
+        ..own.clone()
+    };
+    let refused = sign_server_held(
+        &w,
+        &services,
+        &keys,
+        &outsider,
+        summary.id,
+        signed_in(0, now),
+        now,
+    )
+    .await;
+    assert!(
+        matches!(refused, Err(SigningError::Forbidden(_))),
+        "{refused:?}"
+    );
+    assert_eq!(refusal_checks(&w).await, ["outside-post"]);
+    assert!(w.approvals(summary.id).await.is_empty());
+    assert!(keys.created().is_empty() && keys.signed().is_empty());
+
+    // Only the label differs: with their own, they sign.
+    let outcome = sign_server_held(
+        &w,
+        &services,
+        &keys,
+        &own,
+        summary.id,
+        signed_in(0, now),
+        now,
+    )
+    .await
+    .unwrap();
+    assert_eq!(outcome.count, 1);
+    assert_eq!(outcome.status, SigningRequestStatus::Waiting);
+    assert_eq!(w.approvals(summary.id).await.len(), 1);
+    assert!(sent.lock().unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn a_report_signed_by_server_held_keys_releases_all_embedded_signatures() {
     let _turn = HELD_MAILS.lock().await;
