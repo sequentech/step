@@ -38,8 +38,8 @@ pub async fn record_rendered_document_source(
     let event =
         Uuid::parse_str(election_event_id).context("Error parsing election_event_id as UUID")?;
     let document = Uuid::parse_str(document_id).context("Error parsing document_id as UUID")?;
-    let source = Uuid::parse_str(source_document_id)
-        .context("Error parsing source_document_id as UUID")?;
+    let source =
+        Uuid::parse_str(source_document_id).context("Error parsing source_document_id as UUID")?;
     let tally_session = tally
         .map(|tally| Uuid::parse_str(&tally.tally_session_id))
         .transpose()
