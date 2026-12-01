@@ -7,7 +7,7 @@
 //! are logged.
 
 use super::ballot_publication::BallotPublicationValidationError;
-use anyhow::{Context, Result};
+use anyhow::{anyhow, Context, Result};
 use sequent_core::ballot::BallotStyle;
 use sequent_core::slates::problem::Problem;
 use sequent_core::slates::{
@@ -77,33 +77,45 @@ fn read_ballot_style(ballot_style: &Value) -> Result<BallotStyle> {
     BallotStyle::deserialize(ballot_style).context("Can't read stored ballot style")
 }
 
-fn record_slates(published: &mut BTreeMap<String, Option<String>>, ballot_style: &BallotStyle) {
-    if published.contains_key(&ballot_style.election_id) {
-        return;
-    }
+/// Record the slate configuration a ballot style publishes for its election,
+/// in canonical form. Every style of an election carries the election's
+/// annotations, so a style that disagrees with one already recorded is
+/// returned as a rejection reason.
+fn record_slates(
+    published: &mut BTreeMap<String, Option<String>>,
+    ballot_style: &BallotStyle,
+) -> std::result::Result<(), String> {
+    let path = slates_path(&ballot_style.election_id);
     let annotation = ballot_style
         .election_annotations
         .as_ref()
         .and_then(|annotations| annotations.get(SLATES_ANNOTATION))
-        .map(|text| {
-            canonicalize(text, &slates_path(&ballot_style.election_id))
-                .unwrap_or_else(|_| text.clone())
-        });
-    published.insert(ballot_style.election_id.clone(), annotation);
+        .map(|text| canonicalize(text, &path).unwrap_or_else(|_| text.clone()));
+    match published.get(&ballot_style.election_id) {
+        None => {
+            published.insert(ballot_style.election_id.clone(), annotation);
+            Ok(())
+        }
+        Some(recorded) if *recorded == annotation => Ok(()),
+        Some(_) => Err(format!(
+            "{path}: the stored ballot styles of this election have different slate configurations. Generate the publication again."
+        )),
+    }
 }
 
 /// Record the slate configuration a stored ballot style publishes for its
-/// election, in canonical form. The first style read for an election wins.
+/// election, in canonical form. Fails if another style of the same election
+/// published a different one.
 pub fn record_published_slates(
     published: &mut BTreeMap<String, Option<String>>,
     ballot_style: &Value,
 ) -> Result<()> {
-    record_slates(published, &read_ballot_style(ballot_style)?);
-    Ok(())
+    record_slates(published, &read_ballot_style(ballot_style)?).map_err(|reason| anyhow!(reason))
 }
 
-/// Check the slates stored in a generated publication before it goes live,
-/// one ballot style at a time.
+/// Checks the slates stored in a generated publication before it goes live.
+/// Feed it every stored ballot style with [`StoredSlatesCheck::add`], then
+/// call [`StoredSlatesCheck::validate`].
 ///
 /// A draft generated before slates were validated, or edited directly, never
 /// went through [`validate_elections_slates`]. Each stored ballot style is
@@ -133,7 +145,9 @@ impl<'a> StoredSlatesCheck<'a> {
 
     pub fn add(&mut self, stored: &Value) -> Result<()> {
         let ballot_style = read_ballot_style(stored)?;
-        record_slates(&mut self.published, &ballot_style);
+        if let Err(reason) = record_slates(&mut self.published, &ballot_style) {
+            self.reasons.insert(reason);
+        }
         let path = slates_path(&ballot_style.election_id);
         let errors: Vec<String> = error_reasons(check_ballot_style(&ballot_style, &path)).collect();
         let is_readable = errors.is_empty();
@@ -170,14 +184,12 @@ impl<'a> StoredSlatesCheck<'a> {
         Ok(())
     }
 
-    /// Reject the publication if any stored ballot style had an error problem.
-    pub fn validate(&self) -> Result<()> {
-        reject_if_any(self.reasons.clone())
-    }
-
-    /// The slate configuration each election of the publication publishes.
-    pub fn published(&self) -> &BTreeMap<String, Option<String>> {
-        &self.published
+    /// Reject the publication if any stored ballot style had an error
+    /// problem. Otherwise return the slate configuration each election of the
+    /// publication publishes.
+    pub fn validate(self) -> Result<BTreeMap<String, Option<String>>> {
+        reject_if_any(self.reasons)?;
+        Ok(self.published)
     }
 }
 
@@ -213,6 +225,7 @@ mod tests {
     const ELECTION: &str = "election-officers";
     const PRESIDENT: &str = "contest-president";
     const TRUSTEES: &str = "contest-trustees";
+    const OTHER_ELECTION: &str = "election-board";
 
     fn slates() -> Value {
         json!({
@@ -288,6 +301,15 @@ mod tests {
         }])
     }
 
+    /// One area's stored ballot style of `election`, as in [`publication`].
+    fn style(election: &str, area: &str, slates: Option<&Value>) -> Value {
+        let mut style = publication(slates)[0].clone();
+        style["id"] = json!(format!("style-{election}-{area}"));
+        style["election_id"] = json!(election);
+        style["area_id"] = json!(area);
+        style
+    }
+
     fn reasons(result: Result<()>) -> Vec<String> {
         result
             .unwrap_err()
@@ -302,7 +324,7 @@ mod tests {
         for ballot_style in publication.as_array().unwrap() {
             check.add(ballot_style)?;
         }
-        check.validate()
+        check.validate().map(|_| ())
     }
 
     fn published(publication: &Value) -> BTreeMap<String, Option<String>> {
@@ -411,5 +433,60 @@ mod tests {
         let mut renamed = slates();
         renamed["slates"][0]["name"]["en"] = json!("Forward");
         assert!(unchanged(&json!([]), &publication(Some(&renamed))).is_ok());
+    }
+
+    #[test]
+    fn publishing_checks_every_stored_style_of_every_election() {
+        let current = json!([
+            style(ELECTION, "area-1", Some(&slates())),
+            style(OTHER_ELECTION, "area-1", Some(&slates())),
+            style(ELECTION, "area-2", Some(&slates())),
+        ]);
+        let reasons = reasons(check_stored(&current, &contests()));
+        assert_eq!(reasons.len(), 1);
+        assert!(reasons[0].starts_with(&slates_path(OTHER_ELECTION)));
+        assert!(reasons[0].contains(PRESIDENT));
+    }
+
+    #[test]
+    fn publishing_rejects_styles_of_one_election_with_different_slates() {
+        let mut renamed = slates();
+        renamed["slates"][0]["name"]["en"] = json!("Forward");
+        let mut reformatted = style(ELECTION, "area-3", None);
+        reformatted["election_annotations"] = json!({
+            SLATES_ANNOTATION: serde_json::to_string_pretty(&slates()).unwrap()
+        });
+        let consistent = json!([style(ELECTION, "area-1", Some(&slates())), reformatted]);
+        assert!(check_stored(&consistent, &contests()).is_ok());
+
+        let current = json!([
+            style(ELECTION, "area-1", Some(&slates())),
+            style(ELECTION, "area-2", Some(&renamed)),
+        ]);
+        let reasons = reasons(check_stored(&current, &contests()));
+        assert_eq!(reasons.len(), 1);
+        assert!(reasons[0].starts_with(&slates_path(ELECTION)));
+        assert!(reasons[0].contains("different slate configurations"));
+    }
+
+    #[test]
+    fn published_slates_are_recorded_per_election() {
+        let previous = json!([
+            style(ELECTION, "area-1", Some(&slates())),
+            style(OTHER_ELECTION, "area-1", None),
+            style(ELECTION, "area-2", Some(&slates())),
+        ]);
+        let published = published(&previous);
+        assert_eq!(published.len(), 2);
+        assert!(published[ELECTION].is_some());
+        assert_eq!(published[OTHER_ELECTION], None);
+    }
+
+    #[test]
+    fn published_styles_of_one_election_must_agree_on_slates() {
+        let mut published = BTreeMap::new();
+        record_published_slates(&mut published, &style(ELECTION, "area-1", Some(&slates())))
+            .unwrap();
+        assert!(record_published_slates(&mut published, &style(ELECTION, "area-2", None)).is_err());
     }
 }

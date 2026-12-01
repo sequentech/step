@@ -226,6 +226,7 @@ async fn for_each_publication_style(
     election_event_id: &str,
     ballot_publication_id: &str,
     election_id: Option<&str>,
+    page_size: i64,
     mut visit: impl FnMut(&Value) -> Result<()>,
 ) -> Result<()> {
     let mut after_id = None;
@@ -237,7 +238,7 @@ async fn for_each_publication_style(
             ballot_publication_id,
             election_id,
             after_id,
-            VALIDATION_PAGE_SIZE,
+            page_size,
         )
         .await?;
         let Some(last_id) = page.last().map(|(id, _)| *id) else {
@@ -270,12 +271,14 @@ async fn validate_publication_styles(
         election_event_id,
         &ballot_publication.id,
         None,
+        VALIDATION_PAGE_SIZE,
         |ballot_style| {
             add_acclamation_states(&mut current_acclamation, ballot_style)?;
             current_slates.add(ballot_style)
         },
     )
     .await?;
+    let current_slates = current_slates.validate()?;
 
     let mut previous_acclamation = BTreeMap::new();
     let mut previous_slates = BTreeMap::new();
@@ -294,6 +297,7 @@ async fn validate_publication_styles(
             election_event_id,
             &publication_id,
             Some(&election_id),
+            VALIDATION_PAGE_SIZE,
             |ballot_style| {
                 add_acclamation_states(&mut publication_acclamation, ballot_style)?;
                 slates::record_published_slates(&mut previous_slates, ballot_style)
@@ -304,8 +308,7 @@ async fn validate_publication_styles(
     }
 
     validate_acclamation_states(&previous_acclamation, &current_acclamation)?;
-    current_slates.validate()?;
-    slates::validate_slates_unchanged(&previous_slates, current_slates.published())
+    slates::validate_slates_unchanged(&previous_slates, &current_slates)
 }
 
 #[instrument(skip(hasura_transaction), err)]
@@ -744,5 +747,148 @@ mod tests {
         ]));
 
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn acclamation_is_collected_across_styles_of_two_elections() {
+        let states = collect_acclamation_states(&json!([
+            {"election_id": "election-1", "contests": [{"id": "contest-1", "is_acclaimed": true}]},
+            {"election_id": "election-2", "contests": [{"id": "contest-2"}]},
+            {"election_id": "election-1", "contests": [{"id": "contest-1", "is_acclaimed": true}]},
+        ]))
+        .unwrap();
+
+        assert_eq!(states.len(), 2);
+        assert!(states["contest-1"].is_acclaimed);
+        assert!(!states["contest-2"].is_acclaimed);
+    }
+
+    #[test]
+    fn a_later_style_cannot_disagree_on_acclamation() {
+        assert!(collect_acclamation_states(&json!([
+            {"contests": [{"id": "contest-1", "is_acclaimed": true}]},
+            {"contests": [{"id": "contest-2"}]},
+            {"contests": [{"id": "contest-1", "is_acclaimed": false}]},
+        ]))
+        .is_err());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires disposable PostgreSQL; use scripts/test_ballot_files.py"]
+    async fn publication_styles_are_read_once_a_page_at_a_time() -> Result<()> {
+        use deadpool_postgres::{Manager, Pool};
+        use std::collections::BTreeSet;
+        use uuid::Uuid;
+
+        let config = std::env::var("BALLOT_FILES_TEST_DSN")?.parse::<tokio_postgres::Config>()?;
+        let pool = Pool::builder(Manager::new(config, tokio_postgres::NoTls))
+            .max_size(1)
+            .build()?;
+        let mut db = pool.get().await?;
+        db.batch_execute("DROP SCHEMA IF EXISTS sequent_backend CASCADE; CREATE SCHEMA sequent_backend;
+            CREATE TABLE sequent_backend.ballot_style(id uuid PRIMARY KEY, tenant_id uuid, election_event_id uuid, election_id uuid, area_id uuid, ballot_eml text, ballot_publication_id uuid);").await?;
+        db.batch_execute(include_str!(
+            "../../../../../hasura/migrations/backend-db/1788909000000_ballot_publication_style_index/up.sql"
+        ))
+        .await?;
+
+        let (tenant, event, publication) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let elections = [Uuid::new_v4(), Uuid::new_v4()];
+        let insert = "INSERT INTO sequent_backend.ballot_style(id,tenant_id,election_event_id,election_id,area_id,ballot_eml,ballot_publication_id) VALUES ($1,$2,$3,$4,$5,$6,$7)";
+        // 130 styles of two elections; 20 have no EML or an unreadable one.
+        let mut readable: [BTreeSet<String>; 2] = Default::default();
+        for index in 0..130 {
+            let election = index % 2;
+            let id = Uuid::new_v4();
+            let ballot_eml = match index % 13 {
+                0 => None,
+                1 => Some("not json".to_owned()),
+                _ => {
+                    readable[election].insert(id.to_string());
+                    Some(json!({ "id": id }).to_string())
+                }
+            };
+            db.execute(
+                insert,
+                &[
+                    &id,
+                    &tenant,
+                    &event,
+                    &elections[election],
+                    &Uuid::new_v4(),
+                    &ballot_eml,
+                    &publication,
+                ],
+            )
+            .await?;
+        }
+        // A style of another publication is never read.
+        db.execute(
+            insert,
+            &[
+                &Uuid::new_v4(),
+                &tenant,
+                &event,
+                &elections[0],
+                &Uuid::new_v4(),
+                &Some(json!({ "id": "other" }).to_string()),
+                &Uuid::new_v4(),
+            ],
+        )
+        .await?;
+
+        let tx = db.transaction().await?;
+        let (tenant, event, publication) = (
+            tenant.to_string(),
+            event.to_string(),
+            publication.to_string(),
+        );
+        let all: BTreeSet<String> = readable.iter().flatten().cloned().collect();
+        let filters = [
+            (None, &all),
+            (Some(elections[0].to_string()), &readable[0]),
+            (Some(elections[1].to_string()), &readable[1]),
+        ];
+        for page_size in [1, 64, 65, 110, 128, 130, 1000] {
+            for (election_id, expected) in &filters {
+                let mut visited = Vec::new();
+                for_each_publication_style(
+                    &tx,
+                    &tenant,
+                    &event,
+                    &publication,
+                    election_id.as_deref(),
+                    page_size,
+                    |ballot_style| {
+                        visited.push(ballot_style["id"].as_str().context("style id")?.to_owned());
+                        Ok(())
+                    },
+                )
+                .await?;
+                assert_eq!(
+                    visited.len(),
+                    expected.len(),
+                    "page size {page_size}, {election_id:?}"
+                );
+                assert_eq!(&visited.into_iter().collect::<BTreeSet<_>>(), *expected);
+            }
+
+            let mut visits = 0;
+            for_each_publication_style(
+                &tx,
+                &tenant,
+                &event,
+                &Uuid::new_v4().to_string(),
+                None,
+                page_size,
+                |_| {
+                    visits += 1;
+                    Ok(())
+                },
+            )
+            .await?;
+            assert_eq!(visits, 0, "page size {page_size}");
+        }
+        Ok(())
     }
 }
