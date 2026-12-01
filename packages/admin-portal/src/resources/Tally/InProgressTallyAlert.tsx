@@ -9,6 +9,7 @@ import {useTranslation} from "react-i18next"
 import {Sequent_Backend_Tally_Session} from "@/gql/graphql"
 import {ITallyExecutionStatus} from "@/types/ceremonies"
 import {SettingsContext} from "@/providers/SettingsContextProvider"
+import {useEventZonedFormat} from "@/hooks/useZonedFormat"
 
 export const IN_PROGRESS_TALLY_STATUSES: ITallyExecutionStatus[] = [
     ITallyExecutionStatus.NOT_STARTED,
@@ -33,8 +34,9 @@ export const InProgressTallyAlert: React.FC<InProgressTallyAlertProps> = ({
     electionEventId,
     onOpen,
 }) => {
-    const {t, i18n} = useTranslation()
+    const {t} = useTranslation()
     const {globalSettings} = useContext(SettingsContext)
+    const zonedFormat = useEventZonedFormat(electionEventId)
 
     const {data} = useGetList<Sequent_Backend_Tally_Session>(
         "sequent_backend_tally_session",
@@ -72,7 +74,7 @@ export const InProgressTallyAlert: React.FC<InProgressTallyAlertProps> = ({
             }
         >
             {t("tally.inProgress.warning", {
-                date: new Date(session.created_at).toLocaleString(i18n.language),
+                date: zonedFormat.format(session.created_at),
             })}
         </Alert>
     )

@@ -15,8 +15,10 @@ jest.mock("react-admin", () => ({
 jest.mock("react-i18next", () => ({
     useTranslation: () => ({
         t: (key: string) => key,
-        i18n: {language: "en"},
     }),
+}))
+jest.mock("@/hooks/useZonedFormat", () => ({
+    useEventZonedFormat: () => ({format: (value: string) => value}),
 }))
 
 const useGetListMock = jest.mocked(useGetList)
