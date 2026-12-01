@@ -89,7 +89,7 @@ test("a stalled request gives up after the timeout and aborts the fetch", async 
     jest.useFakeTimers()
     try {
         let signal: AbortSignal | undefined
-        fetchMock.mockImplementationOnce((_url: string, init?: RequestInit) => {
+        fetchMock.mockImplementationOnce((_url: string, init?: Parameters<typeof fetch>[1]) => {
             signal = init?.signal ?? undefined
             return new Promise<Response>(() => undefined)
         })
@@ -111,7 +111,7 @@ test("a request that answers in time is not aborted", async () => {
     jest.useFakeTimers()
     try {
         let signal: AbortSignal | undefined
-        fetchMock.mockImplementationOnce(async (_url: string, init?: RequestInit) => {
+        fetchMock.mockImplementationOnce(async (_url: string, init?: Parameters<typeof fetch>[1]) => {
             signal = init?.signal ?? undefined
             return response("a")
         })
