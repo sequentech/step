@@ -960,6 +960,28 @@ fn row(name: &str, number: usize, cells: Vec<(&str, Value)>) -> Row {
         cells: cells.into_iter().map(|(k, v)| (k.into(), v)).collect(),
     }
 }
+/// The source contest whose candidates are party-list organizations, by its
+/// exact `contest.POSTNAME` (COMELEC post code 11).
+const PARTY_LIST_POSTNAME: &str = "PARTY LIST";
+
+/// The MIRU affiliation keys a party-list organization's candidate row
+/// carries empty.
+const PARTY_LIST_NO_AFFILIATION: [&str; 3] = [
+    "annotations.miru:candidate-affiliation-id",
+    "annotations.miru:candidate-affiliation-registered-name",
+    "annotations.miru:candidate-affiliation-party",
+];
+
+/// Whether `postname` is the party-list contest; only its exact name.
+fn is_party_list(postname: &str) -> bool {
+    postname.trim() == PARTY_LIST_POSTNAME
+}
+
+/// Whether a source value is present but blank: not NULL, not a code.
+fn explicitly_blank(value: Option<&str>) -> bool {
+    value.is_some_and(|value| value.trim().is_empty())
+}
+
 fn set(row: &mut Row, column: &str, value: Value) {
     row.cells.retain(|(c, _)| c != column);
     row.cells.push((column.into(), value));
@@ -2241,6 +2263,8 @@ fn map(
                 )?;
                 let district = seats.text(seat, "DISTRICTCODE")?;
                 let postcode = contests.text(contest, "POSTCODE")?;
+                let postname = contests.text(contest, "POSTNAME")?;
+                let party_list = is_party_list(&postname);
                 let contest_id = format!("{election_id}:seat:{district}");
                 let eligible = seats
                     .text(seat, "ELIGIBLEAMOUNT")?
@@ -2378,9 +2402,21 @@ fn map(
                             json!(photo.url),
                         );
                     }
-                    if let Some(party) = candidates
-                        .optional(candidate, "NOMINATEDBY")?
-                        .filter(|s| !s.trim().is_empty())
+                    let nominated_by =
+                        candidates.optional(candidate, "NOMINATEDBY")?;
+                    if party_list && explicitly_blank(nominated_by.as_deref()) {
+                        // A party-list organization is the nominee itself:
+                        // the source leaves NOMINATEDBY explicitly blank.
+                        // MIRU's EML template omits <Affiliation> for an
+                        // empty affiliation id, so the three keys are
+                        // present and empty, never a party made up for it.
+                        // NULL, or blank on another contest, stays without.
+                        for key in PARTY_LIST_NO_AFFILIATION {
+                            set(&mut candidate_row, key, json!(""));
+                        }
+                    }
+                    if let Some(party) =
+                        nominated_by.filter(|s| !s.trim().is_empty())
                     {
                         if let Some(&party_row) = pi.get(&party) {
                             let registered =
