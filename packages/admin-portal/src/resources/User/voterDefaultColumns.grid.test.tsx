@@ -9,6 +9,7 @@ import {
     DatagridConfigurable,
     FunctionField,
     ListContextProvider,
+    ResourceContextProvider,
     TextField,
     memoryStore,
     testDataProvider,
@@ -103,7 +104,10 @@ const headers = async (
     cleanup()
     render(
         <AdminContext dataProvider={testDataProvider()} store={memoryStore(initial)}>
-            <VotersGrid profile={profile} keepOldKey={keepOldKey} />
+            {/* ListUsers' <List resource="user">: the grid checks access per resource. */}
+            <ResourceContextProvider value="user">
+                <VotersGrid profile={profile} keepOldKey={keepOldKey} />
+            </ResourceContextProvider>
         </AdminContext>
     )
     await waitFor(() => expect(screen.getAllByRole("columnheader").length).toBeGreaterThan(0))
