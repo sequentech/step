@@ -566,3 +566,163 @@ fn the_images_of_a_signed_configuration_get_the_hash_manifest_of_their_folder() 
         "{index}"
     );
 }
+
+/// The reusable template in `templates/ballot_images` (sequentech/meta#15511).
+const WORKBOOK_TEMPLATE: &str =
+    include_str!("../../templates/ballot_images/ballot_images_template.hbs");
+
+/// The round trip the README promises: the template, pasted into a workbook's
+/// Templates sheet and named by a Reports row, comes out of the workbook reader
+/// unchanged and renders synthetic ballots through the ballot images pipe.
+#[test]
+fn a_workbook_ballot_images_template_imports_and_renders() {
+    use sequent_core::election_config::{
+        build, sources::Sources, BuildOptions, Cell, Sheet, TemplateSet, Workbook,
+    };
+
+    // The reader turns a literal backslash-n or backslash-quote into a newline
+    // or a quote, so a backslash anywhere would be a silent edit.
+    assert!(!WORKBOOK_TEMPLATE.contains('\\'));
+
+    let text = |value: &str| Cell::text(value);
+    let sheets: Vec<(&str, Vec<Vec<Cell>>)> = vec![
+        (
+            "ElectionEvent",
+            vec![
+                vec![text("external_id"), text("presentation.i18n.en.name")],
+                vec![text("synthetic-2027"), text("Synthetic Election 2027")],
+            ],
+        ),
+        (
+            "Elections",
+            vec![vec![text("external_id")], vec![text("council-election")]],
+        ),
+        (
+            "Contests",
+            vec![
+                vec![text("external_id"), text("election.external_id")],
+                vec![text("council"), text("council-election")],
+            ],
+        ),
+        (
+            "Areas",
+            vec![
+                vec![text("external_id"), text("name")],
+                vec![text("area-north"), text("North")],
+            ],
+        ),
+        (
+            "AreaContests",
+            vec![
+                vec![text("area.external_id"), text("contest.external_id")],
+                vec![text("area-north"), text("council")],
+            ],
+        ),
+        (
+            "Templates",
+            vec![
+                vec![
+                    text("alias"),
+                    text("name"),
+                    text("type"),
+                    text("template.document"),
+                ],
+                vec![
+                    text("ballot-images"),
+                    text("Ballot images"),
+                    text("BALLOT_IMAGES"),
+                    text(WORKBOOK_TEMPLATE),
+                ],
+            ],
+        ),
+        (
+            "Reports",
+            vec![
+                vec![
+                    text("report_type"),
+                    text("template.alias"),
+                    text("output_formats"),
+                ],
+                vec![text("BALLOT_IMAGES"), text("ballot-images"), text("pdf")],
+            ],
+        ),
+    ];
+    let workbook = Workbook::new(
+        sheets
+            .into_iter()
+            .map(|(name, grid)| Sheet::from_grid(name, &grid).unwrap())
+            .collect(),
+    )
+    .unwrap();
+    let bundle = build(
+        &workbook,
+        &TemplateSet::builtin().unwrap(),
+        &BuildOptions::default(),
+        &Sources::default(),
+    )
+    .expect("the workbook builds");
+
+    // Import: the Templates row, unchanged but for the cell's outer whitespace.
+    let template = bundle
+        .templates
+        .iter()
+        .find(|template| template.alias == "ballot-images")
+        .expect("the Templates row");
+    assert_eq!(template.document, WORKBOOK_TEMPLATE.trim());
+    assert_eq!(template.template_type.as_deref(), Some("BALLOT_IMAGES"));
+
+    // The Reports row names it event-wide, which is how the tally looks it up.
+    let reports = bundle.reports.as_ref().expect("the Reports row");
+    let column = |name: &str| reports.columns.iter().position(|c| c == name).unwrap();
+    assert_eq!(reports.rows.len(), 1);
+    let row = &reports.rows[0];
+    assert_eq!(row[column("report_type")], "BALLOT_IMAGES");
+    assert_eq!(row[column("template_alias")], "ballot-images");
+    assert_eq!(row[column("election_id")], "");
+
+    // Render: one marked ballot, one blank one, a name that must be escaped.
+    let mut contest = contest();
+    contest.candidates[0].name = Some("<Ada & Co>".into());
+    let election = election();
+    let mut blank = ballot(&[]);
+    blank.serial_number = Some("000000002".into());
+    let ballots = convert_ballots(&election, vec![ballot(&["ada"]), blank]).unwrap();
+    let mut config = PipeConfigBallotImages::mcballot();
+    config.enable_pdfs = false;
+    config.template = template.document.clone();
+    config.system_template = "<main>{{{rendered_user_template}}}</main>".into();
+    config.extra_data = json!({"title": "Ballot images"});
+    config.execution_annotations = Some(HashMap::from([(
+        "app_version".to_string(),
+        "0.0.0-synthetic".to_string(),
+    )]));
+    let (pdf, html) = image_pipe()
+        .print_ballot_images(&ballots, &vec![contest], &election, &config, "North")
+        .expect("the template renders");
+    assert!(pdf.is_none());
+    let html = String::from_utf8(html).unwrap();
+
+    assert_eq!(html.matches("class=\"bi-ballot\"").count(), 2, "{html}");
+    for expected in [
+        "<h1>Ballot images</h1>",
+        "<span class=\"bi-election\">Council election</span>",
+        "<span class=\"bi-area\">North</span>",
+        "data-ballot-id=\"000000001\"",
+        "data-ballot-id=\"000000002\"",
+        "<h2>Council</h2>",
+        "&lt;Ada &amp; Co&gt;",
+        "Undervotes: 1",
+        "BLANK",
+        "Version 0.0.0-synthetic",
+    ] {
+        assert!(html.contains(expected), "missing {expected:?} in {html}");
+    }
+    assert!(!html.contains("<Ada & Co>"), "{html}");
+    assert!(!html.contains("INVALID"), "{html}");
+    // Only the first ballot carries a mark.
+    assert_eq!(
+        html.matches("<td class=\"bi-mark\">X</td>").count(),
+        1,
+        "{html}"
+    );
+}
