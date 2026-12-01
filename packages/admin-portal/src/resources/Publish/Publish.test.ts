@@ -91,7 +91,10 @@ jest.mock("./EditPreview", () => ({EditPreview: () => null}))
 jest.mock("./FiredTransitions", () => ({FiredTransitions: () => null}))
 jest.mock("./SkippedElectionsAlert", () => ({SkippedElectionsAlert: () => null}))
 jest.mock("./InitializationCountryDialog", () => ({InitializationCountryDialog: () => null}))
-jest.mock("@/hooks/useSignedAction", () => ({useSignedAction: () => () => false}))
+jest.mock("@/hooks/useSignedAction", () => ({
+    useSignedAction: () => () => false,
+    useOptionalSigningRequest: () => null,
+}))
 jest.mock("@/components/FormDialog", () => ({__esModule: true, default: () => null}))
 
 const props = {electionEventId: "event", type: EPublishType.Event}

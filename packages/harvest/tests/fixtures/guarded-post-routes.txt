@@ -188,6 +188,7 @@
 /set-user-role
 /set-voter-authentication
 /signing-issuers
+/signing-member-keys/disable
 /signing-requests/<id>/check-certificate
 /staff-certificates
 /staff-certificates/<id>/revoke
