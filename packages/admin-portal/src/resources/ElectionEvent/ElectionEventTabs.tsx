@@ -204,7 +204,7 @@ export const ElectionEventTabs: React.FC = () => {
     const {t} = useTranslation()
     const isElectionEventLocked =
         record?.presentation?.locked_down == EElectionEventLockedDown.LOCKED_DOWN
-    const {setTallyId} = useElectionEventTallyStore()
+    const {resetTallyView} = useElectionEventTallyStore()
     const [open] = useSidebarState()
     const aliasRenderer = useAliasRenderer()
 
@@ -389,7 +389,7 @@ export const ElectionEventTabs: React.FC = () => {
                       {
                           label: t("electionEventScreen.tabs.tally"),
                           component: TallyTab,
-                          action: () => setTallyId(null),
+                          action: () => resetTallyView(),
                       },
                   ]
                 : []),
@@ -475,7 +475,7 @@ export const ElectionEventTabs: React.FC = () => {
             showApprovalList,
             t,
             handleChildMount,
-            setTallyId,
+            resetTallyView,
         ]
     )
 

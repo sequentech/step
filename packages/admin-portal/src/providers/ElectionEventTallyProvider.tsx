@@ -16,6 +16,7 @@ interface ElectionEventTallyContextProps {
     isCreatingType: ETallyType | null
     setCreatedFlag: (isCreated: boolean) => void
     isCreated: boolean | undefined
+    resetTallyView: () => void
     electionEventId: string | null
     setElectionEventIdFlag: (electionEventId: string | null) => void
     electionId: string | null
@@ -44,6 +45,7 @@ const defaultElectionEventTallyContext: ElectionEventTallyContextProps = {
     isCreatingType: null,
     setCreatedFlag: () => undefined,
     isCreated: undefined,
+    resetTallyView: () => undefined,
     electionEventId: null,
     setElectionEventIdFlag: () => undefined,
     electionId: null,
@@ -101,6 +103,16 @@ export const ElectionEventTallyContextProvider = (
 
     const setCreatedFlag = (isCreated: boolean): void => {
         setIsCreated(isCreated)
+    }
+
+    /**
+     * Leave any open tally session or tally creation wizard so the Tally tab
+     * shows the tally list again.
+     */
+    const resetTallyView = (): void => {
+        setTallyId(null)
+        setCreatingFlag(null)
+        setCreatedFlag(false)
     }
 
     const setTaskId = (value: string | Identifier | null): void => {
@@ -168,6 +180,7 @@ export const ElectionEventTallyContextProvider = (
                 setCreatingFlag,
                 isCreated,
                 setCreatedFlag,
+                resetTallyView,
                 electionEventId,
                 setElectionEventIdFlag,
                 electionId,
@@ -201,6 +214,7 @@ export const useElectionEventTallyStore: () => {
     setCreatingFlag: (isCreating: ETallyType | null) => void
     setCreatedFlag: (isCreated: boolean) => void
     isCreated: boolean | undefined
+    resetTallyView: () => void
     electionEventId: string | null
     setElectionEventIdFlag: (electionEventId: string | null) => void
     electionId: string | null
@@ -228,6 +242,7 @@ export const useElectionEventTallyStore: () => {
         setCreatingFlag,
         isCreated,
         setCreatedFlag,
+        resetTallyView,
         electionEventId,
         setElectionEventIdFlag,
         electionId,
@@ -255,6 +270,7 @@ export const useElectionEventTallyStore: () => {
         setCreatingFlag,
         isCreated,
         setCreatedFlag,
+        resetTallyView,
         electionEventId,
         setElectionEventIdFlag,
         electionId,
