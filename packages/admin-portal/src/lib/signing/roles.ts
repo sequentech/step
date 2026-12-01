@@ -51,6 +51,8 @@ const START_PERMISSIONS: Record<SigningAction, IPermissions | IPermissions[]> = 
         IPermissions.PUBLISH_WRITE,
         IPermissions.PUBLISH_ELECTION_WRITE,
     ],
+    // Signatures > Protected actions, whose save it gates.
+    [SigningAction.ChangeSigningRules]: IPermissions.SIGNING_RULES_WRITE,
     [SigningAction.ConfirmCustodyProof]: IPermissions.TRUSTEE_CEREMONY,
     [SigningAction.ContributeCustodyProof]: IPermissions.TRUSTEE_CEREMONY,
     // Started like Publish, from the same publication.

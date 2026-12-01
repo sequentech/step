@@ -492,6 +492,8 @@ export enum SigningErrorCode {
     Refused = "signing-refused",
     /** The event is locked down (PR 5 sends it as `invalid`; a distinct code is also read). */
     LockedDown = "locked-down",
+    /** The request takes no more steps of this kind; `closedStatus` is its status. */
+    RequestClosed = "request-closed",
     Other = "other",
 }
 
@@ -504,6 +506,7 @@ const CODES: Record<string, SigningErrorCode> = {
     "signing-refused": SigningErrorCode.Refused,
     "already-signed": SigningErrorCode.Refused,
     "locked-down": SigningErrorCode.LockedDown,
+    "request-closed": SigningErrorCode.RequestClosed,
 }
 
 const STATUSES: Record<number, SigningErrorCode> = {
@@ -521,6 +524,8 @@ export interface ISigningError {
     code: SigningErrorCode
     check: string | null
     reason?: string
+    /** A `request-closed` refusal: the request's status (`waiting`, `expired`...). */
+    closedStatus?: string
     /** A registered-to-other refusal: the account holding the key or holder. */
     holder?: {userId: string; name: string | null}
 }
@@ -531,7 +536,10 @@ export function signingError(error: unknown): ISigningError {
     for (const graphQLError of Array.isArray(errors) ? errors : []) {
         const record = objectOf(graphQLError)
         const extensions = objectOf(record.extensions)
-        const detail = typeof extensions.reason === "string" ? {reason: extensions.reason} : {}
+        const detail = {
+            ...(typeof extensions.reason === "string" ? {reason: extensions.reason} : {}),
+            ...(typeof extensions.status === "string" ? {closedStatus: extensions.status} : {}),
+        }
         const check = typeof extensions.check === "string" ? extensions.check : null
         const holder =
             typeof extensions.user_id === "string"
@@ -572,6 +580,7 @@ export function errorKey(
         case SigningErrorCode.LockedDown:
             return "signing.errors.lockedDown"
         case SigningErrorCode.Conflict:
+        case SigningErrorCode.RequestClosed:
             return "signing.errors.conflict"
         case SigningErrorCode.NotFound:
             return "signing.errors.notFound"

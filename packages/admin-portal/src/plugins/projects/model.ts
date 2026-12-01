@@ -90,6 +90,49 @@ export interface ImportPreview {
     rows: Array<{line: number; task: Task | null; errors: string[]}>
 }
 
+/** What importing a package schedule does to one task. */
+export enum ScheduleChange {
+    Create = "create",
+    Update = "update",
+    Unchanged = "unchanged",
+    Delete = "delete",
+}
+/** The signed package a plan comes from, as the server verified it. */
+export interface ScheduleSource {
+    key: string
+    revision: number
+    sha256: string
+}
+export interface ScheduleCounts {
+    create: number
+    update: number
+    unchanged: number
+    delete: number
+    /** Tasks people added, which an import never touches. */
+    kept: number
+}
+export interface SchedulePreview {
+    project_id: string
+    project_exists: boolean
+    name: string
+    timezone: string | null
+    source: ScheduleSource
+    previous_source: ScheduleSource | null
+    valid: boolean
+    errors: Array<{line: number; message: string}>
+    skipped: Array<{line: number; message: string}>
+    tasks: Array<{id: string; key: string; change: ScheduleChange; task: Task}>
+    counts: ScheduleCounts
+}
+export interface ScheduleImportResult {
+    project: Saved<Project>
+    import: {
+        source: ScheduleSource
+        previous_source: ScheduleSource | null
+        counts: ScheduleCounts
+    }
+}
+
 export const DAY = 86400000
 export const MAX_TITLE = 200
 export const MAX_NOTES = 16000

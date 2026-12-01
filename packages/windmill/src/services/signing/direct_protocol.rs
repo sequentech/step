@@ -245,6 +245,8 @@ fn scope_matches(
         .publication
         .is_none_or(|publication| publication == anchor.publication);
     match action {
+        // Rule changes are signed in the portal, not on the direct path.
+        ChangeSigningRules => false,
         InitializeVoting => {
             post && no_area
                 && no_trustee

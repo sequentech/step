@@ -14,6 +14,18 @@ type Mutation {
         operation: String!
         data: jsonb!
     ): PluginsRouteOutput!
+    preview_project_schedule_import(
+        document_id: String
+        applied_task_id: String
+        name: String!
+        timezone: String
+    ): PluginsRouteOutput!
+    import_project_schedule(
+        document_id: String
+        applied_task_id: String
+        name: String!
+        timezone: String
+    ): PluginsRouteOutput!
     request_server_custody(object: jsonb!): jsonb!
     submit_trustee_action_result(result: jsonb!): TrusteeReportOutput!
     register_trustee_keys(registration: jsonb!): TrusteeKeysRegistrationOutput!
@@ -3014,6 +3026,7 @@ type Mutation {
         expires_minutes: Int
         expected_revision: Int!
         roles: SigningRoleChangesInput
+        signing_request_id: uuid
     ): SigningPutRuleOutput!
 }
 
@@ -3059,13 +3072,15 @@ type SigningExportOutput {
 }
 
 type SigningPutRuleOutput {
-    revision: Int!
-    cancelled: [uuid!]!
-    rule: jsonb!
-    short_posts: jsonb!
-    warnings: [String!]!
+    revision: Int
+    cancelled: [uuid!]
+    rule: jsonb
+    short_posts: jsonb
+    warnings: [String!]
     applies: String
     outcome_changes: jsonb
+    signing_request: SigningRequestSummary
+    expected_revision: Int
 }
 
 type SigningEventInfoOutput {

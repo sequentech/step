@@ -93,6 +93,8 @@ jest.mock("@/queries/ApplyConfigurationPackage", () => ({
     LIST_PACKAGE_APPLICATIONS: "HISTORY",
     GET_PACKAGE_TASK: "TASK",
 }))
+// The refresh hook's own elections tree query; its tests cover it with Apollo.
+jest.mock("@/queries/GetElectionEventsTree", () => ({FETCH_ELECTIONS_TREE: "ELECTIONS_TREE"}))
 jest.mock("@apollo/client", () => ({
     useApolloClient: () => mockApollo,
     useMutation: (op: string) => [op === "MANAGED" ? mockManagedApply : mockApply],

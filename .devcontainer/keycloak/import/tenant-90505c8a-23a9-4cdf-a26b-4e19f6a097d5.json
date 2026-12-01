@@ -2355,6 +2355,15 @@
         "attributes": {}
       },
       {
+        "id": "76305455-b408-5985-92f7-b658614d4399",
+        "name": "sign-change-signing-rules",
+        "description": "Sign: change the protected actions settings",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "9c67adb8-ae12-43ad-a3f4-2bc275fc888a",
+        "attributes": {}
+      },
+      {
         "id": "6d44ec97-33ea-4a03-b155-76cb191fc610",
         "name": "sign-key-ceremony",
         "description": "Sign: confirm custody",
@@ -3079,6 +3088,7 @@
         "sign-approve-voter",
         "sign-authorize-manual-verification",
         "sign-approve-configuration",
+        "sign-change-signing-rules",
         "sign-key-ceremony",
         "sign-tally-key",
         "projects-read",

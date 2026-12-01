@@ -37,6 +37,7 @@ pub async fn export_tally_results_to_xlsx_task(
                 hasura_transaction,
                 tenant_id,
                 election_event_id,
+                tally_session_id,
                 tally_session_execution_id,
                 results_event_id,
                 tally_session_documents,

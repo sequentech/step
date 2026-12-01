@@ -349,6 +349,41 @@ const galegoTranslation: TranslationType = {
                 rowValid: "Lista",
                 commit: "Crear proxecto",
             },
+            package: {
+                open: "Desde paquete de configuración",
+                title: "Planificar o calendario dun paquete de configuración",
+                help: "Escolle o paquete de configuración asinado (.zip). O servidor comproba a súa sinatura e toma del o calendario, a revisión e o resumo. Importar unha revisión posterior actualiza o mesmo proxecto: cambian as datas importadas e consérvanse o estado, as notas e as tarefas engadidas por persoas. Non se garda nada ata que importes.",
+                nameHelp: "Só se usa cando o paquete aínda non ten proxecto.",
+                timezoneHelp: "Só fai falta se o calendario indica máis dun fuso horario.",
+                choose: "Escoller paquete",
+                encrypted: "É un paquete cifrado (.ezip). Escolle o ZIP asinado.",
+                uploadFailed: "Non se puido subir o paquete.",
+                useApplied: "Usar o paquete aplicado en Axustes",
+                applied: "Aplicado en Axustes o {{date}} (SHA-256 {{sha}}…)",
+                noneApplied:
+                    "Aínda non se aplicou ningún paquete de configuración en Axustes. Aplícao alí primeiro; os paquetes cifrados desbloquéanse alí.",
+                preview: "Vista previa",
+                stale: "Os valores cambiaron. Volve previsualizar antes de importar.",
+                create: "Crea o proxecto «{{name}}» a partir da revisión {{revision}}.",
+                update: "Actualiza o proxecto «{{name}}» da revisión {{from}} á revisión {{revision}}.",
+                noChanges: "O proxecto xa coincide con este paquete; importalo non cambia nada.",
+                counts: "{{create}} novas, {{update}} actualizadas, {{unchanged}} sen cambios, {{delete}} eliminadas.",
+                kept_one: "Consérvase {{count}} tarefa engadida por persoas.",
+                kept_other: "Consérvanse {{count}} tarefas engadidas por persoas.",
+                source: "Paquete {{key}} · {{sha}}…",
+                invalid: "O calendario non se pode importar:",
+                line: "Liña {{line}}: {{message}}",
+                table: "Cambios do calendario",
+                when: "Cando",
+                change: "Cambio",
+                commit: "Importar calendario",
+                changes: {
+                    create: "Nova",
+                    update: "Actualizada",
+                    unchanged: "Sen cambios",
+                    delete: "Eliminada",
+                },
+            },
             detail: {
                 timezone: "Todas as datas e horas están en {{timezone}}.",
                 export: "Exportar",
@@ -1386,6 +1421,9 @@ const galegoTranslation: TranslationType = {
             voterEnrollKioskURL: "Kiosk URL de inscripción de votantes",
             showQrCode: "Amosar código QR: {{link}}",
             closeQrCode: "Pechar",
+            copyUrl: "Copiar URL: {{link}}",
+            urlCopied: "URL copiada: {{link}}",
+            urlCopyError: "Non se puido copiar a URL: {{link}}",
             ballotBoxes: {
                 show: "Amosar as urnas",
                 loadError:
@@ -2537,6 +2575,8 @@ const galegoTranslation: TranslationType = {
                 "sign-authorize-manual-verification":
                     "Asinar: autorizar a verificación manual da identidade",
                 "sign-approve-configuration": "Asinar: aprobar unha versión de configuración",
+                "sign-change-signing-rules":
+                    "Asinar: cambiar a configuración das accións protexidas",
                 "sign-key-ceremony": "Asinar: confirmar un fragmento de chave",
                 "sign-tally-key": "Asinar: achegar un fragmento de chave",
                 "application-export": "Exportación de Aplicaciones",
@@ -5576,6 +5616,15 @@ const galegoTranslation: TranslationType = {
                     description:
                         "Na lista de votantes, permite emitir un documento cunha ligazón de verificación. Non aproba ningunha solicitude de inscrición.",
                 },
+                "change-signing-rules": {
+                    label: "Cambiar a configuración das accións protexidas",
+                    short: "Configuración das accións protexidas",
+                    permissionName: "cambiar a configuración das accións protexidas",
+                    object: "cambio de configuración",
+                    appliesTo: "O evento electoral",
+                    description:
+                        "Iníciase en Sinaturas > Accións protexidas. Aplica unha vez o cambio de regra asinado; sempre precisa polo menos unha sinatura.",
+                },
                 "approve-configuration": {
                     label: "Aprobar unha versión de configuración",
                     short: "Versión de configuración",
@@ -5667,6 +5716,14 @@ const galegoTranslation: TranslationType = {
                 cancel: "Cancelar",
                 save: "Gardar",
                 saved: "Gardouse a regra de sinatura.",
+                signatureNeeded:
+                    "Este cambio precisa antes unha sinatura. Cando estea asinado, aplícao aquí.",
+                applySigned: "Aplicar o cambio asinado",
+                notSignedYet: "O cambio aínda non está asinado. Aplícao cando o estea.",
+                startAgain:
+                    "Esta solicitude asinada xa non pode aplicar o cambio. Garda de novo para iniciar outra.",
+                refreshed:
+                    "Esta regra cambiou mentres tanto. Amósase a súa configuración actual: revísaa e garda para iniciar un novo cambio asinado.",
                 savedShort_one:
                     "Gardouse a regra de sinatura. {{posts}} aínda non pode alcanzar o número: engada alí un asinante.",
                 savedShort_other:

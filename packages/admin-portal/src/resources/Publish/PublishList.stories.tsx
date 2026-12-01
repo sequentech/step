@@ -17,6 +17,7 @@ import {IPermissions} from "@/types/keycloak"
 import {PublishList} from "./PublishList"
 import {PublishStatus} from "./EPublishStatus"
 import {EPublishType} from "./EPublishType"
+import {canWritePublication} from "./publicationWrite"
 
 interface Scenario {
     roles: string[]
@@ -136,7 +137,10 @@ const meta = {
                 onInitialize={() => {}}
                 initializationReportPolicy={EInitializeReportPolicy.REQUIRED}
                 canRead
-                canWrite
+                canWrite={canWritePublication(
+                    (permission) => args.roles.includes(permission),
+                    args.election ? EPublishType.Election : EPublishType.Event
+                )}
                 kioskModeEnabled={channel(false)}
                 onlineModeEnabled={channel(true)}
                 earlyVotingEnabled={channel(false)}
@@ -267,6 +271,36 @@ export const GenerationAsksForReauthentication: Story = {
         expect(args.reauthenticate).toHaveBeenCalledWith(expect.stringContaining("tabId=publish"))
         expect(sessionStorage.getItem("pendingPublishAction")).toBe(window.location.pathname)
         expect(args.onGenerate).not.toHaveBeenCalled()
+    },
+}
+
+/** The COMELEC SBEI: its own Post's write, no generic Publish permissions. */
+const SBEI_ROLES = [
+    IPermissions.PUBLISH_READ,
+    IPermissions.PUBLISH_ELECTION_WRITE,
+    IPermissions.EE_PUBLISH_VIEW,
+    IPermissions.EE_PUBLISH_PREVIEW,
+]
+
+/** sequentech/meta#15537: an SBEI generates its own Post's first publication. */
+export const SbeiGeneratesItsOwnPost: Story = {
+    args: {publications: false, election: true, roles: SBEI_ROLES},
+    parameters: {expectedFailure: null},
+    play: async ({canvasElement, args}) => {
+        const canvas = within(canvasElement)
+        await userEvent.click(await canvas.findByRole("button", {name: "Generate Publication"}))
+        expect(args.onGenerate).toHaveBeenCalledOnce()
+    },
+}
+
+/** The same SBEI on the whole event's Publish tab: nothing to generate. */
+export const SbeiCannotGenerateTheEvent: Story = {
+    args: {publications: false, election: false, roles: SBEI_ROLES},
+    parameters: {expectedFailure: null},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await expect(await canvas.findByText("No Publication Yet.")).toBeVisible()
+        expect(canvas.queryByRole("button", {name: "Generate Publication"})).toBeNull()
     },
 }
 

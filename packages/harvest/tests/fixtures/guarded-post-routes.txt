@@ -161,6 +161,8 @@
 /monitoring/validate-config
 /plugin
 /plugins/execute
+/plugins/projects/schedule-import
+/plugins/projects/schedule-import/preview
 /plugins/state
 /prepare-ballot-publication-preview
 /privacy/sign-in-network

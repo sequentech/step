@@ -18,6 +18,7 @@ export enum SigningAction {
     ApproveVoter = "approve-voter",
     AuthorizeManualVerification = "authorize-manual-verification",
     ApproveConfiguration = "approve-configuration",
+    ChangeSigningRules = "change-signing-rules",
     ConfirmCustodyProof = "key-ceremony",
     ContributeCustodyProof = "tally-key",
     /** Design Publish: the signed design before keys, not for voting. */
@@ -219,6 +220,13 @@ export const SIGNING_ACTIONS: Record<SigningAction, ISigningActionInfo> = {
         mode: ExecutionMode.Deferred,
         document: DocumentKind.NoDocument,
         signPermission: IPermissions.SIGN_AUTHORIZE_MANUAL_VERIFICATION,
+    },
+    [SigningAction.ChangeSigningRules]: {
+        group: SigningActionGroup.ConfigurationAndKeys,
+        scope: SigningScope.Event,
+        mode: ExecutionMode.Gate,
+        document: DocumentKind.NoDocument,
+        signPermission: IPermissions.SIGN_CHANGE_SIGNING_RULES,
     },
     [SigningAction.ApproveConfiguration]: {
         group: SigningActionGroup.ConfigurationAndKeys,
@@ -443,15 +451,30 @@ export interface IPutSigningRuleInput {
 }
 
 /** What saving a rule answers. */
+/** The settings-change request a rule save answers instead of saving. */
+export interface ISettingsChangeRequest {
+    id: string
+    code: string
+    required: number
+    expires_at?: string | null
+}
+
 export interface ISaveSigningRuleOutput {
     /** The rule's new revision. */
-    revision: number
-    rule: ISigningRule
+    revision?: number | null
+    rule?: ISigningRule | null
     /** The Posts with fewer people who can sign than the rule needs. */
-    short_posts: Array<{election_id: string; name: string; count: number}>
-    warnings: SigningRuleWarning[]
+    short_posts?: Array<{election_id: string; name: string; count: number}> | null
+    warnings?: SigningRuleWarning[] | null
     /** The waiting requests the save cancelled. */
-    cancelled: string[]
+    cancelled?: string[] | null
+    /**
+     * Nothing was saved: the settings-change request that signs exactly this
+     * change. Once signed, the change is sent again with its id.
+     */
+    signing_request?: ISettingsChangeRequest | null
+    /** The rule revision the request binds, sent again with the change. */
+    expected_revision?: number | null
 }
 
 /** `POST /signing-rules/capacity` (`signingRuleCapacity`): eligible signers per Post. */
