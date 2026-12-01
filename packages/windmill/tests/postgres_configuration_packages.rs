@@ -1523,6 +1523,52 @@ async fn a_planned_schedule_is_bound_to_verified_bytes_and_the_tenant_chain() {
     assert_eq!(read.schedule, schedule);
     assert_eq!(read.manifest_sha256.len(), 64);
 
+    // The established unlock paths for an encrypted delivery (meta#15513),
+    // with synthetic data only. An ordinary .ezip is unlocked in the browser
+    // by this same function (sequent-core's WASM build), which uploads only
+    // the signed ZIP: it plans exactly as the signed delivery does, and a
+    // wrong password unlocks nothing.
+    use sequent_core::election_config::encrypted_delivery::{
+        decrypt_signed_delivery, encrypt_signed_delivery_with_credentials,
+    };
+    use sequent_core::election_config::messaging_credentials::{
+        CredentialSidecar, SidecarEntry, SidecarFormat,
+    };
+    use windmill::services::import::configuration_package_credentials::unwrap_delivery;
+    let password = "correct horse battery staple";
+    let unlocked = decrypt_signed_delivery(&encrypted, password).unwrap();
+    assert_eq!(unlocked, second);
+    assert_eq!(
+        verified_schedule(&tx, &tenant, &unlocked).await.unwrap(),
+        read
+    );
+    let wrong = decrypt_signed_delivery(&encrypted, "not the password");
+    assert!(wrong.is_err());
+    // An .ezip that carries messaging credentials is unwrapped by the server,
+    // which keeps the signed ZIP the staged document then reads as. The
+    // envelope itself is refused; the unwrapped ZIP plans as the delivery.
+    let sidecar = CredentialSidecar {
+        format: SidecarFormat::V1,
+        tenant_id: tenant_uuid.to_string(),
+        accounts: vec![SidecarEntry {
+            reference: "email".into(),
+            nonce: "07".repeat(32),
+            aws_access_key_id: "AKIASYNTHETICEXAMPLE".into(),
+            aws_secret_access_key: "SyntheticSecretValueForTestsOnly00000000".into(),
+            infobip_api_key: None,
+        }],
+    };
+    let credentials = sidecar.to_bytes().unwrap();
+    let wire = encrypt_signed_delivery_with_credentials(&second, &credentials, password);
+    let wire = wire.unwrap();
+    assert!(refused(verified_schedule(&tx, &tenant, &wire).await).contains(".ezip"));
+    let unwrapped = unwrap_delivery(&tenant_uuid, &wire, password).unwrap();
+    assert_eq!(unwrapped.signed_zip, second);
+    let planned = verified_schedule(&tx, &tenant, &unwrapped.signed_zip)
+        .await
+        .unwrap();
+    assert_eq!(planned, read);
+
     // Reading is not importing: nothing is recorded.
     assert!(configuration_packages::last_import(&tx, &tenant, "ov-2028")
         .await
