@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Enrollment approval matrix | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4555/docs/developers/windmill/windmill_approval_matrix"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Enrollment approval matrix | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4555/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4555/docs/developers/windmill/windmill_approval_matrix"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4555/docs/developers/windmill/windmill_approval_matrix" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4555/docs/developers/windmill/windmill_approval_matrix" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Enrollment approval matrix","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4555/docs/developers/windmill/windmill_approval_matrix"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4555/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4555/assets/js/runtime~main.0a8f4a56.js" defer="defer"></script>
-<script src="/docusaurus/pr-preview/pr-4555/assets/js/main.9c3ac754.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4555/assets/js/runtime~main.67fb7a56.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4555/assets/js/main.73495627.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
 <svg style="display: none;"><defs>
@@ -51,11 +51,8 @@ The value is compared as stored: trimmed, and for the passport number regardless
 or empty value is not compared. The matched voter&#x27;s own value doesn&#x27;t count, so a voter enrolling
 again keeps the matrix&#x27;s <code>ALREADY_APPROVED</code>. Like <code>EMAIL_IN_USE</code>, neither reason is a rule&#x27;s, and
 Keycloak shows the rejection without the mismatched fields.</p>
-<p>Set them in a deployment&#x27;s configuration workbook as dotted override rows on the event realm&#x27;s
-<code>attributes</code> map, for example <code>attributes.enrollmentDuplicatePhonePolicy</code> = <code>REJECT</code>. COMELEC sets
-both to <code>REJECT</code>.</p>
-<p>There is no later check like the one for emails: Keycloak has no uniqueness constraint on these
-attributes. Two enrollments with the same number decided at the same moment can both be accepted.</p>
+<p>A deployment sets them with dotted override rows on the event realm&#x27;s <code>attributes</code>, for example
+<code>keycloak_event_realm.attributes.enrollmentDuplicatePhonePolicy</code> = <code>REJECT</code>.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="evaluation">Evaluation<a href="#evaluation" class="hash-link" aria-label="Direct link to Evaluation" title="Direct link to Evaluation" translate="no">​</a></h2>
 <p><code>approval_matrix/evaluate.rs</code>:</p>
 <ul>
