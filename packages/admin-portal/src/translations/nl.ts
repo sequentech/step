@@ -2589,6 +2589,8 @@ const dutchTranslation: TranslationType = {
                 "sign-authorize-manual-verification":
                     "Ondertekenen: handmatige identiteitsverificatie toestaan",
                 "sign-approve-configuration": "Ondertekenen: een configuratieversie goedkeuren",
+                "sign-change-signing-rules":
+                    "Ondertekenen: de instellingen van beschermde acties wijzigen",
                 "sign-key-ceremony": "Ondertekenen: een sleutelfragment bevestigen",
                 "sign-tally-key": "Ondertekenen: een sleutelfragment bijdragen",
                 "application-export": "Applicatie Exporteren",
@@ -5644,6 +5646,15 @@ const dutchTranslation: TranslationType = {
                     description:
                         "In de kiezerslijst kan een medewerker hiermee een document met een verificatielink uitgeven. Dit keurt geen inschrijvingsaanvraag goed.",
                 },
+                "change-signing-rules": {
+                    label: "De instellingen van beschermde acties wijzigen",
+                    short: "Instellingen van beschermde acties",
+                    permissionName: "de instellingen van beschermde acties wijzigen",
+                    object: "instellingswijziging",
+                    appliesTo: "Het verkiezingsevenement",
+                    description:
+                        "Gestart in Handtekeningen > Beschermde acties. Past de ondertekende regelwijziging één keer toe; er is altijd minstens één handtekening nodig.",
+                },
                 "approve-configuration": {
                     label: "Een configuratieversie goedkeuren",
                     short: "Configuratieversie",
@@ -5726,6 +5737,15 @@ const dutchTranslation: TranslationType = {
                 cancel: "Annuleren",
                 save: "Opslaan",
                 saved: "De ondertekeningsregel is opgeslagen.",
+                signatureNeeded:
+                    "Deze wijziging moet eerst ondertekend worden. Pas haar hier toe zodra ze ondertekend is.",
+                applySigned: "Ondertekende wijziging toepassen",
+                notSignedYet:
+                    "De wijziging is nog niet ondertekend. Pas haar toe zodra ze ondertekend is.",
+                startAgain:
+                    "Dit ondertekende verzoek kan de wijziging niet meer toepassen. Sla opnieuw op om een nieuw te starten.",
+                refreshed:
+                    "Deze regel is intussen gewijzigd. De huidige instellingen worden getoond: controleer ze en sla op om een nieuwe ondertekende wijziging te starten.",
                 savedShort_one:
                     "De ondertekeningsregel is opgeslagen. {{posts}} kan het aantal nog niet halen: voeg daar een ondertekenaar toe.",
                 savedShort_other:

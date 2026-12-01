@@ -2567,6 +2567,7 @@ const basqueTranslation: TranslationType = {
                 "sign-authorize-manual-verification":
                     "Sinatu: identitatea eskuz egiaztatzea baimendu",
                 "sign-approve-configuration": "Sinatu: konfigurazio-bertsio bat onartu",
+                "sign-change-signing-rules": "Sinatu: ekintza babestuen ezarpenak aldatu",
                 "sign-key-ceremony": "Sinatu: giltza-zati bat berretsi",
                 "sign-tally-key": "Sinatu: giltza-zati bat eman",
                 "application-export": "Aplikazio Esportazioa",
@@ -5606,6 +5607,15 @@ const basqueTranslation: TranslationType = {
                     description:
                         "Hautesleen zerrendan, egiaztapen-esteka duen dokumentu bat ematea baimentzen du. Ez du inskripzio-eskaerarik onartzen.",
                 },
+                "change-signing-rules": {
+                    label: "Ekintza babestuen ezarpenak aldatu",
+                    short: "Ekintza babestuen ezarpenak",
+                    permissionName: "ekintza babestuen ezarpenak aldatu",
+                    object: "ezarpen-aldaketa",
+                    appliesTo: "Hauteskunde-gertaera",
+                    description:
+                        "Sinadurak > Ekintza babestuak atalean hasten da. Sinatutako arau-aldaketa behin aplikatzen du; beti behar du sinadura bat gutxienez.",
+                },
                 "approve-configuration": {
                     label: "Konfigurazio-bertsio bat onartu",
                     short: "Konfigurazio-bertsioa",
@@ -5690,6 +5700,14 @@ const basqueTranslation: TranslationType = {
                 cancel: "Ezeztatu",
                 save: "Gorde",
                 saved: "Sinadura-araua gorde da.",
+                signatureNeeded:
+                    "Aldaketa honek sinadura bat behar du lehenik. Sinatuta dagoenean, aplikatu hemen.",
+                applySigned: "Aplikatu sinatutako aldaketa",
+                notSignedYet: "Aldaketa ez dago oraindik sinatuta. Aplikatu sinatuta dagoenean.",
+                startAgain:
+                    "Sinatutako eskaera honek ezin du aldaketa aplikatu. Gorde berriro beste bat hasteko.",
+                refreshed:
+                    "Arau hau bitartean aldatu da. Uneko ezarpenak erakusten dira: berrikusi eta gorde sinatutako aldaketa berri bat hasteko.",
                 savedShort_one:
                     "Sinadura-araua gorde da. {{posts}} ezin da oraindik kopurura iritsi: gehitu sinatzaile bat bertan.",
                 savedShort_other:

@@ -2596,6 +2596,8 @@ const frenchTranslation: TranslationType = {
                 "sign-authorize-manual-verification":
                     "Signer : autoriser la vérification manuelle de l’identité",
                 "sign-approve-configuration": "Signer : approuver une version de configuration",
+                "sign-change-signing-rules":
+                    "Signer : modifier les paramètres des actions protégées",
                 "sign-key-ceremony": "Signer : confirmer un fragment de clé",
                 "sign-tally-key": "Signer : apporter un fragment de clé",
                 "application-export": "Exportation d'Applications",
@@ -5670,6 +5672,15 @@ const frenchTranslation: TranslationType = {
                     description:
                         "Dans la liste des électeurs, permet de délivrer un document contenant un lien de vérification. N’approuve pas de demande d’inscription.",
                 },
+                "change-signing-rules": {
+                    label: "Modifier les paramètres des actions protégées",
+                    short: "Paramètres des actions protégées",
+                    permissionName: "modifier les paramètres des actions protégées",
+                    object: "modification des paramètres",
+                    appliesTo: "L'événement électoral",
+                    description:
+                        "Lancée depuis Signatures > Actions protégées. Applique une seule fois la modification de règle signée ; elle exige toujours au moins une signature.",
+                },
                 "approve-configuration": {
                     label: "Approuver une version de configuration",
                     short: "Version de configuration",
@@ -5752,6 +5763,15 @@ const frenchTranslation: TranslationType = {
                 cancel: "Annuler",
                 save: "Enregistrer",
                 saved: "La règle de signature a été enregistrée.",
+                signatureNeeded:
+                    "Cette modification doit d'abord être signée. Une fois signée, appliquez-la ici.",
+                applySigned: "Appliquer la modification signée",
+                notSignedYet:
+                    "La modification n'est pas encore signée. Appliquez-la une fois signée.",
+                startAgain:
+                    "Cette demande signée ne peut plus appliquer la modification. Enregistrez à nouveau pour en lancer une autre.",
+                refreshed:
+                    "Cette règle a été modifiée entre-temps. Ses paramètres actuels sont affichés : vérifiez-les, puis enregistrez pour lancer une nouvelle modification signée.",
                 savedShort_one:
                     "La règle de signature a été enregistrée. {{posts}} ne peut pas encore atteindre ce nombre : ajoutez-y un signataire.",
                 savedShort_other:

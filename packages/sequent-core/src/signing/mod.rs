@@ -8,8 +8,10 @@
 
 pub mod canonical;
 pub mod code;
+pub mod settings_gate;
 pub mod types;
 
 pub use canonical::*;
 pub use code::*;
+pub use settings_gate::*;
 pub use types::*;

@@ -2586,6 +2586,8 @@ const catalanTranslation: TranslationType = {
                 "sign-authorize-manual-verification":
                     "Signar: autoritzar la verificació manual de la identitat",
                 "sign-approve-configuration": "Signar: aprovar una versió de configuració",
+                "sign-change-signing-rules":
+                    "Signar: canviar la configuració de les accions protegides",
                 "sign-key-ceremony": "Signar: confirmar un fragment de clau",
                 "sign-tally-key": "Signar: aportar un fragment de clau",
                 "application-export": "Exportació d'Aplicacions",
@@ -5635,6 +5637,15 @@ const catalanTranslation: TranslationType = {
                     description:
                         "A la llista de votants, permet emetre un document amb un enllaç de verificació. No aprova cap sol·licitud d’inscripció.",
                 },
+                "change-signing-rules": {
+                    label: "Canviar la configuració de les accions protegides",
+                    short: "Configuració de les accions protegides",
+                    permissionName: "canviar la configuració de les accions protegides",
+                    object: "canvi de configuració",
+                    appliesTo: "L'esdeveniment electoral",
+                    description:
+                        "S'inicia a Signatures > Accions protegides. Aplica una vegada el canvi de regla signat; sempre necessita almenys una signatura.",
+                },
                 "approve-configuration": {
                     label: "Aprovar una versió de configuració",
                     short: "Versió de configuració",
@@ -5716,6 +5727,14 @@ const catalanTranslation: TranslationType = {
                 cancel: "Cancel·lar",
                 save: "Desar",
                 saved: "S'ha desat la regla de signatura.",
+                signatureNeeded:
+                    "Aquest canvi necessita abans una signatura. Quan estigui signat, aplica'l aquí.",
+                applySigned: "Aplica el canvi signat",
+                notSignedYet: "El canvi encara no està signat. Aplica'l quan ho estigui.",
+                startAgain:
+                    "Aquesta sol·licitud signada ja no pot aplicar el canvi. Desa de nou per iniciar-ne una altra.",
+                refreshed:
+                    "Aquesta regla ha canviat mentrestant. Se'n mostra la configuració actual: reviseu-la i deseu per iniciar un nou canvi signat.",
                 savedShort_one:
                     "S'ha desat la regla de signatura. {{posts}} encara no pot arribar al nombre: afegiu-hi un signant.",
                 savedShort_other:

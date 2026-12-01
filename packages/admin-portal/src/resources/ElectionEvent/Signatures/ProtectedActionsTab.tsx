@@ -64,14 +64,37 @@ export const ProtectedActionsTab: React.FC<ISignaturesSubTabProps> = ({
         refetch: refetchCapacities,
     } = useRuleCapacities(electionEventId)
     const [editing, setEditing] = useState<SigningAction | null>(null)
+    // The drawer was reopened on a reloaded rule after a stale save.
+    const [refreshed, setRefreshed] = useState(false)
     const notify = useNotify()
 
     /** After a save: the new rule, and the roles and waiting requests it changed. */
-    const reload = async () => {
+    const reload = async (): Promise<boolean> => {
         try {
             await Promise.all([refetch(), refetchCapacities()])
+            return true
         } catch {
             notify(t("signing.loadError"), {type: "error"})
+            return false
+        }
+    }
+
+    const edit = (action: SigningAction | null) => {
+        setRefreshed(false)
+        setEditing(action)
+    }
+
+    /**
+     * A save refused as stale (sequentech/meta#15516): the drawer closes, and
+     * reopens only once both the rule and its capacity are read again, so its
+     * form never mixes a new rule with old signer roles. It stays closed if
+     * either read fails.
+     */
+    const reopenFresh = async (action: SigningAction) => {
+        edit(null)
+        if (await reload()) {
+            setRefreshed(true)
+            setEditing(action)
         }
     }
 
@@ -252,7 +275,7 @@ export const ProtectedActionsTab: React.FC<ISignaturesSubTabProps> = ({
                                                             : "signing.protectedActions.view",
                                                         {action: label}
                                                     )}
-                                                    onClick={() => setEditing(action)}
+                                                    onClick={() => edit(action)}
                                                     sx={cell}
                                                 >
                                                     {access.rulesWrite ? (
@@ -283,11 +306,13 @@ export const ProtectedActionsTab: React.FC<ISignaturesSubTabProps> = ({
                     capacity={capacityOf(editing)}
                     access={access}
                     lockedDown={lockedDown}
-                    onClose={() => setEditing(null)}
+                    refreshed={refreshed}
+                    onClose={() => edit(null)}
                     onSaved={() => {
-                        setEditing(null)
+                        edit(null)
                         void reload()
                     }}
+                    onStale={() => reopenFresh(editing)}
                 />
             )}
         </Box>

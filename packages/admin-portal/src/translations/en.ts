@@ -3083,6 +3083,7 @@ const englishTranslation = {
                 "sign-authorize-manual-verification":
                     "Sign: authorize manual identity verification",
                 "sign-approve-configuration": "Sign: approve a configuration version",
+                "sign-change-signing-rules": "Sign: change the protected actions settings",
                 "sign-key-ceremony": "Sign: confirm custody",
                 "sign-tally-key": "Sign: authorize tally custody",
                 "application-export": "Application Export",
@@ -6161,6 +6162,15 @@ const englishTranslation = {
                     description:
                         "In the Voters list, this allows staff to issue a document with a verification link. It does not approve an enrollment application.",
                 },
+                "change-signing-rules": {
+                    label: "Change the protected actions settings",
+                    short: "Protected actions settings",
+                    permissionName: "change the protected actions settings",
+                    object: "settings change",
+                    appliesTo: "The election event",
+                    description:
+                        "Started in Signatures > Protected actions. Applies the signed rule change once; it always needs at least one signature.",
+                },
                 "approve-configuration": {
                     label: "Approve a configuration version",
                     short: "Configuration version",
@@ -6242,6 +6252,14 @@ const englishTranslation = {
                 cancel: "Cancel",
                 save: "Save",
                 saved: "The signing rule was saved.",
+                signatureNeeded:
+                    "This change needs a signature first. Once it is signed, apply it here.",
+                applySigned: "Apply signed change",
+                notSignedYet: "The change isn't signed yet. Apply it once it is.",
+                startAgain:
+                    "This signed request can no longer apply the change. Save again to start a new one.",
+                refreshed:
+                    "This rule was changed meanwhile. Its current settings are shown: review them, then save to start a new signed change.",
                 savedShort_one:
                     "The signing rule was saved. {{posts}} can't reach the number yet: add a signer there.",
                 savedShort_other:

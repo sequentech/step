@@ -2575,6 +2575,8 @@ const galegoTranslation: TranslationType = {
                 "sign-authorize-manual-verification":
                     "Asinar: autorizar a verificación manual da identidade",
                 "sign-approve-configuration": "Asinar: aprobar unha versión de configuración",
+                "sign-change-signing-rules":
+                    "Asinar: cambiar a configuración das accións protexidas",
                 "sign-key-ceremony": "Asinar: confirmar un fragmento de chave",
                 "sign-tally-key": "Asinar: achegar un fragmento de chave",
                 "application-export": "Exportación de Aplicaciones",
@@ -5606,6 +5608,15 @@ const galegoTranslation: TranslationType = {
                     description:
                         "Na lista de votantes, permite emitir un documento cunha ligazón de verificación. Non aproba ningunha solicitude de inscrición.",
                 },
+                "change-signing-rules": {
+                    label: "Cambiar a configuración das accións protexidas",
+                    short: "Configuración das accións protexidas",
+                    permissionName: "cambiar a configuración das accións protexidas",
+                    object: "cambio de configuración",
+                    appliesTo: "O evento electoral",
+                    description:
+                        "Iníciase en Sinaturas > Accións protexidas. Aplica unha vez o cambio de regra asinado; sempre precisa polo menos unha sinatura.",
+                },
                 "approve-configuration": {
                     label: "Aprobar unha versión de configuración",
                     short: "Versión de configuración",
@@ -5688,6 +5699,14 @@ const galegoTranslation: TranslationType = {
                 cancel: "Cancelar",
                 save: "Gardar",
                 saved: "Gardouse a regra de sinatura.",
+                signatureNeeded:
+                    "Este cambio precisa antes unha sinatura. Cando estea asinado, aplícao aquí.",
+                applySigned: "Aplicar o cambio asinado",
+                notSignedYet: "O cambio aínda non está asinado. Aplícao cando o estea.",
+                startAgain:
+                    "Esta solicitude asinada xa non pode aplicar o cambio. Garda de novo para iniciar outra.",
+                refreshed:
+                    "Esta regra cambiou mentres tanto. Amósase a súa configuración actual: revísaa e garda para iniciar un novo cambio asinado.",
                 savedShort_one:
                     "Gardouse a regra de sinatura. {{posts}} aínda non pode alcanzar o número: engada alí un asinante.",
                 savedShort_other:

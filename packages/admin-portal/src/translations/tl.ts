@@ -2598,6 +2598,8 @@ const tagalogTranslation: TranslationType = {
                     "Pirmahan: pahintulutan ang manwal na pagpapatunay ng pagkakakilanlan",
                 "sign-approve-configuration":
                     "Pirmahan: aprubahan ang isang bersyon ng configuration",
+                "sign-change-signing-rules":
+                    "Lagdaan: baguhin ang mga setting ng mga protektadong aksyon",
                 "sign-key-ceremony": "Pirmahan: kumpirmahin ang isang piraso ng susi",
                 "sign-tally-key": "Pirmahan: iambag ang isang piraso ng susi",
                 "application-export": "Pag-export ng Aplikasyon",
@@ -5721,6 +5723,15 @@ const tagalogTranslation: TranslationType = {
                     description:
                         "Sa listahan ng mga botante, pinapayagan nitong mag-isyu ng dokumentong may link para sa pagpapatunay. Hindi nito inaaprubahan ang aplikasyon sa pagpaparehistro.",
                 },
+                "change-signing-rules": {
+                    label: "Baguhin ang mga setting ng mga protektadong aksyon",
+                    short: "Mga setting ng mga protektadong aksyon",
+                    permissionName: "baguhin ang mga setting ng mga protektadong aksyon",
+                    object: "pagbabago ng setting",
+                    appliesTo: "Ang election event",
+                    description:
+                        "Sinisimulan sa Mga Lagda > Mga protektadong aksyon. Inilalapat nang isang beses ang nilagdaang pagbabago ng tuntunin; palaging nangangailangan ng kahit isang lagda.",
+                },
                 "approve-configuration": {
                     label: "Aprubahan ang isang bersyon ng configuration",
                     short: "Bersyon ng configuration",
@@ -5805,6 +5816,15 @@ const tagalogTranslation: TranslationType = {
                 cancel: "Kanselahin",
                 save: "I-save",
                 saved: "Na-save ang patakaran sa pagpirma.",
+                signatureNeeded:
+                    "Kailangan munang pirmahan ang pagbabagong ito. Kapag napirmahan na, ilapat ito dito.",
+                applySigned: "Ilapat ang napirmahang pagbabago",
+                notSignedYet:
+                    "Hindi pa napipirmahan ang pagbabago. Ilapat ito kapag napirmahan na.",
+                startAgain:
+                    "Hindi na mailalapat ng napirmahang kahilingang ito ang pagbabago. I-save muli para magsimula ng bago.",
+                refreshed:
+                    "Nabago ang patakarang ito habang naghihintay. Ipinapakita ang kasalukuyang mga setting nito: suriin ang mga ito, pagkatapos ay i-save para magsimula ng bagong napirmahang pagbabago.",
                 savedShort_one:
                     "Na-save ang patakaran sa pagpirma. Hindi pa maaabot ng {{posts}} ang bilang: magdagdag ng pumipirma doon.",
                 savedShort_other:

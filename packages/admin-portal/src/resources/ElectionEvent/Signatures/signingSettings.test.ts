@@ -200,6 +200,7 @@ describe("rules", () => {
                 group: SigningActionGroup.ConfigurationAndKeys,
                 actions: [
                     SigningAction.ApproveConfiguration,
+                    SigningAction.ChangeSigningRules,
                     SigningAction.ConfirmCustodyProof,
                     SigningAction.ContributeCustodyProof,
                 ],

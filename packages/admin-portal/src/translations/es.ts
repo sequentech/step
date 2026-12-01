@@ -2968,6 +2968,8 @@ const spanishTranslation: TranslationType = {
                 "sign-authorize-manual-verification":
                     "Firmar: autorizar la verificación manual de identidad",
                 "sign-approve-configuration": "Firmar: aprobar una versión de configuración",
+                "sign-change-signing-rules":
+                    "Firmar: cambiar la configuración de acciones protegidas",
                 "sign-key-ceremony": "Firmar: confirmar un fragmento de clave",
                 "sign-tally-key": "Firmar: aportar un fragmento de clave",
                 "application-export": "Exportación de Aplicaciones",
@@ -6069,6 +6071,15 @@ const spanishTranslation: TranslationType = {
                     description:
                         "En la lista de votantes, permite emitir un documento con un enlace de verificación. No aprueba ninguna solicitud de inscripción.",
                 },
+                "change-signing-rules": {
+                    label: "Cambiar la configuración de acciones protegidas",
+                    short: "Configuración de acciones protegidas",
+                    permissionName: "cambiar la configuración de acciones protegidas",
+                    object: "cambio de configuración",
+                    appliesTo: "El evento electoral",
+                    description:
+                        "Se inicia en Firmas > Acciones protegidas. Aplica una vez el cambio de regla firmado; siempre necesita al menos una firma.",
+                },
                 "approve-configuration": {
                     label: "Aprobar una versión de configuración",
                     short: "Versión de configuración",
@@ -6151,6 +6162,14 @@ const spanishTranslation: TranslationType = {
                 cancel: "Cancelar",
                 save: "Guardar",
                 saved: "Se guardó la regla de firma.",
+                signatureNeeded:
+                    "Este cambio necesita antes una firma. Cuando esté firmado, aplícalo aquí.",
+                applySigned: "Aplicar el cambio firmado",
+                notSignedYet: "El cambio aún no está firmado. Aplícalo cuando lo esté.",
+                startAgain:
+                    "Esta solicitud firmada ya no puede aplicar el cambio. Guarda de nuevo para iniciar otra.",
+                refreshed:
+                    "Esta regla cambió mientras tanto. Se muestra su configuración actual: revísala y guarda para iniciar un nuevo cambio firmado.",
                 savedShort_one:
                     "Se guardó la regla de firma. {{posts}} aún no puede alcanzar el número: añada un firmante allí.",
                 savedShort_other:
