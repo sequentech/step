@@ -296,7 +296,9 @@ pub fn check_settings_approval(
     // Freshness.
     let oldest = approval.created_at
         + Duration::minutes(SETTINGS_CHANGE_MAX_AGE_MINUTES);
-    if approval.expires_at.is_some_and(|expires_at| using.now >= expires_at)
+    if approval
+        .expires_at
+        .is_some_and(|expires_at| using.now >= expires_at)
         || using.now >= oldest
         || using.now < approval.created_at
         || approval.rule_revision != using.gate_rule.revision

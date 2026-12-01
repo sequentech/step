@@ -150,12 +150,7 @@ fn an_ambiguous_change_is_refused() {
     ] {
         assert!(matches!(
             SigningRuleChange::new(
-                TENANT,
-                EVENT,
-                &rule,
-                revision,
-                &add,
-                &remove,
+                TENANT, EVENT, &rule, revision, &add, &remove,
             ),
             Err(SettingsGateRefusal::InvalidChange(_))
         ));
