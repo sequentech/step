@@ -171,6 +171,7 @@ fn build_application_with(
             "/",
             routes![
                 routes::ballot_publication::get_ballot_publication_changes,
+                routes::ballot_publication::check_ballot_publication_design,
                 routes::ballot_publication::generate_ballot_publication,
                 routes::ballot_publication::publish_ballot,
                 routes::receipt_document::receipt_document,

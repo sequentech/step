@@ -3911,6 +3911,24 @@ const catalanTranslation: TranslationType = {
             forbidden: {
                 header: "No es pot publicar fins que s'hagi completat la cerimònia de claus.",
             },
+            designReview: {
+                check: "Comprova el disseny aprovat",
+                checking: "S'està comprovant el disseny",
+                failed: "No s'ha pogut comprovar el disseny.",
+                approvedTitle: "Disseny aprovat",
+                approved:
+                    "Totes les paperetes són el disseny aprovat a la revisió signada {{revision}}.",
+                notApprovedTitle: "No és el disseny aprovat",
+                notApproved:
+                    "Restaureu el disseny aprovat, o feu aprovar i signar el canvi en una nova revisió de la configuració:",
+                unsigned:
+                    "Aquest esdeveniment no es va importar d'una configuració signada, per tant no hi ha cap disseny aprovat amb què comparar.",
+                notForVotingTitle: "No apte per votar",
+                keysPending:
+                    "Aquest esborrany només serveix per revisar el disseny. Encara no té claus electorals oficials: els votants no el poden rebre i no es pot emetre, obrir ni escrutar res fins que es publiqui després de la cerimònia de claus.",
+                notPublished:
+                    "Aquest esborrany no està publicat: els votants no el poden rebre fins que es publiqui.",
+            },
             skippedElections: {
                 dismiss: "Descartar",
                 title: "Algunes eleccions continuen tancades",

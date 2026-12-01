@@ -147,6 +147,32 @@ jobs:
       - name: Install the local PDF test browser
         if: env.COVERAGE_PROFILE == 'sequent-core' || env.COVERAGE_PROFILE == 'velvet'
         uses: ./head/.github/actions/setup-test-browser
+      # The harvest profile runs its ignored tests too, among them the Admin
+      # Portal WebCrypto to Harvest package unwrap. Like tests.yml, give it
+      # Node and the locked jose, in each measured checkout.
+      - name: Set up Node for the package unwrap interoperability test
+        if: env.COVERAGE_PROFILE == 'harvest'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.22.0'
+      - name: Install the locked browser cryptography dependency
+        if: env.COVERAGE_PROFILE == 'harvest'
+        run: |
+          # Only jose is needed to call the real Admin Portal TypeScript client.
+          # Use each revision's own exact dependency and integrity.
+          npm install --global --ignore-scripts yarn@1.22.22
+          for revision in head base; do
+            fixture="$(mktemp -d "$RUNNER_TEMP/package-unwrap-jose-$revision.XXXXXXXX")"
+            node --eval '
+              const {jose} = require(process.argv[1]).dependencies;
+              if (!/^\d+\.\d+\.\d+$/.test(jose)) throw new Error("jose must be pinned");
+              process.stdout.write(JSON.stringify({private: true, dependencies: {jose}}));
+            ' "$PWD/$revision/packages/admin-portal/package.json" > "$fixture/package.json"
+            cp "$revision/packages/yarn.lock" "$fixture/yarn.lock"
+            yarn --cwd "$fixture" install --frozen-lockfile --ignore-scripts --non-interactive
+            mkdir -p "$revision/packages/admin-portal/node_modules"
+            ln -s "$fixture/node_modules/jose" "$revision/packages/admin-portal/node_modules/jose"
+          done
       - name: Install both repository Rust toolchains
         run: |
           for checkout in base head; do
