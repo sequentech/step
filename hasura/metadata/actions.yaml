@@ -3274,6 +3274,7 @@ actions:
           - role: publish-election-write
           - role: publish-write
           - role: trustee-ceremony
+          - role: signing-rules-write
       comment: Cancel a waiting signing request
     - name: signingExportRequests
       definition:
