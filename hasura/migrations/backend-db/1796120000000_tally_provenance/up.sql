@@ -104,11 +104,26 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
+-- A tenant reset (sequent.tenant_reset set to the tenant in its
+-- transaction) deletes every row of the tenant, children first, so it
+-- reaches these rows while their results event is still there: the DELETE
+-- guard lets it through, as the other delete guards do
+-- (1795700000000_tenant_reset). UPDATE is refused always.
 CREATE TRIGGER tally_results_provenance_is_kept
-    BEFORE UPDATE OR DELETE ON sequent_backend.tally_results_provenance
+    BEFORE UPDATE ON sequent_backend.tally_results_provenance
     FOR EACH ROW EXECUTE FUNCTION
         sequent_backend.tally_provenance_is_kept('tally_results_provenance_is_kept');
+CREATE TRIGGER tally_results_provenance_is_kept_delete
+    BEFORE DELETE ON sequent_backend.tally_results_provenance
+    FOR EACH ROW WHEN (NOT sequent_backend.tenant_reset_allowed(OLD.tenant_id))
+    EXECUTE FUNCTION
+        sequent_backend.tally_provenance_is_kept('tally_results_provenance_is_kept');
 CREATE TRIGGER tally_document_provenance_is_kept
-    BEFORE UPDATE OR DELETE ON sequent_backend.tally_document_provenance
+    BEFORE UPDATE ON sequent_backend.tally_document_provenance
     FOR EACH ROW EXECUTE FUNCTION
+        sequent_backend.tally_provenance_is_kept('tally_document_provenance_is_kept');
+CREATE TRIGGER tally_document_provenance_is_kept_delete
+    BEFORE DELETE ON sequent_backend.tally_document_provenance
+    FOR EACH ROW WHEN (NOT sequent_backend.tenant_reset_allowed(OLD.tenant_id))
+    EXECUTE FUNCTION
         sequent_backend.tally_provenance_is_kept('tally_document_provenance_is_kept');

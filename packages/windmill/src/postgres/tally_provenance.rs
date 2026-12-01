@@ -82,6 +82,114 @@ pub async fn record_tally_results_provenance(
     }
 }
 
+/// Whether the tally worker recorded any results event for the tally
+/// session: a session with none is a legacy one.
+async fn session_has_recorded_results(
+    hasura_transaction: &Transaction<'_>,
+    tenant: &Uuid,
+    event: &Uuid,
+    session: &Uuid,
+) -> Result<bool> {
+    let row = hasura_transaction
+        .query_opt(
+            r#"
+            SELECT 1
+            FROM sequent_backend.tally_results_provenance
+            WHERE tenant_id = $1 AND election_event_id = $2
+                AND tally_session_id = $3
+            LIMIT 1
+            "#,
+            &[tenant, event, session],
+        )
+        .await
+        .context("Error reading the tally session's results")?;
+    Ok(row.is_some())
+}
+
+/// A results event as the tally worker recorded it: the Posts it counted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedTallyResults {
+    pub results_event_id: String,
+    pub election_ids: Vec<String>,
+}
+
+/// The newest results event the tally worker recorded for
+/// `tally_session_id`, with the Posts it counted; `None` for a session with
+/// no recorded results (a legacy one). Never read from the tally session or
+/// execution rows.
+#[instrument(err, skip(hasura_transaction))]
+pub async fn latest_session_results_event(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    tally_session_id: &str,
+) -> Result<Option<RecordedTallyResults>> {
+    let tenant = parse(tenant_id, "tenant_id")?;
+    let event = parse(election_event_id, "election_event_id")?;
+    let session = parse(tally_session_id, "tally_session_id")?;
+    let row = hasura_transaction
+        .query_opt(
+            r#"
+            SELECT results_event_id, election_ids
+            FROM sequent_backend.tally_results_provenance
+            WHERE tenant_id = $1 AND election_event_id = $2
+                AND tally_session_id = $3
+            ORDER BY created_at DESC, results_event_id
+            LIMIT 1
+            "#,
+            &[&tenant, &event, &session],
+        )
+        .await
+        .context("Error reading the tally session's latest results")?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let results_event_id: Uuid = row.try_get("results_event_id")?;
+    let election_ids: Vec<Uuid> = row.try_get("election_ids")?;
+    Ok(Some(RecordedTallyResults {
+        results_event_id: results_event_id.to_string(),
+        election_ids: election_ids.iter().map(Uuid::to_string).collect(),
+    }))
+}
+
+/// The results event a tally run that created none goes on with (its
+/// SQLite is recorded as that results event's file).
+///
+/// A session with recorded results goes on with the newest of them,
+/// `recorded`, whatever its last execution (`execution_results_event_id`,
+/// editable by admin-user) says: an execution that names another results
+/// event fails, and so does a run whose Posts (`tallied`, when the run has
+/// results) are not all counted by that results event. Only a session with
+/// no recorded results (a legacy one) goes on with the execution's.
+pub fn fallback_results_event(
+    recorded: Option<&RecordedTallyResults>,
+    execution_results_event_id: Option<&str>,
+    tallied: Option<&[String]>,
+) -> Result<Option<String>> {
+    let Some(recorded) = recorded else {
+        return Ok(execution_results_event_id.map(str::to_string));
+    };
+    let latest = parse(&recorded.results_event_id, "results_event_id")?;
+    if let Some(named) = execution_results_event_id {
+        if Uuid::parse_str(named).ok() != Some(latest) {
+            return Err(anyhow!(
+                "The tally execution names results event {named}, not the session's \
+                 latest recorded one {latest}"
+            ));
+        }
+    }
+    if let Some(tallied) = tallied {
+        let counted = tallied_election_ids(recorded.election_ids.iter().map(String::as_str))?;
+        let run = tallied_election_ids(tallied.iter().map(String::as_str))?;
+        if let Some(post) = run.iter().find(|post| !counted.contains(post)) {
+            return Err(anyhow!(
+                "The tally counted Post {post}, which results event {latest} did not"
+            ));
+        }
+    }
+    Ok(Some(latest.to_string()))
+}
+
 /// Whether a tally file was recorded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TallyDocumentProvenance {
@@ -99,8 +207,11 @@ pub enum TallyDocumentProvenance {
 /// (an execution's SQLite). The results event must have been recorded for
 /// `tally_session_id`, the tally task's own; one recorded for another
 /// session fails. A results event with no provenance records nothing
-/// ([`TallyDocumentProvenance::Legacy`]). The document must be of
-/// `tenant_id` and `election_event_id`.
+/// ([`TallyDocumentProvenance::Legacy`]) only when the tally session has no
+/// recorded results at all (a tally started before these rows existed);
+/// in a session with recorded results it fails, so a file is never left
+/// unrecorded because an editable execution named another results event.
+/// The document must be of `tenant_id` and `election_event_id`.
 #[instrument(err, skip(hasura_transaction))]
 pub async fn record_tally_document_provenance(
     hasura_transaction: &Transaction<'_>,
@@ -128,6 +239,12 @@ pub async fn record_tally_document_provenance(
         .await
         .context("Error reading the tally's results")?;
     let Some(row) = recorded_results else {
+        if session_has_recorded_results(hasura_transaction, &tenant, &event, &session).await? {
+            return Err(anyhow!(
+                "Results event {results_event_id} is not recorded for tally session \
+                 {tally_session_id}, which has recorded results"
+            ));
+        }
         return Ok(TallyDocumentProvenance::Legacy);
     };
     let of_session: Uuid = row.try_get("tally_session_id")?;
@@ -432,6 +549,7 @@ mod tests {
     const OTHER: &str = "0b7e3c2a-5d4f-4e8a-b1c9-7f2d6e5a4b30";
     const RESULTS: &str = "3d2a9c41-7b6e-4f10-8c5d-2e9f1a0b6c70";
     const OLDER: &str = "9e4b7d20-1c3a-4f5e-a6b8-5d0c2f7e9a40";
+    const UNRECORDED: &str = "5a1f0e3d-2c4b-4a69-8d7e-6f5b4c3a2d10";
 
     fn binding(session: &str, results: &str) -> TallyBinding {
         TallyBinding {
@@ -536,5 +654,82 @@ mod tests {
         );
         assert!(tallied_election_ids(["not-a-uuid"]).is_err());
         assert!(tallied_election_ids(std::iter::empty()).unwrap().is_empty());
+    }
+
+    fn recorded(results: &str, posts: &[&str]) -> RecordedTallyResults {
+        RecordedTallyResults {
+            results_event_id: results.to_string(),
+            election_ids: posts.iter().map(|post| post.to_string()).collect(),
+        }
+    }
+
+    fn posts(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|id| id.to_string()).collect()
+    }
+
+    /// The results event a run that created none goes on with, or `None`
+    /// when it fails.
+    fn fallback(
+        recorded: Option<&RecordedTallyResults>,
+        named: Option<&str>,
+        tallied: Option<&[String]>,
+    ) -> Option<Option<String>> {
+        fallback_results_event(recorded, named, tallied).ok()
+    }
+
+    #[test]
+    fn a_legacy_session_goes_on_with_its_executions_results() {
+        let tallied = posts(&[SESSION]);
+        assert_eq!(fallback(None, None, None), Some(None));
+        assert_eq!(
+            fallback(None, Some(RESULTS), Some(&tallied)),
+            Some(Some(RESULTS.to_string()))
+        );
+    }
+
+    #[test]
+    fn a_recorded_session_goes_on_with_its_latest_recorded_results() {
+        let latest = recorded(RESULTS, &[SESSION, OTHER]);
+        let tallied = posts(&[OTHER]);
+        for named in [
+            None,
+            Some(RESULTS.to_string()),
+            Some(RESULTS.to_uppercase()),
+        ] {
+            assert_eq!(
+                fallback(Some(&latest), named.as_deref(), Some(&tallied)),
+                Some(Some(RESULTS.to_string()))
+            );
+        }
+        assert_eq!(
+            fallback(Some(&latest), Some(RESULTS), None),
+            Some(Some(RESULTS.to_string()))
+        );
+    }
+
+    #[test]
+    fn an_execution_naming_other_results_of_a_recorded_session_fails() {
+        let latest = recorded(RESULTS, &[SESSION]);
+        let tallied = posts(&[SESSION]);
+        // An older results event of the session, one of no provenance (a
+        // random id) and an id that is no UUID all fail.
+        for named in [OLDER, UNRECORDED, "results"] {
+            assert_eq!(
+                fallback(Some(&latest), Some(named), Some(&tallied)),
+                None,
+                "{named}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_run_counting_a_post_its_results_did_not_fails() {
+        let latest = recorded(RESULTS, &[SESSION]);
+        for tallied in [posts(&[SESSION, OTHER]), posts(&["post"])] {
+            assert_eq!(
+                fallback(Some(&latest), Some(RESULTS), Some(&tallied)),
+                None
+            );
+        }
     }
 }

@@ -760,6 +760,89 @@ async fn a_legacy_tally_file_gets_its_posts_only_from_server_rows() {
     assert_open_to_all(&services, &event, &sqlite).await;
 }
 
+/// In a tally session with recorded results, editable tally rows never leave
+/// a tally file unrecorded: a run that creates no results event goes on with
+/// the session's latest recorded one, an execution naming another results
+/// event (here one of no provenance, with session ids long enough that no
+/// new results event is created) fails, and so does recording a file of a
+/// results event the session did not record.
+#[rocket::async_test]
+async fn a_recorded_sessions_file_is_never_left_unrecorded() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let north = event.labelled_election(&services.hasura, "north").await;
+    event.labelled_election(&services.hasura, "south").await;
+    let (session, results, _, _) =
+        north_tally_files(&services, &event, &north).await;
+    let unrecorded = event.results_event(&services.hasura, json!({})).await;
+    let sqlite = document(&services, &event, None).await;
+    let session_ids: Vec<i32> = (1..=64).collect();
+    rows::execute(
+        &services.hasura,
+        "UPDATE sequent_backend.tally_session_execution
+         SET results_event_id = $2, session_ids = $3
+         WHERE tally_session_id = $1",
+        &[
+            &uuid_of(&session),
+            &uuid_of(&unrecorded),
+            &session_ids,
+        ],
+    )
+    .await;
+
+    let mut db = services.hasura.get().await.expect("a connection");
+    let tx = db.transaction().await.expect("a transaction");
+    let latest = tally_provenance::latest_session_results_event(
+        &tx,
+        &event.tenant_id,
+        &event.election_event_id,
+        &session,
+    )
+    .await
+    .expect("the session's results are read")
+    .expect("the session has recorded results");
+    assert_eq!(
+        uuid_of(&latest.results_event_id),
+        uuid_of(&results)
+    );
+    assert_eq!(latest.election_ids, vec![north.clone()]);
+
+    let tallied = vec![north.clone()];
+    let named = tally_provenance::fallback_results_event(
+        Some(&latest),
+        Some(&unrecorded),
+        Some(&tallied),
+    );
+    assert!(named.is_err(), "{named:?}");
+    let cleared = tally_provenance::fallback_results_event(
+        Some(&latest),
+        None,
+        Some(&tallied),
+    )
+    .expect("the session's latest results");
+    assert_eq!(cleared, Some(latest.results_event_id.clone()));
+
+    let unrecorded_file = tally_provenance::record_tally_document_provenance(
+        &tx,
+        &event.tenant_id,
+        &event.election_event_id,
+        &sqlite,
+        &unrecorded,
+        &session,
+    )
+    .await;
+    assert!(unrecorded_file.is_err(), "{unrecorded_file:?}");
+    drop(tx);
+
+    assert_eq!(
+        event
+            .tally_file(&services.hasura, &sqlite, &results, &session)
+            .await,
+        TallyDocumentProvenance::Recorded
+    );
+    assert_files_of(&services, &event, &[sqlite.as_str()], &north).await;
+}
+
 /// The tally's records are never updated, and are deleted only with what
 /// they describe.
 #[rocket::async_test]
