@@ -119,9 +119,12 @@ In one transaction the route:
 4. runs the plugin's host-only operation with `source` = the configuration's
    external id, revision and manifest SHA-256.
 
-An unsigned or encrypted delivery, a package the tenant's policy refuses, or
-an event archive without exactly one scheduled-events CSV is refused with
-`plugin-invalid-input`. A preview is rolled back.
+The package must also fit the tenant's import chain for its configuration:
+the package imported last, or one an import would accept after it. An older
+or off-chain revision is refused, so a plan never starts from a superseded
+schedule. An unsigned or encrypted delivery, a package the tenant's policy
+refuses, or an event archive without exactly one scheduled-events CSV is
+refused with `plugin-invalid-input`. A preview is rolled back.
 
 `preview-schedule-import` and `import-schedule` are the plugin's
 `host_operations`. The manifest declares them, but `POST /plugins/execute`

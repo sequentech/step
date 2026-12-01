@@ -18,14 +18,15 @@ use deadpool_postgres::Transaction;
 use sequent_core::election_config::encrypted_delivery::is_encrypted_signed_delivery;
 use sequent_core::election_config::manifest::read_zip;
 use sequent_core::election_config::package_verify::{
-    importable_member, Admission, ConfigurationSigning, VerifiedPackage,
+    importable_member, Admission, ConfigurationSigning, Freshness, LastImport, VerifiedPackage,
 };
 use sequent_core::election_config::Rejected;
+use sequent_core::services::uuid_validation::parse_uuid_v4;
 use serde_json::Value;
 
 use crate::postgres::configuration_packages;
 use crate::postgres::document::get_document;
-use crate::services::browser_package_policy::{admit_with_policy, BrowserPolicy};
+use crate::services::browser_package_policy::{admit_with_policy, freshness, BrowserPolicy};
 use crate::services::documents::read_configuration_package;
 use crate::services::import::configuration_package::tenant_setting;
 use crate::services::schedule_csv::{default_language, schedule_election, FALLBACK_LANGUAGE};
@@ -86,7 +87,8 @@ pub fn schedule_from_event_zip(
     let schedule = match schedules.as_slice() {
         [one] if one.name.ends_with(".csv") => one,
         [] => return Err(refused("The package's event has no scheduled-events file")),
-        _ => return Err(refused(format!(
+        _ => {
+            return Err(refused(format!(
             "The package's event has {} scheduled-events files ({}); exactly one CSV is expected",
             schedules.len(),
             schedules
@@ -94,7 +96,8 @@ pub fn schedule_from_event_zip(
                 .map(|member| member.name.as_str())
                 .collect::<Vec<_>>()
                 .join(", ")
-        ))),
+        )))
+        }
     };
     let schedule = String::from_utf8(schedule.bytes.clone())
         .map_err(|_| refused("The package's scheduled-events file is not UTF-8"))?;
@@ -161,8 +164,46 @@ pub fn schedule_from_verified(
     )
 }
 
-/// Verifies `bytes` against the tenant's trust, as an import would, and reads
-/// its schedule. Only a verified signed package is accepted.
+/// Verifies `bytes` against the tenant's trust, as an import would. Only a
+/// verified signed package is accepted.
+fn admit_signed(
+    bytes: &[u8],
+    setting: Option<&ConfigurationSigning>,
+    tenant_id: &str,
+    revocation_lists: Vec<Vec<u8>>,
+    now: DateTime<Utc>,
+    policy: &BrowserPolicy,
+) -> Result<Box<VerifiedPackage>, PackageScheduleError> {
+    if is_encrypted_signed_delivery(bytes) {
+        return Err(refused(
+            "This document is an encrypted configuration package (.ezip). Upload it with its password first",
+        ));
+    }
+    match admit_with_policy(bytes, setting, tenant_id, revocation_lists, now, policy) {
+        Ok(Admission::Verified(verified)) => Ok(verified),
+        Ok(Admission::Unsigned) => Err(refused(
+            "A plan's schedule must come from a signed configuration package",
+        )),
+        Err(report) => Err(refused(Rejected::new(WHAT, report).to_string())),
+    }
+}
+
+/// The schedule of a verified package that fits the tenant's import chain:
+/// the package imported last for its configuration, or one that may follow
+/// it. An older or off-chain revision is refused as an import would refuse
+/// it, so a plan never starts from a superseded schedule.
+fn fresh_schedule(
+    verified: &VerifiedPackage,
+    last: Option<&LastImport>,
+) -> Result<PackageSchedule, PackageScheduleError> {
+    match freshness(verified, last) {
+        Ok(Freshness::New | Freshness::AlreadyImported) => schedule_from_verified(verified),
+        Err(problem) => Err(refused(Rejected::one(WHAT, problem).to_string())),
+    }
+}
+
+/// Verifies `bytes` and reads its schedule, given the tenant's last import of
+/// the package's configuration (`None` if it has none).
 pub fn admit_schedule(
     bytes: &[u8],
     setting: Option<&ConfigurationSigning>,
@@ -170,19 +211,10 @@ pub fn admit_schedule(
     revocation_lists: Vec<Vec<u8>>,
     now: DateTime<Utc>,
     policy: &BrowserPolicy,
+    last: Option<&LastImport>,
 ) -> Result<PackageSchedule, PackageScheduleError> {
-    if is_encrypted_signed_delivery(bytes) {
-        return Err(refused(
-            "This document is an encrypted configuration package (.ezip). Upload it with its password first",
-        ));
-    }
-    match admit_with_policy(bytes, setting, tenant_id, revocation_lists, now, policy) {
-        Ok(Admission::Verified(verified)) => schedule_from_verified(&verified),
-        Ok(Admission::Unsigned) => Err(refused(
-            "A plan's schedule must come from a signed configuration package",
-        )),
-        Err(report) => Err(refused(Rejected::new(WHAT, report).to_string())),
-    }
+    let verified = admit_signed(bytes, setting, tenant_id, revocation_lists, now, policy)?;
+    fresh_schedule(&verified, last)
 }
 
 /// Reads the uploaded package `document_id` of the tenant and returns its
@@ -193,6 +225,9 @@ pub async fn package_schedule(
     document_id: &str,
 ) -> Result<PackageSchedule, PackageScheduleError> {
     let unavailable = PackageScheduleError::Unavailable;
+    if parse_uuid_v4(document_id).is_err() {
+        return Err(refused("The document id is not a valid id"));
+    }
     let document = get_document(tx, tenant_id, None, document_id)
         .await
         .map_err(unavailable)?
@@ -202,8 +237,9 @@ pub async fn package_schedule(
         .map_err(unavailable)?;
     let bytes =
         std::fs::read(file.path()).map_err(|error| unavailable(anyhow::Error::new(error)))?;
-    // The policy is read under the import lock, as an import reads it, so a
-    // concurrent import or policy change can't interleave with this check.
+    // The policy and the last import are read under the import lock, as an
+    // import reads them, so a concurrent import or policy change can't
+    // interleave with this check.
     configuration_packages::lock_imports(tx, tenant_id)
         .await
         .map_err(unavailable)?;
@@ -212,14 +248,23 @@ pub async fn package_schedule(
     let lists = configuration_packages::revocation_lists(tx, tenant_id)
         .await
         .map_err(unavailable)?;
-    admit_schedule(
+    let verified = admit_signed(
         &bytes,
         setting.as_ref(),
         tenant_id,
         lists,
         Utc::now(),
         &policy,
+    )?;
+    // The official event's chain, as imports record it.
+    let last = configuration_packages::last_import(
+        tx,
+        tenant_id,
+        &verified.manifest.configuration.external_id,
     )
+    .await
+    .map_err(unavailable)?;
+    fresh_schedule(&verified, last.as_ref())
 }
 
 #[cfg(test)]

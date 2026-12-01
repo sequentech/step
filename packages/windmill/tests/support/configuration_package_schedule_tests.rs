@@ -134,6 +134,7 @@ fn unsigned_and_encrypted_deliveries_are_refused() {
             vec![],
             Utc::now(),
             &policy,
+            None,
         ));
         assert!(message.contains("signed"), "{message}");
     }
@@ -144,8 +145,27 @@ fn unsigned_and_encrypted_deliveries_are_refused() {
         vec![],
         Utc::now(),
         &BrowserPolicy::Off,
+        None,
     );
     assert!(matches!(garbage, Err(PackageScheduleError::Refused(_))));
+
+    // An encrypted delivery is refused before anything is parsed, whatever
+    // the policy: the server never holds its password.
+    let encrypted = sequent_core::election_config::encrypted_delivery::encrypt_signed_delivery(
+        &unsigned,
+        "correct horse battery staple",
+    )
+    .unwrap();
+    let message = refusal(admit_schedule(
+        &encrypted,
+        None,
+        TENANT_ID,
+        vec![],
+        Utc::now(),
+        &BrowserPolicy::Off,
+        None,
+    ));
+    assert!(message.contains(".ezip"), "{message}");
 }
 
 fn browser_policy(roster: &str) -> BrowserPolicy {
@@ -189,6 +209,7 @@ fn a_signed_package_binds_its_schedule_revision_and_digest() {
         vec![],
         Utc::now(),
         &policy,
+        None,
     )
     .unwrap();
     assert_eq!(read.external_id, "synthetic-browser-coverage");
@@ -209,7 +230,15 @@ fn a_signed_package_binds_its_schedule_revision_and_digest() {
     setup.bytes = zip(&event(HEADER)).unwrap();
     let tampered = zip(&members).unwrap();
     assert!(matches!(
-        admit_schedule(&tampered, None, TENANT_ID, vec![], Utc::now(), &policy),
+        admit_schedule(
+            &tampered,
+            None,
+            TENANT_ID,
+            vec![],
+            Utc::now(),
+            &policy,
+            None
+        ),
         Err(PackageScheduleError::Refused(_))
     ));
 
@@ -223,7 +252,50 @@ fn a_signed_package_binds_its_schedule_revision_and_digest() {
         vec![],
         Utc::now(),
         &browser_policy(&empty.roster),
+        None,
     )
     .unwrap();
     assert_eq!(read.schedule, HEADER);
+}
+
+#[test]
+fn a_plan_follows_the_tenant_import_chain() {
+    let fixture = fixture_with_event(TENANT_ID, event(&schedule_csv()));
+    let policy = browser_policy(&fixture.roster);
+    let admit = |last: Option<&LastImport>| {
+        admit_schedule(
+            &fixture.package,
+            None,
+            TENANT_ID,
+            vec![],
+            Utc::now(),
+            &policy,
+            last,
+        )
+    };
+    // The package imported last can be planned again.
+    let imported = LastImport {
+        revision: 1,
+        manifest_sha256: manifest_sha256(&fixture.package),
+    };
+    assert_eq!(admit(Some(&imported)).unwrap().revision, 1);
+    // A revision older than the tenant's last import is refused, as an import
+    // would refuse it, so a plan never starts from a superseded schedule.
+    let newer = LastImport {
+        revision: 2,
+        manifest_sha256: "c".repeat(64),
+    };
+    assert!(matches!(
+        admit(Some(&newer)),
+        Err(PackageScheduleError::Refused(_))
+    ));
+    // So is another package under the same revision.
+    let other = LastImport {
+        revision: 1,
+        manifest_sha256: "d".repeat(64),
+    };
+    assert!(matches!(
+        admit(Some(&other)),
+        Err(PackageScheduleError::Refused(_))
+    ));
 }
