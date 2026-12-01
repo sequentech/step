@@ -3,7 +3,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import React from "react"
 import {Meta, StoryObj} from "@storybook/react-vite"
-import {INITIAL_VIEWPORTS} from "storybook/viewport"
 
 import {ConfirmationLayout} from "../ConfirmationLayout"
 import {withCatalogue} from "./catalogue"
@@ -47,9 +46,7 @@ export const LongBallotId: Story = {
 
 /** On a phone, Copy and help take the line under the ballot ID. */
 export const Narrow: Story = {
-    parameters: {
-        viewport: {viewports: INITIAL_VIEWPORTS, defaultViewport: "iphone6"},
-    },
+    globals: {viewport: {value: "iphone6", isRotated: false}},
 }
 
 /** The event hides auditing, so there is nothing to copy; help stays. */
