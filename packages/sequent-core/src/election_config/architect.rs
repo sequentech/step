@@ -3382,13 +3382,23 @@ fn to_workbook_with_base(
     // `parameters` is the one exception, and only when there is wording to add:
     // the copy pushed above *is* the carried sheet with rows appended, so passing
     // the original through as well would be that refusal.
-    sheets.extend(
-        plan.platform
-            .iter()
-            .filter(|sheet| !(replaced && sheet.key == SHEET_PARAMETERS))
-            .filter(|sheet| !(reports_replaced && sheet.key == SHEET_REPORTS))
-            .cloned(),
-    );
+    //
+    // `scheduledevents` is the other: an election's carried actions (its
+    // `ALLOW_INIT_REPORT`) may sit beside the event-wide window written above,
+    // and the two are one sheet in the platform's format.
+    for carried in plan
+        .platform
+        .iter()
+        .filter(|sheet| !(replaced && sheet.key == SHEET_PARAMETERS))
+        .filter(|sheet| !(reports_replaced && sheet.key == SHEET_REPORTS))
+    {
+        match sheets.iter_mut().find(|sheet| {
+            carried.key == "scheduledevents" && sheet.key == carried.key
+        }) {
+            Some(window) => merge_schedule(window, carried),
+            None => sheets.push(carried.clone()),
+        }
+    }
 
     Workbook::new(sheets)
 }
@@ -5051,6 +5061,26 @@ fn scheduled_events_sheet(plan: &Blueprint) -> Result<Option<Sheet>, Problem> {
         rows,
     )
     .map(Some)
+}
+
+/// The carried per-election rows after the event-wide window's, renumbered so a
+/// problem still names a line of the one sheet.
+fn merge_schedule(window: &mut Sheet, carried: &Sheet) {
+    for header in &carried.headers {
+        if !window.headers.contains(header) {
+            window.headers.push(header.clone());
+        }
+    }
+    let mut number =
+        window.rows.iter().map(|row| row.number).max().unwrap_or(1);
+    for row in &carried.rows {
+        number += 1;
+        window.rows.push(Row {
+            sheet: window.name.clone(),
+            number,
+            cells: row.cells.clone(),
+        });
+    }
 }
 
 /// The files the architect produces that are not part of an import.

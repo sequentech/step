@@ -7626,3 +7626,265 @@ fn a_plans_ballot_identity_column_is_kept() {
         serde_json::json!("voter-id")
     );
 }
+
+// -- scheduled actions beside the voting window (Meta #15465) ---------------
+
+/// The four Posts of the OVCS demo workbook, by synthetic identifiers.
+const INIT_REPORT_POSTS: [&str; 4] = [
+    "bangkok-pcg",
+    "hongkong-pcg",
+    "canberra-pe",
+    "melbourne-pcg",
+];
+const INIT_REPORT_AT: &str = "2026-11-29T12:00:00+08:00";
+
+/// [`sound`], with one election per Post and no event-wide voting window.
+fn four_posts() -> Blueprint {
+    let mut plan = sound();
+    plan.schedule.voting_opens = None;
+    plan.schedule.voting_closes = None;
+    let template = plan.elections[0].clone();
+    plan.elections = INIT_REPORT_POSTS
+        .iter()
+        .map(|post| {
+            let mut election = template.clone();
+            election.external_id = (*post).to_string();
+            election.name = Translated::new(&post.to_uppercase());
+            for contest in &mut election.contests {
+                contest.external_id = format!("{post}-{}", contest.external_id);
+                for candidate in &mut contest.candidates {
+                    candidate.external_id =
+                        format!("{post}-{}", candidate.external_id);
+                }
+            }
+            election
+        })
+        .collect();
+    plan
+}
+
+/// What the demo workbook adds to the wizard's own sheets: one
+/// `ALLOW_INIT_REPORT` per Post, and each Post's initial report status and
+/// report policy as the platform's own Elections columns.
+fn with_init_report_rows(plan: &Blueprint) -> Workbook {
+    let written = workbook_of(plan).expect("the plan compiles to rows");
+    let mut sheets: Vec<sheet::Sheet> = written.sheets().to_vec();
+    for sheet in sheets.iter_mut().filter(|sheet| sheet.key == "elections") {
+        for column in [
+            "status.init_report",
+            "presentation.initialization_report_policy",
+        ] {
+            sheet.headers.push(column.to_string());
+        }
+        for row in &mut sheet.rows {
+            row.cells.push((
+                "status.init_report".to_string(),
+                serde_json::json!("disallowed"),
+            ));
+            row.cells.push((
+                "presentation.initialization_report_policy".to_string(),
+                serde_json::json!("required"),
+            ));
+        }
+    }
+    // Beside the event-wide window's rows, when the plan has a window.
+    let columns = ["election.external_id", "event_type", "scheduled_datetime"];
+    if !sheets.iter().any(|sheet| sheet.key == "scheduledevents") {
+        sheets.push(sheet::Sheet {
+            name: "ScheduledEvents".to_string(),
+            key: "scheduledevents".to_string(),
+            headers: vec![],
+            rows: vec![],
+        });
+    }
+    let schedule = sheets
+        .iter_mut()
+        .find(|sheet| sheet.key == "scheduledevents")
+        .unwrap();
+    for column in columns {
+        if !schedule.headers.iter().any(|h| h == column) {
+            schedule.headers.push(column.to_string());
+        }
+    }
+    let first = schedule.rows.len() + 2;
+    schedule
+        .rows
+        .extend(INIT_REPORT_POSTS.iter().enumerate().map(|(index, post)| {
+            sheet::Row {
+                sheet: "ScheduledEvents".to_string(),
+                number: first + index,
+                cells: vec![
+                    (columns[0].to_string(), serde_json::json!(post)),
+                    (
+                        columns[1].to_string(),
+                        serde_json::json!("ALLOW_INIT_REPORT"),
+                    ),
+                    (columns[2].to_string(), serde_json::json!(INIT_REPORT_AT)),
+                ],
+            }
+        }));
+    Workbook::new(sheets).expect("distinct sheets")
+}
+
+/// Open a workbook the way the Architect does — `plan_from_workbook`, the plan
+/// through JSON as the browser holds it — and compile it as `compilePlan` does.
+fn opened_and_compiled(workbook: &Workbook) -> (Blueprint, Compiled) {
+    let read = super::super::plan_from_workbook::plan_from_workbook(workbook)
+        .unwrap_or_else(|report| panic!("the workbook opens:\n{report}"));
+    let plan = read_plan_value(serde_json::to_value(&read.plan).unwrap())
+        .expect("the saved plan reads back")
+        .plan;
+    let templates = TemplateSet::builtin().unwrap();
+    let compiled = compile_plan(Compile {
+        plan: &plan,
+        templates: &templates,
+        options: &BuildOptions::default(),
+        profile: None,
+        sources: Some(&read.sources),
+    })
+    .unwrap_or_else(|report| panic!("the plan compiles:\n{report}"));
+    (plan, compiled)
+}
+
+/// The data rows of the nested election archive's scheduled-events member, as
+/// (processor, election name, scheduled date).
+fn scheduled_rows(compiled: &Compiled) -> Vec<(String, String, String)> {
+    let member = compiled
+        .layout
+        .importable
+        .iter()
+        .find(|artifact| artifact.name.starts_with("export_scheduled_events"))
+        .expect("the scheduled-events member is written");
+    let names: BTreeMap<String, String> = compiled.bundle.export["elections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|election| {
+            (
+                election["id"].as_str().unwrap().to_string(),
+                ["/name", "/alias", "/presentation/i18n/en/name"]
+                    .iter()
+                    .find_map(|at| election.pointer(at)?.as_str())
+                    .unwrap_or_else(|| panic!("an election name in {election}"))
+                    .to_string(),
+            )
+        })
+        .collect();
+    let mut reader = csv::Reader::from_reader(member.bytes.as_slice());
+    let headers = reader.headers().unwrap().clone();
+    let at = |name: &str| headers.iter().position(|h| h == name).unwrap();
+    let (processor, cron, payload) = (
+        at("event_processor"),
+        at("cron_config"),
+        at("event_payload"),
+    );
+    reader
+        .records()
+        .map(|record| {
+            let record = record.unwrap();
+            let cron: serde_json::Value =
+                serde_json::from_str(&record[cron]).unwrap();
+            let payload: serde_json::Value =
+                serde_json::from_str(&record[payload]).unwrap();
+            let election = payload["election_id"]
+                .as_str()
+                .map(|id| names.get(id).cloned().unwrap_or(format!("?{id}")))
+                .unwrap_or_default();
+            let processor: serde_json::Value =
+                serde_json::from_str(&record[processor]).unwrap();
+            (
+                processor.as_str().unwrap_or_default().to_string(),
+                election,
+                cron["scheduled_date"].as_str().unwrap_or("").to_string(),
+            )
+        })
+        .collect()
+}
+
+fn init_report_rows() -> Vec<(String, String, String)> {
+    let mut rows: Vec<_> = INIT_REPORT_POSTS
+        .iter()
+        .map(|post| {
+            (
+                "ALLOW_INIT_REPORT".to_string(),
+                post.to_uppercase(),
+                INIT_REPORT_AT.to_string(),
+            )
+        })
+        .collect();
+    rows.sort();
+    rows
+}
+
+#[test]
+fn every_posts_allow_init_report_reaches_the_nested_scheduled_events_csv() {
+    let (plan, compiled) =
+        opened_and_compiled(&with_init_report_rows(&four_posts()));
+    let mut rows = scheduled_rows(&compiled);
+    rows.sort();
+    assert_eq!(rows, init_report_rows());
+
+    // The initial status and the policy are two things, and both arrive.
+    for election in compiled.bundle.export["elections"].as_array().unwrap() {
+        assert_eq!(election["status"]["init_report"], "disallowed");
+        assert_eq!(
+            election["presentation"]["initialization_report_policy"],
+            "required"
+        );
+    }
+
+    // Saved and opened again — the wizard's own resume — and compiled again:
+    // the same four rows, not eight.
+    let resaved = workbook_of(&plan).expect("the opened plan writes back");
+    let (_, again) = opened_and_compiled(&resaved);
+    let mut rows = scheduled_rows(&again);
+    rows.sort();
+    assert_eq!(rows, init_report_rows());
+}
+
+#[test]
+fn an_event_wide_window_and_per_post_init_reports_travel_together() {
+    let mut plan = four_posts();
+    plan.schedule.voting_opens = Some(at("2027-03-01T09:00"));
+    plan.schedule.voting_closes = Some(at("2027-03-15T17:00"));
+    let (plan, compiled) = opened_and_compiled(&with_init_report_rows(&plan));
+    assert!(plan.schedule.voting_opens.is_some());
+    let rows = scheduled_rows(&compiled);
+    assert_eq!(rows.len(), 6, "{rows:?}");
+    let mut init: Vec<_> = rows
+        .iter()
+        .filter(|(processor, ..)| processor == "ALLOW_INIT_REPORT")
+        .cloned()
+        .collect();
+    init.sort();
+    assert_eq!(init, init_report_rows());
+    for processor in ["START_VOTING_PERIOD", "END_VOTING_PERIOD"] {
+        assert!(rows
+            .iter()
+            .any(|(p, election, _)| p == processor && election.is_empty()));
+    }
+}
+
+#[test]
+fn an_unsupported_scheduled_action_is_refused_rather_than_dropped() {
+    let mut plan = four_posts();
+    let workbook = with_init_report_rows(&plan);
+    let read = super::super::plan_from_workbook::plan_from_workbook(&workbook)
+        .unwrap();
+    plan = read.plan;
+    let sheet = plan
+        .platform
+        .iter_mut()
+        .find(|sheet| sheet.key == "scheduledevents")
+        .expect("the imported actions are kept with the plan");
+    for cell in &mut sheet.rows[0].cells {
+        if cell.0 == "event_type" {
+            cell.1 = serde_json::json!("RUN_SOMETHING");
+        }
+    }
+    let report = checked(&plan);
+    assert!(
+        report.errors().any(|p| p.message.contains("RUN_SOMETHING")),
+        "{report}"
+    );
+}
