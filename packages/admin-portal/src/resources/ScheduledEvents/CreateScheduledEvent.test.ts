@@ -109,27 +109,27 @@ it("schedules only the event-wide end from the lockdown banner and shows a serve
     })
 })
 
-it.each([
+const EVENT_WIDE_WHEN_UNCHOSEN = [
     EventProcessors.ALLOW_INIT_REPORT,
     EventProcessors.ALLOW_VOTING_PERIOD_END,
     EventProcessors.ALLOW_TALLY,
     EventProcessors.START_READINESS_TEST,
     EventProcessors.END_FINAL_TESTING,
     EventProcessors.START_TEST_VOTING,
-])("schedules %s for every election of the event when no election is chosen", async (processor) => {
+]
+it.each(EVENT_WIDE_WHEN_UNCHOSEN)("applies %s to all elections if none is chosen", async (type) => {
     render(React.createElement(CreateEvent, props))
-    fireEvent.mouseDown(screen.getByRole("combobox", {name: "eventsScreen.eventType.label"}))
-    fireEvent.click(await screen.findByRole("option", {name: `eventsScreen.eventType.${processor}`}))
+    const select = screen.getByRole("combobox", {name: "eventsScreen.eventType.label"})
+    fireEvent.mouseDown(select)
+    const option = await screen.findByRole("option", {name: `eventsScreen.eventType.${type}`})
+    fireEvent.click(option)
     expect(mockSelectElection).toHaveBeenLastCalledWith(
         expect.objectContaining({isRequired: false, value: null})
     )
     enterTime()
     fireEvent.click(screen.getByText("Save"))
-    await waitFor(() =>
-        expect(mockSave).toHaveBeenCalledWith({
-            variables: expect.objectContaining({electionId: null, eventProcessor: processor}),
-        })
-    )
+    const variables = expect.objectContaining({electionId: null, eventProcessor: type})
+    await waitFor(() => expect(mockSave).toHaveBeenCalledWith({variables}))
 })
 
 it("keeps the ordinary schedule error message and leaves the editor open on a refusal", async () => {
