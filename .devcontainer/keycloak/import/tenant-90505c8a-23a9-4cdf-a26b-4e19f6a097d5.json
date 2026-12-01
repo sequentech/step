@@ -1410,6 +1410,15 @@
         "attributes": {}
       },
       {
+        "id": "88621c13-eb24-44a3-8cea-b47fd1e755d5",
+        "name": "publish-election-write",
+        "description": "",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "9c67adb8-ae12-43ad-a3f4-2bc275fc888a",
+        "attributes": {}
+      },
+      {
         "id": "ee80dcde-cda1-4019-9ce6-409fa40cac01",
         "name": "publish-results-write",
         "description": "",

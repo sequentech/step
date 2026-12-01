@@ -6,8 +6,10 @@ import {useTenantStore} from "@/providers/TenantContextProvider"
 import {useContext} from "react"
 import {AuthContext} from "@/providers/AuthContextProvider"
 import {IPermissions} from "@/types/keycloak"
+import {EPublishType} from "./EPublishType"
+import {canWritePublication} from "./publicationWrite"
 
-export function usePublishPermissions() {
+export function usePublishPermissions(publishType?: EPublishType) {
     const [tenantId] = useTenantStore()
     const authContext = useContext(AuthContext)
 
@@ -15,7 +17,10 @@ export function usePublishPermissions() {
      * Permissions
      */
     const canReadPublish = authContext.isAuthorized(true, tenantId, IPermissions.PUBLISH_READ)
-    const canWritePublish = authContext.isAuthorized(true, tenantId, IPermissions.PUBLISH_WRITE)
+    const canWritePublish = canWritePublication(
+        (permission) => authContext.isAuthorized(true, tenantId, permission),
+        publishType
+    )
 
     const canPublishCreate = authContext.isAuthorized(true, tenantId, IPermissions.PUBLISH_CREATE)
     const canPublishRegenerate = authContext.isAuthorized(

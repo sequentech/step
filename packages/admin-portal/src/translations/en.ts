@@ -3097,6 +3097,7 @@ const englishTranslation = {
                 "tally-results-read": "Read Tally Results",
                 "publish-read": "Read Publish",
                 "publish-write": "Edit Publish",
+                "publish-election-write": "Publish an Election",
                 "publish-results-read": "Read Results Publication",
                 "publish-results-write": "Edit Results Publication",
                 "logs-read": "Read Logs",
@@ -6606,6 +6607,11 @@ const englishTranslation = {
                 empty: "Nothing is waiting for your signature.",
                 loadError: "The requests waiting for signatures couldn't be loaded.",
                 signedByYou: "Signed by you",
+                open: "Open",
+                postNotice:
+                    "{{action}} is waiting for signatures ({{count}} of {{total}}, code {{code}}).",
+                postNoticeSigned:
+                    "{{action}} is waiting for the other signatures ({{count}} of {{total}}, code {{code}}). You have signed.",
             },
             notes: {
                 afterApproval: "After approval",

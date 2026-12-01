@@ -71,6 +71,7 @@ export enum IPermissions {
     TALLY_RESULTS_READ = "tally-results-read",
     PUBLISH_READ = "publish-read",
     PUBLISH_WRITE = "publish-write",
+    PUBLISH_ELECTION_WRITE = "publish-election-write",
     PUBLISH_RESULTS_READ = "publish-results-read",
     PUBLISH_RESULTS_WRITE = "publish-results-write",
     FORENSIC_READ = "forensic-read",

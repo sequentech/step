@@ -335,7 +335,16 @@ async fn approve(
     prefix: &str,
 ) -> (Uuid, String) {
     let publication = publication(w, election).await;
-    let who = caller("configuration-manager", &[Permissions::PUBLISH_WRITE], &[]);
+    // A Post's configuration version is started by someone who reaches the Post.
+    let labels: &[&str] = match election {
+        Some(_) => &[w.label.as_str()],
+        None => &[],
+    };
+    let who = caller(
+        "configuration-manager",
+        &[Permissions::PUBLISH_WRITE],
+        labels,
+    );
     let mut client = w.pool.get().await.unwrap();
     let tx = client.transaction().await.unwrap();
     let outcome = gate_publication(
