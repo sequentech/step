@@ -135,7 +135,7 @@ the only request values a plan takes; the timezone is needed only when the
 scheduled events don't share one. Election names only change task titles.
 
 In the Admin Portal, **Projects → From configuration package** is shown to
-users with `projects-manage`. It uploads the signed ZIP as a private document
+users with `projects-manage` and `document-upload`. It uploads the signed ZIP as a private document
 (`document-upload`), previews what the import would change (new, updated,
 unchanged and removed tasks, and the tasks people added, which are kept), and
 imports only the previewed values. A `.ezip` is refused before upload. The
