@@ -1652,10 +1652,12 @@ const dutchTranslation: TranslationType = {
                 logoUrl: "Logo-URL",
                 faviconUrl: "URL van het browsertabpictogram",
                 pageTitle: "Titel van het browsertabblad",
+                faviconUrlInvalid:
+                    "Gebruik een http- of https-adres, of een pad op het stemportaal.",
                 platformBrandingPolicy: {
                     policyLabel: "Platformbranding",
                     helperText:
-                        "Geldt voor het stemportaal: het logo en tabpictogram van het platform wanneer het evenement er geen instelt, de voettekst “mogelijk gemaakt door” en het versielabel.",
+                        "Geldt voor het stemportaal: het logo en tabpictogram van het platform wanneer het evenement er geen instelt, de voettekst “mogelijk gemaakt door” en het versielabel. Wijzigingen komen bij de volgende publicatie in het stemportaal.",
                     options: {
                         show: "Tonen",
                         hide: "Verbergen",

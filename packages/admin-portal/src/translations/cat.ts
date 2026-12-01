@@ -1648,10 +1648,12 @@ const catalanTranslation: TranslationType = {
                 logoUrl: "URL del Logotip",
                 faviconUrl: "URL de la icona de la pestanya del navegador",
                 pageTitle: "Títol de la pestanya del navegador",
+                faviconUrlInvalid:
+                    "Fes servir una adreça http o https, o una ruta del portal de votació.",
                 platformBrandingPolicy: {
                     policyLabel: "Marca de la plataforma",
                     helperText:
-                        "S'aplica al portal de votació: el logotip i la icona de pestanya de la plataforma quan l'esdeveniment no en defineix, el peu «desenvolupat per» i l'etiqueta de versió.",
+                        "S'aplica al portal de votació: el logotip i la icona de pestanya de la plataforma quan l'esdeveniment no en defineix, el peu «desenvolupat per» i l'etiqueta de versió. Els canvis arriben al portal de votació amb la propera publicació.",
                     options: {
                         show: "Mostra",
                         hide: "Amaga",

@@ -35,6 +35,7 @@ function tree(accessToken?: string) {
     const authContext: React.ContextType<typeof AuthContext> = {
         isAuthContextInitialized: true,
         isAuthenticated: Boolean(accessToken),
+        authInitFailed: false,
         userId: "voter",
         username: "voter",
         email: "",

@@ -38,6 +38,7 @@ export const previewAuth = (
 ): AuthContextValues => ({
     isAuthContextInitialized: false,
     isAuthenticated: false,
+    authInitFailed: false,
     userId: "",
     username: "",
     email: "",

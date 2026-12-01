@@ -89,6 +89,7 @@ const CHANGE = "Contact method"
 const auth = (values: Partial<AuthContextValues> = {}): AuthContextValues => ({
     isAuthContextInitialized: true,
     isAuthenticated: true,
+    authInitFailed: false,
     userId: "voter",
     username: "voter",
     email: "",

@@ -6,7 +6,7 @@ import {
     EPlatformBrandingPolicy,
     IElectionEventPresentation,
 } from "../types/ElectionEventPresentation"
-import {eventLogo, hidesPlatformBranding, pageHeadLinks} from "./pageBranding"
+import {eventLogo, hidesPlatformBranding, isPageIconUrl, pageHeadLinks} from "./pageBranding"
 
 const presentationWith = (fields: Partial<IElectionEventPresentation>) =>
     fields as IElectionEventPresentation
@@ -94,5 +94,25 @@ describe("the browser tab", () => {
             pageHeadLinks(presentationWith({favicon_url: "data:image/png;base64,AAAA"}))
         ).toHaveLength(5)
         expect(hrefs(presentationWith({...hidden, favicon_url: "https://["}))).toEqual(["data:,"])
+    })
+})
+
+describe("browser tab icon addresses", () => {
+    test.each([
+        "https://cdn.example.org/icon.png",
+        "http://example.org/icon.ico",
+        "/icon.svg",
+        "icon.png",
+    ])("accepts %s", (url) => {
+        expect(isPageIconUrl(url)).toBe(true)
+    })
+
+    test.each([
+        "javascript:alert(1)",
+        "data:image/png;base64,AAAA",
+        "ftp://example.org/icon.png",
+        "https://",
+    ])("rejects %s", (url) => {
+        expect(isPageIconUrl(url)).toBe(false)
     })
 })

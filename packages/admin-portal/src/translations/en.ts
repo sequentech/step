@@ -2155,10 +2155,11 @@ const englishTranslation = {
                 logoUrl: "Logo URL",
                 faviconUrl: "Browser tab icon URL",
                 pageTitle: "Browser tab title",
+                faviconUrlInvalid: "Use an http or https address, or a path on the voting portal.",
                 platformBrandingPolicy: {
                     policyLabel: "Platform branding",
                     helperText:
-                        "Applies to the voting portal: the platform's logo and tab icon where the event sets none, the “powered by” footer and the version label.",
+                        "Applies to the voting portal: the platform's logo and tab icon where the event sets none, the “powered by” footer and the version label. Changes reach the voting portal with the next publication.",
                     options: {
                         show: "Show",
                         hide: "Hide",
