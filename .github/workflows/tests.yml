@@ -145,6 +145,13 @@ jobs:
           -- --ignored --exact
         working-directory: packages/windmill
 
+      - name: Run PostgreSQL-backed ballot style inserts
+        run: >-
+          cargo test
+          postgres::ballot_style::tests
+          -- --ignored
+        working-directory: packages/windmill
+
   # ===========================================================================
   # JOB: run-frontend-tests
   # ===========================================================================

@@ -338,7 +338,7 @@ pub fn create_election_configs_blocking(
 
         let election_dates = if let Some(election) = election_opt {
             Some(
-                get_election_dates(&election, scheduled_events.clone())
+                get_election_dates(&election, &scheduled_events)
                     .map_err(|e| anyhow::anyhow!("Error getting election dates {e}"))?,
             )
         } else {
