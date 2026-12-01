@@ -1,0 +1,232 @@
+// SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+//
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The schedule of a signed configuration package, read for planning.
+//!
+//! The package is verified against the tenant's signing trust exactly as an
+//! import would verify it, but nothing is imported or recorded: the schedule,
+//! the configuration's revision and the manifest's digest come out together,
+//! from the same verified bytes, so a plan built from them names the package
+//! it came from. An unsigned or encrypted delivery is refused: a schedule
+//! without a signature has no revision or digest to bind it to.
+
+use std::collections::BTreeMap;
+
+use chrono::{DateTime, Utc};
+use deadpool_postgres::Transaction;
+use sequent_core::election_config::encrypted_delivery::is_encrypted_signed_delivery;
+use sequent_core::election_config::manifest::read_zip;
+use sequent_core::election_config::package_verify::{
+    importable_member, Admission, ConfigurationSigning, VerifiedPackage,
+};
+use sequent_core::election_config::Rejected;
+use serde_json::Value;
+
+use crate::postgres::configuration_packages;
+use crate::postgres::document::get_document;
+use crate::services::browser_package_policy::{admit_with_policy, BrowserPolicy};
+use crate::services::documents::read_configuration_package;
+use crate::services::import::configuration_package::tenant_setting;
+use crate::services::schedule_csv::{default_language, schedule_election, FALLBACK_LANGUAGE};
+use crate::types::documents::EDocuments;
+
+const WHAT: &str = "configuration package";
+/// Election names longer than a plan's title allows are cut, not refused:
+/// they only label tasks.
+const MAX_ELECTION_NAME: usize = 150;
+
+/// What a plan may take from a verified package.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackageSchedule {
+    /// The configuration's external id: every revision plans one project.
+    pub external_id: String,
+    pub revision: u64,
+    /// SHA-256 of the signed manifest, lowercase hex.
+    pub manifest_sha256: String,
+    /// The `export_scheduled_events` member, as the package carries it.
+    pub schedule: String,
+    /// The package's election names by id, for task titles.
+    pub elections: BTreeMap<String, String>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum PackageScheduleError {
+    /// The document is not a signed package this tenant trusts, or it
+    /// carries no readable schedule. The message is for the operator.
+    #[error("{0}")]
+    Refused(String),
+    /// Storage or the database failed; details are logged, never returned.
+    #[error("the configuration package could not be read")]
+    Unavailable(#[source] anyhow::Error),
+}
+
+fn refused(message: impl Into<String>) -> PackageScheduleError {
+    PackageScheduleError::Refused(message.into())
+}
+
+/// Reads the schedule and election names of a package's event archive (its
+/// importable member), the way the importer finds them.
+pub fn schedule_from_event_zip(
+    external_id: &str,
+    revision: u64,
+    manifest_sha256: &str,
+    event_zip: &[u8],
+) -> Result<PackageSchedule, PackageScheduleError> {
+    let members = read_zip(event_zip, "election event").map_err(|p| refused(p.to_string()))?;
+    let kind = EDocuments::SCHEDULED_EVENTS;
+    let prefix = kind.to_file_name();
+    let schedules: Vec<_> = members
+        .iter()
+        .filter(|member| member.name.contains(prefix))
+        .collect();
+    // Architect always writes the member, with its header even when there is
+    // no scheduled event, so a missing one is a malformed package rather than
+    // an empty schedule.
+    let schedule = match schedules.as_slice() {
+        [one] if one.name.ends_with(".csv") => one,
+        [] => return Err(refused("The package's event has no scheduled-events file")),
+        _ => return Err(refused(format!(
+            "The package's event has {} scheduled-events files ({}); exactly one CSV is expected",
+            schedules.len(),
+            schedules
+                .iter()
+                .map(|member| member.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))),
+    };
+    let schedule = String::from_utf8(schedule.bytes.clone())
+        .map_err(|_| refused("The package's scheduled-events file is not UTF-8"))?;
+
+    let document = members
+        .iter()
+        .find(|member| {
+            member
+                .name
+                .contains(EDocuments::ELECTION_EVENT.to_file_name())
+                && member.name.ends_with(".json")
+        })
+        .ok_or_else(|| refused("The package's event has no event document"))?;
+    let document: Value = serde_json::from_slice(&document.bytes)
+        .map_err(|_| refused("The package's event document is not JSON"))?;
+    Ok(PackageSchedule {
+        external_id: external_id.to_owned(),
+        revision,
+        manifest_sha256: manifest_sha256.to_owned(),
+        schedule,
+        elections: election_names(&document),
+    })
+}
+
+/// Election ids to the names the Admin Portal shows: alias, else name, in the
+/// election's language, else the event's, else English.
+fn election_names(document: &Value) -> BTreeMap<String, String> {
+    let event_language = document
+        .pointer("/election_event/presentation")
+        .and_then(default_language)
+        .unwrap_or_else(|| FALLBACK_LANGUAGE.to_string());
+    document
+        .get("elections")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|election| {
+            let id = election.get("id")?.as_str()?.to_owned();
+            let named =
+                schedule_election(id.clone(), election.get("presentation"), &event_language);
+            let name: String = named
+                .alias
+                .or(named.name)?
+                .trim()
+                .chars()
+                .take(MAX_ELECTION_NAME)
+                .collect();
+            (!name.trim().is_empty()).then(|| (id, name.trim().to_owned()))
+        })
+        .collect()
+}
+
+/// The schedule of a verified package's official event.
+pub fn schedule_from_verified(
+    verified: &VerifiedPackage,
+) -> Result<PackageSchedule, PackageScheduleError> {
+    let event_zip = importable_member(verified).map_err(|p| refused(p.to_string()))?;
+    let configuration = &verified.manifest.configuration;
+    schedule_from_event_zip(
+        &configuration.external_id,
+        configuration.revision,
+        &verified.manifest_sha256,
+        event_zip,
+    )
+}
+
+/// Verifies `bytes` against the tenant's trust, as an import would, and reads
+/// its schedule. Only a verified signed package is accepted.
+pub fn admit_schedule(
+    bytes: &[u8],
+    setting: Option<&ConfigurationSigning>,
+    tenant_id: &str,
+    revocation_lists: Vec<Vec<u8>>,
+    now: DateTime<Utc>,
+    policy: &BrowserPolicy,
+) -> Result<PackageSchedule, PackageScheduleError> {
+    if is_encrypted_signed_delivery(bytes) {
+        return Err(refused(
+            "This document is an encrypted configuration package (.ezip). Upload it with its password first",
+        ));
+    }
+    match admit_with_policy(bytes, setting, tenant_id, revocation_lists, now, policy) {
+        Ok(Admission::Verified(verified)) => schedule_from_verified(&verified),
+        Ok(Admission::Unsigned) => Err(refused(
+            "A plan's schedule must come from a signed configuration package",
+        )),
+        Err(report) => Err(refused(Rejected::new(WHAT, report).to_string())),
+    }
+}
+
+/// Reads the uploaded package `document_id` of the tenant and returns its
+/// verified schedule. Reads only: nothing is imported or recorded.
+pub async fn package_schedule(
+    tx: &Transaction<'_>,
+    tenant_id: &str,
+    document_id: &str,
+) -> Result<PackageSchedule, PackageScheduleError> {
+    let unavailable = PackageScheduleError::Unavailable;
+    let document = get_document(tx, tenant_id, None, document_id)
+        .await
+        .map_err(unavailable)?
+        .ok_or_else(|| refused("No uploaded configuration package has that document id"))?;
+    let (file, _) = read_configuration_package(tx, tenant_id, &document)
+        .await
+        .map_err(unavailable)?;
+    let bytes =
+        std::fs::read(file.path()).map_err(|error| unavailable(anyhow::Error::new(error)))?;
+    // The policy is read under the import lock, as an import reads it, so a
+    // concurrent import or policy change can't interleave with this check.
+    configuration_packages::lock_imports(tx, tenant_id)
+        .await
+        .map_err(unavailable)?;
+    let policy = BrowserPolicy::load_with_db(tx, tenant_id).await;
+    let setting = tenant_setting(tx, tenant_id).await.map_err(unavailable)?;
+    let lists = configuration_packages::revocation_lists(tx, tenant_id)
+        .await
+        .map_err(unavailable)?;
+    admit_schedule(
+        &bytes,
+        setting.as_ref(),
+        tenant_id,
+        lists,
+        Utc::now(),
+        &policy,
+    )
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../../tests/support/browser_admission_fixture.rs"]
+mod browser_admission_fixture;
+
+#[cfg(test)]
+#[path = "../../../tests/support/configuration_package_schedule_tests.rs"]
+mod tests;

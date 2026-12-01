@@ -806,9 +806,9 @@ pub struct ImportOutcome {
 
 /// The language aliases and names are read in when an election and its
 /// event say none.
-const FALLBACK_LANGUAGE: &str = "en";
+pub(crate) const FALLBACK_LANGUAGE: &str = "en";
 
-fn default_language(presentation: &Value) -> Option<String> {
+pub(crate) fn default_language(presentation: &Value) -> Option<String> {
     presentation
         .pointer("/language_conf/default_language_code")
         .and_then(Value::as_str)

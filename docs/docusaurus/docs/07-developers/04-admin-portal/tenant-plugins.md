@@ -98,13 +98,38 @@ Projects allows 1000 tasks per project, 200-character names and titles,
 
 ### Projects: the configuration package schedule
 
-`preview-schedule-import` and `import-schedule` (both `projects-manage`) turn
-the `export_scheduled_events` member of a configuration package into a
-project. The input is the member exactly as Election Architect writes it (a
-CSV whose every field is a JSON literal), the package's source (`key`,
-`revision`, `sha256`), a name and, where the scheduled events don't share one
-timezone, the project's timezone. Election names by id are optional and only
-change task titles.
+A project can plan a configuration package's schedule. The schedule, the
+configuration's revision and the manifest's digest come from the package's
+own verified bytes, never from a request:
+
+| Hasura action | Harvest route | Needs |
+|---|---|---|
+| `preview_project_schedule_import(document_id, name, timezone)` | `POST /plugins/projects/schedule-import/preview` | `admin-user`, `projects-manage` |
+| `import_project_schedule(document_id, name, timezone)` | `POST /plugins/projects/schedule-import` | `admin-user`, `projects-manage` |
+
+`document_id` is a configuration package the tenant uploaded (a signed ZIP).
+In one transaction the route:
+
+1. reads the package;
+2. verifies it against the tenant's signing trust, as an import would
+   (`configuration_package_schedule::package_schedule` in Windmill), without
+   importing or recording anything;
+3. reads the `export_scheduled_events` member and election names from its
+   event archive;
+4. runs the plugin's host-only operation with `source` = the configuration's
+   external id, revision and manifest SHA-256.
+
+An unsigned or encrypted delivery, a package the tenant's policy refuses, or
+an event archive without exactly one scheduled-events CSV is refused with
+`plugin-invalid-input`. A preview is rolled back.
+
+`preview-schedule-import` and `import-schedule` are the plugin's
+`host_operations`. The manifest declares them, but `POST /plugins/execute`
+can't name them (`plugin-not-found`). Only host code calls them, through
+`Registry::execute_host`, with the same tenant scope, permission, lifecycle,
+1 MiB limit and transaction as client operations. The name and timezone are
+the only request values a plan takes; the timezone is needed only when the
+scheduled events don't share one. Election names only change task titles.
 
 | Scheduled events | Planning task |
 |---|---|

@@ -14,6 +14,16 @@ type Mutation {
         operation: String!
         data: jsonb!
     ): PluginsRouteOutput!
+    preview_project_schedule_import(
+        document_id: String!
+        name: String!
+        timezone: String
+    ): PluginsRouteOutput!
+    import_project_schedule(
+        document_id: String!
+        name: String!
+        timezone: String
+    ): PluginsRouteOutput!
     request_server_custody(object: jsonb!): jsonb!
     submit_trustee_action_result(result: jsonb!): TrusteeReportOutput!
     register_trustee_keys(registration: jsonb!): TrusteeKeysRegistrationOutput!

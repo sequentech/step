@@ -102,6 +102,17 @@ pub(super) struct Fixture {
 }
 
 pub(super) fn fixture(tenant: &str) -> Fixture {
+    fixture_with_event(
+        tenant,
+        vec![Artifact {
+            name: "export_election_event-test.json".into(),
+            bytes: b"{}".to_vec(),
+        }],
+    )
+}
+
+/// The same package, with `event` as the members of its importable event.
+pub(super) fn fixture_with_event(tenant: &str, event: Vec<Artifact>) -> Fixture {
     let approvers = [Official::new(1), Official::new(2)];
     let signer = Official::new(3);
     let roster = json!({
@@ -112,11 +123,7 @@ pub(super) fn fixture(tenant: &str) -> Fixture {
 
     let mut members = vec![Artifact {
         name: "official_election_setup.zip".into(),
-        bytes: zip(&[Artifact {
-            name: "export_election_event-test.json".into(),
-            bytes: b"{}".to_vec(),
-        }])
-        .unwrap(),
+        bytes: zip(&event).unwrap(),
     }];
     let content = Content {
         files: file_entries(&members).unwrap(),
