@@ -47,16 +47,11 @@ const StyledApp = styled(Stack)`
     min-height: 100vh;
 `
 
-const HeaderWithContext: React.FC = () => {
+const HeaderWithContext: React.FC<{presentation?: IElectionEventPresentation}> = ({
+    presentation,
+}) => {
     const authContext = useContext(AuthContext)
     const {globalSettings} = useContext(SettingsContext)
-    const routeMatch = useMatch("/tenant/:tenantId/event/:eventId/*")
-    const ballotStyle = useAppSelector(
-        selectBallotStyleByElectionEventId(routeMatch?.params.eventId)
-    )
-
-    let presentation: IElectionEventPresentation | undefined =
-        ballotStyle?.ballot_eml.election_event_presentation
 
     let languagesList = presentation?.language_conf?.enabled_language_codes ?? ["en"]
     let showUserProfile = presentation?.show_user_profile ?? true
@@ -155,7 +150,11 @@ const App = () => {
             customCss={customCss}
         >
             <StyledApp className="ballot-verifier app-root">
-                {globalSettings.DISABLE_AUTH ? <Header /> : <HeaderWithContext />}
+                {globalSettings.DISABLE_AUTH ? (
+                    <Header />
+                ) : (
+                    <HeaderWithContext presentation={presentation} />
+                )}
                 <PageBanner marginBottom="auto" component="main" id="main-content" tabIndex={-1}>
                     <Routes>
                         <Route path="*" element={<NotFoundScreen />} />

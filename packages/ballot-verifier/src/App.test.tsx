@@ -210,5 +210,25 @@ describe("the event's branding", () => {
         fireEvent.click(screen.getByRole("button", {name: "Import ballot"}))
 
         expect(document.querySelector("footer")).toBeNull()
+        expect(logo()).toBe("https://event.example/imported.svg")
+    })
+
+    test("drops the platform's logo when the imported ballot hides the platform", () => {
+        mockBallotStyle = eventWith({logo_url: null})
+        mockImportedBallot = {
+            election_config: {
+                election_event_presentation: {
+                    css: "",
+                    logo_url: null,
+                    platform_branding_policy: "hide",
+                },
+            },
+        }
+
+        renderApp()
+        expect(logo()).toBe(SequentLogo)
+        fireEvent.click(screen.getByRole("button", {name: "Import ballot"}))
+
+        expect(logo()).toBe(BlankLogoImg)
     })
 })
