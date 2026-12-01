@@ -6668,9 +6668,9 @@ const dutchTranslation: TranslationType = {
         messaging: {
             providerChoice: {
                 accountsSimulated:
-                    "Accounts met het label Simulatieprovider versturen gesimuleerde berichten.",
-                fake: "Simulatieprovider",
-                useFake: "Gebruik de simulatieprovider",
+                    "Accounts met het label Lokale provider versturen gesimuleerde berichten.",
+                fake: "Lokale provider",
+                useFake: "Gebruik de lokale provider",
                 useReal: "Gebruik de echte provider",
                 forced: "Deze implementatie simuleert alle berichten",
                 switchNeedsCredentials: "Voor de overstap zijn inloggegevens nodig",
@@ -6726,7 +6726,7 @@ const dutchTranslation: TranslationType = {
                 NEEDS_APPROVED_TEMPLATE: "Goedgekeurde sjabloon nodig",
                 UNSUPPORTED_PROVIDER: "Niet-ondersteunde provider: vervang dit account",
                 CALLBACK_NOT_CONFIGURED: "Callbackadres niet ingesteld",
-                FAKE_PROVIDER_NOT_CONFIGURED: "Deze implementatie heeft geen nepprovider",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Deze implementatie heeft geen lokale provider",
                 REPORT_CREDENTIALS_MISSING: "Inloggegevens voor rapporten niet gegenereerd",
             },
             readiness: {
@@ -6947,7 +6947,7 @@ const dutchTranslation: TranslationType = {
                 NOT_SUBSCRIBED: "De app is niet geabonneerd op de pagina",
                 NUMBER_STATUS_NOT_READ: "De status van het nummer kon niet worden gelezen",
                 CALLBACK_NOT_CONFIGURED: "Callbackadres niet ingesteld",
-                FAKE_PROVIDER_NOT_CONFIGURED: "Deze implementatie heeft geen nepprovider",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Deze implementatie heeft geen lokale provider",
                 UNSUPPORTED_PROVIDER: "Niet-ondersteunde provider: vervang dit account",
                 CREDENTIALS_FOLLOW_ENDPOINT:
                     "Voer de inloggegevens opnieuw in voor het nieuwe adres",

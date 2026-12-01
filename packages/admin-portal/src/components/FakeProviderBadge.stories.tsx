@@ -15,7 +15,7 @@ type Story = StoryObj<typeof meta>
 export const MarksTheFakeProvider: Story = {
     args: {id: "fake-provider"},
     play: async ({canvasElement}) => {
-        const label = within(canvasElement).getByText("Fake provider")
+        const label = within(canvasElement).getByText("Local provider")
         await expect(label).toBeVisible()
         await expect(canvasElement.querySelector("#fake-provider")).toContainElement(label)
     },

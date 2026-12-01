@@ -212,11 +212,11 @@ export const SavedFakeProvider: Story = {
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         const name = canvas.getByRole("textbox", {name: "Account name"})
-        await expect(name).toHaveAccessibleDescription("Fake provider")
-        await expect(canvas.getByText("Fake provider", {exact: true})).toBeVisible()
+        await expect(name).toHaveAccessibleDescription("Local provider")
+        await expect(canvas.getByText("Local provider", {exact: true})).toBeVisible()
         await userEvent.click(canvas.getByRole("button", {name: "Use the real provider"}))
-        await expect(name).toHaveAccessibleDescription("Fake provider")
-        await expect(canvas.getByText("Fake provider", {exact: true})).toBeVisible()
+        await expect(name).toHaveAccessibleDescription("Local provider")
+        await expect(canvas.getByText("Local provider", {exact: true})).toBeVisible()
     },
 }
 
@@ -225,10 +225,10 @@ export const ForcedFakeProvider: Story = {
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await expect(canvas.getByText("This deployment simulates every message")).toBeVisible()
-        await expect(canvas.getByText("Fake provider", {exact: true})).toBeVisible()
+        await expect(canvas.getByText("Local provider", {exact: true})).toBeVisible()
         await expect(
             canvas.getByRole("textbox", {name: "Account name"})
-        ).toHaveAccessibleDescription("Fake provider")
+        ).toHaveAccessibleDescription("Local provider")
         await expect(canvas.getByRole("button", {name: "Use the real provider"})).toBeDisabled()
     },
 }
