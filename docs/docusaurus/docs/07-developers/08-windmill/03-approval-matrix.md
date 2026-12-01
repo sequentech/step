@@ -82,12 +82,8 @@ or empty value is not compared. The matched voter's own value doesn't count, so 
 again keeps the matrix's `ALREADY_APPROVED`. Like `EMAIL_IN_USE`, neither reason is a rule's, and
 Keycloak shows the rejection without the mismatched fields.
 
-Set them in a deployment's configuration workbook as dotted override rows on the event realm's
-`attributes` map, for example `attributes.enrollmentDuplicatePhonePolicy` = `REJECT`. COMELEC sets
-both to `REJECT`.
-
-There is no later check like the one for emails: Keycloak has no uniqueness constraint on these
-attributes. Two enrollments with the same number decided at the same moment can both be accepted.
+A deployment sets them with dotted override rows on the event realm's `attributes`, for example
+`keycloak_event_realm.attributes.enrollmentDuplicatePhonePolicy` = `REJECT`.
 
 ## Evaluation
 
