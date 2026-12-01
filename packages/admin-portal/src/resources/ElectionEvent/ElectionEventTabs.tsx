@@ -227,7 +227,7 @@ export const ElectionEventTabs: React.FC = () => {
     const location = useLocation()
     const navigate = useNavigate()
     const refreshRef = useRef<HTMLButtonElement | null>(null)
-    const {setTallyId} = useElectionEventTallyStore()
+    const {resetTallyView} = useElectionEventTallyStore()
     const [open] = useSidebarState()
     const aliasRenderer = useAliasRenderer()
 
@@ -433,7 +433,7 @@ export const ElectionEventTabs: React.FC = () => {
                 id: "tally",
                 label: t("electionEventScreen.tabs.tally"),
                 component: TallyTab,
-                action: () => setTallyId(null),
+                action: () => resetTallyView(),
             })
         }
 
@@ -528,7 +528,7 @@ export const ElectionEventTabs: React.FC = () => {
         showApprovalList,
         refreshRef,
         handleChildMount,
-        setTallyId,
+        resetTallyView,
         pendingTallySheetImportId,
         clearPendingTallySheetImportId,
     ])
