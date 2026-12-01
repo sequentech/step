@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 import React from "react"
-import {fireEvent, render, screen, waitFor} from "@testing-library/react"
+import {act, fireEvent, render, screen, waitFor} from "@testing-library/react"
 import CreateEvent, {EventProcessors, warningParams} from "./CreateScheduledEvent"
 import {adminDateTimeFormat} from "@/components/timezones/timeZoneService"
 
@@ -129,6 +129,26 @@ it.each(EVENT_WIDE_WHEN_UNCHOSEN)("applies %s to all elections if none is chosen
     enterTime()
     fireEvent.click(screen.getByText("Save"))
     const variables = expect.objectContaining({electionId: null, eventProcessor: type})
+    await waitFor(() => expect(mockSave).toHaveBeenCalledWith({variables}))
+})
+
+it("keeps a chosen election's schedule scoped to that election", async () => {
+    render(React.createElement(CreateEvent, props))
+    const select = screen.getByRole("combobox", {name: "eventsScreen.eventType.label"})
+    fireEvent.mouseDown(select)
+    const option = "eventsScreen.eventType.START_TEST_VOTING"
+    fireEvent.click(await screen.findByRole("option", {name: option}))
+    const [selectProps] = mockSelectElection.mock.calls.slice(-1)[0]
+    act(() => selectProps.onSelectElection("election-1"))
+    expect(mockSelectElection).toHaveBeenLastCalledWith(
+        expect.objectContaining({isRequired: false, value: "election-1"})
+    )
+    enterTime()
+    fireEvent.click(screen.getByText("Save"))
+    const variables = expect.objectContaining({
+        electionId: "election-1",
+        eventProcessor: EventProcessors.START_TEST_VOTING,
+    })
     await waitFor(() => expect(mockSave).toHaveBeenCalledWith({variables}))
 })
 
