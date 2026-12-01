@@ -579,6 +579,19 @@ const dutchTranslation: TranslationType = {
                 materialTitle: "Titel",
                 materialSubTitle: "Ondertitel",
                 logoUrl: "Logo-URL",
+                faviconUrl: "URL van het browsertabpictogram",
+                pageTitle: "Titel van het browsertabblad",
+                faviconUrlInvalid:
+                    "Gebruik een http- of https-adres, of een pad op het stemportaal.",
+                platformBrandingPolicy: {
+                    policyLabel: "Platformbranding",
+                    helperText:
+                        "Geldt voor het stemportaal: het logo en tabpictogram van het platform wanneer het evenement er geen instelt, de voettekst “mogelijk gemaakt door” en het versielabel. Wijzigingen komen bij de volgende publicatie in het stemportaal.",
+                    options: {
+                        show: "Tonen",
+                        hide: "Verbergen",
+                    },
+                },
                 userVerification:
                     "U kunt een aangepast sjabloon invoeren dat zal worden gebruikt om kiezers handmatig te verifiëren",
                 redirectFinishUrl: "Doorschakel-URL na voltooiing",
