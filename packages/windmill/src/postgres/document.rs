@@ -8,7 +8,7 @@ use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
 use sequent_core::services::uuid_validation::parse_uuid_v4;
 use sequent_core::types::hasura::core::{Document, DocumentAnnotations, SupportMaterial};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use tokio_postgres::row::Row;
 use tracing::{info, instrument};
 use uuid::Uuid;
@@ -208,41 +208,120 @@ pub async fn get_document(
     Ok(documents.get(0).cloned())
 }
 
-/// The elections (Posts) whose documents `document_id` is, read from the rows
-/// that only the server writes and that reference the document: the results of
-/// a Post (and of its countries and contests), the signing requests and their
-/// PDF revisions, released and held reports, and the initialization record.
-/// A tally's archive (`results_event.documents`, such as `tar_gz_pdfs`) and
-/// the tally's own files (its SQLite and XLSX, recorded by the tally worker
-/// in `tally_document_provenance`) hold every Post of that tally, so they
-/// count as documents of each: the Posts of its results and those the tally
-/// worker recorded it counted (`tally_results_provenance`), so a Post with
-/// no results row still counts.
+/// One server-written row that lists a document: the event it is of, and the
+/// election (Post) it names, if any.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentListing {
+    pub election_event_id: Uuid,
+    pub election_id: Option<Uuid>,
+}
+
+/// How the server-written rows classify a document for the Post check.
+///
+/// LEGACY: [`DocumentPostScope::Unlisted`] is the only class the Post check
+/// leaves as it was before it existed. It means that no server-written row
+/// of the tenant lists the document id (a document no tally, Post, signing
+/// or initialization record produced, a legacy tally file that only a tally
+/// session or execution row names, or a tenant document). A lookup error, a
+/// listing in another event than the document row's, or a missing tally
+/// provenance row never makes a document `Unlisted`: the first two are
+/// errors, and a listed document with no provenance keeps the Posts its
+/// other rows give it. `tally_provenance::LegacyTallyPolicy` changes only a
+/// render's PDF options, never this class.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DocumentPostScope {
+    /// No server-written row of the tenant lists the document id.
+    Unlisted,
+    /// Server-written rows list the document, all of them in the document
+    /// row's own event. These are the Posts they name, sorted and once each;
+    /// empty when they name none (an archive of a results event with no
+    /// results row, or a PDF of an unlisted report).
+    Posts(Vec<String>),
+}
+
+/// Why the server-written rows that list a document give it no consistent
+/// scope. The access check denies the document (403): the document row's
+/// event is editable by admin-user, and a document id can be reused in
+/// another event, so this is a state a caller can reach, not a server fault.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DocumentScopeError {
+    /// The rows that list the document are of more than one event.
+    ManyEvents,
+    /// The rows that list the document are of one event, and the document
+    /// row is of another one, or of none.
+    NotTheDocumentsEvent,
+}
+
+impl std::fmt::Display for DocumentScopeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            DocumentScopeError::ManyEvents => {
+                write!(f, "The document is listed in more than one election event")
+            }
+            DocumentScopeError::NotTheDocumentsEvent => {
+                write!(f, "The document is not of the election event that lists it")
+            }
+        }
+    }
+}
+
+impl std::error::Error for DocumentScopeError {}
+
+/// The scope of a document whose row is of `document_event_id` and that
+/// `listings` list (see [`get_document_listings`]): `Unlisted` only when no
+/// row lists it; else the Posts of the listings, which must all be of the
+/// document row's event.
+pub fn document_post_scope(
+    document_event_id: Option<&str>,
+    listings: &[DocumentListing],
+) -> std::result::Result<DocumentPostScope, DocumentScopeError> {
+    let Some(first) = listings.first() else {
+        return Ok(DocumentPostScope::Unlisted);
+    };
+    let event = first.election_event_id;
+    if listings
+        .iter()
+        .any(|listing| listing.election_event_id != event)
+    {
+        return Err(DocumentScopeError::ManyEvents);
+    }
+    let document_event = document_event_id.and_then(|id| Uuid::parse_str(id).ok());
+    if document_event != Some(event) {
+        return Err(DocumentScopeError::NotTheDocumentsEvent);
+    }
+    let posts: BTreeSet<Uuid> = listings
+        .iter()
+        .filter_map(|listing| listing.election_id)
+        .collect();
+    Ok(DocumentPostScope::Posts(posts.iter().map(Uuid::to_string).collect()))
+}
+
+/// The rows that only the server writes and that list `document_id`, in
+/// every event of `tenant_id`: the document row's editable event never
+/// decides which rows are read. They are the results of a Post (and of its
+/// countries and contests), the signing requests and their PDF revisions,
+/// released and held reports, and the initialization record. A tally's
+/// archive (`results_event.documents`, such as `tar_gz_pdfs`) and the
+/// tally's own files (its SQLite and XLSX, recorded by the tally worker in
+/// `tally_document_provenance`) hold every Post of that tally, so they list
+/// the Posts of its results and those the tally worker recorded it counted
+/// (`tally_results_provenance`); they list the document even when they name
+/// no Post.
 ///
 /// A PDF rendered from a document (`rendered_document_source`, which only
-/// the render worker writes) is a document of its source's Posts: those the
-/// source is a document of now, and those it was when it was rendered.
+/// the render worker writes) is listed by that row, with the Posts its source
+/// was a document of when it was rendered, and by the rows that list its
+/// source now.
 ///
-/// Every row is of `tenant_id` and `election_event_id`, which are the
-/// document's own, never a request's, except the records of the document
-/// itself (its tally file and rendered source rows): those count in any
-/// event of the tenant, so a document moved to another event keeps Posts
-/// that are no elections of it, and the check fails closed. Empty for a
-/// document of the tenant, or of the event that no tally or Post lists.
 /// The document's editable name, labels and annotations never count, nor
-/// does any tally session or execution row: an admin may change them. A
-/// legacy tally file that only those rows list is a document of no Post
-/// (see `tally_provenance::LegacyTallyPolicy`).
+/// does any tally session or execution row: an admin may change them.
 #[instrument(err, skip(hasura_transaction))]
-pub async fn get_document_election_ids(
+pub async fn get_document_listings(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
-    election_event_id: &str,
     document_id: &str,
-) -> Result<Vec<String>> {
+) -> Result<Vec<DocumentListing>> {
     let tenant = Uuid::parse_str(tenant_id).context("Error parsing tenant_id as UUID")?;
-    let event =
-        Uuid::parse_str(election_event_id).context("Error parsing election_event_id as UUID")?;
     let document = Uuid::parse_str(document_id).context("Error parsing document_id as UUID")?;
     // A results row lists its files as {"pdf": id, "html": id, ...}; any key
     // counts, so a new kind of file is covered too. `documents` that is not
@@ -251,35 +330,34 @@ pub async fn get_document_election_ids(
         .prepare(
             r#"
             WITH subject AS (
-                SELECT $3::uuid AS id
+                SELECT $2::uuid AS id
                 UNION
                 SELECT rs.source_document_id
                 FROM sequent_backend.rendered_document_source rs
-                WHERE rs.tenant_id = $1 AND rs.election_event_id = $2
-                    AND rs.document_id = $3
+                WHERE rs.tenant_id = $1 AND rs.document_id = $2
             ),
             subject_text AS (SELECT s.id::text AS id FROM subject s),
             listed AS (
-                SELECT r.election_id, r.documents
+                SELECT r.election_event_id, r.election_id, r.documents
                 FROM sequent_backend.results_election r
-                WHERE r.tenant_id = $1 AND r.election_event_id = $2
+                WHERE r.tenant_id = $1
                 UNION ALL
-                SELECT r.election_id, r.documents
+                SELECT r.election_event_id, r.election_id, r.documents
                 FROM sequent_backend.results_election_area r
-                WHERE r.tenant_id = $1 AND r.election_event_id = $2
+                WHERE r.tenant_id = $1
                 UNION ALL
-                SELECT r.election_id, r.documents
+                SELECT r.election_event_id, r.election_id, r.documents
                 FROM sequent_backend.results_contest r
-                WHERE r.tenant_id = $1 AND r.election_event_id = $2
+                WHERE r.tenant_id = $1
                 UNION ALL
-                SELECT r.election_id, r.documents
+                SELECT r.election_event_id, r.election_id, r.documents
                 FROM sequent_backend.results_area_contest r
-                WHERE r.tenant_id = $1 AND r.election_event_id = $2
+                WHERE r.tenant_id = $1
             ),
-            tally_archive AS (
-                SELECT e.id
+            tally AS (
+                SELECT e.election_event_id, e.id AS results_event_id
                 FROM sequent_backend.results_event e
-                WHERE e.tenant_id = $1 AND e.election_event_id = $2
+                WHERE e.tenant_id = $1
                     AND EXISTS (
                         SELECT 1
                         FROM jsonb_each_text(
@@ -288,16 +366,15 @@ pub async fn get_document_election_ids(
                         ) f
                         WHERE f.value IN (SELECT t.id FROM subject_text t)
                     )
-            ),
-            tally_file AS (
-                SELECT d.tenant_id, d.election_event_id, d.results_event_id
+                UNION
+                SELECT d.election_event_id, d.results_event_id
                 FROM sequent_backend.tally_document_provenance d
                 WHERE d.tenant_id = $1
                     AND d.document_id IN (SELECT s.id FROM subject s)
             )
-            SELECT DISTINCT found.election_id
+            SELECT DISTINCT found.election_event_id, found.election_id
             FROM (
-                SELECT l.election_id
+                SELECT l.election_event_id, l.election_id
                 FROM listed l
                 WHERE EXISTS (
                     SELECT 1
@@ -308,83 +385,99 @@ pub async fn get_document_election_ids(
                     WHERE f.value IN (SELECT t.id FROM subject_text t)
                 )
                 UNION ALL
-                SELECT q.election_id
+                SELECT q.election_event_id, q.election_id
                 FROM sequent_backend.signing_request q
-                WHERE q.tenant_id = $1 AND q.election_event_id = $2
+                WHERE q.tenant_id = $1
                     AND q.document_id IN (SELECT s.id FROM subject s)
                 UNION ALL
-                SELECT q.election_id
+                SELECT v.election_event_id, q.election_id
                 FROM sequent_backend.signing_document_revision v
                 JOIN sequent_backend.signing_request q
                     ON q.tenant_id = v.tenant_id
                     AND q.election_event_id = v.election_event_id
                     AND q.id = v.request_id
-                WHERE v.tenant_id = $1 AND v.election_event_id = $2
+                WHERE v.tenant_id = $1
                     AND v.document_id IN (SELECT s.id FROM subject s)
                 UNION ALL
-                SELECT COALESCE(rr.election_id, q.election_id)
+                SELECT rr.election_event_id, COALESCE(rr.election_id, q.election_id)
                 FROM sequent_backend.signing_report_release rr
                 JOIN sequent_backend.signing_request q
                     ON q.tenant_id = rr.tenant_id
                     AND q.election_event_id = rr.election_event_id
                     AND q.id = rr.request_id
-                WHERE rr.tenant_id = $1 AND rr.election_event_id = $2
+                WHERE rr.tenant_id = $1
                     AND (
                         rr.document_id IN (SELECT s.id FROM subject s)
                         OR rr.released_document_id IN (SELECT s.id FROM subject s)
                     )
                 UNION ALL
-                SELECT h.election_id
+                SELECT h.election_event_id, h.election_id
                 FROM sequent_backend.signing_tally_hold h
-                WHERE h.tenant_id = $1 AND h.election_event_id = $2
+                WHERE h.tenant_id = $1
                     AND h.base_document_id IN (SELECT s.id FROM subject s)
                 UNION ALL
-                SELECT i.election_id
+                SELECT i.election_event_id, i.election_id
                 FROM sequent_backend.election_initialization i
-                WHERE i.tenant_id = $1 AND i.election_event_id = $2
+                WHERE i.tenant_id = $1
                     AND i.document_id IN (SELECT s.id FROM subject s)
                 UNION ALL
-                SELECT r.election_id
-                FROM sequent_backend.results_election r
-                WHERE r.tenant_id = $1 AND r.election_event_id = $2
-                    AND r.results_event_id IN (SELECT a.id FROM tally_archive a)
+                SELECT t.election_event_id, NULL::uuid
+                FROM tally t
                 UNION ALL
-                SELECT r.election_id
+                SELECT r.election_event_id, r.election_id
                 FROM sequent_backend.results_election r
-                JOIN tally_file f
-                    ON r.tenant_id = f.tenant_id
-                    AND r.election_event_id = f.election_event_id
-                    AND r.results_event_id = f.results_event_id
+                JOIN tally t
+                    ON r.election_event_id = t.election_event_id
+                    AND r.results_event_id = t.results_event_id
+                WHERE r.tenant_id = $1
                 UNION ALL
-                SELECT unnest(p.election_ids) AS election_id
+                SELECT p.election_event_id, unnest(p.election_ids)
                 FROM sequent_backend.tally_results_provenance p
-                WHERE (
-                        p.tenant_id = $1 AND p.election_event_id = $2
-                        AND p.results_event_id IN (SELECT a.id FROM tally_archive a)
-                    )
-                    OR (p.tenant_id, p.election_event_id, p.results_event_id) IN (
-                        SELECT f.tenant_id, f.election_event_id, f.results_event_id
-                        FROM tally_file f
-                    )
+                JOIN tally t
+                    ON p.election_event_id = t.election_event_id
+                    AND p.results_event_id = t.results_event_id
+                WHERE p.tenant_id = $1
                 UNION ALL
-                SELECT unnest(rs.election_ids) AS election_id
+                SELECT rs.election_event_id, NULL::uuid
                 FROM sequent_backend.rendered_document_source rs
-                WHERE rs.tenant_id = $1 AND rs.document_id = $3
-            ) found
-            WHERE found.election_id IS NOT NULL
+                WHERE rs.tenant_id = $1 AND rs.document_id = $2
+                UNION ALL
+                SELECT rs.election_event_id, unnest(rs.election_ids)
+                FROM sequent_backend.rendered_document_source rs
+                WHERE rs.tenant_id = $1 AND rs.document_id = $2
+            ) AS found (election_event_id, election_id)
+            ORDER BY found.election_event_id, found.election_id
             "#,
         )
         .await?;
     let rows = hasura_transaction
-        .query(&statement, &[&tenant, &event, &document])
+        .query(&statement, &[&tenant, &document])
         .await
         .map_err(|err| anyhow!("Error reading the document's elections: {err}"))?;
     rows.into_iter()
-        .map(|row| -> Result<String> {
-            let election_id: Uuid = row.try_get("election_id")?;
-            Ok(election_id.to_string())
+        .map(|row| -> Result<DocumentListing> {
+            Ok(DocumentListing {
+                election_event_id: row.try_get("election_event_id")?,
+                election_id: row.try_get("election_id")?,
+            })
         })
         .collect()
+}
+
+/// The scope of `document_id`, whose row is of `document_event_id`: the
+/// rows that list it are read by tenant and id, in every event of the
+/// tenant, and then must all be of the document row's event (see
+/// [`document_post_scope`]). The outer error is a failed lookup; the inner
+/// one, rows that give the document no consistent scope.
+#[instrument(err, skip(hasura_transaction))]
+pub async fn get_document_post_scope(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    document_id: &str,
+    document_event_id: Option<&str>,
+) -> Result<std::result::Result<DocumentPostScope, DocumentScopeError>> {
+    let listings = get_document_listings(hasura_transaction, tenant_id, document_id).await?;
+    Ok(document_post_scope(document_event_id, &listings))
 }
 
 /// The file names of `document_ids`, by id, among the event's documents and
@@ -805,4 +898,74 @@ pub async fn insert_support_materials(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod document_post_scope_tests {
+    use super::*;
+
+    const EVENT: &str = "6f1c1b5e-8f0a-4d1e-9a51-0c3f6a2b7d10";
+    const OTHER_EVENT: &str = "0b7e3c2a-5d4f-4e8a-b1c9-7f2d6e5a4b30";
+    const NORTH: &str = "3d2a9c41-7b6e-4f10-8c5d-2e9f1a0b6c70";
+    const SOUTH: &str = "9e4b7d20-1c3a-4f5e-a6b8-5d0c2f7e9a40";
+
+    fn listing(event: &str, election: Option<&str>) -> DocumentListing {
+        DocumentListing {
+            election_event_id: Uuid::parse_str(event).expect("a UUID"),
+            election_id: election.map(|id| Uuid::parse_str(id).expect("a UUID")),
+        }
+    }
+
+    #[test]
+    fn a_document_no_row_lists_is_unlisted_in_any_event() {
+        for document_event in [None, Some(EVENT), Some(OTHER_EVENT)] {
+            assert_eq!(
+                document_post_scope(document_event, &[]),
+                Ok(DocumentPostScope::Unlisted)
+            );
+        }
+    }
+
+    #[test]
+    fn a_listed_document_gets_its_rows_posts_once_each() {
+        let listings = [
+            listing(EVENT, Some(SOUTH)),
+            listing(EVENT, None),
+            listing(EVENT, Some(NORTH)),
+            listing(EVENT, Some(SOUTH)),
+        ];
+        let mut posts = vec![NORTH.to_string(), SOUTH.to_string()];
+        posts.sort();
+        assert_eq!(
+            document_post_scope(Some(EVENT), &listings),
+            Ok(DocumentPostScope::Posts(posts))
+        );
+        let upper = EVENT.to_uppercase();
+        assert_eq!(
+            document_post_scope(Some(upper.as_str()), &[listing(EVENT, None)]),
+            Ok(DocumentPostScope::Posts(vec![]))
+        );
+    }
+
+    #[test]
+    fn a_listed_document_outside_its_rows_event_is_inconsistent() {
+        let listings = [listing(EVENT, Some(NORTH))];
+        for document_event in [None, Some(OTHER_EVENT), Some("not-a-uuid")] {
+            assert_eq!(
+                document_post_scope(document_event, &listings),
+                Err(DocumentScopeError::NotTheDocumentsEvent)
+            );
+        }
+    }
+
+    #[test]
+    fn a_document_listed_in_two_events_is_inconsistent() {
+        let listings = [listing(EVENT, Some(NORTH)), listing(OTHER_EVENT, None)];
+        for document_event in [None, Some(EVENT), Some(OTHER_EVENT)] {
+            assert_eq!(
+                document_post_scope(document_event, &listings),
+                Err(DocumentScopeError::ManyEvents)
+            );
+        }
+    }
 }

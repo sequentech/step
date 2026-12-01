@@ -42,7 +42,8 @@ use windmill::{
         document::get_document,
         reports::get_report_by_id,
         tally_provenance::{
-            bound_tally, get_document_tally_bindings, LEGACY_TALLY_POLICY,
+            bound_tally, get_document_tally_bindings, TallyBindingError,
+            LEGACY_TALLY_POLICY,
         },
         tally_session::get_tally_session_by_id_if_exist,
     },
@@ -141,35 +142,43 @@ pub async fn render_document_pdf(
     };
 
     // A tally session gives the render its PDF options only when the tally
-    // worker recorded the document as one of that session's results: any
-    // other session is refused before a task row is written. No tally
-    // session or execution row is read (admin-user may edit them); a legacy
-    // document, which no recorded tally lists, follows LEGACY_TALLY_POLICY:
-    // it is rendered with the default options and the session is not sent.
-    let tally_session_id = match input.tally_session_id.as_deref() {
-        None => None,
-        Some(requested) => {
-            let derived = match event_id.as_deref() {
-                Some(event_id) => get_document_tally_bindings(
-                    &hasura_transaction,
-                    &claims.hasura_claims.tenant_id,
-                    event_id,
-                    &found_document.id,
-                )
-                .await
-                .map_err(|e| {
-                    (
-                        Status::InternalServerError,
-                        format!("Error reading the tally sessions: {e:?}"),
-                    )
-                })?,
-                None => Vec::new(),
-            };
-            bound_tally(Some(requested), &derived, LEGACY_TALLY_POLICY)
-                .map_err(|error| (Status::BadRequest, error.to_string()))?
-                .map(|tally| tally.tally_session_id)
-        }
-    };
+    // worker recorded it for the one results event that lists the document:
+    // the results events are read by tenant and document id, in every event,
+    // and must be of the document row's event. A document that two results
+    // events list, or that is listed outside its event, is refused (403, as
+    // the access check refuses such a document); another session is refused
+    // (400). Both before a task row is written. No tally session or
+    // execution row is read (admin-user may edit them); a legacy document
+    // follows LEGACY_TALLY_POLICY, which only changes the PDF options: it is
+    // rendered with the default options and the session is not sent.
+    let listed = get_document_tally_bindings(
+        &hasura_transaction,
+        &claims.hasura_claims.tenant_id,
+        &found_document.id,
+    )
+    .await
+    .map_err(|e| {
+        (
+            Status::InternalServerError,
+            format!("Error reading the tally sessions: {e:?}"),
+        )
+    })?;
+    let tally_session_id = bound_tally(
+        input.tally_session_id.as_deref(),
+        event_id.as_deref(),
+        &listed,
+        LEGACY_TALLY_POLICY,
+    )
+    .map_err(|error| {
+        let status = match &error {
+            TallyBindingError::InvalidId
+            | TallyBindingError::NotTheDocuments(_) => Status::BadRequest,
+            TallyBindingError::NotTheDocumentsEvent
+            | TallyBindingError::ManyResultsEvents => Status::Forbidden,
+        };
+        (status, error.to_string())
+    })?
+    .map(|tally| tally.tally_session_id);
 
     let executer_name = claims
         .name

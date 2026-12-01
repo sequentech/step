@@ -13,7 +13,7 @@ use sequent_core::types::permissions::{Permissions, VoterPermissions};
 use std::collections::HashSet;
 use std::env;
 use tracing::{error, info, instrument};
-use windmill::postgres::document::get_document_election_ids;
+use windmill::postgres::document::{get_document_post_scope, DocumentPostScope};
 use windmill::postgres::election::{
     get_elections_permission_labels, ElectionPermissionLabel,
 };
@@ -30,6 +30,11 @@ pub use sequent_core::services::authorization::*;
 
 const ELECTION_OUTSIDE_PERMISSION_LABELS: &str =
     "Election outside the user's permission labels";
+
+/// The answer (403) to a document whose server-written rows give it no
+/// consistent scope (see [`authorize_document_elections`]).
+pub const DOCUMENT_OUTSIDE_ITS_EVENT: &str =
+    "The document is not of the election event that lists it";
 
 /// A bounded snapshot for queued work. Unlike list filters this never uses
 /// None to mean all elections, since elections may be added before execution.
@@ -56,30 +61,50 @@ pub async fn explicit_participation_elections(
 /// Refuses a document of elections (Posts) that the caller's permission
 /// labels do not all reach, as Hasura hides those Posts' results rows.
 ///
-/// The Posts are read from the server-written rows that list the document,
-/// in the document's own event (from its row, never from the request), and
-/// must all be among the event's elections the caller may see: an id that
-/// is no election of the event fails closed. A document that no Post's rows
-/// list, of the event or of the tenant, is left as it is.
+/// The rows that only the server writes and that list the document are read
+/// by tenant and document id, in every event of the tenant: the document
+/// row's event (editable by admin-user) never decides whether they are read
+/// or which of them count. Then:
+///
+/// - No row lists it ([`DocumentPostScope::Unlisted`]): the document is left
+///   as it was before this check (LEGACY, documented on that variant).
+/// - The rows are of more than one event, or of another event than the
+///   document row (or the row has none): refused with 403, as a document
+///   the caller cannot be shown to reach. It is not a server fault, since
+///   an admin's edit of the document row can cause it.
+/// - Otherwise each Post they name must be among the document's event's
+///   elections the caller may see: an id that is no election of the event
+///   fails closed.
+///
+/// A failed lookup is a 500 and never opens the document.
 pub async fn authorize_document_elections(
     tx: &Transaction<'_>,
     claims: &JwtClaims,
     document: &Document,
 ) -> Result<(), (Status, String)> {
-    let Some(event_id) = document.election_event_id.as_deref() else {
-        return Ok(());
-    };
-    let election_ids = get_document_election_ids(
+    let scope = get_document_post_scope(
         tx,
         &claims.hasura_claims.tenant_id,
-        event_id,
         &document.id,
+        document.election_event_id.as_deref(),
     )
     .await
-    .map_err(|error| (Status::InternalServerError, format!("{error:?}")))?;
+    .map_err(|error| (Status::InternalServerError, format!("{error:?}")))?
+    .map_err(|error| {
+        error!(document_id = %document.id, "Document refused: {error}");
+        (Status::Forbidden, DOCUMENT_OUTSIDE_ITS_EVENT.to_string())
+    })?;
+    let election_ids = match scope {
+        DocumentPostScope::Unlisted => return Ok(()),
+        DocumentPostScope::Posts(election_ids) => election_ids,
+    };
     if election_ids.is_empty() {
         return Ok(());
     }
+    // The scope is of the document row's event, so it has one.
+    let Some(event_id) = document.election_event_id.as_deref() else {
+        return Err((Status::Forbidden, DOCUMENT_OUTSIDE_ITS_EVENT.to_string()));
+    };
     let permitted =
         explicit_participation_elections(tx, claims, event_id).await?;
     if election_ids.iter().all(|id| permitted.contains(id)) {

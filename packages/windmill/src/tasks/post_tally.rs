@@ -25,7 +25,7 @@ use crate::services::database::get_hasura_pool;
 use crate::services::reports::generation::{
     log_sealed_manifests, seal_tally_outputs, ReportRequester,
 };
-use crate::tasks::render_document_pdf::get_tally_pdf_config;
+use crate::tasks::render_document_pdf::get_results_event_pdf_config;
 
 use rusqlite::Connection as SqliteConnection;
 use sequent_core::serialization::deserialize_with_path::deserialize_str;
@@ -263,11 +263,14 @@ pub async fn post_tally_task_impl(
 
     let tally_path: tempfile::TempDir = extract_archive_to_temp_dir(tar_gz_file.path(), false)?;
 
-    let pdf_options = get_tally_pdf_config(
+    // The options of the results event this run holds, which its SQLite
+    // was checked against above: never re-read from the session's last
+    // execution.
+    let pdf_options = get_results_event_pdf_config(
         &hasura_transaction,
         &tenant_id,
-        Some(election_event_id.clone()),
-        Some(tally_session_execution.tally_session_id.clone()),
+        &election_event_id,
+        &results_event_id,
     )
     .await?
     .ok_or(anyhow!("Could not find options."))?;

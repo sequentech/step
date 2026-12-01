@@ -24,9 +24,10 @@ Downloading or rendering a Post's report (its election returns, the report of a 
 or a signed report) also needs that Post's permission label, as seeing its results does. A tally's archives (the results and PDF archives, and the tally's SQLite and XLSX
 files) hold every Post of the tally, so they need the label of each of those Posts. A PDF rendered
 from a Post's report keeps that Post, so downloading it needs the same label, and a report is
-rendered only with its own tally's settings. A user without
+rendered only with the settings of the tally that produced it. A user without
 labels gets the reports and archives of Posts without a label, and the documents of the whole event
-that no tally or Post lists.
+that no tally or Post lists. A Post's document that has been moved to another election event, or out
+of its event, is refused to everyone, as is a report that two tallies list.
 
 Which Posts a tally's files belong to, and which tally a report is rendered with, is recorded by the
 server when the tally runs. Editing a tally session or its executions (their elections, results or

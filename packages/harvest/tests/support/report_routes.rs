@@ -17,7 +17,9 @@ use crate::test_claims::Claims;
 use rocket::http::Status;
 use sequent_core::types::permissions::Permissions;
 use serde_json::{json, Value};
-use windmill::postgres::tally_provenance::{self, TallyBinding};
+use windmill::postgres::tally_provenance::{
+    self, ListedResultsEvent, TallyBinding,
+};
 use windmill::services::electoral_log::VoterSecretAttributeAction;
 
 const USER_ID: &str = "report-admin";
@@ -305,9 +307,10 @@ async fn edited_or_fabricated_tally_rows_neither_bind_nor_unbind_a_report() {
     }
 }
 
-/// The archive a render takes its PDF options from is the results event the
-/// tally worker recorded for the report, whatever newer execution of its
-/// session names another results event.
+/// The archive a render takes its PDF options from is the results event that
+/// lists the report, as the tally worker recorded it for the report's
+/// session: not a newer results event of that session, nor the one a newer
+/// or fabricated execution of it names.
 #[rocket::async_test]
 async fn a_newer_execution_does_not_change_the_results_a_render_uses() {
     let services = Services::on_test_database().await;
@@ -316,6 +319,14 @@ async fn a_newer_execution_does_not_change_the_results_a_render_uses() {
     let (html, session, results) =
         tally_results_html(&services, &event, &election).await;
     let other_results = event.results_event(&services.hasura, json!({})).await;
+    event
+        .tally_results(
+            &services.hasura,
+            &other_results,
+            &session,
+            &[election.clone()],
+        )
+        .await;
     rows::execute(
         &services.hasura,
         "INSERT INTO sequent_backend.tally_session_execution
@@ -337,27 +348,168 @@ async fn a_newer_execution_does_not_change_the_results_a_render_uses() {
 
     let mut db = services.hasura.get().await.expect("a connection");
     let tx = db.transaction().await.expect("a transaction");
-    let derived = tally_provenance::get_document_tally_bindings(
+    let listed = tally_provenance::get_document_tally_bindings(
         &tx,
         &event.tenant_id,
-        &event.election_event_id,
         &html,
     )
     .await
     .expect("the report's tallies");
-    let own = TallyBinding {
-        tally_session_id: session.clone(),
-        results_event_id: results,
-    };
-    assert_eq!(derived, vec![own.clone()]);
+    assert_eq!(
+        listed,
+        vec![ListedResultsEvent {
+            election_event_id: uuid_of(&event.election_event_id),
+            results_event_id: uuid_of(&results),
+            tally_session_id: Some(uuid_of(&session)),
+        }]
+    );
     assert_eq!(
         tally_provenance::bound_tally(
             Some(session.as_str()),
-            &derived,
+            Some(event.election_event_id.as_str()),
+            &listed,
             tally_provenance::LEGACY_TALLY_POLICY,
         ),
-        Ok(Some(own))
+        Ok(Some(TallyBinding {
+            tally_session_id: session.clone(),
+            results_event_id: results,
+        }))
     );
+    drop(tx);
+
+    // The route queues the report's own session; the worker binds it to the
+    // same results event again.
+    let client = services.client().await;
+    let (status, body) = json(
+        post(
+            &client,
+            "/render-document-pdf",
+            &reader(&event, &[Permissions::REPORT_READ]),
+            &render_request_in(&event, &html, &session),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, Status::Ok, "{body}");
+    let sent = services.tasks.sent();
+    assert_eq!(sent[0].kwargs["tally_session_id"], session.as_str());
+}
+
+// The rows that list a report are read by tenant and document id, in every
+// event, and must place it in one event, its row's, and under at most one
+// results event; otherwise the render is refused (403) before a task row is
+// written or a task is sent.
+
+/// Asserts that rendering `body` is refused with 403 and `message`, and
+/// that no task row is written and no task is sent.
+async fn assert_render_refused(
+    services: &Services,
+    event: &Event,
+    body: &Value,
+    message: &str,
+) {
+    let client = services.client().await;
+    for labels in [&[][..], &["north"][..]] {
+        let response = post(
+            &client,
+            "/render-document-pdf",
+            &reader(event, &[Permissions::REPORT_READ])
+                .permission_labels(labels),
+            body,
+        )
+        .await;
+        assert_eq!(
+            text(response).await,
+            (Status::Forbidden, message.to_string()),
+            "{labels:?}"
+        );
+    }
+    assert!(services.ledger.tasks().is_empty());
+    assert!(services.tasks.sent().is_empty());
+}
+
+const OUTSIDE_ITS_EVENT: &str =
+    "The document is not of the election event that lists it";
+
+/// A report that two results events of its event list is refused, with or
+/// without a tally session: which tally's options it takes is not known.
+#[rocket::async_test]
+async fn a_report_two_results_events_list_is_not_rendered() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let election = event.election(&services.hasura).await;
+    let (html, session) = tally_html(&services, &event, &election).await;
+    let second = event.results_event(&services.hasura, json!({})).await;
+    event
+        .results_election(
+            &services.hasura,
+            &second,
+            &election,
+            json!({"html": html}),
+        )
+        .await;
+    event
+        .tally_results(&services.hasura, &second, &session, &[election])
+        .await;
+
+    for body in [
+        render_request(&event, &html),
+        render_request_in(&event, &html, &session),
+    ] {
+        assert_render_refused(
+            &services,
+            &event,
+            &body,
+            "The document is listed by more than one results event",
+        )
+        .await;
+    }
+}
+
+/// A report whose row is moved to no event, or to another event, and a
+/// report that the rows of two events list, are not rendered.
+#[rocket::async_test]
+async fn a_report_outside_the_event_that_lists_it_is_not_rendered() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let other = rows::event_of(&services.hasura, &event.tenant_id).await;
+    let election = event.election(&services.hasura).await;
+    let other_election = other.election(&services.hasura).await;
+    let (moved, session) = tally_html(&services, &event, &election).await;
+    let elsewhere = Some(uuid_of(&other.election_event_id));
+    for (moved_to, body) in [
+        (None, json!({"document_id": moved, "tally_session_id": session})),
+        (elsewhere, json!({"document_id": moved})),
+        (elsewhere, render_request_in(&other, &moved, &session)),
+    ] {
+        rows::execute(
+            &services.hasura,
+            "UPDATE sequent_backend.document SET election_event_id = $2
+             WHERE id = $1",
+            &[&uuid_of(&moved), &moved_to],
+        )
+        .await;
+        assert_render_refused(&services, &event, &body, OUTSIDE_ITS_EVENT)
+            .await;
+    }
+
+    let (twice, _) = tally_html(&services, &event, &election).await;
+    let results = other.results_event(&services.hasura, json!({})).await;
+    other
+        .results_election(
+            &services.hasura,
+            &results,
+            &other_election,
+            json!({"html": twice}),
+        )
+        .await;
+    assert_render_refused(
+        &services,
+        &event,
+        &render_request(&event, &twice),
+        OUTSIDE_ITS_EVENT,
+    )
+    .await;
 }
 
 /// A request that leaves the event out queues the PDF in the report's own

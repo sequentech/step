@@ -13,7 +13,10 @@ use sequent_core::types::permissions::Permissions;
 use serde_json::{json, Value};
 use tokio_postgres::error::SqlState;
 use windmill::postgres::tally_provenance::{self, TallyDocumentProvenance};
-use windmill::postgres::{document as documents, rendered_document_source};
+use windmill::postgres::document::{
+    self as documents, DocumentPostScope, DocumentScopeError,
+};
+use windmill::postgres::rendered_document_source;
 
 fn reader(event: &Event, permissions: &[Permissions]) -> Claims {
     Claims::new(&event.tenant_id, "document-reader").roles(permissions)
@@ -612,18 +615,23 @@ async fn north_tally_files(
     (session, results, archive, sqlite)
 }
 
-/// The Posts `id` is a document of, as the access check reads them.
-async fn posts_of(services: &Services, event: &Event, id: &str) -> Vec<String> {
+/// The scope of `id`, whose row is of `event`, as the access check reads
+/// it: from the rows that list it, by tenant and id.
+async fn scope_of(
+    services: &Services,
+    event: &Event,
+    id: &str,
+) -> Result<DocumentPostScope, DocumentScopeError> {
     let mut db = services.hasura.get().await.expect("a connection");
     let tx = db.transaction().await.expect("a transaction");
-    documents::get_document_election_ids(
+    documents::get_document_post_scope(
         &tx,
         &event.tenant_id,
-        &event.election_event_id,
         id,
+        Some(event.election_event_id.as_str()),
     )
     .await
-    .expect("the document's Posts")
+    .expect("the document's scope is read")
 }
 
 /// Asserts that each of `files` is a document of the Post `north` (labelled
@@ -636,8 +644,8 @@ async fn assert_files_of(
 ) {
     for id in files {
         assert_eq!(
-            posts_of(services, event, id).await,
-            vec![north.to_string()]
+            scope_of(services, event, id).await,
+            Ok(DocumentPostScope::Posts(vec![north.to_string()]))
         );
         assert_north_only(services, event, id).await;
     }
@@ -716,8 +724,8 @@ async fn edited_tally_rows_neither_open_nor_change_a_tally_files_posts() {
 /// the Posts that the server-written rows give it, never of those its
 /// session or execution rows name: an archive its results event lists
 /// keeps its results' Post, and a SQLite that only an execution lists is a
-/// document of no Post, as an unlisted document is
-/// (`LegacyTallyPolicy`).
+/// unlisted, as a document no server row lists is (`LegacyTallyPolicy`
+/// changes only a render's PDF options).
 #[rocket::async_test]
 async fn a_legacy_tally_file_gets_its_posts_only_from_server_rows() {
     let services = Services::on_test_database().await;
@@ -756,7 +764,10 @@ async fn a_legacy_tally_file_gets_its_posts_only_from_server_rows() {
     );
 
     assert_north_only(&services, &event, &archive).await;
-    assert!(posts_of(&services, &event, &sqlite).await.is_empty());
+    assert_eq!(
+        scope_of(&services, &event, &sqlite).await,
+        Ok(DocumentPostScope::Unlisted)
+    );
     assert_open_to_all(&services, &event, &sqlite).await;
 }
 
@@ -902,8 +913,8 @@ async fn a_tallys_provenance_is_neither_updated_nor_deleted() {
     assert_files_of(&services, &event, &files, &north).await;
 }
 
-/// A document of the event that no tally or Post lists is answered as
-/// before, whatever the caller's labels.
+/// A document of the event, or of the tenant, that no tally or Post lists
+/// is answered as before, whatever the caller's labels.
 #[rocket::async_test]
 async fn an_unlisted_event_document_is_unchanged_by_the_post_check() {
     let services = Services::on_test_database().await;
@@ -912,6 +923,131 @@ async fn an_unlisted_event_document_is_unchanged_by_the_post_check() {
     let unlisted = document(&services, &event, None).await;
 
     assert_open_to_all(&services, &event, &unlisted).await;
+    assert_eq!(
+        scope_of(&services, &event, &unlisted).await,
+        Ok(DocumentPostScope::Unlisted)
+    );
+
+    let of_tenant = uuid::Uuid::new_v4();
+    rows::execute(
+        &services.hasura,
+        "INSERT INTO sequent_backend.document
+            (id, tenant_id, name, media_type)
+         VALUES ($1, $2, 'record.json', 'application/json')",
+        &[&of_tenant, &uuid_of(&event.tenant_id)],
+    )
+    .await;
+    for labels in [&[][..], &["south"][..], &["north"][..]] {
+        let (status, body) = fetch(
+            &services,
+            &reader(&event, &[Permissions::DOCUMENT_DOWNLOAD])
+                .permission_labels(labels),
+            &json!({"document_id": of_tenant.to_string()}),
+        )
+        .await;
+        assert_eq!(status, Status::Ok, "{labels:?}: {body}");
+        assert_eq!(body["url"], format!("https://documents.test/{of_tenant}"));
+    }
+}
+
+// The rows that list a document are read by tenant and document id, in every
+// event of the tenant, and must all be of the document row's own event,
+// which admin-user may edit. A document they do not place in its row's event
+// is refused to every admin, never opened.
+
+const OUTSIDE_ITS_EVENT: &str =
+    "The document is not of the election event that lists it";
+
+/// Asserts that every admin, whatever their labels, is refused `body` as a
+/// document outside the event that lists it, with no URL.
+async fn assert_refused_outside_its_event(
+    services: &Services,
+    event: &Event,
+    body: &Value,
+) {
+    for labels in [
+        &[][..],
+        &["south"][..],
+        &["north"][..],
+        &["north", "south"][..],
+    ] {
+        let (status, answer) = fetch(
+            services,
+            &reader(event, &[Permissions::DOCUMENT_DOWNLOAD])
+                .permission_labels(labels),
+            body,
+        )
+        .await;
+        assert_eq!(status, Status::Forbidden, "{labels:?}: {answer}");
+        assert_eq!(answer["message"], OUTSIDE_ITS_EVENT, "{labels:?}");
+        assert_eq!(answer["extensions"]["code"], "Unauthorized");
+        assert!(answer.get("url").is_none(), "{labels:?}: {answer}");
+    }
+}
+
+/// A Post's document whose row is moved to no event, or to another event of
+/// the tenant, is refused, also within its Post's label.
+#[rocket::async_test]
+async fn a_posts_document_moved_out_of_its_event_is_refused() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let other = rows::event_of(&services.hasura, &event.tenant_id).await;
+    let north = event.labelled_election(&services.hasura, "north").await;
+    event.labelled_election(&services.hasura, "south").await;
+    other.labelled_election(&services.hasura, "north").await;
+    let pdf = results_file(&services, &event, &north, "pdf").await;
+    assert_north_only(&services, &event, &pdf).await;
+
+    let elsewhere = Some(uuid_of(&other.election_event_id));
+    for (moved_to, body) in [
+        (None, json!({"document_id": pdf})),
+        (elsewhere, json!({"document_id": pdf})),
+        (elsewhere, request(&other, &pdf)),
+    ] {
+        rows::execute(
+            &services.hasura,
+            "UPDATE sequent_backend.document SET election_event_id = $2
+             WHERE id = $1",
+            &[&uuid_of(&pdf), &moved_to],
+        )
+        .await;
+        assert_refused_outside_its_event(&services, &event, &body).await;
+    }
+    assert_eq!(
+        scope_of(&services, &other, &pdf).await,
+        Err(DocumentScopeError::NotTheDocumentsEvent)
+    );
+}
+
+/// A document id that the rows of two events list is refused, whichever
+/// event its row is of.
+#[rocket::async_test]
+async fn a_document_two_events_list_is_refused() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let other = rows::event_of(&services.hasura, &event.tenant_id).await;
+    let north = event.labelled_election(&services.hasura, "north").await;
+    let other_north = other.labelled_election(&services.hasura, "north").await;
+    let pdf = results_file(&services, &event, &north, "pdf").await;
+    let results = other.results_event(&services.hasura, json!({})).await;
+    other
+        .results_election(
+            &services.hasura,
+            &results,
+            &other_north,
+            json!({"pdf": pdf}),
+        )
+        .await;
+
+    for body in [request(&event, &pdf), json!({"document_id": pdf})] {
+        assert_refused_outside_its_event(&services, &event, &body).await;
+    }
+    for of in [&event, &other] {
+        assert_eq!(
+            scope_of(&services, of, &pdf).await,
+            Err(DocumentScopeError::ManyEvents)
+        );
+    }
 }
 
 /// A receipt stays a missing document, also when a labelled Post's rows list
@@ -959,12 +1095,13 @@ async fn a_receipt_a_posts_results_list_is_still_not_found() {
 
 /// An HTML report of a tally of `election_id`, as the tally stores it: the
 /// Post's results list it, and the tally worker records the results event
-/// as its tally session's. Returns the report and the tally session.
-async fn tally_report(
+/// as its tally session's. Returns the report, the tally session and the
+/// results event.
+async fn tally_report_results(
     services: &Services,
     event: &Event,
     election_id: &str,
-) -> (String, String) {
+) -> (String, String, String) {
     let session = event
         .tally_session(&services.hasura, &[election_id.to_string()], "SUCCESS")
         .await;
@@ -988,6 +1125,17 @@ async fn tally_report(
             &[election_id.to_string()],
         )
         .await;
+    (html, session, results)
+}
+
+/// [`tally_report_results`] without its results event.
+async fn tally_report(
+    services: &Services,
+    event: &Event,
+    election_id: &str,
+) -> (String, String) {
+    let (html, session, _) =
+        tally_report_results(services, event, election_id).await;
     (html, session)
 }
 
@@ -1031,18 +1179,19 @@ async fn render_and_complete(
     let source = kwargs["document_id"].as_str().expect("a source");
     let mut db = services.hasura.get().await.expect("a connection");
     let tx = db.transaction().await.expect("a transaction");
-    // The worker binds the queued tally again, from the tally's records.
-    let derived = tally_provenance::get_document_tally_bindings(
+    // The worker binds the queued tally again, from the tally's records:
+    // the results events that list the report, by tenant and id.
+    let listed = tally_provenance::get_document_tally_bindings(
         &tx,
         &event.tenant_id,
-        event_id,
         source,
     )
     .await
     .expect("the report's tallies");
     let tally = tally_provenance::bound_tally(
         kwargs["tally_session_id"].as_str(),
-        &derived,
+        Some(event_id),
+        &listed,
         tally_provenance::LEGACY_TALLY_POLICY,
     )
     .expect("the queued tally is the report's");
@@ -1091,6 +1240,66 @@ async fn a_pdf_rendered_from_a_posts_report_is_fetched_only_within_its_post() {
     for pdf in [&in_tally, &bare] {
         assert_north_only(&services, &event, pdf).await;
     }
+}
+
+/// A render is bound to the results event that lists its report, not to a
+/// newer results event of the report's session, nor to the one a newer
+/// execution of it names; and its PDF is fetched only within the report's
+/// Post.
+#[rocket::async_test]
+async fn a_render_uses_its_reports_own_results_and_its_pdf_keeps_its_post() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let north = event.labelled_election(&services.hasura, "north").await;
+    event.labelled_election(&services.hasura, "south").await;
+    let (html, session, results) =
+        tally_report_results(&services, &event, &north).await;
+    let newer = event.results_event(&services.hasura, json!({})).await;
+    event
+        .tally_results(&services.hasura, &newer, &session, &[north.clone()])
+        .await;
+    rows::execute(
+        &services.hasura,
+        "INSERT INTO sequent_backend.tally_session_execution
+            (tenant_id, election_event_id, tally_session_id,
+             current_message_id, status, results_event_id, documents,
+             created_at)
+         VALUES ($1, $2, $3, 1,
+            '{\"logs\": [], \"trustees\": [], \"elections_status\": []}',
+            $4, $5, now() + interval '1 day')",
+        &[
+            &uuid_of(&event.tenant_id),
+            &uuid_of(&event.election_event_id),
+            &uuid_of(&session),
+            &uuid_of(&newer),
+            &json!({"html": html}),
+        ],
+    )
+    .await;
+
+    let pdf = render_and_complete(
+        &services,
+        &event,
+        &["north"],
+        json!({"document_id": html, "tally_session_id": session}),
+    )
+    .await;
+
+    let recorded = rows::query(
+        &services.hasura,
+        "SELECT tally_session_id, results_event_id
+         FROM sequent_backend.rendered_document_source
+         WHERE document_id = $1",
+        &[&uuid_of(&pdf)],
+    )
+    .await;
+    assert_eq!(recorded.len(), 1);
+    let bound: (Option<uuid::Uuid>, Option<uuid::Uuid>) = (
+        recorded[0].get("tally_session_id"),
+        recorded[0].get("results_event_id"),
+    );
+    assert_eq!(bound, (Some(uuid_of(&session)), Some(uuid_of(&results))));
+    assert_north_only(&services, &event, &pdf).await;
 }
 
 /// The PDF keeps the Posts its report had when it was rendered, once the

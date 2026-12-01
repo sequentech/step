@@ -8,7 +8,7 @@
 //! labels, annotations and media type never decide that. The tally a render
 //! is bound to is read with `tally_provenance::get_document_tally_bindings`.
 
-use crate::postgres::document::get_document_election_ids;
+use crate::postgres::document::{get_document_post_scope, DocumentPostScope};
 use crate::postgres::tally_provenance::TallyBinding;
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
@@ -19,10 +19,12 @@ use uuid::Uuid;
 /// `tally` (already bound with
 /// [`bound_tally`](crate::postgres::tally_provenance::bound_tally)), with the
 /// Posts the source is a document of now, so the rendering keeps them even
-/// once the source is gone. Both documents must be of `tenant_id` and
-/// `election_event_id`, and `tally` must be a results event the tally
-/// worker recorded for its session; otherwise nothing is written and it
-/// fails, which rolls the rendering back with the caller's transaction.
+/// once the source is gone. The rows that list the source are read by tenant
+/// and id, in every event, and must all be of `election_event_id`. Both
+/// documents must be of `tenant_id` and `election_event_id`, and `tally`
+/// must be a results event the tally worker recorded for its session;
+/// otherwise nothing is written and it fails, which rolls the rendering back
+/// with the caller's transaction.
 #[instrument(err, skip(hasura_transaction))]
 pub async fn record_rendered_document_source(
     hasura_transaction: &Transaction<'_>,
@@ -46,16 +48,21 @@ pub async fn record_rendered_document_source(
         .map(|tally| Uuid::parse_str(&tally.results_event_id))
         .transpose()
         .context("Error parsing results_event_id as UUID")?;
-    let election_ids = get_document_election_ids(
+    let source_posts = match get_document_post_scope(
         hasura_transaction,
         tenant_id,
-        election_event_id,
         source_document_id,
+        Some(election_event_id),
     )
-    .await?
-    .iter()
-    .map(|id| Uuid::parse_str(id).context("Error parsing election_id as UUID"))
-    .collect::<Result<Vec<Uuid>>>()?;
+    .await??
+    {
+        DocumentPostScope::Unlisted => Vec::new(),
+        DocumentPostScope::Posts(election_ids) => election_ids,
+    };
+    let election_ids = source_posts
+        .iter()
+        .map(|id| Uuid::parse_str(id).context("Error parsing election_id as UUID"))
+        .collect::<Result<Vec<Uuid>>>()?;
 
     let recorded = hasura_transaction
         .query_opt(

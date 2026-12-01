@@ -324,15 +324,18 @@ pub async fn record_derived_tally_document_provenance(
 /// What a legacy tally document (one whose tally wrote no provenance: a
 /// tally run before these rows existed, or an imported one) gets.
 ///
-/// Its Posts never depend on this policy: they are read only from the rows
-/// the server writes (the results rows, the signing and initialization
-/// records, the rendered source), so a legacy file that only an execution
-/// or a tally session lists is a document of no Post, as it was before
-/// tally files were checked. Editable tally metadata never adds or removes
-/// a Post.
+/// The policy changes only the PDF options of a render, never who may
+/// download or render a document: that is decided by
+/// `document::DocumentPostScope`, from the rows the server writes (the
+/// results rows, the signing and initialization records, the rendered
+/// source), so a legacy file that only an execution or a tally session lists
+/// is unlisted, and a listed report whose results event has no provenance
+/// keeps the Posts its rows give it. Editable tally metadata never adds or
+/// removes a Post.
 ///
-/// The policy decides what a render request that names a tally session for
-/// such a document gets.
+/// The policy decides what a render request that names a tally session gets
+/// for a document that no results event lists, or whose one results event
+/// has no recorded tally session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LegacyTallyPolicy {
     /// Render with the default PDF options, ignoring the requested session.
@@ -356,13 +359,30 @@ pub struct TallyBinding {
     pub results_event_id: String,
 }
 
-/// Why a render's requested tally session is refused.
+/// A results event that lists a document, as the server-written rows say:
+/// the event it is of, and the tally session the tally worker recorded for
+/// it in `tally_results_provenance` (`None` for a legacy results event).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedResultsEvent {
+    pub election_event_id: Uuid,
+    pub results_event_id: Uuid,
+    pub tally_session_id: Option<Uuid>,
+}
+
+/// Why a render is refused its tally.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TallyBindingError {
     /// The requested id is not a UUID.
     InvalidId,
-    /// No server row binds the document to the requested tally session.
+    /// The results event that lists the document was not recorded for the
+    /// requested tally session.
     NotTheDocuments(String),
+    /// A results event that lists the document is of another event than the
+    /// document row, or the document row is of no event.
+    NotTheDocumentsEvent,
+    /// More than one results event lists the document, so which tally made
+    /// it is not known.
+    ManyResultsEvents,
 }
 
 impl fmt::Display for TallyBindingError {
@@ -372,170 +392,186 @@ impl fmt::Display for TallyBindingError {
             TallyBindingError::NotTheDocuments(id) => {
                 write!(f, "Tally session {id} is not the document's")
             }
+            TallyBindingError::NotTheDocumentsEvent => {
+                write!(f, "The document's results are not of its election event")
+            }
+            TallyBindingError::ManyResultsEvents => {
+                write!(f, "The document is listed by more than one results event")
+            }
         }
     }
 }
 
 impl std::error::Error for TallyBindingError {}
 
-/// The tally a render may use: none when no session is requested; else the
-/// first of `derived` (the document's bindings, newest first) of the
-/// requested session, as the server spells it. A document with no binding
-/// at all is a legacy one and gets what `legacy` says; a document bound to
-/// other sessions only is refused.
+/// The tally a render of a document of `document_event_id` may use, given
+/// `listed`, the results events that list it (see
+/// [`get_document_tally_bindings`]).
+///
+/// They must all be of the document row's event, and there must be at most
+/// one, whether or not a session is requested: a document that two results
+/// events list is refused, as its PDF options are not known. With no
+/// requested session it renders without one. A requested session must be
+/// the one the tally worker recorded for that exact results event, and the
+/// binding names that results event, never the session's newest one. A
+/// document that no results event lists, or whose results event has no
+/// recorded session, gets what `legacy` says.
 pub fn bound_tally(
     requested: Option<&str>,
-    derived: &[TallyBinding],
+    document_event_id: Option<&str>,
+    listed: &[ListedResultsEvent],
     legacy: LegacyTallyPolicy,
 ) -> Result<Option<TallyBinding>, TallyBindingError> {
+    let document_event = document_event_id.and_then(|id| Uuid::parse_str(id).ok());
+    if listed
+        .iter()
+        .any(|results| Some(results.election_event_id) != document_event)
+    {
+        return Err(TallyBindingError::NotTheDocumentsEvent);
+    }
+    let distinct: BTreeSet<(Uuid, Option<Uuid>)> = listed
+        .iter()
+        .map(|results| (results.results_event_id, results.tally_session_id))
+        .collect();
+    if distinct.len() > 1 {
+        return Err(TallyBindingError::ManyResultsEvents);
+    }
     let Some(requested) = requested else {
         return Ok(None);
     };
     let id = Uuid::parse_str(requested).map_err(|_| TallyBindingError::InvalidId)?;
-    if derived.is_empty() {
-        return match legacy {
-            LegacyTallyPolicy::DefaultPdfOptions => Ok(None),
-            LegacyTallyPolicy::RefuseRequestedSession => {
-                Err(TallyBindingError::NotTheDocuments(id.to_string()))
-            }
-        };
+    let (results_event_id, session) = match distinct.into_iter().next() {
+        Some((results_event_id, Some(session))) => (results_event_id, session),
+        None | Some((_, None)) => {
+            return match legacy {
+                LegacyTallyPolicy::DefaultPdfOptions => Ok(None),
+                LegacyTallyPolicy::RefuseRequestedSession => {
+                    Err(TallyBindingError::NotTheDocuments(id.to_string()))
+                }
+            };
+        }
+    };
+    if session != id {
+        return Err(TallyBindingError::NotTheDocuments(id.to_string()));
     }
-    derived
-        .iter()
-        .find(|binding| Uuid::parse_str(&binding.tally_session_id).ok() == Some(id))
-        .cloned()
-        .map(Some)
-        .ok_or_else(|| TallyBindingError::NotTheDocuments(id.to_string()))
+    Ok(Some(TallyBinding {
+        tally_session_id: session.to_string(),
+        results_event_id: results_event_id.to_string(),
+    }))
 }
 
-/// The tallies `document_id` is bound to, newest first: the results events
-/// that list it (through a Post's, country's or contest's results row, the
-/// results event's own files, a held or released tally report, or the
-/// tally's own file record) or whose initialization report it is, each with
-/// the tally session the tally worker recorded for it. A rendered PDF has
-/// its source's tallies and the one it was rendered with. Every row is of
-/// `tenant_id` and `election_event_id`, the document's own. Empty for a
-/// document of no recorded tally (a legacy one included): no tally session
-/// or execution row is read.
+/// The results events that list `document_id`, read by tenant and id in
+/// every event of `tenant_id` (the document row's editable event never
+/// decides which rows are read): those whose Post's, country's or contest's
+/// results rows or own files list it, those of a held or released tally
+/// report of it, of the tally's own file record, of its initialization
+/// record, and the one a rendered PDF was rendered with; a rendered PDF has
+/// its source's too. Each comes with its event and the tally session the
+/// tally worker recorded for it, if any. No tally session or execution row
+/// is read. [`bound_tally`] then checks them against the document row.
 #[instrument(err, skip(hasura_transaction))]
 pub async fn get_document_tally_bindings(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
-    election_event_id: &str,
     document_id: &str,
-) -> Result<Vec<TallyBinding>> {
+) -> Result<Vec<ListedResultsEvent>> {
     let tenant = parse(tenant_id, "tenant_id")?;
-    let event = parse(election_event_id, "election_event_id")?;
     let document = parse(document_id, "document_id")?;
     let statement = hasura_transaction
         .prepare(
             r#"
             WITH subject AS (
-                SELECT $3::uuid AS id
+                SELECT $2::uuid AS id
                 UNION
                 SELECT rs.source_document_id
                 FROM sequent_backend.rendered_document_source rs
-                WHERE rs.tenant_id = $1 AND rs.election_event_id = $2
-                    AND rs.document_id = $3
+                WHERE rs.tenant_id = $1 AND rs.document_id = $2
             ),
             subject_text AS (SELECT s.id::text AS id FROM subject s),
             listed AS (
-                SELECT r.results_event_id, r.documents
+                SELECT r.election_event_id, r.results_event_id, r.documents
                 FROM sequent_backend.results_election r
-                WHERE r.tenant_id = $1 AND r.election_event_id = $2
+                WHERE r.tenant_id = $1
                 UNION ALL
-                SELECT r.results_event_id, r.documents
+                SELECT r.election_event_id, r.results_event_id, r.documents
                 FROM sequent_backend.results_election_area r
-                WHERE r.tenant_id = $1 AND r.election_event_id = $2
+                WHERE r.tenant_id = $1
                 UNION ALL
-                SELECT r.results_event_id, r.documents
+                SELECT r.election_event_id, r.results_event_id, r.documents
                 FROM sequent_backend.results_contest r
-                WHERE r.tenant_id = $1 AND r.election_event_id = $2
+                WHERE r.tenant_id = $1
                 UNION ALL
-                SELECT r.results_event_id, r.documents
+                SELECT r.election_event_id, r.results_event_id, r.documents
                 FROM sequent_backend.results_area_contest r
-                WHERE r.tenant_id = $1 AND r.election_event_id = $2
+                WHERE r.tenant_id = $1
                 UNION ALL
-                SELECT e.id, e.documents
+                SELECT e.election_event_id, e.id, e.documents
                 FROM sequent_backend.results_event e
-                WHERE e.tenant_id = $1 AND e.election_event_id = $2
+                WHERE e.tenant_id = $1
             ),
             results_events AS (
-                SELECT l.results_event_id AS id
+                SELECT l.election_event_id, l.results_event_id
                 FROM listed l
-                WHERE EXISTS (
-                    SELECT 1
-                    FROM jsonb_each_text(
-                        CASE WHEN jsonb_typeof(l.documents) = 'object'
-                            THEN l.documents ELSE '{}'::jsonb END
-                    ) f
-                    WHERE f.value IN (SELECT t.id FROM subject_text t)
-                )
+                WHERE l.results_event_id IS NOT NULL
+                    AND EXISTS (
+                        SELECT 1
+                        FROM jsonb_each_text(
+                            CASE WHEN jsonb_typeof(l.documents) = 'object'
+                                THEN l.documents ELSE '{}'::jsonb END
+                        ) f
+                        WHERE f.value IN (SELECT t.id FROM subject_text t)
+                    )
                 UNION
-                SELECT h.results_event_id
+                SELECT h.election_event_id, h.results_event_id
                 FROM sequent_backend.signing_tally_hold h
-                WHERE h.tenant_id = $1 AND h.election_event_id = $2
+                WHERE h.tenant_id = $1
                     AND h.base_document_id IN (SELECT s.id FROM subject s)
                 UNION
-                SELECT rr.results_event_id
+                SELECT rr.election_event_id, rr.results_event_id
                 FROM sequent_backend.signing_report_release rr
-                WHERE rr.tenant_id = $1 AND rr.election_event_id = $2
+                WHERE rr.tenant_id = $1
                     AND rr.results_event_id IS NOT NULL
                     AND (
                         rr.document_id IN (SELECT s.id FROM subject s)
                         OR rr.released_document_id IN (SELECT s.id FROM subject s)
                     )
                 UNION
-                SELECT d.results_event_id
+                SELECT d.election_event_id, d.results_event_id
                 FROM sequent_backend.tally_document_provenance d
-                WHERE d.tenant_id = $1 AND d.election_event_id = $2
+                WHERE d.tenant_id = $1
                     AND d.document_id IN (SELECT s.id FROM subject s)
-            ),
-            bound AS (
-                SELECT p.tally_session_id, p.results_event_id, p.created_at
-                FROM sequent_backend.tally_results_provenance p
-                WHERE p.tenant_id = $1 AND p.election_event_id = $2
-                    AND p.results_event_id IN (SELECT r.id FROM results_events r)
-                UNION ALL
-                SELECT p.tally_session_id, p.results_event_id, p.created_at
+                UNION
+                SELECT i.election_event_id, i.results_event_id
                 FROM sequent_backend.election_initialization i
-                JOIN sequent_backend.tally_results_provenance p
-                    ON p.tenant_id = i.tenant_id
-                    AND p.election_event_id = i.election_event_id
-                    AND p.results_event_id = i.results_event_id
-                    AND p.tally_session_id = i.tally_session_id
-                WHERE i.tenant_id = $1 AND i.election_event_id = $2
+                WHERE i.tenant_id = $1
+                    AND i.results_event_id IS NOT NULL
                     AND i.document_id IN (SELECT s.id FROM subject s)
-                UNION ALL
-                SELECT p.tally_session_id, p.results_event_id, p.created_at
+                UNION
+                SELECT rs.election_event_id, rs.results_event_id
                 FROM sequent_backend.rendered_document_source rs
-                JOIN sequent_backend.tally_results_provenance p
-                    ON p.tenant_id = rs.tenant_id
-                    AND p.election_event_id = rs.election_event_id
-                    AND p.results_event_id = rs.results_event_id
-                    AND p.tally_session_id = rs.tally_session_id
-                WHERE rs.tenant_id = $1 AND rs.election_event_id = $2
-                    AND rs.document_id = $3
+                WHERE rs.tenant_id = $1 AND rs.document_id = $2
+                    AND rs.results_event_id IS NOT NULL
             )
-            SELECT b.tally_session_id, b.results_event_id,
-                max(b.created_at) AS created_at
-            FROM bound b
-            GROUP BY b.tally_session_id, b.results_event_id
-            ORDER BY max(b.created_at) DESC, b.results_event_id
+            SELECT r.election_event_id, r.results_event_id, p.tally_session_id
+            FROM results_events r
+            LEFT JOIN sequent_backend.tally_results_provenance p
+                ON p.tenant_id = $1
+                AND p.election_event_id = r.election_event_id
+                AND p.results_event_id = r.results_event_id
+            ORDER BY r.election_event_id, r.results_event_id
             "#,
         )
         .await?;
     let rows = hasura_transaction
-        .query(&statement, &[&tenant, &event, &document])
+        .query(&statement, &[&tenant, &document])
         .await
         .map_err(|err| anyhow!("Error reading the document's tallies: {err}"))?;
     rows.into_iter()
-        .map(|row| -> Result<TallyBinding> {
-            let tally_session_id: Uuid = row.try_get("tally_session_id")?;
-            let results_event_id: Uuid = row.try_get("results_event_id")?;
-            Ok(TallyBinding {
-                tally_session_id: tally_session_id.to_string(),
-                results_event_id: results_event_id.to_string(),
+        .map(|row| -> Result<ListedResultsEvent> {
+            Ok(ListedResultsEvent {
+                election_event_id: row.try_get("election_event_id")?,
+                results_event_id: row.try_get("results_event_id")?,
+                tally_session_id: row.try_get("tally_session_id")?,
             })
         })
         .collect()
@@ -550,6 +586,12 @@ mod tests {
     const RESULTS: &str = "3d2a9c41-7b6e-4f10-8c5d-2e9f1a0b6c70";
     const OLDER: &str = "9e4b7d20-1c3a-4f5e-a6b8-5d0c2f7e9a40";
     const UNRECORDED: &str = "5a1f0e3d-2c4b-4a69-8d7e-6f5b4c3a2d10";
+    const EVENT: &str = "8c2e4a61-3b5d-4f7a-9e1c-2d4b6a8f0c50";
+    const OTHER_EVENT: &str = "1d3f5b72-4c6e-4a8b-8f2d-3e5c7b9a1d60";
+
+    fn uuid(id: &str) -> Uuid {
+        Uuid::parse_str(id).expect("a UUID")
+    }
 
     fn binding(session: &str, results: &str) -> TallyBinding {
         TallyBinding {
@@ -558,30 +600,47 @@ mod tests {
         }
     }
 
+    /// A results event of EVENT that lists the document, recorded for
+    /// `session` (none for a legacy one).
+    fn listed(results: &str, session: Option<&str>) -> ListedResultsEvent {
+        listed_in(EVENT, results, session)
+    }
+
+    fn listed_in(event: &str, results: &str, session: Option<&str>) -> ListedResultsEvent {
+        ListedResultsEvent {
+            election_event_id: uuid(event),
+            results_event_id: uuid(results),
+            tally_session_id: session.map(uuid),
+        }
+    }
+
+    const POLICIES: [LegacyTallyPolicy; 2] = [
+        LegacyTallyPolicy::DefaultPdfOptions,
+        LegacyTallyPolicy::RefuseRequestedSession,
+    ];
+
     #[test]
     fn no_requested_session_renders_without_one() {
-        for policy in [
-            LegacyTallyPolicy::DefaultPdfOptions,
-            LegacyTallyPolicy::RefuseRequestedSession,
-        ] {
-            assert_eq!(bound_tally(None, &[], policy), Ok(None));
-            assert_eq!(
-                bound_tally(None, &[binding(SESSION, RESULTS)], policy),
-                Ok(None)
-            );
+        for policy in POLICIES {
+            assert_eq!(bound_tally(None, Some(EVENT), &[], policy), Ok(None));
+            assert_eq!(bound_tally(None, None, &[], policy), Ok(None));
+            let own = [listed(RESULTS, Some(SESSION))];
+            assert_eq!(bound_tally(None, Some(EVENT), &own, policy), Ok(None));
         }
     }
 
     #[test]
-    fn the_documents_own_session_is_bound_with_its_newest_results() {
-        let derived = vec![
-            binding(OTHER, OLDER),
-            binding(SESSION, RESULTS),
-            binding(SESSION, OLDER),
-        ];
+    fn the_documents_own_session_is_bound_with_its_own_results() {
+        // The same results event, listed by several rows, agrees.
+        let own = vec![listed(RESULTS, Some(SESSION)); 2];
         for requested in [SESSION.to_string(), SESSION.to_uppercase()] {
             assert_eq!(
-                bound_tally(Some(requested.as_str()), &derived, LEGACY_TALLY_POLICY),
+                bound_tally(
+                    Some(requested.as_str()),
+                    Some(EVENT),
+                    &own,
+                    LEGACY_TALLY_POLICY
+                ),
                 Ok(Some(binding(SESSION, RESULTS)))
             );
         }
@@ -589,40 +648,95 @@ mod tests {
 
     #[test]
     fn a_session_that_is_not_the_documents_is_refused() {
-        for policy in [
-            LegacyTallyPolicy::DefaultPdfOptions,
-            LegacyTallyPolicy::RefuseRequestedSession,
-        ] {
+        let own = [listed(RESULTS, Some(SESSION))];
+        for policy in POLICIES {
             assert_eq!(
-                bound_tally(Some(OTHER), &[binding(SESSION, RESULTS)], policy),
+                bound_tally(Some(OTHER), Some(EVENT), &own, policy),
                 Err(TallyBindingError::NotTheDocuments(OTHER.to_string()))
             );
         }
     }
 
     #[test]
+    fn a_document_two_results_events_list_is_refused() {
+        // Two results events of one session, or of two sessions, and one
+        // listed both with and without its session.
+        let own = listed(RESULTS, Some(SESSION));
+        for listed_twice in [
+            [own.clone(), listed(OLDER, Some(SESSION))],
+            [own.clone(), listed(OLDER, Some(OTHER))],
+            [own.clone(), listed(UNRECORDED, None)],
+        ] {
+            for requested in [None, Some(SESSION), Some(OTHER)] {
+                for policy in POLICIES {
+                    assert_eq!(
+                        bound_tally(requested, Some(EVENT), &listed_twice, policy),
+                        Err(TallyBindingError::ManyResultsEvents),
+                        "{requested:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn results_outside_the_documents_event_are_refused() {
+        let own = [listed(RESULTS, Some(SESSION))];
+        let elsewhere = [listed_in(OTHER_EVENT, RESULTS, Some(SESSION))];
+        let both = [
+            listed(RESULTS, Some(SESSION)),
+            listed_in(OTHER_EVENT, RESULTS, Some(SESSION)),
+        ];
+        for (document_event, rows) in [
+            (Some(EVENT), &elsewhere[..]),
+            (None, &elsewhere[..]),
+            (None, &own[..]),
+            (Some("not-a-uuid"), &own[..]),
+            (Some(EVENT), &both[..]),
+        ] {
+            for requested in [None, Some(SESSION)] {
+                assert_eq!(
+                    bound_tally(requested, document_event, rows, LEGACY_TALLY_POLICY),
+                    Err(TallyBindingError::NotTheDocumentsEvent),
+                    "{document_event:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_legacy_document_follows_the_policy() {
         assert_eq!(LEGACY_TALLY_POLICY, LegacyTallyPolicy::DefaultPdfOptions);
-        assert_eq!(
-            bound_tally(Some(SESSION), &[], LegacyTallyPolicy::DefaultPdfOptions),
-            Ok(None)
-        );
-        assert_eq!(
-            bound_tally(
-                Some(SESSION),
-                &[],
-                LegacyTallyPolicy::RefuseRequestedSession
-            ),
-            Err(TallyBindingError::NotTheDocuments(SESSION.to_string()))
-        );
+        // No results event lists it, or the one that does has no recorded
+        // tally session.
+        for legacy in [vec![], vec![listed(UNRECORDED, None)]] {
+            assert_eq!(
+                bound_tally(
+                    Some(SESSION),
+                    Some(EVENT),
+                    &legacy,
+                    LegacyTallyPolicy::DefaultPdfOptions
+                ),
+                Ok(None)
+            );
+            assert_eq!(
+                bound_tally(
+                    Some(SESSION),
+                    Some(EVENT),
+                    &legacy,
+                    LegacyTallyPolicy::RefuseRequestedSession
+                ),
+                Err(TallyBindingError::NotTheDocuments(SESSION.to_string()))
+            );
+        }
     }
 
     #[test]
     fn a_session_id_that_is_no_uuid_is_refused() {
         for requested in ["tally-session", "", "not-a-uuid"] {
-            for derived in [vec![], vec![binding(SESSION, RESULTS)]] {
+            for rows in [vec![], vec![listed(RESULTS, Some(SESSION))]] {
                 assert_eq!(
-                    bound_tally(Some(requested), &derived, LEGACY_TALLY_POLICY),
+                    bound_tally(Some(requested), Some(EVENT), &rows, LEGACY_TALLY_POLICY),
                     Err(TallyBindingError::InvalidId),
                     "{requested}"
                 );
@@ -639,6 +753,14 @@ mod tests {
         assert_eq!(
             TallyBindingError::NotTheDocuments(SESSION.to_string()).to_string(),
             format!("Tally session {SESSION} is not the document's")
+        );
+        assert_eq!(
+            TallyBindingError::NotTheDocumentsEvent.to_string(),
+            "The document's results are not of its election event"
+        );
+        assert_eq!(
+            TallyBindingError::ManyResultsEvents.to_string(),
+            "The document is listed by more than one results event"
         );
     }
 
