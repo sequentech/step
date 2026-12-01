@@ -1072,27 +1072,23 @@ impl EventDatabases {
         let tenant = canonical_uuid(tenant_id)?;
         let pool = format!("{TENANT_POOL_PREFIX}{tenant}");
         let client = self.locked_client().await?;
+        // Unregistered: a database may still exist under the derived name
+        // (created before its registration), unless that name can't exist.
         let database = match self.tenant(&tenant).await? {
-            Some(entry) => entry.database_name,
-            // Unregistered: a database may still exist under the derived name
-            // (created before its registration), unless that name can't exist.
-            None => match self.tenant_database_name(&tenant) {
-                Ok(name) => name,
-                Err(_) => {
-                    Self::release(client).await;
-                    return Ok(());
-                }
-            },
+            Some(entry) => Some(entry.database_name),
+            None => self.tenant_database_name(&tenant).ok(),
         };
         self.act_as_owner(&client).await?;
         self.forget(&pool);
-        client
-            .batch_execute(&format!(
-                "DROP DATABASE IF EXISTS {} WITH (FORCE)",
-                quote_identifier(&database)
-            ))
-            .await
-            .with_context(|| format!("Error dropping database {database}"))?;
+        if let Some(database) = &database {
+            client
+                .batch_execute(&format!(
+                    "DROP DATABASE IF EXISTS {} WITH (FORCE)",
+                    quote_identifier(database)
+                ))
+                .await
+                .with_context(|| format!("Error dropping database {database}"))?;
+        }
         client
             .execute(
                 "DELETE FROM electoral_log_tenants WHERE tenant_id = $1::text::uuid",
