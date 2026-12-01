@@ -11,7 +11,9 @@ use crate::test_claims::Claims;
 use rocket::http::Status;
 use sequent_core::types::permissions::Permissions;
 use serde_json::{json, Value};
-use windmill::postgres::rendered_document_source;
+use tokio_postgres::error::SqlState;
+use windmill::postgres::tally_provenance::{self, TallyDocumentProvenance};
+use windmill::postgres::{document as documents, rendered_document_source};
 
 fn reader(event: &Event, permissions: &[Permissions]) -> Claims {
     Claims::new(&event.tenant_id, "document-reader").roles(permissions)
@@ -576,26 +578,162 @@ async fn a_tally_archive_of_unlabelled_posts_stays_available_to_every_admin() {
     assert_open_to_all(&services, &event, &archive).await;
 }
 
+/// A tally of the Post labelled "north", as the tally worker records it: its
+/// results event lists its archive, and its SQLite (a file no results row
+/// lists) is recorded as a file of that results event. Returns the tally
+/// session, the results event, the archive and the SQLite.
+async fn north_tally_files(
+    services: &Services,
+    event: &Event,
+    north: &str,
+) -> (String, String, String, String) {
+    let session = event
+        .tally_session(&services.hasura, &[north.to_string()], "SUCCESS")
+        .await;
+    let archive = document(services, event, None).await;
+    let sqlite = document(services, event, None).await;
+    let results = event
+        .results_event(&services.hasura, json!({"tar_gz_pdfs": archive}))
+        .await;
+    event
+        .tally_results(
+            &services.hasura,
+            &results,
+            &session,
+            &[north.to_string()],
+        )
+        .await;
+    assert_eq!(
+        event
+            .tally_file(&services.hasura, &sqlite, &results, &session)
+            .await,
+        TallyDocumentProvenance::Recorded
+    );
+    (session, results, archive, sqlite)
+}
+
+/// The Posts `id` is a document of, as the access check reads them.
+async fn posts_of(services: &Services, event: &Event, id: &str) -> Vec<String> {
+    let mut db = services.hasura.get().await.expect("a connection");
+    let tx = db.transaction().await.expect("a transaction");
+    documents::get_document_election_ids(
+        &tx,
+        &event.tenant_id,
+        &event.election_event_id,
+        id,
+    )
+    .await
+    .expect("the document's Posts")
+}
+
+/// Asserts that each of `files` is a document of the Post `north` (labelled
+/// "north") only.
+async fn assert_files_of(
+    services: &Services,
+    event: &Event,
+    files: &[&str],
+    north: &str,
+) {
+    for id in files {
+        assert_eq!(
+            posts_of(services, event, id).await,
+            vec![north.to_string()]
+        );
+        assert_north_only(services, event, id).await;
+    }
+}
+
 /// A tally's archive whose Post has no results row, and the tally
-/// execution's own files (its SQLite and XLSX), are documents of the tally
-/// session's Posts.
+/// execution's own files (its SQLite and XLSX), are documents of the Posts
+/// the tally worker recorded the tally counted.
 #[rocket::async_test]
 async fn a_tally_executions_files_need_the_labels_of_its_sessions_posts() {
     let services = Services::on_test_database().await;
     let event = rows::event(&services.hasura).await;
     let north = event.labelled_election(&services.hasura, "north").await;
     event.labelled_election(&services.hasura, "south").await;
+    let (_, _, archive, sqlite) =
+        north_tally_files(&services, &event, &north).await;
+
+    for id in [&archive, &sqlite] {
+        assert_north_only(&services, &event, id).await;
+    }
+}
+
+// The tally session and execution rows are editable by admin-user, so what
+// they say about a tally's files neither grants access to them nor changes
+// their Posts.
+
+/// Clearing the tally session's elections, or the execution's results
+/// event and files, or making another session's execution list the files,
+/// leaves a recorded tally's files with their Post.
+#[rocket::async_test]
+async fn edited_tally_rows_neither_open_nor_change_a_tally_files_posts() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let north = event.labelled_election(&services.hasura, "north").await;
+    let south = event.labelled_election(&services.hasura, "south").await;
+    let (session, results, archive, sqlite) =
+        north_tally_files(&services, &event, &north).await;
+    let other_session = event
+        .tally_session(&services.hasura, &[south.clone()], "SUCCESS")
+        .await;
+    let files = [archive.as_str(), sqlite.as_str()];
+
+    rows::execute(
+        &services.hasura,
+        "UPDATE sequent_backend.tally_session SET election_ids = '{}'
+         WHERE id = $1",
+        &[&uuid_of(&session)],
+    )
+    .await;
+    assert_files_of(&services, &event, &files, &north).await;
+    rows::execute(
+        &services.hasura,
+        "UPDATE sequent_backend.tally_session_execution
+         SET results_event_id = NULL, documents = '{}'
+         WHERE tally_session_id = $1",
+        &[&uuid_of(&session)],
+    )
+    .await;
+    assert_files_of(&services, &event, &files, &north).await;
+    rows::execute(
+        &services.hasura,
+        "UPDATE sequent_backend.tally_session_execution
+         SET results_event_id = $2, documents = $3
+         WHERE tally_session_id = $1",
+        &[
+            &uuid_of(&other_session),
+            &uuid_of(&results),
+            &json!({"sqlite": sqlite, "tar_gz_pdfs": archive}),
+        ],
+    )
+    .await;
+    assert_files_of(&services, &event, &files, &north).await;
+}
+
+/// A legacy tally file (its tally recorded no provenance) is a document of
+/// the Posts that the server-written rows give it, never of those its
+/// session or execution rows name: an archive its results event lists
+/// keeps its results' Post, and a SQLite that only an execution lists is a
+/// document of no Post, as an unlisted document is
+/// (`LegacyTallyPolicy`).
+#[rocket::async_test]
+async fn a_legacy_tally_file_gets_its_posts_only_from_server_rows() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let north = event.labelled_election(&services.hasura, "north").await;
+    event.labelled_election(&services.hasura, "south").await;
     let session = event
-        .tally_session(
-            &services.hasura,
-            std::slice::from_ref(&north),
-            "SUCCESS",
-        )
+        .tally_session(&services.hasura, &[north.clone()], "SUCCESS")
         .await;
     let archive = document(&services, &event, None).await;
     let sqlite = document(&services, &event, None).await;
     let results = event
         .results_event(&services.hasura, json!({"tar_gz_pdfs": archive}))
+        .await;
+    event
+        .results_election(&services.hasura, &results, &north, json!({}))
         .await;
     rows::execute(
         &services.hasura,
@@ -609,10 +747,76 @@ async fn a_tally_executions_files_need_the_labels_of_its_sessions_posts() {
         ],
     )
     .await;
+    // The tally worker records nothing for a file of a legacy results event.
+    assert_eq!(
+        event
+            .tally_file(&services.hasura, &sqlite, &results, &session)
+            .await,
+        TallyDocumentProvenance::Legacy
+    );
 
-    for id in [&archive, &sqlite] {
-        assert_north_only(&services, &event, id).await;
+    assert_north_only(&services, &event, &archive).await;
+    assert!(posts_of(&services, &event, &sqlite).await.is_empty());
+    assert_open_to_all(&services, &event, &sqlite).await;
+}
+
+/// The tally's records are never updated, and are deleted only with what
+/// they describe.
+#[rocket::async_test]
+async fn a_tallys_provenance_is_neither_updated_nor_deleted() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let north = event.labelled_election(&services.hasura, "north").await;
+    let south = event.labelled_election(&services.hasura, "south").await;
+    let (_, results, archive, sqlite) =
+        north_tally_files(&services, &event, &north).await;
+    let other_results = event.results_event(&services.hasura, json!({})).await;
+    let db = services.hasura.get().await.expect("a connection");
+
+    for (sql, id, value) in [
+        (
+            "UPDATE sequent_backend.tally_results_provenance
+             SET election_ids = ARRAY[$2::uuid] WHERE results_event_id = $1",
+            &results,
+            &south,
+        ),
+        (
+            "UPDATE sequent_backend.tally_results_provenance
+             SET tally_session_id = $2 WHERE results_event_id = $1",
+            &results,
+            &south,
+        ),
+        (
+            "UPDATE sequent_backend.tally_document_provenance
+             SET results_event_id = $2 WHERE document_id = $1",
+            &sqlite,
+            &other_results,
+        ),
+        (
+            "DELETE FROM sequent_backend.tally_document_provenance
+             WHERE document_id = $1 AND $2::uuid IS NOT NULL",
+            &sqlite,
+            &south,
+        ),
+        (
+            "DELETE FROM sequent_backend.tally_results_provenance
+             WHERE results_event_id = $1 AND $2::uuid IS NOT NULL",
+            &results,
+            &south,
+        ),
+    ] {
+        let error = db
+            .execute(sql, &[&uuid_of(id), &uuid_of(value)])
+            .await
+            .expect_err(sql);
+        assert_eq!(
+            error.code(),
+            Some(&SqlState::INTEGRITY_CONSTRAINT_VIOLATION),
+            "{sql}: {error}"
+        );
     }
+    let files = [archive.as_str(), sqlite.as_str()];
+    assert_files_of(&services, &event, &files, &north).await;
 }
 
 /// A document of the event that no tally or Post lists is answered as
@@ -671,8 +875,8 @@ async fn a_receipt_a_posts_results_list_is_still_not_found() {
 // worker's own function. Every row is a synthetic fixture.
 
 /// An HTML report of a tally of `election_id`, as the tally stores it: the
-/// results of the tally session's execution list it. Returns the report and
-/// the tally session.
+/// Post's results list it, and the tally worker records the results event
+/// as its tally session's. Returns the report and the tally session.
 async fn tally_report(
     services: &Services,
     event: &Event,
@@ -693,14 +897,14 @@ async fn tally_report(
             json!({"html": html}),
         )
         .await;
-    rows::execute(
-        &services.hasura,
-        "UPDATE sequent_backend.tally_session_execution
-         SET results_event_id = $2
-         WHERE tally_session_id = $1",
-        &[&uuid_of(&session), &uuid_of(&results)],
-    )
-    .await;
+    event
+        .tally_results(
+            &services.hasura,
+            &results,
+            &session,
+            &[election_id.to_string()],
+        )
+        .await;
     (html, session)
 }
 
@@ -741,15 +945,31 @@ async fn render_and_complete(
         &[&uuid_of(pdf), &uuid_of(&event.tenant_id), &uuid_of(event_id)],
     )
     .await;
+    let source = kwargs["document_id"].as_str().expect("a source");
     let mut db = services.hasura.get().await.expect("a connection");
     let tx = db.transaction().await.expect("a transaction");
+    // The worker binds the queued tally again, from the tally's records.
+    let derived = tally_provenance::get_document_tally_bindings(
+        &tx,
+        &event.tenant_id,
+        event_id,
+        source,
+    )
+    .await
+    .expect("the report's tallies");
+    let tally = tally_provenance::bound_tally(
+        kwargs["tally_session_id"].as_str(),
+        &derived,
+        tally_provenance::LEGACY_TALLY_POLICY,
+    )
+    .expect("the queued tally is the report's");
     rendered_document_source::record_rendered_document_source(
         &tx,
         &event.tenant_id,
         event_id,
         pdf,
-        kwargs["document_id"].as_str().expect("a source"),
-        kwargs["tally_session_id"].as_str(),
+        source,
+        tally.as_ref(),
     )
     .await
     .expect("the PDF's source is recorded");

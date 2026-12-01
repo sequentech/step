@@ -212,19 +212,27 @@ pub async fn get_document(
 /// that only the server writes and that reference the document: the results of
 /// a Post (and of its countries and contests), the signing requests and their
 /// PDF revisions, released and held reports, and the initialization record.
-/// A tally's archive (`results_event.documents`, such as `tar_gz_pdfs`, or
-/// `tally_session_execution.documents`) holds every Post of that tally, so it
-/// counts as a document of each: the Posts of its results and of its tally
-/// session, so a Post with no results row still counts.
+/// A tally's archive (`results_event.documents`, such as `tar_gz_pdfs`) and
+/// the tally's own files (its SQLite and XLSX, recorded by the tally worker
+/// in `tally_document_provenance`) hold every Post of that tally, so they
+/// count as documents of each: the Posts of its results and those the tally
+/// worker recorded it counted (`tally_results_provenance`), so a Post with
+/// no results row still counts.
 ///
 /// A PDF rendered from a document (`rendered_document_source`, which only
 /// the render worker writes) is a document of its source's Posts: those the
 /// source is a document of now, and those it was when it was rendered.
 ///
 /// Every row is of `tenant_id` and `election_event_id`, which are the
-/// document's own, never a request's. Empty for a document of the tenant, or
-/// of the event that no tally or Post lists. The document's editable name,
-/// labels and annotations never count: an admin may change them.
+/// document's own, never a request's, except the records of the document
+/// itself (its tally file and rendered source rows): those count in any
+/// event of the tenant, so a document moved to another event keeps Posts
+/// that are no elections of it, and the check fails closed. Empty for a
+/// document of the tenant, or of the event that no tally or Post lists.
+/// The document's editable name, labels and annotations never count, nor
+/// does any tally session or execution row: an admin may change them. A
+/// legacy tally file that only those rows list is a document of no Post
+/// (see `tally_provenance::LegacyTallyPolicy`).
 #[instrument(err, skip(hasura_transaction))]
 pub async fn get_document_election_ids(
     hasura_transaction: &Transaction<'_>,
@@ -281,21 +289,11 @@ pub async fn get_document_election_ids(
                         WHERE f.value IN (SELECT t.id FROM subject_text t)
                     )
             ),
-            tally_execution AS (
-                SELECT x.tally_session_id
-                FROM sequent_backend.tally_session_execution x
-                WHERE x.tenant_id = $1 AND x.election_event_id = $2
-                    AND (
-                        x.results_event_id IN (SELECT a.id FROM tally_archive a)
-                        OR EXISTS (
-                            SELECT 1
-                            FROM jsonb_each_text(
-                                CASE WHEN jsonb_typeof(x.documents) = 'object'
-                                    THEN x.documents ELSE '{}'::jsonb END
-                            ) f
-                            WHERE f.value IN (SELECT t.id FROM subject_text t)
-                        )
-                    )
+            tally_file AS (
+                SELECT d.tenant_id, d.election_event_id, d.results_event_id
+                FROM sequent_backend.tally_document_provenance d
+                WHERE d.tenant_id = $1
+                    AND d.document_id IN (SELECT s.id FROM subject s)
             )
             SELECT DISTINCT found.election_id
             FROM (
@@ -351,15 +349,27 @@ pub async fn get_document_election_ids(
                 WHERE r.tenant_id = $1 AND r.election_event_id = $2
                     AND r.results_event_id IN (SELECT a.id FROM tally_archive a)
                 UNION ALL
-                SELECT unnest(s.election_ids) AS election_id
-                FROM sequent_backend.tally_session s
-                WHERE s.tenant_id = $1 AND s.election_event_id = $2
-                    AND s.id IN (SELECT t.tally_session_id FROM tally_execution t)
+                SELECT r.election_id
+                FROM sequent_backend.results_election r
+                JOIN tally_file f
+                    ON r.tenant_id = f.tenant_id
+                    AND r.election_event_id = f.election_event_id
+                    AND r.results_event_id = f.results_event_id
+                UNION ALL
+                SELECT unnest(p.election_ids) AS election_id
+                FROM sequent_backend.tally_results_provenance p
+                WHERE (
+                        p.tenant_id = $1 AND p.election_event_id = $2
+                        AND p.results_event_id IN (SELECT a.id FROM tally_archive a)
+                    )
+                    OR (p.tenant_id, p.election_event_id, p.results_event_id) IN (
+                        SELECT f.tenant_id, f.election_event_id, f.results_event_id
+                        FROM tally_file f
+                    )
                 UNION ALL
                 SELECT unnest(rs.election_ids) AS election_id
                 FROM sequent_backend.rendered_document_source rs
-                WHERE rs.tenant_id = $1 AND rs.election_event_id = $2
-                    AND rs.document_id = $3
+                WHERE rs.tenant_id = $1 AND rs.document_id = $3
             ) found
             WHERE found.election_id IS NOT NULL
             "#,

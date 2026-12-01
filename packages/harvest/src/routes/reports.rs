@@ -40,10 +40,10 @@ use windmill::postgres::reports::{get_report_by_type, ReportType};
 use windmill::{
     postgres::{
         document::get_document,
-        rendered_document_source::{
-            bound_tally_session, get_document_tally_session_ids,
-        },
         reports::get_report_by_id,
+        tally_provenance::{
+            bound_tally, get_document_tally_bindings, LEGACY_TALLY_POLICY,
+        },
         tally_session::get_tally_session_by_id_if_exist,
     },
     services::reports::template_renderer::{
@@ -140,14 +140,17 @@ pub async fn render_document_pdf(
         ));
     };
 
-    // A tally session gives the render its PDF options only when the rows
-    // the server wrote for the document's tally bind the document to it:
-    // any other session is refused before a task row is written.
+    // A tally session gives the render its PDF options only when the tally
+    // worker recorded the document as one of that session's results: any
+    // other session is refused before a task row is written. No tally
+    // session or execution row is read (admin-user may edit them); a legacy
+    // document, which no recorded tally lists, follows LEGACY_TALLY_POLICY:
+    // it is rendered with the default options and the session is not sent.
     let tally_session_id = match input.tally_session_id.as_deref() {
         None => None,
         Some(requested) => {
             let derived = match event_id.as_deref() {
-                Some(event_id) => get_document_tally_session_ids(
+                Some(event_id) => get_document_tally_bindings(
                     &hasura_transaction,
                     &claims.hasura_claims.tenant_id,
                     event_id,
@@ -162,8 +165,9 @@ pub async fn render_document_pdf(
                 })?,
                 None => Vec::new(),
             };
-            bound_tally_session(Some(requested), &derived)
+            bound_tally(Some(requested), &derived, LEGACY_TALLY_POLICY)
                 .map_err(|error| (Status::BadRequest, error.to_string()))?
+                .map(|tally| tally.tally_session_id)
         }
     };
 

@@ -17,6 +17,7 @@ use crate::test_claims::Claims;
 use rocket::http::Status;
 use sequent_core::types::permissions::Permissions;
 use serde_json::{json, Value};
+use windmill::postgres::tally_provenance::{self, TallyBinding};
 use windmill::services::electoral_log::VoterSecretAttributeAction;
 
 const USER_ID: &str = "report-admin";
@@ -60,13 +61,14 @@ fn uuid_of(id: &str) -> uuid::Uuid {
 }
 
 /// An HTML report of a tally of `election_id`, as the tally stores it: the
-/// results of the tally session's execution list it. Returns the report and
-/// the tally session.
-async fn tally_html(
+/// Post's results list it, and the tally worker records the results event
+/// as its tally session's. Returns the report, the tally session and the
+/// results event.
+async fn tally_results_html(
     services: &Services,
     event: &Event,
     election_id: &str,
-) -> (String, String) {
+) -> (String, String, String) {
     let session = event
         .tally_session(&services.hasura, &[election_id.to_string()], "SUCCESS")
         .await;
@@ -80,14 +82,25 @@ async fn tally_html(
             json!({"html": html}),
         )
         .await;
-    rows::execute(
-        &services.hasura,
-        "UPDATE sequent_backend.tally_session_execution
-         SET results_event_id = $2
-         WHERE tally_session_id = $1",
-        &[&uuid_of(&session), &uuid_of(&results)],
-    )
-    .await;
+    event
+        .tally_results(
+            &services.hasura,
+            &results,
+            &session,
+            &[election_id.to_string()],
+        )
+        .await;
+    (html, session, results)
+}
+
+/// [`tally_results_html`] without its results event.
+async fn tally_html(
+    services: &Services,
+    event: &Event,
+    election_id: &str,
+) -> (String, String) {
+    let (html, session, _) =
+        tally_results_html(services, event, election_id).await;
     (html, session)
 }
 
@@ -153,7 +166,6 @@ async fn a_render_with_a_tally_session_that_is_not_the_reports_is_refused() {
     let (html, _) = tally_html(&services, &event, &first).await;
     let (_, other_session) = tally_html(&services, &event, &second).await;
     let unlisted = html_document(&services, &event).await;
-    let (_, unlisted_session) = tally_html(&services, &event, &first).await;
 
     for (body, expected) in [
         (
@@ -165,12 +177,8 @@ async fn a_render_with_a_tally_session_that_is_not_the_reports_is_refused() {
             "Invalid tally session id".to_string(),
         ),
         (
-            render_request_in(&event, &unlisted, &unlisted_session),
-            format!("Tally session {unlisted_session} is not the document's"),
-        ),
-        (
-            json!({"document_id": unlisted, "tally_session_id": other_session}),
-            format!("Tally session {other_session} is not the document's"),
+            render_request_in(&event, &unlisted, "tally-session"),
+            "Invalid tally session id".to_string(),
         ),
     ] {
         let response = post(
@@ -185,21 +193,171 @@ async fn a_render_with_a_tally_session_that_is_not_the_reports_is_refused() {
     assert!(services.ledger.tasks().is_empty());
     assert!(services.tasks.sent().is_empty());
 
-    // A report no tally lists is rendered without a tally's options.
-    let (status, body) = json(
-        post(
-            &client,
-            "/render-document-pdf",
-            &reader(&event, &[Permissions::REPORT_READ]),
-            &render_request(&event, &unlisted),
+    // A report no recorded tally lists is rendered without a tally's
+    // options, also when the request names a tally session
+    // (LegacyTallyPolicy::DefaultPdfOptions): the session is not sent.
+    for body in [
+        render_request(&event, &unlisted),
+        render_request_in(&event, &unlisted, &other_session),
+        json!({"document_id": unlisted, "tally_session_id": other_session}),
+    ] {
+        let (status, answer) = json(
+            post(
+                &client,
+                "/render-document-pdf",
+                &reader(&event, &[Permissions::REPORT_READ]),
+                &body,
+            )
+            .await,
         )
-        .await,
+        .await;
+        assert_eq!(status, Status::Ok, "{answer}");
+    }
+    let sent = services.tasks.sent();
+    assert_eq!(sent.len(), 3);
+    for task in &sent {
+        assert!(task.kwargs["tally_session_id"].is_null(), "{}", task.kwargs);
+    }
+}
+
+// The tally session and execution rows are editable by admin-user: what
+// they say never binds a report to a tally session, nor unbinds one. Only
+// the results event the tally worker recorded for its session does.
+
+/// A report keeps its own tally when its session's elections and its
+/// execution's results and files are cleared, and a session whose execution
+/// is made to list the report (or its results) is refused; a report that no
+/// recorded tally lists gets no tally from such an execution either.
+#[rocket::async_test]
+async fn edited_or_fabricated_tally_rows_neither_bind_nor_unbind_a_report() {
+    let services = Services::on_test_database().await;
+    let client = services.client().await;
+    let event = rows::event(&services.hasura).await;
+    let first = event.election(&services.hasura).await;
+    let second = event.election(&services.hasura).await;
+    let (html, session, results) =
+        tally_results_html(&services, &event, &first).await;
+    let (_, other_session) = tally_html(&services, &event, &second).await;
+    let unlisted = html_document(&services, &event).await;
+    rows::execute(
+        &services.hasura,
+        "UPDATE sequent_backend.tally_session SET election_ids = '{}'
+         WHERE id = $1",
+        &[&uuid_of(&session)],
     )
     .await;
-    assert_eq!(status, Status::Ok, "{body}");
-    let sent = services.tasks.sent();
-    assert_eq!(sent.len(), 1);
-    assert!(sent[0].kwargs["tally_session_id"].is_null());
+    rows::execute(
+        &services.hasura,
+        "UPDATE sequent_backend.tally_session_execution
+         SET results_event_id = NULL, documents = '{}'
+         WHERE tally_session_id = $1",
+        &[&uuid_of(&session)],
+    )
+    .await;
+    rows::execute(
+        &services.hasura,
+        "UPDATE sequent_backend.tally_session_execution
+         SET results_event_id = $2, documents = $3
+         WHERE tally_session_id = $1",
+        &[
+            &uuid_of(&other_session),
+            &uuid_of(&results),
+            &json!({"html": html, "sqlite": unlisted}),
+        ],
+    )
+    .await;
+
+    let response = post(
+        &client,
+        "/render-document-pdf",
+        &reader(&event, &[Permissions::REPORT_READ]),
+        &render_request_in(&event, &html, &other_session),
+    )
+    .await;
+    assert_eq!(
+        text(response).await,
+        (
+            Status::BadRequest,
+            format!("Tally session {other_session} is not the document's"),
+        )
+    );
+    assert!(services.tasks.sent().is_empty());
+
+    for (document, requested, queued) in [
+        (&unlisted, &other_session, Value::Null),
+        (&html, &session, json!(session)),
+    ] {
+        let (status, body) = json(
+            post(
+                &client,
+                "/render-document-pdf",
+                &reader(&event, &[Permissions::REPORT_READ]),
+                &render_request_in(&event, document, requested),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, Status::Ok, "{body}");
+        let sent = services.tasks.sent();
+        let kwargs = &sent.last().expect("a queued render").kwargs;
+        assert_eq!(kwargs["document_id"], document.as_str());
+        assert_eq!(kwargs["tally_session_id"], queued);
+    }
+}
+
+/// The archive a render takes its PDF options from is the results event the
+/// tally worker recorded for the report, whatever newer execution of its
+/// session names another results event.
+#[rocket::async_test]
+async fn a_newer_execution_does_not_change_the_results_a_render_uses() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let election = event.election(&services.hasura).await;
+    let (html, session, results) =
+        tally_results_html(&services, &event, &election).await;
+    let other_results = event.results_event(&services.hasura, json!({})).await;
+    rows::execute(
+        &services.hasura,
+        "INSERT INTO sequent_backend.tally_session_execution
+            (tenant_id, election_event_id, tally_session_id,
+             current_message_id, status, results_event_id, documents,
+             created_at)
+         VALUES ($1, $2, $3, 1,
+            '{\"logs\": [], \"trustees\": [], \"elections_status\": []}',
+            $4, $5, now() + interval '1 day')",
+        &[
+            &uuid_of(&event.tenant_id),
+            &uuid_of(&event.election_event_id),
+            &uuid_of(&session),
+            &uuid_of(&other_results),
+            &json!({"html": html}),
+        ],
+    )
+    .await;
+
+    let mut db = services.hasura.get().await.expect("a connection");
+    let tx = db.transaction().await.expect("a transaction");
+    let derived = tally_provenance::get_document_tally_bindings(
+        &tx,
+        &event.tenant_id,
+        &event.election_event_id,
+        &html,
+    )
+    .await
+    .expect("the report's tallies");
+    let own = TallyBinding {
+        tally_session_id: session.clone(),
+        results_event_id: results,
+    };
+    assert_eq!(derived, vec![own.clone()]);
+    assert_eq!(
+        tally_provenance::bound_tally(
+            Some(session.as_str()),
+            &derived,
+            tally_provenance::LEGACY_TALLY_POLICY,
+        ),
+        Ok(Some(own))
+    );
 }
 
 /// A request that leaves the event out queues the PDF in the report's own

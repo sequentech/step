@@ -14,6 +14,9 @@ use crate::postgres::results_contest::insert_results_contests;
 use crate::postgres::results_contest_candidate::insert_results_contest_candidates;
 use crate::postgres::results_election::insert_results_elections;
 use crate::postgres::results_event::insert_results_event;
+use crate::postgres::tally_provenance::{
+    record_tally_document_provenance, record_tally_results_provenance, TallyDocumentProvenance,
+};
 use crate::services::ceremonies::result_documents::save_result_documents;
 use crate::services::documents::upload_and_return_document;
 use anyhow::{anyhow, Context, Result};
@@ -31,7 +34,7 @@ use std::cmp;
 use std::path::PathBuf;
 use tempfile::{NamedTempFile, TempPath};
 use tracing::info;
-use tracing::{event, instrument, Level};
+use tracing::{event, instrument, warn, Level};
 use uuid::Uuid;
 use velvet::cli::state::State;
 use velvet::pipes::generate_db::DATABASE_FILENAME;
@@ -407,6 +410,26 @@ pub async fn process_results_tables(
                 execution_complete,
             )
             .await?;
+            // The results event's tally session and Posts, from this task
+            // and its results, in the transaction that inserted it: the
+            // tally session and execution rows are editable by admin-user.
+            let tallied: Vec<String> = results
+                .iter()
+                .map(|result| result.election_id.clone())
+                .collect();
+            if tallied.is_empty() {
+                warn!("Results event {results_event_id} counts no Post: no provenance recorded");
+            } else {
+                record_tally_results_provenance(
+                    hasura_transaction,
+                    tenant_id,
+                    election_event_id,
+                    &results_event_id,
+                    tally_session_id,
+                    &tallied,
+                )
+                .await?;
+            }
         }
 
         Ok(results_event_id_opt)
@@ -510,6 +533,21 @@ pub async fn populate_results_tables(
             false,
         )
         .await?;
+
+        // The SQLite holds every Post of its results event: it is recorded
+        // as that results event's file, which must be of this tally session.
+        let provenance = record_tally_document_provenance(
+            hasura_transaction,
+            tenant_id,
+            election_event_id,
+            &document_id,
+            results_event_id,
+            tally_session_id,
+        )
+        .await?;
+        if provenance == TallyDocumentProvenance::Legacy {
+            warn!("Results event {results_event_id} has no provenance: its SQLite is not recorded");
+        }
 
         let documents = TallySessionDocuments {
             sqlite: Some(document_id.to_string()),

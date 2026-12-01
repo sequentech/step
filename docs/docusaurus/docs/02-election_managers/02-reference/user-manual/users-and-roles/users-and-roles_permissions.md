@@ -28,6 +28,13 @@ rendered only with its own tally's settings. A user without
 labels gets the reports and archives of Posts without a label, and the documents of the whole event
 that no tally or Post lists.
 
+Which Posts a tally's files belong to, and which tally a report is rendered with, is recorded by the
+server when the tally runs. Editing a tally session or its executions (their elections, results or
+files) changes neither. Tallies run before this release, and imported tallies, have no such record:
+their reports and archives keep the Posts of their results, but a SQLite or XLSX file of such a tally
+that no results list is available as any other document of the event, and their reports are rendered
+with the default PDF settings even when a tally session is chosen.
+
 Tenants created before this change keep the roles they were created with. After upgrading, open
 **Users and Roles** > **Roles**, edit the `trustee` and `admin-lockdown` roles of each tenant, and
 remove the `admin-user` permission from them. Add `document-read` and `document-download` to

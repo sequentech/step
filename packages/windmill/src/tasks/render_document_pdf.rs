@@ -2,12 +2,15 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::postgres::document::get_document;
-use crate::postgres::rendered_document_source::{
-    bound_tally_session, get_document_tally_session_ids, record_rendered_document_source,
+use crate::postgres::rendered_document_source::record_rendered_document_source;
+use crate::postgres::tally_provenance::{
+    bound_tally, get_document_tally_bindings, LEGACY_TALLY_POLICY,
 };
 use crate::services::ceremonies::velvet_tally::generate_initial_state;
 use crate::services::compress::extract_archive_to_temp_dir;
-use crate::services::consolidation::create_transmission_package_service::download_tally_tar_gz_to_file;
+use crate::services::consolidation::create_transmission_package_service::{
+    download_results_event_tar_gz_to_file, download_tally_tar_gz_to_file,
+};
 use crate::services::database::get_hasura_pool;
 use crate::services::documents::{
     get_document_as_temp_file, upload_and_return_document_with_annotations,
@@ -51,6 +54,29 @@ pub async fn get_tally_pdf_config(
         tenant_id,
         &election_event_id,
         &tally_session_id,
+    )
+    .await?;
+
+    let tally_path = extract_archive_to_temp_dir(tar_gz_file.path(), false)?;
+
+    tally_pdf_options(&tally_path.into_path())
+}
+
+/// The PDF options of the tally that created results event
+/// `results_event_id`, from that results event's own archive: never from a
+/// tally session's executions, which admin-user may edit.
+#[instrument(err, skip(hasura_transaction))]
+pub async fn get_results_event_pdf_config(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    results_event_id: &str,
+) -> Result<Option<PrintToPdfOptions>> {
+    let tar_gz_file = download_results_event_tar_gz_to_file(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        results_event_id,
     )
     .await?;
 
@@ -135,25 +161,31 @@ pub async fn render_document_pdf_wrap(
     if document.media_type.as_deref() != Some("text/html") {
         return Err(anyhow!("Document {document_id} is not an HTML document"));
     }
-    // Only a tally session that the server's rows bind the document to
-    // gives the render its options, checked again before anything is read
-    // from that tally.
+    // Only a tally that the tally worker recorded for the document gives
+    // the render its options, checked again before anything is read from
+    // it: the archive of the bound results event, never the tally session's
+    // last execution. A legacy document follows LEGACY_TALLY_POLICY.
     let derived = match event_id.as_deref() {
         Some(event_id) => {
-            get_document_tally_session_ids(&hasura_transaction, &tenant_id, event_id, &source_id)
+            get_document_tally_bindings(&hasura_transaction, &tenant_id, event_id, &source_id)
                 .await?
         }
         None => Vec::new(),
     };
-    let tally_session_id = bound_tally_session(tally_id.as_deref(), &derived)?;
+    let tally = bound_tally(tally_id.as_deref(), &derived, LEGACY_TALLY_POLICY)?;
 
-    let pdf_options = get_tally_pdf_config(
-        &hasura_transaction,
-        &tenant_id,
-        event_id.clone(),
-        tally_session_id.clone(),
-    )
-    .await?;
+    let pdf_options = match (event_id.as_deref(), tally.as_ref()) {
+        (Some(event_id), Some(tally)) => {
+            get_results_event_pdf_config(
+                &hasura_transaction,
+                &tenant_id,
+                event_id,
+                &tally.results_event_id,
+            )
+            .await?
+        }
+        _ => None,
+    };
 
     let mut temp_document = get_document_as_temp_file(&tenant_id, &document).await?;
     temp_document.rewind()?;
@@ -214,7 +246,7 @@ pub async fn render_document_pdf_wrap(
             event_id,
             &output_document_id,
             &source_id,
-            tally_session_id.as_deref(),
+            tally.as_ref(),
         )
         .await?;
     }

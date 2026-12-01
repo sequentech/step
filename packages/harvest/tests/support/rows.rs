@@ -23,6 +23,7 @@ use tokio::runtime::Runtime;
 use tokio_postgres::types::ToSql;
 use uuid::Uuid;
 use voting_crypto::signing::SigningKey;
+use windmill::postgres::tally_provenance;
 use windmill::services::ballot_box::BallotFormat;
 use windmill::services::electoral_log_board::get_event_databases;
 
@@ -600,6 +601,57 @@ impl Event {
         )
         .await;
         id.to_string()
+    }
+
+    /// Records, as the tally worker does in the transaction that inserts
+    /// it, that `results_event_id` was created by a tally of
+    /// `tally_session_id` that counted `election_ids`.
+    pub async fn tally_results(
+        &self,
+        pool: &Pool,
+        results_event_id: &str,
+        tally_session_id: &str,
+        election_ids: &[String],
+    ) {
+        let mut db = pool.get().await.expect("a connection");
+        let tx = db.transaction().await.expect("a transaction");
+        tally_provenance::record_tally_results_provenance(
+            &tx,
+            &self.tenant_id,
+            &self.election_event_id,
+            results_event_id,
+            tally_session_id,
+            election_ids,
+        )
+        .await
+        .expect("the tally's results are recorded");
+        tx.commit().await.expect("the tally commits");
+    }
+
+    /// Records, as the tally worker does when it stores it, that
+    /// `document_id` is a file (an execution's SQLite) of `results_event_id`
+    /// of `tally_session_id`.
+    pub async fn tally_file(
+        &self,
+        pool: &Pool,
+        document_id: &str,
+        results_event_id: &str,
+        tally_session_id: &str,
+    ) -> tally_provenance::TallyDocumentProvenance {
+        let mut db = pool.get().await.expect("a connection");
+        let tx = db.transaction().await.expect("a transaction");
+        let recorded = tally_provenance::record_tally_document_provenance(
+            &tx,
+            &self.tenant_id,
+            &self.election_event_id,
+            document_id,
+            results_event_id,
+            tally_session_id,
+        )
+        .await
+        .expect("the tally's file is recorded");
+        tx.commit().await.expect("the tally commits");
+        recorded
     }
 
     /// The executions recorded for a tally session, oldest first.

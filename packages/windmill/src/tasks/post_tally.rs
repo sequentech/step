@@ -11,9 +11,12 @@ use deadpool_postgres::{Client as DbClient, Transaction as DbTransaction};
 use sequent_core::services::date::ISO8601;
 use sequent_core::temp_path::get_file_size;
 use sequent_core::types::hasura::core::TallySessionExecution;
-use tracing::{info, instrument};
+use tracing::{info, instrument, warn};
 use uuid::Uuid;
 
+use crate::postgres::tally_provenance::{
+    record_derived_tally_document_provenance, TallyDocumentProvenance,
+};
 use crate::postgres::tally_session_execution::get_last_tally_session_execution;
 use crate::postgres::tally_session_execution::insert_tally_session_execution;
 use crate::services::compress::create_archive_from_folder;
@@ -371,6 +374,25 @@ pub async fn post_tally_task_impl(
             .documents
             .ok_or(anyhow!("No documents in tally session execution"))?,
     )?;
+
+    // The new SQLite is a file of the same results event as the one it was
+    // made from, as the tally worker recorded it for this tally session.
+    let previous_sqlite = previous_tally_session_documents
+        .sqlite
+        .clone()
+        .ok_or(anyhow!("No sqlite document in tally session execution"))?;
+    let provenance = record_derived_tally_document_provenance(
+        &hasura_transaction,
+        &tenant_id,
+        &election_event_id,
+        &database_document_id,
+        &previous_sqlite,
+        &tally_session_id,
+    )
+    .await?;
+    if provenance == TallyDocumentProvenance::Legacy {
+        warn!("SQLite {previous_sqlite} has no provenance: its rewrite is not recorded");
+    }
 
     let updated_documents = TallySessionDocuments {
         sqlite: Some(database_document_id.to_string()),
