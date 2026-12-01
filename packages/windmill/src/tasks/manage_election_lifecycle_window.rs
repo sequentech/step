@@ -89,15 +89,33 @@ pub enum WindowDecision {
     },
     /// The window already has the state; the change is recorded as the last.
     AlreadyInState,
-    /// Another change, scheduled for the same time or later, was applied
-    /// last: this one is stale (a retry of an older row) and does nothing.
+    /// Another change that takes precedence was applied last: this one is
+    /// stale (a retry of an older row, or the losing side of a tie) and
+    /// does nothing.
     Superseded(LifecycleWindowChange),
 }
 
-/// Applies `change` to `window` of `status` unless a change scheduled for
-/// the same time or later by another row was applied last. Each election and
-/// window is ordered on its own, by the scheduled time, never by when a task
-/// happened to run. `status` is unchanged when the change is superseded.
+/// Whether `change`, by another row, takes precedence over `last`: it is
+/// scheduled later or, at the same time, it closes a window `last` opened.
+/// A close and an open at the same time thus end closed whichever task runs
+/// first (the conservative outcome), never depending on execution order.
+pub fn takes_precedence(change: &LifecycleWindowChange, last: &LifecycleWindowChange) -> bool {
+    change.scheduled_at > last.scheduled_at
+        || (change.scheduled_at == last.scheduled_at
+            && change.state == LifecycleWindowState::CLOSED
+            && last.state == LifecycleWindowState::OPEN)
+}
+
+/// Whether `last`, already applied, makes `change` stale. A retry of the
+/// same row is never stale: it is harmless.
+fn supersedes(last: &LifecycleWindowChange, change: &LifecycleWindowChange) -> bool {
+    last.scheduled_event_id != change.scheduled_event_id && !takes_precedence(change, last)
+}
+
+/// Applies `change` to `window` of `status` unless another row's change that
+/// takes precedence ([`takes_precedence`]) was applied last. Each election
+/// and window is ordered on its own, by the scheduled time, never by when a
+/// task happened to run. `status` is unchanged when the change is superseded.
 pub fn decide_window(
     status: &mut ElectionStatus,
     window: LifecycleWindow,
@@ -107,10 +125,7 @@ pub fn decide_window(
         .lifecycle_window_changes
         .as_ref()
         .and_then(|changes| changes.get(&window));
-    if let Some(last) = last.filter(|last| {
-        last.scheduled_event_id != change.scheduled_event_id
-            && last.scheduled_at >= change.scheduled_at
-    }) {
+    if let Some(last) = last.filter(|last| supersedes(last, &change)) {
         return WindowDecision::Superseded(last.clone());
     }
     let state = change.state;
@@ -965,9 +980,9 @@ mod lifecycle_window_tests {
             decide_window(&mut status, TEST_VOTING, change("start", T1, OPEN)),
             WindowDecision::AlreadyInState
         );
-        // Another row at the same time doesn't override the one applied.
+        // Another row opening at the same time doesn't override it.
         assert!(matches!(
-            decide_window(&mut status, TEST_VOTING, change("end", T1, CLOSED)),
+            decide_window(&mut status, TEST_VOTING, change("start-2", T1, OPEN)),
             WindowDecision::Superseded(_)
         ));
         assert_eq!(
@@ -1017,5 +1032,67 @@ mod lifecycle_window_tests {
             .unwrap()
             .get("lifecycle_window_changes")
             .is_none());
+    }
+
+    /// Runs `changes` in order on a fresh status; answers the window's state.
+    fn run(changes: &[LifecycleWindowChange]) -> Option<LifecycleWindowState> {
+        let mut status = ElectionStatus::default();
+        for change in changes {
+            decide_window(&mut status, LifecycleWindow::TEST_VOTING, change.clone());
+        }
+        window_of(&status, LifecycleWindow::TEST_VOTING)
+    }
+
+    #[test]
+    fn an_open_and_a_close_at_the_same_time_end_closed_in_either_order() {
+        use LifecycleWindowState::*;
+        let open = change("start", T1, OPEN);
+        let close = change("end", T1, CLOSED);
+        assert_eq!(run(&[open.clone(), close.clone()]), Some(CLOSED));
+        assert_eq!(run(&[close.clone(), open.clone()]), Some(CLOSED));
+        // Stale retries of either side, in any order, still end closed.
+        for order in [
+            [open.clone(), close.clone(), open.clone(), close.clone()],
+            [close.clone(), open.clone(), open.clone(), close.clone()],
+            [open.clone(), close.clone(), close.clone(), open.clone()],
+            [close.clone(), close.clone(), open.clone(), open.clone()],
+        ] {
+            assert_eq!(run(&order), Some(CLOSED), "{order:?}");
+        }
+        // The close takes over a window the open applied first.
+        let mut status = ElectionStatus::default();
+        decide_window(&mut status, LifecycleWindow::TEST_VOTING, open.clone());
+        assert_eq!(
+            decide_window(&mut status, LifecycleWindow::TEST_VOTING, close.clone()),
+            WindowDecision::Changed {
+                previous: Some(OPEN)
+            }
+        );
+        // The open's retry then does nothing.
+        let before = status.clone();
+        assert_eq!(
+            decide_window(&mut status, LifecycleWindow::TEST_VOTING, open),
+            WindowDecision::Superseded(close)
+        );
+        assert_eq!(status, before);
+    }
+
+    #[test]
+    fn a_tie_never_overrides_a_later_change_and_a_later_open_still_reopens() {
+        use LifecycleWindowState::*;
+        // A close at t1 retried after an open at t2 doesn't close it again.
+        assert_eq!(
+            run(&[change("start", T2, OPEN), change("end", T1, CLOSED)]),
+            Some(OPEN)
+        );
+        // An open scheduled after an equal-time open and close reopens.
+        assert_eq!(
+            run(&[
+                change("end", T1, CLOSED),
+                change("start", T1, OPEN),
+                change("reopen", T2, OPEN),
+            ]),
+            Some(OPEN)
+        );
     }
 }
