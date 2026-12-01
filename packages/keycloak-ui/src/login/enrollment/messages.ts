@@ -32,6 +32,8 @@ export const enrollmentEnglish = {
     NO_VOTER: "The data provided for enrollment does not match any existing user in the registry.",
     ALREADY_APPROVED:
         "Our records indicate that you have already completed the enrollment process. If you believe this is an error, please contact support for further assistance.",
+    DETAILS_DIFFER:
+        "Some of your details do not match the voter registry, so an election officer will review your enrollment.",
     EMAIL_IN_USE:
         "Your email is already registered to another voter. Enroll again with a different email, or contact your election office.",
     PHONE_IN_USE:
@@ -67,6 +69,8 @@ export const enrollmentSpanish: Record<keyof typeof enrollmentEnglish, string> =
     NO_VOTER: "Los datos proporcionados no coinciden con ningún votante del registro.",
     ALREADY_APPROVED:
         "Según nuestros registros, ya completó el proceso de inscripción. Si cree que es un error, contacte con soporte.",
+    DETAILS_DIFFER:
+        "Algunos de sus datos no coinciden con el registro de votantes, por lo que un responsable electoral revisará su inscripción.",
     EMAIL_IN_USE:
         "Su correo electrónico ya está registrado para otro votante. Inscríbase de nuevo con otro correo o contacte con su oficina electoral.",
     PHONE_IN_USE:
