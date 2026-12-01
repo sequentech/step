@@ -1119,8 +1119,13 @@ async fn a_transmission_report_is_generated_for_the_callers_post_only() {
     // Holding the election's own label, the report is generated for it.
     let own_post = transmission_officer(&event).permission_labels(&["madrid"]);
     let (status, body) = json(
-        post(&client, "/generate-transmission-report", &own_post, &request)
-            .await,
+        post(
+            &client,
+            "/generate-transmission-report",
+            &own_post,
+            &request,
+        )
+        .await,
     )
     .await;
     assert_eq!(status, Status::Ok, "{body}");

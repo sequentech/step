@@ -703,8 +703,7 @@ async fn a_post_scoped_viewer_is_offered_its_own_post_and_opens_every_dashboard(
     let services = Services::on_test_database().await.with_live_snapshots();
     let client = services.client().await;
     let event = rows::event(&services.hasura).await;
-    let (luzon, mindanao) =
-        two_counted_posts(&services, &client, &event).await;
+    let (luzon, mindanao) = two_counted_posts(&services, &client, &event).await;
     let northern = viewer(&event).permission_labels(&["north"]);
     // Asking for the north set gets it counted by the next pass.
     let (_, body) =
