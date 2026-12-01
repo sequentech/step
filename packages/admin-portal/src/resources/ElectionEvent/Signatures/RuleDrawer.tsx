@@ -183,11 +183,11 @@ export const RuleDrawer: React.FC<IRuleDrawerProps> = ({
     })()
     const changed = draftChanged(initial, draft)
     // The rule as it would be saved, for the preview of how it applies to scheduled transitions.
-    const pending = {
+    const previewRule = {
         required: draft.requirement === SigningRequirement.Required,
         signatures: parseSignatures(draft.signatures),
     }
-    const preview = useRuleChangePreview(electionEventId, rule.action, pending, changed)
+    const preview = useRuleChangePreview(electionEventId, rule.action, previewRule, changed)
     const valid = !required || trustee || check.problem === null
     const waiting = capacity?.waiting ?? 0
 
