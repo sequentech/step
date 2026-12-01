@@ -10,7 +10,9 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 This page is for the people who sign protected actions: a Post's board members, officials
 who approve voters or configuration versions, and trustees. The Admin Portal opens a request panel and a signing dialog for the
-approval method configured for the request.
+approval method configured for the request. On a server that holds signers' keys, actions
+without a document and PDFs (the election returns and the reports) are signed as described in
+[Signing with a server-held key](./07-election_management_election-event_signatures_server-held.md).
 
 ## Signing with the HSM
 
@@ -159,9 +161,10 @@ Every refused signature is logged as `SigningSignatureRefused` with the failed c
 
 **Initialize voting.** Started with **Generate Initialization Report** in a Post's **Publish**
 tab. When
-enough members have signed, the Post is initialized and its Initialization Report is
-generated. Whether that report also needs its own signatures is decided by **Generate
-other election reports**.
+enough members have signed, its Initialization Report is generated and the Post is
+initialized with it. Whether that report also needs its own signatures is decided by
+**Generate other election reports**; when it does, the Post is initialized only once
+that report is signed and released.
 
 **Open voting and Close voting.** Started with **Start voting** and **Stop voting** in a
 Post's **Publish** tab. When enough members have signed, voting opens or closes at the

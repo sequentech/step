@@ -14,9 +14,10 @@ const KEY = "approvalsScreen"
 /** Identity documents whose first and middle name are compared together. */
 const JOINT_NAME_DOCUMENTS = ["seamanBook", "driversLicense"]
 /**
- * A passport's machine-readable zone gives every given name, the middle name
- * included, in one field: they are compared together unless the enrollment
- * has a middle name of its own.
+ * A passport's machine-readable zone gives the given names in one field. A
+ * Philippine passport leaves the middle name out of it, other issuers write
+ * every given name there: unless the enrollment has a middle name of its own,
+ * they are compared with the voter's first name, alone or with the middle name.
  */
 const PASSPORT = "philippinePassport"
 const ID_CARD_TYPE_FIELD = "sequent.read-only.id-card-type"
@@ -286,10 +287,15 @@ export function jointNames(data: Record<string, string | undefined>): boolean {
     )
 }
 
+/** Whether the enrollment's given names may leave the middle name out, as a passport's do. */
+const mayOmitMiddleName = (data: Record<string, string | undefined>): boolean =>
+    data[ID_CARD_TYPE_FIELD] === PASSPORT && jointNames(data)
+
 /**
  * Compares the enrollment with a registry voter on the compared fields, the
  * way the rules do: first and middle name together for the identity documents
- * that give them together.
+ * that give them together, and a passport's given names also with the first
+ * name alone.
  */
 export function compareWithVoter(
     application: IApplication,
@@ -312,7 +318,13 @@ export function compareWithVoter(
             .map((name) => voterValue(voter, name))
             .join(" ")
             .trim()
-        details.push({fields, enrollment, registry, same: sameValue(enrollment, registry)})
+        const same =
+            sameValue(enrollment, registry) ||
+            (joint &&
+                field === FIRST_NAME &&
+                mayOmitMiddleName(data) &&
+                sameValue(enrollment, voterValue(voter, FIRST_NAME)))
+        details.push({fields, enrollment, registry, same})
     })
     return details
 }
@@ -447,6 +459,28 @@ export const voterName = (voter: IRegistryVoter): string =>
     [text(voter.first_name), voterValue(voter, MIDDLE_NAME), text(voter.last_name)]
         .filter((part) => part)
         .join(" ") || text(voter.username)
+
+/** "Juan Dela Cruz (jdelacruz)", or the username of a voter without a name. */
+export const voterNameAndUsername = (voter: IRegistryVoter): string => {
+    const name = voterName(voter)
+    const username = text(voter.username)
+    return !username || name === username ? name : `${name} (${username})`
+}
+
+/** An application stored under no voter yet. */
+const NO_APPLICANT = "null"
+
+/** The voter an approved application enrolled; `null` until one is. */
+export const enrolledVoterId = (
+    application: IApplication & {applicant_id?: string | null}
+): string | null => {
+    const id = text(application.applicant_id)
+    return String(application.status ?? "").toUpperCase() === IApplicationsStatus.ACCEPTED &&
+        id &&
+        id !== NO_APPLICANT
+        ? id
+        : null
+}
 
 /** "the first name is “Juan Carlos” on the enrollment and “Juan” in the registry". */
 export function differenceText(

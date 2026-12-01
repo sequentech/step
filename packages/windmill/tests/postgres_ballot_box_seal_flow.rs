@@ -29,29 +29,37 @@ use deadpool_postgres::{Client, Pool, Transaction};
 use electoral_log::adapters::ballot_box::{AcceptOutcome, BallotStatus};
 use electoral_log::adapters::ballot_box_seal::is_sealed_refusal;
 use electoral_log::adapters::postgres::PostgresStore;
+use electoral_log::database_seal::{verify_database_with_boxes, DatabaseSealRecord};
 use electoral_log::messages::statement::StatementType;
 use electoral_log::ports::ElectoralLogStore;
-use electoral_log::seal::{verify_record, SealDisposition, SealRecord};
+use electoral_log::seal::{
+    verify_record, ExpectedKey, SealDisposition, SealRecord, SealRecordSignerKey,
+};
 use electoral_log::{Filter, LogEntry, LogQuery, SqlCompOperators, TextColumn};
 use event_database::{EventDatabase, Vote};
 use sequent_core::ballot::BallotBoxSealRecordPolicy;
 use sequent_core::ballot::{
-    DelegatedVotingPolicy, EGracePeriodPolicy, ElectionEventPresentation, ElectionEventStatus,
-    ElectionPresentation, ElectionStatus, SignedHashableBallot, VotingPeriodEnd, VotingStatus,
-    VotingStatusChannel, WeightedVotingPolicy, TYPES_VERSION,
+    BallotStyle, DelegatedVotingPolicy, EGracePeriodPolicy, ElectionEventPresentation,
+    ElectionEventStatus, ElectionPresentation, ElectionStatus, SignedHashableBallot,
+    VotingPeriodEnd, VotingStatus, VotingStatusChannel, WeightedVotingPolicy, TYPES_VERSION,
 };
+use sequent_core::fixtures::ballot_codec::{get_test_contest, get_writein_ballot_style};
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, Once};
 use uuid::Uuid;
-use voting_crypto::signing::SigningKey;
+use voting_crypto::signing::{SigningKey, VerificationKey};
 use voting_crypto::RistrettoCtx;
 use windmill::postgres::ballot_box_seal::{
     list_for_elections, BallotBoxSeal, BallotBoxSealStatus, ClosedBy, ClosedBySigner,
 };
 use windmill::postgres::election_event::{delete_election_event, SEALED_EVENT_DELETE_REFUSAL};
 use windmill::postgres::trusted_write;
+use windmill::services::ballot_box_seal::database::{
+    database_record_document_id, database_seal_delivery_id, seal_database, seal_database_of,
+    DatabaseSealOutcome, DATABASE_RECORD_NAME,
+};
 use windmill::services::ballot_box_seal::publish::{
     publish_box, record_document_id, PublishOutcome,
 };
@@ -372,6 +380,7 @@ fn ballot(seed: &str) -> (String, String) {
         ballot_style_hash: seed.to_string(),
         voter_signing_pk: None,
         voter_ballot_signature: None,
+        voter_credential: None,
     })
     .unwrap();
     let ballot_id = computed_ballot_id(&content, event_database::FORMAT).unwrap();
@@ -676,7 +685,9 @@ fn a_signed_close_records_its_request_and_signers() {
                 username: "chair".into(),
                 display_name: "Chair Person".into(),
                 signed_at: Utc::now(),
-                certificate_fingerprint: "ab12".into(),
+                key: SealRecordSignerKey::Certificate {
+                    certificate_sha256: "ab12".into(),
+                },
                 certificate_subject: None,
                 certificate_cn: None,
             }],
@@ -698,7 +709,9 @@ fn a_signed_close_records_its_request_and_signers() {
             &ClosedBy::Signed {
                 signers: Some(vec![ClosedBySigner {
                     name: "Chair Person".into(),
-                    certificate_sha256: "ab12".into(),
+                    key: SealRecordSignerKey::Certificate {
+                        certificate_sha256: "ab12".into(),
+                    },
                 }]),
                 signing_code: Some("CLOSE-1".into()),
             },
@@ -3522,5 +3535,253 @@ fn a_sealer_error_is_categorised_by_its_tag_then_its_cause() {
             error_category(&anyhow::Error::new(cause).context("Reading the box")),
             SealErrorCategory::Database
         );
+    })
+}
+
+/// The event's `BallotDatabaseSealed` entries on its board.
+async fn database_seal_entries(w: &World) -> usize {
+    let query = LogQuery {
+        filters: vec![Filter::Text(
+            TextColumn::StatementKind,
+            SqlCompOperators::Equal,
+            StatementType::BallotDatabaseSealed.to_string(),
+        )],
+        ..LogQuery::default()
+    };
+    w.database
+        .store
+        .query(w.board(), &query)
+        .await
+        .unwrap()
+        .len()
+}
+
+/// How many of `seals` the dispatcher lists to seal their event's ballot
+/// database: one once they are all published, until its record is a document.
+async fn database_work(w: &World, seals: &[BallotBoxSeal]) -> usize {
+    let mut client = w.client().await;
+    let tx = client.transaction().await.unwrap();
+    let work = windmill::postgres::ballot_box_seal::list_database_seal_work_ids(
+        &tx,
+        DATABASE_RECORD_NAME,
+        1_000_000,
+    )
+    .await
+    .unwrap();
+    seals.iter().filter(|seal| work.contains(&seal.id)).count()
+}
+
+/// Publishes a ballot style of the election for `area`, with a contest, so
+/// that its box is sealed at close even without ballots.
+async fn publish_style(w: &World, area: Uuid) {
+    let publication = Uuid::new_v4();
+    bypass(
+        w,
+        "INSERT INTO sequent_backend.ballot_publication
+             (id, tenant_id, election_event_id, is_generated, published_at)
+         VALUES ($1, $2, $3, true, now())",
+        &[&publication, &w.tenant, &w.event],
+    )
+    .await;
+    let style = Uuid::new_v4();
+    let ballot_eml = serde_json::to_string(&BallotStyle {
+        id: style.to_string(),
+        tenant_id: w.tenant.to_string(),
+        election_event_id: w.event.to_string(),
+        election_id: w.election().to_string(),
+        area_id: area.to_string(),
+        contests: vec![get_test_contest()],
+        ..get_writein_ballot_style()
+    })
+    .unwrap();
+    bypass(
+        w,
+        "INSERT INTO sequent_backend.ballot_style
+             (id, tenant_id, election_event_id, election_id, area_id, ballot_eml,
+              ballot_publication_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        &[
+            &style,
+            &w.tenant,
+            &w.event,
+            &w.election(),
+            &area,
+            &ballot_eml,
+            &publication,
+        ],
+    )
+    .await;
+}
+
+#[test]
+fn the_ballot_database_is_sealed_once_every_box_is_published() {
+    event_database::run(async {
+        let w = world(Options {
+            record_policy: Some("public"),
+            ..Default::default()
+        })
+        .await;
+        let (election, full, empty) = (w.election(), w.areas[0], w.areas[1]);
+        publish_style(&w, empty).await;
+        // A box with a revote and a discarded ballot, and an empty box.
+        cast(&w, election, full, "voter-alice", BallotStatus::Valid, "a1").await;
+        cast(&w, election, full, "voter-alice", BallotStatus::Valid, "a2").await;
+        cast(&w, election, full, "voter-bob", BallotStatus::Valid, "b1").await;
+        cast(
+            &w,
+            election,
+            full,
+            "voter-dave",
+            BallotStatus::Rejected,
+            "d1",
+        )
+        .await;
+        close_election(&w, election, Some(&w.user)).await;
+        let environment = TestEnvironment::new(&[("voter-alice", 1), ("voter-bob", 1)]);
+        let seals = w.seals(election).await;
+        assert_eq!(seals.len(), 2);
+        let mut client = w.client().await;
+        let not_ready = |outcome: DatabaseSealOutcome| {
+            assert!(
+                matches!(outcome, DatabaseSealOutcome::NotReady(_)),
+                "{outcome:?}"
+            )
+        };
+        not_ready(
+            seal_database(&mut client, &environment, &w.tenant, &w.event)
+                .await
+                .unwrap(),
+        );
+        assert_eq!(database_work(&w, &seals).await, 0);
+        for (index, seal) in seals.iter().enumerate() {
+            assert_eq!(
+                seal_box(&mut client, &environment, &seal.id).await.unwrap(),
+                SealOutcome::Sealed
+            );
+            // Sealed but not published yet.
+            not_ready(
+                seal_database_of(&mut client, &environment, &seal.id)
+                    .await
+                    .unwrap(),
+            );
+            assert_eq!(
+                publish_box(&mut client, &environment, &seal.id)
+                    .await
+                    .unwrap(),
+                PublishOutcome::Published
+            );
+            if index == 0 {
+                not_ready(
+                    seal_database_of(&mut client, &environment, &seal.id)
+                        .await
+                        .unwrap(),
+                );
+            }
+        }
+        assert_eq!(database_seal_entries(&w).await, 0);
+        assert_eq!(database_work(&w, &seals).await, 1);
+        assert_eq!(
+            seal_database_of(&mut client, &environment, &seals[1].id)
+                .await
+                .unwrap(),
+            DatabaseSealOutcome::Published
+        );
+        assert_eq!(database_seal_entries(&w).await, 1);
+        let delivered = w
+            .database
+            .store
+            .delivered(w.board(), &database_seal_delivery_id(&w.event))
+            .await
+            .unwrap()
+            .expect("the database seal is on the board");
+        assert_eq!(delivered.message.election_id, None);
+        assert_eq!(delivered.message.area_id, None);
+
+        let uploads = environment.uploads.lock().unwrap().clone();
+        let records = |name: &str| -> Vec<Vec<u8>> {
+            uploads
+                .iter()
+                .filter(|(upload, _)| upload == name)
+                .map(|(_, json)| json.clone())
+                .collect()
+        };
+        let database_json = records(DATABASE_RECORD_NAME);
+        assert_eq!(database_json.len(), 1);
+        let record: DatabaseSealRecord = serde_json::from_slice(&database_json[0]).unwrap();
+        let box_records: Vec<SealRecord> = [full, empty]
+            .iter()
+            .map(|area| {
+                let json = records(&format!("ballot-box-seals/{election}/{area}.json"));
+                assert_eq!(json.len(), 1);
+                serde_json::from_slice(&json[0]).unwrap()
+            })
+            .collect();
+        let expected = ExpectedKey::PublicKey(VerificationKey::from_sk(&w.key).unwrap());
+        let check = verify_database_with_boxes(&record, &box_records, Some(&expected)).unwrap();
+        assert_eq!(check.manifest.ballots_in_database, 4);
+        assert_eq!(check.manifest.ballots_counted(), 2);
+        let in_boxes: BTreeSet<(String, u64, u64)> = check
+            .manifest
+            .boxes
+            .iter()
+            .map(|item| {
+                (
+                    item.area_id.clone(),
+                    item.ballots_in_box,
+                    item.ballots_counted,
+                )
+            })
+            .collect();
+        assert_eq!(
+            in_boxes,
+            BTreeSet::from([(full.to_string(), 4, 2), (empty.to_string(), 0, 0)])
+        );
+        assert_eq!(
+            record.log_entry.delivery_id.as_deref(),
+            Some(database_seal_delivery_id(&w.event).as_str())
+        );
+
+        // A rerun signs nothing new and publishes the same record.
+        seal_database(&mut client, &environment, &w.tenant, &w.event)
+            .await
+            .unwrap();
+        assert_eq!(database_seal_entries(&w).await, 1);
+        let again = environment.uploads.lock().unwrap().clone();
+        let last = again
+            .iter()
+            .rev()
+            .find(|(name, _)| name == DATABASE_RECORD_NAME)
+            .unwrap();
+        assert_eq!(last.1, database_json[0]);
+
+        // A box record whose ballot changed no longer verifies with the database record.
+        let mut changed = box_records.clone();
+        let mut seal_hash = hex::decode(&changed[0].seal_hash).unwrap();
+        seal_hash[0] ^= 1;
+        changed[0].seal_hash = hex::encode(seal_hash);
+        assert!(verify_database_with_boxes(&record, &changed, Some(&expected)).is_err());
+
+        // Once the record is a document, as the upload leaves it, the
+        // dispatcher lists the event no more and a rerun does nothing.
+        bypass(
+            &w,
+            "INSERT INTO sequent_backend.document (id, tenant_id, election_event_id, name)
+             VALUES ($1, $2, $3, $4)",
+            &[
+                &database_record_document_id(&w.event),
+                &w.tenant,
+                &w.event,
+                &DATABASE_RECORD_NAME,
+            ],
+        )
+        .await;
+        assert_eq!(database_work(&w, &seals).await, 0);
+        assert_eq!(
+            seal_database(&mut client, &environment, &w.tenant, &w.event)
+                .await
+                .unwrap(),
+            DatabaseSealOutcome::AlreadyPublished
+        );
+        w.finish().await;
     })
 }

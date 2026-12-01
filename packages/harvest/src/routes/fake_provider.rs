@@ -38,6 +38,7 @@ use rocket::{Build, Rocket, State};
 use sequent_core::services::jwt::JwtClaims;
 use sequent_core::types::messaging::{
     AccountSender, CredentialName, MessageChannel, MessagingProvider,
+    ProviderEndpoint,
 };
 use sequent_core::types::permissions::Permissions;
 use serde::{Deserialize, Serialize};
@@ -54,11 +55,10 @@ use windmill::postgres::messaging::{
     list_messaging_accounts, MessagingAccount,
 };
 use windmill::postgres::tenant::get_tenant_ids;
-use windmill::services::messaging::accounts::{
-    runtime_account, CALLBACK_NOT_CONFIGURED,
-};
+use windmill::services::messaging::accounts::CALLBACK_NOT_CONFIGURED;
 use windmill::services::messaging::dispatch::Dispatcher;
 use windmill::services::messaging::keys::{tenant_key, TenantKey};
+use windmill::services::messaging::webhooks::simulated_callback_credential;
 use windmill::services::vault::decrypt_with_master_secret;
 
 /// Mounts the routes when `ENABLED`.
@@ -709,10 +709,9 @@ impl AwsRequest {
     }
 }
 
-/// Of `senders`, those `request` was signed for with their stored secret
+/// Of `senders`, those `request` was signed for with their simulator secret
 /// access key; none is [`Refused::SIGNATURE`].
 async fn signed_by(
-    databases: &Arc<dyn DatabasePools>,
     senders: Senders,
     request: &AwsRequest,
     body: &[u8],
@@ -732,28 +731,6 @@ async fn signed_by(
                 .is_some_and(|secret| request.signed_with(body, secret))
             {
                 signed.push(account);
-            }
-            continue;
-        }
-        match account_credential(
-            databases,
-            &account,
-            &[CredentialName::AWS_SECRET_ACCESS_KEY],
-        )
-        .await
-        {
-            Ok(secrets) => {
-                if secrets
-                    .first()
-                    .and_then(Option::as_deref)
-                    .is_some_and(|secret| request.signed_with(body, secret))
-                {
-                    signed.push(account);
-                }
-            }
-            Err(error) => {
-                error!("fake provider: credentials unreadable: {error:#}");
-                return Err(Refused::ACCOUNTS_UNREADABLE);
             }
         }
     }
@@ -789,7 +766,7 @@ fn same_secret(stored: &str, presented: &str) -> bool {
 }
 
 /// Of the accounts whose sender `matches`, in every tenant, those whose
-/// `credential` is `presented`.
+/// simulator `credential` is `presented`.
 async fn credentialed(
     databases: &Arc<dyn DatabasePools>,
     credential: CredentialName,
@@ -800,9 +777,6 @@ async fn credentialed(
     if candidates.is_empty() {
         return Ok(vec![]);
     }
-    let pool = databases.hasura().await;
-    let mut client = pool.get().await?;
-    let tx = client.transaction().await?;
     let endpoints = &Dispatcher::global().await?.endpoints;
     let mut found = vec![];
     for account in candidates {
@@ -815,29 +789,8 @@ async fn credentialed(
             {
                 found.push(account);
             }
-            continue;
-        }
-        if endpoints.endpoint_for(&account.sender)?
-            != sequent_core::types::messaging::ProviderEndpoint::FAKE_PROVIDER
-        {
-            continue;
-        }
-        match runtime_account(&tx, &account).await {
-            Ok(runtime) => {
-                if runtime
-                    .credential(credential)
-                    .is_ok_and(|stored| same_secret(stored, presented))
-                {
-                    found.push(account);
-                }
-            }
-            Err(error) => warn!(
-                account = %account.id,
-                "fake provider: credentials unreadable: {error:#}"
-            ),
         }
     }
-    tx.rollback().await?;
     Ok(found)
 }
 
@@ -876,21 +829,15 @@ async fn authenticated(
     }
 }
 
-/// The account's decrypted credentials, as the backend reads them.
-async fn account_credential(
-    databases: &Arc<dyn DatabasePools>,
+async fn callback_credentials(
     account: &MessagingAccount,
     names: &[CredentialName],
 ) -> anyhow::Result<Vec<Option<String>>> {
-    let pool = databases.hasura().await;
-    let mut client = pool.get().await?;
-    let tx = client.transaction().await?;
-    let runtime = runtime_account(&tx, account).await?;
-    tx.rollback().await?;
-    Ok(names
+    let endpoints = &Dispatcher::global().await?.endpoints;
+    names
         .iter()
-        .map(|name| runtime.credential(*name).ok().map(str::to_string))
-        .collect())
+        .map(|name| simulated_callback_credential(account, endpoints, *name))
+        .collect()
 }
 
 // Reports
@@ -1073,13 +1020,11 @@ async fn post_to_component(
     }
 }
 
-/// Builds and posts the report about `subject`, with the account's own
-/// secret: Meta-signed, or with the Infobip subscription's Basic auth. A
-/// missing secret leaves the report unsigned, so the backend's refusal
+/// Builds and posts the report with a generated signature or Basic auth.
+/// An unconfigured subscription leaves the report unsigned so the refusal
 /// shows in the list.
 async fn report(
     provider: &FakeProvider,
-    databases: &Arc<dyn DatabasePools>,
     component_url: &str,
     account: &MessagingAccount,
     subject: &Subject,
@@ -1141,7 +1086,7 @@ async fn report(
             )
         }
     };
-    let secrets = match account_credential(databases, account, &names).await {
+    let secrets = match callback_credentials(account, &names).await {
         Ok(secrets) => secrets,
         Err(error) => {
             error!(account = %account.id, "fake provider: credentials unreadable: {error:#}");
@@ -1260,11 +1205,9 @@ fn accept(
     );
     if let Some((account, url)) = target {
         let provider = provider.clone();
-        let databases = services.databases.clone();
         tokio::spawn(async move {
             tokio::time::sleep(provider.inner.report_delay).await;
-            let result =
-                report(&provider, &databases, &url, &account, &subject).await;
+            let result = report(&provider, &url, &account, &subject).await;
             info!(
                 %id,
                 state = ?result.state,
@@ -1853,8 +1796,22 @@ async fn get_started(
     let tenant_id = authorize_tenant(&claims)?;
     let (page, reference) = parse_messenger_link(&body.link)
         .map_err(|reason| refusal(Status::BadRequest, reason))?;
+    let endpoints = &Dispatcher::global()
+        .await
+        .map_err(|_| {
+            refusal(Status::ServiceUnavailable, ACCOUNTS_UNREADABLE_REASON)
+        })?
+        .endpoints;
     let accounts =
         matching_accounts(&services.databases, Some(tenant_id), |sender| {
+            if endpoints.fake_provider.is_none()
+                || !matches!(
+                    endpoints.endpoint_for(sender),
+                    Ok(ProviderEndpoint::FAKE_PROVIDER)
+                )
+            {
+                return false;
+            }
             match sender {
                 AccountSender::MESSENGER_SEND_API {
                     page_id,
@@ -1891,18 +1848,11 @@ async fn get_started(
             CALLBACK_NOT_CONFIGURED,
         ));
     };
-    let secret = account_credential(
-        &services.databases,
-        account,
-        &[CredentialName::APP_SECRET],
-    )
-    .await
+    let secret = simulated_callback_credential(account, endpoints, CredentialName::APP_SECRET)
     .map_err(|error| {
         error!(account = %account.id, "fake provider: credentials unreadable: {error:#}");
         refusal(Status::InternalServerError, ACCOUNTS_UNREADABLE_REASON)
-    })?
-    .pop()
-    .flatten();
+    })?;
     let recipient = saved_messenger_recipient(&services.databases, account, &reference)
         .await
         .map_err(|error| {
@@ -2444,6 +2394,10 @@ async fn sns(
                         (sender_id.is_some() && *account_sender == sender_id)
                             || (origination.is_some()
                                 && *origination_number == origination)
+                            || (sender_id.is_none()
+                                && origination.is_none()
+                                && account_sender.is_none()
+                                && origination_number.is_none())
                     }
                     _ => false,
                 },
@@ -2454,7 +2408,7 @@ async fn sns(
                 Err(refused) => return sns_refused(refused),
             };
             let accounts =
-                match signed_by(&services.databases, accounts, aws, body).await
+                match signed_by(accounts, aws, body).await
                 {
                     Ok(senders) => senders,
                     Err(refused) => return sns_refused(refused),
@@ -2520,11 +2474,10 @@ async fn ses_send(
         Ok(senders) => senders,
         Err(refused) => return ses_refused(refused),
     };
-    let accounts =
-        match signed_by(&services.databases, accounts, aws, raw).await {
-            Ok(senders) => senders,
-            Err(refused) => return ses_refused(refused),
-        };
+    let accounts = match signed_by(accounts, aws, raw).await {
+        Ok(senders) => senders,
+        Err(refused) => return ses_refused(refused),
+    };
     let id = new_id("fake-ses-");
     let recipients: Vec<String> = body["Destination"]["ToAddresses"]
         .as_array()

@@ -6,7 +6,8 @@ use deadpool_postgres::Transaction;
 use rocket::http::Status;
 use rocket::response::status::Unauthorized;
 use sequent_core::ballot::{VotingStatus, VotingStatusChannel};
-use sequent_core::services::jwt::JwtClaims;
+use sequent_core::services::jwt::{decode_permission_labels, JwtClaims};
+use sequent_core::types::ceremonies::TrusteeKeysCustody;
 use sequent_core::types::permissions::{Permissions, VoterPermissions};
 use std::collections::HashSet;
 use std::env;
@@ -14,7 +15,14 @@ use tracing::{error, info, instrument};
 use windmill::postgres::election::{
     get_elections_permission_labels, ElectionPermissionLabel,
 };
+use windmill::postgres::keys_ceremony::{
+    get_custody_permission_labels, CustodyPermissionLabels,
+};
 use windmill::postgres::tally_session::get_tally_session_by_id_if_exist;
+use windmill::postgres::trustee::{get_trustees_by_name, trustee_custody};
+use windmill::services::trustee_updates::{
+    is_sealed_runner, TrusteeRunnerRequired,
+};
 
 pub use sequent_core::services::authorization::*;
 
@@ -109,6 +117,305 @@ pub async fn authorize_election_permission_labels(
         &PermissionLabels::from_claims(claims),
         &elections,
     )
+}
+
+/// Enabled only by the standalone demo media's shared runner profile.
+/// An unexpected value fails closed rather than weakening Post isolation.
+fn custody_requires_post_labels() -> bool {
+    match env::var("TRUSTEE_CUSTODY_REQUIRE_POST_LABELS") {
+        Err(env::VarError::NotPresent) => false,
+        Ok(value) if value == "false" => false,
+        _ => true,
+    }
+}
+
+fn missing_custody_post() -> (Status, String) {
+    (Status::Forbidden, "Trustee custody requires matching election permission labels for one Post".into())
+}
+
+fn one_custody_post<'a>(
+    mut labels: impl Iterator<Item = Option<&'a str>>,
+) -> Result<&'a str, (Status, String)> {
+    let post = labels
+        .next()
+        .flatten()
+        .filter(|label| !label.trim().is_empty())
+        .ok_or_else(missing_custody_post)?;
+    if labels.all(|label| label == Some(post)) {
+        Ok(post)
+    } else {
+        Err(missing_custody_post())
+    }
+}
+
+/// In the shared demo, an operator must choose an explicitly labelled
+/// Post before creating any ceremony. In ordinary sites this adds no check.
+pub async fn authorize_shared_custody_ceremony_creation(
+    tx: &Transaction<'_>,
+    claims: &JwtClaims,
+    event: &str,
+    election: Option<&str>,
+) -> Result<(), (Status, String)> {
+    if !custody_requires_post_labels() {
+        return Ok(());
+    }
+    let election = election.ok_or_else(missing_custody_post)?.to_owned();
+    let elections = event_elections_permission_labels(
+        tx,
+        &claims.hasura_claims.tenant_id,
+        event,
+        Some(&[election]),
+    )
+    .await?;
+    one_custody_post(
+        elections
+            .iter()
+            .map(|election| election.permission_label.as_deref()),
+    )?;
+    ensure_elections_permitted(
+        &PermissionLabels::from_claims(claims),
+        &elections,
+    )
+}
+
+fn member_belongs_to_custody_post(
+    claims: &JwtClaims,
+    post: &str,
+) -> Result<(), (Status, String)> {
+    let labels = decode_permission_labels(claims);
+    if !labels.is_empty() && labels.iter().all(|label| label == post) {
+        Ok(())
+    } else {
+        Err((
+            Status::Forbidden,
+            ELECTION_OUTSIDE_PERMISSION_LABELS.to_string(),
+        ))
+    }
+}
+
+async fn keys_custody_scope(
+    tx: &Transaction<'_>,
+    claims: &JwtClaims,
+    event: &str,
+    ceremony: &str,
+) -> Result<Option<CustodyPermissionLabels>, (Status, String)> {
+    get_custody_permission_labels(
+        tx,
+        &claims.hasura_claims.tenant_id,
+        event,
+        ceremony,
+    )
+    .await
+    .map_err(|error| {
+        tracing::error!(%error, "Failed to read keys ceremony permissions");
+        (
+            Status::InternalServerError,
+            "Could not check the keys ceremony's permission labels".to_string(),
+        )
+    })
+}
+
+fn keys_custody_post(
+    scope: &CustodyPermissionLabels,
+) -> Result<&str, (Status, String)> {
+    let post =
+        one_custody_post(scope.assigned.iter().map(|label| label.as_deref()))?;
+    if matches!(scope.recorded.as_slice(), [recorded] if recorded == post) {
+        Ok(post)
+    } else {
+        Err(missing_custody_post())
+    }
+}
+
+/// The trustee name identifies the runner, not the Post of the member using
+/// it. Check the ceremony's election labels before showing its custody file,
+/// queuing its check, or recording a member's approval.
+#[instrument(skip(tx, claims))]
+pub async fn authorize_keys_ceremony_permission_labels(
+    tx: &Transaction<'_>,
+    claims: &JwtClaims,
+    election_event_id: &str,
+    keys_ceremony_id: &str,
+) -> Result<(), (Status, String)> {
+    let Some(scope) =
+        keys_custody_scope(tx, claims, election_event_id, keys_ceremony_id)
+            .await?
+    else {
+        // A missing ceremony is reported by the route's normal not-found path.
+        return Ok(());
+    };
+    if custody_requires_post_labels() {
+        return member_belongs_to_custody_post(
+            claims,
+            keys_custody_post(&scope)?,
+        );
+    }
+    let allowed = PermissionLabels::from_claims(claims);
+    if scope
+        .recorded
+        .iter()
+        .chain(scope.assigned.iter().flatten())
+        .all(|label| allowed.allows(Some(label)))
+    {
+        Ok(())
+    } else {
+        Err((
+            Status::Forbidden,
+            ELECTION_OUTSIDE_PERMISSION_LABELS.to_string(),
+        ))
+    }
+}
+
+/// Shared demo trustees can contribute only to an explicit, single-Post
+/// election selection and a keys ceremony that belongs to that same Post.
+/// Keep existing general tally behavior outside this opt-in custody mode.
+pub async fn authorize_tally_custody_permission_labels(
+    tx: &Transaction<'_>,
+    claims: &JwtClaims,
+    event: &str,
+    tally: &str,
+) -> Result<(), (Status, String)> {
+    if !custody_requires_post_labels() {
+        return authorize_tally_session_permission_labels(
+            tx, claims, event, tally,
+        )
+        .await;
+    }
+    let tenant = &claims.hasura_claims.tenant_id;
+    let Some(tally_session) =
+        get_tally_session_by_id_if_exist(tx, tenant, event, tally)
+            .await
+            .map_err(|error| {
+                (Status::InternalServerError, format!("{error:?}"))
+            })?
+    else {
+        return Ok(());
+    };
+    let ids = tally_session
+        .election_ids
+        .as_deref()
+        .ok_or_else(missing_custody_post)?;
+    let elections =
+        event_elections_permission_labels(tx, tenant, event, Some(ids)).await?;
+    if elections.len() != ids.len() {
+        return Err(missing_custody_post());
+    }
+    let post = one_custody_post(
+        elections
+            .iter()
+            .map(|election| election.permission_label.as_deref()),
+    )?;
+    let keys =
+        keys_custody_scope(tx, claims, event, &tally_session.keys_ceremony_id)
+            .await?
+            .ok_or_else(missing_custody_post)?;
+    if keys_custody_post(&keys)? != post {
+        return Err(missing_custody_post());
+    }
+    member_belongs_to_custody_post(claims, post)
+}
+
+#[cfg(test)]
+mod shared_trustee_custody_tests {
+    use super::*;
+
+    #[test]
+    fn a_member_must_have_only_the_post_label_for_their_custody() {
+        let base =
+            crate::test_claims::Claims::new("fixture-tenant", "fixture-user");
+        for labels in [&[][..], &["post-b"][..], &["post-a", "post-b"][..]] {
+            assert!(member_belongs_to_custody_post(
+                &crate::test_claims::Claims::new(
+                    "fixture-tenant",
+                    "fixture-user"
+                )
+                .permission_labels(labels)
+                .build(),
+                "post-a"
+            )
+            .is_err());
+        }
+        assert_eq!(
+            member_belongs_to_custody_post(
+                &base.permission_labels(&["post-a"]).build(),
+                "post-a"
+            ),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn shared_custody_requires_one_assigned_post() {
+        assert_eq!(
+            one_custody_post([Some("post-a"), Some("post-a")].into_iter()),
+            Ok("post-a")
+        );
+        for labels in [
+            vec![],
+            vec![None],
+            vec![Some(" ")],
+            vec![Some("post-a"), None],
+            vec![Some("post-a"), Some("post-b")],
+        ] {
+            assert_eq!(
+                one_custody_post(labels.into_iter()),
+                Err(missing_custody_post())
+            );
+        }
+        for labels in [
+            vec![],
+            vec!["post-b".into()],
+            vec!["post-a".into(), "post-b".into()],
+        ] {
+            let scope = CustodyPermissionLabels {
+                recorded: labels,
+                assigned: vec![Some("post-a".into())],
+            };
+            assert_eq!(keys_custody_post(&scope), Err(missing_custody_post()));
+        }
+        let scope = CustodyPermissionLabels {
+            recorded: vec!["post-a".into()],
+            assigned: vec![Some("post-a".into())],
+        };
+        assert_eq!(keys_custody_post(&scope), Ok("post-a"));
+    }
+}
+
+/// Sealed trustees' human members use the custody routes; only their
+/// server runners may see assigned protocol work, post to boards or report
+/// a board result. Preserve existing browser and self-held trustee behavior.
+pub async fn authorize_sealed_trustee_runner(
+    tx: &Transaction<'_>,
+    claims: &JwtClaims,
+) -> Result<(), (Status, String)> {
+    let Some(name) = claims.trustee.as_deref() else {
+        return Ok(());
+    };
+    if is_sealed_runner(claims, name) {
+        return Ok(());
+    }
+    let unavailable = |error: anyhow::Error| {
+        tracing::error!(%error, "Failed to read trustee custody mode");
+        (
+            Status::InternalServerError,
+            "Could not check trustee custody mode".to_owned(),
+        )
+    };
+    let trustees = get_trustees_by_name(
+        tx,
+        &claims.hasura_claims.tenant_id,
+        &vec![name.to_owned()],
+    )
+    .await
+    .map_err(unavailable)?;
+    if let Some(trustee) = trustees.first() {
+        if trustee_custody(trustee).map_err(unavailable)?
+            == TrusteeKeysCustody::HSM_SEALED
+        {
+            return Err((Status::Forbidden, TrusteeRunnerRequired.to_string()));
+        }
+    }
+    Ok(())
 }
 
 /// Refuses unless the caller's permission labels allow every election of the
@@ -290,7 +597,8 @@ mod permission_label_tests {
 
 #[cfg(test)]
 pub(crate) mod test_claims {
-    use sequent_core::services::jwt::JwtClaims;
+    use sequent_core::services::jwt::{decode_permission_labels, JwtClaims};
+    use sequent_core::types::ceremonies::TrusteeKeysCustody;
 
     pub(crate) const CALLER_TENANT_ID: &str =
         "4f1c6b38-9f5e-4a59-8d3b-2a7f0c1e5d61";

@@ -127,7 +127,7 @@ use sequent_core::types::keycloak::{
     CERTIFICATES_IDP_ALIAS, DEFAULT_IVR_SERVICE_CLIENT_ID, IVR_VOTING_CLIENT_ID,
 };
 use sequent_core::types::scheduled_event::*;
-use sequent_core::util::temp_path::{generate_temp_file, get_file_size};
+use sequent_core::util::temp_path::get_file_size;
 // The bundle schema now lives in sequent_core::election_config, so that the tools
 // which write an import describe it the same way this importer reads it.
 // Re-exported because windmill refers to it by this path throughout.
@@ -1429,7 +1429,14 @@ pub async fn get_document(
     String,
     Option<Box<VerifiedPackage>>,
 )> {
-    get_document_with_package_snapshot(hasura_transaction, object, election_event_id, None).await
+    get_document_with_package_snapshot(
+        hasura_transaction,
+        object,
+        election_event_id,
+        None,
+        configuration_package::PackageMember::Standalone,
+    )
+    .await
 }
 
 #[instrument(err, skip_all)]
@@ -1438,6 +1445,7 @@ async fn get_document_with_package_snapshot(
     object: ImportElectionEventBody,
     _election_event_id: Option<String>,
     package_snapshot: Option<&[u8]>,
+    member: configuration_package::PackageMember,
 ) -> Result<(
     NamedTempFile,
     Document,
@@ -1480,9 +1488,13 @@ async fn get_document_with_package_snapshot(
 
     // Before anything in the file is read: a signed configuration package is
     // verified and replaced by its importable archive.
-    let (temp_file, package) =
-        configuration_package::admit_document(hasura_transaction, &object.tenant_id, temp_file)
-            .await?;
+    let (temp_file, package) = configuration_package::admit_document_as(
+        hasura_transaction,
+        &object.tenant_id,
+        temp_file,
+        member,
+    )
+    .await?;
 
     Ok((temp_file, document, document_type, package))
 }
@@ -1721,6 +1733,7 @@ pub async fn process_election_event_file(
     is_importing_keys: bool,
     design_algorithm: DesignDigestAlgorithm,
     package_messaging: Option<&super::configuration_package_messaging::PackageMessaging>,
+    stored_external_id: Option<String>,
 ) -> Result<(
     ImportElectionEventSchema,
     HashMap<String, String>,
@@ -1748,6 +1761,9 @@ pub async fn process_election_event_file(
         .collect();
 
     data.election_event.public_key = None;
+    if let Some(external_id) = stored_external_id {
+        data.election_event.external_id = Some(external_id);
+    }
     data.election_event.statistics = Some(
         serde_json::to_value(ElectionEventStatistics::default())
             .with_context(|| "Error serializing election event statistics")?,
@@ -2424,27 +2440,39 @@ pub fn replace_ids_in_filename(
         .into_owned()
 }
 
-#[instrument(err, skip(hasura_transaction, temp_file_path, replacement_map))]
+fn stage_import_asset(
+    file_name: &str,
+    data: &mut impl Read,
+) -> Result<(NamedTempFile, &'static str)> {
+    let extension = Path::new(file_name)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .context("Imported asset is missing its file extension")?;
+
+    // Archive members can have long names. Use the original only for metadata
+    // and let tempfile choose a short, unique filesystem name.
+    let mut temp_file =
+        NamedTempFile::new().context("Failed to create temporary file for imported asset")?;
+    io::copy(data, &mut temp_file).context("Failed to copy imported asset to temporary file")?;
+
+    Ok((temp_file, get_mime_types(extension)[0]))
+}
+
+#[instrument(err, skip(hasura_transaction, data, replacement_map))]
 pub async fn process_s3_file(
     hasura_transaction: &Transaction<'_>,
-    temp_file_path: &NamedTempFile,
+    data: &mut impl Read,
     file_name: &str,
     election_event_id: Option<String>,
     tenant_id: String,
     replacement_map: HashMap<String, String>,
     is_public: bool,
 ) -> Result<()> {
-    let file_path_string = temp_file_path.path().to_string_lossy().to_string();
+    let (temp_file, document_type) = stage_import_asset(file_name, data)?;
+    let file_path_string = temp_file.path().to_string_lossy().to_string();
 
     let file_size = get_file_size(file_path_string.as_str())
         .with_context(|| format!("Error obtaining file size for {}", file_path_string))?;
-
-    let file_suffix = Path::new(&file_path_string)
-        .extension()
-        .ok_or(anyhow!("Empty extension"))?
-        .to_str()
-        .ok_or(anyhow!("Empty file suffix"))?;
-    let document_type = get_mime_types(file_suffix)[0];
 
     let document_uuid = extract_document_uuid(file_name)
         .await
@@ -2670,6 +2698,7 @@ pub async fn process_document(
     tenant_id: String,
     package_snapshot: Option<&[u8]>,
     package_messaging: Option<&super::configuration_package_messaging::PackageMessaging>,
+    member: configuration_package::PackageMember,
 ) -> Result<ImportedElectionEvent> {
     let importer = object.importer.clone();
     let verified_cast_key =
@@ -2686,12 +2715,19 @@ pub async fn process_document(
             object.clone(),
             Some(election_event_id.clone()),
             package_snapshot,
+            member,
         )
         .await
         .map_err(|err| {
             let message = format!("Failed to get document: {err}");
             err.context(message)
         })?;
+    let stored_external_id = package
+        .as_deref()
+        .map(|verified| member.stored_external_id(&verified.manifest))
+        .transpose()
+        .map_err(|problem| reject("configuration package", problem))?
+        .flatten();
     let file_sha256 = crate::services::task_audit::file_sha256(temp_file_path.as_file_mut())?;
     let declared_sha256 =
         configuration_package::typed_checksum(object.sha256.clone(), package.as_ref());
@@ -2754,6 +2790,7 @@ pub async fn process_document(
         is_importing_keys,
         design_algorithm,
         package_messaging,
+        stored_external_id,
     )
     .await
     .map_err(|err| {
@@ -2870,18 +2907,9 @@ pub async fn process_document(
                     continue;
                 }
 
-                // Write the file contents to a new file within this directory
-                let mut temp_file =
-                    generate_temp_file(&folder_path[1], &folder_path[folder_path.len() - 1])
-                        .context("Error generating temp file")?;
-
-                io::copy(&mut cursor, &mut temp_file)
-                    .context("Failed to copy S3 contents to temporary file")?;
-                temp_file.as_file_mut().rewind()?;
-
                 process_s3_file(
                     &hasura_transaction,
-                    &temp_file,
+                    &mut cursor,
                     &file_name,
                     Some(election_event_schema.election_event.id.clone()),
                     election_event_schema.tenant_id.to_string(),
@@ -2892,20 +2920,9 @@ pub async fn process_document(
                 .context("Failed to import S3 files")?;
             }
             if file_name.contains(&format!("{}/", EDocuments::IMAGES.to_file_name())) {
-                let folder_path: Vec<_> = file_name.split("/").collect();
-
-                // Write the file contents to a new file within this directory
-                let mut temp_file =
-                    generate_temp_file(&folder_path[1], &folder_path[folder_path.len() - 1])
-                        .context("Error generating temp file")?;
-
-                io::copy(&mut cursor, &mut temp_file)
-                    .context("Failed to copy S3 contents to temporary file")?;
-                temp_file.as_file_mut().rewind()?;
-
                 process_s3_file(
                     &hasura_transaction,
-                    &temp_file,
+                    &mut cursor,
                     &file_name,
                     None,
                     election_event_schema.tenant_id.to_string(),
@@ -3171,8 +3188,14 @@ pub async fn process_document(
     }
 
     if let Some(package) = package {
-        configuration_package::record(hasura_transaction, &tenant_id, &election_event_id, &package)
-            .await?;
+        configuration_package::record_as(
+            hasura_transaction,
+            &tenant_id,
+            &election_event_id,
+            &package,
+            member,
+        )
+        .await?;
         if verified_cast_key {
             // Same transaction as the new event and verified revision. No
             // worker ever observes this request on preview or rollback.
@@ -3417,6 +3440,44 @@ pub async fn maybe_create_scheduled_event(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stages_long_archive_assets_with_their_original_media_type() -> Result<()> {
+        let basename = format!(
+            "document_00000000-0000-4000-8000-000000000000_candidate-photo-{}",
+            "a".repeat(64)
+        );
+        let cases = [
+            (format!("images/{basename}.png"), "image/png"),
+            (
+                format!("export_S3_files/support/{basename}.pdf"),
+                "application/pdf",
+            ),
+        ];
+        let contents = b"asset contents";
+
+        for (file_name, expected_media_type) in cases {
+            let (staged, media_type) = stage_import_asset(&file_name, &mut contents.as_slice())?;
+
+            assert_eq!(media_type, expected_media_type);
+            assert_eq!(std::fs::read(staged.path())?, contents);
+            assert!(!staged.path().to_string_lossy().contains(&basename));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_archive_assets_without_an_extension_before_copying() {
+        let mut contents = b"unread asset contents".as_slice();
+
+        let error = stage_import_asset("images/asset", &mut contents).unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            "Imported asset is missing its file extension"
+        );
+        assert_eq!(contents, b"unread asset contents");
+    }
 
     #[test]
     fn imported_event_realms_do_not_reenable_raw_network_logging() {

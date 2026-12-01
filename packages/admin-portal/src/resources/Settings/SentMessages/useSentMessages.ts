@@ -24,7 +24,7 @@ const NO_MESSAGES: IFakeProviderMessage[] = []
 
 export interface ISentMessages {
     /**
-     * The list action has answered: the fake provider routes are mounted.
+     * The list action has answered: the local provider routes are mounted.
      * False while it hasn't, when it fails, and without messaging-account-write
      * (the action would refuse the request, so it isn't sent).
      */
@@ -38,7 +38,7 @@ export interface ISentMessages {
 }
 
 /**
- * What the dev fake provider received. Read once to decide whether the Sent
+ * What the dev local provider received. Read once to decide whether the Sent
  * messages tab exists, then every `refreshMs` while `active` (0: never, as in
  * stories), and only once it has answered: a deep link to the tab on a
  * deployment without the routes never polls a failing action (R6-05).

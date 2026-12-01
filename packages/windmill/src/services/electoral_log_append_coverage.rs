@@ -42,6 +42,8 @@ mod tests {
                 ("signing-log outbox: post_outbox_snapshot admits before signing; refused = gated, no failure counted", "board.admit(&scope)")),
             (("windmill/src/services/ballot_box_seal/seal.rs", "seal_prepared"),
                 ("ballot-box seal: admitted before the box lock and signing; refused = pending (busy)", "ScopeAdmission::admit")),
+            (("windmill/src/services/ballot_box_seal/database.rs", "sign"),
+                ("ballot database seal: event-scope admission before the append; refused = Busy, nothing appended", "ScopeAdmission::admit(&scope)")),
             (("windmill/src/services/ballot_box_seal/seal.rs", "fail"),
                 ("seal's failure record: only called inside seal_prepared, under its admission", "ScopeAdmission::admit")),
             (("windmill/src/services/cast_vote_seal/mod.rs", "pin_key"),

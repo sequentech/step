@@ -133,7 +133,7 @@ impl DocumentSigner for EmlDocumentSigner {
         match sbei_refusal(
             sbeis.as_ref(),
             &signer.username,
-            &certificate.fingerprint_sha256,
+            Some(&certificate.fingerprint_sha256),
         ) {
             Some(message) => Err(SigningError::Refused {
                 check: CertificateCheckId::Registered,
@@ -142,6 +142,23 @@ impl DocumentSigner for EmlDocumentSigner {
             }),
             None => Ok(()),
         }
+    }
+
+    /// The transmission configuration's people sign the transmission with
+    /// their server-held keys too, and its pinned certificates hold: a
+    /// member it pins one to whose key has no certificate yet can't sign.
+    async fn server_held_refusal(
+        &self,
+        hasura_transaction: &Transaction<'_>,
+        request: &SigningRequestRow,
+        username: &str,
+        fingerprint_sha256: Option<&str>,
+    ) -> SigningResult<Option<&'static str>> {
+        if request.action.document() != DocumentKind::Eml {
+            return Ok(None);
+        }
+        let sbeis = self.sbeis.post_sbeis(hasura_transaction, request).await?;
+        Ok(sbei_refusal(sbeis.as_ref(), username, fingerprint_sha256))
     }
 }
 
@@ -223,6 +240,29 @@ impl DocumentSigner for DocumentSigners {
                 pdf_cms,
                 revision,
             )
+            .await
+    }
+
+    async fn sign_server_held_pdf(
+        &self,
+        hasura_transaction: &Transaction<'_>,
+        request: &SigningRequestRow,
+        input: super::super::pdf::ServerHeldPdfApproval<'_>,
+    ) -> SigningResult<super::super::pdf::ServerHeldPdfSignature> {
+        self.of(request.action.document())
+            .sign_server_held_pdf(hasura_transaction, request, input)
+            .await
+    }
+
+    async fn server_held_refusal(
+        &self,
+        hasura_transaction: &Transaction<'_>,
+        request: &SigningRequestRow,
+        username: &str,
+        fingerprint_sha256: Option<&str>,
+    ) -> SigningResult<Option<&'static str>> {
+        self.of(request.action.document())
+            .server_held_refusal(hasura_transaction, request, username, fingerprint_sha256)
             .await
     }
 }

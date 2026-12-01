@@ -29,6 +29,8 @@ pub mod issuers;
 ))]
 pub mod local_initialize_attachment;
 pub mod log;
+pub mod member_certificates;
+pub mod member_keys;
 pub mod operational_approval;
 #[cfg(feature = "operational-signing-candidate")]
 pub mod operational_ca;

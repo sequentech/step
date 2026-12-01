@@ -254,6 +254,9 @@ pub enum InvalidReason {
     /// The event runs its key ceremonies automatically: no trustee takes a
     /// key step there to sign.
     AutomatedCeremonies,
+    /// A server-held key signs only right after its member's `gold-mfa`
+    /// step-up sign-in: sign in again.
+    FreshLogin,
 }
 
 impl SigningError {

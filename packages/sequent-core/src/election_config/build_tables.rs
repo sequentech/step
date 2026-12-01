@@ -17,6 +17,7 @@ use super::{value_as_text, Builder};
 use crate::election_config::emit::{
     JsonField, MULTI_VALUE_SEPARATOR, REPORT_COLUMNS, SCHEDULED_EVENT_COLUMNS,
 };
+use crate::election_config::paths::{cell_text, coerce_scalar};
 use crate::election_config::problem::Code;
 use crate::election_config::report::{ReportFormat, ReportType};
 use crate::election_config::sheet::{
@@ -27,8 +28,10 @@ use crate::types::scheduled_event::{
     generate_manage_date_task_name, EventProcessors,
 };
 use serde_json::{json, Value};
+use std::collections::{btree_map::Entry, BTreeMap};
 use std::str::FromStr;
 use strum::IntoEnumIterator;
+use strum_macros::EnumString;
 
 /// Voter columns the builder derives or reorders.
 ///
@@ -159,7 +162,9 @@ impl Builder<'_> {
         self.check_csv_headers(&columns, "Voters");
 
         let mut rows: Vec<Vec<String>> = Vec::new();
-        let mut seen: Vec<(String, usize)> = Vec::new();
+        // An index, not a list: every voter is checked against all the earlier
+        // ones, so a list makes the census build quadratic in its size.
+        let mut seen: BTreeMap<String, usize> = BTreeMap::new();
 
         for row in &sheet.rows {
             let Some(username) = self.require_unique(
@@ -912,8 +917,9 @@ impl Builder<'_> {
     ///
     /// `export_tenant_config.rs` writes `role,permissions` with permissions
     /// joined by `|`; the source holds the transpose, one row per permission and
-    /// one column per role, marked with any non-empty cell. A matrix is what a
-    /// human can check at a glance, which is why the conversion lives here.
+    /// one column per role, marked with any non-empty cell that is not
+    /// [`Unticked`]. A matrix is what a human can check at a glance, which is
+    /// why the conversion lives here.
     pub(super) fn build_role_permissions(&mut self) -> Option<PlainTable> {
         let sheet = self.workbook.sheet(SHEET_PERMISSIONS).cloned()?;
         if sheet.rows.is_empty() {
@@ -951,7 +957,7 @@ impl Builder<'_> {
                 continue;
             };
             for (role, permissions) in granted.iter_mut() {
-                if row.get(role).is_some() {
+                if row.get(role).is_some_and(grants) {
                     permissions.push(permission.clone());
                 }
             }
@@ -1039,7 +1045,7 @@ impl Builder<'_> {
         row: &Row,
         column: &str,
         missing: &str,
-        seen: &mut Vec<(String, usize)>,
+        seen: &mut BTreeMap<String, usize>,
     ) -> Option<String> {
         let value = match row.get(column).map(value_as_text) {
             Some(value) if !value.is_empty() => value,
@@ -1053,14 +1059,24 @@ impl Builder<'_> {
             }
         };
 
-        if let Some((_, earlier)) = seen.iter().find(|(id, _)| id == &value) {
-            let message =
-                format!("{column} '{value}' is already used by row {earlier}");
-            self.problem(row.origin(Some(column)), Code::DuplicateId, message);
-            return None;
+        match seen.entry(value.clone()) {
+            Entry::Occupied(earlier) => {
+                let message = format!(
+                    "{column} '{value}' is already used by row {}",
+                    earlier.get()
+                );
+                self.problem(
+                    row.origin(Some(column)),
+                    Code::DuplicateId,
+                    message,
+                );
+                None
+            }
+            Entry::Vacant(slot) => {
+                slot.insert(row.number);
+                Some(value)
+            }
         }
-        seen.push((value.clone(), row.number));
-        Some(value)
     }
 
     /// Both CSV importers reject headers outside their `HEADER_RE`.
@@ -1119,6 +1135,34 @@ fn csv_bool(value: &Value) -> String {
         Value::Number(number) => bool_text(number.as_f64() != Some(0.0)),
         _ => bool_text(true),
     }
+}
+
+/// A Permissions matrix mark for a role left unticked, in any case.
+///
+/// `FALSE` is what the Architect's Roles screen writes; a spreadsheet holds it
+/// as a boolean or as text, and says the same with `no` or `0`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, EnumString)]
+#[strum(ascii_case_insensitive)]
+enum Unticked {
+    #[strum(serialize = "false")]
+    False,
+    #[strum(serialize = "no")]
+    No,
+    #[strum(serialize = "0")]
+    Zero,
+}
+
+/// Whether a Permissions matrix cell gives its row's permission to its role.
+///
+/// Every mark does except an [`Unticked`] one. Text is read as the workbook
+/// reader reads it, so a cell the plan carries as text and the value it
+/// becomes in an `.xlsx` agree.
+fn grants(cell: &Value) -> bool {
+    let mark = match cell {
+        Value::String(text) => cell_text(&coerce_scalar(text), false),
+        other => cell_text(other, false),
+    };
+    mark.parse::<Unticked>().is_err()
 }
 
 /// One cell of a plain CSV. Absent becomes empty, never the word "null".

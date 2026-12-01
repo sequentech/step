@@ -42,7 +42,15 @@ let boundaries: ReturnType<typeof eventDataBoundaries>
 
 // The edit view provides the record and the save; like EditBase, the save applies the
 // button's transform before writing.
-function Fixture({transform, saved, saveError, neverOpened, sealAtClose, externalId}: Scenario) {
+function Fixture({
+    transform,
+    saved,
+    saveError,
+    neverOpened,
+    sealAtClose,
+    presentation,
+    externalId,
+}: Scenario) {
     const {permissions, tenant} = useStoryGlobals()
     const save: SaveHandler<RaRecord> = async (values, options) => {
         const data = options?.transform ? await options.transform(values) : values
@@ -59,7 +67,13 @@ function Fixture({transform, saved, saveError, neverOpened, sealAtClose, externa
             <WidgetsContextProvider>
                 <ResourceContextProvider value="sequent_backend_election_event">
                     <RecordContextProvider
-                        value={eventDataEvent(false, neverOpened, sealAtClose, {}, externalId)}
+                        value={eventDataEvent(
+                            false,
+                            neverOpened,
+                            sealAtClose,
+                            presentation ?? {},
+                            externalId
+                        )}
                     >
                         <SaveContextProvider
                             value={{save, saving: false, mutationMode: "pessimistic"}}
@@ -72,6 +86,9 @@ function Fixture({transform, saved, saveError, neverOpened, sealAtClose, externa
         </AdminStoryProvider>
     )
 }
+
+/** An event that says it doesn't seal: without a policy, an event seals at close (#4445). */
+const DO_NOT_SEAL = {presentation: {ballot_box_seal_policy: "do-not-seal"}}
 
 const JSON_CONTRAST = "The JSON editors' item counts are light grey below the contrast minimum."
 
@@ -474,6 +491,8 @@ export const AuthenticatedAreaResults: Story = {
 }
 
 export const WeightedVotingConflicts: Story = {
+    // With Seal at close the weighted voting policy is locked once voting opened.
+    args: DO_NOT_SEAL,
     parameters: openedSection,
     play: async ({canvasElement, args}) => {
         await loaded(canvasElement)
@@ -596,6 +615,7 @@ export const BallotBoxSealPolicyBeforeVoting: Story = {
 
 /** VOTE-FREEZE: once voting has opened, the policy is read-only, as the database requires. */
 export const BallotBoxSealPolicyLockedAfterVoting: Story = {
+    args: DO_NOT_SEAL,
     parameters: openedSection,
     play: async ({canvasElement}) => {
         await loaded(canvasElement)
@@ -664,7 +684,7 @@ const PUBLIC_HELP =
  * saved.
  */
 export const SealRecordPolicyBeforeVoting: Story = {
-    args: {neverOpened: true},
+    args: {neverOpened: true, ...DO_NOT_SEAL},
     parameters: openedSection,
     play: async ({canvasElement, args}) => {
         await loaded(canvasElement)

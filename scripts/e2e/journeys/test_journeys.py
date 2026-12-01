@@ -404,10 +404,11 @@ class BackendJourneys(unittest.TestCase):
             )
 
     def enroll_authenticator(self, name):
-        """Give member `name` an authenticator app keyed for this run only.
+        """Give member `name` an authenticator app keyed for this run only,
+        and return its key.
 
-        The realm offers no authenticator set-up, and the sealed keys step-up
-        asks for its code. Returns the key the browser computes codes from.
+        The custody step-up (gold-mfa at gold's level) asks for the app's
+        code, and the browser checks it asks for no password.
         """
         key = secrets.token_hex(10)
         user = self.keycloak.user(TENANT_REALM, name)
@@ -3351,7 +3352,7 @@ class BackendJourneys(unittest.TestCase):
         self.allow_custody_browser(browser_url)
         # STEP_E2E_SERVER_CUSTODY_VIDEO names the member whose browser is recorded.
         filmed = ENV.get("STEP_E2E_SERVER_CUSTODY_VIDEO")
-        authenticators = {name: self.enroll_authenticator(name) for name in names}
+        keys = {name: self.enroll_authenticator(name) for name in names}
         for name in names:
             result = self.custody_browser_call(
                 browser_url,
@@ -3359,7 +3360,7 @@ class BackendJourneys(unittest.TestCase):
                 name,
                 event_id,
                 ceremony_id,
-                extra={"authenticatorKey": authenticators[name], "record": name == filmed},
+                extra={"record": name == filmed, "totpKey": keys[name]},
             )
             self.assertEqual(json.loads(result["file"]), json.loads(files[name]))
             if name == filmed:
@@ -3431,7 +3432,7 @@ class BackendJourneys(unittest.TestCase):
                 event_id,
                 ceremony_id,
                 tally_id,
-                extra={"authenticatorKey": authenticators[name]},
+                extra={"totpKey": keys[name]},
             )
             self.assertEqual(json.loads(result["file"]), json.loads(files[name]))
         self.step(

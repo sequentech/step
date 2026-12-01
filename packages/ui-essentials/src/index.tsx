@@ -86,6 +86,7 @@ export {
     sortCandidateResults,
     TALLY_RESULTS_PIE_HEIGHT,
     TALLY_RESULTS_PIE_PANEL_WIDTH,
+    TallyResultsPieChart,
 } from "./components/TallyResults/TallyResults"
 export {withEscapedChartText} from "./services/chartOptions"
 export {

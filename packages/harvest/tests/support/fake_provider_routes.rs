@@ -616,6 +616,22 @@ impl Stack {
         id
     }
 
+    async fn simulation_credentials(
+        &self,
+        id: &str,
+        sender: Value,
+    ) -> std::collections::BTreeMap<CredentialName, String> {
+        let mut sender: AccountSender = serde_json::from_value(sender).unwrap();
+        sender.set_provider_endpoint(ProviderEndpoint::FAKE_PROVIDER);
+        Dispatcher::global()
+            .await
+            .unwrap()
+            .endpoints
+            .simulated_credentials(id, &sender)
+            .unwrap()
+            .expect("a fake account has simulator credentials")
+    }
+
     /// A test message through the account: the ledger row's id.
     async fn test_send(&self, id: &str, body: Value) -> Uuid {
         let mut body = body;
@@ -999,7 +1015,9 @@ async fn sends_need_the_account_credential_and_belong_to_its_tenant() {
                "text": {"body": "Your code is 111111"}})
         .to_string()
     };
-    for authorization in [None, Some("Bearer not-the-token")] {
+    for authorization in
+        [None, Some("Bearer not-the-token"), Some("Bearer token-a")]
+    {
         let (status, _) = stack
             .raw(
                 post.clone(),
@@ -1016,7 +1034,7 @@ async fn sends_need_the_account_credential_and_belong_to_its_tenant() {
         );
     }
     let viber_sender = unique("Viber");
-    stack
+    let viber = stack
         .account_as(
             &a,
             json!({"provider": "VIBER_INFOBIP",
@@ -1033,7 +1051,7 @@ async fn sends_need_the_account_credential_and_belong_to_its_tenant() {
                "content": {"text": "Your code is 111111"}}]})
         .to_string()
     };
-    for authorization in [None, Some("App not-the-key")] {
+    for authorization in [None, Some("App not-the-key"), Some("App key-a")] {
         let (status, _) = stack
             .raw(
                 post.clone(),
@@ -1132,7 +1150,7 @@ async fn sends_need_the_account_credential_and_belong_to_its_tenant() {
     }
 
     // R6-02: tenant B reuses tenant A's number with its own token.
-    stack
+    let whatsapp_b = stack
         .account_as(&b, whatsapp("Tenant B"), meta("token-b"), verify.clone())
         .await;
     let sent = stack
@@ -1173,7 +1191,10 @@ async fn sends_need_the_account_credential_and_belong_to_its_tenant() {
             .all(|m| !is_provider_message(m, &provider_id)),
         "R6-02: tenant B lists tenant A's message"
     );
-    for (token, name) in [("token-a", "Tenant A"), ("token-b", "Tenant B")] {
+    for (id, name) in [(&whatsapp_a, "Tenant A"), (&whatsapp_b, "Tenant B")] {
+        let credentials =
+            stack.simulation_credentials(id, whatsapp(name)).await;
+        let token = &credentials[&CredentialName::ACCESS_TOKEN];
         let (status, body) = stack
             .raw(
                 get.clone(),
@@ -1189,37 +1210,24 @@ async fn sends_need_the_account_credential_and_belong_to_its_tenant() {
         expect!(
             failures,
             status == 200 && body["verified_name"] == name,
-            "R6-02: the check with {token} answered {status} {body}"
+            "R6-02: the check for {name} answered {status} {body}"
         );
     }
-    // Tenant C's account has tenant A's number and token: the provider
-    // can't tell them apart, so neither tenant sees the message.
-    stack
+    // Sharing a stored token and number does not share simulator credentials.
+    let whatsapp_c = stack
         .account_as(&c, whatsapp("Tenant C"), meta("token-a"), verify.clone())
         .await;
-    let (status, _) = stack
-        .raw(
-            post.clone(),
-            &send_path,
-            Some("Bearer token-a"),
-            "application/json",
-            text_to("+34600000077"),
-        )
+    let a_credentials = stack
+        .simulation_credentials(&whatsapp_a, whatsapp("Tenant A"))
         .await;
-    expect!(
-        failures,
-        status == 200,
-        "R6-02: the shared-token send answered {status}"
-    );
-    for (tenant, claims) in [("A", &a), ("B", &b), ("C", &c)] {
-        expect!(failures,
-            stack.list_as(claims).await.iter().all(|m| m["recipient"] != "+34600000077"),
-            "R6-02: tenant {tenant} lists a message several tenants could claim");
-    }
+    let c_credentials = stack
+        .simulation_credentials(&whatsapp_c, whatsapp("Tenant C"))
+        .await;
+    assert_ne!(a_credentials, c_credentials);
 
     // R6-03: the list carries no HTML; one entry's read does, capped.
     let from = format!("{}@example.org", unique("noreply-"));
-    stack
+    let ses = stack
         .account_as(
             &a,
             json!({"provider": "AWS_SES", "from_address": from,
@@ -1229,6 +1237,15 @@ async fn sends_need_the_account_credential_and_belong_to_its_tenant() {
             json!({}),
         )
         .await;
+    let credentials = stack
+        .simulation_credentials(
+            &ses,
+            json!({"provider": "AWS_SES", "from_address": from}),
+        )
+        .await;
+    let access_key_id = &credentials[&CredentialName::AWS_ACCESS_KEY_ID];
+    let secret_access_key =
+        &credentials[&CredentialName::AWS_SECRET_ACCESS_KEY];
     let html = format!("<p>{}</p>", "x".repeat(300 * 1024));
     let email = json!({"FromEmailAddress": from,
                     "Destination": {"ToAddresses": ["voter@example.org"]},
@@ -1246,7 +1263,7 @@ async fn sends_need_the_account_credential_and_belong_to_its_tenant() {
                 .raw(
                     post.clone(),
                     &ses_path,
-                    Some(&sigv4("AKIDTENANTA00000002", "ses")),
+                    Some(&sigv4(access_key_id, "ses")),
                     "application/json",
                     email.clone(),
                 )
@@ -1257,7 +1274,7 @@ async fn sends_need_the_account_credential_and_belong_to_its_tenant() {
             stack
                 .aws_signed(
                     &ses_path,
-                    "AKIDTENANTA00000002",
+                    access_key_id,
                     "not-the-secret",
                     "ses",
                     "application/json",
@@ -1276,8 +1293,8 @@ async fn sends_need_the_account_credential_and_belong_to_its_tenant() {
     let (status, answer) = stack
         .aws_signed(
             &ses_path,
-            "AKIDTENANTA00000002",
-            "synthetic-secret",
+            access_key_id,
+            secret_access_key,
             "ses",
             "application/json",
             email,
@@ -1337,12 +1354,21 @@ async fn sends_need_the_account_credential_and_belong_to_its_tenant() {
 
     // R6-04: the same message ID twice gives two entries, each reported.
     let attempt = unique("attempt-");
+    let credentials = stack
+        .simulation_credentials(
+            &viber,
+            json!({"provider": "VIBER_INFOBIP", "base_url": "https://infobip.example.org",
+                   "sender": viber_sender}),
+        )
+        .await;
+    let authorization =
+        format!("App {}", credentials[&CredentialName::API_KEY]);
     for _ in 0..2 {
         let (status, _) = stack
             .raw(
                 post.clone(),
                 &format!("{BASE}/infobip/viber/2/messages"),
-                Some("App key-a"),
+                Some(&authorization),
                 "application/json",
                 viber_send(&attempt, PHONE),
             )
@@ -1472,6 +1498,107 @@ fn unique(prefix: &str) -> String {
 }
 
 #[rocket::async_test]
+async fn get_started_uses_simulated_callbacks_only_while_the_account_is_fake() {
+    if !isolated("routes::fake_provider::route_tests::get_started_uses_simulated_callbacks_only_while_the_account_is_fake") {
+        return;
+    }
+    let stack = Stack::start().await;
+    let page = unique("realpage");
+    let sender = json!({
+        "provider": "MESSENGER_SEND_API",
+        "page_id": page,
+        "api_version": "v23.0",
+        "api_base_url": "https://127.0.0.1:9",
+    });
+    let (status, account) = stack
+        .post(
+            "/messaging/accounts/upsert",
+            json!({"name": "Real page", "sender": sender, "credentials": {
+                "ACCESS_TOKEN": "saved-page-token",
+                "APP_SECRET": APP_SECRET,
+            }}),
+        )
+        .await;
+    assert_eq!(status, 200, "{account}");
+    let id = Uuid::parse_str(account["id"].as_str().unwrap()).unwrap();
+    let callback_url = account["callback_url"].as_str().unwrap();
+    let stored_credentials = || async {
+        rows::query(
+            &stack.services.hasura,
+            "SELECT credentials FROM sequent_backend.messaging_account WHERE id = $1",
+            &[&id],
+        )
+        .await[0]
+            .get::<_, Value>(0)
+    };
+    let before = stored_credentials().await;
+    let get_started = || async {
+        stack
+            .post(
+                &format!("{BASE}/meta/messenger/get-started"),
+                json!({"link": format!("https://m.me/{page}?ref=example")}),
+            )
+            .await
+    };
+    let refused = (404, json!({"message": NO_PAGE_ACCOUNT_REASON}));
+    assert_eq!(get_started().await, refused);
+
+    let mut simulated = sender.clone();
+    simulated["provider_endpoint"] = json!("FAKE_PROVIDER");
+    let (status, answer) = stack
+        .post(
+            "/messaging/accounts/upsert",
+            json!({"id": id, "name": "Real page", "sender": simulated}),
+        )
+        .await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(stored_credentials().await, before);
+    assert_eq!(
+        get_started().await,
+        (200, json!({"status": 200, "reason": null}))
+    );
+
+    let simulator_secret = Dispatcher::global()
+        .await
+        .unwrap()
+        .endpoints
+        .simulated_callback_credential(
+            &id.to_string(),
+            &serde_json::from_value(simulated).unwrap(),
+            CredentialName::APP_SECRET,
+        )
+        .unwrap()
+        .unwrap();
+    assert_ne!(simulator_secret, APP_SECRET);
+    let (status, answer) = stack
+        .post(
+            "/messaging/accounts/upsert",
+            json!({"id": id, "name": "Real page", "sender": sender}),
+        )
+        .await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(stored_credentials().await, before);
+    assert_eq!(get_started().await, refused);
+
+    let body = messenger_get_started(&page, "1234", "example", Utc::now());
+    for (secret, expected) in
+        [(simulator_secret.as_str(), 401), (APP_SECRET, 200)]
+    {
+        let signature = hub_signature(secret, &body).unwrap();
+        assert_eq!(
+            post_to_component(
+                &stack.http,
+                callback_url,
+                &[("x-hub-signature-256", signature)],
+                body.clone(),
+            )
+            .await,
+            Some(expected),
+        );
+    }
+}
+
+#[rocket::async_test]
 async fn adapters_send_and_check_through_the_routes_and_reports_reach_the_ledger(
 ) {
     if !isolated("routes::fake_provider::route_tests::adapters_send_and_check_through_the_routes_and_reports_reach_the_ledger") {
@@ -1575,23 +1702,16 @@ async fn adapters_send_and_check_through_the_routes_and_reports_reach_the_ledger
     )
     .await;
 
-    // SMS through SNS: no report, as in production.
-    let sms_sender = unique("Sms");
+    // SNS needs no account keys, region or sender ID to use the simulator.
     let sms = stack
-        .account(
-            json!({"provider": "AWS_SNS", "sender_id": sms_sender,
-                   "region": "eu-west-1"}),
-            json!({"AWS_ACCESS_KEY_ID": "AKIDEXAMPLE",
-                   "AWS_SECRET_ACCESS_KEY": "synthetic-secret"}),
-            json!({}),
-        )
+        .account(json!({"provider": "AWS_SNS"}), json!({}), json!({}))
         .await;
     let sent = stack
         .test_send(&sms, json!({"purpose": "NOTICE", "destination": PHONE}))
         .await;
     let listed = stack.listed(&sent).await;
     assert_eq!(listed["channel"], "SMS");
-    assert_eq!(listed["sender"], sms_sender.as_str());
+    assert_eq!(listed["sender"], "");
     assert_eq!(listed["recipient"], PHONE);
     assert_eq!(
         listed["content"]["text"],

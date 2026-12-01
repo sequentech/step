@@ -21,6 +21,10 @@ import {takeResume} from "@/lib/signing/request"
 import {readDisplayReturn, discardDisplayReturn} from "@/lib/signing/operationalGoldReturn"
 import type {SigningAction} from "@/lib/signing/types"
 import type {IPermissions} from "@/types/keycloak"
+import {
+    takeServerHeldSigningResume,
+    type IServerHeldSigningResume,
+} from "@/services/serverHeldSigningStepUp"
 import type {DirectApprovalAttempts} from "./DirectApprovalDialog"
 import {SigningRequestPanel} from "./SigningRequestPanel"
 
@@ -35,6 +39,8 @@ export interface IOpenSigningRequestOptions {
     eventId?: string
     electionId?: string
     restoreManagedDialog?: boolean
+    /** A server-held signature the viewer started before signing in again. */
+    serverHeldResume?: IServerHeldSigningResume
 }
 
 export interface ISigningRequestContext {
@@ -43,6 +49,8 @@ export interface ISigningRequestContext {
     close: () => void
     /** The request whose panel is open. */
     requestId: string | null
+    /** Asks whether this server signs with signers' server-held keys; the answer is kept. */
+    checkServerHeldSigning: () => void
 }
 
 const SigningContext = createContext<ISigningRequestContext | null>(null)
@@ -169,15 +177,33 @@ export const SigningProvider: React.FC<ISigningProviderProps> = ({
             })
             return
         }
+        const serverHeld = takeServerHeldSigningResume(target, {tenantId, userId}, Date.now())
+        if (serverHeld) {
+            open(serverHeld.request_id, {
+                sign: true,
+                eventId: serverHeld.election_event_id,
+                serverHeldResume: serverHeld,
+            })
+            return
+        }
         const resume = takeResume(target, {tenantId})
         if (resume) {
             open(resume.requestId, {sign: true, eventId: resume.eventId})
         }
     }, [isAuthenticated, userId, tenantId, storage, open])
 
+    const checkServerHeldSigning = useCallback(() => {
+        signingApi.serverHeldSigning?.().catch(() => undefined)
+    }, [signingApi])
+
     const context = useMemo(
-        () => ({open, close, requestId: visible ? (opened?.requestId ?? null) : null}),
-        [open, close, visible, opened]
+        () => ({
+            open,
+            close,
+            requestId: visible ? (opened?.requestId ?? null) : null,
+            checkServerHeldSigning,
+        }),
+        [open, close, visible, opened, checkServerHeldSigning]
     )
     const actions = opened
         ? (opened.completionActions ??
@@ -202,6 +228,7 @@ export const SigningProvider: React.FC<ISigningProviderProps> = ({
                         expectedEventId={opened.eventId}
                         expectedElectionId={opened.electionId}
                         restoreManagedDialog={opened.restoreManagedDialog}
+                        serverHeldResume={opened.serverHeldResume}
                     />
                 </SigningErrorBoundary>
             ) : null}

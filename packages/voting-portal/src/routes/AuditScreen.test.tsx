@@ -33,8 +33,12 @@ jest.mock("../services/BallotService", () => ({
         forgetVoterSigningKey: (...args: unknown[]) => mockForgetKey(...args),
     }),
 }))
+jest.mock("../services/BrowserVoterKey", () => ({
+    forgetBrowserVoterKey: (...args: unknown[]) => mockForgetBrowserKey(...args),
+}))
 const mockAudit = jest.fn()
 const mockForgetKey = jest.fn()
+const mockForgetBrowserKey = jest.fn()
 const received = {
     tenant_id: "tenant",
     election_event_id: "event",
@@ -101,6 +105,7 @@ test("a confirmed audit drops the cast key and receipt before revealing the audi
     mockAudit.mockResolvedValue({data: {audit_ballot: {ballot_id: "FTBE-MHRX", status: "audited"}}})
     draw()
     await waitFor(() => expect(mockForgetKey).toHaveBeenCalledWith("election"))
+    expect(mockForgetBrowserKey).toHaveBeenCalledWith("election")
     expect(store.getState().receivedBallots.election).toBeUndefined()
     expect(selectAuditableBallot("election")(store.getState())).toBeUndefined()
     expect(screen.getByText(/private-choice-and-randomness/)).toBeVisible()
@@ -112,6 +117,7 @@ test("a refused audit never reveals the ballot or disposes the still-usable rece
     await waitFor(() => expect(mockAudit).toHaveBeenCalledTimes(1))
     expect(screen.queryByText(/private-choice-and-randomness/)).not.toBeInTheDocument()
     expect(mockForgetKey).not.toHaveBeenCalled()
+    expect(mockForgetBrowserKey).not.toHaveBeenCalled()
     expect(store.getState().receivedBallots.election).toEqual(received)
 })
 
@@ -149,4 +155,5 @@ test("a delayed audit acknowledgement preserves a newer ballot and its receipt",
     expect(selectAuditableBallot("election")(store.getState())?.ballot_hash).toBe("new-ballot-hash")
     expect(store.getState().receivedBallots.election).toEqual(newerReceipt)
     expect(mockForgetKey).not.toHaveBeenCalled()
+    expect(mockForgetBrowserKey).not.toHaveBeenCalled()
 })

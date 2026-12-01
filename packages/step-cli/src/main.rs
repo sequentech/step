@@ -94,6 +94,7 @@ enum StepCommands {
     MigrateRealmPermissions(commands::migrate_realm_permissions::MigrateRealmPermissions),
     MigrateRegistrationFlows(commands::migrate_registration_flows::MigrateRegistrationFlows),
     VerifyBallotBoxSeal(commands::verify_ballot_box_seal::VerifyBallotBoxSeal),
+    VerifyBallotDatabaseSeal(commands::verify_ballot_database_seal::VerifyBallotDatabaseSeal),
     VerifyPackage(commands::verify_package::VerifyPackage),
     ReadinessCheck(commands::readiness_check::ReadinessCheck),
     ResolveVoterPseudonym(commands::resolve_voter_pseudonym::ResolveVoterPseudonym),
@@ -189,6 +190,9 @@ fn main() {
                 exit_on_error(migrate.run().map_err(|error| format!("{error:#}")))
             }
             StepCommands::VerifyBallotBoxSeal(verify) => {
+                exit_on_error(verify.run().map_err(|error| format!("{error:#}")))
+            }
+            StepCommands::VerifyBallotDatabaseSeal(verify) => {
                 exit_on_error(verify.run().map_err(|error| format!("{error:#}")))
             }
             StepCommands::VerifyPackage(cmd) => cmd.run(),

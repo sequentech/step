@@ -46,6 +46,7 @@ use anyhow::{anyhow, Result};
 use chrono::{DateTime, Utc};
 use deadpool_postgres::Transaction;
 use electoral_log::messages::newtypes::SigningStatementKind;
+use electoral_log::seal::SealRecordSignerKey;
 use sequent_core::ballot::{ElectionStatus, VotingStatus, VotingStatusChannel};
 use sequent_core::signing::{CancelReason, SigningAction};
 use sequent_core::types::hasura::core::Election;
@@ -532,7 +533,8 @@ pub struct ClosingSignature {
     pub username: String,
     pub display_name: String,
     pub signed_at: DateTime<Utc>,
-    pub certificate_fingerprint: String,
+    #[serde(flatten)]
+    pub key: SealRecordSignerKey,
     pub certificate_subject: Option<String>,
     pub certificate_cn: Option<String>,
 }
@@ -602,6 +604,15 @@ impl SealRecord {
         let mut signatures: Vec<ClosingSignature> = approvals
             .iter()
             .filter_map(|approval| {
+                let key = match &approval.fingerprint_sha256 {
+                    Some(fingerprint) => SealRecordSignerKey::Certificate {
+                        certificate_sha256: fingerprint.clone(),
+                    },
+                    None if approval.is_server_held() => SealRecordSignerKey::ServerHeld {
+                        key_sha256: approval.spki_sha256.clone(),
+                    },
+                    None => return None,
+                };
                 let (subject, common_name) = approval
                     .certificate_pem
                     .as_deref()
@@ -615,7 +626,7 @@ impl SealRecord {
                         .clone()
                         .unwrap_or_else(|| approval.username.clone()),
                     signed_at: approval.signed_at,
-                    certificate_fingerprint: approval.fingerprint_sha256.clone()?,
+                    key,
                     certificate_subject: subject,
                     certificate_cn: common_name,
                 })

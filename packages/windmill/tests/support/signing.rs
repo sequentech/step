@@ -39,6 +39,8 @@ use windmill::services::signing::executors::{
 use windmill::services::signing::guard::{
     guard_at, GuardOutcome, GuardRequest, RequestScope, SigningRequestSummary,
 };
+use windmill::services::signing::member_keys::{sign_checked, MemberKeyPurpose};
+use windmill::services::signing::pdf::{ServerHeldPdfApproval, ServerHeldPdfSignature};
 use windmill::services::signing::requests::{SigningExportStore, StoredExport};
 use windmill::services::signing::{PostReach, SigningCaller, SigningResult};
 
@@ -124,6 +126,18 @@ pub async fn world_in(pool: Pool, label: &str) -> World {
     }
 }
 
+/// Which actions an event's rules require.
+#[derive(Clone, Copy, Debug)]
+pub enum Rules {
+    /// Only the action under test's.
+    One,
+    /// Every action's, as on an event whose Sheet requires every row.
+    Every,
+}
+
+/// Both.
+pub const RULES: [Rules; 2] = [Rules::One, Rules::Every];
+
 impl World {
     /// A signer of `action` for this world's Post.
     pub fn signer(&self, user: &str, action: SigningAction) -> SigningCaller {
@@ -177,6 +191,37 @@ impl World {
         .unwrap()
         .unwrap();
         tx.commit().await.unwrap();
+    }
+
+    /// Requires every action's rule, with `signatures` each, as on an event
+    /// whose Sheet requires every row; committed.
+    pub async fn require_every_rule(&self, signatures: u16) {
+        for action in SigningAction::iter() {
+            self.rule(action, signatures, RequesterSigning::NotAllowed, None)
+                .await;
+        }
+        let mut client = self.pool.get().await.unwrap();
+        let tx = client.transaction().await.unwrap();
+        let rules = list_signing_rules(&tx, self.tenant, self.event)
+            .await
+            .unwrap();
+        let required = rules
+            .iter()
+            .filter(|row| row.rule.requirement == SigningRequirement::Required)
+            .count();
+        assert_eq!(required, SigningAction::iter().count());
+    }
+
+    /// Requires `action`'s rule, with `signatures`, or every action's;
+    /// committed.
+    pub async fn require(&self, rules: Rules, action: SigningAction, signatures: u16) {
+        match rules {
+            Rules::One => {
+                self.rule(action, signatures, RequesterSigning::NotAllowed, None)
+                    .await
+            }
+            Rules::Every => self.require_every_rule(signatures).await,
+        }
     }
 
     /// Runs the guard at `now`, committed.
@@ -254,6 +299,19 @@ impl World {
             .execute(sql, params)
             .await
             .unwrap();
+    }
+
+    /// Sets the event's Ballot Box Seal Policy to Do not seal, for tests of
+    /// voting transitions that closing under the seal would refuse.
+    pub async fn do_not_seal(&self) {
+        self.execute(
+            "UPDATE sequent_backend.election_event
+             SET presentation = jsonb_set(COALESCE(presentation, '{}'::jsonb),
+                 '{ballot_box_seal_policy}', '\"do-not-seal\"'::jsonb, true)
+             WHERE id = $1",
+            &[&self.event],
+        )
+        .await;
     }
 
     pub async fn request(&self, id: Uuid) -> SigningRequestRow {
@@ -647,6 +705,30 @@ impl DocumentSigner for AcceptingDocuments {
         _request: &SigningRequestRow,
     ) -> anyhow::Result<Option<Vec<u8>>> {
         Ok(Some(b"document".to_vec()))
+    }
+
+    // A policy-only fixture; the real PDF revisions and CMS are exercised by
+    // postgres_signing_reports. Keep the real member-key operation observable.
+    async fn sign_server_held_pdf(
+        &self,
+        _tx: &Transaction<'_>,
+        request: &SigningRequestRow,
+        input: ServerHeldPdfApproval<'_>,
+    ) -> SigningResult<ServerHeldPdfSignature> {
+        let signature = sign_checked(
+            input.keys,
+            &input.caller.user_id,
+            MemberKeyPurpose::Document,
+            input.key,
+            input.base_pdf,
+            Some(&request.id.to_string()),
+        )
+        .await?;
+        Ok(ServerHeldPdfSignature {
+            cms_sha256: hex::encode(Sha256::digest(&signature)),
+            signature_der: signature,
+            revision: i32::try_from(input.prior_signatures).unwrap() + 1,
+        })
     }
 
     async fn embed(

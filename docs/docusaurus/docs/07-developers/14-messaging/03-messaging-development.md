@@ -25,7 +25,7 @@ the webhook component with `cargo run`, like harvest, on
 - `MESSAGING_RELAY_SECRET`: a development-only value, which the component
   and harvest accept only because the development compose file sets
   `MESSAGING_RELAY_SECRET_POLICY=ALLOW_DEV_SECRET`;
-- the [fake provider routes](#fake-provider-routes) switch and endpoint
+- the [local provider routes](#fake-provider-routes) switch and endpoint
   variables.
 
 Meta's handshake through the component, from the devcontainer:
@@ -36,7 +36,7 @@ curl "http://messaging-webhooks:8410/webhooks/meta/<key>?hub.mode=subscribe&hub.
 
 It answers `42` as plain text when the key and token match an account.
 
-## Fake provider routes
+## Local provider routes {#fake-provider-routes}
 
 The development stack uses Harvest's simulator for Step messages. Harvest
 mounts its internal `/fake-provider/*` routes when
@@ -66,38 +66,31 @@ The fake reports the templates `step_code` (authentication) and
 `step_notice` (utility) as approved in en, en_US, es, ca, eu, fr, gl, nl
 and tl; bind those names on the event.
 
-**Credentials are required, as at the provider.** A send is accepted only
-from an account that uses that sender **and** presents its own credential:
-the Meta bearer token (`ACCESS_TOKEN`), the Infobip `App` key (`API_KEY`),
-or an AWS Signature Version 4 made with the account's own
-`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (the signature is checked
-as AWS does: the signed headers, the body digest and a time within 15
-minutes). Anything else gets the provider's own 401 or 403 and is not
-kept; an AWS request signed with another secret gets
-`SignatureDoesNotMatch`. The check routes need a
-credential present but accept any value, because candidate credentials are
-checked before they are stored. So:
-
-- Development AWS accounts (SMS and email) need their **own** access keys.
-  An account without them signs with the process's environment
-  credentials, which match no account, and its sends are refused.
-- A hand-made account needs its own token or key, which the adapters send
-  anyway.
+**Simulator credentials are automatic.** A send must match a simulated
+account's sender and present the Meta bearer token, Infobip `App` key,
+or AWS Signature Version 4 derived for that account from the deployment's
+vault key. The AWS routes check the signed headers, body digest, and a
+timestamp within 15 minutes. A failed authentication returns 401 or 403
+and the message is discarded. The simulator's check routes report simulated
+readiness. The real provider checks the saved credentials when the account
+switches back.
 
 **Reports take the production path.** About 3 seconds after accepting a
 WhatsApp, Viber or Messenger message, the routes post a DELIVERED report
-for it to the webhook component, as the provider would:
+to the webhook component. For accounts with a configured subscription, Step
+derives separate simulator credentials to authenticate these callbacks:
 
-- WhatsApp and Messenger: a Meta status event signed with the account's
-  app secret (`X-Hub-Signature-256`) to
+- WhatsApp and Messenger: a Meta status event signed with a simulator app
+  secret (`X-Hub-Signature-256`) to
   `<MESSAGING_WEBHOOKS_PUBLIC_URL>/webhooks/meta/<key>`;
-- Viber: an Infobip report with the account's report Basic authentication
+- Viber: an Infobip report with simulator Basic authentication
   to `<MESSAGING_WEBHOOKS_PUBLIC_URL>/webhooks/viber/<key>`;
 - WhatsApp through Infobip: the same report to
   `<MESSAGING_WEBHOOKS_PUBLIC_URL>/webhooks/infobip/<key>`.
 
-It then goes through `/messaging/callbacks`, verification and the ledger;
-the backend can't tell it came from the fake. SMS (SNS) and email (SES)
+It then goes through `/messaging/callbacks`, verification and the ledger.
+Simulator credentials are valid only while the account uses the simulator.
+SMS (SNS) and email (SES)
 get no report, as in production without receipts: SES reports are signed
 by SNS, and verification trusts only AWS certificates. Each kept message
 records its report's result: answered (with the component's HTTP status),
@@ -132,8 +125,8 @@ action without a handler.
 
 **Messenger Get Started.** The development stack has no Messenger app. The
 Get Started route takes the `m.me` link the enrollment page shows (or its
-QR code encodes), finds the tenant's Messenger account with that Page
-username, and posts Meta's signed first-interaction postback (the link's
+QR code encodes), finds the tenant's simulated Messenger account with that
+Page username, and posts a signed first-interaction postback (the link's
 `ref`, a made-up Page-scoped ID that is stable per link) through the
 webhook component. The backend binds the link and sends the code, which
 appears in the Messenger chat of the viewer below; a second Get Started on
@@ -144,7 +137,7 @@ this organization uses this Page").
 
 ## Sent messages viewer
 
-**Settings > Messaging > Sent messages** shows what the fake provider
+**Settings > Messaging > Sent messages** shows what the local provider
 received, for administrators with `messaging-account-write`. The tab
 appears only once `messaging_fake_provider_messages` answers; where the
 routes aren't mounted the action fails and Settings > Messaging shows only
@@ -188,7 +181,7 @@ devenv shell -- scripts/dev/step-dev scenario up messaging-second-organization
 ```
 
 - **`messaging`** imports the event with the development realm's
-  single-channel sign-in, creates the tenant's accounts on the fake
+  single-channel sign-in, creates the tenant's accounts on the local
   provider routes for all five channels, checks them, configures the
   event's messaging and opens online voting. Codes are read in Sent
   messages.
@@ -253,16 +246,16 @@ capacity reason.
 - `cargo test -p messaging-webhooks`: the route list, unknown keys (404,
   nothing forwarded), the body limit (413), the header allowlist, byte-exact
   bodies, handshake passthrough, and 503 when harvest is down.
-- harvest route tests (`cargo test -p harvest --bin harvest -- messaging
+- harvest route tests (`cargo test -p harvest --lib -- messaging
   otp_capacity fake_provider`): `/messaging/callbacks` with missing, wrong
   or stale relay signatures (401, nothing processed), Meta, SNS and Viber
   checks on relayed bytes, forged or wrong-tenant tokens on `/messages/*`,
   the send gate for Keycloak's sends, a saturated account answered
   `FAILED` with `CAPACITY_BUSY` before Keycloak's timeout, a late provider
   left `UNKNOWN`, Get Started answered before its code is sent, the
-  candidate and Page-change routes, and the fake provider routes end to
+  candidate and Page-change routes, and the local provider routes end to
   end through the real webhook component (sends, credentials, tenants,
-  reports into the ledger, refused reports, Get Started). The fake
+  reports into the ledger, refused reports, Get Started). The local
   provider routes are mounted only by their switch
   (`request_boundaries`).
 - `cargo test -p windmill --test postgres_messaging --test

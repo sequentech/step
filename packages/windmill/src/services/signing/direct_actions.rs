@@ -141,9 +141,10 @@ async fn request_scope(
             publication: None,
         });
     }
-    // Configuration is event-scoped in the ordinary request table. Its
-    // immutable target key and the actual new publication jointly identify
-    // the Post (if any); never reuse the old installation publication here.
+    // A configuration version carries its Post (a Post's publication) or
+    // none (the event's). Its immutable target key, its Post and the actual
+    // new publication must agree; never reuse the old installation
+    // publication here.
     let publication = request
         .subject
         .get("ballot_publication_id")
@@ -162,10 +163,14 @@ async fn request_scope(
         .ok_or_else(unavailable)?;
     let election: Option<Uuid> = row.try_get(0)?;
     let target = election.map(|id| id.to_string());
-    if request.election_id.is_some()
+    // A request from before configuration versions carried their Post has none.
+    if (request.election_id.is_some() && request.election_id != election)
         || request.area_id.is_some()
         || request.trustee_id.is_some()
-        || request.scope_key != super::actions::configuration::target_scope_key(target.as_deref())
+        || !super::actions::configuration::is_target_scope_key(
+            &request.scope_key,
+            target.as_deref(),
+        )
     {
         return Err(unavailable());
     }

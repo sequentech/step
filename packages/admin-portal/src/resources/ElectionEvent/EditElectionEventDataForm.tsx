@@ -70,6 +70,7 @@ import {
     isValidChecksAvailableUntil,
     EVoterAccessibilitySettingsPolicy,
     EAudioInstructionsPolicy,
+    EScreenCapturePolicy,
     EElectionEventDecodedBallots,
     EElectionEventCeremoniesPolicy,
     EElectionEventAutomaticRecountPolicy,
@@ -155,7 +156,7 @@ import {SAVE_LIFECYCLE_POLICIES, type SaveLifecyclePoliciesData} from "@/queries
 import {useAliasRenderer} from "@/hooks/useAliasRenderer"
 import {getGraphQLActionErrorReason} from "@/services/graphqlActionError"
 import {ballotBoxSealPolicyLock, ESealPolicyLock} from "@/services/ElectionStatus"
-import {effectiveSealRecordPolicy} from "@/services/ballotBoxSealPolicy"
+import {effectiveSealRecordPolicy, isSealAtClose} from "@/services/ballotBoxSealPolicy"
 import {sealErrorText} from "@/services/ballotBoxSealErrors"
 import {policyOptions} from "@/services/policyOptions"
 import {timeZoneContextOf} from "@/components/timezones/useTimeZoneContext"
@@ -499,9 +500,7 @@ export const EditElectionEventDataForm: React.FC<{
     const isBallotBoxSealPolicyLocked = sealPolicyLock.state !== ESealPolicyLock.OPEN
     // With Seal at close, once voting has opened, the settings the seal relies
     // on are locked too (the database refuses their change); they say why.
-    const recordSealsAtClose =
-        (record?.presentation as IElectionEventPresentation | undefined)?.ballot_box_seal_policy ===
-        EBallotBoxSealPolicy.SEAL_AT_CLOSE
+    const recordSealsAtClose = isSealAtClose(record?.presentation)
     const sealSettingsLocked = recordSealsAtClose && isBallotBoxSealPolicyLocked
     /**
      * The props of a select the seal relies on. When locked it is read-only,
@@ -894,6 +893,13 @@ export const EditElectionEventDataForm: React.FC<{
         return Object.values(EAudioInstructionsPolicy).map((value) => ({
             id: value,
             name: t(`electionEventScreen.field.audioInstructionsPolicy.options.${value}`),
+        }))
+    }
+
+    const screenCapturePolicyChoices = (): Array<EnumChoice<EScreenCapturePolicy>> => {
+        return Object.values(EScreenCapturePolicy).map((value) => ({
+            id: value,
+            name: t(`electionEventScreen.field.screenCapturePolicy.options.${value}`),
         }))
     }
 
@@ -1753,6 +1759,16 @@ export const EditElectionEventDataForm: React.FC<{
                                 t("electionEventScreen.field.audioInstructionsPolicy.policyLabel")
                             )}
                         />
+                        <SelectInput
+                            disabled={!canEdit}
+                            source="presentation.screen_capture_policy"
+                            choices={screenCapturePolicyChoices()}
+                            validate={required()}
+                            defaultValue={EScreenCapturePolicy.DISABLED}
+                            label={String(
+                                t("electionEventScreen.field.screenCapturePolicy.policyLabel")
+                            )}
+                        />
                         <FormDataConsumer>
                             {({formData, ...rest}) => {
                                 return (
@@ -2261,19 +2277,17 @@ export const EditElectionEventDataForm: React.FC<{
                             label={String(
                                 t("electionEventScreen.field.ballotBoxSealPolicy.policyLabel")
                             )}
-                            // An event without the key shows "Do not seal" (its effective
-                            // value) but the save doesn't add the key: an event that
-                            // doesn't seal is saved exactly as before.
-                            format={(value: unknown) => value ?? EBallotBoxSealPolicy.DO_NOT_SEAL}
+                            // An event without the key shows "Seal at close" (its effective
+                            // value) but the save doesn't add the key: the event is saved
+                            // exactly as before.
+                            format={(value: unknown) => value ?? EBallotBoxSealPolicy.SEAL_AT_CLOSE}
                             emptyText={undefined}
                         />
                         {/* Who can download the seal records: only with Seal at close, and
                             locked like the seal policy once voting has opened. */}
                         <FormDataConsumer>
                             {({formData}) =>
-                                (formData?.presentation as IElectionEventPresentation | undefined)
-                                    ?.ballot_box_seal_policy ===
-                                EBallotBoxSealPolicy.SEAL_AT_CLOSE ? (
+                                isSealAtClose(formData?.presentation) ? (
                                     <SelectInput
                                         source={"presentation.ballot_box_seal_record_policy"}
                                         SelectProps={{

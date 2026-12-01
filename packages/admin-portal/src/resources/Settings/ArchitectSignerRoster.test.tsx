@@ -14,6 +14,7 @@ import {
     ArchitectSignerRoster,
     computeRosterFingerprint,
     readExactRoster,
+    rosterStateAllowsImport,
     RosterStatus,
 } from "./ArchitectSignerRoster"
 
@@ -163,6 +164,31 @@ it("never claims absent, unavailable, or pending trust is active", () => {
     expect(screen.queryByText(name("activeSummary"))).toBeNull()
     expect(screen.queryByTestId("signer-roster-fingerprint")).toBeNull()
     expect(screen.queryByRole("button", {name: name("manage")})).toBeNull()
+})
+
+it("allows an authorized manager to replace the previous-origin roster without opening imports", async () => {
+    const previous = {...pending, generation: "1"}
+    const replacement = {...active, generation: "2"}
+    mockQuery.mockResolvedValueOnce(response("1"))
+    mockActivate.mockResolvedValueOnce({data: {activate_architect_signer_roster: replacement}})
+    mockRefresh.mockResolvedValueOnce(replacement)
+    expect(rosterStateAllowsImport(previous)).toBe(false)
+    expect(rosterStateAllowsImport(replacement)).toBe(true)
+
+    const view = render(mode({...previous, can_manage: false}))
+    expect(screen.queryByRole("button", {name: name("replace")})).toBeNull()
+    view.rerender(mode(previous))
+    expect(screen.getByText(name("replacementRequired"))).toBeTruthy()
+    fireEvent.click(button("replace"))
+    await select()
+    fireEvent.click(button("review"))
+    await screen.findByText(name("candidate"))
+    expect(mockActivate).not.toHaveBeenCalled()
+    fireEvent.click(button("confirm"))
+    await waitFor(() => expect(mockRefresh).toHaveBeenCalledTimes(1))
+    expect(mockActivate).toHaveBeenCalledWith({
+        variables: {tenantId: "tenant", roster: source, sha, generation: "1"},
+    })
 })
 
 it("sends exact bytes and activates only on an explicit fresh confirmation, once", async () => {

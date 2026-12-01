@@ -1756,6 +1756,11 @@ pub async fn execute_tally_session_wrapped(
     .await
 }
 
+/// Runs one execution of the tally session in a transaction of its own.
+/// On success it commits, then starts the held tally reports and stages the
+/// initialization log entries. On an error it rolls back and logs the error
+/// in the session, with any PostgreSQL error in full, or fails the session
+/// if sealed ballots refused the tally.
 #[instrument(err)]
 pub async fn transactions_wrapper(
     tenant_id: String,
@@ -1812,7 +1817,8 @@ pub async fn transactions_wrapper(
             Ok(res)
         }
         Err(err) => {
-            tracing::error!("Error in transactions_wrapper: {:?}", err);
+            let message = err.full_message();
+            tracing::error!("Error in transactions_wrapper: {message}");
             let hasura_rollback = hasura_transaction.rollback().await;
             let refused = match &err {
                 Error::Anyhow(error) => SealedBallotsRefused::of(error),
@@ -1830,7 +1836,7 @@ pub async fn transactions_wrapper(
                 }
                 None => {
                     handle_tally_session_error(
-                        &err.to_string(),
+                        &message,
                         &tenant_id,
                         &election_event_id,
                         &tally_session_id,
@@ -1945,6 +1951,7 @@ mod tests {
             description: None,
             public_key: None,
             ballot_box_key: None,
+            voter_credential_issuer: None,
             area_id: "area".to_string(),
             area_presentation: None,
             contests: vec![contest],

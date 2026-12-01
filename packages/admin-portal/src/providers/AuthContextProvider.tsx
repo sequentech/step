@@ -14,6 +14,12 @@ import {
     TRUSTEE_KEYS_CLIENT_SCOPE,
     trusteeKeysUploadStorage,
 } from "@/services/trusteeKeysStepUp"
+import {
+    isFreshServerHeldSigningStepUp,
+    saveSpentServerHeldSigningStepUp,
+    serverHeldSigningStorage,
+    spentServerHeldSigningStepUp,
+} from "@/services/serverHeldSigningStepUp"
 import {SettingsContext} from "./SettingsContextProvider"
 import {ExecutionResult} from "graphql"
 import {GetAllTenantsQuery} from "@/gql/graphql"
@@ -107,8 +113,19 @@ export interface AuthContextValues {
      * again. Returns whether it was marked. */
     spendTrusteeKeysStepUp: () => boolean
 
-    /** Sign in again with password and authenticator, for opening trustee keys. */
+    /** Sign in again with the second factor (gold-mfa), for opening trustee keys. */
     reauthForTrusteeKeys: (redirectUri: string) => Promise<void>
+
+    /** Whether the token carries a step-up recent enough for signing with the
+     * member's server-held key, and that no earlier signature used. */
+    hasFreshServerHeldSigningStepUp: () => boolean
+
+    /** Marks the token's step-up as used, so that the next signature signs in
+     * again. Returns whether it was marked. */
+    spendServerHeldSigningStepUp: () => boolean
+
+    /** Sign in again with the second factor (gold-mfa), for a server-held signature. */
+    reauthForServerHeldSigning: (redirectUri: string) => Promise<void>
 
     /** Require a new authentication in the existing tenant realm. */
     reauthenticate?: () => Promise<void>
@@ -137,6 +154,9 @@ const defaultAuthContextValues: AuthContextValues = {
     hasFreshTrusteeKeysStepUp: () => false,
     spendTrusteeKeysStepUp: () => false,
     reauthForTrusteeKeys: async () => {},
+    hasFreshServerHeldSigningStepUp: () => false,
+    spendServerHeldSigningStepUp: () => false,
+    reauthForServerHeldSigning: async () => {},
     initKeycloak: async (tenantId: string) => {
         return false
     },
@@ -363,6 +383,8 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
         return isGold && isFresh
     }
 
+    // The gold level has no maximum age, so each request asks for the second
+    // factor again; a forced one only refuses a return to another origin.
     const reauthWithGold = async (redirectUri: string, forceFresh = false): Promise<void> => {
         if (forceFresh) {
             if (
@@ -373,7 +395,6 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
             }
             await keycloak.login({
                 acr: {essential: true, values: [IPermissions.GOLD_PERMISSION]},
-                prompt: "login",
                 redirectUri,
             })
             return
@@ -401,6 +422,32 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
         saveSpentTrusteeKeysStepUp(trusteeKeysUploadStorage(), keycloak?.tokenParsed?.auth_time)
 
     const reauthForTrusteeKeys = async (redirectUri: string): Promise<void> => {
+        if (!keycloak?.authenticated || new URL(redirectUri).origin !== window.location.origin) {
+            throw new Error("No authenticated same-origin return")
+        }
+        await keycloak.login({
+            acr: {essential: true, values: [IPermissions.GOLD_MFA_PERMISSION]},
+            scope: TRUSTEE_KEYS_CLIENT_SCOPE,
+            redirectUri,
+        })
+    }
+
+    const hasFreshServerHeldSigningStepUp = () =>
+        isFreshServerHeldSigningStepUp(
+            keycloak?.tokenParsed,
+            Math.floor(Date.now() / 1000) - (keycloak?.timeSkew ?? 0),
+            spentServerHeldSigningStepUp(serverHeldSigningStorage())
+        )
+
+    const spendServerHeldSigningStepUp = () =>
+        saveSpentServerHeldSigningStepUp(
+            serverHeldSigningStorage(),
+            keycloak?.tokenParsed?.auth_time
+        )
+
+    // The signing service certifies the member's key with this token at their
+    // first document signature, so it carries the trustee-keys scope too.
+    const reauthForServerHeldSigning = async (redirectUri: string): Promise<void> => {
         if (!keycloak?.authenticated || new URL(redirectUri).origin !== window.location.origin) {
             throw new Error("No authenticated same-origin return")
         }
@@ -684,6 +731,9 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
                 hasFreshTrusteeKeysStepUp,
                 spendTrusteeKeysStepUp,
                 reauthForTrusteeKeys,
+                hasFreshServerHeldSigningStepUp,
+                spendServerHeldSigningStepUp,
+                reauthForServerHeldSigning,
                 reauthenticate,
                 initKeycloak,
             }}

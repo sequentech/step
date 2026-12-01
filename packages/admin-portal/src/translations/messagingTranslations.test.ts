@@ -94,6 +94,21 @@ describe("messaging translations", () => {
         expect(english.get(EXTRA_KEYS[0])).toBeTruthy()
     })
 
+    it("uses the Local provider name in messaging settings and Sent messages", () => {
+        expect(english.get("messaging.providerChoice.local")).toBe("Local provider")
+        expect(english.get("messaging.providerChoice.useLocal")).toBe("Use the local provider")
+        expect(english.get("messaging.blocker.FAKE_PROVIDER_NOT_CONFIGURED")).toBe(
+            "This deployment has no local provider"
+        )
+        const viewer = leaves(en.translations.sentMessages)
+        const copy = [...Array.from(english.values()), ...viewer.map(([, value]) => value)].join(
+            "\n"
+        )
+        expect(copy).not.toMatch(/\b(?:fake|demo) provider\b/i)
+        expect(en.translations.sentMessages.description).toContain("local provider")
+        expect(en.translations.sentMessages.description).not.toContain("development stack")
+    })
+
     it.each(Object.entries({es, ca, eu, fr, gl, nl, tl}))(
         "%s translates every messaging text rather than copying the English",
         (language, translation) => {

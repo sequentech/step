@@ -63,10 +63,13 @@ export const KNOWN_REASONS: Record<string, string> = {
         "REPORT_CREDENTIALS_MISSING",
     "Enter the credentials again for the new address": "CREDENTIALS_FOLLOW_ENDPOINT",
     "The provider address must start with https://": "ENDPOINT_NOT_HTTPS",
+    "This deployment has no local provider": "FAKE_PROVIDER_NOT_CONFIGURED",
+    // Older deployments and saved check results use the previous wording.
     "This deployment has no fake provider": "FAKE_PROVIDER_NOT_CONFIGURED",
     // Account checks and changes (windmill::services::messaging::accounts,
     // windmill::postgres::messaging, the provider checks)
     [CANDIDATE_REFUSED_REASON]: "CANDIDATE_REFUSED",
+    "Real credentials can only be checked with the real provider": "REAL_CREDENTIALS_CHECK",
     "Used by an election event's messaging settings: remove it there first": "ACCOUNT_IN_USE",
     "A voter changed their WhatsApp number: ask them to verify their contact again":
         "NUMBER_CHANGED",

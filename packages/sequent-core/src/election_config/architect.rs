@@ -80,7 +80,13 @@ use serde::{Deserialize, Serialize};
 /// into the workbook and into `export_voters-<id>.csv`. The members travel as a
 /// census now, and [`migrate_v3`] lifts them out of an older document so it opens
 /// with everybody still in it.
-pub const BLUEPRINT_VERSION: u32 = 5;
+pub const BLUEPRINT_VERSION: u32 = 6;
+
+/// The version a plan that declares no companion events is written as: the
+/// shape it has is version 5's exactly, so it is labelled 5 and its
+/// `blueprint.json`, a signed member of every delivery, keeps the bytes it
+/// had before version 6 existed. See [`as_written`].
+pub const BLUEPRINT_VERSION_WITHOUT_COMPANIONS: u32 = 5;
 
 /// Bring a version 1 plan up to date, in place.
 ///
@@ -259,16 +265,27 @@ fn migrate_v3(document: &mut serde_json::Value) -> Vec<PlannedVoter> {
 /// `version` says — one built directly, or by a caller that never went through
 /// [`read_plan_value`], can still say 4 while carrying a v5 `signing`. Written
 /// as 4, a v4-only build would read it and drop `signing` silently. So an
-/// older, supported version is written as [`BLUEPRINT_VERSION`]. A newer one
+/// older, supported version is written as the version of the shape it has:
+/// [`BLUEPRINT_VERSION`] when it declares companion events, which only v6
+/// knows, and [`BLUEPRINT_VERSION_WITHOUT_COMPANIONS`] when it doesn't, so a
+/// plan that never opted in is written byte for byte as before. A newer one
 /// is never relabelled: that plan was refused by `validate_plan` and is
 /// written back as it said.
 pub fn as_written(plan: &Blueprint) -> std::borrow::Cow<'_, Blueprint> {
-    if plan.version < BLUEPRINT_VERSION {
-        let mut current = plan.clone();
-        current.version = BLUEPRINT_VERSION;
-        std::borrow::Cow::Owned(current)
+    if plan.version > BLUEPRINT_VERSION {
+        return std::borrow::Cow::Borrowed(plan);
+    }
+    let shape = if plan.companion_events.is_none() {
+        BLUEPRINT_VERSION_WITHOUT_COMPANIONS
     } else {
+        BLUEPRINT_VERSION
+    };
+    if plan.version == shape {
         std::borrow::Cow::Borrowed(plan)
+    } else {
+        let mut current = plan.clone();
+        current.version = shape;
+        std::borrow::Cow::Owned(current)
     }
 }
 
@@ -289,6 +306,25 @@ fn migrate_v4(document: &mut serde_json::Value) {
         return;
     }
     object.insert("version".to_string(), serde_json::json!(5));
+}
+
+/// v5 → v6: the plan gained [`Blueprint::companion_events`].
+///
+/// Nothing to move: a v5 plan never declared a companion event, which v6
+/// reads as `none`. The bump is for the other direction, as v5's was: a
+/// build that only knows v5 would drop `companion_events` and sign a package
+/// with one event where the author asked for two. A plan that declares
+/// companions is written as 6 and refused there as saved by a newer version.
+/// One that doesn't is still written as 5 ([`as_written`]), because its
+/// shape is v5's and its bytes must not change.
+fn migrate_v5(document: &mut serde_json::Value) {
+    let Some(object) = document.as_object_mut() else {
+        return;
+    };
+    if object.get("version").and_then(serde_json::Value::as_u64) != Some(5) {
+        return;
+    }
+    object.insert("version".to_string(), serde_json::json!(6));
 }
 
 /// A plan as it came off disk, and whatever came with it.
@@ -347,6 +383,7 @@ pub fn read_plan_value(
     migrate_v2(&mut value);
     let lifted = migrate_v3(&mut value);
     migrate_v4(&mut value);
+    migrate_v5(&mut value);
 
     let plan: Blueprint = serde_json::from_value(value).map_err(|error| {
         Problem::error(
@@ -849,6 +886,22 @@ pub struct Blueprint {
         skip_serializing_if = "super::signing_sheet::PlannedSigning::is_empty"
     )]
     pub signing: super::signing_sheet::PlannedSigning,
+
+    /// Whether the signed package of this plan also creates its final-test
+    /// event: `final-test` declares, in the signed content, a companion
+    /// whose external id is this plan's followed by
+    /// [`super::companion::FINAL_TEST_EXTERNAL_ID_SUFFIX`]. `none`, the
+    /// default, is one package, one event, as every plan before this field.
+    ///
+    /// A property of the signed package rather than of the event, so it is
+    /// not written to the workbook and the event's entities are the same
+    /// either way: both events are imported from the same delivery.
+    /// Skipped while `none`, so an existing `blueprint.json` is unchanged.
+    #[serde(
+        default,
+        skip_serializing_if = "super::companion::CompanionEventsPolicy::is_none"
+    )]
+    pub companion_events: super::companion::CompanionEventsPolicy,
 }
 
 /// One report the platform generates.
@@ -1876,6 +1929,19 @@ pub fn validate_plan(plan: &Blueprint, sources: &Sources) -> Report {
              so without one nothing can be built twice the same way",
         )
 .id("event.no-identifier"));
+    }
+
+    // Refused here, where the wizard can point at it, as every verifier will
+    // refuse the signed package: a final test can't have its own.
+    for problem in super::companion::companion_problems(
+        &plan.external_id,
+        &super::companion::companion_events(
+            plan.companion_events,
+            &plan.external_id,
+        ),
+        "companion_events",
+    ) {
+        report.push(problem);
     }
 
     if let Err(problem) = super::messaging_config::from_plan(plan) {
@@ -3382,13 +3448,23 @@ fn to_workbook_with_base(
     // `parameters` is the one exception, and only when there is wording to add:
     // the copy pushed above *is* the carried sheet with rows appended, so passing
     // the original through as well would be that refusal.
-    sheets.extend(
-        plan.platform
-            .iter()
-            .filter(|sheet| !(replaced && sheet.key == SHEET_PARAMETERS))
-            .filter(|sheet| !(reports_replaced && sheet.key == SHEET_REPORTS))
-            .cloned(),
-    );
+    //
+    // `scheduledevents` is the other: the carried actions (`ALLOW_INIT_REPORT`,
+    // the enrollment period) may sit beside the event-wide window written
+    // above, and the two are one sheet in the platform's format.
+    for carried in plan
+        .platform
+        .iter()
+        .filter(|sheet| !(replaced && sheet.key == SHEET_PARAMETERS))
+        .filter(|sheet| !(reports_replaced && sheet.key == SHEET_REPORTS))
+    {
+        match sheets.iter_mut().find(|sheet| {
+            carried.key == "scheduledevents" && sheet.key == carried.key
+        }) {
+            Some(window) => merge_schedule(window, carried),
+            None => sheets.push(carried.clone()),
+        }
+    }
 
     Workbook::new(sheets)
 }
@@ -3652,6 +3728,7 @@ fn event_sheet(
     columns.push("presentation.show_cast_vote_logs".to_string());
     columns.push("presentation.ceremonies_policy".to_string());
     columns.push("presentation.electoral_log_signer_policy".to_string());
+    columns.push("presentation.voter_signing_policy".to_string());
     columns
         .push("presentation.language_conf.enabled_language_codes".to_string());
     columns
@@ -3688,6 +3765,11 @@ fn event_sheet(
     // refuses to make their boards rather than sign them in software.
     row.push(Cell::text(
         crate::ballot::ElectoralLogSignerPolicy::EXTERNAL.to_string(),
+    ));
+    // And they take only ballots signed by a key the voter's browser keeps,
+    // which a credential the installation's HSM signs binds to the voter.
+    row.push(Cell::text(
+        crate::ballot::VoterSigningPolicy::WITH_CREDENTIAL.to_string(),
     ));
     // A plan that chose no language leaves both blank: the event then takes
     // the template's, and the voter realm keeps the locales it already has,
@@ -5045,6 +5127,26 @@ fn scheduled_events_sheet(plan: &Blueprint) -> Result<Option<Sheet>, Problem> {
         rows,
     )
     .map(Some)
+}
+
+/// The carried per-election rows after the event-wide window's, renumbered so a
+/// problem still names a line of the one sheet.
+fn merge_schedule(window: &mut Sheet, carried: &Sheet) {
+    for header in &carried.headers {
+        if !window.headers.contains(header) {
+            window.headers.push(header.clone());
+        }
+    }
+    let mut number =
+        window.rows.iter().map(|row| row.number).max().unwrap_or(1);
+    for row in &carried.rows {
+        number += 1;
+        window.rows.push(Row {
+            sheet: window.name.clone(),
+            number,
+            cells: row.cells.clone(),
+        });
+    }
 }
 
 /// The files the architect produces that are not part of an import.

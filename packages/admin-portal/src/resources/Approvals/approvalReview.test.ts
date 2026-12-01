@@ -19,6 +19,7 @@ import {
     differenceText,
     differingFields,
     displayValue,
+    enrolledVoterId,
     enrollmentSummary,
     initials,
     isAlreadyEnrolled,
@@ -29,6 +30,7 @@ import {
     sameValue,
     searchFilters,
     voterName,
+    voterNameAndUsername,
     voterValue,
     waitingTime,
 } from "./approvalReview"
@@ -336,8 +338,8 @@ describe("comparing with a registry voter", () => {
     })
 
     it("compares a passport's given names with the first and middle name", () => {
-        // The passport reader gives every given name, the middle name
-        // included, in the first name.
+        // The passport reader gives the given names of the machine-readable
+        // zone in the first name: here, the middle name is among them.
         const passport = application()
         const registered = voter({first_name: "Juan", attributes: {middleName: ["Carlos"]}})
         expect(compareWithVoter(passport, registered, ["firstName", "middleName"])).toEqual([
@@ -363,6 +365,40 @@ describe("comparing with a registry voter", () => {
             {fields: ["middleName"], enrollment: "Carlos", registry: "Carlos", same: true},
         ])
         expect(jointNames({"sequent.read-only.id-card-type": "philSysID"})).toBe(false)
+    })
+
+    it("matches a passport that leaves the middle name out with the first name", () => {
+        // A Philippine passport's machine-readable zone has no middle name.
+        const passport = application()
+        const registered = voter({first_name: "Juan Carlos", attributes: {middleName: ["Santos"]}})
+        expect(compareWithVoter(passport, registered, ["firstName", "middleName"])).toEqual([
+            {
+                fields: ["firstName", "middleName"],
+                enrollment: "JUAN CARLOS",
+                registry: "Juan Carlos Santos",
+                same: true,
+            },
+        ])
+        // Part of the first name, or another middle name, isn't the voter's.
+        const other = voter({first_name: "Juan Carlos Maria", attributes: {middleName: ["Santos"]}})
+        expect(compareWithVoter(passport, other, ["firstName", "middleName"])[0].same).toBe(false)
+        const reyes = application({
+            applicant_data: {
+                "firstName": "JUAN CARLOS REYES",
+                "sequent.read-only.id-card-type": "philippinePassport",
+            },
+        })
+        expect(compareWithVoter(reyes, registered, ["firstName", "middleName"])[0].same).toBe(false)
+        // The other documents that give the names together carry the middle name.
+        const license = application({
+            applicant_data: {
+                "firstName": "JUAN CARLOS",
+                "sequent.read-only.id-card-type": "driversLicense",
+            },
+        })
+        expect(compareWithVoter(license, registered, ["firstName", "middleName"])[0].same).toBe(
+            false
+        )
     })
 
     it("knows an enrolled voter by the attributes enrolling sets", () => {
@@ -395,6 +431,12 @@ describe("comparing with a registry voter", () => {
         expect(voterName({username: "voter7"})).toBe("voter7")
     })
 
+    it("names a voter with their username, once", () => {
+        expect(voterNameAndUsername(voter())).toBe("Juan Dela Cruz (juan.delacruz)")
+        expect(voterNameAndUsername({username: "voter7"})).toBe("voter7")
+        expect(voterNameAndUsername(voter({username: null}))).toBe("Juan Dela Cruz")
+    })
+
     it("says how a detail differs", () => {
         const [first] = compareWithVoter(application(), voter(), FIELDS)
         expect(differenceText(first, t, humanizeField)).toBe(
@@ -407,6 +449,22 @@ describe("comparing with a registry voter", () => {
                 humanizeField
             )
         ).toBe("the first name and middle name is “—” on the enrollment and “Ana” in the registry")
+    })
+})
+
+describe("enrolledVoterId", () => {
+    it("is the voter an approved application was stored under", () => {
+        expect(enrolledVoterId({status: "accepted", applicant_id: "voter-1"})).toBe("voter-1")
+        expect(enrolledVoterId({status: "ACCEPTED", applicant_id: " voter-1 "})).toBe("voter-1")
+    })
+
+    it("is no voter before an approval stored one", () => {
+        expect(enrolledVoterId({status: "pending", applicant_id: "voter-1"})).toBeNull()
+        expect(enrolledVoterId({status: "rejected", applicant_id: "voter-1"})).toBeNull()
+        expect(enrolledVoterId({status: null, applicant_id: "voter-1"})).toBeNull()
+        expect(enrolledVoterId({status: "accepted", applicant_id: "null"})).toBeNull()
+        expect(enrolledVoterId({status: "accepted", applicant_id: ""})).toBeNull()
+        expect(enrolledVoterId({status: "accepted"})).toBeNull()
     })
 })
 

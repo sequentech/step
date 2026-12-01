@@ -191,6 +191,7 @@ fn plain_manifest(members: &[Artifact]) -> Manifest {
         ballot_design_digest_algorithm: Default::default(),
         ballot_designs: vec![],
         reports: vec![],
+        companion_events: vec![],
     };
     Manifest {
         format: ManifestFormat::V1,
@@ -1255,4 +1256,47 @@ fn v2_webauthn_seal_still_covers_the_raw_messaging_file() {
     let report =
         verify_browser_package(&package.zip(), &pinned, None).unwrap_err();
     assert!(ids(&report).iter().any(|id| id == "package.file-changed"));
+}
+
+#[test]
+fn webauthn_seal_covers_the_declared_companions() {
+    use crate::election_config::companion::{
+        companion_events, CompanionEventsPolicy,
+    };
+
+    let w = world();
+    let pinned = w.pinned(2);
+    let members = vec![Artifact {
+        name: "settings.json".to_string(),
+        bytes: b"{}".to_vec(),
+    }];
+    let mut manifest = plain_manifest(&members);
+    manifest.content.companion_events =
+        companion_events(CompanionEventsPolicy::FinalTest, EXTERNAL_ID);
+    manifest.content_sha256 = manifest.content.sha256().unwrap();
+    let package = build_with_manifest(
+        &w,
+        &[&w.a, &w.b],
+        &w.signer,
+        members.clone(),
+        manifest.clone(),
+    );
+    let verified =
+        verify_browser_package(&package.zip(), &pinned, None).unwrap();
+    assert_eq!(
+        verified.manifest.content.companion_events,
+        manifest.content.companion_events
+    );
+
+    // Stripped and sealed again under the approved content digest: the
+    // content no longer is what was approved.
+    let mut stripped = manifest;
+    stripped.content.companion_events.clear();
+    let package =
+        build_with_manifest(&w, &[&w.a, &w.b], &w.signer, members, stripped);
+    let report =
+        verify_browser_package(&package.zip(), &pinned, None).unwrap_err();
+    assert!(ids(&report)
+        .iter()
+        .any(|id| id == "package.content-mismatch"));
 }

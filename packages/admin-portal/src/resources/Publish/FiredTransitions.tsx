@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import React from "react"
+import React, {useContext} from "react"
 import {useGetList, useGetOne} from "react-admin"
 import {useQuery} from "@apollo/client"
 import {useTranslation} from "react-i18next"
@@ -10,6 +10,7 @@ import {Stack, Typography} from "@mui/material"
 import type {Sequent_Backend_Election, Sequent_Backend_Scheduled_Event} from "@/gql/graphql"
 import {IPermissions} from "@/types/keycloak"
 import {useTenantStore} from "@/providers/TenantContextProvider"
+import {SettingsContext} from "@/providers/SettingsContextProvider"
 import type {IFiredOutcome, IFiredPost, IRetainedSignedClose} from "@/types/lifecycle"
 import {useTimeZoneService} from "@/components/timezones/timeZoneService"
 import {useTimeZoneContext} from "@/components/timezones/useTimeZoneContext"
@@ -72,6 +73,7 @@ export const FiredTransitions: React.FC<{electionEventId: string; electionId: st
     electionId,
 }) => {
     const [tenantId] = useTenantStore()
+    const {globalSettings} = useContext(SettingsContext)
     const {t} = useTranslation()
     const aliasRenderer = useAliasRenderer()
     const {data: election} = useGetOne<Sequent_Backend_Election>("sequent_backend_election", {
@@ -83,18 +85,22 @@ export const FiredTransitions: React.FC<{electionEventId: string; electionId: st
             context: {headers: {"x-hasura-role": IPermissions.ELECTION_EVENT_READ}},
             variables: {electionEventId},
             skip: !electionEventId,
-            pollInterval: 30_000,
+            pollInterval: globalSettings.QUERY_POLL_INTERVAL_MS,
         }
     )
     const service = useTimeZoneService()
     const zones = useTimeZoneContext(electionEventId)
-    const {data} = useGetList<Sequent_Backend_Scheduled_Event>("sequent_backend_scheduled_event", {
-        pagination: {page: 1, perPage: 9999},
-        filter: {
-            tenant_id: tenantId,
-            election_event_id: electionEventId,
+    const {data} = useGetList<Sequent_Backend_Scheduled_Event>(
+        "sequent_backend_scheduled_event",
+        {
+            pagination: {page: 1, perPage: 9999},
+            filter: {
+                tenant_id: tenantId,
+                election_event_id: electionEventId,
+            },
         },
-    })
+        {refetchInterval: globalSettings.QUERY_POLL_INTERVAL_MS}
+    )
     const fired = firedAtElection(data ?? [], electionId)
     const retained = (outcomeData?.get_scheduled_outcomes?.retained_closes ?? []).filter(
         (close) => close.election_id === electionId

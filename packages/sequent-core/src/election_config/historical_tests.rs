@@ -5880,3 +5880,429 @@ fn encrypted_sql_voter_rejects_an_invalid_sex_code_at_its_source() {
     assert_eq!(issue.path, "SQL table voters row 1 column SEX");
     assert!(!format!("{issue:?}").contains("invalid-synthetic-sex"));
 }
+
+/// Two posts share a jurisdiction and a raw SQL place name. One post serves an
+/// island with no census rows; an unused center must not appear in the profile.
+fn postqual_location_fixture() -> (Vec<u8>, Vec<u8>, Value) {
+    let (legacy, original) = fixture();
+    let sql = post_qualification(&legacy)
+        .replace("('B01','Area One')", "('B01','COASTAL MISSION'),('B02','ISLAND'),('B03','COASTAL MISSION')")
+        .replace("('001002','City One')", "('001002','Mainland'),('001003','Islands'),('001004','Mainland')")
+        .replace("('P01','Post One')", "('P01','NORTH PE'),('P02','SOUTH PCG'),('P03','UNUSED PE')")
+        .replace("('B01','P01','001','002','003')", "('B01','P01','001','002','003'),('B02','P01','001','003','004'),('B03','P02','001','004','005')")
+        .replace("('0010020003','DEST01')", "('0010020003','DEST01'),('0010030004','DEST01'),('0010040005','DEST01')");
+    let sql = postqual_mail_voters(sql.into_bytes(), "('synthetic-a','A','Voter','001','002'),('synthetic-b','B','Voter','001','004')");
+    let profile = json!({"attributes":[
+        {"name":"country","validations":{"options":{"options":["Obsolete/Post"],"ignore.empty.value":true},"length":{"max":120}},"permissions":{"edit":["admin"]}},
+        {"name":"embassy","annotations":{"filterSelectAttribute":"country"},"validations":{"options":{"options":["Old PE"]}}},
+        {"name":"other","validations":{"options":{"options":["retain me"]}}}
+    ],"groups":[{"name":"untouched"}]});
+    let realm = json!({"sslRequired":"external","components":{"org.keycloak.userprofile.UserProfileProvider":[
+        {"providerId":"declarative-user-profile","config":{"kc.user.profile.config":[profile.to_string()],"otherConfig":["keep"]}}
+    ]}});
+    let xlsx = changed_workbook(&original, |sheets| {
+        let elections = &mut sheet_mut(sheets, "elections").rows;
+        set(&mut elections[0], "election_post", json!("NORTH PE"));
+        let mut second = elections[0].clone();
+        set(&mut second, "election_post", json!("SOUTH PCG"));
+        set(&mut second, "alias", json!("e2"));
+        elections.push(second);
+        sheet_mut(sheets, "areas").rows = [
+            ("COASTAL MISSION", "MAINLAND - NORTH PE", "NORTH PE"),
+            ("ISLAND", "ISLAND - NORTH PE", "NORTH PE"),
+            ("COASTAL MISSION", "MAINLAND - SOUTH PCG", "SOUTH PCG"),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (source, name, post))| {
+            row(
+                "Areas",
+                i,
+                vec![
+                    ("source_name", json!(source)),
+                    ("name", json!(name)),
+                    ("description", json!(post)),
+                ],
+            )
+        })
+        .collect();
+    });
+    (sql, xlsx, realm)
+}
+
+fn selected_postqual(sql: &[u8], xlsx: &[u8]) -> HistoricalOptions {
+    HistoricalOptions {
+        source_digests: bound_options(sql, xlsx).source_digests,
+        post_coverage: PostCoverage::WorkbookPostsOnly,
+        ..defaulted()
+    }
+}
+
+#[test]
+fn postqual_selected_locations_survive_workbook_wizard_and_explicit_or_base_realm(
+) {
+    use crate::election_config::architect::{compile_plan, Compile, Trustee};
+    use crate::election_config::plan_from_workbook::plan_from_workbook;
+    let (sql, base_xlsx, realm) = postqual_location_fixture();
+    let templ = TemplateSet::builtin().unwrap();
+    for explicit in [false, true] {
+        let xlsx = changed_workbook(&base_xlsx, |sheets| {
+            if explicit {
+                sheets.push(rows_sheet(
+                    "Parameters",
+                    vec![row(
+                        "Parameters",
+                        0,
+                        vec![
+                            ("key", json!("keycloak_event_realm")),
+                            ("value", realm.clone()),
+                        ],
+                    )],
+                ));
+            }
+        });
+        let adapted =
+            adapt(&sql, &xlsx, &selected_postqual(&sql, &xlsx)).unwrap();
+        assert_eq!(adapted.summary.excluded_polling_centers, 1);
+        assert_eq!(adapted.workbook.rows("elections").len(), 2);
+        assert_eq!(adapted.workbook.rows("areas").len(), 3);
+        assert!(adapted
+            .workbook
+            .rows("areas")
+            .iter()
+            .all(|a| a.get("source_name").is_none()));
+        let options = BuildOptions {
+            base_export: (!explicit)
+                .then(|| json!({"keycloak_event_realm":realm})),
+            ..Default::default()
+        };
+        let direct =
+            build(&adapted.workbook, &templ, &options, &Sources::default())
+                .unwrap();
+        let mut wizard = plan_from_workbook(&adapted.workbook).unwrap();
+        wizard.plan.trustees = ["synthetic-1", "synthetic-2"]
+            .map(|name| Trustee {
+                name: name.into(),
+                email: format!("{name}@example.test"),
+            })
+            .to_vec();
+        let compiled = compile_plan(Compile {
+            plan: &wizard.plan,
+            templates: &templ,
+            options: &options,
+            profile: None,
+            sources: Some(&wizard.sources),
+        })
+        .unwrap();
+        for bundle in [&direct, &compiled.bundle] {
+            let realm = &bundle.export["keycloak_event_realm"];
+            assert_eq!(realm["sslRequired"], "external");
+            let cfg = &realm["components"]
+                ["org.keycloak.userprofile.UserProfileProvider"][0]["config"];
+            assert_eq!(cfg["otherConfig"], json!(["keep"]));
+            let profile: Value = serde_json::from_str(
+                cfg["kc.user.profile.config"][0].as_str().unwrap(),
+            )
+            .unwrap();
+            let attrs = &profile["attributes"];
+            assert_eq!(
+                attrs[0]["validations"]["options"]["options"],
+                json!([
+                    "Island/North PE",
+                    "Mainland/North PE",
+                    "Mainland/South PCG"
+                ])
+            );
+            assert_eq!(
+                attrs[1]["validations"]["options"]["options"],
+                json!(["North PE", "South PCG"])
+            );
+            assert_eq!(
+                attrs[0]["validations"]["options"]["ignore.empty.value"],
+                true
+            );
+            assert_eq!(attrs[0]["validations"]["length"]["max"], 120);
+            assert_eq!(attrs[0]["permissions"]["edit"], json!(["admin"]));
+            assert_eq!(
+                attrs[1]["annotations"]["filterSelectAttribute"],
+                "country"
+            );
+            assert_eq!(
+                attrs[2]["validations"]["options"]["options"],
+                json!(["retain me"])
+            );
+            assert_eq!(profile["groups"], json!([{"name":"untouched"}]));
+            let col = |k| bundle.voters.column(k).unwrap();
+            assert_eq!(bundle.voters.rows.len(), 2);
+            for v in &bundle.voters.rows {
+                for (i, key) in [(0, "country"), (1, "embassy")] {
+                    assert!(attrs[i]["validations"]["options"]["options"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!(v[col(key)])));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn postqual_source_name_requires_an_exact_unique_source_and_post_pair() {
+    let (sql, base, _) = postqual_location_fixture();
+    let dup = changed_workbook(&base, |s| {
+        let rows = &mut sheet_mut(s, "areas").rows;
+        let mut copy = rows[0].clone();
+        set(&mut copy, "name", json!("Other"));
+        rows.push(copy);
+    });
+    refused_code(
+        &sql,
+        &dup,
+        &selected_postqual(&sql, &dup),
+        Code::DuplicateId,
+    );
+    let wrong = changed_workbook(&base, |s| {
+        set(
+            &mut sheet_mut(s, "areas").rows[0],
+            "description",
+            json!("UNUSED PE"),
+        )
+    });
+    assert!(adapt(&sql, &wrong, &selected_postqual(&sql, &wrong)).is_err());
+}
+
+#[test]
+fn postqual_locations_keep_hyphenated_jurisdictions_and_reject_disagreeing_posts(
+) {
+    assert_eq!(
+        location("EAST-ISLAND - POST PCG", "POST PCG").0,
+        "East-Island/Post PCG"
+    );
+    assert_eq!(
+        location("EAST-ISLAND", "POST PCG").0,
+        "East-Island/Post PCG"
+    );
+    assert_eq!(
+        location("EAST-ISLAND-POST PCG", "POST PCG").0,
+        "East-Island/Post PCG"
+    );
+    let (sql, base, _) = postqual_location_fixture();
+    let wrong = changed_workbook(&base, |s| {
+        set(
+            &mut sheet_mut(s, "areas").rows[0],
+            "name",
+            json!("MAINLAND - SOUTH PCG"),
+        )
+    });
+    refused_code(
+        &sql,
+        &wrong,
+        &selected_postqual(&sql, &wrong),
+        Code::ConflictingColumns,
+    );
+}
+
+#[test]
+fn historical_location_options_reject_malformed_validators_without_replacing_the_rest(
+) {
+    let (sql, base, mut realm) = postqual_location_fixture();
+    let slot = &mut realm["components"]
+        ["org.keycloak.userprofile.UserProfileProvider"][0]["config"]
+        ["kc.user.profile.config"][0];
+    let mut profile: Value =
+        serde_json::from_str(slot.as_str().unwrap()).unwrap();
+    profile["attributes"][0]["validations"]["options"] =
+        json!("not an options validator");
+    *slot = json!(profile.to_string());
+    let adapted = adapt(&sql, &base, &selected_postqual(&sql, &base)).unwrap();
+    let options = BuildOptions {
+        base_export: Some(json!({"keycloak_event_realm":realm})),
+        ..Default::default()
+    };
+    let errors = build(
+        &adapted.workbook,
+        &TemplateSet::builtin().unwrap(),
+        &options,
+        &Sources::default(),
+    )
+    .err()
+    .expect("malformed restrictions must not become a usable package");
+    assert!(errors.problems.iter().any(|p| p.code == Code::InvalidValue
+        && p.message.contains("options validator")));
+}
+
+/// Meta #15465: an election's `ALLOW_INIT_REPORT` in the supplemental
+/// workbook survives the Architect's historical door — converted, opened as a
+/// plan (`openFromHistorical`) and compiled (`compilePlan`) — rather than only
+/// the direct build.
+#[test]
+fn an_init_report_action_survives_the_historical_plan_route() {
+    use crate::election_config::{
+        architect, plan_from_workbook::plan_from_workbook,
+    };
+
+    let (sql, bytes) = fixture();
+    let workbook = read_xlsx(&bytes).unwrap();
+    let mut sheets = workbook.sheets().to_vec();
+    let schedule = sheets
+        .iter_mut()
+        .find(|s| s.key == "scheduledevents")
+        .unwrap();
+    // The demo workbook's shape: an action, and no voting window at all.
+    schedule.rows = vec![row(
+        "ScheduledEvents",
+        0,
+        vec![
+            ("election_alias", json!("e1")),
+            ("type", json!("ALLOW_INIT_REPORT")),
+            ("date", json!("2026-11-29T12:00:00+08:00")),
+        ],
+    )];
+    let xlsx = write_xlsx(&Workbook::new(sheets).unwrap()).unwrap();
+    let adapted = adapt(&sql, &xlsx, &reviewed()).unwrap();
+    let read = plan_from_workbook(&adapted.workbook)
+        .expect("the converted workbook opens in the wizard");
+    let mut plan =
+        architect::read_plan_value(serde_json::to_value(&read.plan).unwrap())
+            .unwrap()
+            .plan;
+    plan.trustees = ["trustee-a", "trustee-b"]
+        .map(|name| architect::Trustee {
+            name: name.into(),
+            email: format!("{name}@example.test"),
+        })
+        .to_vec();
+    plan.trustee_threshold = 2;
+    let templates = TemplateSet::builtin().unwrap();
+    let compiled = architect::compile_plan(architect::Compile {
+        plan: &plan,
+        templates: &templates,
+        options: &BuildOptions::default(),
+        profile: None,
+        sources: Some(&read.sources),
+    })
+    .unwrap_or_else(|report| panic!("the plan compiles:\n{report}"));
+    let rows = &compiled.bundle.scheduled_events.rows;
+    assert_eq!(rows.len(), 1);
+    let election_id = compiled.bundle.export["elections"][0]["id"].clone();
+    assert_eq!(
+        rows[0][8],
+        crate::election_config::JsonField::string("ALLOW_INIT_REPORT")
+    );
+    assert_eq!(
+        rows[0][9],
+        crate::election_config::JsonField::Value(json!({
+            "cron": null,
+            "scheduled_date": "2026-11-29T12:00:00+08:00",
+        }))
+    );
+    assert_eq!(
+        rows[0][10],
+        crate::election_config::JsonField::Value(
+            json!({"election_id": election_id})
+        )
+    );
+}
+
+/// The fixture's supplemental workbook with these ScheduledEvents rows,
+/// converted and opened as a plan the way the Architect's historical door does.
+fn opened_with_schedule(
+    rows: Vec<Row>,
+) -> Result<crate::election_config::plan_from_workbook::ReadPlan, Report> {
+    let (sql, bytes) = fixture();
+    let workbook = read_xlsx(&bytes).unwrap();
+    let mut sheets = workbook.sheets().to_vec();
+    sheets
+        .iter_mut()
+        .find(|s| s.key == "scheduledevents")
+        .unwrap()
+        .rows = rows;
+    let xlsx = write_xlsx(&Workbook::new(sheets).unwrap()).unwrap();
+    let adapted = adapt(&sql, &xlsx, &reviewed()).unwrap();
+    crate::election_config::plan_from_workbook::plan_from_workbook(
+        &adapted.workbook,
+    )
+}
+
+/// An election's enrollment opening in the supplemental workbook survives the
+/// historical door: converted, opened as a plan and compiled.
+#[test]
+fn an_enrollment_opening_survives_the_historical_plan_route() {
+    use crate::election_config::architect;
+
+    let opening = row(
+        "ScheduledEvents",
+        0,
+        vec![
+            ("election_alias", json!("e1")),
+            ("type", json!("START_ENROLLMENT_PERIOD")),
+            ("date", json!("2026-11-29T12:00:00+08:00")),
+        ],
+    );
+    let read = opened_with_schedule(vec![opening])
+        .expect("the converted workbook opens in the wizard");
+    let mut plan =
+        architect::read_plan_value(serde_json::to_value(&read.plan).unwrap())
+            .unwrap()
+            .plan;
+    plan.trustees = ["trustee-a", "trustee-b"]
+        .map(|name| architect::Trustee {
+            name: name.into(),
+            email: format!("{name}@example.test"),
+        })
+        .to_vec();
+    plan.trustee_threshold = 2;
+    let templates = TemplateSet::builtin().unwrap();
+    let compiled = architect::compile_plan(architect::Compile {
+        plan: &plan,
+        templates: &templates,
+        options: &BuildOptions::default(),
+        profile: None,
+        sources: Some(&read.sources),
+    })
+    .unwrap_or_else(|report| panic!("the plan compiles:\n{report}"));
+    let rows = &compiled.bundle.scheduled_events.rows;
+    assert_eq!(rows.len(), 1);
+    let election_id = compiled.bundle.export["elections"][0]["id"].clone();
+    assert_eq!(
+        rows[0][8],
+        crate::election_config::JsonField::string("START_ENROLLMENT_PERIOD")
+    );
+    assert_eq!(
+        rows[0][9],
+        crate::election_config::JsonField::Value(json!({
+            "cron": null,
+            "scheduled_date": "2026-11-29T12:00:00+08:00",
+        }))
+    );
+    assert_eq!(
+        rows[0][10],
+        crate::election_config::JsonField::Value(
+            json!({"election_id": election_id})
+        )
+    );
+}
+
+/// Every supplemental-workbook row names an election, and the platform closes
+/// enrollment for the whole event, so an election's END_ENROLLMENT_PERIOD is
+/// refused when the converted workbook is opened rather than imported as a
+/// close for every election.
+#[test]
+fn an_elections_enrollment_close_is_refused_on_the_historical_plan_route() {
+    let close = row(
+        "ScheduledEvents",
+        0,
+        vec![
+            ("election_alias", json!("e1")),
+            ("type", json!("END_ENROLLMENT_PERIOD")),
+            ("date", json!("2027-01-15T17:00:00+08:00")),
+        ],
+    );
+    let refused = opened_with_schedule(vec![close])
+        .expect_err("an election's enrollment close is refused");
+    assert!(
+        refused.errors().any(|p| p.message.contains("event-wide")
+            && p.message.contains("END_ENROLLMENT_PERIOD")),
+        "{refused}"
+    );
+}

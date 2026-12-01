@@ -152,6 +152,25 @@ const dutchTranslation: TranslationType = {
                     "Deze pagina toont documenten die u helpen bij het stemmen. Gebruik de Tab-toets om ertussen te bewegen en druk op Enter op de knop van een document om het te openen. Gebruik de knop om terug te gaan naar de lijst met verkiezingen.",
             },
         },
+        captureProtection: {
+            notice: {
+                title: "Uw stembiljet is geheim",
+                text: "Maak geen schermafbeeldingen, schermopnames, foto's of afdrukken van uw stembiljet en laat het aan niemand zien.",
+            },
+            reminders: {
+                screenshot:
+                    "Maak alstublieft geen schermafbeeldingen van uw stembiljet. Het is geheim: leg het niet vast en laat het aan niemand zien.",
+                print: "Het afdrukken van uw stembiljet is niet toegestaan. Het is geheim: leg het niet vast en laat het aan niemand zien.",
+                return: "Welkom terug. Onthoud dat uw stembiljet geheim is: leg het niet vast, fotografeer het niet en laat het aan niemand zien.",
+            },
+            close: "Sluiten",
+            watermark: "Geheime stemming · niet vastleggen",
+            cover: {
+                title: "Uw stembiljet is verborgen",
+                text: "Het blijft verborgen zolang dit venster niet in gebruik is, en verschijnt weer wanneer u terugkomt.",
+            },
+            printBlocked: "Het afdrukken van het stembiljet is niet toegestaan.",
+        },
         a11y: {
             skipToContent: "Ga naar hoofdinhoud",
             helpAbout: "Hulp over {{topic}}",
@@ -285,6 +304,8 @@ const dutchTranslation: TranslationType = {
             copyBallotId: "Stembiljet-ID kopiëren",
             ballotIdCopied: "Stembiljet-ID gekopieerd",
             ballotIdCopyError: "Stembiljet-ID kon niet worden gekopieerd",
+            copyBallotIdShort: "Kopiëren",
+            ballotIdCopiedShort: "Gekopieerd",
             reviewScreenHelpDialog: {
                 title: "Over het controlescherm",
                 content:

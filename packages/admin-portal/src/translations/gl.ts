@@ -1085,6 +1085,7 @@ const galegoTranslation: TranslationType = {
                 PseudonymResolved: "Pseudónimo resolto",
                 ForensicRead: "Lectura forense",
                 CastVoteSealKeyPublished: "Publicación da chave de cifrado dos votos emitidos",
+                BallotDatabaseSealed: "Base de datos de votos selada",
             },
             signingActivity: {
                 row: {
@@ -1097,6 +1098,7 @@ const galegoTranslation: TranslationType = {
                     expired: "Caducou a solicitude de sinatura para {{action}}",
                     rejected: "Rexeitouse a sinatura",
                     progress: "({{approved}} de {{required}})",
+                    reference: "referencia {{reference}}",
                 },
             },
             scheduledOutcome: {
@@ -1395,7 +1397,7 @@ const galegoTranslation: TranslationType = {
                 sealed: "A votación pechouse ás {{closed}}. As urnas están seladas: non se pode engadir, cambiar nin borrar ningunha papeleta.",
                 failed: "A votación pechouse ás {{closed}}. Non se puido selar unha urna: segue bloqueada e a incidencia está nos rexistros.",
                 closedBySignatures:
-                    "Pechada por {{names}} cos seus certificados, código de sinatura {{code}}.",
+                    "Pechada coas sinaturas de {{names}}, código de sinatura {{code}}.",
                 closedByUser: "Pechada por {{username}}.",
                 closedBySchedule: "Pechada polo peche programado da votación.",
                 column: {
@@ -1674,6 +1676,15 @@ const galegoTranslation: TranslationType = {
                             "Gravacións subidas, ou a voz do navegador onde non haxa",
                     },
                 },
+                screenCapturePolicy: {
+                    policyLabel: "Medidas contra a captura de pantalla",
+                    options: {
+                        "disabled": "Ningunha",
+                        "warn": "Aviso, recordatorios e marca de auga",
+                        "warn-and-mask":
+                            "Aviso, recordatorios e marca de auga; a papeleta ocúltase cando a xanela non está en uso e non se imprime",
+                    },
+                },
                 showCastVoteLogs: {
                     policyLabel: "Mostrar Tab de Logs de Votación",
                     options: {
@@ -1789,6 +1800,7 @@ const galegoTranslation: TranslationType = {
                     "policyLabel": "Política de Firma de Votantes",
                     "no-signature": "Sin firma",
                     "with-signature": "Con firma",
+                    "with-credential": "Con firma e credencial do votante",
                 },
                 receiptsPolicy: {
                     "policyLabel": "Recibos asinados pola urna",
@@ -2581,6 +2593,7 @@ const galegoTranslation: TranslationType = {
                 "tally-results-read": "Leer Resultados de Recuento",
                 "publish-read": "Leer Publicación",
                 "publish-write": "Editar Publicación",
+                "publish-election-write": "Publicar unha Elección",
                 "publish-results-read": "Leer Publicación de Resultados",
                 "publish-results-write": "Editar Publicación de Resultados",
                 "logs-read": "Leer Registros",
@@ -3266,7 +3279,7 @@ const galegoTranslation: TranslationType = {
                 sealedTwo:
                     "Garda dúas copias do teu <strong>ficheiro de custodia</strong> en lugares seguros distintos.",
                 sealedThree:
-                    "<strong>Volve cargalo</strong> e inicia sesión de novo co teu contrasinal e o código do teu autenticador; o teu servidor custodio abre as claves e crea unha proba de custodia asinada. Completa calquera sinatura de aprobación requirida.",
+                    "<strong>Volve cargalo</strong> e inicia sesión de novo co teu segundo factor; o teu servidor custodio abre as claves e crea unha proba de custodia asinada. Completa calquera sinatura de aprobación requirida.",
             },
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
@@ -3296,10 +3309,9 @@ const galegoTranslation: TranslationType = {
                     "A túa custodia xa está confirmada. Esta confirmación adicional é opcional.",
             },
             serverCustody: {
-                stepUpRedirect:
-                    "Levámoste a iniciar sesión de novo co teu contrasinal e o teu autenticador…",
+                stepUpRedirect: "Levámoste a iniciar sesión de novo co teu segundo factor…",
                 stepUpRequired:
-                    "Inicia sesión de novo co teu contrasinal e o teu autenticador para abrir o teu ficheiro de custodia.",
+                    "Inicia sesión de novo co teu segundo factor para abrir o teu ficheiro de custodia.",
                 signInAgain:
                     "O teu inicio de sesión xa non permite abrir o teu ficheiro de custodia. Inicia sesión de novo para continuar.",
                 signInAgainButton: "Iniciar sesión de novo",
@@ -3318,11 +3330,11 @@ const galegoTranslation: TranslationType = {
                 sealedKeysPending:
                     "O teu ficheiro de custodia aínda se está a preparar. Téntao de novo nun minuto.",
                 sealedDownloadInstructions:
-                    "Este ficheiro de custodia contén as claves do teu custodio, cifradas polo HSM da plataforma. Non serve sen ese HSM e sen o teu inicio de sesión con contrasinal e autenticador. Garda dúas copias en lugares seguros distintos; sen el, o teu custodio non poderá participar nun reconto.",
+                    "Este ficheiro de custodia contén as claves do teu custodio, cifradas polo HSM da plataforma. Non serve sen ese HSM e sen o teu inicio de sesión co segundo factor. Garda dúas copias en lugares seguros distintos; sen el, o teu custodio non poderá participar nun reconto.",
                 sealedUploadInstructions:
-                    "Carga o teu ficheiro de custodia gardado. Iniciarás sesión de novo co teu contrasinal e o teu autenticador; despois a plataforma abrirao e confirmará a túa custodia.",
+                    "Carga o teu ficheiro de custodia gardado. Iniciarás sesión de novo co teu segundo factor; despois a plataforma abrirao e confirmará a túa custodia.",
                 sealedTallyInstructions:
-                    "Carga o ficheiro de custodia gardado durante a cerimonia de claves. Iniciarás sesión de novo co teu contrasinal e o teu autenticador; despois a plataforma abrirao para este reconto.",
+                    "Carga o ficheiro de custodia gardado durante a cerimonia de claves. Iniciarás sesión de novo co teu segundo factor; despois a plataforma abrirao para este reconto.",
                 recoveryInstructions:
                     "Se importou este evento electoral ou perdeu o ficheiro gardado, descargue aquí o ficheiro de custodia actual. Gárdeo e logo cárgueo a continuación.",
                 fileFormat: "Formato admitido: JSON",
@@ -3930,7 +3942,7 @@ const galegoTranslation: TranslationType = {
                 error_preview: "Erro ao previsualizar a publicación",
                 diff: "Renderizar todos os cambios pode facer que a páxina non responda. ¿Estás seguro de que queres continuar?",
                 confirmation:
-                    "A acción que estás a piques de realizar é sensible e require confirmación. Por favor, introduce o teu contrasinal para continuar con {{action}}.",
+                    "A acción que estás a piques de realizar é sensible e require confirmación. Por favor, inicia sesión de novo co teu segundo factor para continuar con {{action}}.",
                 stopSealNotYet:
                     "Estás a piques de deter o período de votación. {{holding}} ¿Estás seguro de que queres continuar?",
                 sealHolding_one:
@@ -4390,6 +4402,7 @@ const galegoTranslation: TranslationType = {
                     title: "Aquí non hai nada",
                     text: "As inscricións con este estado aparecerán aquí. Probe con outra busca ou outro estado.",
                 },
+                reference: "Referencia {{reference}}",
                 searchHelp:
                     "Un nome, un correo electrónico ou un número de identificación, ou a referencia de soporte que se lle deu ao votante, como Q5KW-8RFX.",
                 referenceError: "Non se puido buscar a referencia de soporte.",
@@ -4491,8 +4504,11 @@ const galegoTranslation: TranslationType = {
                 differs: "Distinto",
                 compareNote: "Nos nomes non se teñen en conta maiúsculas, acentos nin guións.",
                 compareJoint:
-                    "Para permisos de conducir, libretas de mariño e pasaportes lidos polo escáner, o nome e o segundo nome compáranse xuntos.",
+                    "Para permisos de conducir, libretas de mariño e pasaportes lidos polo escáner, o nome e o segundo nome compáranse xuntos. Un pasaporte que non indica o segundo nome coincide só co nome.",
                 applicationId: "ID da solicitude",
+                supportReference: "Referencia de soporte",
+                enrolledVoter: "Votante inscrito",
+                openVoter: "Amosar este votante na lapela Votantes",
                 copy: "Copiar",
                 copied: "Copiado",
                 approve: "Aprobar a inscrición",
@@ -4529,6 +4545,8 @@ const galegoTranslation: TranslationType = {
                     "no-matching-voter": "Votante non coincidente",
                     "voter-already-approved": "Xa aprobado",
                     "EMAIL_IN_USE": "Correo usado por outro votante",
+                    "PHONE_IN_USE": "Teléfono usado por outro votante",
+                    "PASSPORT_IN_USE": "Pasaporte usado por outro votante",
                     "other": "Outro",
                 },
                 hint: {
@@ -4744,6 +4762,7 @@ const galegoTranslation: TranslationType = {
                     ALREADY_APPROVED: "Xa aprobado",
                     INSUFFICIENT_INFORMATION: "Faltan datos",
                     IDENTITY_NOT_VERIFIED: "Identidade non verificada",
+                    DETAILS_DIFFER: "Datos que non coinciden",
                     OTHER: "Outro",
                 },
                 voterText: {
@@ -4755,6 +4774,8 @@ const galegoTranslation: TranslationType = {
                         "Non puidemos inscribilo porque faltan algúns dos seus datos ou non se poden ler. Volva inscribirse cos datos completos.",
                     IDENTITY_NOT_VERIFIED:
                         "Non puidemos verificar a súa identidade automaticamente, así que un funcionario electoral revisará a súa inscrición.",
+                    DETAILS_DIFFER:
+                        "Algúns dos seus datos non coinciden co rexistro de votantes, así que un funcionario electoral revisará a súa inscrición.",
                     OTHER: "Un funcionario electoral escribe esta mensaxe cando decide.",
                 },
                 conditions: {
@@ -4796,6 +4817,8 @@ const galegoTranslation: TranslationType = {
                         "A última regra pode enviar inscricións a unha persoa ou rexeitalas, pero non aprobalas.",
                     MISSING_REASON: "Escolla que se lle di ao votante.",
                     UNEXPECTED_REASON: "Unha aprobación non ten motivo.",
+                    REASON_NEEDS_REVIEW:
+                        "Este motivo indica ao votante que un funcionario electoral revisará a súa inscrición, así que a regra debe enviala a unha persoa.",
                     NO_COMPARED_FIELDS: "Escolla polo menos un dato para comparar co rexistro.",
                     DUPLICATE_COMPARED_FIELD: "Hai un dato comparado repetido.",
                     UNKNOWN_FIELD: "Unha regra usa un dato que non se compara.",
@@ -5400,7 +5423,7 @@ const galegoTranslation: TranslationType = {
                 register: "Rexistrar a miña chave de sinatura",
                 phase: {
                     "setup-available":
-                        "Configura a túa chave de sinatura para este posto. Primeiro verifica o contrasinal e o código dun só uso.",
+                        "Configura a túa chave de sinatura para este posto. Primeiro verifica o teu segundo factor.",
                     "waiting-for-setup-gold":
                         "Continúa o inicio de sesión para verificar a túa identidade nesta configuración.",
                     "setup-confirmation-required":
@@ -5413,6 +5436,7 @@ const galegoTranslation: TranslationType = {
                         "Un administrador debe revisar esta configuración. Non se rexistrou ningunha aprobación.",
                 },
             },
+            serverHeld: englishTranslation.translations.signing.serverHeld,
             operational: englishTranslation.translations.signing.operational,
             terms: {
                 post: "Posto",
@@ -5740,6 +5764,7 @@ const galegoTranslation: TranslationType = {
                 statusCount: "{{status}} · {{count}} de {{total}}",
                 expires: "Caduca {{time}}",
                 lastSignatureBy: "{{name}}, {{time}}",
+                serverHeldKey: "Coa chave gardada no servidor",
                 empty: "Aínda non hai solicitudes de sinatura.",
                 columns: {
                     request: "Solicitude",
@@ -5770,7 +5795,7 @@ const galegoTranslation: TranslationType = {
                 "rule-changed": "Cambiou a regra de sinatura da acción",
                 "payload-changed": "Cambiou o que se asina",
                 "superseded": "Unha solicitude máis recente substituíuna",
-                "certificate-revoked": "Revogouse un certificado que a asinou",
+                "certificate-revoked": "Revogouse un certificado ou unha chave que a asinou",
             },
             panel: {
                 rulePost:
@@ -6039,6 +6064,7 @@ const galegoTranslation: TranslationType = {
                 off: "Desactivada",
                 openRequest: "Abrir a solicitude de sinatura",
                 downloadSigned: "Descargar o PDF asinado",
+                downloadReportPdf: "Descargar o PDF do informe",
                 print: "Imprimir",
                 transmit: "Transmitir resultados",
                 sendTo: "Enviar a {{count}} destinos",
@@ -6062,6 +6088,11 @@ const galegoTranslation: TranslationType = {
                 empty: "Non hai nada pendente da súa sinatura.",
                 loadError: "Non se puideron cargar as solicitudes que agardan sinaturas.",
                 signedByYou: "Asinada por vostede",
+                open: "Abrir",
+                postNotice:
+                    "{{action}} agarda sinaturas ({{count}} de {{total}}, código {{code}}).",
+                postNoticeSigned:
+                    "{{action}} agarda o resto de sinaturas ({{count}} de {{total}}, código {{code}}). Vostede xa asinou.",
             },
             notes: {
                 afterApproval: "Despois da aprobación",
@@ -6588,11 +6619,16 @@ const galegoTranslation: TranslationType = {
         messaging: {
             providerChoice: {
                 accountsSimulated:
-                    "As contas marcadas como Provedor simulado envían mensaxes simuladas.",
-                fake: "Provedor simulado",
-                useFake: "Usar o provedor simulado",
-                useReal: "Usar o provedor real",
-                forced: "Esta instalación simula todas as mensaxes",
+                    "As contas marcadas como Provedor local envían mensaxes simuladas.",
+                local: "Provedor local",
+                real: "Provedor real",
+                useLocal: "Usar o provedor local",
+                forced: "Esta instalación está configurada para enviar todas as mensaxes a través do provedor local.",
+                forcedChannel: "Esta instalación usa o provedor local para esta canle",
+                accountSelected: "Esta conta está configurada para usar o provedor local.",
+                forcedChannels: "Esta instalación usa o provedor local para {{channels}}.",
+                statusUnavailable:
+                    "Non se puido comprobar se esta instalación require o provedor local.",
                 switchNeedsCredentials: "O cambio require credenciais",
                 keepCurrent: "Manter o provedor actual",
             },
@@ -6645,7 +6681,7 @@ const galegoTranslation: TranslationType = {
                 NEEDS_APPROVED_TEMPLATE: "Precisa un modelo aprobado",
                 UNSUPPORTED_PROVIDER: "Provedor non compatible: substitúa esta conta",
                 CALLBACK_NOT_CONFIGURED: "Enderezo de retorno non configurado",
-                FAKE_PROVIDER_NOT_CONFIGURED: "Esta instalación non ten un provedor simulado",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Esta instalación non ten un provedor local",
                 REPORT_CREDENTIALS_MISSING: "Credenciais de informes non xeradas",
             },
             readiness: {
@@ -6849,6 +6885,8 @@ const galegoTranslation: TranslationType = {
                 },
             },
             reason: {
+                REAL_CREDENTIALS_CHECK:
+                    "As credenciais reais só se poden comprobar co provedor real",
                 CANDIDATE_REFUSED: "As novas credenciais non conectaron: mantéñense as anteriores",
                 ACCOUNT_IN_USE:
                     "Úsana os axustes de mensaxería dun evento electoral: quítea de alí primeiro",
@@ -6861,7 +6899,7 @@ const galegoTranslation: TranslationType = {
                 NOT_SUBSCRIBED: "A aplicación non está subscrita á páxina",
                 NUMBER_STATUS_NOT_READ: "Non se puido ler o estado do número",
                 CALLBACK_NOT_CONFIGURED: "Enderezo de retorno non configurado",
-                FAKE_PROVIDER_NOT_CONFIGURED: "Esta instalación non ten un provedor simulado",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Esta instalación non ten un provedor local",
                 UNSUPPORTED_PROVIDER: "Provedor non compatible: substitúa esta conta",
                 CREDENTIALS_FOLLOW_ENDPOINT: "Volva introducir as credenciais para o novo enderezo",
                 NO_CONTACT_CHANNEL: "Sen canle de contacto",
@@ -7304,7 +7342,7 @@ const galegoTranslation: TranslationType = {
             accountsTab: "Contas",
             tabsLabel: "Seccións de mensaxería",
             description:
-                "Mensaxes que recibiu o provedor de demostración deste contorno de desenvolvemento, tal como as amosarían as aplicacións dos votantes. Ningunha chegou a un votante real. Esta lapela só aparece onde as rutas do provedor de demostración están activadas.",
+                "Previsualiza as mensaxes recibidas polo provedor local tal como as verían os votantes. A entrega é simulada.",
             modeLabel: "Amosar mensaxes de",
             all: "Todas",
             refresh: "Actualizar",
@@ -7345,7 +7383,7 @@ const galegoTranslation: TranslationType = {
                 copied: "Código copiado",
                 copyFailed: "Non se puido copiar o código",
                 truncated:
-                    "Recortado: o provedor de demostración só conserva os primeiros 64 KiB de cada campo.",
+                    "Recortado: o provedor local só conserva os primeiros 64 KiB de cada campo.",
             },
             chat: {
                 phone: "{{channel}} nun teléfono",
@@ -7377,7 +7415,7 @@ const galegoTranslation: TranslationType = {
                 noContent: "Este correo non ten contido.",
                 loading: "Cargando o correo…",
                 loadError:
-                    "Non se puido ler o HTML do correo: pode que o provedor de demostración xa non o conserve.",
+                    "Non se puido ler o HTML do correo: pode que o provedor local xa non o conserve.",
             },
             reason: {
                 SEVERAL_ACCOUNTS: "Varias contas usan este remitente",

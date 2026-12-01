@@ -157,7 +157,10 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
     NO_VOTER,
     ALREADY_APPROVED,
     IDENTITY_NOT_VERIFIED,
+    DETAILS_DIFFER,
     EMAIL_IN_USE,
+    PHONE_IN_USE,
+    PASSPORT_IN_USE,
     OTHER,
     NO_REASON_GIVEN;
 
@@ -175,7 +178,10 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
 
     // Rejections that aren't about the applicant's data, so there are no mismatches to show
     public boolean hidesMismatches() {
-      return this == ALREADY_APPROVED || this == EMAIL_IN_USE;
+      return this == ALREADY_APPROVED
+          || this == EMAIL_IN_USE
+          || this == PHONE_IN_USE
+          || this == PASSPORT_IN_USE;
     }
   }
 

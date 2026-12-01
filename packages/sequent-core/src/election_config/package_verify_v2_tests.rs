@@ -1235,5 +1235,88 @@ fn certificate_text_that_is_not_certificates_is_refused() {
         .starts_with("the public key is unreadable"));
 }
 
+/// [`v2_manifest`] for a content that declares its final test, approved
+/// and bound with the companion in place.
+fn paired_v2_manifest(v2: &V2, settings: &ConfigurationSigning) -> Manifest {
+    use crate::election_config::companion::{
+        companion_events, CompanionEventsPolicy,
+    };
+    let mut manifest = unsigned_manifest(3);
+    manifest.content.companion_events = companion_events(
+        CompanionEventsPolicy::FinalTest,
+        &manifest.configuration.external_id,
+    );
+    manifest.content_sha256 = manifest.content.sha256().unwrap();
+    manifest.format = ManifestFormat::V2;
+    manifest.produced.at = "2026-11-13T12:00:00Z".to_string();
+    let bind = binding(&manifest, settings, TENANT);
+    approve_v2(&mut manifest, &bind, &v2.approver_1, "approver-1");
+    approve_v2(&mut manifest, &bind, &v2.approver_2, "approver-2");
+    manifest.signing = Some(SigningBinding {
+        tenant_id: TENANT.to_string(),
+        policy_sha256: bind.policy_sha256,
+        final_signer_id: "custodian".to_string(),
+        role: "final-signer".to_string(),
+    });
+    manifest
+}
+
+#[test]
+fn a_v2_package_declaring_its_final_test_verifies_and_keeps_it() {
+    let v2 = v2_world();
+    let settings = policy(&v2);
+    let manifest = paired_v2_manifest(&v2, &settings);
+    let bytes = signed_by(&manifest, &v2.custodian);
+    let verified =
+        verify_package_at(&bytes, &trust_v2(&settings), now()).unwrap();
+    assert_eq!(
+        verified.manifest.content.companion_events,
+        manifest.content.companion_events
+    );
+    assert_eq!(verified.manifest.content.companion_events.len(), 1);
+}
+
+#[test]
+fn v2_companions_stripped_or_changed_after_approval_are_refused() {
+    use crate::election_config::companion::{CompanionEvent, CompanionRole};
+    let v2 = v2_world();
+    let settings = policy(&v2);
+    let trust = trust_v2(&settings);
+    let paired = paired_v2_manifest(&v2, &settings);
+
+    // Stripped and finally signed again, the approved digest kept: what an
+    // old receiver reads, and what a custodian dropping the twin produces.
+    let mut stripped = paired.clone();
+    stripped.content.companion_events.clear();
+    assert_eq!(
+        refused_v2(&signed_by(&stripped, &v2.custodian), &trust),
+        vec!["package.content-digest"]
+    );
+
+    // Stripped with the digest recomputed: no approval is of this content.
+    stripped.content_sha256 = stripped.content.sha256().unwrap();
+    let errors = refused_v2(&signed_by(&stripped, &v2.custodian), &trust);
+    assert!(!errors.is_empty());
+    assert!(!errors.contains(&"package.content-digest".to_string()));
+
+    // Renamed after the final signature: the signature no longer matches.
+    let signature = (v2.custodian.sign)(&paired.to_bytes().unwrap());
+    let mut renamed = paired;
+    renamed.content.companion_events = vec![CompanionEvent {
+        role: CompanionRole::FinalTest,
+        external_id: "ov-2029-tfl".to_string(),
+    }];
+    let bytes = package(
+        "p.zip",
+        &members(),
+        &renamed.to_bytes().unwrap(),
+        &signature,
+        &v2.custodian.chain_pem,
+    )
+    .unwrap()
+    .bytes;
+    assert_eq!(refused_v2(&bytes, &trust), vec!["package.bad-signature"]);
+}
+
 #[path = "standalone_signing_flow_tests.rs"]
 mod standalone;

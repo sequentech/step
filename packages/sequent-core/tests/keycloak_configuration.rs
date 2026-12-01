@@ -258,6 +258,128 @@ async fn realm_upsert_configures_client_redirects_and_replaces_copied_tenant_ids
     }
 }
 
+const DEVELOPMENT_TENANT_REALM: &str = include_str!(
+    "../../../.devcontainer/keycloak/import/tenant-90505c8a-23a9-4cdf-a26b-4e19f6a097d5.json"
+);
+const DEVELOPMENT_EVENT_REALM: &str = include_str!(
+    "../../../.devcontainer/keycloak/import/tenant-90505c8a-23a9-4cdf-a26b-4e19f6a097d5-event-33f18502-a67c-4853-8333-a58630663559.json"
+);
+/// Where the development container serves its portals and Keycloak, which
+/// no browser of a site reaches.
+const DEVELOPMENT_ADDRESSES: [&str; 9] = [
+    "127.0.0.1",
+    "localhost",
+    ":3000",
+    ":3001",
+    ":3002",
+    ":3003",
+    ":3004",
+    ":8090",
+    ":8443",
+];
+
+/// Every URL a client of a realm sent to Keycloak holds, as
+/// "client setting URL".
+fn client_urls(realm: &Value) -> Vec<String> {
+    let mut urls = vec![];
+    for client in realm["clients"].as_array().unwrap() {
+        let id = client["clientId"].as_str().unwrap_or_default();
+        for setting in ["rootUrl", "baseUrl", "adminUrl"] {
+            if let Some(url) = client[setting].as_str() {
+                urls.push(format!("{id} {setting} {url}"));
+            }
+        }
+        for setting in ["redirectUris", "webOrigins"] {
+            for url in client[setting].as_array().into_iter().flatten() {
+                urls.push(format!("{id} {setting} {}", url.as_str().unwrap()));
+            }
+        }
+        for (name, value) in
+            client["attributes"].as_object().into_iter().flatten()
+        {
+            urls.push(format!("{id} {name} {}", value.as_str().unwrap()));
+        }
+    }
+    urls
+}
+
+#[rocket::async_test]
+async fn realms_imported_from_the_development_container_point_at_the_site() {
+    for (source, realm, event, portal) in [
+        (
+            DEVELOPMENT_EVENT_REALM,
+            "tenant-north-event-mayor",
+            Some("mayor"),
+            "https://voting.example.invalid",
+        ),
+        (
+            DEVELOPMENT_TENANT_REALM,
+            "tenant-north",
+            None,
+            "https://admin.example.invalid",
+        ),
+    ] {
+        let peer = HttpServer::start(vec![
+            Exchange::json(
+                "GET",
+                &format!("/admin/realms/{realm}"),
+                404,
+                json!({}),
+            ),
+            Exchange::json("POST", "/admin/realms", 204, Value::Null),
+        ]);
+        let _environment = Environment::set(&[
+            ("VOTING_PORTAL_URL", Some("https://voting.example.invalid")),
+            ("KIOSK_VOTING_PORTAL_URL", None),
+            (
+                "BALLOT_VERIFIER_URL",
+                Some("https://verifier.example.invalid/"),
+            ),
+            (
+                "RESULTS_PORTAL_URL",
+                Some("https://results.example.invalid"),
+            ),
+            ("ADMIN_PORTAL_URL", Some("https://admin.example.invalid")),
+            (
+                "KEYCLOAK_PUBLIC_URL",
+                Some("https://voting.example.invalid"),
+            ),
+        ]);
+        peer.client()
+            .upsert_realm(
+                realm,
+                source,
+                "north",
+                true,
+                None,
+                event.map(str::to_string),
+            )
+            .await
+            .unwrap();
+        let body = peer.finish()[1].json();
+        let urls = client_urls(&body);
+        assert!(urls.iter().any(|url| url.contains(portal)), "{realm}");
+        let left: Vec<_> = urls
+            .iter()
+            .filter(|url| {
+                DEVELOPMENT_ADDRESSES
+                    .iter()
+                    .any(|address| url.contains(address))
+            })
+            .collect();
+        assert!(left.is_empty(), "{realm} keeps {left:#?}");
+        // "Back to application" on the account pages opens the client's
+        // base URL.
+        let console = body["clients"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|client| client["clientId"] == "account-console")
+            .unwrap();
+        assert_eq!(console["baseUrl"], format!("{portal}/"), "{realm}");
+    }
+}
+
 #[rocket::async_test]
 async fn rejected_realm_lookup_does_not_attempt_to_create_a_replacement() {
     let peer = HttpServer::start(vec![Exchange::json(

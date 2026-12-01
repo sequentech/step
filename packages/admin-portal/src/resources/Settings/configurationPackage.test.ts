@@ -320,6 +320,17 @@ describe("proposed changes", () => {
         expect(changeLines([{electionEventId: "e1", action: "import", censusSize: 80}])).toEqual([
             "e1 · import · census: 80",
         ])
+        expect(
+            changeLines([
+                {electionEventId: "e1", action: "import", externalId: "ov-2028", role: "official"},
+                {
+                    electionEventId: "e2",
+                    action: "import",
+                    externalId: "ov-2028-tfl",
+                    role: "final-test",
+                },
+            ])
+        ).toEqual(["e1 / ov-2028 · import", "e2 / ov-2028-tfl · import"])
         expect(changeLines({files: ["tenant_platform-t1.json"]})).toEqual([
             "files: tenant_platform-t1.json",
         ])

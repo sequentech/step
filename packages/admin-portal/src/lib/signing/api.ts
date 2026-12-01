@@ -14,7 +14,7 @@
 //            POST /signing-requests/get. `panel` = ISigningPanelData: the
 //            ISigningRequestPanel {request, rule, count, signers, document_url};
 //            signers are {user_id, username, display_name, title, is_you,
-//            status, signed_at, certificate_cn}
+//            status, signed_at, certificate_cn, member_key_id}
 //            plus the optional election_name, area_name, document_name,
 //            document_pages, details [{key, label?, value}], and time_zone
 //            (the election event's primary IANA zone from its
@@ -30,6 +30,11 @@
 //   mutation signingApprove(request_id: uuid!, chain_pem: [String!]!, algorithm: String!,
 //            payload_signature_b64: String!, document_signature_b64: String,
 //            pdf_cms_b64: String, revision: Int): {status: String!, count: Int!, required: Int!}
+//   mutation signingApproveServerHeld(request_id: uuid!): {status: String!, count: Int!, required: Int!}
+//            Signs with the signer's server-held key, and a document by its
+//            SHA-256; the token must come from a gold-mfa step-up sign-in at
+//            most five minutes old.
+//   query    signingServerHeldSigning: {availability: String!} ("available" | "not-configured")
 //   mutation signingOpenFailure(request_id: uuid!, file_name: String!, reason: String!): {request_id: uuid!}
 //            reason = CertificateOpenFailure (wrong-password | unreadable | no-key).
 //   mutation signingHandover(request_id: uuid!): {request_id: uuid!}
@@ -48,7 +53,9 @@
 //   already-signed   (422) this person, certificate, key or holder already signed it
 //   request-closed   (409) the request is no longer waiting (`status` = its status) or expired
 //   stale-revision   (409) the prepared PDF revision is stale: the only case prepared again
-//   forbidden        (403) the permission is missing
+//   forbidden        (403) the permission is missing, or the server holds no signers' keys
+//   invalid          (400) with `reason` fresh-login: the sign-in is too old for a
+//                    server-held signature, or wasn't a gold-mfa step-up
 //   not-found (404), invalid (400), conflict (409), locked-down (409): shown as a failure
 // A 409 without a code counts as stale-revision.
 //
@@ -159,6 +166,16 @@ export interface ISigningApi {
     cancel(requestId: string, input: ICancelSigningRequestInput): Promise<void>
     /** The document's bytes (EML mode signs them). */
     fetchDocument(url: string): Promise<Uint8Array<ArrayBuffer>>
+    /** Whether this server signs with signers' server-held keys; asked once. */
+    serverHeldSigning?(): Promise<ServerHeldSigningAvailability>
+    /** Signs with the signer's server-held key: an action without a document, or a PDF's SHA-256. */
+    approveServerHeld?(requestId: string): Promise<IApproveSigningRequestOutput>
+}
+
+/** `signingServerHeldSigning`'s answer. */
+export enum ServerHeldSigningAvailability {
+    Available = "available",
+    NotConfigured = "not-configured",
 }
 
 export enum SigningApiErrorKind {
@@ -170,6 +187,8 @@ export enum SigningApiErrorKind {
     /** The request no longer waits for signatures. */
     Closed = "closed",
     Forbidden = "forbidden",
+    /** The sign-in is too old, or not a gold-mfa step-up, for a server-held signature. */
+    FreshLogin = "fresh-login",
     Other = "other",
 }
 
@@ -180,7 +199,11 @@ export enum SigningErrorCode {
     AlreadySigned = "already-signed",
     RequestClosed = "request-closed",
     Forbidden = "forbidden",
+    Invalid = "invalid",
 }
+
+/** The `extensions.reason` of an `invalid` answer that asks for a new sign-in. */
+export const FRESH_LOGIN_REASON = "fresh-login"
 
 const KIND_OF_CODE: Record<string, SigningApiErrorKind> = {
     [SigningErrorCode.Refused]: SigningApiErrorKind.Refused,
@@ -245,6 +268,19 @@ export const toSigningApiError = (error: unknown): SigningApiError => {
         const rawBody = response?.body ?? undefined
         const body = record(parseActionResponseBody(rawBody))
         const bodyExtensions = record(body.extensions)
+        const invalid = [extensions, bodyExtensions, body].some(
+            (fields) => fields.code === SigningErrorCode.Invalid
+        )
+        if (
+            invalid &&
+            [extensions.reason, bodyExtensions.reason, body.reason].includes(FRESH_LOGIN_REASON)
+        ) {
+            return new SigningApiError(
+                SigningApiErrorKind.FreshLogin,
+                graphQLError.message ?? "sign in again",
+                {status}
+            )
+        }
         const code = [extensions.code, bodyExtensions.code, body.code].find(
             (c): c is string => typeof c === "string" && c in KIND_OF_CODE
         )
@@ -387,6 +423,41 @@ export const SIGNING_APPROVE = gql`
     }
 `
 
+export const SIGNING_APPROVE_SERVER_HELD = gql`
+    mutation SigningApproveServerHeld($request_id: uuid!) {
+        signingApproveServerHeld(request_id: $request_id) {
+            status
+            count
+            required
+        }
+    }
+`
+
+export const SIGNING_SERVER_HELD_SIGNING = gql`
+    query SigningServerHeldSigning {
+        signingServerHeldSigning {
+            availability
+        }
+    }
+`
+
+/** The field Hasura doesn't know until it has the action, or for a role it doesn't serve it to. */
+const SERVER_HELD_SIGNING_FIELD = "signingServerHeldSigning"
+/** Hasura's code for a query naming a field it doesn't know. */
+const HASURA_VALIDATION_FAILED = "validation-failed"
+
+const availabilityOf = (value: unknown): ServerHeldSigningAvailability =>
+    value === ServerHeldSigningAvailability.Available
+        ? ServerHeldSigningAvailability.Available
+        : ServerHeldSigningAvailability.NotConfigured
+
+const isUnknownField = (error: unknown) =>
+    ((error as IGraphQLActionError | undefined)?.graphQLErrors ?? []).some(
+        (graphQLError) =>
+            graphQLError.extensions?.code === HASURA_VALIDATION_FAILED &&
+            !!graphQLError.message?.includes(SERVER_HELD_SIGNING_FIELD)
+    )
+
 export const SIGNING_OPEN_FAILURE = gql`
     mutation SigningOpenFailure($request_id: uuid!, $file_name: String!, $reason: String!) {
         signingOpenFailure(request_id: $request_id, file_name: $file_name, reason: $reason) {
@@ -456,6 +527,21 @@ export const createSigningApi = (
     }
     const sign = <T>(mutation: DocumentNode, field: string, variables: {request_id: string}) =>
         mutate<T>(SigningOperation.Sign, mutation, field, variables)
+    let availability: Promise<ServerHeldSigningAvailability> | null = null
+    const askAvailability = async (): Promise<ServerHeldSigningAvailability> => {
+        const role = holds ? signingOperationRole(SigningOperation.Sign, null, holds) : null
+        try {
+            const {data} = await client.query({
+                query: SIGNING_SERVER_HELD_SIGNING,
+                fetchPolicy: "no-cache",
+                context: role ? {headers: {"x-hasura-role": role}} : undefined,
+            })
+            return availabilityOf(record(record(data)[SERVER_HELD_SIGNING_FIELD]).availability)
+        } catch (error) {
+            if (isUnknownField(error)) return ServerHeldSigningAvailability.NotConfigured
+            throw error
+        }
+    }
     return {
         getRequest: async (requestId) => {
             try {
@@ -517,6 +603,20 @@ export const createSigningApi = (
                 request_id: requestId,
                 ...input,
             }),
+        approveServerHeld: (requestId) =>
+            sign<IApproveSigningRequestOutput>(
+                SIGNING_APPROVE_SERVER_HELD,
+                "signingApproveServerHeld",
+                {request_id: requestId}
+            ),
+        serverHeldSigning: () => {
+            // A failed answer isn't kept: the next ask tries again.
+            availability ??= askAvailability().catch(() => {
+                availability = null
+                return ServerHeldSigningAvailability.NotConfigured
+            })
+            return availability
+        },
         reportOpenFailure: async (requestId, input) => {
             await sign(SIGNING_OPEN_FAILURE, "signingOpenFailure", {
                 request_id: requestId,

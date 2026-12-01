@@ -35,7 +35,7 @@ const SIGN_PERMISSIONS = Object.values(SIGNING_ACTIONS).map((info) => info.signP
  * from its package, a voter from the application's decision, a configuration
  * version from Publish, and the trustee steps from the ceremonies.
  */
-const START_PERMISSIONS: Record<SigningAction, IPermissions> = {
+const START_PERMISSIONS: Record<SigningAction, IPermissions | IPermissions[]> = {
     [SigningAction.InitializeVoting]: IPermissions.ADMIN_CEREMONY,
     [SigningAction.OpenVoting]: IPermissions.ELECTION_STATE_WRITE,
     [SigningAction.CloseVoting]: IPermissions.ELECTION_STATE_WRITE,
@@ -44,7 +44,11 @@ const START_PERMISSIONS: Record<SigningAction, IPermissions> = {
     [SigningAction.TransmitResults]: IPermissions.MIRU_CREATE,
     [SigningAction.ApproveVoter]: IPermissions.APPLICATION_WRITE,
     [SigningAction.AuthorizeManualVerification]: IPermissions.VOTER_MANUALLY_VERIFY,
-    [SigningAction.ApproveConfiguration]: IPermissions.PUBLISH_WRITE,
+    // The whole election event's publication, or one election's own.
+    [SigningAction.ApproveConfiguration]: [
+        IPermissions.PUBLISH_WRITE,
+        IPermissions.PUBLISH_ELECTION_WRITE,
+    ],
     [SigningAction.ConfirmCustodyProof]: IPermissions.TRUSTEE_CEREMONY,
     [SigningAction.ContributeCustodyProof]: IPermissions.TRUSTEE_CEREMONY,
 }
@@ -67,7 +71,7 @@ export const signingOperationRole = (
                 IPermissions.SIGNING_REQUESTS_CANCEL,
                 ownSign,
                 IPermissions.ADMIN_USER,
-                action ? START_PERMISSIONS[action] : undefined
+                ...(action ? [START_PERMISSIONS[action]].flat() : [])
             )
         case SigningOperation.GetRequest:
             return held(

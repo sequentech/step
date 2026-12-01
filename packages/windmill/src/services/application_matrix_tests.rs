@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::services::approval_matrix::evaluate::MatrixSource;
-use crate::services::approval_matrix::ApprovalMatrix;
+use crate::services::approval_matrix::{ApprovalMatrix, RuleOutcome};
 use serde_json::json;
 
 const SEARCH: &str = "firstName,middleName,lastName,dateOfBirth,embassy";
@@ -220,8 +220,9 @@ fn first_and_middle_name_are_one_field_for_a_drivers_license() {
     assert_eq!(result.mismatches, Some(2));
 }
 
-/// A passport read by Scanovate: its machine-readable zone holds every
-/// given name, the middle name included, in one field.
+/// A passport read by Scanovate: only the given names of its
+/// machine-readable zone, in one field. A Philippine passport leaves the
+/// middle name out of it; other issuers write every given name there.
 fn passport_applicant(given_names: &str) -> HashMap<String, String> {
     let mut data = applicant(Some("philippinePassport"));
     data.insert("firstName".to_string(), given_names.to_string());
@@ -262,10 +263,29 @@ fn a_passports_given_names_are_matched_with_the_first_and_middle_names() {
 }
 
 #[test]
-fn a_passport_without_the_registry_middle_name_is_not_accepted() {
-    // The middle name is checked: given names that lack it, or carry
-    // another one, don't match the voter.
-    for given_names in ["JUAN CARLOS", "JUAN CARLOS REYES"] {
+fn a_passport_without_the_middle_name_matches_the_first_name() {
+    // A Philippine passport's machine-readable zone has no middle name:
+    // the given names are the registry voter's first name.
+    let (result, decision) = verify_passport(vec![registry_voter("a", &[])], "JUAN CARLOS");
+
+    assert_eq!(result.application_status, ApplicationStatus::ACCEPTED);
+    assert_eq!(result.mismatches, Some(0));
+    assert_eq!(
+        result.fields_match.unwrap().get("firstName.middleName"),
+        Some(&true)
+    );
+    assert_eq!(
+        decision.inputs.fields.get("firstName"),
+        Some(&FieldMatch::MATCHES)
+    );
+    assert_eq!(decision.inputs.fields.get("middleName"), None);
+}
+
+#[test]
+fn a_passport_with_other_given_names_is_not_accepted() {
+    // Part of the first name, or a middle name that isn't the voter's,
+    // doesn't match.
+    for given_names in ["JUAN", "CARLOS", "JUAN CARLOS REYES", "SANTOS"] {
         let (result, _) = verify_passport(vec![registry_voter("a", &[])], given_names);
         assert_ne!(
             result.application_status,
@@ -278,6 +298,43 @@ fn a_passport_without_the_registry_middle_name_is_not_accepted() {
             "{given_names}"
         );
     }
+}
+
+#[test]
+fn voters_a_passport_cannot_tell_apart_go_to_manual_review() {
+    // Same first name, last name, birth date and post, another middle name:
+    // the passport doesn't say which of the two the applicant is.
+    let voters = vec![
+        registry_voter("a", &[]),
+        registry_voter("b", &[("middleName", "Reyes")]),
+    ];
+    let (result, decision) = verify_passport(voters, "JUAN CARLOS");
+
+    assert_eq!(result.application_status, ApplicationStatus::PENDING);
+    assert_eq!(result.user_id, None);
+    assert_eq!(decision.accepted_candidates, 2);
+}
+
+#[test]
+fn a_drivers_license_without_the_middle_name_is_not_accepted() {
+    // Only the passport leaves the middle name out: the other documents
+    // that give the names together carry it.
+    let mut data = applicant(Some("driversLicense"));
+    data.insert("firstName".to_string(), "Juan Carlos".to_string());
+    data.insert("middleName".to_string(), String::new());
+    let (result, _) = automatic_verification(
+        vec![registry_voter("a", &[])],
+        &built_in(),
+        &annotations(Some("VERIFIED")),
+        &data,
+    )
+    .unwrap();
+
+    assert_ne!(result.application_status, ApplicationStatus::ACCEPTED);
+    assert_eq!(
+        result.fields_match.unwrap().get("firstName.middleName"),
+        Some(&false)
+    );
 }
 
 #[test]
@@ -372,6 +429,49 @@ fn a_saved_matrix_compares_its_own_fields() {
     let (result, decision) = verify(vec![voter], &association, None, None);
     assert_eq!(result.application_status, ApplicationStatus::PENDING);
     assert_eq!(decision.rule, None);
+}
+
+#[test]
+fn details_that_differ_go_to_review_with_their_own_reason() {
+    let mut matrix = built_in();
+    matrix.version = 2;
+    matrix.source = MatrixSource::SAVED;
+    for rule in matrix.matrix.rules[4..].iter_mut() {
+        rule.then = RuleOutcome::pending(ApplicationRejectReason::DETAILS_DIFFER);
+    }
+
+    let voter = registry_voter("a", &[("middleName", "Reyes"), ("lastName", "Santos")]);
+    let (result, decision) = verify(vec![voter], &matrix, None, None);
+
+    assert_eq!(result.application_status, ApplicationStatus::PENDING);
+    assert_eq!(result.application_type, ApplicationType::MANUAL);
+    assert_eq!(result.user_id, None);
+    assert_eq!(
+        result.rejection_reason,
+        Some(ApplicationRejectReason::DETAILS_DIFFER)
+    );
+    let fields_match = result.fields_match.clone().unwrap();
+    assert_eq!(fields_match.get("middleName"), Some(&false));
+    assert_eq!(fields_match.get("lastName"), Some(&false));
+    assert_eq!(decision.rule, Some(7));
+    assert_eq!(
+        decision.reason,
+        Some(ApplicationRejectReason::DETAILS_DIFFER)
+    );
+    // Keycloak picks the finish page's and the notices' text by this name.
+    assert_eq!(
+        serde_json::to_value(&result).unwrap()["rejection_reason"],
+        "DETAILS_DIFFER"
+    );
+
+    let stored: ApplicationAnnotations = serde_json::from_value(json!({
+        "rejection_reason": result.rejection_reason,
+        "decision": decision,
+    }))
+    .unwrap();
+    let stored = serde_json::to_value(&stored).unwrap();
+    assert_eq!(stored["rejection_reason"], "DETAILS_DIFFER");
+    assert_eq!(stored["decision"]["reason"], "DETAILS_DIFFER");
 }
 
 #[test]

@@ -194,6 +194,25 @@ const englishTranslation = {
                     "This page lists documents that help you vote. Use the Tab key to move between them and press Enter on a document's button to open it. Use the button to go back to return to the list of elections.",
             },
         },
+        captureProtection: {
+            notice: {
+                title: "Your ballot is secret",
+                text: "Don't take screenshots, screen recordings, photos or prints of your ballot, and don't show it to anyone.",
+            },
+            reminders: {
+                screenshot:
+                    "Please don't take screenshots of your ballot. It's secret: don't capture it or show it to anyone.",
+                print: "Printing your ballot isn't allowed. It's secret: don't capture it or show it to anyone.",
+                return: "Welcome back. Remember that your ballot is secret: don't capture it, photograph it or show it to anyone.",
+            },
+            close: "Close",
+            watermark: "Secret ballot · do not capture",
+            cover: {
+                title: "Your ballot is hidden",
+                text: "It stays hidden while this window isn't in use, and shows again when you come back.",
+            },
+            printBlocked: "Printing the ballot isn't allowed.",
+        },
         a11y: {
             skipToContent: "Skip to main content",
             helpAbout: "Help about {{topic}}",
@@ -329,6 +348,8 @@ const englishTranslation = {
             copyBallotId: "Copy ballot ID",
             ballotIdCopied: "Ballot ID copied",
             ballotIdCopyError: "Could not copy ballot ID",
+            copyBallotIdShort: "Copy",
+            ballotIdCopiedShort: "Copied",
             reviewScreenHelpDialog: {
                 title: "About the review screen",
                 content: "This screen lets you review your selections before casting your ballot",

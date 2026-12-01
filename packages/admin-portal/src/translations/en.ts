@@ -330,6 +330,9 @@ const englishTranslation = {
                 sitePinned:
                     "This roster is managed by the site operator. It cannot be replaced here.",
                 manage: "Import signer roster",
+                replace: "Replace signer roster",
+                replacementRequired:
+                    "The active roster belongs to a previous Architect origin. Imports remain blocked until you activate a replacement roster for this receiver.",
                 alreadyActive: "This fingerprint is already active for this tenant.",
                 activeConfirmed: "The receiver confirmed the new active roster.",
                 independent:
@@ -570,7 +573,7 @@ const englishTranslation = {
             systemKey: "Election event log key",
             boxKey: "Ballot box key",
             userLogs:
-                "A voter's own entries: sign-ins and messages. Their ballots are in the log under a pseudonym, so they never appear here; only a logged resolution links the two.",
+                "A voter's own entries: sign-ins, messages and the approval of their enrollment. Their ballots are in the log under a pseudonym, so they never appear here; only a logged resolution links the two.",
             ballotSection: "Ballot and pseudonym",
             admin: {
                 voterKey: "Voter key",
@@ -1611,6 +1614,7 @@ const englishTranslation = {
                 PseudonymResolved: "Pseudonym resolved",
                 ForensicRead: "Forensic read",
                 CastVoteSealKeyPublished: "Cast ballot encryption key published",
+                BallotDatabaseSealed: "Ballot database sealed",
             },
             signingActivity: {
                 row: {
@@ -1623,6 +1627,7 @@ const englishTranslation = {
                     expired: "Signature request expired for {{action}}",
                     rejected: "Signature rejected",
                     progress: "({{approved}} of {{required}})",
+                    reference: "reference {{reference}}",
                 },
             },
             scheduledOutcome: {
@@ -1918,8 +1923,7 @@ const englishTranslation = {
                     "Voting closed at {{closed}}. The ballot boxes are sealed when the grace period ends, at {{deadline}}.",
                 sealed: "Voting closed at {{closed}}. The ballot boxes are sealed: no ballot can be added, changed or deleted.",
                 failed: "Voting closed at {{closed}}. A ballot box could not be sealed: it stays locked, and the incident is in the logs.",
-                closedBySignatures:
-                    "Closed by {{names}} with their certificates, signing code {{code}}.",
+                closedBySignatures: "Closed by the signatures of {{names}}, signing code {{code}}.",
                 closedByUser: "Closed by {{username}}.",
                 closedBySchedule: "Closed by the scheduled close of polls.",
                 column: {
@@ -2190,6 +2194,15 @@ const englishTranslation = {
                             "Uploaded recordings, or the browser's voice where there is none",
                     },
                 },
+                screenCapturePolicy: {
+                    policyLabel: "Screen-capture deterrents",
+                    options: {
+                        "disabled": "None",
+                        "warn": "Notice, reminders and watermark",
+                        "warn-and-mask":
+                            "Notice, reminders and watermark; the ballot is covered when the window is not in use and does not print",
+                    },
+                },
                 showCastVoteLogs: {
                     policyLabel: "Show Cast Vote Logs Tab",
                     options: {
@@ -2304,6 +2317,7 @@ const englishTranslation = {
                     "policyLabel": "Voter Signing Policy",
                     "no-signature": "No signature",
                     "with-signature": "With signature",
+                    "with-credential": "With signature and voter credential",
                 },
                 receiptsPolicy: {
                     "policyLabel": "Receipts signed by the ballot box",
@@ -3085,6 +3099,7 @@ const englishTranslation = {
                 "tally-results-read": "Read Tally Results",
                 "publish-read": "Read Publish",
                 "publish-write": "Edit Publish",
+                "publish-election-write": "Publish an Election",
                 "publish-results-read": "Read Results Publication",
                 "publish-results-write": "Edit Results Publication",
                 "logs-read": "Read Logs",
@@ -3754,9 +3769,8 @@ const englishTranslation = {
         },
         keysGeneration: {
             serverCustody: {
-                stepUpRedirect: "Taking you to sign in again with your password and authenticator…",
-                stepUpRequired:
-                    "Sign in again with your password and authenticator to open your custody file.",
+                stepUpRedirect: "Taking you to sign in again with your second factor…",
+                stepUpRequired: "Sign in again with your second factor to open your custody file.",
                 signInAgain:
                     "Your sign-in no longer allows opening your custody file. Sign in again to continue.",
                 signInAgainButton: "Sign in again",
@@ -3774,11 +3788,11 @@ const englishTranslation = {
                 sealedKeysPending:
                     "Your custody file is still being prepared. Try again in a minute.",
                 sealedDownloadInstructions:
-                    "This custody file holds your trustee's keys, encrypted by the platform's HSM. It is useless without that HSM and your sign-in with password and authenticator. Keep two copies in separate safe places; without it your trustee cannot take part in a tally.",
+                    "This custody file holds your trustee's keys, encrypted by the platform's HSM. It is useless without that HSM and a sign-in with your second factor. Keep two copies in separate safe places; without it your trustee cannot take part in a tally.",
                 sealedUploadInstructions:
-                    "Upload your saved custody file. You will sign in again with your password and authenticator, then the platform opens it and confirms your custody.",
+                    "Upload your saved custody file. You will sign in again with your second factor, then the platform opens it and confirms your custody.",
                 sealedTallyInstructions:
-                    "Upload the custody file saved during the key ceremony. You will sign in again with your password and authenticator, then the platform opens it for this tally.",
+                    "Upload the custody file saved during the key ceremony. You will sign in again with your second factor, then the platform opens it for this tally.",
                 recoveryInstructions:
                     "If you imported this election event or lost the saved file, download its current custody file here. Save it, then upload it below.",
                 fileFormat: "Supported format: JSON",
@@ -3878,7 +3892,7 @@ const englishTranslation = {
                 sealedTwo:
                     "Keep two copies of your <strong>custody file</strong> in separate safe places.",
                 sealedThree:
-                    "<strong>Upload</strong> it back and sign in again with your password and authenticator code; your trustee server opens the keys and creates a signed custody proof. Complete any required approval signature.",
+                    "<strong>Upload</strong> it back and sign in again with your second factor; your trustee server opens the keys and creates a signed custody proof. Complete any required approval signature.",
             },
             downloadStep: {
                 sealing:
@@ -4434,7 +4448,7 @@ const englishTranslation = {
                 error_preview: "Error previewing publication",
                 diff: "Rendering all changes might make the page unresponsive. Are you sure you want to continue?",
                 confirmation:
-                    "The action you are about to perform is sensitive and requires confirmation. Please enter your password to proceed with {{action}}.",
+                    "The action you are about to perform is sensitive and requires confirmation. Please sign in again with your second factor to proceed with {{action}}.",
                 stopSealNotYet:
                     "You are about to stop voting period. {{holding}} Are you sure you want to continue?",
                 sealHolding_one:
@@ -4892,6 +4906,7 @@ const englishTranslation = {
                     title: "Nothing here",
                     text: "Enrollments with this status will appear here. Try another search or status.",
                 },
+                reference: "Reference {{reference}}",
                 searchHelp:
                     "A name, email or ID number, or the support reference the voter was given, such as Q5KW-8RFX.",
                 referenceError: "The support reference could not be looked up.",
@@ -4989,8 +5004,11 @@ const englishTranslation = {
                 differs: "Different",
                 compareNote: "Names ignore capital letters, accents and hyphens.",
                 compareJoint:
-                    "For driver's licenses, seafarer's books and passports read by the scanner, first and middle name are compared together.",
+                    "For driver's licenses, seafarer's books and passports read by the scanner, first and middle name are compared together. A passport that doesn't give the middle name is matched by the first name alone.",
                 applicationId: "Application ID",
+                supportReference: "Support reference",
+                enrolledVoter: "Enrolled voter",
+                openVoter: "Show this voter in the Voters tab",
                 copy: "Copy",
                 copied: "Copied",
                 approve: "Approve enrollment",
@@ -5027,6 +5045,8 @@ const englishTranslation = {
                     "no-matching-voter": "No matching voter",
                     "voter-already-approved": "Already approved",
                     "EMAIL_IN_USE": "Email used by another voter",
+                    "PHONE_IN_USE": "Phone used by another voter",
+                    "PASSPORT_IN_USE": "Passport used by another voter",
                     "other": "Other",
                 },
                 hint: {
@@ -5244,6 +5264,7 @@ const englishTranslation = {
                     ALREADY_APPROVED: "Already approved",
                     INSUFFICIENT_INFORMATION: "Missing data",
                     IDENTITY_NOT_VERIFIED: "Identity not verified",
+                    DETAILS_DIFFER: "Details differ",
                     OTHER: "Other",
                 },
                 voterText: {
@@ -5255,6 +5276,8 @@ const englishTranslation = {
                         "We couldn't enroll you because some of your details are missing or can't be read. Please enroll again with complete details.",
                     IDENTITY_NOT_VERIFIED:
                         "We could not verify your identity automatically, so an election officer will review your enrollment.",
+                    DETAILS_DIFFER:
+                        "Some of your details do not match the voter registry, so an election officer will review your enrollment.",
                     OTHER: "An election officer writes this message when they decide.",
                 },
                 conditions: {
@@ -5296,6 +5319,8 @@ const englishTranslation = {
                         "The last rule can send enrollments to a person or reject them, but not approve them.",
                     MISSING_REASON: "Choose what the voter is told.",
                     UNEXPECTED_REASON: "An approval has no reason.",
+                    REASON_NEEDS_REVIEW:
+                        "This reason tells the voter that an election officer will review the enrollment, so the rule must send it to a person.",
                     NO_COMPARED_FIELDS: "Choose at least one detail to compare with the registry.",
                     DUPLICATE_COMPARED_FIELD: "A compared detail is repeated.",
                     UNKNOWN_FIELD: "A rule uses a detail that is not compared.",
@@ -5898,7 +5923,7 @@ const englishTranslation = {
                 register: "Register my signing key",
                 phase: {
                     "setup-available":
-                        "Set up your signing key for this Post. First verify your password and one-time code.",
+                        "Set up your signing key for this Post. First verify your second factor.",
                     "waiting-for-setup-gold":
                         "Continue signing in to verify your identity for this setup.",
                     "setup-confirmation-required":
@@ -5910,6 +5935,23 @@ const englishTranslation = {
                     "setup-recovery-required":
                         "Setup needs an administrator’s review. No approval has been recorded.",
                 },
+            },
+            serverHeld: {
+                note: "The server signs with the signing key it holds for you. Before it signs, you sign in again with your second factor.",
+                noteDocument:
+                    "The server signs this document's SHA-256 with the signing key it holds for you. Before it signs, you sign in again with your second factor.",
+                signingIn: "Signing in…",
+                signedWithKey: "With your server-held signing key",
+                freshLogin:
+                    "The server needs a more recent sign-in with your second factor. Sign again to sign in once more.",
+                forbidden:
+                    "This server doesn't sign with server-held keys. Close the request and open it again.",
+                signInError: "The sign-in couldn't start. Try again.",
+                keyDisabled: "Your server-held signing key is disabled: you can't sign with it.",
+                transmissionConfiguration:
+                    "The Post's transmission configuration doesn't let you sign this transmission with your server-held signing key.",
+                noTrustee:
+                    "Your account isn't linked to a trustee, so your key can't get its certificate; ask an administrator.",
             },
             operational: {
                 signingAs: "Signing with your HSM key as {{name}}",
@@ -6275,6 +6317,7 @@ const englishTranslation = {
                 statusCount: "{{status}} · {{count}} of {{total}}",
                 expires: "Expires {{time}}",
                 lastSignatureBy: "{{name}}, {{time}}",
+                serverHeldKey: "With the server-held key",
                 empty: "No signing requests yet.",
                 columns: {
                     request: "Request",
@@ -6304,7 +6347,7 @@ const englishTranslation = {
                 "rule-changed": "The action's signing rule changed",
                 "payload-changed": "What it signs changed",
                 "superseded": "A newer request replaced it",
-                "certificate-revoked": "A certificate that signed it was revoked",
+                "certificate-revoked": "A certificate or key that signed it was revoked",
             },
             panel: {
                 rulePost:
@@ -6573,6 +6616,11 @@ const englishTranslation = {
                 empty: "Nothing is waiting for your signature.",
                 loadError: "The requests waiting for signatures couldn't be loaded.",
                 signedByYou: "Signed by you",
+                open: "Open",
+                postNotice:
+                    "{{action}} is waiting for signatures ({{count}} of {{total}}, code {{code}}).",
+                postNoticeSigned:
+                    "{{action}} is waiting for the other signatures ({{count}} of {{total}}, code {{code}}). You have signed.",
             },
             notes: {
                 afterApproval: "After approval",
@@ -6589,6 +6637,7 @@ const englishTranslation = {
                 off: "Off",
                 openRequest: "Open the signing request",
                 downloadSigned: "Download signed PDF",
+                downloadReportPdf: "Download report PDF",
                 print: "Print",
                 transmit: "Transmit results",
                 sendTo: "Send to {{count}} destinations",
@@ -7119,11 +7168,16 @@ const englishTranslation = {
         },
         messaging: {
             providerChoice: {
-                accountsSimulated: "Accounts marked Fake provider send simulated messages.",
-                fake: "Fake provider",
-                useFake: "Use the fake provider",
-                useReal: "Use the real provider",
-                forced: "This deployment simulates every message",
+                accountsSimulated: "Accounts marked Local provider send simulated messages.",
+                local: "Local provider",
+                real: "Real provider",
+                useLocal: "Use the local provider",
+                forced: "This deployment is set to route all messages through the local provider.",
+                forcedChannel: "This deployment uses the local provider for this channel",
+                accountSelected: "This account is set to use the local provider.",
+                forcedChannels: "This deployment uses the local provider for {{channels}}.",
+                statusUnavailable:
+                    "Could not check whether this deployment requires the local provider.",
                 switchNeedsCredentials: "Switch needs credentials",
                 keepCurrent: "Keep the current provider",
             },
@@ -7176,7 +7230,7 @@ const englishTranslation = {
                 NEEDS_APPROVED_TEMPLATE: "Needs approved template",
                 UNSUPPORTED_PROVIDER: "Unsupported provider: replace this account",
                 CALLBACK_NOT_CONFIGURED: "Callback address not configured",
-                FAKE_PROVIDER_NOT_CONFIGURED: "This deployment has no fake provider",
+                FAKE_PROVIDER_NOT_CONFIGURED: "This deployment has no local provider",
                 REPORT_CREDENTIALS_MISSING: "Report credentials not generated",
             },
             readiness: {
@@ -7381,6 +7435,8 @@ const englishTranslation = {
                 },
             },
             reason: {
+                REAL_CREDENTIALS_CHECK:
+                    "Real credentials can only be checked with the real provider",
                 CANDIDATE_REFUSED: "The new credentials didn't connect: the previous ones are kept",
                 ACCOUNT_IN_USE:
                     "Used by an election event's messaging settings: remove it there first",
@@ -7393,7 +7449,7 @@ const englishTranslation = {
                 NOT_SUBSCRIBED: "The app is not subscribed to the Page",
                 NUMBER_STATUS_NOT_READ: "The number's status couldn't be read",
                 CALLBACK_NOT_CONFIGURED: "Callback address not configured",
-                FAKE_PROVIDER_NOT_CONFIGURED: "This deployment has no fake provider",
+                FAKE_PROVIDER_NOT_CONFIGURED: "This deployment has no local provider",
                 UNSUPPORTED_PROVIDER: "Unsupported provider: replace this account",
                 CREDENTIALS_FOLLOW_ENDPOINT: "Enter the credentials again for the new address",
                 NO_CONTACT_CHANNEL: "No contact channel",
@@ -7830,7 +7886,7 @@ const englishTranslation = {
             accountsTab: "Accounts",
             tabsLabel: "Messaging sections",
             description:
-                "Messages the demo provider of this development stack received, shown as the voters' apps would show them. None of them reached a real voter. This tab is shown only where the demo provider routes are enabled.",
+                "Preview messages received by the local provider as they would appear to voters. Delivery is simulated.",
             modeLabel: "Show messages from",
             all: "All",
             refresh: "Refresh",
@@ -7870,7 +7926,7 @@ const englishTranslation = {
                 copyCode: "Copy code",
                 copied: "Code copied",
                 copyFailed: "The code could not be copied",
-                truncated: "Cut: the demo provider keeps only the first 64 KiB of each field.",
+                truncated: "Cut: the local provider keeps only the first 64 KiB of each field.",
             },
             chat: {
                 phone: "{{channel}} on a phone",
@@ -7902,7 +7958,7 @@ const englishTranslation = {
                 noContent: "This email has no content.",
                 loading: "Loading the email…",
                 loadError:
-                    "The email's HTML could not be read: the demo provider may no longer keep it.",
+                    "The email's HTML could not be read: the local provider may no longer keep it.",
             },
             reason: {
                 SEVERAL_ACCOUNTS: "Several accounts use this sender",

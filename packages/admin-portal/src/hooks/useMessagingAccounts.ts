@@ -60,22 +60,26 @@ export const useMessagingAccounts = (
             context: roleContext(role),
         }
     )
-    const {data: callbacks} = useQuery<IGetMessagingCallbackStatusResult>(
-        GET_MESSAGING_CALLBACK_STATUS,
-        {
-            skip: !options.callbackStatus || options.skip || !tenantId || !role,
-            context: roleContext(role),
-            fetchPolicy: "cache-and-network",
-        }
-    )
+    const skipCallbacks = !options.callbackStatus || !!options.skip || !tenantId || !role
+    const {
+        data: callbacks,
+        loading: callbacksLoading,
+        error: callbacksError,
+    } = useQuery<IGetMessagingCallbackStatusResult>(GET_MESSAGING_CALLBACK_STATUS, {
+        skip: skipCallbacks,
+        context: roleContext(role),
+        fetchPolicy: "cache-and-network",
+    })
     const callbackData = callbacks?.messaging_callback_status
     const deployment = useMemo(
         () =>
-            callbackData && {
-                fake_provider_available: callbackData.fake_provider_available,
-                provider_policy: callbackData.provider_policy,
-                simulated_channels: callbackData.simulated_channels,
-            },
+            callbackData
+                ? {
+                      fake_provider_available: callbackData.fake_provider_available,
+                      provider_policy: callbackData.provider_policy,
+                      simulated_channels: callbackData.simulated_channels,
+                  }
+                : undefined,
         [callbackData]
     )
     const accounts = useMemo(
@@ -83,7 +87,7 @@ export const useMessagingAccounts = (
             withCallbackStatus(
                 data?.sequent_backend_messaging_account ?? [],
                 callbackData?.accounts,
-                deployment ?? undefined
+                deployment
             ),
         [data, callbackData, deployment]
     )
@@ -94,5 +98,7 @@ export const useMessagingAccounts = (
         refetch,
         canRead: !!role,
         deployment,
+        deploymentUnavailable:
+            !skipCallbacks && !callbacksLoading && (!deployment || !!callbacksError),
     }
 }

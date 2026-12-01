@@ -31,7 +31,7 @@ use uuid::Uuid;
 use windmill::services::ceremonies::keys_ceremony::get_custody_request;
 use windmill::services::trustee_registration::TrusteeKeysError;
 use windmill::services::trustee_updates::{
-    self, RetryPolicy, ServerCustodyInput, ServerCustodyReply,
+    self, RetryPolicy, ServerCustodyInput, ServerCustodyReply, TrusteeRunnerRequired,
 };
 
 struct Fixture {
@@ -117,6 +117,16 @@ impl Fixture {
             request,
             claims,
         }
+    }
+
+    fn runner(&self) -> JwtClaims {
+        let mut claims = self.claims.clone();
+        claims.azp = "trustee-runner-alice".into();
+        claims
+            .hasura_claims
+            .allowed_roles
+            .push(Permissions::TRUSTEE_KEYS_REGISTER.to_string());
+        claims
     }
 
     fn input(&self, tally: Option<Uuid>) -> ServerCustodyInput {
@@ -287,8 +297,8 @@ async fn a_sealed_trustee_seals_each_keys_ceremony_once_and_downloads_the_sealed
     let f = Fixture::new(&tx).await;
     let file = f.sealed_file();
     let submit = |result: TrusteeActionResult| {
-        let (tx, claims) = (&tx, &f.claims);
-        async move { trustee_updates::submit_action_result(tx, claims, &result).await }
+        let (tx, claims) = (&tx, f.runner());
+        async move { trustee_updates::submit_action_result(tx, &claims, &result).await }
     };
     assert_refused(
         submit(f.seal_result(sealed(&file))).await,
@@ -296,7 +306,7 @@ async fn a_sealed_trustee_seals_each_keys_ceremony_once_and_downloads_the_sealed
     );
     for status in ["SHARES_POSTED", "CUSTODY_CONFIRMED"] {
         f.seal_alice(&tx, status).await;
-        let updates = trustee_updates::event_updates(&tx, &f.claims)
+        let updates = trustee_updates::event_updates(&tx, &f.runner())
             .await
             .unwrap();
         assert!(updates.actions.is_empty(), "asked to seal at {status}");
@@ -313,7 +323,7 @@ async fn a_sealed_trustee_seals_each_keys_ceremony_once_and_downloads_the_sealed
         )
     };
     assert_refused(download().await, TrusteeKeysError::SealedKeysPending);
-    let updates = trustee_updates::event_updates(&tx, &f.claims)
+    let updates = trustee_updates::event_updates(&tx, &f.runner())
         .await
         .unwrap();
     assert_eq!(updates.sealed_boards, Some(vec![]));
@@ -323,6 +333,17 @@ async fn a_sealed_trustee_seals_each_keys_ceremony_once_and_downloads_the_sealed
     assert_eq!(seal.id, format!("seal:{}", f.keys));
     assert!(
         matches!(&seal.action, TrusteeActionKind::SealTrusteeKeys { request } if request == &f.request)
+    );
+    let untrusted = trustee_updates::event_updates(&tx, &f.claims)
+        .await
+        .unwrap();
+    assert!(untrusted.actions.is_empty());
+    assert_eq!(untrusted.sealed_boards, None);
+    assert!(
+        trustee_updates::submit_action_result(&tx, &f.claims, &f.seal_result(sealed(&file)),)
+            .await
+            .unwrap_err()
+            .is::<TrusteeRunnerRequired>()
     );
     let mut other = file.clone();
     other.keys_ceremony_id = Uuid::new_v4().to_string();
@@ -354,7 +375,7 @@ async fn a_sealed_trustee_seals_each_keys_ceremony_once_and_downloads_the_sealed
     .await
     .unwrap();
     assert_eq!(
-        trustee_updates::event_updates(&tx, &f.claims)
+        trustee_updates::event_updates(&tx, &f.runner())
             .await
             .unwrap()
             .actions
@@ -365,7 +386,7 @@ async fn a_sealed_trustee_seals_each_keys_ceremony_once_and_downloads_the_sealed
     let mut later = file.clone();
     later.sealed_at = "2026-11-30T00:00:00Z".into();
     submit(f.seal_result(sealed(&later))).await.unwrap();
-    let updates = trustee_updates::event_updates(&tx, &f.claims)
+    let updates = trustee_updates::event_updates(&tx, &f.runner())
         .await
         .unwrap();
     assert!(updates.actions.is_empty());
@@ -450,9 +471,13 @@ async fn sealed_uploads_open_keys_for_a_custody_check_and_a_tally() {
     let (event, keys, tally_id) = (f.event.to_string(), f.keys.to_string(), tally.to_string());
     let download = || trustee_updates::tally_custody_file(&tx, &f.claims, &event, &keys, &tally_id);
     assert_refused(download().await, TrusteeKeysError::SealedKeysPending);
-    trustee_updates::submit_action_result(&tx, &f.claims, &f.seal_result(sealed(&f.sealed_file())))
-        .await
-        .unwrap();
+    trustee_updates::submit_action_result(
+        &tx,
+        &f.runner(),
+        &f.seal_result(sealed(&f.sealed_file())),
+    )
+    .await
+    .unwrap();
     assert_eq!(
         download().await.unwrap(),
         serde_json::to_string(&f.sealed_file()).unwrap()
@@ -475,7 +500,12 @@ async fn sealed_uploads_open_keys_for_a_custody_check_and_a_tally() {
             .unwrap(),
         ServerCustodyReply::Pending
     ));
-    let mut opens: Vec<_> = trustee_updates::event_updates(&tx, &f.claims)
+    let human = trustee_updates::event_updates(&tx, &member).await.unwrap();
+    assert!(human
+        .actions
+        .iter()
+        .all(|action| !matches!(action.action, TrusteeActionKind::OpenTrusteeKeys { .. })));
+    let mut opens: Vec<_> = trustee_updates::event_updates(&tx, &f.runner())
         .await
         .unwrap()
         .actions
@@ -527,7 +557,7 @@ async fn sealed_uploads_open_keys_for_a_custody_check_and_a_tally() {
             custody_proof_json: proof.clone(),
         },
     };
-    trustee_updates::submit_action_result(&tx, &f.claims, &ready)
+    trustee_updates::submit_action_result(&tx, &f.runner(), &ready)
         .await
         .unwrap();
     let polled = f.stepped_up(now + 2);
@@ -544,7 +574,7 @@ async fn sealed_uploads_open_keys_for_a_custody_check_and_a_tally() {
     assert_eq!(custody_proof_json, proof);
 
     expire_open(&tx, &f, tally).await;
-    assert!(trustee_updates::event_updates(&tx, &f.claims)
+    assert!(trustee_updates::event_updates(&tx, &f.runner())
         .await
         .unwrap()
         .actions
@@ -669,7 +699,7 @@ async fn a_step_up_sign_in_opens_sealed_keys_once() {
             ServerCustodyReply::Pending
         ));
     }
-    let open = trustee_updates::event_updates(&tx, &f.claims)
+    let open = trustee_updates::event_updates(&tx, &f.runner())
         .await
         .unwrap()
         .actions
@@ -687,7 +717,7 @@ async fn a_step_up_sign_in_opens_sealed_keys_once() {
             code: Some(TrusteeActionFailure::HsmUnavailable),
         },
     };
-    trustee_updates::submit_action_result(&tx, &f.claims, &failed)
+    trustee_updates::submit_action_result(&tx, &f.runner(), &failed)
         .await
         .unwrap();
     for auth_time in [now, now - 1] {

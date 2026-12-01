@@ -7,6 +7,9 @@ use super::problem::{Code, Problem, Report};
 use super::sheet::{Sheet, SHEET_ADMIN_USERS, SHEET_TRUSTEES};
 use serde_json::Value;
 
+mod comelec_posts;
+use comelec_posts::POSTS;
+
 #[cfg(feature = "election_config_xlsx")]
 fn normalised(name: &str) -> String {
     name.chars()
@@ -390,7 +393,11 @@ fn workbook_probe_routes_infobip_api_keys_to_protected_intake() {
 pub const DEMO_LOGIN_VERIFIERS_MEMBER: &str = "demo_login_verifiers.json";
 pub const DEMO_LOGIN_VERIFIERS_FORMAT: &str = "sequent.demo-login-verifiers/1";
 pub const DEMO_LOGIN_ITERATIONS: u32 = 600_000;
-const MAX_ACCOUNTS: usize = 32;
+// Installation policy ceiling, not a set of authorized usernames. Includes
+// headroom over the 104 × 3 SBEIs plus six historical trustee principals.
+const MAX_ACCOUNTS: usize = 384;
+const TRUSTEE_LOGINS: usize = 6;
+const MEMBERS_PER_POST: usize = 3;
 const SALT_BYTES: usize = 16;
 const VERIFIER_BYTES: usize = 32;
 
@@ -552,8 +559,9 @@ fn admitted(roster: &[DemoLoginPrincipal], login: &Login) -> bool {
 /// policy takes precedence. These aliases are not derived from an upload.
 /// Each SBEI member may act for one of its trustees.
 pub fn default_demo_login_roster() -> Vec<DemoLoginPrincipal> {
-    let mut roster = Vec::with_capacity(18);
-    for id in 1..=6 {
+    let mut roster =
+        Vec::with_capacity(TRUSTEE_LOGINS + POSTS.len() * MEMBERS_PER_POST);
+    for id in 1..=TRUSTEE_LOGINS {
         let username = format!("trustee{id}");
         roster.push(DemoLoginPrincipal {
             email: Some(format!("{username}@demo.example.invalid")),
@@ -563,8 +571,8 @@ pub fn default_demo_login_roster() -> Vec<DemoLoginPrincipal> {
             trustee_assignment: DemoLoginTrusteeAssignment::Fixed,
         });
     }
-    for post in ["bangkok", "dhaka", "tokyo", "abudhabi"] {
-        for id in 1..=3 {
+    for post in POSTS {
+        for id in 1..=MEMBERS_PER_POST {
             roster.push(DemoLoginPrincipal {
                 username: format!("sbei-{post}-{id}"),
                 email: None,
@@ -578,13 +586,11 @@ pub fn default_demo_login_roster() -> Vec<DemoLoginPrincipal> {
 }
 
 fn checked_roster(approved: &[DemoLoginPrincipal]) -> bool {
+    let mut names = std::collections::BTreeSet::new();
     !approved.is_empty()
         && approved.len() <= MAX_ACCOUNTS
-        && approved.iter().enumerate().all(|(i, principal)| {
-            synthetic(principal)
-                && !approved[..i]
-                    .iter()
-                    .any(|other| other.username == principal.username)
+        && approved.iter().all(|principal| {
+            synthetic(principal) && names.insert(principal.username.as_str())
         })
 }
 
@@ -706,6 +712,8 @@ pub fn extract_demo_workbook(
         secret: String,
         trustee: Option<String>,
     }
+    // Validate the trusted policy once, not once per password-bearing row.
+    let policy_valid = checked_roster(approved);
     let mut scheduled = BTreeMap::<String, Scheduled>::new();
     let mut admins = BTreeMap::new();
     let mut relevant_admin = |row: &Row,
@@ -729,7 +737,7 @@ pub fn extract_demo_workbook(
             group_name: row.text("group_name").unwrap_or_default(),
             trustee: row.text("trustee").filter(|text| !text.is_empty()),
         };
-        if !checked_roster(approved) || !admitted(approved, &candidate) {
+        if !policy_valid || !admitted(approved, &candidate) {
             return Err(refuse(
                 "demo password does not match an approved login",
             ));
@@ -1170,6 +1178,37 @@ mod tests {
     }
 
     #[test]
+    fn rc36b_post_logins_are_accepted_on_both_sides() {
+        let approved = default_demo_login_roster();
+        let users: Vec<_> = ["canberra", "melbourne", "hongkong", "bangkok"]
+            .into_iter()
+            .flat_map(|post| {
+                (1..=3).map(move |id| {
+                    (format!("sbei-{post}-{id}"), format!("trustee{id}"))
+                })
+            })
+            .collect();
+        let rows: Vec<_> = users
+            .iter()
+            .map(|(user, trustee)| sbei_row(user, trustee))
+            .collect();
+        let raw = members_by_trustee_workbook(&rows);
+        let extracted = extract_demo_workbook(&raw, TENANT, &approved).unwrap();
+        let manifest = extracted.manifest.unwrap();
+        assert_eq!(manifest.accounts.len(), rows.len());
+        verify_demo_login_verifiers(&manifest, TENANT, &approved).unwrap();
+        // An installation that explicitly omits a Post must still refuse it.
+        let narrow: Vec<_> = approved
+            .into_iter()
+            .filter(|p| p.username != "sbei-hongkong-3")
+            .collect();
+        assert!(extract_demo_workbook(&raw, TENANT, &narrow).is_err());
+        assert!(
+            verify_demo_login_verifiers(&manifest, TENANT, &narrow).is_err()
+        );
+    }
+
+    #[test]
     fn two_members_from_different_posts_may_act_for_each_trustee() {
         let approved = default_demo_login_roster();
         let rows = members_by_trustee_rows();
@@ -1391,10 +1430,75 @@ mod tests {
     #[test]
     fn built_in_roster_is_exact_and_valid() {
         let roster = default_demo_login_roster();
-        assert_eq!(roster.len(), 18);
+        assert_eq!(POSTS.len(), 104);
+        assert_eq!(roster.len(), 318);
+        assert!(POSTS.iter().all(|post| !post.is_empty()
+            && post.bytes().all(|b| b.is_ascii_lowercase())));
         assert_eq!(roster.iter().filter(|p| p.trustee.is_some()).count(), 6);
         assert!(roster.iter().all(|p| p.username != "admin"));
         verify_demo_login_roster(&roster).unwrap();
+    }
+
+    #[test]
+    fn every_listed_post_and_only_three_members_can_be_carried() {
+        let approved = default_demo_login_roster();
+        // Exercise a complete, receiver-sized verifier document without doing
+        // hundreds of password derivations during a unit test.
+        let mut full = sbei_verifiers(Value::Null);
+        full.accounts.clear();
+        for post in POSTS {
+            for id in 1..=3 {
+                let mut account =
+                    sbei_verifiers(Value::String(format!("trustee{id}")))
+                        .accounts
+                        .remove(0);
+                account.username = format!("sbei-{post}-{id}");
+                full.accounts.push(account);
+            }
+        }
+        assert_eq!(full.accounts.len(), 312);
+        for id in 1..=6 {
+            let name = format!("trustee{id}");
+            let mut account = sbei_verifiers(Value::String(name.clone()))
+                .accounts
+                .remove(0);
+            account.email = Some(format!("{name}@demo.example.invalid"));
+            account.group_name = DEMO_LOGIN_TRUSTEE_GROUP.into();
+            account.username = name;
+            full.accounts.push(account);
+        }
+        assert_eq!(full.accounts.len(), 318);
+        assert!(serde_json::to_vec(&full).unwrap().len() < 128 * 1024);
+        verify_demo_login_verifiers(&full, TENANT, &approved).unwrap();
+        for denied in [
+            "sbei-canberra-0",
+            "sbei-canberra-4",
+            "sbei-australia-1",
+            "sbei-unknownpost-1",
+        ] {
+            full.accounts[0].username = denied.into();
+            assert!(
+                verify_demo_login_verifiers(&full, TENANT, &approved).is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn installation_policy_size_is_still_bounded() {
+        let mut policy = default_demo_login_roster();
+        let member = policy.last().unwrap().clone();
+        while policy.len() < MAX_ACCOUNTS {
+            policy.push(DemoLoginPrincipal {
+                username: format!("fixture-{}", policy.len()),
+                ..member.clone()
+            });
+        }
+        verify_demo_login_roster(&policy).unwrap();
+        policy.push(DemoLoginPrincipal {
+            username: "fixture-over-limit".into(),
+            ..member
+        });
+        assert!(verify_demo_login_roster(&policy).is_err());
     }
 
     #[test]

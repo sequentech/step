@@ -23,8 +23,8 @@ interface Input {
   ceremonyId: string;
   tallyId?: string;
   otp?: string;
-  /** The raw key of the member's authenticator app, for sealed keys. */
-  authenticatorKey?: string;
+  /** The key of the member's authenticator app, for the step-up's code. */
+  totpKey?: string;
   /** Record the member's browser as a video in the output folder. */
   record?: boolean;
 }
@@ -220,53 +220,51 @@ async function keyCustody(input: Input) {
   return { file: file.toString(), proof, filename };
 }
 
-const usedSteps = new Map<string, number>();
+const usedPeriods = new Map<string, number>();
 
-/** The member's authenticator code (RFC 6238), never one Keycloak has seen. */
+/** A code of the member's authenticator app, from a period no earlier
+ * step-up of the member used: Keycloak refuses a code used once. Keycloak
+ * keys the code with the bytes of the key's text. */
 async function authenticatorCode(name: string, key: string): Promise<string> {
-  const period = 30000;
-  const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
-  // A code about to expire, or one already used, waits for the next one.
-  while (
-    Date.now() % period > period - 5000 ||
-    Math.floor(Date.now() / period) <= (usedSteps.get(name) ?? -1)
-  ) {
-    await pause(1000);
+  let period = Math.floor(Date.now() / 30000);
+  while (period <= (usedPeriods.get(name) ?? -1)) {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    period = Math.floor(Date.now() / 30000);
   }
-  const step = Math.floor(Date.now() / period);
-  usedSteps.set(name, step);
+  usedPeriods.set(name, period);
   const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(step));
+  counter.writeBigUInt64BE(BigInt(period));
   const mac = createHmac("sha1", Buffer.from(key, "utf8"))
     .update(counter)
     .digest();
-  const number = mac.readUInt32BE(mac[mac.length - 1] & 15) & 0x7fffffff;
-  return String(number % 1000000).padStart(6, "0");
+  const at = mac[mac.length - 1] & 15;
+  return String((mac.readUInt32BE(at) & 0x7fffffff) % 1000000).padStart(6, "0");
 }
 
-/** The step-up the portal sends the member to: password, then the code. */
-async function stepUp(page: Page, input: Input, key: string) {
+/** The step-up the portal sends the member to: the code of the member's
+ * authenticator app (gold-mfa at gold's level), never the password. */
+async function stepUp(page: Page, input: Input) {
+  if (!input.totpKey) {
+    throw new Error("The custody step-up needs the member's authenticator");
+  }
   const beat = () => page.waitForTimeout(input.record ? 1500 : 0);
   await page.waitForURL((url) => url.origin !== portal.origin, {
     timeout: 60000,
   });
+  const code = page.locator('input[name="otp"]');
   const password = page.locator('input[name="password"]');
-  await password.waitFor({ timeout: 30000 });
-  await beat();
-  const username = page.locator('input[name="username"]');
-  if ((await username.count()) > 0 && (await username.isEditable())) {
-    await username.fill(input.name);
+  const reached = await Promise.race([
+    code.waitFor({ timeout: 30000 }).then(() => "code" as const),
+    password.waitFor({ timeout: 30000 }).then(
+      () => "password" as const,
+      () => new Promise<never>(() => {}), // only the code decides then
+    ),
+  ]);
+  if (reached === "password") {
+    throw new Error("The custody step-up asked for the password");
   }
-  await password.fill(input.password);
   await beat();
-  await page
-    .locator('button[type="submit"], input[type="submit"]')
-    .first()
-    .click();
-  const otp = page.locator('input[name="otp"]');
-  await otp.waitFor({ timeout: 30000 });
-  await beat();
-  await otp.fill(await authenticatorCode(input.name, key));
+  await code.fill(await authenticatorCode(input.name, input.totpKey));
   await beat();
   await page
     .locator('button[type="submit"], input[type="submit"]')
@@ -278,8 +276,6 @@ async function stepUp(page: Page, input: Input, key: string) {
 }
 
 async function sealedKeyCustody(input: Input) {
-  const key = input.authenticatorKey;
-  if (!key) throw new Error("The member's authenticator key is missing");
   if (clients.has(input.name)) throw new Error("Duplicate browser trustee");
   const { context, page, started } = await open(input);
   const beat = () => page.waitForTimeout(input.record ? 1500 : 0);
@@ -349,7 +345,7 @@ async function sealedKeyCustody(input: Input) {
     timeout: 60000,
   });
   mark("step-up");
-  await stepUp(page, input, key);
+  await stepUp(page, input);
   const reply = await (await confirmed).json();
   expect(reply.errors).toBeUndefined();
   expect(Object.values(reply.data)[0]).toMatchObject({ is_valid: true });
@@ -424,8 +420,6 @@ async function tallyCustody(input: Input, recover = false) {
 /** A member signs in again at tally time and uploads the custody file of
  * sealed keys saved at the keys ceremony, which asks for a fresh step-up first. */
 async function sealedTallyCustody(input: Input) {
-  const key = input.authenticatorKey;
-  if (!key) throw new Error("The member's authenticator key is missing");
   const filename = `${input.name}-custody-${input.ceremonyId}.json`;
   const file = await readFile(resolve(output, filename));
   const { context, page } = await open(input);
@@ -453,7 +447,7 @@ async function sealedTallyCustody(input: Input) {
     mimeType: "application/json",
     buffer: file,
   });
-  await stepUp(page, input, key);
+  await stepUp(page, input);
   const recorded = await authorized;
   const reply = await recorded.json();
   expect(reply.errors).toBeUndefined();

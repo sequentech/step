@@ -36,7 +36,7 @@ falls back to the HTTP status.
 | `signatures-short` | 409 | A transmission package sent without a signing request has fewer uploaded signatures than its threshold. |
 | `forbidden` | 403 | A missing permission, a Post outside the user's labels, or a requester the rule doesn't allow. |
 | `not-found` | 404 | An unknown request, rule, issuer, certificate, user or Post. |
-| `invalid` | 400 | Bad input, such as more signatures than any Post can give. `reason` is `document` (no document to sign, or a signature of the wrong kind) or `document-fields` (the PDF's empty fields don't match the request's signatures). |
+| `invalid` | 400 | Bad input, such as more signatures than any Post can give. `reason` is `document` (no document to sign, or a signature of the wrong kind), `document-fields` (the PDF's empty fields don't match the request's signatures) or `fresh-login` (a server-held key signs only right after a step-up sign-in with the second factor, `acr` `gold-mfa`). |
 | `unauthorized`, `internal` | 401, 500 | As usual. |
 
 Check ids, in display order: `trusted-issuer`, `valid-now`, `signing-key-usage`,
@@ -51,6 +51,8 @@ Check ids, in display order: `trusted-issuer`, `valid-now`, `signing-key-usage`,
 | `signingCheckCertificate` | `POST /signing-requests/<id>/check-certificate` | `request_id`, `chain_pem[]` (leaf first) | `{checks: [{id, ok, detail}], certificate, registration, revocation_status}` | `sign-<action>` |
 | `signingPdfPrepare` | `POST /signing-requests/pdf-prepare` | `request_id`, `chain_pem[]` | `{revision, digest_b64, signing_time}` | `sign-<action>` |
 | `signingApprove` | `POST /signing-requests/approve` | `request_id`, `chain_pem[]`, `algorithm`, `payload_signature_b64`, `document_signature_b64?`, `pdf_cms_b64?`, `revision?` | `{status, count, required}` | `sign-<action>` |
+| `signingServerHeldSigning` | `POST /signing-requests/server-held-signing` | none | `{availability}`: `available` or `not-configured` | Signed in to the tenant |
+| `signingApproveServerHeld` | `POST /signing-requests/approve-server-held` | `request_id` | `{status, count, required}` | `sign-<action>`, with a step-up sign-in with the second factor (`acr` `gold-mfa`, gold's level) at most five minutes old |
 | `signingOpenFailure` | `POST /signing-requests/open-failures` | `request_id`, `file_name`, `reason` (`wrong-password`, `unreadable`, `no-key`) | `{request_id}` | `sign-<action>` |
 | `signingHandover` | `POST /signing-requests/handover` | `request_id` | `{request_id}` | `sign-<action>` or the requester |
 | `signingCancel` | `POST /signing-requests/cancel` | `request_id`, `reason?` | `{request_id}` | The requester or `signing-requests-cancel` |
@@ -58,6 +60,63 @@ Check ids, in display order: `trusted-issuer`, `valid-now`, `signing-key-usage`,
 `detail` per check: `trusted-issuer`, the anchor's name; `not-revoked`, the last good list
 download (RFC 3339); `registered`, the registration date, or null on first use;
 `registered-to-other`, the other person's display name.
+
+`signingApproveServerHeld` signs with the signer's server-held key instead of a certificate
+file. Harvest keeps each member's key as the signing service hands it out, wrapped, and makes
+it with the member's first such signature; the service signs the canonical payload, and
+Harvest checks the signature against the member's public key before recording it. The
+approval has `member_key_id`, and its `SigningRequestSigned` entry carries
+`server_held_key.spki_sha256`, the signature and `auth_time`. Harvest reaches the
+service with `SIGNING_HSM_URL`, `SIGNING_HSM_CA`, `SIGNING_HSM_CLIENT_CERT` and
+`SIGNING_HSM_CLIENT_KEY`; with no URL, `signingServerHeldSigning` answers `not-configured` and
+`signingApproveServerHeld` is `forbidden`.
+
+For a PDF, the canonical payload names the held PDF's SHA-256 (`document_sha256`).
+Harvest checks that hash, then the same member key also signs the detached CMS attributes
+for the next incremental PDF revision (purpose `step-signing-document`). This signature
+is the approval's `document_signature`, while the CMS and staff certificate are embedded
+in the PDF. Release verifies the recorded approvals and embedded revisions, and checks that
+each approval's certificate, by its fingerprint, and its chain are its member key's
+(`certificate-mismatch` otherwise). It reports `pdf_signatures_embedded: true` and the
+signed revision's SHA-256 only for the final PDF.
+Historical approvals that signed only the held report's hash remain separately recorded;
+their released PDFs are not labeled as embedded-signed PDFs, and an unfinished historical
+request must be regenerated to take new approvals. A PDF does not mix uploaded-certificate
+approvals with server-held ones. The intermediate signed PDFs are private to the signing
+service; the download serves the released document with its usual protections. On a
+rolling upgrade, update and drain old Windmill release workers before enabling PDF
+approvals in the new Harvest, so no old worker can release a new request's unsigned base.
+
+For a transmission, the payload names the EML's
+SHA-256 (`eml_sha256`), and the key also signs the EML bytes (purpose
+`step-signing-document`): that signature is the approval's `document_signature`, as on the
+certificate path, and the `SigningRequestSigned` entry's `document_signature.signature`.
+Each EML signature is detached, so a transmission's members may mix certificate files and
+server-held keys, unlike a PDF.
+With the Post's transmission configuration, a member outside it, or one it pins another
+certificate to (one their key doesn't have yet included), is `signing-refused` with check
+`registered`, before the signing service is asked anything. A member key disabled with
+`signingDisableMemberKey` (below) signs nothing (`signing-refused`, check `not-revoked`), and
+disabling it cancels the waiting requests it signed (`certificate-revoked`); a member with no
+key is `not-found`, and a key already disabled a `conflict`.
+
+A document signature carries the key's staff certificate. At the member's first one, Harvest
+has the tenant's issuer key in the signing service (`staff-ca/<tenant>`, purpose
+`staff-certificate`) certify the key: the subject's `serialNumber` is the member's user id
+and its commonName their name, valid for at most 1825 days, and the request carries the
+member's step-up token (`official_token`), which the service checks names that member, the
+tenant and one of its trustees. The token comes from the step-up sign-in, which asks for
+the `trustee-keys` scope; the service takes each token once. The issuer's own certificate is
+self-signed, made once per tenant and issuer key version, and kept. The key keeps its
+certificate (`signing_member_key.certificate_pem`, `certificate_chain_pem`,
+`certificate_fingerprint_sha256`), and each document approval has its `certificate_pem`,
+`chain_pem` (the certificate, then the issuer's) and `fingerprint_sha256`; the entry adds
+`server_held_key.certificate_fingerprint_sha256`. A member whose token names no trustee is
+`signing-refused` with check `trusted-issuer` before the signing service is asked anything,
+and a certificate that doesn't verify under the issuer key, or doesn't certify the member's
+key for their user id, is not kept (`signing-refused`, check `signature`). Approvals of
+actions without a document carry no certificate. The key's status is its certificate's: a
+disabled key's certificate is no longer valid.
 
 `signingPdfPrepare` gives the same answer again for the same signer, certificate and latest
 revision; another certificate on the same revision within a few seconds is a `conflict`.
@@ -72,7 +131,7 @@ Its refusals are logged like the approve step's.
   a string), `payload_sha256`, `document_sha256`, `requested_by`, `requested_by_name`,
   `cancel_reason`;
 - the rule snapshot;
-- `signers`: `[{user_id, username, display_name, title, is_you, status: signed | not-signed, signed_at?, certificate_cn?}]`;
+- `signers`: `[{user_id, username, display_name, title, is_you, status: signed | not-signed, signed_at?, certificate_cn?}]`; a server-held signature of a document has its key certificate's `certificate_cn`;
 - `document_url`: a short-lived link to the request's own document, the one whose hash the
   payload names (a PDF's base revision with its empty fields, or a transmission's EML). The
   widget downloads it and checks the hash;
@@ -106,6 +165,7 @@ backend must satisfy:
 | `signingPutChecks` | `PUT /signing-checks` | `revocation_check`, `crl_unavailable`, `registration`, `post_binding`, `expected_revision` | `{revision}` | `signing-checks-write` |
 | `signingRegisterCertificate` | `POST /staff-certificates` | `user_id`, `election_id?`, `pem`, `linked_to?` | `{certificate_id}`; a `registered-to-other` refusal adds `extensions.user_id` and `display_name`, so the UI can offer the link | `signing-certificates-register` |
 | `signingRevokeCertificate` | `POST /staff-certificates/<id>/revoke` | `certificate_id`, `reason` | `{certificate_id}` | `signing-certificates-revoke` |
+| `signingDisableMemberKey` | `POST /signing-member-keys/disable` | `user_id`, `reason` | `{member_key_id, cancelled_request_ids}` | `signing-certificates-revoke` |
 
 The tab reads the tables through Hasura selects with `x-hasura-role` set to the sub-tab's
 read permission; the tables carry display names written at write time (`updated_by_name`,

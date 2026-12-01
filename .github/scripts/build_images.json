@@ -43,22 +43,26 @@
   {
     "service": "monitoring-renderer",
     "context": "packages/monitoring-renderer",
-    "file": "packages/monitoring-renderer/Dockerfile"
+    "file": "packages/monitoring-renderer/Dockerfile",
+    "root_ecr": true
   },
   {
     "service": "messaging-webhooks",
     "context": "packages",
-    "file": "packages/messaging-webhooks/Dockerfile.prod"
+    "file": "packages/messaging-webhooks/Dockerfile.prod",
+    "root_ecr": true
   },
   {
     "service": "b4v6",
     "context": "packages/wbraid",
-    "file": "packages/wbraid/crates/b4/Dockerfile"
+    "file": "packages/wbraid/crates/b4/Dockerfile",
+    "root_ecr": true
   },
   {
     "service": "trustee",
     "context": "packages",
-    "file": "packages/trustee/Dockerfile.prod"
+    "file": "packages/trustee/Dockerfile.prod",
+    "root_ecr": true
   },
   {
     "service": "windmill",
@@ -82,12 +86,14 @@
     "service": "election-architect",
     "context": "beyond/packages",
     "file": "beyond/airgap/docker/election-architect.Dockerfile",
-    "build_contexts": "step_packages=./packages\nelection_config_wasm=./packages/sequent-core/pkg-election-config\n"
+    "build_contexts": "step_packages=./packages\nelection_config_wasm=./packages/sequent-core/pkg-election-config\n",
+    "root_ecr": true
   },
   {
     "service": "delivery-orchestrator",
     "context": "beyond/packages/delivery-orchestrator",
     "file": "beyond/packages/delivery-orchestrator/Dockerfile",
-    "build_contexts": "guide_source=./beyond/docs/docusaurus\n"
+    "build_contexts": "guide_source=./beyond/docs/docusaurus\n",
+    "root_ecr": true
   }
 ]

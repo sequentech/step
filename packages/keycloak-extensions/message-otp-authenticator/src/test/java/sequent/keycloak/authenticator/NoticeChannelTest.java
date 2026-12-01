@@ -59,6 +59,7 @@ class NoticeChannelTest {
   private final SmsSenderProvider sms = mock(SmsSenderProvider.class);
   private final MessageSenderProvider sender = mock(MessageSenderProvider.class);
   private final Map<String, String> notes = new HashMap<>();
+  private final Properties messages = new Properties();
 
   @BeforeEach
   void setup() throws Exception {
@@ -73,8 +74,9 @@ class NoticeChannelTest {
     Theme theme = mock(Theme.class);
     when(session.theme()).thenReturn(themes);
     when(themes.getTheme(Theme.Type.LOGIN)).thenReturn(theme);
-    Properties messages = new Properties();
     messages.setProperty(Utils.SEND_PENDING_SMS_I18N_KEY, "Your enrollment is pending: {0}");
+    messages.setProperty("DETAILS_DIFFER", DETAILS_DIFFER_TEXT);
+    messages.setProperty("NO_VOTER", NO_VOTER_TEXT);
     when(theme.getEnhancedMessages(any(), any())).thenReturn(messages);
     when(session.getProvider(SmsSenderProvider.class)).thenReturn(sms);
     when(session.getProvider(EmailTemplateProvider.class))
@@ -155,6 +157,123 @@ class NoticeChannelTest {
         request.getValue().content().html());
     assertEquals("messagePendingSms", request.getValue().templateKey());
     verifyNoInteractions(sms);
+  }
+
+  private static final String DETAILS_DIFFER_TEXT = "Some of your details differ.";
+  private static final String NO_VOTER_TEXT = "No voter matches your details.";
+
+  private void sendWithReason(boolean pending, Utils.MessageCourier courier, String reason)
+      throws Exception {
+    messages.setProperty(Utils.SEND_PENDING_SMS_I18N_KEY, "Pending. {0} Fields: {1}");
+    messages.setProperty(Utils.SEND_REJECT_SMS_I18N_KEY, "Rejected. {0} Fields: {1}");
+    HashMap<String, String> differing = new HashMap<>(Map.of("Last name", "Reyes"));
+    NoticeRecipient recipient =
+        NoticeRecipient.fromEnrollment(authSession, MessageOTPAuthenticator.MOBILE_NUMBER_FIELD);
+    if (pending) {
+      Utils.sendManualCommunication(
+          session, realm, courier, null, PHONE, reason, differing, recipient, context);
+    } else {
+      Utils.sendRejectCommunication(
+          session, realm, courier, null, PHONE, reason, differing, recipient, context);
+    }
+  }
+
+  private SendMessageRequest sentByHarvest() {
+    ArgumentCaptor<SendMessageRequest> request = ArgumentCaptor.forClass(SendMessageRequest.class);
+    verify(sender).send(request.capture());
+    return request.getValue();
+  }
+
+  /** The voter reads the reason's text, not its key, and the fields that differ. */
+  @Test
+  void aPendingNoticeSaysWhyAndWhichDetailsDiffer() throws Exception {
+    enrolledWith(MessageChannel.WHATSAPP, WHATSAPP);
+    sendWithReason(true, Utils.MessageCourier.CHOSEN, "DETAILS_DIFFER");
+
+    SendMessageRequest request = sentByHarvest();
+    assertEquals(
+        "Pending. Some of your details differ. Fields: Last name: Reyes", request.content().text());
+    assertEquals(
+        java.util.List.of(DETAILS_DIFFER_TEXT, "Last name: Reyes"),
+        request.content().templateParameters());
+  }
+
+  @Test
+  void aPendingSmsSaysWhyAndWhichDetailsDiffer() throws Exception {
+    sendWithReason(true, Utils.MessageCourier.SMS, "DETAILS_DIFFER");
+
+    verify(sms)
+        .send(
+            eq(PHONE),
+            eq(Utils.SEND_PENDING_SMS_I18N_KEY),
+            eq(java.util.List.of(DETAILS_DIFFER_TEXT, "Last name: Reyes")),
+            any(),
+            any(),
+            any());
+  }
+
+  @Test
+  void aRejectionNoticeSaysWhy() throws Exception {
+    enrolledWith(MessageChannel.WHATSAPP, WHATSAPP);
+    sendWithReason(false, Utils.MessageCourier.CHOSEN, "NO_VOTER");
+
+    SendMessageRequest request = sentByHarvest();
+    assertEquals(
+        "Rejected. No voter matches your details. Fields: Last name: Reyes",
+        request.content().text());
+    assertEquals(
+        java.util.List.of(NO_VOTER_TEXT, "Last name: Reyes"),
+        request.content().templateParameters());
+  }
+
+  @Test
+  void aRejectionSmsSaysWhy() throws Exception {
+    sendWithReason(false, Utils.MessageCourier.SMS, "NO_VOTER");
+
+    verify(sms)
+        .send(
+            eq(PHONE),
+            eq(Utils.SEND_REJECT_SMS_I18N_KEY),
+            eq(java.util.List.of(NO_VOTER_TEXT, "Last name: Reyes")),
+            any(),
+            any(),
+            any());
+  }
+
+  @Test
+  void aPendingSmsNamesAReasonByItsKeyWhenItsTextIsMalformed() throws Exception {
+    messages.setProperty("DETAILS_DIFFER", "Some of your {details differ.");
+    sendWithReason(true, Utils.MessageCourier.SMS, "DETAILS_DIFFER");
+
+    verify(sms)
+        .send(
+            eq(PHONE),
+            eq(Utils.SEND_PENDING_SMS_I18N_KEY),
+            eq(java.util.List.of("DETAILS_DIFFER", "Last name: Reyes")),
+            any(),
+            any(),
+            any());
+  }
+
+  @Test
+  void aReasonTextLosesItsTrailingSpace() {
+    messages.setProperty("NO_VOTER", NO_VOTER_TEXT + " ");
+
+    assertEquals(NO_VOTER_TEXT, Utils.reasonText(session, realm, "NO_VOTER"));
+  }
+
+  @Test
+  void aReasonWithoutTextIsNamedByItsKey() {
+    assertEquals("", Utils.reasonText(session, realm, null));
+    assertEquals("NOT_A_REASON", Utils.reasonText(session, realm, "NOT_A_REASON"));
+  }
+
+  @Test
+  void aReasonIsNamedByItsKeyWhenTheThemeCannotBeRead() throws Exception {
+    when(session.theme().getTheme(Theme.Type.LOGIN))
+        .thenThrow(new java.io.IOException("unreadable"));
+
+    assertEquals("NO_VOTER", Utils.reasonText(session, realm, "NO_VOTER"));
   }
 
   @Test

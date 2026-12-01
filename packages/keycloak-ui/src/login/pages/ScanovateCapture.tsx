@@ -34,6 +34,7 @@ import {
     storeFacing,
     storedFacing,
     watchFrame,
+    watchFrameField,
 } from "../scanovate/camera"
 import {ACTION_PARAM, CaptureAction} from "../scanovate/form"
 import type {ScanovatePageProps} from "../scanovate/pageProps"
@@ -171,6 +172,7 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
                     key={state.attempt}
                     text={text}
                     holding={scanovate.holding}
+                    documentType={scanovate.documentType}
                     dispatch={dispatch}
                 />
             </CaptureWindow>
@@ -183,9 +185,11 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
     const attemptsUsed = scanovate.attemptsLeft < scanovate.maxAttempts
     const ownOrigin = (url: string) => canChooseCamera(url, window.location.href)
     // Only the document scan picks a side, and only a page of this origin can
-    // be told which. The face check opens the front camera by itself, and its
-    // page is left as it is: it looks for changes to how the camera is opened.
+    // be told which. The face check opens the front camera by itself, and how
+    // it opens it is left as it is: its page looks for changes to that. Its
+    // camera is only zoomed in to a normal field, as the document scan's is.
     const cameraChoice = state.stage === CaptureStage.Document && ownOrigin(service.url)
+    const faceField = state.stage === CaptureStage.Face && ownOrigin(service.url)
     // Pages of this origin follow each other in one frame: Safari remembers
     // that the voter allowed the camera for the frame that asked, and a new
     // frame for the face check has it ask the voter again.
@@ -201,12 +205,8 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
         >
             <ScanovateFrame
                 // A new mount opens a new Scanovate session with the same token.
-                // So does the other camera: the page opens its camera once.
-                key={
-                    oneFrame
-                        ? `${state.attempt}-${facing}`
-                        : `${state.stage}-${state.attempt}-${cameraChoice ? facing : ""}`
-                }
+                // The other camera opens the page again, in the same frame.
+                key={oneFrame ? `${state.attempt}` : `${state.stage}-${state.attempt}`}
                 frameRef={frameRef}
                 url={service.url}
                 title={text(frame.frame)}
@@ -215,6 +215,7 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
                 // The document page's layout does not always follow a turn of
                 // the device by itself. Only a page of this origin can be asked.
                 laidOutAgain={cameraChoice}
+                normalField={faceField}
             />
             {cameraChoice && cameras > 1 && (
                 <CameraSwitch
@@ -329,7 +330,9 @@ function frameDocument(frame: HTMLIFrameElement | null): Document | null {
  * over the whole capture window.
  *
  * While it stays mounted, a new `url` opens in the same frame, in place of
- * the page that finished: no step is added to the browser's Back.
+ * the page that finished: no step is added to the browser's Back. So does the
+ * page again for another camera, which it opens once: Safari keeps the
+ * voter's answer about the camera for the frame, and a new frame asks again.
  */
 function ScanovateFrame(props: {
     frameRef: RefObject<HTMLIFrameElement | null>
@@ -340,20 +343,30 @@ function ScanovateFrame(props: {
     facing?: CameraFacing
     // Whether to have the page lay itself out again after the device is turned.
     laidOutAgain?: boolean
+    // Whether to zoom an ultra wide front camera the page opens in to a normal field.
+    normalField?: boolean
 }) {
-    const {frameRef: ref, url, title, dispatch, facing, laidOutAgain = false} = props
+    const {
+        frameRef: ref,
+        url,
+        title,
+        dispatch,
+        facing,
+        laidOutAgain = false,
+        normalField = false,
+    } = props
     // The page the frame starts with; later ones are opened in it.
     const [first] = useState(url)
-    const shown = useRef(url)
+    const shown = useRef({url, facing})
     // The page that finished has no more to say, while the next one loads.
     const finished = useRef<Document | null>(null)
 
     useEffect(() => {
-        if (shown.current === url) return
-        shown.current = url
+        if (shown.current.url === url && shown.current.facing === facing) return
+        shown.current = {url, facing}
         finished.current = frameDocument(ref.current)
         ref.current?.contentWindow?.location.replace(new URL(url, window.location.href).href)
-    }, [url, ref])
+    }, [url, facing, ref])
 
     // The rear camera is what the page opens by itself: nothing to tell it.
     useEffect(() => {
@@ -365,6 +378,11 @@ function ScanovateFrame(props: {
         if (!laidOutAgain || ref.current === null) return
         return keepLaidOut(ref.current)
     }, [laidOutAgain, ref])
+
+    useEffect(() => {
+        if (!normalField || ref.current === null) return
+        return watchFrameField(ref.current)
+    }, [normalField, ref])
 
     useEffect(() => {
         const listen = (event: MessageEvent) => {

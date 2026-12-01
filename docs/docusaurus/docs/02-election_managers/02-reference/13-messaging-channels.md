@@ -549,6 +549,26 @@ settings with that courier. A step set to send no code (`NONE`) is left
 as it is, so it never starts sending; the migration logs it as *left
 NONE: the step sends no code*. It logs each step it changes.
 
+Email is offered whenever the Post offers it for codes, also to a voter
+whose account has no email address: the voter types the address. The field
+shows the account's address when there is one; the voter keeps it or types
+another. The address is checked before anything is sent (Keycloak's email
+format, at most 255 characters, a dot in the domain), and the code goes to
+the address typed. Only the correct code saves it, together with the
+channel and the consent: the address becomes the account's email, marked
+verified. A wrong or expired code changes nothing. The code's lifetime, the
+wait between resends and the attempt limit are those of the other channels.
+The voter's side is described in
+[Change How We Contact You](../../03-voters/01-tutorials/04-voter_change_contact_method.md).
+
+An address that another account has is refused once the code is correct,
+with the message enrollment shows: *Another voter already uses this
+contact. Contact administrator.* A realm that doesn't allow duplicate
+emails (Keycloak's **Duplicate emails** realm setting, off by default)
+refuses it whatever the action's **Maximum users with the same
+Phone/Email**; a realm that allows them applies that setting, as it does
+for numbers (1 by default, 0 for no limit).
+
 After the change, the **old** channel gets one security notice: *Your
 contact for the organization was changed to the new channel. If this
 wasn't you, contact support.* No code is needed on the old channel. On
@@ -810,35 +830,35 @@ in the month it was made, so a retry counts again, as providers bill it:
 Messages never handed to a provider (refused, waiting for the sending
 limit, or a code that expired first) aren't counted. No prices are shown.
 
-## Choose a real or fake provider
+## Choose a real or local provider {#choose-a-real-or-fake-provider}
 
-In **Settings > Messaging**, open an account and use **Use the fake provider**
-or **Use the real provider** next to its provider address. AWS accounts show
-the controls in their sender settings. The controls appear when the deployment
-has a simulator. Step keeps the real address, and changing the choice requires
-the credentials for the selected destination again. Check the connection
-before sending. A previous check applies only to the destination it tested.
+In **Settings > Messaging**, open an account, flip **Use the local provider**,
+and save. The switch appears when the deployment has a simulator. Step keeps
+the account's real address and credentials in both modes. The simulator uses
+automatically generated credentials, and switching back uses the saved real
+credentials. A connection check applies only to the destination it tested.
+Checking a replacement for a real credential requires the real provider.
+While simulation is active, **Save anyway** can store the replacement for
+the next real connection check.
 
-Accounts that use the simulator show a **Fake provider** badge beside their
-name in Settings and in the edit drawer. The drawer shows the saved provider
-while a change is pending. The badge also identifies simulated routes in the
-election's channels and message previews. Messages from those accounts are
-simulated, including on production deployments. A deployment configured to
-simulate every Step message shows a warning and disables the real-provider
-button.
+Accounts that use the simulator show a **Local provider** badge in the
+account list, edit drawer, and message previews. The drawer shows the saved
+provider while a change is pending. Hover or focus the badge to see why
+local delivery is active. When the deployment requires local delivery for
+the account's channel, the switch is locked on. Local delivery simulates
+messages on any deployment that enables it.
 
 ## Sent messages
 
 When the deployment mounts Harvest's simulator,
 **Settings > Messaging** has two tabs, **Accounts** and **Sent messages**.
-Sent messages shows what the fake provider received, as the voters' apps
+Sent messages shows what the local provider received, as the voters' apps
 would show it; none of it reached a real voter, and codes are visible so
 that you can sign in as a test voter. Choose **All** or a channel; the
 choice is kept in the address as `?channel=` (`all`, `whatsapp`, `viber`,
 `messenger`, `sms` or `email`), so a link opens the same view. The
 Messenger view has a **Get Started** box: paste the link from the
-enrollment page and press Get Started to stand in for the voter's tap.
-The **Fake provider** label identifies this as the simulator's inbox. See
+enrollment page and press Get Started to stand in for the voter's tap. See
 [Messaging development](../../07-developers/14-messaging/03-messaging-development.md#sent-messages-viewer).
 
 ## Going live

@@ -656,6 +656,12 @@ const frenchTranslation: TranslationType = {
                         text: "Autre version majeure — le fichier provient de la version {{found}}, d'une version majeure différente de la {{current}} de cette plateforme. Cette différence ne bloque pas l'import, et les autres contrôles du fichier s'appliquent toujours ; les réglages que cette version ne prend pas en charge peuvent ne pas être importés.",
                     },
                 },
+                "historical": {
+                    "sql-column-credentials-required": {
+                        lead: "Mot de passe des colonnes SQL manquant",
+                        text: "Mot de passe des colonnes SQL manquant — la feuille EncryptedSqlColumns liste des colonnes SQL chiffrées, et leur lecture nécessite le mot de passe des colonnes SQL et l'IV partagé. Saisissez les deux.",
+                    },
+                },
                 "identifier": {
                     duplicate: {
                         lead: "Identifiant utilisé deux fois",

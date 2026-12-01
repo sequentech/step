@@ -129,7 +129,7 @@ const rowAction = async (canvasElement: HTMLElement, applicant: string, action: 
 }
 
 export const Populated: Story = {
-    parameters: {widgets: ["ApprovalsList", "PostCell"]},
+    parameters: {widgets: ["ApprovalsList", "PostCell", "ReferenceLine"]},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await expect(await canvas.findByText("Approvals")).toBeVisible()
@@ -143,6 +143,8 @@ export const Populated: Story = {
             await row(canvasElement, "Carol Sample"),
         ])
         await expect(within(alice).getByText("alice@example.test")).toBeVisible()
+        // The code the voter was given to quote to support.
+        await expect(await within(alice).findByText("Reference FHYM-ZSN0")).toBeVisible()
         await expect(
             within(alice).getByText("Date of birth differs from the registry")
         ).toBeVisible()

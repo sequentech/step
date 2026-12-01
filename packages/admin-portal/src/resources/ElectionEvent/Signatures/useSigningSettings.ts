@@ -159,13 +159,44 @@ export function useListedSignPermissions() {
     return useMemo(() => LISTED_SIGN_PERMISSIONS.filter(holds), [holds])
 }
 
-export function useWaitingSigningRequests(electionEventId: string) {
+/** How often the waiting requests are read again while the page is visible. */
+export const WAITING_REFRESH_MS = 30_000
+
+export function useWaitingSigningRequests(
+    electionEventId: string,
+    {refreshMs = WAITING_REFRESH_MS}: {refreshMs?: number} = {}
+) {
     const client = useApolloClient()
     const roles = useListedSignPermissions()
     const [requests, setRequests] = useState<IWaitingSigningRequest[] | null>(null)
     const [error, setError] = useState(false)
     const [version, setVersion] = useState(0)
     const reload = useCallback(() => setVersion((previous) => previous + 1), [])
+
+    // A request another official starts later shows up without a reload: read
+    // again every `refreshMs` (0 turns the timer off) while the page is visible,
+    // and whenever it is shown again.
+    useEffect(() => {
+        if (!roles.length) return
+        const visible = () =>
+            typeof document === "undefined" || document.visibilityState !== "hidden"
+        const timer =
+            refreshMs > 0
+                ? setInterval(() => {
+                      if (visible()) reload()
+                  }, refreshMs)
+                : undefined
+        const onShown = () => {
+            if (visible()) reload()
+        }
+        document.addEventListener("visibilitychange", onShown)
+        window.addEventListener("focus", onShown)
+        return () => {
+            if (timer) clearInterval(timer)
+            document.removeEventListener("visibilitychange", onShown)
+            window.removeEventListener("focus", onShown)
+        }
+    }, [roles.length, refreshMs, reload])
 
     useEffect(() => {
         let current = true

@@ -1368,6 +1368,15 @@
         "attributes": {}
       },
       {
+        "id": "f53ccd27-af29-47ae-ae3a-dd5fb297f6d8",
+        "name": "publish-election-write",
+        "description": "",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "9c67adb8-ae12-43ad-a3f4-2bc275fc888a",
+        "attributes": {}
+      },
+      {
         "id": "ee80dcde-cda1-4019-9ce6-409fa40cac01",
         "name": "publish-results-write",
         "description": "",
@@ -2789,7 +2798,7 @@
         "election-event-reports-tab",
         "election-event-scheduled-tab",
         "election-type-write",
-        "publish-write",
+        "publish-election-write",
         "publish-results-write",
         "tasks-read",
         "support-material-read",
@@ -2907,7 +2916,7 @@
         "document-download",
         "document-read",
         "election-event-publish-tab",
-        "publish-write",
+        "publish-election-write",
         "publish-results-write",
         "election-event-read",
         "publish-read",
@@ -2958,7 +2967,7 @@
         "election-voters-tab",
         "notification-write",
         "keys-read",
-        "publish-write",
+        "publish-election-write",
         "communication-template-read",
         "election-publish-tab",
         "document-read",
@@ -2982,6 +2991,7 @@
         "sign-generate-reports",
         "sign-transmit-results",
         "sign-approve-voter",
+        "sign-approve-configuration",
         "publish-start-voting",
         "publish-stop-voting"
       ],
@@ -3056,7 +3066,7 @@
         "voter-secret-attribute-write",
         "tenant-create",
         "election-type-write",
-        "publish-write",
+        "publish-election-write",
         "publish-results-write",
         "support-material-read",
         "communication-template-read",
@@ -5870,10 +5880,18 @@
           "userSetupAllowed": false
         },
         {
-          "authenticator": "auth-password-form",
+          "authenticator": "auth-otp-form",
           "authenticatorFlow": false,
-          "requirement": "REQUIRED",
+          "requirement": "ALTERNATIVE",
           "priority": 1,
+          "autheticatorFlow": false,
+          "userSetupAllowed": false
+        },
+        {
+          "authenticator": "webauthn-authenticator-passwordless",
+          "authenticatorFlow": false,
+          "requirement": "ALTERNATIVE",
+          "priority": 2,
           "autheticatorFlow": false,
           "userSetupAllowed": false
         }
@@ -6827,7 +6845,7 @@
     "parRequestUriLifespan": "60",
     "clientSessionMaxLifespan": "0",
     "frontendUrl": "",
-    "acr.loa.map": "{\"silver\":\"1\",\"gold\":\"2\",\"gold-mfa\":\"3\"}"
+    "acr.loa.map": "{\"silver\":\"1\",\"gold\":\"2\",\"gold-mfa\":\"2\"}"
   },
   "keycloakVersion": "24.0.5",
   "userManagedAccessAllowed": false,

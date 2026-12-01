@@ -430,6 +430,11 @@ impl StatementHead {
                     ..default_head
                 }
             }
+            StatementBody::BallotDatabaseSealed(_, boxes, in_database, counted) => StatementHead {
+                kind: StatementType::BallotDatabaseSealed,
+                description: ballot_database_sealed_description(*boxes, *in_database, *counted),
+                ..default_head
+            },
             StatementBody::BallotBoxSealFailed(election, area, reason) => StatementHead {
                 kind: StatementType::BallotBoxSealFailed,
                 log_type: StatementLogType::ERROR,
@@ -580,6 +585,16 @@ pub fn ballot_box_sealed_description(
         "Ballot box of {election}, {area} sealed: {} of {} ballots counted.",
         group_thousands(counted),
         group_thousands(in_box),
+    )
+}
+
+pub fn ballot_database_sealed_description(boxes: u64, in_database: u64, counted: u64) -> String {
+    format!(
+        "Ballot database sealed: {} ballots in {} ballot {}, {} counted.",
+        group_thousands(in_database),
+        group_thousands(boxes),
+        if boxes == 1 { "box" } else { "boxes" },
+        group_thousands(counted),
     )
 }
 
@@ -881,6 +896,11 @@ pub enum StatementBody {
     /// The election event's cast votes are sealed to this HSM key
     /// (`hsm-seal-v1`); a cast refuses any other key.
     CastVoteSealKeyPublished(crate::cast_vote_seal::CastVoteSealKeyPin),
+    /// Every ballot box of the election event is sealed (VOTE-FREEZE): the
+    /// database hash (SHA-512 of the manifest in `crate::database_seal`),
+    /// the ballot boxes, the ballots in the database and the ballots
+    /// counted. The head's timestamp is the seal time.
+    BallotDatabaseSealed(SealHash, u64, u64, u64),
 }
 
 // Note: When creating new variants, consider that the length limit STATEMENT_KIND_VARCHAR_LENGTH is 40.
@@ -964,6 +984,7 @@ pub enum StatementType {
     PseudonymResolved,
     ForensicRead,
     CastVoteSealKeyPublished,
+    BallotDatabaseSealed,
 }
 
 #[derive(

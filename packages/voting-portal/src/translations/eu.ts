@@ -151,6 +151,25 @@ const basqueTranslation: TranslationType = {
                     "Orri honetan botoa ematen laguntzen dizuten dokumentuak agertzen dira. Erabili Tabulazio tekla haien artean mugitzeko eta sakatu Sartu dokumentu baten botoian hura irekitzeko. Erabili atzera egiteko botoia hauteskundeen zerrendara itzultzeko.",
             },
         },
+        captureProtection: {
+            notice: {
+                title: "Zure botoa sekretua da",
+                text: "Ez egin zure boto-paperaren pantaila-argazkirik, pantaila-grabaziorik, argazkirik edo inprimaketarik, eta ez erakutsi inori.",
+            },
+            reminders: {
+                screenshot:
+                    "Mesedez, ez egin zure boto-paperaren pantaila-argazkirik. Sekretua da: ez kapturatu eta ez erakutsi inori.",
+                print: "Ezin da zure boto-papera inprimatu. Sekretua da: ez kapturatu eta ez erakutsi inori.",
+                return: "Ongi etorri berriro. Gogoratu zure boto-papera sekretua dela: ez kapturatu, ez atera argazkirik eta ez erakutsi inori.",
+            },
+            close: "Itxi",
+            watermark: "Boto sekretua · ez kapturatu",
+            cover: {
+                title: "Zure boto-papera ezkutatuta dago",
+                text: "Ezkutatuta dago leiho hau erabiltzen ari ez zaren bitartean, eta berriro agertuko da itzultzen zarenean.",
+            },
+            printBlocked: "Ezin da boto-papera inprimatu.",
+        },
         a11y: {
             skipToContent: "Joan eduki nagusira",
             helpAbout: "{{topic}} atalari buruzko laguntza",
@@ -284,6 +303,8 @@ const basqueTranslation: TranslationType = {
             copyBallotId: "Kopiatu bozketa IDa",
             ballotIdCopied: "Bozketa IDa kopiatu da",
             ballotIdCopyError: "Ezin izan da bozketa IDa kopiatu",
+            copyBallotIdShort: "Kopiatu",
+            ballotIdCopiedShort: "Kopiatu da",
             reviewScreenHelpDialog: {
                 title: "Berrikuspena pantailari buruz",
                 content:

@@ -20,6 +20,8 @@
 //! | --- | --- |
 //! | `/signing-requests/get` | the requester, `sign-<action>` or `signing-requests-read` (Post by labels) |
 //! | `/signing-requests/approve` | `sign-<action>` (Post by labels) |
+//! | `/signing-requests/approve-server-held` | `sign-<action>` (Post by labels), signed in again at `gold-mfa` within five minutes |
+//! | `/signing-requests/server-held-signing` | signed in to the tenant |
 //! | `/signing-requests/pdf-prepare` | `sign-<action>` (Post by labels) |
 //! | `/signing-requests/open-failures` | `sign-<action>` (Post by labels) |
 //! | `/signing-requests/handover` | the requester or `sign-<action>` |
@@ -42,6 +44,7 @@ use deadpool_postgres::{Client, Transaction};
 use rocket::http::Status;
 use rocket::serde::json::Json;
 use rocket::State;
+use sequent_core::services::connection::BearerToken;
 use sequent_core::services::jwt::JwtClaims;
 use sequent_core::signing::{
     CertificateCheckId, CertificateOpenFailure, RequesterSigning,
@@ -54,10 +57,13 @@ use tracing::{instrument, warn};
 use uuid::Uuid;
 use windmill::postgres::signing_certificates::get_signing_request_in_tenant;
 use windmill::services::signing::approve::{
-    approve, ApproveInput, ApproveOutcome,
+    approve, approve_server_held, ApproveInput, ApproveOutcome, ServerHeldInput,
 };
 use windmill::services::signing::crl::{refresh_chain_crls, HttpCrlFetcher};
 use windmill::services::signing::directory::KeycloakUserDirectory;
+use windmill::services::signing::member_keys::{
+    configured_service, MemberLogin, StepUpToken,
+};
 use windmill::services::signing::operational_policy::{
     approval_signing_mode, require_legacy_request, require_legacy_signing,
     signing_mode_for_event, OperationalSigningMode,
@@ -373,6 +379,81 @@ pub async fn approve_signing_request(
     let outcome = approve(
         &mut client,
         &services.signing,
+        &caller,
+        tenant_id,
+        &input,
+        Utc::now(),
+    )
+    .await
+    .map_err(signing_failure)?;
+    Ok(Json(outcome))
+}
+
+/// Whether this server signs with signers' server-held keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ServerHeldAvailability {
+    Available,
+    NotConfigured,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct NoInput {}
+
+#[derive(Debug, Serialize)]
+pub struct ServerHeldSigningOutput {
+    availability: ServerHeldAvailability,
+}
+
+#[instrument(skip(claims, _body))]
+#[post(
+    "/signing-requests/server-held-signing",
+    format = "json",
+    data = "<_body>"
+)]
+pub async fn server_held_signing(
+    claims: JwtClaims,
+    _body: Json<NoInput>,
+) -> SigningReply<ServerHeldSigningOutput> {
+    tenant_of(&claims)?;
+    let availability = match configured_service().map_err(internal)? {
+        Some(_) => ServerHeldAvailability::Available,
+        None => ServerHeldAvailability::NotConfigured,
+    };
+    Ok(Json(ServerHeldSigningOutput { availability }))
+}
+
+/// The member's step-up token goes on to the signing service, which
+/// certifies their key with it at their first document signature.
+#[instrument(skip(bearer, services))]
+#[post(
+    "/signing-requests/approve-server-held",
+    format = "json",
+    data = "<body>"
+)]
+pub async fn approve_signing_request_server_held(
+    bearer: BearerToken,
+    services: &State<HarvestServices>,
+    body: Json<RequestIdInput>,
+) -> SigningReply<ApproveOutcome> {
+    let claims = &bearer.claims;
+    let tenant_id = tenant_of(claims)?;
+    let input = ServerHeldInput {
+        request_id: uuid_of(&body.request_id, "request_id")?,
+        login: MemberLogin::from_claims(claims),
+        official_token: StepUpToken::new(bearer.token()),
+    };
+    let Some(keys) = configured_service().map_err(internal)? else {
+        return Err(SigningFailure::forbidden(
+            "This server doesn't sign with server-held keys.",
+        ));
+    };
+    let caller = writer(claims, tenant_id, services).await?;
+    let mut client = hasura(services).await?;
+    let outcome = approve_server_held(
+        &mut client,
+        &services.signing,
+        keys.as_ref(),
         &caller,
         tenant_id,
         &input,

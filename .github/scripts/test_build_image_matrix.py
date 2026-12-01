@@ -62,7 +62,7 @@ class BuildImageMatrixTests(unittest.TestCase):
                 self.assertTrue((ROOT / dockerfile).is_file())
 
     def test_root_ecr_marks_only_images_with_a_root_account_repository(self):
-        # Repositories in gitops iac/live/prod-root/aws/ca-central-1/ecr. A push
+        # Repositories in gitops iac/live/prod-root/aws/eu-west-1/ecr. A push
         # to a repository that doesn't exist fails the image's build.
         result = self.select("all")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -70,7 +70,9 @@ class BuildImageMatrixTests(unittest.TestCase):
         self.assertEqual(
             {row["service"] for row in rows if row.get("root_ecr")},
             {"keycloak", "voting-portal", "admin-portal", "ballot-verifier",
-             "results-portal", "harvest", "windmill", "hasura", "loadtesting"},
+             "results-portal", "harvest", "windmill", "hasura", "loadtesting",
+             "monitoring-renderer", "messaging-webhooks", "b4v6", "trustee",
+             "election-architect", "delivery-orchestrator"},
         )
 
     def test_only_release_pushes_to_the_root_account(self):
@@ -86,7 +88,9 @@ class BuildImageMatrixTests(unittest.TestCase):
                 self.assertEqual(job["uses"], "./.github/workflows/reusable_build_push.yml")
                 self.assertEqual(job["with"].get("push_root", False), name == "release.yml")
 
-    def test_root_ecr_uses_ireland_for_ovcs_and_canada_otherwise(self):
+    def test_pushes_go_to_the_primary_registries_only(self):
+        # One primary per registry (meta#14855); replication or a remote
+        # repository copies to every other region.
         workflow = yaml.safe_load(
             (ROOT / ".github/workflows/reusable_build_push.yml").read_text()
         )
@@ -96,7 +100,7 @@ class BuildImageMatrixTests(unittest.TestCase):
         credentials = steps["Configure AWS credentials (root account)"]
         self.assertEqual(
             credentials["with"]["aws-region"],
-            "${{ github.ref_name == 'ovcs' && 'eu-west-1' || 'ca-central-1' }}",
+            "eu-west-1",
         )
         login = steps["Login to Amazon ECR (root account)"]
         self.assertEqual(login["id"], "root-ecr")
@@ -111,8 +115,40 @@ class BuildImageMatrixTests(unittest.TestCase):
         self.assertEqual(
             push["env"]["ECR_REGISTRY"], "${{ vars.AWS_ECR_REGISTRY_GLOBALDOT }}"
         )
-        self.assertIn("europe-west4-docker.pkg.dev", push["run"])
-        self.assertIn("us-east1-docker.pkg.dev", push["run"])
+        self.assertEqual(
+            steps["Configure AWS credentials"]["with"]["aws-region"], "eu-west-1"
+        )
+        self.assertIn(
+            '--immutable "$prod:$TAG" "$prod_regional:$TAG"', push["run"]
+        )
+        self.assertIn(
+            'prod="docker://europe-docker.pkg.dev/sequent-production/sequent/$SERVICE"',
+            push["run"],
+        )
+        # Until prod7-use1 and prod9-euw1 pull from the europe/us registries and
+        # their rollback window is over, us-east1 keeps getting every release
+        # (meta#14855), so reverting the move never points at a missing image.
+        self.assertIn(
+            'prod_regional="docker://us-east1-docker.pkg.dev/sequent-production/sequent/$SERVICE"',
+            push["run"],
+        )
+        self.assertIn(
+            "europe-west4-docker.pkg.dev/sequentech-dev/sequent/", push["run"]
+        )
+        for copy in ("us-docker.pkg.dev",
+                     "europe-west1-docker.pkg.dev", "ca-central-1", "ca-west-1",
+                     "us-east-1"):
+            self.assertNotIn(copy, push["run"])
+        registries = {
+            step["with"]["registry"]
+            for step in steps.values()
+            if step.get("uses", "").startswith("docker/login-action")
+        }
+        self.assertEqual(
+            registries,
+            {"docker.io", "europe-docker.pkg.dev", "us-east1-docker.pkg.dev",
+             "europe-west4-docker.pkg.dev"},
+        )
 
     def test_architect_scope_excludes_delivery(self):
         result = self.select("architect")

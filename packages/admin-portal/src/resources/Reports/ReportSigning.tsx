@@ -199,7 +199,7 @@ export interface IReportCompletionActionsProps {
 }
 
 /**
- * What a released report offers in its panel: Download signed PDF, Print,
+ * What a released report offers in its panel: PDF download, Print,
  * and for the election returns Transmit results.
  */
 export const ReportCompletionActions: React.FC<IReportCompletionActionsProps> = ({data}) => {
@@ -307,6 +307,15 @@ export const ReportCompletionActions: React.FC<IReportCompletionActionsProps> = 
         }
     }
     const documentId = releasedDocumentId(data)
+    const result = data.request.execution_result
+    // Earlier PAdES releases recorded only the signed revision. Historical server-held
+    // approvals recorded neither marker and released the PDF without embedded signatures.
+    const hasEmbeddedSignatures =
+        result?.pdf_signatures_embedded === true ||
+        (result?.pdf_signatures_embedded === undefined &&
+            typeof result?.revision === "number" &&
+            Number.isSafeInteger(result.revision) &&
+            result.revision > 0)
     if (!documentId) return null
     const electionEventId = data.request.election_event_id
     const print = async () => {
@@ -322,7 +331,11 @@ export const ReportCompletionActions: React.FC<IReportCompletionActionsProps> = 
     return (
         <>
             <Button variant="contained" onClick={() => setDownloading(documentId)}>
-                {t("signing.results.downloadSigned")}
+                {t(
+                    hasEmbeddedSignatures
+                        ? "signing.results.downloadSigned"
+                        : "signing.results.downloadReportPdf"
+                )}
             </Button>
             {/* A password-protected report opens through its download's password flow. */}
             {data.request.execution_result?.protected === true ? null : (
