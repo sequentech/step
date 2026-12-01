@@ -53,7 +53,7 @@ import {
 } from "@/queries/GetElectionEventsTree"
 import {useElectionEventTallyStore} from "@/providers/ElectionEventTallyProvider"
 import {sortCandidatesInContest, sortContestList, sortElectionList} from "@sequentech/ui-core"
-import {useConfigurationPackageElectionRefresh} from "@/hooks/useConfigurationPackageElectionRefresh"
+import {useConfigurationPackageElectionTreeRefresh} from "@/hooks/useConfigurationPackageElectionRefresh"
 import {useAliasRenderer} from "@/hooks/useAliasRenderer"
 import {configuredLanguage, valueInAnyLanguage} from "@/hooks/usePresentationName"
 
@@ -317,7 +317,18 @@ export default function ElectionEvents() {
             })
         }
     }, [tenantId, isArchivedElectionEvents, originalRefetch])
-    useConfigurationPackageElectionRefresh(electionEventTreeRefetch)
+    const importedElectionsRefetch = useCallback(
+        (importedEventId: string) =>
+            tenantId
+                ? _electionTreeRefetch({tenantId, electionEventId: importedEventId})
+                : undefined,
+        [tenantId, _electionTreeRefetch]
+    )
+    useConfigurationPackageElectionTreeRefresh(
+        electionEventTreeRefetch,
+        electionEventId,
+        importedElectionsRefetch
+    )
 
     const electionTreeRefetch = () => {
         if (tenantId && electionEventId) {
