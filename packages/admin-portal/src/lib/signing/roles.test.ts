@@ -126,6 +126,13 @@ describe("signingOperationRole", () => {
             [IPermissions.ADMIN_CEREMONY, IPermissions.PUBLISH_WRITE],
             IPermissions.ADMIN_CEREMONY,
         ],
+        [
+            "a requester who publishes one election cancels its configuration version",
+            SigningOperation.Cancel,
+            SigningAction.ApproveConfiguration,
+            [IPermissions.PUBLISH_ELECTION_WRITE],
+            IPermissions.PUBLISH_ELECTION_WRITE,
+        ],
     ])("%s", (_label, operation, action, held, role) => {
         expect(signingOperationRole(operation, action, holding(...held))).toBe(role)
     })

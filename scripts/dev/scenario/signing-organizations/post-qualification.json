@@ -17,7 +17,8 @@
                 "sign-generate-election-returns",
                 "sign-generate-reports",
                 "sign-transmit-results",
-                "sign-approve-voter"
+                "sign-approve-voter",
+                "sign-approve-configuration"
             ]
         },
         {

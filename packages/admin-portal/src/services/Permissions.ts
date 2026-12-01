@@ -281,8 +281,11 @@ const NonAdminOperationMap: Record<string, IPermissions> = {
 // Operations that admin-user can also run, so only a user without it needs to send
 // these roles, in order of preference
 const RESTRICTED_OPERATION_ROLES = new Map<string, Array<IPermissions>>([
-    ["GenerateBallotPublication", [IPermissions.PUBLISH_WRITE]],
-    ["PublishBallot", [IPermissions.PUBLISH_WRITE]],
+    [
+        "GenerateBallotPublication",
+        [IPermissions.PUBLISH_WRITE, IPermissions.PUBLISH_ELECTION_WRITE],
+    ],
+    ["PublishBallot", [IPermissions.PUBLISH_WRITE, IPermissions.PUBLISH_ELECTION_WRITE]],
     ["GetTaskById", [IPermissions.TASKS_READ, IPermissions.PUBLISH_READ]],
     ["GetBallotPublicationChange", [IPermissions.PUBLISH_READ]],
     ["GetDocument", [IPermissions.DOCUMENT_READ]],

@@ -44,6 +44,7 @@ import {
     IChannelButtonInfo,
 } from "@sequentech/ui-core"
 import {usePublishPermissions} from "./usePublishPermissions"
+import {canWritePublication} from "./publicationWrite"
 import PublishExport from "./PublishExport"
 import {useEventPresentation} from "@/hooks/useZonedFormat"
 import {useAliasRenderer} from "@/hooks/useAliasRenderer"
@@ -161,7 +162,12 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
     const [tenantId] = useTenantStore()
     const authContext = useContext(AuthContext)
     const {isGoldUser, reauthWithGold} = authContext
-    const canWrite = authContext.isAuthorized(true, tenantId, IPermissions.PUBLISH_WRITE)
+    const canWrite = canWritePublication(
+        (permission) => authContext.isAuthorized(true, tenantId, permission),
+        publishType
+    )
+    // Exporting is not part of publishing one election's own publication.
+    const canExport = authContext.isAuthorized(true, tenantId, IPermissions.PUBLISH_WRITE)
     const record = useRecordContext<Sequent_Backend_Election>()
     const isVotingPeriodEndDisallowed =
         electionPresentation?.voting_period_end == EVotingPeriodEnd.DISALLOWED
@@ -200,7 +206,7 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
         canPublishChanges,
         showPublishColumns,
         showPublishFilters,
-    } = usePublishPermissions()
+    } = usePublishPermissions(publishType)
 
     const IconOrProgress = ({st, Icon}: {st: PublishStatus; Icon: SvgIconComponent}) => {
         return nextStatus(st) === status && status !== PublishStatus.Void ? (
@@ -1166,7 +1172,7 @@ export const PublishActions: React.FC<PublishActionsProps> = ({
                                 </div>
                             )}
 
-                            {canWrite && (
+                            {canExport && (
                                 <PublishExport ballotPublicationId={ballotPublicationId} />
                             )}
                         </>
