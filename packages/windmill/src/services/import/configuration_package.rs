@@ -605,9 +605,8 @@ mod tests {
             );
         }
         // A census name the package signs twice certifies nothing.
-        with_ert.content.files[0]
-            .members
-            .push(with_ert.content.files[0].members[0].clone());
+        let signed_twice = with_ert.content.files[0].members[0].clone();
+        with_ert.content.files[0].members.push(signed_twice);
         assert_eq!(
             declared_census_sha256(PackageMember::Official, &with_ert, "export_voters-e1.csv"),
             None

@@ -4,6 +4,10 @@
 
 import {MISSING_ALIAS, withDisplaySuffix} from "./useAliasRenderer"
 
+// usePresentationName reads records through react-admin, which this Jest
+// setup cannot load (an ES-module dependency); no record is read here.
+jest.mock("react-admin", () => ({useGetOne: () => ({data: undefined})}))
+
 describe("an event's display name", () => {
     it("is followed by the suffix its labels carry, the ERT event's ERT", () => {
         expect(withDisplaySuffix("COMELEC 2028", {labels: {display_name_suffix: "ERT"}})).toBe(
