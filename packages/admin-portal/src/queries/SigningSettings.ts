@@ -140,6 +140,18 @@ export const GET_SIGNING_RULE_CAPACITIES = gql`
             waiting
             config_version
         }
+        change_signing_rules: signingRuleCapacity(
+            election_event_id: $electionEventId
+            action: "change-signing-rules"
+        ) {
+            max
+            posts
+            posts_short
+            posts_short_without_requester
+            roles
+            waiting
+            config_version
+        }
         key_ceremony: signingRuleCapacity(
             election_event_id: $electionEventId
             action: "key-ceremony"
