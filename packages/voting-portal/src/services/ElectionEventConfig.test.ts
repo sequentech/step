@@ -111,10 +111,12 @@ test("a request that answers in time is not aborted", async () => {
     jest.useFakeTimers()
     try {
         let signal: AbortSignal | undefined
-        fetchMock.mockImplementationOnce(async (_url: string, init?: Parameters<typeof fetch>[1]) => {
-            signal = init?.signal ?? undefined
-            return response("a")
-        })
+        fetchMock.mockImplementationOnce(
+            async (_url: string, init?: Parameters<typeof fetch>[1]) => {
+                signal = init?.signal ?? undefined
+                return response("a")
+            }
+        )
         const load = createElectionEventConfigLoader(1000)
         await expect(load("/event-a/config.json")).resolves.toEqual({id: "a"})
         jest.advanceTimersByTime(5000)
