@@ -12,6 +12,19 @@ export const MISSING_ALIAS = "-"
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
     typeof value === "object" && value !== null && !Array.isArray(value)
 
+/**
+ * A record's display name with the suffix its labels carry: the ERT event's
+ * "ERT", written at import from its signed companion declaration. Read from
+ * `labels.display_name_suffix` only, never guessed from a name.
+ */
+export const withDisplaySuffix = (name: string, item: Record<string, unknown>): string => {
+    const labels = item.labels
+    const suffix = isPlainObject(labels) ? labels.display_name_suffix : undefined
+    return typeof suffix === "string" && suffix.trim() !== "" && name !== MISSING_ALIAS
+        ? `${name} ${suffix.trim()}`
+        : name
+}
+
 export function useAliasRenderer() {
     const {i18n} = useTranslation()
 
@@ -38,7 +51,7 @@ export function useAliasRenderer() {
             if (item == null) return MISSING_ALIAS
 
             if (isPlainObject(item)) {
-                return t(item)
+                return withDisplaySuffix(t(item), item)
             }
 
             const s = String(item).trim()
