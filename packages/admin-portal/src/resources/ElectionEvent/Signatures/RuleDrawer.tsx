@@ -73,8 +73,13 @@ export interface IRuleDrawerProps {
     lockedDown?: boolean
     onClose: () => void
     onSaved: () => void
-    /** Reloads the rule and its capacity after a save was refused as stale. */
+    /**
+     * A save was refused as stale: the tab closes the drawer, reloads the rule
+     * and its capacity, and reopens it on both.
+     */
     onStale?: () => void | Promise<void>
+    /** Reopened after a stale refusal: the form shows the rule as it is now. */
+    refreshed?: boolean
 }
 
 /**
@@ -102,6 +107,7 @@ export const RuleDrawer: React.FC<IRuleDrawerProps> = ({
     onClose,
     onSaved,
     onStale,
+    refreshed: reopened = false,
 }) => {
     const {t, i18n} = useTranslation()
     const notify = useNotify()
@@ -123,20 +129,8 @@ export const RuleDrawer: React.FC<IRuleDrawerProps> = ({
     )
     const [saveError, setSaveError] = useState<string | null>(null)
     const [signedChange, setSignedChange] = useState<ISignedChange | null>(null)
-    // The revision the form was filled from. When a reload brings a newer one (a
-    // change applied meanwhile), the form shows that rule for review and drops the
-    // request: nothing is saved until the user saves again, against that revision.
-    const [shownRevision, setShownRevision] = useState(rule.revision)
-    const [refreshed, setRefreshed] = useState(false)
-    if (rule.revision !== shownRevision) {
-        setShownRevision(rule.revision)
-        setDraft(
-            hsmOnly && !readOnly ? {...initial, requirement: SigningRequirement.Required} : initial
-        )
-        setSignedChange(null)
-        setSaveError(null)
-        setRefreshed(true)
-    }
+    // Shown until the user edits the reloaded rule.
+    const [refreshed, setRefreshed] = useState(reopened)
     const openSigning = useSignedAction()
     const titleId = useId()
     const [putRule, {loading: saving}] = usePutRule()
@@ -244,8 +238,8 @@ export const RuleDrawer: React.FC<IRuleDrawerProps> = ({
             const retry = pending ? signedChangeRetry(refusal) : SignedChangeRetry.Keep
             // A request that can never apply is dropped: the next save starts a new one.
             if (retry === SignedChangeRetry.StartNew) setSignedChange(null)
-            // The rule moved on: reload it, so the form shows it for review and the
-            // next save binds its new revision.
+            // The rule moved on: the tab reloads it and its capacity and reopens the
+            // form on them, for review; the next save binds the new revision.
             if (refusal.code === SigningErrorCode.Conflict) void onStale?.()
             setSaveError(
                 retry === SignedChangeRetry.AwaitSignatures

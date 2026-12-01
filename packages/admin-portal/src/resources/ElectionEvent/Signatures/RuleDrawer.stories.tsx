@@ -122,16 +122,31 @@ function gateHandler(answers: GateAnswer[]) {
     }
 }
 
-/** The drawer as its tab gives it: a reload brings the rule as it changed meanwhile. */
+/**
+ * The drawer as its tab gives it: after a stale save the tab reopens it, fresh,
+ * on the rule as it changed meanwhile (ProtectedActionsTab's stories cover the
+ * reads themselves).
+ */
 function ReloadingDrawer({
     changedMeanwhile,
     rule,
     ...props
 }: IRuleDrawerProps & {changedMeanwhile?: Partial<ISigningRule>}) {
-    const [current, setCurrent] = React.useState(rule)
-    const reload = () =>
-        setCurrent((shown) => ({...shown, ...changedMeanwhile, revision: shown.revision + 1}))
-    return <RuleDrawer {...props} rule={current} onStale={changedMeanwhile && reload} />
+    const [shown, setShown] = React.useState({rule, opened: 0})
+    const reopen = () =>
+        setShown(({rule: current, opened}) => ({
+            rule: {...current, ...changedMeanwhile, revision: current.revision + 1},
+            opened: opened + 1,
+        }))
+    return (
+        <RuleDrawer
+            key={shown.opened}
+            {...props}
+            rule={shown.rule}
+            refreshed={shown.opened > 0}
+            onStale={changedMeanwhile && reopen}
+        />
+    )
 }
 
 let graphql: ReturnType<typeof graphqlBoundary>
