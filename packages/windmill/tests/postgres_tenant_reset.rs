@@ -23,7 +23,6 @@ use windmill::postgres::tenant_reset::{
     NOT_RESTORED_TABLES, PRESERVED_TABLES, TENANT_LOG_TABLES,
 };
 use windmill::postgres::trusted_write::trusted_write;
-use windmill::services::electoral_log_board::tenant_log_secret_keys;
 use windmill::services::tenant_reset::{
     preview_in, record_baseline, Refusal, ERASE_BALLOTS_PHRASE,
 };
@@ -454,13 +453,20 @@ async fn a_tenant_without_a_baseline_is_reset_to_a_new_tenant() {
 
     let old = tenant(&tx, "no-baseline").await;
     let id = old.to_string();
-    let keys = tenant_log_secret_keys(&format!("testtenant{}", old.simple()));
-    tx.execute(
-        "INSERT INTO sequent_backend.secret (tenant_id, key, value) VALUES ($1, $2, '\\x0a0b')",
-        &[&old, &keys[0]],
-    )
-    .await
-    .unwrap();
+    // Its log's key, made under another environment slug than today's, and
+    // a secret named like the log key of another tenant.
+    let log_key = format!("boards/otherenvtenant{}/protocol-manager", old.simple());
+    for key in [
+        log_key.clone(),
+        format!("boards/testtenant{}/protocol-manager", new.simple()),
+    ] {
+        tx.execute(
+            "INSERT INTO sequent_backend.secret (tenant_id, key, value) VALUES ($1, $2, '\\x0a0b')",
+            &[&old, &key],
+        )
+        .await
+        .unwrap();
+    }
     seed(&tx, old).await;
     stage(&tx, old).await;
     import(&tx, old).await;
@@ -475,7 +481,7 @@ async fn a_tenant_without_a_baseline_is_reset_to_a_new_tenant() {
 
     claim_reset(&tx, &id, false).await.unwrap();
     allow_tenant_reset(&tx, &id).await.unwrap();
-    let rows = capture_new_tenant_rows(&tx, &id, &keys).await.unwrap();
+    let rows = capture_new_tenant_rows(&tx, &id).await.unwrap();
     purge_tenant_rows(&tx, &id, None).await.unwrap();
     restore_rows(&tx, &id, &rows).await.unwrap();
     reset_tenant_row(&tx, &id).await.unwrap();
@@ -523,7 +529,7 @@ async fn a_tenant_without_a_baseline_is_reset_to_a_new_tenant() {
         .iter()
         .map(|row| row.get(0))
         .collect();
-    assert_eq!(secrets, [keys[0].clone()]);
+    assert_eq!(secrets, [log_key]);
     assert_eq!(
         count(
             &tx,

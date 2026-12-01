@@ -308,7 +308,9 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
                     {t("configurationPackage.reset.unfinished")}
                 </Alert>
             )}
-            {preview && !preview.has_baseline && (
+            {preview &&
+                !preview.has_baseline &&
+                !preview.refusals.some((r) => r.kind === "nothing_to_reset") && (
                 <Typography
                     variant="body2"
                     color="text.secondary"

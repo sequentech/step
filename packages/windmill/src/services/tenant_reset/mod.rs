@@ -39,9 +39,7 @@ use crate::services::delete_election_event::{
     delete_election_event_related_documents, delete_keycloak_realm,
 };
 use crate::services::delete_tenant::delete_tenant_related_documents;
-use crate::services::electoral_log_board::{
-    get_event_databases, tenant_board, tenant_log_secret_keys,
-};
+use crate::services::electoral_log_board::get_event_databases;
 use crate::services::serialize_tasks_logs::append_general_log;
 use crate::services::task_audit;
 use crate::tasks::insert_tenant::{prepare_new_tenant_realm, read_default_tenant_realm};
@@ -577,7 +575,8 @@ pub async fn preview_in(
 /// Whether a baseline can be recorded now: none is, nothing was imported,
 /// and the tenant has no election event. The baseline holds no event data,
 /// so a reset would delete an event made before it without restoring it;
-/// such a tenant is refused as having no baseline instead.
+/// such a tenant has no baseline, and a reset returns it to a new tenant's
+/// state instead.
 async fn baseline_possible(tx: &Transaction<'_>, tenant_id: &str) -> Result<bool> {
     let tenant = Uuid::parse_str(tenant_id)?;
     Ok(!has_baseline(tx, tenant_id).await?
@@ -1112,10 +1111,7 @@ pub async fn run_reset(
         }
         let rows = match &baseline {
             Some(baseline) => baseline.rows.clone(),
-            None => {
-                let keys = tenant_log_secret_keys(&tenant_board(tenant_id)?);
-                capture_new_tenant_rows(&tx, tenant_id, &keys).await?
-            }
+            None => capture_new_tenant_rows(&tx, tenant_id).await?,
         };
         summary.rows_deleted = purge_tenant_rows(&tx, tenant_id, Some(task_id)).await?;
         summary.rows_restored = restore_rows(&tx, tenant_id, &rows).await?;

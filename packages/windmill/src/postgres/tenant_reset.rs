@@ -643,19 +643,31 @@ pub async fn reset_tenant_row(tx: &Transaction<'_>, tenant_id: &str) -> Result<(
 }
 
 /// The tenant-level rows a newly created tenant has, for a tenant with no
-/// baseline: the secrets named `secret_keys` (its log's signing key), which
-/// the kept log goes on signing with.
+/// baseline: the key of its log (`boards/<env>tenant<id>/protocol-manager`,
+/// or `/external-signer` for an external key), which the kept log goes on
+/// signing with. Matched for any environment slug: the one the log was made
+/// under names it. Holds the tenant log's lock until the transaction ends,
+/// so a key being created now is either captured or made after the purge.
 pub async fn capture_new_tenant_rows(
     tx: &Transaction<'_>,
     tenant_id: &str,
-    secret_keys: &[String],
 ) -> Result<Map<String, Value>> {
     let tenant = parse_uuid_v4(tenant_id)?;
+    tx.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+        &[&format!("tenant-log:{tenant_id}")],
+    )
+    .await
+    .context("Error taking the tenant log lock")?;
+    let pattern = format!(
+        "^boards/[^/]*tenant{}/(protocol-manager|external-signer)$",
+        tenant.simple()
+    );
     let rows: Value = tx
         .query_one(
             "SELECT coalesce(jsonb_agg(to_jsonb(r)), '[]'::jsonb) FROM sequent_backend.secret r \
-             WHERE r.tenant_id = $1 AND r.election_event_id IS NULL AND r.key = ANY($2)",
-            &[&tenant, &secret_keys],
+             WHERE r.tenant_id = $1 AND r.election_event_id IS NULL AND r.key ~ $2",
+            &[&tenant, &pattern],
         )
         .await
         .context("Error capturing the tenant log's key")?

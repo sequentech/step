@@ -125,6 +125,16 @@ test("a tenant with no pre-import state says it goes back to a new tenant and ca
     expect(confirmButton()).toBeEnabled()
 })
 
+test("a tenant that imported nothing yet gets no note about its pre-import state", () => {
+    mockPreview = preview({
+        has_baseline: false,
+        baseline_captured_at: null,
+        refusals: [{kind: "nothing_to_reset"}],
+    })
+    render(<TenantResetCard tenantId={TENANT} />)
+    expect(screen.queryByTestId("tenant-reset-no-baseline")).not.toBeInTheDocument()
+})
+
 test("shows what the server refused and keeps the reset off", () => {
     mockPreview = preview({refusals: [{kind: "voting_open", election_event_id: "e1"}]})
     openDialog()

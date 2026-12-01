@@ -672,7 +672,7 @@ pub async fn check_caller(
     let lost = caller_groups_deleted(&current, &recorded, &caller);
     if !lost.is_empty() {
         return Err(anyhow!(
-            "Your account gets access from groups the reset deletes ({}): have an admin whose access comes from groups that existed before the first import reset the tenant",
+            "Your account gets access from groups the reset deletes ({}): have an admin whose access comes from groups the reset keeps reset the tenant",
             lost.join(", ")
         ));
     }
@@ -710,7 +710,7 @@ pub async fn check_caller(
         .collect();
     if !lost.is_empty() {
         return Err(anyhow!(
-            "Your account would lose roles its groups give it now ({}): have an admin whose access existed before the first import reset the tenant",
+            "Your account would lose roles its groups give it now ({}): have an admin who keeps those roles reset the tenant",
             lost.join(", ")
         ));
     }
