@@ -467,6 +467,7 @@ pub fn build(
     sources: &Sources,
 ) -> Result<Bundle, Report> {
     super::demo_credentials::reject_ordinary_credentials(workbook.sheets())?;
+    reject_unwritten_ert_census(workbook)?;
     super::portable_messaging::validate_workbook_sheets(
         workbook.sheets(),
         options.base_export.as_ref(),
@@ -479,6 +480,33 @@ pub fn build(
         bundle.warnings.push(problem);
     }
     Ok(bundle)
+}
+
+/// The ERT event's synthetic voters are its own census, a signed member of the
+/// package beside the official one. Until this build writes that member, a
+/// workbook carrying them is refused rather than built without them: they are
+/// never dropped, and never merged into the official census.
+pub(crate) fn reject_unwritten_ert_census(
+    workbook: &Workbook,
+) -> Result<(), Report> {
+    let Some(sheet) = workbook.sheet(super::sheet::SHEET_ERT_VOTERS) else {
+        return Ok(());
+    };
+    if sheet.rows.is_empty() {
+        return Ok(());
+    }
+    Err(Report::from_problem(
+        Problem::error(
+            Code::NotApproved,
+            format!("sheet {}", sheet.name),
+            format!(
+                "{} synthetic ERT voter(s) are ready, and this build does not \
+                 yet write the ERT event's census member; nothing was built",
+                sheet.rows.len()
+            ),
+        )
+        .id("ert.census-not-written"),
+    ))
 }
 
 struct Builder<'a> {

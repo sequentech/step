@@ -3049,6 +3049,16 @@ fn map(
             &mut schedules,
         )?;
     }
+    if options.ert_test_elections && ert_voters.is_empty() {
+        // The ERT event is never given the official roster instead.
+        return Err(Problem::error(
+            Code::NotApproved,
+            "sheet Voters",
+            "the ERT event needs its synthetic test voters: mark them in Voters with ert = TRUE, area_name and authorized-election-ids; real voters are never its roster",
+        )
+        .id("ert.roster-missing")
+        .into());
+    }
     if !ert_voters.is_empty() {
         check_ert_eligibility(
             &ert_voters,
@@ -3057,19 +3067,6 @@ fn map(
             &output_contests,
             &output_links,
         )?;
-        // Never dropped in silence: the ERT pair that imports them as the ERT
-        // event's own census is not written by this build yet.
-        let origin = ert_voters[0].origin(Some(ERT_FLAG_COLUMN));
-        return Err(Problem::error(
-            Code::NotApproved,
-            origin.to_string(),
-            format!(
-                "{} synthetic ERT voter row(s) are flagged, and this build does not yet write the ERT event's census; nothing was built",
-                ert_voters.len()
-            ),
-        )
-        .at(&origin)
-        .into());
     }
     let aliases: BTreeMap<String, String> = output_elections
         .values()
@@ -3091,6 +3088,9 @@ fn map(
     ];
     if !voter_rows.is_empty() {
         sheets.push(rows_sheet("Voters", voter_rows));
+    }
+    if !ert_voters.is_empty() {
+        sheets.push(rows_sheet("ErtVoters", ert_voters));
     }
     // What the dump cannot hold about the realm (its display name, the login
     // stylesheet) is the build's to check, the same as for any workbook.

@@ -6561,9 +6561,10 @@ fn every_resolved_election_gets_one_test_twin_and_the_official_graph_is_unchange
 ) {
     let (sql, xlsx) = overseas_voter_fixture("", "");
     let official = adapt(&sql, &xlsx, &preserving()).unwrap().workbook;
-    let paired = adapt(&sql, &xlsx, &with_twins()).unwrap().workbook;
+    let (ert, _, _) = ert_overlay(&sql, json!("twin"));
+    let paired = adapt(&sql, &ert, &with_twins()).unwrap().workbook;
     assert_eq!(
-        adapt(&sql, &xlsx, &with_twins()).unwrap().workbook.sheets(),
+        adapt(&sql, &ert, &with_twins()).unwrap().workbook.sheets(),
         paired.sheets(),
         "deterministic"
     );
@@ -6657,7 +6658,8 @@ fn every_resolved_election_gets_one_test_twin_and_the_official_graph_is_unchange
 fn each_election_schedule_is_copied_to_its_twin_with_the_same_type_and_time() {
     let (sql, xlsx) = overseas_voter_fixture("", "");
     let official = adapt(&sql, &xlsx, &preserving()).unwrap().workbook;
-    let paired = adapt(&sql, &xlsx, &with_twins()).unwrap().workbook;
+    let (ert, _, _) = ert_overlay(&sql, json!("twin"));
+    let paired = adapt(&sql, &ert, &with_twins()).unwrap().workbook;
     let official_rows = sheet_rows(&official, "scheduledevents");
     let paired_rows = sheet_rows(&paired, "scheduledevents");
     assert!(!official_rows.is_empty());
@@ -6793,7 +6795,7 @@ fn a_twin_id_that_is_already_configured_or_a_declared_twin_is_refused() {
 
 /// An ERT row of the fixture's first resolved area, eligible for `elections`.
 fn ert_overlay(sql: &[u8], elections: Value) -> (Vec<u8>, String, String) {
-    let plain = adapt(sql, &voter_overlay(vec![]), &with_twins())
+    let plain = adapt(sql, &voter_overlay(vec![]), &preserving())
         .unwrap()
         .workbook;
     let link = sheet_rows(&plain, "areacontests")
@@ -6868,18 +6870,119 @@ fn a_synthetic_ert_voter_is_eligible_only_for_test_twins_of_its_area() {
     assert!(refused.report.problems[0]
         .message
         .contains("is not an ERT test election"));
-    // Its own area's twin passes every check; the census is the next step.
+    // Its own area's twin passes every check.
     let (xlsx, _, _) = ert_overlay(&sql, json!("twin"));
-    let refused = adapt(&sql, &xlsx, &with_twins()).unwrap_err();
-    let problem = &refused.report.problems[0];
-    assert_eq!(problem.code, Code::NotApproved, "{}", problem.message);
-    assert!(
-        problem
-            .message
-            .contains("does not yet write the ERT event's census"),
-        "{}",
-        problem.message
+    adapt(&sql, &xlsx, &with_twins()).unwrap();
+}
+
+/// The decisions the COMELEC delivery profile fixes, as it hands them to the
+/// core: ERT is on by default, with nothing for the operator to choose. The
+/// voter-area join is this fixture's, since the profile's needs a mail
+/// address column the synthetic dump does not have.
+fn comelec_default_decisions() -> HistoricalOptions {
+    let mut decisions: HistoricalOptions = serde_json::from_value(json!({
+        "census": "preserve-source-voters",
+        "ballot": "seat-plurality-at-large",
+        "scope": "configured-seats-only",
+        "voterAreaJoin": "mail-country-embassy",
+        "ertTestElections": true,
+    }))
+    .expect("the COMELEC profile's decisions");
+    assert!(decisions.ert_test_elections);
+    decisions.voter_area_join = preserving().voter_area_join;
+    decisions
+}
+
+#[test]
+fn the_comelec_default_path_builds_the_ert_roster_apart_from_the_official_one()
+{
+    let (sql, xlsx) = overseas_voter_fixture("", "");
+    let official = adapt(&sql, &xlsx, &preserving()).unwrap().workbook;
+    let (ert, _, area) = ert_overlay(&sql, json!("twin"));
+    let paired = adapt(&sql, &ert, &comelec_default_decisions())
+        .unwrap()
+        .workbook;
+    // The official roster is the official build's, untouched.
+    assert_eq!(
+        sheet_rows(&paired, "voters")
+            .iter()
+            .map(|row| row.cells.clone())
+            .collect::<Vec<_>>(),
+        sheet_rows(&official, "voters")
+            .iter()
+            .map(|row| row.cells.clone())
+            .collect::<Vec<_>>()
     );
+    assert!(sheet_rows(&paired, "voters")
+        .iter()
+        .all(|voter| voter.text("username") != Some("ert-th-000")));
+    // The ERT roster is its own sheet: the synthetic voter alone.
+    let roster = sheet_rows(&paired, "ertvoters");
+    assert_eq!(roster.len(), 1);
+    assert_eq!(roster[0].text("username"), Some("ert-th-000"));
+    assert!(sheet_rows(&paired, "areas").iter().any(|row| {
+        row.text("name") == Some(area.as_str())
+            && row.text("external_id") == roster[0].text("area.external_id")
+    }));
+    // And the twins exist, one per election.
+    assert_eq!(
+        sheet_rows(&paired, "elections").len(),
+        sheet_rows(&official, "elections").len() * 2
+    );
+
+    // Building it stops, explicitly, until the ERT census member is written.
+    let refused = build(
+        &paired,
+        &TemplateSet::builtin().unwrap(),
+        &BuildOptions::default(),
+        &Sources::default(),
+    )
+    .unwrap_err();
+    assert_eq!(
+        refused.problems[0].id.as_deref(),
+        Some("ert.census-not-written")
+    );
+    // And so does opening it as an Architect plan: the roster is never lost.
+    let refused =
+        crate::election_config::plan_from_workbook::plan_from_workbook(&paired)
+            .unwrap_err();
+    assert_eq!(
+        refused.problems[0].id.as_deref(),
+        Some("ert.census-not-written")
+    );
+}
+
+#[test]
+fn the_comelec_default_path_refuses_a_missing_ert_roster_instead_of_real_voters(
+) {
+    let (sql, xlsx) = overseas_voter_fixture("", "");
+    for workbook in [xlsx.clone(), voter_overlay(vec![])] {
+        let refused =
+            adapt(&sql, &workbook, &comelec_default_decisions()).unwrap_err();
+        assert_eq!(
+            refused.report.problems[0].id.as_deref(),
+            Some("ert.roster-missing"),
+            "{}",
+            refused.report.problems[0].message
+        );
+    }
+    // Only official supplements, no ERT row: still refused, never filled in.
+    let supplements = voter_overlay(vec![row(
+        "Voters",
+        0,
+        vec![
+            ("username", json!("v-0000")),
+            ("email_verified", json!(true)),
+        ],
+    )]);
+    let refused =
+        adapt(&sql, &supplements, &comelec_default_decisions()).unwrap_err();
+    assert_eq!(
+        refused.report.problems[0].id.as_deref(),
+        Some("ert.roster-missing")
+    );
+    // Other profiles, which do not choose ERT, build as before.
+    adapt(&sql, &xlsx, &preserving()).unwrap();
 }
 
 #[test]
