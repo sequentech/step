@@ -8,10 +8,16 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 A reusable `BALLOT_IMAGES` template for a configuration workbook
 ([sequentech/meta#15511](https://github.com/sequentech/meta/issues/15511)).
-`ballot_images_template.hbs` is the whole template; the test
-`a_workbook_ballot_images_template_imports_and_renders` in
-`tests/support/ballot_image_boundaries.rs` takes it through the workbook reader
-and the ballot images pipe with synthetic ballots only.
+`ballot_images_template.hbs` is the whole template. Two tests in
+`tests/support/ballot_image_boundaries.rs` use synthetic ballots only:
+
+- `a_workbook_ballot_images_template_imports_and_renders` builds a configured
+  workbook, reads its exported reports and templates CSVs back the way the
+  platform imports them, looks the template up as the tally does, and renders
+  HTML.
+- `the_workbook_ballot_images_template_renders_a_pdf_per_batch` renders the
+  same looked-up template to PDF through the pipe's file output. It needs the
+  test browser CI provides.
 
 ## Use it in a workbook copy
 
@@ -29,8 +35,10 @@ Work on a copy of the workbook, never on the live one.
    | --- | --- | --- |
    | `BALLOT_IMAGES` | `ballot-images` | `pdf` |
 
-   Leave `election.external_id` blank: the tally looks the template up
-   event-wide.
+   Leave `election.external_id` blank. The tally asks for ballot images with
+   no election, so it reads only event-wide rows. An election-scoped
+   `BALLOT_IMAGES` row is ignored, and with two event-wide rows the one it
+   picks is undefined: keep one.
 
 The reader rejects a `template.alias` that no `Templates` row has, and a
 repeated `alias`. Without a `Reports` row the platform's built-in template is
