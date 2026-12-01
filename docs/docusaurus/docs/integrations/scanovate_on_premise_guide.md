@@ -749,15 +749,16 @@ How it is done, and its limits:
   opens the camera (`keycloak-ui`, `login/scanovate/camera.ts`): a request
   that names a side gets the front one, as a preference, and no longer
   requires the rear camera the page picked. For the front camera it also
-  shows that camera as a mirror, and zooms an ultra wide one in (see below). Nothing else of Scanovate's page is copied or changed. **With
-  Scanovate's pages on another origin the browser allows none of it, and the
-  choice isn't offered.**
+  shows that camera as a mirror, and zooms an ultra wide one in (see below).
+  Nothing else of Scanovate's page is copied or changed. **With Scanovate's
+  pages on another origin the browser allows none of it, and the choice isn't
+  offered.**
 - It follows what `version_3.9.0_bec7df8_295` asks the browser for, and how
-  it shows the camera: the video in a box of its own (`div.video-container`),
-  with the canvas of the photo and the frame of the document beside it. A later
-  version of the page that opens its camera differently would leave the
-  choice without effect (the rear camera opens), not break the scan. Check it
-  on a tablet with each new OCR image.
+  it shows the camera: the video in a box of its own (`div.video-container`,
+  which has no transform), with the canvas of the photo and the frame of the
+  document beside it. A later version of the page that opens its camera
+  differently would leave the choice without effect (the rear camera opens),
+  not break the scan. Check it on a tablet with each new OCR image.
 - Each change of camera opens the page again, in the same frame, which starts
   a new Scanovate session with the same token, of which a token allows a few.
 - On a phone or tablet Scanovate's page shows its camera unmirrored (`mobile`
