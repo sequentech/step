@@ -39,7 +39,7 @@ use crate::services::initialization_scope::{
     initialization_refusal, load_event_initialization, EventInitialization, ScopeCopies,
 };
 use crate::services::signing::actions::configuration::{
-    canonical_text, target_scope_key, ConfigurationSubject,
+    canonical_text, is_target_scope_key, target_scope_key, ConfigurationSubject,
 };
 use crate::services::signing::log::{stage, Actor, LogStep, SystemOutcome};
 use crate::services::signing::operational_policy::{
@@ -894,7 +894,9 @@ fn decode_stored_snapshot(
     .context("A signed lifecycle configuration subject doesn't read")?;
     let target = election_id.map(|id| id.to_string());
     anyhow::ensure!(
-        scope_key.as_deref() == Some(target_scope_key(target.as_deref()).as_str())
+        scope_key
+            .as_deref()
+            .is_some_and(|key| is_target_scope_key(key, target.as_deref()))
             && Uuid::parse_str(&subject.ballot_publication_id).ok() == Some(publication_id),
         "A signed lifecycle snapshot references another publication or target"
     );

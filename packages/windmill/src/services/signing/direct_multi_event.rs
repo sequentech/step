@@ -215,11 +215,18 @@ pub(super) async fn for_target(
         return Ok(None);
     };
     if action == SigningAction::ApproveConfiguration {
-        let Target::Intent(None, None, subject) = target else {
+        // A configuration version carries its Post (a Post's own publication)
+        // or none (the whole event's); either way the generated candidate
+        // names the Post, and a carried Post must be that one.
+        let Target::Intent(request_post, None, subject) = target else {
             anyhow::bail!("Configuration approval requires the original whole publication");
         };
         let publication = subject_uuid(subject, "ballot_publication_id")?;
         let (post, files_root) = candidate(tx, tenant, event, publication).await?;
+        ensure!(
+            request_post.is_none_or(|request_post| request_post == post),
+            "Configuration approval names a different Post than its publication"
+        );
         ensure!(
             subject
                 .get("ballot_files_root")

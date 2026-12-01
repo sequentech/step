@@ -2582,6 +2582,7 @@ const basqueTranslation: TranslationType = {
                 "tally-results-read": "Irakurri Zenbaketa Emaitzak",
                 "publish-read": "Irakurri Argitalpena",
                 "publish-write": "Editatu Argitalpena",
+                "publish-election-write": "Hauteskunde bat Argitaratu",
                 "publish-results-read": "Irakurri Emaitzen Argitalpena",
                 "publish-results-write": "Editatu Emaitzen Argitalpena",
                 "logs-read": "Irakurri Egunkariak",
@@ -6082,6 +6083,10 @@ const basqueTranslation: TranslationType = {
                 empty: "Ez dago ezer zure sinaduraren zain.",
                 loadError: "Ezin izan dira kargatu sinaduren zain dauden eskaerak.",
                 signedByYou: "Zuk sinatua",
+                open: "Ireki",
+                postNotice: "{{action}} sinaduren zain dago ({{count}}/{{total}}, kodea {{code}}).",
+                postNoticeSigned:
+                    "{{action}} gainerako sinaduren zain dago ({{count}}/{{total}}, kodea {{code}}). Zuk sinatu duzu.",
             },
             notes: {
                 afterApproval: "Onartu ondoren",

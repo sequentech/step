@@ -1284,70 +1284,80 @@ fn read_schedule(
     plan: &mut Blueprint,
     report: &mut Report,
 ) {
-    if let Some(sheet) = workbook.sheet("scheduledevents").filter(|sheet| {
-        sheet.rows.iter().any(|row| {
-            is_voting_transition(&text(row, "event_type"))
-                && !text(row, "election.external_id").is_empty()
-        })
-    }) {
-        // A scoped row does not become the wizard's whole-event window, even
-        // when another scoped row happens to share its start or close instant.
-        // Keep the platform sheet with the plan, rather than changing its target.
-        let mut scoped = sheet.clone();
-        scoped.rows.retain(|row| {
-            let kind = text(row, "event_type");
-            if is_voting_transition(&kind) {
-                return true;
-            }
+    let Some(sheet) = workbook.sheet("scheduledevents") else {
+        read_milestones(workbook, plan);
+        return;
+    };
+    // A scoped voting row does not become the wizard's whole-event window, even
+    // when another scoped row happens to share its start or close instant. With
+    // one present, every voting row stays on the carried sheet, where
+    // `check_imported_schedule` refuses an event-wide one beside it.
+    let scoped_voting = sheet.rows.iter().any(|row| {
+        is_voting_transition(&text(row, "event_type"))
+            && !text(row, "election.external_id").is_empty()
+    });
+    // Rows the wizard has no window for — an election's `ALLOW_INIT_REPORT` —
+    // are kept on the platform sheet with the plan rather than left behind in
+    // the source file: dropping them here is what emptied the scheduled events
+    // of an Architect package (Meta #15465).
+    let mut carried = sheet.clone();
+    carried.rows.clear();
+    for row in &sheet.rows {
+        let kind = text(row, "event_type");
+        let election = text(row, "election.external_id");
+        // An event-wide ALLOW_INIT_REPORT is carried too: Step applies it to
+        // every election, as it does an event-wide window.
+        if is_voting_transition(&kind) && scoped_voting
+            || kind == INIT_REPORT_ACTION
+            || is_scoped_action(&kind) && !election.is_empty()
+        {
+            carried.rows.push(row.clone());
+            continue;
+        }
+        if !is_voting_transition(&kind) {
             warn_about(
                 report,
                 row,
                 "event_type",
-                format!("'{kind}' is not a voting-window event and stays in the source workbook"),
+                format!(
+                    "'{kind}' is not a voting-window event or an election's \
+                     {INIT_REPORT_ACTION}, so the wizard has no screen for it. It \
+                     is kept in the file it came from."
+                ),
             );
-            false
-        });
-        check_imported_schedule(plan, &scoped, report);
-        plan.platform.push(scoped);
-    } else {
-        for row in workbook.rows("scheduledevents") {
-            let kind = text(row, "event_type");
-            let when = text(row, "scheduled_datetime");
-            if when.is_empty() {
-                continue;
-            }
-            let stamp = Timestamp::from_rfc3339(&when)
-                .unwrap_or_else(|_| Timestamp::utc(when.clone()));
-            let slot = match kind.as_str() {
-                "START_VOTING_PERIOD" => &mut plan.schedule.voting_opens,
-                "END_VOTING_PERIOD" => &mut plan.schedule.voting_closes,
-                _ => {
-                    warn_about(
-                        report,
-                        row,
-                        "event_type",
-                        format!(
-                            "'{kind}' is not a voting-window event, so the wizard has \
-                             no screen for it. It is kept in the file it came from."
-                        ),
-                    );
-                    continue;
-                }
-            };
-            if slot.is_some() {
-                refuse(
-                    report,
-                    row,
-                    "event_type",
-                    Code::DuplicateId,
-                    format!("the event already has a {kind} row"),
-                );
-            } else {
-                *slot = Some(stamp);
-            }
+            continue;
+        }
+        let when = text(row, "scheduled_datetime");
+        if when.is_empty() {
+            continue;
+        }
+        let stamp = Timestamp::from_rfc3339(&when)
+            .unwrap_or_else(|_| Timestamp::utc(when.clone()));
+        let slot = if kind == "START_VOTING_PERIOD" {
+            &mut plan.schedule.voting_opens
+        } else {
+            &mut plan.schedule.voting_closes
+        };
+        if slot.is_some() {
+            refuse(
+                report,
+                row,
+                "event_type",
+                Code::DuplicateId,
+                format!("the event already has a {kind} row"),
+            );
+        } else {
+            *slot = Some(stamp);
         }
     }
+    if !carried.rows.is_empty() {
+        check_imported_schedule(plan, &carried, report);
+        plan.platform.push(carried);
+    }
+    read_milestones(workbook, plan);
+}
 
+fn read_milestones(workbook: &Workbook, plan: &mut Blueprint) {
     plan.schedule.milestones = workbook
         .rows("milestones")
         .iter()
@@ -1362,6 +1372,16 @@ fn is_voting_transition(kind: &str) -> bool {
     matches!(kind, "START_VOTING_PERIOD" | "END_VOTING_PERIOD")
 }
 
+/// The scheduled action that lets an election's initialization report be
+/// generated: Step's `EventProcessors::ALLOW_INIT_REPORT`.
+pub(super) const INIT_REPORT_ACTION: &str = "ALLOW_INIT_REPORT";
+
+/// What the carried sheet may hold for one election: its voting transitions
+/// and the action that allows its initialization report.
+pub(super) fn is_scoped_action(kind: &str) -> bool {
+    is_voting_transition(kind) || kind == INIT_REPORT_ACTION
+}
+
 /// The carried sheet has no edit controls in the Plan wizard. Check it again
 /// after any plan edit, e.g. deleting an election or entering an event-wide
 /// window that would overlap the imported rows.
@@ -1370,17 +1390,15 @@ pub(super) fn check_imported_schedule(
     sheet: &super::sheet::Sheet,
     report: &mut Report,
 ) {
-    if plan
-        .schedule
-        .voting_opens
-        .as_ref()
-        .is_some_and(|at| !at.is_empty())
-        || plan
-            .schedule
-            .voting_closes
-            .as_ref()
-            .is_some_and(|at| !at.is_empty())
-    {
+    let carries_voting = sheet
+        .rows
+        .iter()
+        .any(|row| is_voting_transition(&text(row, "event_type")));
+    let has_window =
+        [&plan.schedule.voting_opens, &plan.schedule.voting_closes]
+            .into_iter()
+            .any(|at| at.as_ref().is_some_and(|at| !at.is_empty()));
+    if carries_voting && has_window {
         report.push(Problem::error(
             Code::InvalidValue,
             "schedule",
@@ -1395,23 +1413,27 @@ pub(super) fn check_imported_schedule(
     let mut rows = BTreeMap::new();
     for row in &sheet.rows {
         let kind = text(row, "event_type");
-        if !is_voting_transition(&kind) {
+        if !is_scoped_action(&kind) {
             refuse(
                 report,
                 row,
                 "event_type",
                 Code::InvalidValue,
-                "the imported schedule may only contain scoped voting transitions",
+                format!(
+                    "'{kind}' is not a supported scheduled action; an election's \
+                     schedule may contain START_VOTING_PERIOD, END_VOTING_PERIOD \
+                     or {INIT_REPORT_ACTION}"
+                ),
             );
             continue;
         }
         let election = text(row, "election.external_id");
-        if election.is_empty() {
+        if election.is_empty() && is_voting_transition(&kind) {
             refuse(report, row, "election.external_id", Code::InvalidValue,
                 "an event-wide voting transition cannot be mixed with imported per-election transitions");
             continue;
         }
-        if !known.contains(election.as_str()) {
+        if !election.is_empty() && !known.contains(election.as_str()) {
             refuse(
                 report,
                 row,
@@ -1446,7 +1468,11 @@ pub(super) fn check_imported_schedule(
                 row,
                 "event_type",
                 Code::DuplicateId,
-                format!("{kind} is already scheduled for '{election}'"),
+                if election.is_empty() {
+                    format!("{kind} is already scheduled for the whole event")
+                } else {
+                    format!("{kind} is already scheduled for '{election}'")
+                },
             );
         }
     }

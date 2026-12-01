@@ -37,6 +37,7 @@ import {
 
 import {PublishList} from "./PublishList"
 import {PublishGenerate} from "./PublishGenerate"
+import {canWritePublication} from "./publicationWrite"
 import {UPDATE_EVENT_VOTING_STATUS} from "@/queries/UpdateEventVotingStatus"
 import {type ISkippedElection, SkippedElectionsAlert} from "./SkippedElectionsAlert"
 import {sealErrorText} from "@/services/ballotBoxSealErrors"
@@ -59,6 +60,7 @@ import {EditPreview} from "./EditPreview"
 import FormDialog from "@/components/FormDialog"
 import {EPublishActions} from "@/types/publishActions"
 import {FiredTransitions} from "./FiredTransitions"
+import {WaitingForThisPost} from "@/resources/ElectionEvent/Signatures/WaitingForThisPost"
 import {getGraphQLActionErrorMessage} from "@/services/graphqlActionError"
 import {CREATE_TALLY_CEREMONY} from "@/queries/CreateTallyCeremony"
 import {CreateTallyCeremonyMutation} from "@/gql/graphql"
@@ -109,7 +111,10 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
         const {globalSettings} = useContext(SettingsContext)
         const authContext = useContext(AuthContext)
         const {isGoldUser} = authContext
-        const canWrite = authContext.isAuthorized(true, tenantId, IPermissions.PUBLISH_WRITE)
+        const canWrite = canWritePublication(
+            (permission) => authContext.isAuthorized(true, tenantId, permission),
+            type
+        )
         const canRead = authContext.isAuthorized(true, tenantId, IPermissions.PUBLISH_READ)
 
         const record = useRecordContext<Sequent_Backend_Election_Event | Sequent_Backend_Election>()
@@ -710,7 +715,16 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
                     />
                 ) : null}
                 {viewMode === ViewMode.List && type === EPublishType.Election && electionId ? (
-                    <FiredTransitions electionEventId={electionEventId} electionId={electionId} />
+                    <>
+                        <WaitingForThisPost
+                            electionEventId={electionEventId}
+                            electionId={electionId}
+                        />
+                        <FiredTransitions
+                            electionEventId={electionEventId}
+                            electionId={electionId}
+                        />
+                    </>
                 ) : null}
                 {viewMode !== ViewMode.List && publishError ? (
                     <Alert severity="error" onClose={() => setPublishError(null)} sx={{mb: 2}}>

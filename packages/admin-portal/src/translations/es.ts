@@ -2985,6 +2985,7 @@ const spanishTranslation: TranslationType = {
                 "tally-results-read": "Leer Resultados de Recuento",
                 "publish-read": "Leer Publicación",
                 "publish-write": "Editar Publicación",
+                "publish-election-write": "Publicar una Elección",
                 "publish-results-read": "Leer Publicación de Resultados",
                 "publish-results-write": "Editar Publicación de Resultados",
                 "logs-read": "Leer Registros",
@@ -6545,6 +6546,10 @@ const spanishTranslation: TranslationType = {
                 empty: "No hay nada pendiente de su firma.",
                 loadError: "No se pudieron cargar las solicitudes que esperan firmas.",
                 signedByYou: "Firmada por usted",
+                open: "Abrir",
+                postNotice: "{{action}} espera firmas ({{count}} de {{total}}, código {{code}}).",
+                postNoticeSigned:
+                    "{{action}} espera el resto de firmas ({{count}} de {{total}}, código {{code}}). Usted ya ha firmado.",
             },
             notes: {
                 afterApproval: "Tras la aprobación",

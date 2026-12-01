@@ -33,6 +33,11 @@ All publications and their respective changes can be viewed in the table using t
 
 Changing settings in the Admin Portal will not apply them until they have been published. Publishing changes is done by selecting **Publish Changes** in the Publish tab.
 
+Publishing the whole Election Event needs the `publish-write` permission. A role
+with only `publish-election-write` publishes each Election on its own, from the
+Election's Publish tab, and this tab doesn't offer **Generate Publication** or
+**Publish Changes** to it.
+
 ### Steps to Publish Changes
 
 1. Select **Publish Changes**.
