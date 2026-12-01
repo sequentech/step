@@ -8292,6 +8292,7 @@ fn an_elections_enrollment_close_is_refused_after_a_plan_edit_too() {
 /// voters, and test voters need an ERT event.
 #[test]
 fn the_ert_roster_and_the_ert_event_come_together() {
+    use crate::election_config::companion::CompanionEventsPolicy;
     const ROSTER_IDS: [&str; 2] =
         ["ert.roster-missing", "ert.roster-without-event"];
     let ert_voters = || {
