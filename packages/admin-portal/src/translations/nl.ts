@@ -4840,6 +4840,8 @@ const dutchTranslation: TranslationType = {
                         "De laatste regel kan inschrijvingen naar een persoon sturen of afwijzen, maar niet goedkeuren.",
                     MISSING_REASON: "Kies wat de kiezer te horen krijgt.",
                     UNEXPECTED_REASON: "Een goedkeuring heeft geen reden.",
+                    REASON_NEEDS_REVIEW:
+                        "Deze reden vertelt de kiezer dat een verkiezingsambtenaar de inschrijving zal beoordelen, dus de regel moet die naar een persoon sturen.",
                     NO_COMPARED_FIELDS:
                         "Kies ten minste één gegeven om met het register te vergelijken.",
                     DUPLICATE_COMPARED_FIELD: "Een vergeleken gegeven komt twee keer voor.",

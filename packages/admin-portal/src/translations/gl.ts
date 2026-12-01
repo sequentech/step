@@ -4816,6 +4816,8 @@ const galegoTranslation: TranslationType = {
                         "A última regra pode enviar inscricións a unha persoa ou rexeitalas, pero non aprobalas.",
                     MISSING_REASON: "Escolla que se lle di ao votante.",
                     UNEXPECTED_REASON: "Unha aprobación non ten motivo.",
+                    REASON_NEEDS_REVIEW:
+                        "Este motivo indica ao votante que un funcionario electoral revisará a súa inscrición, así que a regra debe enviala a unha persoa.",
                     NO_COMPARED_FIELDS: "Escolla polo menos un dato para comparar co rexistro.",
                     DUPLICATE_COMPARED_FIELD: "Hai un dato comparado repetido.",
                     UNKNOWN_FIELD: "Unha regra usa un dato que non se compara.",

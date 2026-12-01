@@ -477,6 +477,20 @@ describe("details that differ", () => {
         expect(matrixChanges(comelec(), reviewed(), t)).toEqual(["Rule 5 changed"])
     })
 
+    it("can't be the reason of a rejection", () => {
+        const matrix = comelec()
+        matrix.rules[4].then = {decision: REJECTED, reason: EMatrixReason.DETAILS_DIFFER}
+        matrix.otherwise = {decision: REJECTED, reason: EMatrixReason.DETAILS_DIFFER}
+
+        expect(validateMatrix(matrix)).toEqual([
+            {code: EMatrixError.REASON_NEEDS_REVIEW, rule: 5},
+            {code: EMatrixError.REASON_NEEDS_REVIEW, rule: null},
+        ])
+        expect(t(`approvalsScreen.matrix.errors.${EMatrixError.REASON_NEEDS_REVIEW}`)).toBe(
+            "This reason tells the voter that an election officer will review the enrollment, so the rule must send it to a person."
+        )
+    })
+
     it("tells the voter that an officer reviews the enrollment", () => {
         expect(t(`approvalsScreen.matrix.voterText.${EMatrixReason.DETAILS_DIFFER}`)).toBe(
             "Some of your details do not match the voter registry, so an election officer will review your enrollment."
@@ -496,6 +510,14 @@ describe("reason texts", () => {
                 (reason) => !text(reasons, reason) || !text(voterText, reason)
             )
             expect(missing).toEqual([])
+        }
+    )
+
+    it.each(Object.entries({cat, en, es, eu, fr, gl, nl, tl}))(
+        "explain every matrix error in %s",
+        (_, language) => {
+            const {errors} = language.translations.approvalsScreen.matrix
+            expect(Object.values(EMatrixError).filter((code) => !text(errors, code))).toEqual([])
         }
     )
 })

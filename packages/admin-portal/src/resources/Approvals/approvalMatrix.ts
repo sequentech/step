@@ -56,6 +56,7 @@ export enum EMatrixError {
     OTHERWISE_ACCEPTS = "OTHERWISE_ACCEPTS",
     MISSING_REASON = "MISSING_REASON",
     UNEXPECTED_REASON = "UNEXPECTED_REASON",
+    REASON_NEEDS_REVIEW = "REASON_NEEDS_REVIEW",
     /** Only the editor refuses it: a rule without conditions hides the rules below it. */
     NO_CONDITIONS = "NO_CONDITIONS",
 }
@@ -248,6 +249,11 @@ export function validateRule(rule: IApprovalRule, isOtherwise = false): EMatrixE
         }
     } else if (!rule.then.reason) {
         errors.push(EMatrixError.MISSING_REASON)
+    } else if (
+        rule.then.decision === IApplicationsStatus.REJECTED &&
+        rule.then.reason === EMatrixReason.DETAILS_DIFFER
+    ) {
+        errors.push(EMatrixError.REASON_NEEDS_REVIEW)
     }
     return errors
 }

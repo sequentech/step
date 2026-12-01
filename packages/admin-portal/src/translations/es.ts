@@ -5218,6 +5218,8 @@ const spanishTranslation: TranslationType = {
                         "La última regla puede enviar inscripciones a una persona o rechazarlas, pero no aprobarlas.",
                     MISSING_REASON: "Elija qué se le dice al votante.",
                     UNEXPECTED_REASON: "Una aprobación no tiene motivo.",
+                    REASON_NEEDS_REVIEW:
+                        "Este motivo indica al votante que un responsable electoral revisará su inscripción, así que la regla debe enviarla a una persona.",
                     NO_COMPARED_FIELDS: "Elija al menos un dato para comparar con el registro.",
                     DUPLICATE_COMPARED_FIELD: "Hay un dato comparado repetido.",
                     UNKNOWN_FIELD: "Una regla usa un dato que no se compara.",

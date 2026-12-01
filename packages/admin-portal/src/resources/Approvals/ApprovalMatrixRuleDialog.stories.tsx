@@ -265,6 +265,20 @@ export const DetailsDifferReason: Story = {
     },
 }
 
+export const DetailsDifferCannotReject: Story = {
+    args: {editing: 7},
+    play: async ({args}) => {
+        const editor = await dialog("Edit rule 7")
+        await chooseOption(editor, "What the voter is told", "Details differ")
+        await decide(editor, /^Reject/)
+        await expect(await editor.findByRole("alert")).toHaveTextContent(
+            "This reason tells the voter that an election officer will review the enrollment, so the rule must send it to a person."
+        )
+        await expect(editor.getByRole("button", {name: "Apply"})).toBeDisabled()
+        expect(args.onClose).not.toHaveBeenCalled()
+    },
+}
+
 export const LastRule: Story = {
     args: {editing: "otherwise"},
     play: async ({args}) => {

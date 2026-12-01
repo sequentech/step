@@ -4867,6 +4867,8 @@ const frenchTranslation: TranslationType = {
                         "La dernière règle peut envoyer les inscriptions à une personne ou les rejeter, mais pas les approuver.",
                     MISSING_REASON: "Choisissez ce qui est dit à l'électeur.",
                     UNEXPECTED_REASON: "Une approbation n'a pas de motif.",
+                    REASON_NEEDS_REVIEW:
+                        "Ce motif indique à l'électeur qu'un agent électoral examinera son inscription : la règle doit donc l'envoyer à une personne.",
                     NO_COMPARED_FIELDS:
                         "Choisissez au moins une donnée à comparer avec le registre.",
                     DUPLICATE_COMPARED_FIELD: "Une donnée comparée est répétée.",

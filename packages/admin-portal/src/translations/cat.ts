@@ -4837,6 +4837,8 @@ const catalanTranslation: TranslationType = {
                         "L'última regla pot enviar inscripcions a una persona o rebutjar-les, però no aprovar-les.",
                     MISSING_REASON: "Trieu què es diu al votant.",
                     UNEXPECTED_REASON: "Una aprovació no té motiu.",
+                    REASON_NEEDS_REVIEW:
+                        "Aquest motiu indica al votant que un funcionari electoral revisarà la inscripció, per tant la regla només pot enviar-la a una persona.",
                     NO_COMPARED_FIELDS: "Trieu almenys una dada per comparar amb el registre.",
                     DUPLICATE_COMPARED_FIELD: "Hi ha una dada comparada repetida.",
                     UNKNOWN_FIELD: "Una regla fa servir una dada que no es compara.",

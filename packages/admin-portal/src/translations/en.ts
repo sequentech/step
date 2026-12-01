@@ -5317,6 +5317,8 @@ const englishTranslation = {
                         "The last rule can send enrollments to a person or reject them, but not approve them.",
                     MISSING_REASON: "Choose what the voter is told.",
                     UNEXPECTED_REASON: "An approval has no reason.",
+                    REASON_NEEDS_REVIEW:
+                        "This reason tells the voter that an election officer will review the enrollment, so the rule must send it to a person.",
                     NO_COMPARED_FIELDS: "Choose at least one detail to compare with the registry.",
                     DUPLICATE_COMPARED_FIELD: "A compared detail is repeated.",
                     UNKNOWN_FIELD: "A rule uses a detail that is not compared.",

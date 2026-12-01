@@ -4862,6 +4862,8 @@ const tagalogTranslation: TranslationType = {
                         "Ang huling panuntunan ay maaaring magpadala ng mga pagpapatala sa isang tao o tanggihan ang mga ito, ngunit hindi aprubahan.",
                     MISSING_REASON: "Piliin kung ano ang sasabihin sa botante.",
                     UNEXPECTED_REASON: "Walang dahilan ang isang pag-apruba.",
+                    REASON_NEEDS_REVIEW:
+                        "Sinasabi ng dahilang ito sa botante na susuriin ng isang opisyal ng halalan ang pagpapatala, kaya dapat itong ipadala ng panuntunan sa isang tao.",
                     NO_COMPARED_FIELDS: "Pumili ng kahit isang detalyeng ihahambing sa talaan.",
                     DUPLICATE_COMPARED_FIELD: "May inihahambing na detalyeng inulit.",
                     UNKNOWN_FIELD: "May panuntunang gumagamit ng detalyeng hindi inihahambing.",

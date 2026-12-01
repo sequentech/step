@@ -4810,6 +4810,8 @@ const basqueTranslation: TranslationType = {
                         "Azken arauak izen-emateak pertsona bati bidali edo baztertu ditzake, baina ez onartu.",
                     MISSING_REASON: "Aukeratu bozkatzaileari zer esaten zaion.",
                     UNEXPECTED_REASON: "Onarpen batek ez du arrazoirik.",
+                    REASON_NEEDS_REVIEW:
+                        "Arrazoi honek bozkatzaileari esaten dio hauteskunde-funtzionario batek izen-ematea berrikusiko duela; beraz, arauak pertsona bati bidali behar dio.",
                     NO_COMPARED_FIELDS: "Aukeratu gutxienez datu bat erregistroarekin alderatzeko.",
                     DUPLICATE_COMPARED_FIELD: "Alderatutako datu bat errepikatuta dago.",
                     UNKNOWN_FIELD: "Arau batek alderatzen ez den datu bat erabiltzen du.",
