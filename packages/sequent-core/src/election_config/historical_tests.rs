@@ -889,6 +889,62 @@ fn historical_affiliation_ignores_only_blank_codes() {
     }
 }
 
+/// meta#15538: a party-list organization is the nominee itself, and the
+/// source leaves its NOMINATEDBY explicitly blank. Its candidate row carries
+/// the three MIRU affiliation keys present and empty, which MIRU's EML
+/// template renders without <Affiliation>; no party is made up. NULL, blank
+/// on another contest, resolved codes and unresolved codes are unchanged.
+#[test]
+fn a_party_list_organization_has_an_explicitly_empty_affiliation() {
+    let (sql, xlsx) = fixture();
+    let sql = String::from_utf8(sql).unwrap();
+    let party_list = sql.replace("'Example Seat'", "'PARTY LIST'");
+    let nomination = "'Example Candidate','C01','S01','PR01'";
+    let nominated = |source: &str, value: &str| {
+        let row = format!("'Example Candidate','C01','S01',{value}");
+        source.replace(nomination, &row)
+    };
+    let affiliation = |export: &Value, key: &str| {
+        let key = format!("miru:candidate-affiliation-{key}");
+        let annotations = &export["candidates"][0]["annotations"];
+        annotations[key.as_str()].clone()
+    };
+    let keys = ["id", "registered-name", "party"];
+
+    for blank in ["''", "'   '"] {
+        let source = nominated(&party_list, blank);
+        let export = built_export(source.as_bytes(), &xlsx);
+        for key in keys {
+            assert_eq!(affiliation(&export, key), json!(""), "{blank} {key}");
+        }
+    }
+    // NULL on the party-list contest, and blank on another contest: no
+    // affiliation keys, so a transmission package stays blocked for them.
+    for (source, value) in [(&party_list, "NULL"), (&sql, "''")] {
+        let source = nominated(source, value);
+        let export = built_export(source.as_bytes(), &xlsx);
+        for key in keys {
+            assert!(affiliation(&export, key).is_null(), "{value} {key}");
+        }
+    }
+    // A resolved code keeps its party, even on the party-list contest.
+    let export = built_export(party_list.as_bytes(), &xlsx);
+    assert_eq!(affiliation(&export, "id"), json!("PR01"));
+    assert_eq!(
+        affiliation(&export, "registered-name"),
+        json!("Example Party")
+    );
+    // A code without a party row is still refused.
+    let unknown = nominated(&party_list, "'UNKNOWN'");
+    let problem = refused_code(
+        unknown.as_bytes(),
+        &xlsx,
+        &reviewed(),
+        Code::DanglingReference,
+    );
+    assert!(problem.path.ends_with("candidate row 1 column NOMINATEDBY"));
+}
+
 #[test]
 fn historical_affiliation_uses_exact_registered_name_when_short_name_is_missing(
 ) {
