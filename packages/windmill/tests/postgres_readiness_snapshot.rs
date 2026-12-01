@@ -7,8 +7,14 @@
 
 #[path = "support/event_database.rs"]
 mod event_database;
+#[path = "support/member_keys.rs"]
+mod member_keys;
 #[path = "support/schema.rs"]
 mod schema;
+#[path = "support/signing.rs"]
+mod signing;
+#[path = "support/signing_actions.rs"]
+mod signing_actions;
 
 use chrono::{Duration, Utc};
 use deadpool_postgres::Transaction;
@@ -1684,4 +1690,217 @@ async fn a_design_review_needs_exactly_the_posts_approved_ballots_and_fails_clos
         missing.mismatches
     );
     tx.rollback().await.unwrap();
+}
+
+/// Starts (or runs) the Design Publish of `publication` as `who`.
+async fn design_gate(
+    w: &signing::World,
+    who: &windmill::services::signing::SigningCaller,
+    publication: Uuid,
+) -> windmill::services::signing::SigningResult<windmill::services::signing::guard::GuardOutcome> {
+    let mut client = w.pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let outcome = windmill::services::signing::actions::design::gate_design_publication(
+        &tx,
+        who,
+        &w.tenant.to_string(),
+        &w.event.to_string(),
+        &publication.to_string(),
+    )
+    .await;
+    tx.commit().await.unwrap();
+    outcome
+}
+
+/// A Post's Design Publish through the signing route, under Publish's rule
+/// (two signatures), signed by the Post's own officials with certificates
+/// and with server-held keys: another Post's signer can't sign it, the
+/// executed effect records the design once with its request, and the
+/// publication is still not published, so nothing votes with it.
+#[tokio::test]
+async fn a_posts_design_publish_is_signed_by_its_own_officials_and_never_activates_voting() {
+    use member_keys::{sign_server_held, signed_in, FakeKeys};
+    use sequent_core::ballot::{Enrollment, LockedDown};
+    use sequent_core::signing::{RequesterSigning, SigningAction, SigningRequestStatus};
+    use sequent_core::types::permissions::Permissions;
+    use signing::{at, caller, services, world, FakeVerifier};
+    use signing_actions::{signers, waiting_id, Dispatched};
+    use std::sync::Arc;
+    use windmill::services::signing::actions::{
+        executors, run_dispatched, NoSeal, ProductionEffects, RunOutcome,
+    };
+
+    for server_held in [false, true] {
+        let w = world(if server_held {
+            "design-held"
+        } else {
+            "design-p12"
+        })
+        .await;
+        // Design Publish has no rule of its own: it applies Publish's.
+        w.rule(
+            SigningAction::ApproveConfiguration,
+            2,
+            RequesterSigning::Allowed,
+            None,
+        )
+        .await;
+        let ids = FixtureIds {
+            tenant: w.tenant,
+            event: w.event,
+            election: w.post,
+            area: w.area,
+        };
+        let publication = {
+            let mut client = w.pool.get().await.unwrap();
+            let tx = client.transaction().await.unwrap();
+            // Generated before keys, then changed only by the schedule.
+            let (content, publication) = content_with_algorithm(
+                &tx,
+                ids,
+                DesignDigestAlgorithm::V2,
+                |style| {
+                    let presentation = style
+                        .election_event_presentation
+                        .get_or_insert_with(Default::default);
+                    presentation.enrollment = Some(Enrollment::ENABLED);
+                    presentation.locked_down = Some(LockedDown::LOCKED_DOWN);
+                },
+                false,
+            )
+            .await;
+            // The Post's own publication.
+            windmill::postgres::trusted_write(&tx).await.unwrap();
+            tx.execute(
+                "UPDATE sequent_backend.ballot_publication SET election_ids = ARRAY[$2]::uuid[] WHERE id = $1",
+                &[&publication, &w.post],
+            )
+            .await
+            .unwrap();
+            imported_manifest(&tx, ids, 1, content).await;
+            tx.commit().await.unwrap();
+            publication
+        };
+
+        // The Post's publisher starts it, for the Post, as not for voting.
+        let publisher = caller(
+            "board-member",
+            &[Permissions::PUBLISH_ELECTION_WRITE],
+            &[w.label.as_str()],
+        );
+        let id = waiting_id(design_gate(&w, &publisher, publication).await);
+        let request = w.request(id).await;
+        assert_eq!(request.action, SigningAction::PublishDesign);
+        assert_eq!(request.election_id, Some(w.post));
+        assert_eq!(request.subject["for_voting"], false);
+        assert_eq!(
+            request.subject["ballot_publication_id"],
+            publication.to_string()
+        );
+        // Asking again joins the same request.
+        assert_eq!(
+            waiting_id(design_gate(&w, &publisher, publication).await),
+            id
+        );
+
+        let dispatched = Dispatched::default();
+        let outsider = caller(
+            "other-signer",
+            &[SigningAction::PublishDesign.sign_permission()],
+            &["other-post"],
+        );
+        let last = if server_held {
+            let keys = FakeKeys::default();
+            let services = services(
+                FakeVerifier::knowing(&[]),
+                executors(Arc::new(dispatched.clone())),
+            );
+            // Another Post's configuration signer can't sign it.
+            assert!(sign_server_held(
+                &w,
+                &services,
+                &keys,
+                &outsider,
+                id,
+                signed_in(10, at(1)),
+                at(1)
+            )
+            .await
+            .is_err());
+            assert!(w.approvals(id).await.is_empty());
+            let mut last = None;
+            for (minute, user) in [(2, "maria"), (3, "jose")] {
+                last = Some(
+                    sign_server_held(
+                        &w,
+                        &services,
+                        &keys,
+                        &w.signer(user, SigningAction::PublishDesign),
+                        id,
+                        signed_in(10, at(minute)),
+                        at(minute),
+                    )
+                    .await
+                    .unwrap(),
+                );
+            }
+            last.unwrap()
+        } else {
+            let own = signers(&w, SigningAction::PublishDesign, 2, "sbei").await;
+            let services = services(
+                FakeVerifier::knowing(&own.iter().map(|(_, c)| c).collect::<Vec<_>>()),
+                executors(Arc::new(dispatched.clone())),
+            );
+            let mut last = None;
+            for (i, (signer, certificate)) in own.iter().enumerate() {
+                last = Some(
+                    w.sign(&services, signer, id, certificate, at(2 + i as u32))
+                        .await
+                        .unwrap(),
+                );
+            }
+            last.unwrap()
+        };
+        assert_eq!(last.count, 2);
+        assert_eq!(w.approvals(id).await.len(), 2);
+
+        // The signed effect runs once: the design is recorded, with its
+        // request, and the publication is still not published.
+        if last.status == SigningRequestStatus::Completed {
+            let tasks = dispatched.tasks();
+            assert_eq!(tasks.len(), 1);
+            let mut client = w.pool.get().await.unwrap();
+            match run_dispatched(
+                &mut client,
+                &ProductionEffects::default(),
+                &NoSeal,
+                &tasks[0],
+            )
+            .await
+            .unwrap()
+            {
+                RunOutcome::Executed(result) => {
+                    assert_eq!(result["design_published"], true);
+                    assert_eq!(result["for_voting"], false);
+                }
+                other => panic!("expected Design Publish to run, got {other:?}"),
+            }
+        }
+        assert_eq!(w.request(id).await.status, SigningRequestStatus::Executed);
+        let row = w
+            .pool
+            .get()
+            .await
+            .unwrap()
+            .query_one(
+                "SELECT design_published_at IS NOT NULL, design_signing_request_id, published_at IS NULL
+                 FROM sequent_backend.ballot_publication WHERE id = $1",
+                &[&publication],
+            )
+            .await
+            .unwrap();
+        assert!(row.get::<_, bool>(0), "design published");
+        assert_eq!(row.get::<_, Option<Uuid>>(1), Some(id));
+        assert!(row.get::<_, bool>(2), "never published for voting");
+    }
 }
