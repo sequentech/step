@@ -297,6 +297,48 @@ impl Client {
         Ok(())
     }
 
+    /// Deletes a database if the server has it, loaded or not, and fails if
+    /// the delete does. Unlike [`Self::delete_database`], a database left
+    /// unloaded by an earlier run that stopped before deleting it is still
+    /// deleted, so running this again finishes the job.
+    #[instrument]
+    pub async fn delete_database_if_exists(&mut self, database_name: &str) -> Result<()> {
+        let databases = self.list_databases().await?;
+        let Some(database) = databases
+            .get_ref()
+            .databases
+            .iter()
+            .find(|database| database.name == database_name)
+        else {
+            info!("database {database_name} is already deleted");
+            return Ok(());
+        };
+
+        if database.loaded {
+            let unload_db_request = self
+                .get_request(UnloadDatabaseRequest {
+                    database: database_name.to_string(),
+                })
+                .map_err(|err| anyhow!("Error generating the unload db request: {err:?}"))?;
+            self.client
+                .unload_database(unload_db_request)
+                .await
+                .map_err(|err| anyhow!("Error unloading the database, status = {err:?}"))?;
+        }
+
+        let delete_db_request = self
+            .get_request(DeleteDatabaseRequest {
+                database: database_name.to_string(),
+            })
+            .map_err(|err| anyhow!("Error generating the delete db request: {err:?}"))?;
+        self.client
+            .delete_database(delete_db_request)
+            .await
+            .map_err(|err| anyhow!("Error deleting the database, status = {err:?}"))?;
+        info!("database {database_name} deleted");
+        Ok(())
+    }
+
     pub async fn open_session(&mut self, database_name: &str) -> Result<()> {
         let open_session_request = Request::new(OpenSessionRequest {
             database_name: database_name.to_string(),
