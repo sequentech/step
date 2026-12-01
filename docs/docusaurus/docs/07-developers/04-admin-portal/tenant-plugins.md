@@ -134,6 +134,14 @@ can't name them (`plugin-not-found`). Only host code calls them, through
 the only request values a plan takes; the timezone is needed only when the
 scheduled events don't share one. Election names only change task titles.
 
+In the Admin Portal, **Projects → From configuration package** is shown to
+users with `projects-manage`. It uploads the signed ZIP as a private document
+(`document-upload`), previews what the import would change (new, updated,
+unchanged and removed tasks, and the tasks people added, which are kept), and
+imports only the previewed values. A `.ezip` is refused before upload. The
+screen calls the two actions above through `PluginHost.uploadDocument` and
+`PluginHost.packageSchedule`, never `execute`.
+
 | Scheduled events | Planning task |
 |---|---|
 | `START_`/`END_` of `LOCKDOWN_PERIOD`, `ENROLLMENT_PERIOD`, `READINESS_TEST`, `FINAL_TESTING`, `TEST_VOTING`, `VOTING_PERIOD`, per election | One task from the start to the end; a start or end alone is a milestone |

@@ -1,6 +1,7 @@
 /** @jest-environment jsdom */
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
+import "@testing-library/jest-dom"
 import React, {StrictMode} from "react"
 import {act, createEvent, fireEvent, render, screen, waitFor, within} from "@testing-library/react"
 import {RouterProvider, createMemoryRouter, useNavigate} from "react-router-dom"
@@ -184,13 +185,15 @@ const Menu = () => {
 const setup = (
     roles: string[] = permissions.manager,
     entries = ["/home", "/plugins/projects"],
-    index = 1
+    index = 1,
+    extra: Partial<PluginHost> = {}
 ) => {
     const server = new FakeServer()
     const host: PluginHost = {
         execute: <T,>(operation: string, data: Record<string, unknown>) =>
             server.execute(operation, data) as Promise<T>,
         can: (permission) => roles.includes(permission),
+        ...extra,
     }
     const router = createMemoryRouter(
         [
@@ -558,4 +561,30 @@ test("an import with errors cannot create a project", async () => {
         (screen.getByRole("button", {name: "projects.import.commit"}) as HTMLButtonElement).disabled
     ).toBe(true)
     expect(server.count(Operation.CommitImport)).toBe(0)
+})
+
+test("only managers see the configuration package import, and only when the host offers it", async () => {
+    const packageHost: Partial<PluginHost> = {
+        uploadDocument: jest.fn(),
+        packageSchedule: jest.fn() as unknown as PluginHost["packageSchedule"],
+    }
+    setup(permissions.manager, undefined, undefined, packageHost)
+    fireEvent.click(await screen.findByRole("button", {name: "projects.package.open"}))
+    expect(await screen.findByRole("dialog")).toHaveTextContent("projects.package.title")
+})
+
+test("editors get no configuration package button", async () => {
+    const packageHost: Partial<PluginHost> = {
+        uploadDocument: jest.fn(),
+        packageSchedule: jest.fn() as unknown as PluginHost["packageSchedule"],
+    }
+    setup(permissions.editor, undefined, undefined, packageHost)
+    await screen.findByRole("button", {name: "Launch"})
+    expect(screen.queryByRole("button", {name: "projects.package.open"})).not.toBeInTheDocument()
+})
+
+test("managers on a host without verified imports get no configuration package button", async () => {
+    setup(permissions.manager)
+    await screen.findByRole("button", {name: "Launch"})
+    expect(screen.queryByRole("button", {name: "projects.package.open"})).not.toBeInTheDocument()
 })

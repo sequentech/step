@@ -26,3 +26,27 @@ export const EXECUTE_PLUGIN = gql`
         }
     }
 `
+// The schedule, revision and digest come from the package's verified bytes on
+// the server; a request names the uploaded package and nothing it contains.
+export const PREVIEW_PROJECT_SCHEDULE_IMPORT = gql`
+    mutation PreviewProjectScheduleImport(
+        $document_id: String!
+        $name: String!
+        $timezone: String
+    ) {
+        preview_project_schedule_import(
+            document_id: $document_id
+            name: $name
+            timezone: $timezone
+        ) {
+            data
+        }
+    }
+`
+export const IMPORT_PROJECT_SCHEDULE = gql`
+    mutation ImportProjectSchedule($document_id: String!, $name: String!, $timezone: String) {
+        import_project_schedule(document_id: $document_id, name: $name, timezone: $timezone) {
+            data
+        }
+    }
+`

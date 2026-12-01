@@ -57,6 +57,8 @@ export const PluginRoute: React.FC = () => {
         () => ({
             can: (permission) => latest.current.can(permission),
             execute: (operation, data) => latest.current.execute(id ?? "", operation, data),
+            uploadDocument: (file) => latest.current.uploadDocument(file),
+            packageSchedule: (mode, request) => latest.current.packageSchedule(mode, request),
         }),
         [id]
     )

@@ -1200,6 +1200,51 @@ async fn schedule_imports_repeat_without_changes_per_tenant_and_leave_elections_
     assert_eq!(changed.len(), 2, "{changed:?}");
     assert!(changed.contains(&json!("Voting — election 6f1c1d9e")));
 
+    // People's planning on an imported task survives a reimport that moves
+    // its dates: only the schedule's own fields change.
+    let voting = record_versions(&db, a.tenant_id)
+        .await
+        .into_iter()
+        .find(|(_, _, data)| data["title"] == json!("Voting — election 6f1c1d9e"))
+        .unwrap();
+    let mut planned = voting.2.clone();
+    planned["status"] = json!("in_progress");
+    planned["notes"] = json!("Courier booked");
+    planned.as_object_mut().unwrap().remove("source");
+    execute(
+        &mut db,
+        &registry,
+        &a,
+        PROJECTS,
+        "save-task",
+        json!({
+            "project_id": imported["project"]["id"], "id": voting.0,
+            "expected_version": voting.1, "task": planned,
+        }),
+    )
+    .await
+    .unwrap();
+    let third = schedule("2028-05-11T18:00:00+08:00");
+    execute_host(
+        &mut db,
+        &registry,
+        &a,
+        "import-schedule",
+        schedule_import(3, 'e', &third),
+    )
+    .await
+    .unwrap();
+    let kept = record_versions(&db, a.tenant_id)
+        .await
+        .into_iter()
+        .find(|(id, _, _)| *id == voting.0)
+        .unwrap();
+    assert_eq!(kept.2["end"], json!("2028-05-11T18:00:00+08:00"));
+    assert_eq!(kept.2["status"], json!("in_progress"));
+    assert_eq!(kept.2["notes"], json!("Courier booked"));
+    assert_eq!(kept.2["source"], voting.2["source"]);
+    let after_second = record_versions(&db, a.tenant_id).await;
+
     // An invalid or stale import rolls back and writes nothing.
     let events = db.count("plugin_record_event", a.tenant_id).await;
     let bad = second.replace("END_VOTING_PERIOD", "OPEN_THE_POLLS");

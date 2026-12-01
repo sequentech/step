@@ -37,10 +37,27 @@ export interface TenantPlugin {
     version: number
     compatibility: Compatibility
 }
+export enum PackageScheduleMode {
+    Preview = "preview",
+    Import = "import",
+}
+/** Names an uploaded configuration package; never its schedule or source. */
+export interface PackageScheduleRequest {
+    document_id: string
+    name: string
+    timezone: string | null
+}
 /** What the host gives a plugin's screen: its own operations and the user's permissions. */
 export interface PluginHost {
     execute: <T>(operation: string, data: Record<string, unknown>) => Promise<T>
     can: (permission: string) => boolean
+    /** Uploads a private document for the tenant and returns its id. */
+    uploadDocument?: (file: File) => Promise<string>
+    /**
+     * Previews or imports the schedule of an uploaded configuration package. The
+     * server verifies the signed package and takes the schedule from it.
+     */
+    packageSchedule?: <T>(mode: PackageScheduleMode, request: PackageScheduleRequest) => Promise<T>
 }
 export interface PluginContribution {
     id: string

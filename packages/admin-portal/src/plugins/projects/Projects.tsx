@@ -36,6 +36,7 @@ import {
     formatDate,
 } from "./model"
 import {ImportProject, NewProjectMode} from "./ImportProject"
+import {PackageScheduleImport} from "./PackageScheduleImport"
 import {ProjectView} from "./ProjectView"
 
 const PAGE_SIZE = 1000
@@ -49,8 +50,11 @@ const ProjectList: React.FC<{host: PluginHost; onOpen: (id: string) => void}> = 
     const [error, setError] = useState("")
     const [state, setState] = useState(ProjectState.Active)
     const [dialog, setDialog] = useState<NewProjectMode | null>(null)
+    const [packageDialog, setPackageDialog] = useState(false)
     const canWrite = host.can(Permission.Write)
     const canManage = host.can(Permission.Manage)
+    // The server also requires projects-manage; the button only mirrors it.
+    const canPlanPackage = canManage && Boolean(host.packageSchedule && host.uploadDocument)
 
     const load = useCallback(async () => {
         setError("")
@@ -77,6 +81,15 @@ const ProjectList: React.FC<{host: PluginHost; onOpen: (id: string) => void}> = 
                     onClick={() => setDialog(NewProjectMode.Import)}
                 >
                     {t("projects.list.import")}
+                </Button>
+            )}
+            {canPlanPackage && (
+                <Button
+                    variant="outlined"
+                    startIcon={<UploadFileIcon />}
+                    onClick={() => setPackageDialog(true)}
+                >
+                    {t("projects.package.open")}
                 </Button>
             )}
             {canManage && (
@@ -234,6 +247,16 @@ const ProjectList: React.FC<{host: PluginHost; onOpen: (id: string) => void}> = 
                     onCreated={(project: Saved<Project>) => {
                         setDialog(null)
                         onOpen(project.id)
+                    }}
+                />
+            )}
+            {packageDialog && (
+                <PackageScheduleImport
+                    host={host}
+                    onClose={() => setPackageDialog(false)}
+                    onImported={(projectId) => {
+                        setPackageDialog(false)
+                        onOpen(projectId)
                     }}
                 />
             )}
