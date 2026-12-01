@@ -6195,6 +6195,10 @@ const englishTranslation = {
                 cancel: "Cancel",
                 save: "Save",
                 saved: "The signing rule was saved.",
+                signatureNeeded:
+                    "This change needs a signature first. Once it is signed, apply it here.",
+                applySigned: "Apply signed change",
+                notSignedYet: "The change isn't signed yet. Apply it once it is.",
                 savedShort_one:
                     "The signing rule was saved. {{posts}} can't reach the number yet: add a signer there.",
                 savedShort_other:

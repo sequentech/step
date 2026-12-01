@@ -3026,6 +3026,7 @@ type SigningPutRuleOutput {
     applies: String
     outcome_changes: jsonb
     signing_request: SigningRequestSummary
+    expected_revision: Int
 }
 
 type SigningEventInfoOutput {

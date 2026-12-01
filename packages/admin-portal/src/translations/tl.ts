@@ -5759,6 +5759,11 @@ const tagalogTranslation: TranslationType = {
                 cancel: "Kanselahin",
                 save: "I-save",
                 saved: "Na-save ang patakaran sa pagpirma.",
+                signatureNeeded:
+                    "Kailangan munang pirmahan ang pagbabagong ito. Kapag napirmahan na, ilapat ito dito.",
+                applySigned: "Ilapat ang napirmahang pagbabago",
+                notSignedYet:
+                    "Hindi pa napipirmahan ang pagbabago. Ilapat ito kapag napirmahan na.",
                 savedShort_one:
                     "Na-save ang patakaran sa pagpirma. Hindi pa maaabot ng {{posts}} ang bilang: magdagdag ng pumipirma doon.",
                 savedShort_other:

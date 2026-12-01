@@ -6106,6 +6106,10 @@ const spanishTranslation: TranslationType = {
                 cancel: "Cancelar",
                 save: "Guardar",
                 saved: "Se guardó la regla de firma.",
+                signatureNeeded:
+                    "Este cambio necesita antes una firma. Cuando esté firmado, aplícalo aquí.",
+                applySigned: "Aplicar el cambio firmado",
+                notSignedYet: "El cambio aún no está firmado. Aplícalo cuando lo esté.",
                 savedShort_one:
                     "Se guardó la regla de firma. {{posts}} aún no puede alcanzar el número: añada un firmante allí.",
                 savedShort_other:

@@ -308,6 +308,7 @@ export const SIGNING_PUT_RULE = gql`
         $expires_minutes: Int
         $roles: SigningRoleChangesInput
         $expected_revision: Int!
+        $signing_request_id: uuid
     ) {
         signingPutRule(
             election_event_id: $election_event_id
@@ -318,6 +319,7 @@ export const SIGNING_PUT_RULE = gql`
             expires_minutes: $expires_minutes
             roles: $roles
             expected_revision: $expected_revision
+            signing_request_id: $signing_request_id
         ) {
             revision
             cancelled
@@ -326,6 +328,13 @@ export const SIGNING_PUT_RULE = gql`
             warnings
             applies
             outcome_changes
+            signing_request {
+                id
+                code
+                required
+                expires_at
+            }
+            expected_revision
         }
     }
 `

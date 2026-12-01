@@ -27,6 +27,7 @@ import {
 import CloseIcon from "@mui/icons-material/Close"
 import type {IRole} from "@sequentech/ui-core"
 import {useTenantStore} from "@/providers/TenantContextProvider"
+import {useSignedAction} from "@/hooks/useSignedAction"
 import {actionDescription} from "@/components/signing/format"
 import {useEventPresentation} from "@/hooks/useZonedFormat"
 import {isSealAtClose} from "@/services/ballotBoxSealPolicy"
@@ -44,6 +45,7 @@ import {
 } from "@/lib/signing/types"
 import {
     SignaturesProblem,
+    SigningErrorCode,
     checkSignatures,
     draftChanged,
     draftOf,
@@ -53,6 +55,7 @@ import {
     rolesChanged,
     sortRolesByName,
     ruleInputOf,
+    signingError,
     type ISignaturesAccess,
     type IRuleDraft,
 } from "./signingSettings"
@@ -70,6 +73,21 @@ export interface IRuleDrawerProps {
     onClose: () => void
     onSaved: () => void
 }
+
+/**
+ * The settings-change request a save started (sequentech/meta#15516): it signs
+ * exactly this draft of the rule at this revision, and applies only with the
+ * revision it binds.
+ */
+interface ISignedChange {
+    requestId: string
+    expectedRevision: number
+    ruleRevision: number
+    draft: IRuleDraft
+}
+
+/** A refusal after which the request can't apply: the next save starts a new one. */
+const UNUSABLE = [SigningErrorCode.Conflict, SigningErrorCode.NotFound, SigningErrorCode.Forbidden]
 
 /** The value of the expiry select; the select can't hold null. */
 const NO_LIMIT = "none"
@@ -103,6 +121,8 @@ export const RuleDrawer: React.FC<IRuleDrawerProps> = ({
         hsmOnly && !readOnly ? {...initial, requirement: SigningRequirement.Required} : initial
     )
     const [saveError, setSaveError] = useState<string | null>(null)
+    const [signedChange, setSignedChange] = useState<ISignedChange | null>(null)
+    const openSigning = useSignedAction()
     const titleId = useId()
     const [putRule, {loading: saving}] = usePutRule()
     const {data: roleRecords} = useGetList<IRole & {id: string}>(
@@ -174,20 +194,51 @@ export const RuleDrawer: React.FC<IRuleDrawerProps> = ({
     const valid = !required || trustee || check.problem === null
     const waiting = capacity?.waiting ?? 0
 
+    // The started request applies only to the rule and draft it was started for.
+    const pending =
+        signedChange &&
+        signedChange.ruleRevision === rule.revision &&
+        !draftChanged(signedChange.draft, draft)
+            ? signedChange
+            : null
+
     const update = (change: Partial<IRuleDraft>) => {
         setSaveError(null)
+        setSignedChange(null)
         setDraft((current) => ({...current, ...change}))
     }
 
     const save = async () => {
         setSaveError(null)
         const input = ruleInputOf(electionEventId, rule, draft, initialRoles)
+        const variables = pending
+            ? {
+                  ...input,
+                  roles: input.roles ?? null,
+                  expected_revision: pending.expectedRevision,
+                  signing_request_id: pending.requestId,
+              }
+            : {...input, roles: input.roles ?? null, signing_request_id: null}
         let saved: ISaveSigningRuleOutput | undefined
         try {
-            const {data} = await putRule({variables: {...input, roles: input.roles ?? null}})
+            const {data} = await putRule({variables})
             saved = data?.signingPutRule
         } catch (error) {
-            setSaveError(writeErrorMessage(error, "signing.rule.saveError", {lockedDown}))
+            if (pending && UNUSABLE.includes(signingError(error).code)) setSignedChange(null)
+            const fallback = pending ? "signing.rule.notSignedYet" : "signing.rule.saveError"
+            setSaveError(writeErrorMessage(error, fallback, {lockedDown}))
+            return
+        }
+        // Nothing saved yet: the change waits for its signature, then applies with it.
+        const requestId = saved?.signing_request?.id
+        if (requestId) {
+            setSignedChange({
+                requestId,
+                expectedRevision: saved?.expected_revision ?? input.expected_revision,
+                ruleRevision: rule.revision,
+                draft,
+            })
+            openSigning(saved, {eventId: electionEventId})
             return
         }
         // With new roles, the server tells which Posts can't reach the number yet.
@@ -429,6 +480,10 @@ export const RuleDrawer: React.FC<IRuleDrawerProps> = ({
                     <Alert severity="info">{t("signing.pendingRequests", {count: waiting})}</Alert>
                 )}
 
+                {!readOnly && pending && (
+                    <Alert severity="info">{t("signing.rule.signatureNeeded")}</Alert>
+                )}
+
                 {saveError && <Alert severity="error">{saveError}</Alert>}
 
                 <Divider />
@@ -443,7 +498,7 @@ export const RuleDrawer: React.FC<IRuleDrawerProps> = ({
                                 disabled={!changed || !valid || saving}
                                 onClick={save}
                             >
-                                {t("signing.rule.save")}
+                                {t(pending ? "signing.rule.applySigned" : "signing.rule.save")}
                             </Button>
                         </>
                     )}

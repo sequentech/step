@@ -5680,6 +5680,11 @@ const dutchTranslation: TranslationType = {
                 cancel: "Annuleren",
                 save: "Opslaan",
                 saved: "De ondertekeningsregel is opgeslagen.",
+                signatureNeeded:
+                    "Deze wijziging moet eerst ondertekend worden. Pas haar hier toe zodra ze ondertekend is.",
+                applySigned: "Ondertekende wijziging toepassen",
+                notSignedYet:
+                    "De wijziging is nog niet ondertekend. Pas haar toe zodra ze ondertekend is.",
                 savedShort_one:
                     "De ondertekeningsregel is opgeslagen. {{posts}} kan het aantal nog niet halen: voeg daar een ondertekenaar toe.",
                 savedShort_other:

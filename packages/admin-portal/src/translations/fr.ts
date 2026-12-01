@@ -5706,6 +5706,11 @@ const frenchTranslation: TranslationType = {
                 cancel: "Annuler",
                 save: "Enregistrer",
                 saved: "La règle de signature a été enregistrée.",
+                signatureNeeded:
+                    "Cette modification doit d'abord être signée. Une fois signée, appliquez-la ici.",
+                applySigned: "Appliquer la modification signée",
+                notSignedYet:
+                    "La modification n'est pas encore signée. Appliquez-la une fois signée.",
                 savedShort_one:
                     "La règle de signature a été enregistrée. {{posts}} ne peut pas encore atteindre ce nombre : ajoutez-y un signataire.",
                 savedShort_other:

@@ -21,20 +21,21 @@ use super::guard::{guard, GuardOutcome, GuardRequest, RequestScope, SigningReque
 use super::log::{stage, LogStep, SystemOutcome};
 use super::operational_policy::OperationalSigningMode;
 use super::operational_quorum::has_operational_quorum;
-use super::requests::{read_request, relock, stage_request_step};
+use super::requests::{cancel_request, read_request, relock, stage_request_step};
 use super::rules::SaveRuleInput;
 use super::{action_title, log_scope, SigningCaller, SigningError, SigningResult};
 use crate::postgres::signing::{
-    get_signing_rule, list_signing_approvals, update_signing_request_status, upsert_signing_rule,
-    SigningRequestTransition,
+    find_unexecuted_signing_request, get_signing_rule, list_signing_approvals, lock_signing_event,
+    update_signing_request_status, upsert_signing_rule, SigningApprovalRow, SigningRequestRow,
+    SigningRequestTransition, SigningRuleRow,
 };
 use anyhow::Context;
 use chrono::Utc;
 use deadpool_postgres::Transaction;
 use electoral_log::messages::newtypes::SigningStatementKind;
 use sequent_core::signing::{
-    check_gate_floor, check_settings_approval, SettingsApproval, SettingsGateRefusal, SettingsUse,
-    SigningAction, SigningRule, SigningRuleChange,
+    check_gate_floor, check_settings_approval, CancelReason, SettingsApproval, SettingsGateRefusal,
+    SettingsUse, SigningAction, SigningRule, SigningRuleChange,
 };
 use serde_json::json;
 use tracing::instrument;
@@ -144,10 +145,180 @@ async fn ensure_gate_rule(
     Ok(())
 }
 
+/// A settings-change request, and the revision of the rule it binds: the
+/// change is applied with that revision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingsRequest {
+    pub summary: SigningRequestSummary,
+    pub expected_revision: i64,
+}
+
+/// The scope of the settings-change request for the rule of `action`: one
+/// waiting change per rule.
+fn request_scope(tenant_id: Uuid, election_event_id: Uuid, action: SigningAction) -> RequestScope {
+    RequestScope {
+        tenant_id,
+        election_event_id,
+        election_id: None,
+        area_id: None,
+        trustee_id: None,
+        subject_key: Some(action.to_string()),
+    }
+}
+
+/// Whether `row` is the gate's default rule as [`ensure_gate_rule`] saves
+/// it: its first revision, unchanged.
+fn is_saved_default_gate(row: &SigningRuleRow) -> bool {
+    let rule = SigningRule {
+        revision: 0,
+        ..row.rule.clone()
+    };
+    row.rule.revision == 1 && rule == SigningRule::default_for(GATE)
+}
+
+/// The change as a request binds it: made from the rule as it is now, so
+/// a request never signs a change that could not apply. The gate's
+/// default rule, saved by [`ensure_gate_rule`] and unchanged, is the rule
+/// an editor saw at revision 0: a first edit of the gate binds its saved
+/// revision instead of being stale.
+async fn bound_change(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: Uuid,
+    election_event_id: Uuid,
+    change: &SigningRuleChange,
+) -> SigningResult<SigningRuleChange> {
+    let current = get_signing_rule(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        change.action,
+    )
+    .await?;
+    let revision = current.as_ref().map_or(0, |row| row.rule.revision);
+    if revision == change.expected_revision {
+        return Ok(change.clone());
+    }
+    let default_gate = change.action == GATE
+        && change.expected_revision == 0
+        && current.as_ref().is_some_and(is_saved_default_gate);
+    if !default_gate {
+        return Err(refusal(SettingsGateRefusal::Stale));
+    }
+    Ok(SigningRuleChange {
+        expected_revision: revision,
+        ..change.clone()
+    })
+}
+
+/// A request's approvals, the gate's rule now, and the gate's decision.
+type CheckedUse = (Vec<SigningApprovalRow>, SigningRule, Result<(), SettingsGateRefusal>);
+
+/// Checks `request`, read under the event's signing lock, for applying
+/// `change` by `caller` now. The outer error is a failed read; the inner
+/// one the gate's refusal.
+async fn check_use(
+    hasura_transaction: &Transaction<'_>,
+    caller: &SigningCaller,
+    tenant_id: Uuid,
+    election_event_id: Uuid,
+    request: &SigningRequestRow,
+    change: &SigningRuleChange,
+) -> SigningResult<CheckedUse> {
+    let approvals =
+        list_signing_approvals(hasura_transaction, tenant_id, election_event_id, request.id)
+            .await?;
+    let gate_rule = get_signing_rule(hasura_transaction, tenant_id, election_event_id, GATE)
+        .await?
+        .map(|row| row.rule)
+        .unwrap_or_else(|| SigningRule::default_for(GATE));
+    let signers: Vec<String> = approvals
+        .iter()
+        .map(|approval| approval.user_id.clone())
+        .collect();
+    let tenant = tenant_id.to_string();
+    let event = election_event_id.to_string();
+    let request_tenant = request.tenant_id.to_string();
+    let request_event = request.election_event_id.to_string();
+    let checked = check_settings_approval(
+        &SettingsApproval {
+            tenant_id: &request_tenant,
+            election_event_id: &request_event,
+            action: request.action,
+            status: request.status,
+            subject: &request.subject,
+            requested_by: &request.requested_by,
+            rule_revision: request.rule_revision,
+            required: u16::try_from(request.required).unwrap_or(u16::MAX),
+            signers: &signers,
+            created_at: request.created_at,
+            expires_at: request.expires_at,
+        },
+        &SettingsUse {
+            gate: GATE,
+            tenant_id: &tenant,
+            election_event_id: &event,
+            caller: &caller.user_id,
+            change,
+            gate_rule: &gate_rule,
+            now: Utc::now(),
+        },
+    );
+    Ok((approvals, gate_rule, checked))
+}
+
+/// A signed request for this very change that can no longer apply it (too
+/// old, started under another gate rule, or someone else's) would be
+/// answered again on every retry: it is cancelled, so the retry starts a
+/// new one. A signed request for another change is the guard's to replace.
+async fn retire_unusable(
+    hasura_transaction: &Transaction<'_>,
+    caller: &SigningCaller,
+    tenant_id: Uuid,
+    election_event_id: Uuid,
+    change: &SigningRuleChange,
+) -> SigningResult<()> {
+    let scope = request_scope(tenant_id, election_event_id, change.action);
+    let Some(signed) = find_unexecuted_signing_request(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        GATE,
+        &scope.scope_key(),
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    if SigningRuleChange::from_subject(&signed.subject).as_ref() != Some(change) {
+        return Ok(());
+    }
+    let (_, _, checked) = check_use(
+        hasura_transaction,
+        caller,
+        tenant_id,
+        election_event_id,
+        &signed,
+        change,
+    )
+    .await?;
+    if checked.is_err() {
+        cancel_request(
+            hasura_transaction,
+            &signed,
+            CancelReason::Superseded,
+            caller.actor(),
+            None,
+        )
+        .await?;
+    }
+    Ok(())
+}
+
 /// Starts (or answers the one already started) the settings-change request
-/// for `change`. The caller holds `signing-rules-write`, and calls it
-/// before taking any other lock in the transaction. The gate is never off:
-/// if its rule would let the change through unsigned, it is refused.
+/// for `change`, bound to the rule as it is now. The caller holds
+/// `signing-rules-write` and calls it first in its transaction: it takes
+/// the event's signing lock. The gate is never off: if its rule would let
+/// the change through unsigned, it is refused.
 #[instrument(skip(hasura_transaction, change), err)]
 pub async fn request(
     hasura_transaction: &Transaction<'_>,
@@ -155,22 +326,24 @@ pub async fn request(
     tenant_id: Uuid,
     election_event_id: Uuid,
     change: &SigningRuleChange,
-) -> SigningResult<SigningRequestSummary> {
+) -> SigningResult<SettingsRequest> {
+    lock_signing_event(hasura_transaction, tenant_id, election_event_id).await?;
     ensure_gate_rule(hasura_transaction, caller, tenant_id, election_event_id).await?;
+    let change = bound_change(hasura_transaction, tenant_id, election_event_id, change).await?;
+    retire_unusable(
+        hasura_transaction,
+        caller,
+        tenant_id,
+        election_event_id,
+        &change,
+    )
+    .await?;
     let outcome = guard(
         hasura_transaction,
         caller,
         &GuardRequest {
             action: GATE,
-            scope: RequestScope {
-                tenant_id,
-                election_event_id,
-                election_id: None,
-                area_id: None,
-                trustee_id: None,
-                // One waiting change per rule.
-                subject_key: Some(change.action.to_string()),
-            },
+            scope: request_scope(tenant_id, election_event_id, change.action),
             subject: change.subject(),
             document: None,
             config_revision: None,
@@ -178,7 +351,10 @@ pub async fn request(
     )
     .await?;
     match outcome {
-        GuardOutcome::SigningRequired(summary) => Ok(summary),
+        GuardOutcome::SigningRequired(summary) => Ok(SettingsRequest {
+            summary,
+            expected_revision: change.expected_revision,
+        }),
         GuardOutcome::Proceed => Err(refusal(SettingsGateRefusal::GateDisabled)),
     }
 }
@@ -204,46 +380,16 @@ pub async fn consume(
         .await
         .context("Operational signing policy unavailable")?;
     let request = relock(hasura_transaction, &found).await?;
-    let approvals =
-        list_signing_approvals(hasura_transaction, tenant_id, election_event_id, request.id)
-            .await?;
-    let gate_rule = get_signing_rule(hasura_transaction, tenant_id, election_event_id, GATE)
-        .await?
-        .map(|row| row.rule)
-        .unwrap_or_else(|| SigningRule::default_for(GATE));
-    let signers: Vec<String> = approvals
-        .iter()
-        .map(|approval| approval.user_id.clone())
-        .collect();
-    let tenant = tenant_id.to_string();
-    let event = election_event_id.to_string();
-    let request_tenant = request.tenant_id.to_string();
-    let request_event = request.election_event_id.to_string();
-    check_settings_approval(
-        &SettingsApproval {
-            tenant_id: &request_tenant,
-            election_event_id: &request_event,
-            action: request.action,
-            status: request.status,
-            subject: &request.subject,
-            requested_by: &request.requested_by,
-            rule_revision: request.rule_revision,
-            required: u16::try_from(request.required).unwrap_or(u16::MAX),
-            signers: &signers,
-            created_at: request.created_at,
-            expires_at: request.expires_at,
-        },
-        &SettingsUse {
-            gate: GATE,
-            tenant_id: &tenant,
-            election_event_id: &event,
-            caller: &caller.user_id,
-            change,
-            gate_rule: &gate_rule,
-            now: Utc::now(),
-        },
+    let (approvals, gate_rule, checked) = check_use(
+        hasura_transaction,
+        caller,
+        tenant_id,
+        election_event_id,
+        &request,
+        change,
     )
-    .map_err(refusal)?;
+    .await?;
+    checked.map_err(refusal)?;
     // The rule the change was made from is still the rule now: the signed
     // revision, read under the event's signing lock the caller holds.
     let target_revision = get_signing_rule(

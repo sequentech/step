@@ -5642,6 +5642,10 @@ const basqueTranslation: TranslationType = {
                 cancel: "Ezeztatu",
                 save: "Gorde",
                 saved: "Sinadura-araua gorde da.",
+                signatureNeeded:
+                    "Aldaketa honek sinadura bat behar du lehenik. Sinatuta dagoenean, aplikatu hemen.",
+                applySigned: "Aplikatu sinatutako aldaketa",
+                notSignedYet: "Aldaketa ez dago oraindik sinatuta. Aplikatu sinatuta dagoenean.",
                 savedShort_one:
                     "Sinadura-araua gorde da. {{posts}} ezin da oraindik kopurura iritsi: gehitu sinatzaile bat bertan.",
                 savedShort_other:

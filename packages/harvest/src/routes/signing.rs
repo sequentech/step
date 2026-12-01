@@ -654,6 +654,10 @@ pub struct SaveRuleReply {
     saved: Option<SaveRuleOutcome>,
     #[serde(skip_serializing_if = "Option::is_none")]
     signing_request: Option<SigningRequestSummary>,
+    /// The rule revision the request binds; the change is sent again with
+    /// it and the request's id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expected_revision: Option<i64>,
 }
 
 #[instrument(skip(claims, services))]
@@ -704,7 +708,7 @@ pub async fn save_signing_rule(
         let hasura_transaction =
             hasura_client.transaction().await.map_err(internal)?;
         audit::act_for(&hasura_transaction, &claims).await?;
-        let summary = settings_gate::request(
+        let started = settings_gate::request(
             &hasura_transaction,
             &caller,
             tenant_id,
@@ -718,7 +722,8 @@ pub async fn save_signing_rule(
         kick_audit_log_outbox();
         return Ok(Json(SaveRuleReply {
             saved: None,
-            signing_request: Some(summary),
+            signing_request: Some(started.summary),
+            expected_revision: Some(started.expected_revision),
         }));
     };
     if changes_roles {
@@ -755,6 +760,7 @@ pub async fn save_signing_rule(
     Ok(Json(SaveRuleReply {
         saved: Some(saved.outcome),
         signing_request: None,
+        expected_revision: None,
     }))
 }
 
