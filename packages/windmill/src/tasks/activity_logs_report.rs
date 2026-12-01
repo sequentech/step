@@ -270,7 +270,7 @@ mod tests {
             ));
         }
         // It is generated without a report, so it is written once.
-        assert_eq!(generation_copies(None), 1);
+        assert_eq!(generation_copies(None, &ReportType::ACTIVITY_LOGS), 1);
     }
 }
 

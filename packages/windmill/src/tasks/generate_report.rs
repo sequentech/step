@@ -320,7 +320,10 @@ mod tests {
             generated.output_formats(Some(&report)).unwrap(),
             vec![OutputFormat::Pdf, OutputFormat::Csv, OutputFormat::Sql]
         );
-        assert_eq!(generation_copies(Some(&report)), 7);
+        assert_eq!(
+            generation_copies(Some(&report), &ReportType::ACTIVITY_LOGS),
+            7
+        );
         assert_eq!(generated.requested_by(), Some("admin".to_string()));
 
         let unset = Report {
@@ -333,7 +336,10 @@ mod tests {
             generated.output_formats(Some(&unset)).unwrap(),
             vec![OutputFormat::Pdf]
         );
-        assert_eq!(generation_copies(Some(&unset)), 1);
+        assert_eq!(
+            generation_copies(Some(&unset), &ReportType::ACTIVITY_LOGS),
+            1
+        );
     }
 
     #[test]

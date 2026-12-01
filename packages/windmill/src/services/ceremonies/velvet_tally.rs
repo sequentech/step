@@ -539,6 +539,12 @@ fn tally_report_type(tally_type: &TallyType) -> ReportType {
     }
 }
 
+/// The copies a tally prints its reports in: the report's own, or its
+/// type's default when no report sets them.
+fn tally_copies(configured: Option<u32>, report_type: &ReportType) -> Option<u32> {
+    Some(configured.unwrap_or_else(|| report_type.default_copies()))
+}
+
 /// The stamp as Velvet's execution annotations carry it.
 fn stamp_annotations(stamp: &ConfigurationStamp) -> HashMap<String, String> {
     configuration_annotations(stamp)
@@ -1017,14 +1023,18 @@ pub async fn run_velvet_tally(
     )
     .await?;
     // The copies its reports are printed in are the report's: the Reports
-    // step set them.
-    let copies = get_report_copies(
-        hasura_transaction,
-        &election_event.tenant_id,
-        &election_event.id,
-        &tally_report_type(&tally_type),
-    )
-    .await?;
+    // step set them. A report that sets none prints its type's default.
+    let report_type = tally_report_type(&tally_type);
+    let copies = tally_copies(
+        get_report_copies(
+            hasura_transaction,
+            &election_event.tenant_id,
+            &election_event.id,
+            &report_type,
+        )
+        .await?,
+        &report_type,
+    );
 
     let basic_areas: Vec<TreeNodeArea> = areas.into_iter().map(|area| area.into()).collect();
     // map<(area_id,contest_id), tally_sheet>
@@ -1080,6 +1090,20 @@ mod tests {
     use super::*;
     use sequent_core::ballot_codec::vec::encode_vec_to_array;
     use velvet::pipes::pipe_inputs::MALFORMED_PLAINTEXT_LINE;
+
+    /// Both tallies print ten copies unless a report sets its own.
+    #[test]
+    fn a_tally_prints_its_reports_copies_or_ten() {
+        for tally_type in [
+            TallyType::INITIALIZATION_REPORT,
+            TallyType::ELECTORAL_RESULTS,
+        ] {
+            let report_type = tally_report_type(&tally_type);
+            assert_eq!(tally_copies(None, &report_type), Some(10));
+            assert_eq!(tally_copies(Some(1), &report_type), Some(1));
+            assert_eq!(tally_copies(Some(4), &report_type), Some(4));
+        }
+    }
 
     /// A plaintext that does not decode still takes its place in the ballots
     /// file, so the file keeps one line per decrypted plaintext.

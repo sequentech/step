@@ -188,10 +188,12 @@ pub fn items_per_report(configured: Option<usize>) -> i64 {
         .max(1)
 }
 
-/// The copies a generation prints: those of its report, and one for a
-/// generation that has no report, such as an export.
-pub fn generation_copies(report: Option<&Report>) -> u32 {
-    report.map(Report::copy_count).unwrap_or(1)
+/// The copies a generation prints: those of its report, or its type's
+/// default when the report sets none or there is no report.
+pub fn generation_copies(report: Option<&Report>, report_type: &ReportType) -> u32 {
+    report
+        .map(Report::copy_count)
+        .unwrap_or_else(|| report_type.default_copies())
 }
 
 /// Trait that defines the behavior for rendering templates
@@ -922,7 +924,7 @@ pub trait TemplateRenderer: Debug {
             error
         })?;
         let formats = generation_formats_in(&generate_mode, formats);
-        let copies = generation_copies(report.as_ref());
+        let copies = generation_copies(report.as_ref(), &self.get_report_type());
 
         let contains_voter_secrets =
             generate_mode == GenerateReportMode::REAL && !declared_secret_names.is_empty();
@@ -1700,15 +1702,26 @@ mod copies_and_formats_tests {
     }
 
     #[test]
-    fn a_generation_prints_the_copies_of_its_report_and_one_without_a_report() {
-        let mut seven = report(&ReportType::ELECTORAL_RESULTS, None);
+    fn a_generation_prints_the_copies_of_its_report_or_its_types_default() {
+        let returns = ReportType::ELECTORAL_RESULTS;
+        let mut seven = report(&returns, None);
         seven.copies = Some(7);
-        assert_eq!(generation_copies(Some(&seven)), 7);
+        assert_eq!(generation_copies(Some(&seven), &returns), 7);
+        let mut one = report(&returns, None);
+        one.copies = Some(1);
+        assert_eq!(generation_copies(Some(&one), &returns), 1);
         assert_eq!(
-            generation_copies(Some(&report(&ReportType::ELECTORAL_RESULTS, None))),
-            1
+            generation_copies(Some(&report(&returns, None)), &returns),
+            10
         );
-        assert_eq!(generation_copies(None), 1);
+        assert_eq!(generation_copies(None, &returns), 10);
+        assert_eq!(
+            generation_copies(None, &ReportType::INITIALIZATION_REPORT),
+            10
+        );
+        let logs = ReportType::ACTIVITY_LOGS;
+        assert_eq!(generation_copies(Some(&report(&logs, None)), &logs), 1);
+        assert_eq!(generation_copies(None, &logs), 1);
     }
 
     #[test]

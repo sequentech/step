@@ -77,7 +77,8 @@ pub struct Report {
     pub cron_config: Option<ReportCronConfig>,
     pub created_at: DateTime<Utc>,
     pub permission_label: Option<Vec<String>>,
-    /// How many copies each generation prints. Absent means one.
+    /// How many copies each generation prints. Absent means the type's
+    /// default, `ReportType::default_copies`.
     #[serde(default)]
     pub copies: Option<u32>,
     /// The formats each generation writes. Absent means the platform's
@@ -179,6 +180,24 @@ impl ReportType {
         }
     }
 
+    /// The copies a report of this type prints when its row sets none:
+    /// COMELEC's ten of the initialization report and of the election
+    /// returns, and one of every other report. A row's own copies win.
+    pub fn default_copies(&self) -> u32 {
+        match self {
+            ReportType::INITIALIZATION_REPORT
+            | ReportType::ELECTORAL_RESULTS => 10,
+            ReportType::PARTICIPATION_REPORT
+            | ReportType::ACTIVITY_LOGS
+            | ReportType::BALLOT_IMAGES
+            | ReportType::BALLOT_RECEIPT
+            | ReportType::MANUAL_VERIFICATION
+            | ReportType::CREDENTIALS
+            | ReportType::TRANSMISSION_REPORT
+            | ReportType::OV_WHO_VOTED => 1,
+        }
+    }
+
     /// The formats a generation of this report writes itself. The election
     /// returns' XML is not one of them: the transmission package writes it.
     pub fn generated_formats(&self) -> Vec<ReportFormat> {
@@ -256,10 +275,16 @@ impl ReportFormat {
 }
 
 impl Report {
-    /// How many copies each generation prints: one unless the report says
-    /// more.
+    /// How many copies each generation prints: the report's own, or its
+    /// type's default when it sets none.
     pub fn copy_count(&self) -> u32 {
-        self.copies.unwrap_or(1).max(1)
+        self.copies
+            .unwrap_or_else(|| {
+                ReportType::from_str(&self.report_type)
+                    .map(|kind| kind.default_copies())
+                    .unwrap_or(1)
+            })
+            .max(1)
     }
 }
 
@@ -316,6 +341,53 @@ mod tests {
             ReportType::TRANSMISSION_REPORT.formats(),
             &[ReportFormat::Pdf]
         );
+    }
+
+    fn report_of(report_type: &str, copies: Option<u32>) -> Report {
+        Report {
+            id: "report".to_string(),
+            election_event_id: "event".to_string(),
+            tenant_id: "tenant".to_string(),
+            election_id: None,
+            report_type: report_type.to_string(),
+            template_alias: None,
+            encryption_policy: EReportEncryption::Unencrypted,
+            cron_config: None,
+            created_at: Utc::now(),
+            permission_label: None,
+            copies,
+            output_formats: None,
+        }
+    }
+
+    #[test]
+    fn the_initialization_report_and_the_returns_print_ten_copies_by_default() {
+        for kind in ReportType::ALL {
+            let expected = match kind {
+                ReportType::INITIALIZATION_REPORT
+                | ReportType::ELECTORAL_RESULTS => 10,
+                _ => 1,
+            };
+            assert_eq!(kind.default_copies(), expected, "{kind}");
+            assert_eq!(
+                report_of(&kind.to_string(), None).copy_count(),
+                expected,
+                "{kind}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_report_that_sets_its_copies_prints_those() {
+        for kind in [
+            ReportType::INITIALIZATION_REPORT,
+            ReportType::ELECTORAL_RESULTS,
+            ReportType::ACTIVITY_LOGS,
+        ] {
+            assert_eq!(report_of(&kind.to_string(), Some(1)).copy_count(), 1);
+            assert_eq!(report_of(&kind.to_string(), Some(3)).copy_count(), 3);
+        }
+        assert_eq!(report_of("NOT_A_REPORT_TYPE", None).copy_count(), 1);
     }
 
     #[test]
@@ -439,7 +511,7 @@ mod tests {
     }
 
     #[test]
-    fn a_report_prints_one_copy_unless_it_says_more() {
+    fn a_report_prints_its_types_default_unless_it_says_otherwise() {
         let mut report: Report = serde_json::from_value(serde_json::json!({
             "id": "r",
             "election_event_id": "e",
@@ -453,8 +525,10 @@ mod tests {
             "permission_label": null
         }))
         .unwrap();
-        assert_eq!(report.copy_count(), 1);
+        assert_eq!(report.copy_count(), 10);
         report.copies = Some(0);
+        assert_eq!(report.copy_count(), 1);
+        report.copies = Some(1);
         assert_eq!(report.copy_count(), 1);
         report.copies = Some(7);
         assert_eq!(report.copy_count(), 7);
