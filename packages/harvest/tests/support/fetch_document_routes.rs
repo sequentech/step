@@ -11,6 +11,7 @@ use crate::test_claims::Claims;
 use rocket::http::Status;
 use sequent_core::types::permissions::Permissions;
 use serde_json::{json, Value};
+use windmill::postgres::rendered_document_source;
 
 fn reader(event: &Event, permissions: &[Permissions]) -> Claims {
     Claims::new(&event.tenant_id, "document-reader").roles(permissions)
@@ -660,4 +661,264 @@ async fn a_receipt_a_posts_results_list_is_still_not_found() {
         assert_eq!(status, Status::NotFound, "{labels:?}: {body}");
         assert_eq!(body["message"], "Document not found");
     }
+}
+
+// A PDF rendered from a Post's report is a document of that Post. The
+// render worker records the report a PDF was rendered from in a row only
+// the server writes, committed with the PDF. These tests queue a render
+// through the route, then write what the worker writes for that task: the
+// PDF's document row in the task's event, and its source through the
+// worker's own function. Every row is a synthetic fixture.
+
+/// An HTML report of a tally of `election_id`, as the tally stores it: the
+/// results of the tally session's execution list it. Returns the report and
+/// the tally session.
+async fn tally_report(
+    services: &Services,
+    event: &Event,
+    election_id: &str,
+) -> (String, String) {
+    let session = event
+        .tally_session(&services.hasura, &[election_id.to_string()], "SUCCESS")
+        .await;
+    let html = event
+        .document(&services.hasura, "report.html", "text/html", Some(10))
+        .await;
+    let results = event.results_event(&services.hasura, json!({})).await;
+    event
+        .results_election(
+            &services.hasura,
+            &results,
+            election_id,
+            json!({"html": html}),
+        )
+        .await;
+    rows::execute(
+        &services.hasura,
+        "UPDATE sequent_backend.tally_session_execution
+         SET results_event_id = $2
+         WHERE tally_session_id = $1",
+        &[&uuid_of(&session), &uuid_of(&results)],
+    )
+    .await;
+    (html, session)
+}
+
+/// Renders `body` as an admin holding `labels`, then completes the queued
+/// task as the render worker does. Returns the PDF's document id.
+async fn render_and_complete(
+    services: &Services,
+    event: &Event,
+    labels: &[&str],
+    body: Value,
+) -> String {
+    let client = services.client().await;
+    let (status, answer) = json(
+        post(
+            &client,
+            "/render-document-pdf",
+            &Claims::new(&event.tenant_id, "report-renderer")
+                .roles(&[Permissions::REPORT_READ])
+                .permission_labels(labels),
+            &body,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, Status::Ok, "{answer}");
+    let sent = services.tasks.sent();
+    let kwargs = &sent.last().expect("a queued render").kwargs;
+    let pdf = kwargs["output_document_id"].as_str().expect("an output id");
+    assert_eq!(answer["document_id"], pdf);
+    // The task names the report's own event, whatever the request sent.
+    let event_id = kwargs["election_event_id"].as_str().expect("an event");
+    assert_eq!(event_id, event.election_event_id);
+    rows::execute(
+        &services.hasura,
+        "INSERT INTO sequent_backend.document
+            (id, tenant_id, election_event_id, name, media_type, size)
+         VALUES ($1, $2, $3, 'report.pdf', 'application/pdf', 10)",
+        &[&uuid_of(pdf), &uuid_of(&event.tenant_id), &uuid_of(event_id)],
+    )
+    .await;
+    let mut db = services.hasura.get().await.expect("a connection");
+    let tx = db.transaction().await.expect("a transaction");
+    rendered_document_source::record_rendered_document_source(
+        &tx,
+        &event.tenant_id,
+        event_id,
+        pdf,
+        kwargs["document_id"].as_str().expect("a source"),
+        kwargs["tally_session_id"].as_str(),
+    )
+    .await
+    .expect("the PDF's source is recorded");
+    tx.commit().await.expect("the render commits");
+    pdf.to_string()
+}
+
+#[rocket::async_test]
+async fn a_pdf_rendered_from_a_posts_report_is_fetched_only_within_its_post() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let north = event.labelled_election(&services.hasura, "north").await;
+    event.labelled_election(&services.hasura, "south").await;
+    let (html, session) = tally_report(&services, &event, &north).await;
+
+    let in_tally = render_and_complete(
+        &services,
+        &event,
+        &["north"],
+        json!({
+            "document_id": html,
+            "election_event_id": event.election_event_id,
+            "tally_session_id": session,
+        }),
+    )
+    .await;
+    // Leaving the event and the tally out does not leave the Post out.
+    let bare = render_and_complete(
+        &services,
+        &event,
+        &["north"],
+        json!({"document_id": html}),
+    )
+    .await;
+
+    for pdf in [&in_tally, &bare] {
+        assert_north_only(&services, &event, pdf).await;
+    }
+}
+
+/// The PDF keeps the Posts its report had when it was rendered, once the
+/// report and the rows that listed it are gone.
+#[rocket::async_test]
+async fn a_rendered_pdf_keeps_its_post_once_its_report_is_gone() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let north = event.labelled_election(&services.hasura, "north").await;
+    event.labelled_election(&services.hasura, "south").await;
+    let (html, session) = tally_report(&services, &event, &north).await;
+    let pdf = render_and_complete(
+        &services,
+        &event,
+        &["north"],
+        json!({"document_id": html, "tally_session_id": session}),
+    )
+    .await;
+
+    rows::execute(
+        &services.hasura,
+        "DELETE FROM sequent_backend.results_election
+         WHERE election_id = $1",
+        &[&uuid_of(&north)],
+    )
+    .await;
+    rows::execute(
+        &services.hasura,
+        "DELETE FROM sequent_backend.document WHERE id = $1",
+        &[&uuid_of(&html)],
+    )
+    .await;
+
+    assert_north_only(&services, &event, &pdf).await;
+}
+
+/// A rendered PDF whose media type is edited to HTML and rendered again
+/// gives a PDF that keeps the first report's Post.
+#[rocket::async_test]
+async fn a_pdf_rendered_from_a_rendered_pdf_keeps_the_reports_post() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let north = event.labelled_election(&services.hasura, "north").await;
+    event.labelled_election(&services.hasura, "south").await;
+    let (html, _) = tally_report(&services, &event, &north).await;
+    let first = render_and_complete(
+        &services,
+        &event,
+        &["north"],
+        json!({"document_id": html}),
+    )
+    .await;
+    rows::execute(
+        &services.hasura,
+        "UPDATE sequent_backend.document SET media_type = 'text/html'
+         WHERE id = $1",
+        &[&uuid_of(&first)],
+    )
+    .await;
+    let second = render_and_complete(
+        &services,
+        &event,
+        &["north"],
+        json!({"document_id": first}),
+    )
+    .await;
+    rows::execute(
+        &services.hasura,
+        "DELETE FROM sequent_backend.results_election
+         WHERE election_id = $1",
+        &[&uuid_of(&north)],
+    )
+    .await;
+
+    assert_north_only(&services, &event, &second).await;
+}
+
+/// The PDF of an unlabelled Post's report, and of a report no Post lists,
+/// stays available to every admin, as its report is.
+#[rocket::async_test]
+async fn a_pdf_of_an_unlabelled_posts_report_stays_available_to_every_admin() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let open = event.election(&services.hasura).await;
+    event.labelled_election(&services.hasura, "north").await;
+    let (html, session) = tally_report(&services, &event, &open).await;
+    let unlisted = event
+        .document(&services.hasura, "report.html", "text/html", Some(10))
+        .await;
+
+    for body in [
+        json!({"document_id": html, "tally_session_id": session}),
+        json!({"document_id": unlisted}),
+    ] {
+        let pdf = render_and_complete(&services, &event, &[], body).await;
+        assert_open_to_all(&services, &event, &pdf).await;
+    }
+}
+
+/// A PDF's source is recorded only within the PDF's own event.
+#[rocket::async_test]
+async fn a_rendered_pdfs_source_is_recorded_only_within_its_event() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let other = rows::event_of(&services.hasura, &event.tenant_id).await;
+    let north = other.labelled_election(&services.hasura, "north").await;
+    let (html, _) = tally_report(&services, &other, &north).await;
+    let pdf = event
+        .document(&services.hasura, "report.pdf", "application/pdf", None)
+        .await;
+
+    let mut db = services.hasura.get().await.expect("a connection");
+    let tx = db.transaction().await.expect("a transaction");
+    let recorded = rendered_document_source::record_rendered_document_source(
+        &tx,
+        &event.tenant_id,
+        &event.election_event_id,
+        &pdf,
+        &html,
+        None,
+    )
+    .await;
+    assert!(recorded.is_err(), "{recorded:?}");
+    drop(tx);
+
+    let links = rows::query(
+        &services.hasura,
+        "SELECT 1 FROM sequent_backend.rendered_document_source
+         WHERE document_id = $1",
+        &[&uuid_of(&pdf)],
+    )
+    .await;
+    assert!(links.is_empty());
 }

@@ -39,8 +39,56 @@ fn render_request(event: &Event, document_id: &str) -> Value {
     json!({
         "document_id": document_id,
         "election_event_id": event.election_event_id,
-        "tally_session_id": "tally-session",
     })
+}
+
+/// A render of `document_id` with the PDF options of `tally_session_id`.
+fn render_request_in(
+    event: &Event,
+    document_id: &str,
+    tally_session_id: &str,
+) -> Value {
+    json!({
+        "document_id": document_id,
+        "election_event_id": event.election_event_id,
+        "tally_session_id": tally_session_id,
+    })
+}
+
+fn uuid_of(id: &str) -> uuid::Uuid {
+    uuid::Uuid::parse_str(id).expect("fixture ids are UUIDs")
+}
+
+/// An HTML report of a tally of `election_id`, as the tally stores it: the
+/// results of the tally session's execution list it. Returns the report and
+/// the tally session.
+async fn tally_html(
+    services: &Services,
+    event: &Event,
+    election_id: &str,
+) -> (String, String) {
+    let session = event
+        .tally_session(&services.hasura, &[election_id.to_string()], "SUCCESS")
+        .await;
+    let html = html_document(services, event).await;
+    let results = event.results_event(&services.hasura, json!({})).await;
+    event
+        .results_election(
+            &services.hasura,
+            &results,
+            election_id,
+            json!({"html": html}),
+        )
+        .await;
+    rows::execute(
+        &services.hasura,
+        "UPDATE sequent_backend.tally_session_execution
+         SET results_event_id = $2
+         WHERE tally_session_id = $1",
+        &[&uuid_of(&session), &uuid_of(&results)],
+    )
+    .await;
+    (html, session)
 }
 
 #[rocket::async_test]
@@ -48,14 +96,15 @@ async fn rendering_an_html_document_queues_its_pdf_behind_a_task_row() {
     let services = Services::on_test_database().await;
     let client = services.client().await;
     let event = rows::event(&services.hasura).await;
-    let document_id = html_document(&services, &event).await;
+    let election = event.election(&services.hasura).await;
+    let (document_id, session) = tally_html(&services, &event, &election).await;
 
     let (status, body) = json(
         post(
             &client,
             "/render-document-pdf",
             &reader(&event, &[Permissions::REPORT_READ]),
-            &render_request(&event, &document_id),
+            &render_request_in(&event, &document_id, &session),
         )
         .await,
     )
@@ -83,7 +132,110 @@ async fn rendering_an_html_document_queues_its_pdf_behind_a_task_row() {
     assert_ne!(body["document_id"], document_id.as_str());
     assert_eq!(kwargs["task_execution"]["id"], tasks[0].id.as_str());
     assert_eq!(kwargs["executer_username"], USERNAME);
-    assert_eq!(kwargs["tally_session_id"], "tally-session");
+    // The PDF uses the options of its report's own tally, in its event.
+    assert_eq!(kwargs["tally_session_id"], session.as_str());
+    assert_eq!(kwargs["election_event_id"], event.election_event_id.as_str());
+}
+
+// A render uses a tally's PDF options only when that tally is the report's
+// own, read from the rows the tally wrote, never from the request: any
+// other tally session is refused before a task row is written or a task is
+// sent, as /generate-transmission-report refuses a tally session that does
+// not count its election.
+
+#[rocket::async_test]
+async fn a_render_with_a_tally_session_that_is_not_the_reports_is_refused() {
+    let services = Services::on_test_database().await;
+    let client = services.client().await;
+    let event = rows::event(&services.hasura).await;
+    let first = event.election(&services.hasura).await;
+    let second = event.election(&services.hasura).await;
+    let (html, _) = tally_html(&services, &event, &first).await;
+    let (_, other_session) = tally_html(&services, &event, &second).await;
+    let unlisted = html_document(&services, &event).await;
+    let (_, unlisted_session) = tally_html(&services, &event, &first).await;
+
+    for (body, expected) in [
+        (
+            render_request_in(&event, &html, &other_session),
+            format!("Tally session {other_session} is not the document's"),
+        ),
+        (
+            render_request_in(&event, &html, "tally-session"),
+            "Invalid tally session id".to_string(),
+        ),
+        (
+            render_request_in(&event, &unlisted, &unlisted_session),
+            format!("Tally session {unlisted_session} is not the document's"),
+        ),
+        (
+            json!({"document_id": unlisted, "tally_session_id": other_session}),
+            format!("Tally session {other_session} is not the document's"),
+        ),
+    ] {
+        let response = post(
+            &client,
+            "/render-document-pdf",
+            &reader(&event, &[Permissions::REPORT_READ]),
+            &body,
+        )
+        .await;
+        assert_eq!(text(response).await, (Status::BadRequest, expected));
+    }
+    assert!(services.ledger.tasks().is_empty());
+    assert!(services.tasks.sent().is_empty());
+
+    // A report no tally lists is rendered without a tally's options.
+    let (status, body) = json(
+        post(
+            &client,
+            "/render-document-pdf",
+            &reader(&event, &[Permissions::REPORT_READ]),
+            &render_request(&event, &unlisted),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, Status::Ok, "{body}");
+    let sent = services.tasks.sent();
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].kwargs["tally_session_id"].is_null());
+}
+
+/// A request that leaves the event out queues the PDF in the report's own
+/// event, so the PDF is stored there and keeps the report's Posts.
+#[rocket::async_test]
+async fn a_render_without_its_event_is_queued_in_the_reports_event() {
+    let services = Services::on_test_database().await;
+    let client = services.client().await;
+    let event = rows::event(&services.hasura).await;
+    let election = event.election(&services.hasura).await;
+    let (html, session) = tally_html(&services, &event, &election).await;
+
+    let (status, body) = json(
+        post(
+            &client,
+            "/render-document-pdf",
+            &reader(&event, &[Permissions::REPORT_READ]),
+            &json!({"document_id": html, "tally_session_id": session}),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, Status::Ok, "{body}");
+    let tasks = services.ledger.tasks();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(
+        tasks[0].election_event_id.as_deref(),
+        Some(event.election_event_id.as_str())
+    );
+    let sent = services.tasks.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0].kwargs["election_event_id"],
+        event.election_event_id.as_str()
+    );
+    assert_eq!(sent[0].kwargs["tally_session_id"], session.as_str());
 }
 
 #[rocket::async_test]
