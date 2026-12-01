@@ -28,7 +28,9 @@ export interface VoterColumnProfile {
     version: string
     /** Attributes shown by default, unlike other attributes. */
     shownAttributes: readonly string[]
-    /** Column sources hidden by default. */
+    /** Attributes hidden by default by this profile (their columns get a source). */
+    hiddenAttributes: readonly string[]
+    /** Column sources hidden by default: the attributes above and fixed columns. */
     hidden: readonly string[]
 }
 
@@ -38,17 +40,18 @@ export const attributeSource = (name: string): string => `attributes['${name}']`
 /** The source of the Elections column (`authorized-election-ids`). */
 export const ELECTIONS_SOURCE = "attributes.authorized-election-ids"
 
+const COMELEC_HIDDEN_ATTRIBUTES = [
+    "annotations",
+    "termsOfService",
+    "sequent.read-only.verified-channels",
+]
+
 export const COMELEC_VOTER_COLUMNS: VoterColumnProfile = {
     id: "comelec",
     version: "meta-15530-v1",
     shownAttributes: ["middleName", "dateOfBirth"],
-    hidden: [
-        "username",
-        ELECTIONS_SOURCE,
-        attributeSource("annotations"),
-        attributeSource("termsOfService"),
-        attributeSource("sequent.read-only.verified-channels"),
-    ],
+    hiddenAttributes: COMELEC_HIDDEN_ATTRIBUTES,
+    hidden: ["username", ELECTIONS_SOURCE, ...COMELEC_HIDDEN_ATTRIBUTES.map(attributeSource)],
 }
 
 const PROFILES: readonly VoterColumnProfile[] = [COMELEC_VOTER_COLUMNS]
@@ -81,14 +84,20 @@ export const omittedColumns = (
 }
 
 /**
- * The `source` of a multivalued attribute's column: set only under a profile,
- * so `omit` can hide it there. Without one the column keeps no source, as before,
- * so Users and Roles and other deployments render it exactly as they did.
+ * The `source` of a multivalued attribute's column: set only for the attributes
+ * the profile names, so `omit` can hide (or keep showing) exactly those. Every
+ * other multivalued column keeps no source, as before, so it shows as it did,
+ * in Users and Roles, other deployments and a customized COMELEC realm alike.
  */
 export const multivaluedSource = (
     name: string | null | undefined,
     profile?: VoterColumnProfile
-): string | undefined => (profile && name ? attributeSource(name) : undefined)
+): string | undefined =>
+    profile &&
+    name &&
+    (profile.hiddenAttributes.includes(name) || profile.shownAttributes.includes(name))
+        ? attributeSource(name)
+        : undefined
 
 /** The store keys `DatagridConfigurable` keeps for a grid. */
 export const gridKeys = (preferenceKey: string) => ({
@@ -118,7 +127,8 @@ export const voterGridKey = (preferenceKey: string, profile?: VoterColumnProfile
  * under both keys, so the indices still name the same columns. Its stored
  * metadata and old defaults (`availableColumns`, `omit`) stay behind, so the
  * profile's defaults apply to everyone who never chose. Nothing is removed.
- * Safe to call while rendering and more than once. Returns whether it ran.
+ * Idempotent; ListUsers calls it from a layout effect, before the grid mounts.
+ * Returns whether it ran.
  */
 export const carryVoterColumnSelection = (
     store: Pick<Store, "getItem" | "setItem">,

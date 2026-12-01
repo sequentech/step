@@ -2,7 +2,15 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import React, {ReactElement, useContext, useEffect, useMemo, useRef, useState} from "react"
+import React, {
+    ReactElement,
+    useContext,
+    useEffect,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+} from "react"
 import {
     DatagridConfigurable,
     List,
@@ -296,13 +304,17 @@ export const ListUsers: React.FC<ListUsersProps> = ({
         Boolean(electionEventId)
     )
     const votersPreferenceKey = getPreferenceKey(location.pathname, "voters")
-    // The grid's own key under a profile, with the operator's own selection
-    // carried over before the grid reads it (see voterDefaultColumns).
+    // The grid's own key under a profile (see voterDefaultColumns). The
+    // operator's own selection is carried over in a layout effect, and the grid
+    // and its column chooser mount only after that, so they never read the
+    // profile's key before it holds the selection.
     const votersGridKey = voterGridKey(votersPreferenceKey, voterColumns)
-    useMemo(
-        () => carryVoterColumnSelection(preferenceStore, votersPreferenceKey, voterColumns),
-        [preferenceStore, votersPreferenceKey, voterColumns]
-    )
+    const [carriedTo, setCarriedTo] = useState<string | undefined>(undefined)
+    useLayoutEffect(() => {
+        carryVoterColumnSelection(preferenceStore, votersPreferenceKey, voterColumns)
+        setCarriedTo(votersGridKey)
+    }, [preferenceStore, votersPreferenceKey, voterColumns, votersGridKey])
+    const votersGridReady = !voterColumns || carriedTo === votersGridKey
     const navigate = useNavigate()
     const editRoute = useMatch("/user/:id")
     const routeUserId = !electionEventId ? editRoute?.params.id : undefined
@@ -1434,7 +1446,7 @@ export const ListUsers: React.FC<ListUsersProps> = ({
 
         return (
             <>
-                {visibleUserAttributes && (
+                {visibleUserAttributes && votersGridReady && (
                     <ThemeProvider theme={selectionTheme}>
                         <DataGridContainerStyle
                             header={ThreeStateDatagridHeader}
@@ -1633,7 +1645,7 @@ export const ListUsers: React.FC<ListUsersProps> = ({
                     empty={hasCustomFilter ? false : <Empty />}
                     actions={
                         <SelectionAwareListActions
-                            withColumns={showVotersColumns}
+                            withColumns={showVotersColumns && votersGridReady}
                             preferenceKey={votersGridKey}
                             withFilter={showVotersFilters}
                             withImport={

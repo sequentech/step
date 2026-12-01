@@ -75,11 +75,16 @@ describe("the Voters tab's default columns", () => {
         ])
     })
 
-    it("gives a multivalued column a source only under a profile", () => {
+    it("gives a source only to the multivalued columns the profile names", () => {
         expect(multivaluedSource("termsOfService", COMELEC_VOTER_COLUMNS)).toBe(
             attributeSource("termsOfService")
         )
         expect(multivaluedSource("termsOfService")).toBeUndefined()
+        // Only the attributes the profile names: a customized realm's others keep none.
+        expect(multivaluedSource("overseasReferences", COMELEC_VOTER_COLUMNS)).toBeUndefined()
+        expect(multivaluedSource("middleName", COMELEC_VOTER_COLUMNS)).toBe(
+            attributeSource("middleName")
+        )
         expect(multivaluedSource(undefined, COMELEC_VOTER_COLUMNS)).toBeUndefined()
     })
 })
