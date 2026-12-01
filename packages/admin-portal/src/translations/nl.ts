@@ -4518,7 +4518,7 @@ const dutchTranslation: TranslationType = {
                 differs: "Anders",
                 compareNote: "Bij namen tellen hoofdletters, accenten en koppeltekens niet mee.",
                 compareJoint:
-                    "Bij rijbewijzen, zeemansboekjes en door de scanner gelezen paspoorten worden voornaam en tweede naam samen vergeleken.",
+                    "Bij rijbewijzen, zeemansboekjes en door de scanner gelezen paspoorten worden voornaam en tweede naam samen vergeleken. Een paspoort zonder tweede naam komt overeen met alleen de voornaam.",
                 applicationId: "Aanvraag-ID",
                 supportReference: "Ondersteuningsreferentie",
                 enrolledVoter: "Ingeschreven kiezer",

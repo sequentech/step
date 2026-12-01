@@ -4546,7 +4546,7 @@ const frenchTranslation: TranslationType = {
                 compareNote:
                     "Pour les noms, la casse, les accents et les traits d'union sont ignorés.",
                 compareJoint:
-                    "Pour les permis de conduire, les livrets de marin et les passeports lus par le scanner, le prénom et le deuxième prénom sont comparés ensemble.",
+                    "Pour les permis de conduire, les livrets de marin et les passeports lus par le scanner, le prénom et le deuxième prénom sont comparés ensemble. Un passeport qui n'indique pas le deuxième prénom correspond avec le prénom seul.",
                 applicationId: "ID de la demande",
                 supportReference: "Référence d'assistance",
                 enrolledVoter: "Électeur inscrit",

@@ -5002,7 +5002,7 @@ const englishTranslation = {
                 differs: "Different",
                 compareNote: "Names ignore capital letters, accents and hyphens.",
                 compareJoint:
-                    "For driver's licenses, seafarer's books and passports read by the scanner, first and middle name are compared together.",
+                    "For driver's licenses, seafarer's books and passports read by the scanner, first and middle name are compared together. A passport that doesn't give the middle name is matched by the first name alone.",
                 applicationId: "Application ID",
                 supportReference: "Support reference",
                 enrolledVoter: "Enrolled voter",

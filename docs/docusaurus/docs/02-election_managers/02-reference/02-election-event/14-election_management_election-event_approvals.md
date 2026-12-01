@@ -91,7 +91,8 @@ support reference, and in the voter's **User's Logs**.
 
 The registry comparison on this page ignores capital letters, accents and hyphens in the same way
 the rules do, and compares first and middle name together for a driver's license, a seafarer's
-book and a passport read by the scanner.
+book and a passport read by the scanner. A passport that doesn't give the middle name is matched
+by the first name alone.
 
 ## Approval matrix
 
@@ -104,9 +105,13 @@ The voter details that are compared with the registry voter, for example first n
 last name, date of birth and embassy. Names ignore capital letters, accents and hyphens. For a
 driver's license and a seafarer's book, first and middle name are compared together: the first name
 carries the result and the middle name has none of its own. So are those of a passport read by the
-scanner: its machine-readable zone has a single field for the given names, the middle name included,
-and they are compared with the registry voter's first and middle name joined. A passport enrollment
-with a middle name of its own, typed apart, compares the two apart.
+scanner, which reads the single given names field of its machine-readable zone. A Philippine
+passport prints the middle name only above that zone, so the scanner doesn't read it; other
+passports write every given name there. The given names of a passport therefore match the registry
+voter's first name, alone or joined with the middle name: `JUAN CARLOS` and `JUAN CARLOS SANTOS`
+both match the voter Juan Carlos, middle name Santos, and `JUAN CARLOS REYES` doesn't. Two registry
+voters who differ only in the middle name both match such a passport, and the enrollment goes to a
+person. A passport enrollment with a middle name of its own, typed apart, compares the two apart.
 
 Select a detail to stop or start comparing it, and **Compare another detail** to add any other
 voter attribute. Conditions on a detail that is no longer compared are removed from the rules.
