@@ -219,6 +219,11 @@ pub fn admit_schedule(
 
 /// Reads the uploaded package `document_id` of the tenant and returns its
 /// verified schedule. Reads only: nothing is imported or recorded.
+///
+/// The bytes come from the same reader Preview and Apply use, so an encrypted
+/// delivery staged in Settings is read as its server-unwrapped signed ZIP once
+/// it has been unwrapped, and as the encrypted original (which is refused)
+/// before.
 pub async fn package_schedule(
     tx: &Transaction<'_>,
     tenant_id: &str,
@@ -237,6 +242,17 @@ pub async fn package_schedule(
         .map_err(unavailable)?;
     let bytes =
         std::fs::read(file.path()).map_err(|error| unavailable(anyhow::Error::new(error)))?;
+    verified_schedule(tx, tenant_id, &bytes).await
+}
+
+/// Verifies package `bytes` against the tenant's trust and import chain, as
+/// an import would, and reads its schedule. Reads only.
+pub async fn verified_schedule(
+    tx: &Transaction<'_>,
+    tenant_id: &str,
+    bytes: &[u8],
+) -> Result<PackageSchedule, PackageScheduleError> {
+    let unavailable = PackageScheduleError::Unavailable;
     // The policy and the last import are read under the import lock, as an
     // import reads them, so a concurrent import or policy change can't
     // interleave with this check.
@@ -249,7 +265,7 @@ pub async fn package_schedule(
         .await
         .map_err(unavailable)?;
     let verified = admit_signed(
-        &bytes,
+        bytes,
         setting.as_ref(),
         tenant_id,
         lists,

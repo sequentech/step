@@ -38,6 +38,9 @@ use windmill::postgres::configuration_packages;
 use windmill::postgres::document::get_event_or_tenant_document_names;
 use windmill::postgres::reports::ReportType;
 use windmill::services::import::configuration_package::{admit_document, record};
+use windmill::services::import::configuration_package_schedule::{
+    verified_schedule, PackageSchedule, PackageScheduleError,
+};
 use windmill::services::import::rejection::problems_of;
 use windmill::services::reports::report_variables::{
     configuration_stamp, configuration_stamp_without_template,
@@ -138,8 +141,27 @@ fn package_signed_with_design_algorithm(
     revocation_lists: Vec<String>,
     ballot_design_digest_algorithm: sequent_core::election_config::design::DesignDigestAlgorithm,
 ) -> Vec<u8> {
+    package_of_members(
+        revision,
+        reports,
+        key,
+        revocation_lists,
+        ballot_design_digest_algorithm,
+        &members(),
+    )
+}
+
+/// A package signed with `key` that carries `members`.
+fn package_of_members(
+    revision: u64,
+    reports: Vec<ReportSetting>,
+    key: &Issued,
+    revocation_lists: Vec<String>,
+    ballot_design_digest_algorithm: sequent_core::election_config::design::DesignDigestAlgorithm,
+    members: &[Artifact],
+) -> Vec<u8> {
     let content = Content {
-        files: file_entries(&members()).unwrap(),
+        files: file_entries(members).unwrap(),
         ballot_design_digest_algorithm,
         ballot_designs: Vec::new(),
         reports,
@@ -183,7 +205,7 @@ fn package_signed_with_design_algorithm(
     let bytes = manifest.to_bytes().unwrap();
     package(
         "ov-2028.zip",
-        &members(),
+        members,
         &bytes,
         &key.sign(&bytes),
         &chain(key),
@@ -1418,5 +1440,132 @@ async fn v2_design_algorithm_survives_verified_import_provenance() {
         .unwrap();
     assert_eq!(stored, admitted.manifest);
     assert_eq!(hash, admitted.manifest_sha256);
+    tx.rollback().await.unwrap();
+}
+
+/// A signed package whose event archive carries `schedule` as its
+/// scheduled-events member, as Architect writes it.
+fn scheduled_package(revision: u64, schedule: &str) -> Vec<u8> {
+    let event = zip(&[
+        Artifact {
+            name: "export_election_event-1.json".to_string(),
+            bytes: b"{\"elections\": []}\n".to_vec(),
+        },
+        Artifact {
+            name: "export_scheduled_events-1.csv".to_string(),
+            bytes: schedule.as_bytes().to_vec(),
+        },
+    ])
+    .unwrap();
+    package_of_members(
+        revision,
+        Vec::new(),
+        signing_key(),
+        Vec::new(),
+        Default::default(),
+        &[
+            Artifact {
+                name: "official_election_setup.zip".to_string(),
+                bytes: event,
+            },
+            Artifact {
+                name: "blueprint.json".to_string(),
+                bytes: b"{\"version\":4}".to_vec(),
+            },
+        ],
+    )
+}
+
+fn refused(result: Result<PackageSchedule, PackageScheduleError>) -> String {
+    match result {
+        Err(PackageScheduleError::Refused(message)) => message,
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+/// The plan's schedule comes from the signed bytes the tenant trusts, within
+/// its import chain. An encrypted delivery staged in Settings is read as its
+/// server-unwrapped signed ZIP once published, and refused before.
+#[tokio::test]
+async fn a_planned_schedule_is_bound_to_verified_bytes_and_the_tenant_chain() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let tenant = tenant(&tx, "required").await;
+    let header = "id,tenant_id,election_event_id,created_at,stopped_at,archived_at,labels,annotations,event_processor,cron_config,event_payload,task_id\n";
+    let schedule = format!(
+        "{header}\"\"\"e1\"\"\",null,null,null,null,null,null,null,\"\"\"START_VOTING_PERIOD\"\"\",\"{{\"\"cron\"\":null,\"\"scheduled_date\"\":\"\"2028-04-10T08:00:00+08:00\"\"}}\",null,null\n"
+    );
+    let second = scheduled_package(2, &schedule);
+
+    // The handoff: what the reader returns for a staged delivery.
+    let storage = Uuid::new_v4();
+    let unwrapped = Uuid::new_v4();
+    let tenant_uuid = Uuid::parse_str(&tenant).unwrap();
+    assert_eq!(
+        windmill::services::documents::staged_object_key(tenant_uuid, storage, Some(unwrapped)),
+        windmill::services::documents::unwrapped_configuration_package_key(
+            tenant_uuid,
+            storage,
+            unwrapped
+        ),
+    );
+    // Before the server unwraps it, the reader returns the encrypted
+    // original, which is refused; afterwards, the signed ZIP it holds.
+    let encrypted = sequent_core::election_config::encrypted_delivery::encrypt_signed_delivery(
+        &second,
+        "correct horse battery staple",
+    )
+    .unwrap();
+    assert!(refused(verified_schedule(&tx, &tenant, &encrypted).await).contains(".ezip"));
+    let read = verified_schedule(&tx, &tenant, &second).await.unwrap();
+    assert_eq!(read.external_id, "ov-2028");
+    assert_eq!(read.revision, 2);
+    assert_eq!(read.schedule, schedule);
+    assert_eq!(read.manifest_sha256.len(), 64);
+
+    // Reading is not importing: nothing is recorded.
+    assert!(configuration_packages::last_import(&tx, &tenant, "ov-2028")
+        .await
+        .unwrap()
+        .is_none());
+
+    // Once revision 2 is imported, it can be planned again, a later revision
+    // may follow it, and an older one is refused as an import refuses it.
+    let (_, verified) = admit_document(&tx, &tenant, file_of(&second))
+        .await
+        .unwrap();
+    let event = Uuid::new_v4().to_string();
+    record(&tx, &tenant, &event, &verified.unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        verified_schedule(&tx, &tenant, &second)
+            .await
+            .unwrap()
+            .manifest_sha256,
+        read.manifest_sha256
+    );
+    assert_eq!(
+        verified_schedule(&tx, &tenant, &scheduled_package(3, &schedule))
+            .await
+            .unwrap()
+            .revision,
+        3
+    );
+    assert!(matches!(
+        verified_schedule(&tx, &tenant, &scheduled_package(1, &schedule)).await,
+        Err(PackageScheduleError::Refused(_))
+    ));
+
+    // A delivery without a signature is refused even though it is a ZIP.
+    let unsigned = zip(&[Artifact {
+        name: "official_election_setup.zip".to_string(),
+        bytes: b"PK".to_vec(),
+    }])
+    .unwrap();
+    assert!(matches!(
+        verified_schedule(&tx, &tenant, &unsigned).await,
+        Err(PackageScheduleError::Refused(_))
+    ));
     tx.rollback().await.unwrap();
 }
