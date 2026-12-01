@@ -70,6 +70,7 @@ type TPublishList = {
 export const PublishList: React.FC<TPublishList> = ({
     status,
     publishType,
+    canWrite,
     electionStatus,
     electionPresentation,
     electionId,
@@ -121,7 +122,9 @@ export const PublishList: React.FC<TPublishList> = ({
             <Typography variant="h4" paragraph>
                 {t("publish.empty.header")}
             </Typography>
-            {canPublishCreate && canReadPublish && (
+            {/* The route generates only what the user may write: an
+                election's own publisher, its election's (meta#15537). */}
+            {canWrite && canPublishCreate && canReadPublish && (
                 <>
                     <Button onClick={handlePublish} className="publish-add-button">
                         <Add aria-hidden="true" />
