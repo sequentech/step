@@ -4755,6 +4755,7 @@ const basqueTranslation: TranslationType = {
                     ALREADY_APPROVED: "Dagoeneko onartua",
                     INSUFFICIENT_INFORMATION: "Datuak falta dira",
                     IDENTITY_NOT_VERIFIED: "Identitatea ez dago egiaztatuta",
+                    DETAILS_DIFFER: "Datuak ez datoz bat",
                     OTHER: "Bestelakoa",
                 },
                 voterText: {
@@ -4766,6 +4767,8 @@ const basqueTranslation: TranslationType = {
                         "Ezin izan dugu zure izen-ematea egin, zure datu batzuk falta direlako edo ezin direlako irakurri. Eman izena berriro datu osoekin.",
                     IDENTITY_NOT_VERIFIED:
                         "Ezin izan dugu zure identitatea automatikoki egiaztatu, beraz hauteskunde-funtzionario batek berrikusiko du zure izen-ematea.",
+                    DETAILS_DIFFER:
+                        "Zure datu batzuk ez datoz bat bozkatzaileen erregistroarekin, beraz hauteskunde-funtzionario batek berrikusiko du zure izen-ematea.",
                     OTHER: "Hauteskunde-funtzionario batek idazten du mezu hau erabakitzen duenean.",
                 },
                 conditions: {

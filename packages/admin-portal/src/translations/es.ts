@@ -5163,6 +5163,7 @@ const spanishTranslation: TranslationType = {
                     ALREADY_APPROVED: "Ya aprobado",
                     INSUFFICIENT_INFORMATION: "Datos faltantes",
                     IDENTITY_NOT_VERIFIED: "Identidad no verificada",
+                    DETAILS_DIFFER: "Datos que no coinciden",
                     OTHER: "Otro",
                 },
                 voterText: {
@@ -5174,6 +5175,8 @@ const spanishTranslation: TranslationType = {
                         "No hemos podido inscribirle porque faltan algunos de sus datos o no se pueden leer. Vuelva a inscribirse con los datos completos.",
                     IDENTITY_NOT_VERIFIED:
                         "No hemos podido verificar su identidad automáticamente, así que un funcionario electoral revisará su inscripción.",
+                    DETAILS_DIFFER:
+                        "Algunos de sus datos no coinciden con el registro de votantes, por lo que un responsable electoral revisará su inscripción.",
                     OTHER: "Un funcionario electoral escribe este mensaje cuando decide.",
                 },
                 conditions: {

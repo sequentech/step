@@ -4761,6 +4761,7 @@ const galegoTranslation: TranslationType = {
                     ALREADY_APPROVED: "Xa aprobado",
                     INSUFFICIENT_INFORMATION: "Faltan datos",
                     IDENTITY_NOT_VERIFIED: "Identidade non verificada",
+                    DETAILS_DIFFER: "Datos que non coinciden",
                     OTHER: "Outro",
                 },
                 voterText: {
@@ -4772,6 +4773,8 @@ const galegoTranslation: TranslationType = {
                         "Non puidemos inscribilo porque faltan algúns dos seus datos ou non se poden ler. Volva inscribirse cos datos completos.",
                     IDENTITY_NOT_VERIFIED:
                         "Non puidemos verificar a súa identidade automaticamente, así que un funcionario electoral revisará a súa inscrición.",
+                    DETAILS_DIFFER:
+                        "Algúns dos seus datos non coinciden co rexistro de votantes, así que un funcionario electoral revisará a súa inscrición.",
                     OTHER: "Un funcionario electoral escribe esta mensaxe cando decide.",
                 },
                 conditions: {

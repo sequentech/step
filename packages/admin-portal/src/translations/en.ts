@@ -5262,6 +5262,7 @@ const englishTranslation = {
                     ALREADY_APPROVED: "Already approved",
                     INSUFFICIENT_INFORMATION: "Missing data",
                     IDENTITY_NOT_VERIFIED: "Identity not verified",
+                    DETAILS_DIFFER: "Details differ",
                     OTHER: "Other",
                 },
                 voterText: {
@@ -5273,6 +5274,8 @@ const englishTranslation = {
                         "We couldn't enroll you because some of your details are missing or can't be read. Please enroll again with complete details.",
                     IDENTITY_NOT_VERIFIED:
                         "We could not verify your identity automatically, so an election officer will review your enrollment.",
+                    DETAILS_DIFFER:
+                        "Some of your details do not match the voter registry, so an election officer will review your enrollment.",
                     OTHER: "An election officer writes this message when they decide.",
                 },
                 conditions: {

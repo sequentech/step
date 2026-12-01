@@ -4812,6 +4812,7 @@ const frenchTranslation: TranslationType = {
                     ALREADY_APPROVED: "Déjà approuvé",
                     INSUFFICIENT_INFORMATION: "Données manquantes",
                     IDENTITY_NOT_VERIFIED: "Identité non vérifiée",
+                    DETAILS_DIFFER: "Données non concordantes",
                     OTHER: "Autre",
                 },
                 voterText: {
@@ -4823,6 +4824,8 @@ const frenchTranslation: TranslationType = {
                         "Nous n'avons pas pu vous inscrire, car certaines de vos données manquent ou sont illisibles. Veuillez vous inscrire à nouveau avec des données complètes.",
                     IDENTITY_NOT_VERIFIED:
                         "Nous n'avons pas pu vérifier votre identité automatiquement : un agent électoral examinera donc votre inscription.",
+                    DETAILS_DIFFER:
+                        "Certaines de vos données ne correspondent pas au registre des électeurs : un agent électoral examinera donc votre inscription.",
                     OTHER: "Un agent électoral écrit ce message au moment de décider.",
                 },
                 conditions: {

@@ -241,6 +241,30 @@ export const NewRule: Story = {
     },
 }
 
+export const DetailsDifferReason: Story = {
+    args: {editing: 7},
+    play: async ({args}) => {
+        const editor = await dialog("Edit rule 7")
+        await expect(
+            editor.getByRole("combobox", {name: "What the voter is told"})
+        ).toHaveTextContent("No matching voter")
+        await chooseOption(editor, "What the voter is told", "Details differ")
+        await expect(
+            editor.getByText(
+                "Some of your details do not match the voter registry, so an election officer will review your enrollment."
+            )
+        ).toBeVisible()
+        await userEvent.click(editor.getByRole("button", {name: "Apply"}))
+        expect(args.onClose).toHaveBeenLastCalledWith({
+            when: {
+                differing: EDifferingFields.EXACTLY_2,
+                fields: {middleName: EFieldMatch.DIFFERS, lastName: EFieldMatch.DIFFERS},
+            },
+            then: {decision: IApplicationsStatus.PENDING, reason: EMatrixReason.DETAILS_DIFFER},
+        })
+    },
+}
+
 export const LastRule: Story = {
     args: {editing: "otherwise"},
     play: async ({args}) => {

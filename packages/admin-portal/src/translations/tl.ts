@@ -4807,6 +4807,7 @@ const tagalogTranslation: TranslationType = {
                     ALREADY_APPROVED: "Naaprubahan na",
                     INSUFFICIENT_INFORMATION: "Kulang na datos",
                     IDENTITY_NOT_VERIFIED: "Hindi na-verify ang pagkakakilanlan",
+                    DETAILS_DIFFER: "Hindi tumutugmang detalye",
                     OTHER: "Iba pa",
                 },
                 voterText: {
@@ -4818,6 +4819,8 @@ const tagalogTranslation: TranslationType = {
                         "Hindi ka namin naitala dahil may kulang o hindi mabasa sa iyong mga detalye. Mangyaring magpatala muli na may kumpletong detalye.",
                     IDENTITY_NOT_VERIFIED:
                         "Hindi namin awtomatikong na-verify ang iyong pagkakakilanlan, kaya susuriin ng isang opisyal ng halalan ang iyong pagpapatala.",
+                    DETAILS_DIFFER:
+                        "Hindi tumutugma sa talaan ng mga botante ang ilan sa iyong mga detalye, kaya susuriin ng isang opisyal ng halalan ang iyong pagpaparehistro.",
                     OTHER: "Isang opisyal ng halalan ang susulat ng mensaheng ito kapag nagpasya na siya.",
                 },
                 conditions: {

@@ -4785,6 +4785,7 @@ const dutchTranslation: TranslationType = {
                     ALREADY_APPROVED: "Al goedgekeurd",
                     INSUFFICIENT_INFORMATION: "Ontbrekende gegevens",
                     IDENTITY_NOT_VERIFIED: "Identiteit niet geverifieerd",
+                    DETAILS_DIFFER: "Afwijkende gegevens",
                     OTHER: "Anders",
                 },
                 voterText: {
@@ -4796,6 +4797,8 @@ const dutchTranslation: TranslationType = {
                         "We konden u niet inschrijven omdat een deel van uw gegevens ontbreekt of onleesbaar is. Schrijf u opnieuw in met volledige gegevens.",
                     IDENTITY_NOT_VERIFIED:
                         "We konden uw identiteit niet automatisch verifiëren, dus een verkiezingsambtenaar zal uw inschrijving beoordelen.",
+                    DETAILS_DIFFER:
+                        "Sommige van uw gegevens komen niet overeen met het kiezersregister, dus een verkiezingsambtenaar zal uw inschrijving beoordelen.",
                     OTHER: "Een verkiezingsambtenaar schrijft dit bericht bij het nemen van de beslissing.",
                 },
                 conditions: {
