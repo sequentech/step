@@ -1904,3 +1904,193 @@ async fn a_posts_design_publish_is_signed_by_its_own_officials_and_never_activat
         assert!(row.get::<_, bool>(2), "never published for voting");
     }
 }
+
+/// After a Post's Design Publish before keys, the keys ceremony and a
+/// regenerated publication: its live Publish is its own approve-configuration
+/// request, which none of the Design Publish signatures count for, and
+/// publishing still goes through the key and custody checks, which refuse a
+/// key no completed ceremony of the Post backs. Nothing here publishes or
+/// bypasses a check.
+#[tokio::test]
+async fn after_the_ceremony_a_regenerated_post_publication_needs_its_own_publish_approval() {
+    use sequent_core::signing::{RequesterSigning, SigningAction, SigningRequestStatus};
+    use sequent_core::types::permissions::Permissions;
+    use signing::{at, caller, services, world, FakeVerifier};
+    use signing_actions::{signers, waiting_id, Dispatched};
+    use std::sync::Arc;
+    use windmill::domain::publication_files::{publication_root, FILES_ANNOTATION};
+    use windmill::services::ballot_styles::ballot_publication::update_publish_ballot;
+    use windmill::services::scheduled_outcome::PublicationLifecycle;
+    use windmill::services::signing::actions::configuration::gate_publication;
+    use windmill::services::signing::actions::{
+        executors, run_dispatched, NoSeal, ProductionEffects, RunOutcome,
+    };
+
+    let w = world("post-ceremony").await;
+    w.rule(
+        SigningAction::ApproveConfiguration,
+        2,
+        RequesterSigning::Allowed,
+        None,
+    )
+    .await;
+    let ids = FixtureIds {
+        tenant: w.tenant,
+        event: w.event,
+        election: w.post,
+        area: w.area,
+    };
+    let (design, style_eml) = {
+        let mut client = w.pool.get().await.unwrap();
+        let tx = client.transaction().await.unwrap();
+        let (content, publication) =
+            content_with_algorithm(&tx, ids, DesignDigestAlgorithm::V2, |_| {}, false).await;
+        windmill::postgres::trusted_write(&tx).await.unwrap();
+        tx.execute(
+            "UPDATE sequent_backend.ballot_publication SET election_ids = ARRAY[$2]::uuid[] WHERE id = $1",
+            &[&publication, &w.post],
+        )
+        .await
+        .unwrap();
+        imported_manifest(&tx, ids, 1, content).await;
+        let eml: String = tx
+            .query_one(
+                "SELECT ballot_eml FROM sequent_backend.ballot_style WHERE ballot_publication_id = $1",
+                &[&publication],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        tx.commit().await.unwrap();
+        (publication, eml)
+    };
+
+    // Design Publish before keys, signed by two of the Post's officials.
+    let publisher = caller(
+        "board-member",
+        &[Permissions::PUBLISH_ELECTION_WRITE],
+        &[w.label.as_str()],
+    );
+    let design_request = waiting_id(design_gate(&w, &publisher, design).await);
+    let dispatched = Dispatched::default();
+    let own = signers(&w, SigningAction::PublishDesign, 2, "sbei").await;
+    let signing_services = services(
+        FakeVerifier::knowing(&own.iter().map(|(_, c)| c).collect::<Vec<_>>()),
+        executors(Arc::new(dispatched.clone())),
+    );
+    for (i, (signer, certificate)) in own.iter().enumerate() {
+        w.sign(
+            &signing_services,
+            signer,
+            design_request,
+            certificate,
+            at(1 + i as u32),
+        )
+        .await
+        .unwrap();
+    }
+    for task in dispatched.tasks() {
+        let mut client = w.pool.get().await.unwrap();
+        assert!(matches!(
+            run_dispatched(&mut client, &ProductionEffects::default(), &NoSeal, &task)
+                .await
+                .unwrap(),
+            RunOutcome::Executed(_)
+        ));
+    }
+    assert_eq!(
+        w.request(design_request).await.status,
+        SigningRequestStatus::Executed
+    );
+
+    // After the ceremony: a regenerated publication of the Post whose ballot
+    // carries a non-demo key (the key is outside the design digest).
+    let regenerated = Uuid::new_v4();
+    {
+        let mut client = w.pool.get().await.unwrap();
+        let tx = client.transaction().await.unwrap();
+        let mut style: serde_json::Value = serde_json::from_str(&style_eml).unwrap();
+        let style_id = Uuid::new_v4();
+        style["id"] = json!(style_id);
+        style["public_key"] =
+            json!({"public_key": "joint-key-after-the-ceremony", "is_demo": false});
+        let annotations = json!({
+            FILES_ANNOTATION: publication_root(w.tenant, w.event, regenerated, Uuid::new_v4())
+        });
+        windmill::postgres::trusted_write(&tx).await.unwrap();
+        tx.execute(
+            "INSERT INTO sequent_backend.ballot_publication (id, tenant_id, election_event_id, election_id, election_ids, is_generated, annotations)
+             VALUES ($1, $2, $3, $4, ARRAY[$4]::uuid[], true, $5)",
+            &[&regenerated, &w.tenant, &w.event, &w.post, &annotations],
+        )
+        .await
+        .unwrap();
+        tx.execute(
+            "INSERT INTO sequent_backend.ballot_style (id, tenant_id, election_event_id, election_id, area_id, ballot_publication_id, ballot_eml)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            &[&style_id, &w.tenant, &w.event, &w.post, &w.area, &regenerated, &style.to_string()],
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    // Its live Publish waits for its own signatures: the Design Publish ones
+    // were for another action and purpose, and count for nothing here.
+    let publish_request = {
+        let mut client = w.pool.get().await.unwrap();
+        let tx = client.transaction().await.unwrap();
+        let outcome = gate_publication(
+            &tx,
+            &publisher,
+            &w.tenant.to_string(),
+            &w.event.to_string(),
+            &regenerated.to_string(),
+        )
+        .await;
+        tx.commit().await.unwrap();
+        waiting_id(outcome)
+    };
+    assert_ne!(publish_request, design_request);
+    let request = w.request(publish_request).await;
+    assert_eq!(request.action, SigningAction::ApproveConfiguration);
+    assert_eq!(request.status, SigningRequestStatus::Waiting);
+    assert!(w.approvals(publish_request).await.is_empty());
+    assert_eq!(w.approvals(design_request).await.len(), 2);
+
+    // Publishing it still runs the key checks: a key no completed ceremony of
+    // the Post backs is refused, and nothing is published.
+    let mut client = w.pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let refused = update_publish_ballot(
+        &tx,
+        "board-member".to_string(),
+        "board-member-name".to_string(),
+        w.tenant.to_string(),
+        w.event.to_string(),
+        regenerated.to_string(),
+        &PublicationLifecycle::Current,
+    )
+    .await;
+    assert!(refused.is_err(), "published with an unbacked key");
+    let published: Option<chrono::DateTime<chrono::Utc>> = tx
+        .query_one(
+            "SELECT published_at FROM sequent_backend.ballot_publication WHERE id = $1",
+            &[&regenerated],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert!(published.is_none());
+    tx.rollback().await.unwrap();
+    // The Design Publish record is untouched, and never published either.
+    let row = client
+        .query_one(
+            "SELECT design_published_at IS NOT NULL, published_at IS NULL
+             FROM sequent_backend.ballot_publication WHERE id = $1",
+            &[&design],
+        )
+        .await
+        .unwrap();
+    assert!(row.get::<_, bool>(0) && row.get::<_, bool>(1));
+}
