@@ -49,6 +49,12 @@ left out or revoked: importing one never removes it from `admin`, and never adds
 group. Any other group gets exactly what the package lists, so leaving it out of another
 group's column removes it there.
 
+A workbook without a `sign-change-signing-rules` row and a workbook with the row left blank
+for `admin` make the same package: both mean "not granted to `admin`", and both leave an
+existing grant on `admin` in place. A group listed with no permissions at all loses every
+permission it has except `tenant-reset` and, on `admin`, `sign-change-signing-rules`. A group
+the workbook doesn't list is not changed.
+
 **History and receipts** lists earlier runs, and **On this tenant** shows the SHA-256 of the
 package applied, who applied it and the task.
 

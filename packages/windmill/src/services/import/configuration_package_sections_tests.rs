@@ -161,10 +161,16 @@ fn an_import_never_grants_the_rules_signature_it_keeps() {
     // An administrator group without it stays without it, and a new one
     // gets only what the package lists.
     let wanted = read_group_roles(OLD_WORKBOOK).unwrap();
-    let current = members(&[("admin", &["tally", APPROVE])]);
+    let current = members(&[("admin", &["tally", APPROVE]), ("sbei", &[APPROVE])]);
     let preview = role_changes(&wanted, &current, &upgraded_realm());
     assert!(!preview.needs_apply);
-    assert_eq!(preview.changes[0]["add"], json!([]));
+    assert_eq!(
+        preview.changes,
+        json!([
+            {"group": "admin", "action": "unchanged", "add": [], "remove": []},
+            {"group": "sbei", "action": "unchanged", "add": [], "remove": []},
+        ])
+    );
     let preview = role_changes(&wanted, &BTreeMap::new(), &upgraded_realm());
     assert_eq!(
         preview.changes,
