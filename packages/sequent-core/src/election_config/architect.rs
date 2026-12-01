@@ -3449,9 +3449,9 @@ fn to_workbook_with_base(
     // the copy pushed above *is* the carried sheet with rows appended, so passing
     // the original through as well would be that refusal.
     //
-    // `scheduledevents` is the other: an election's carried actions (its
-    // `ALLOW_INIT_REPORT`) may sit beside the event-wide window written above,
-    // and the two are one sheet in the platform's format.
+    // `scheduledevents` is the other: the carried actions (`ALLOW_INIT_REPORT`,
+    // the enrollment period) may sit beside the event-wide window written
+    // above, and the two are one sheet in the platform's format.
     for carried in plan
         .platform
         .iter()

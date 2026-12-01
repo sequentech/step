@@ -1570,6 +1570,206 @@ fn a_scoped_schedule_round_trips_without_opening_other_elections() {
     }
 }
 
+/// Enrollment opens for one election or for the whole event, and closes for
+/// the whole event: the plan carries those rows to the package, beside the
+/// event-wide voting window, rather than leaving them in the source file.
+#[test]
+fn an_imported_enrollment_schedule_is_carried_beside_the_voting_window() {
+    use serde_json::json;
+    let scheduled = |kind, election, at| {
+        vec![
+            ("election.external_id", json!(election)),
+            ("event_type", json!(kind)),
+            ("scheduled_datetime", json!(at)),
+        ]
+    };
+    let workbook = minimal(vec![
+        sheet_of(
+            "Elections",
+            vec![
+                vec![("external_id", json!("north"))],
+                vec![("external_id", json!("south"))],
+            ],
+        ),
+        sheet_of(
+            "ScheduledEvents",
+            vec![
+                scheduled(
+                    "START_ENROLLMENT_PERIOD",
+                    "north",
+                    "2027-01-10T09:00:00+08:00",
+                ),
+                scheduled(
+                    "START_ENROLLMENT_PERIOD",
+                    "",
+                    "2027-01-11T09:00:00+08:00",
+                ),
+                scheduled(
+                    "END_ENROLLMENT_PERIOD",
+                    "",
+                    "2027-02-01T17:00:00+08:00",
+                ),
+                scheduled("START_VOTING_PERIOD", "", "2027-03-01T09:00:00Z"),
+                scheduled("END_VOTING_PERIOD", "", "2027-03-05T17:00:00Z"),
+            ],
+        ),
+    ]);
+
+    let read = plan_from_workbook(&workbook).expect("the schedule reads");
+    assert!(
+        !warnings_of(&read)
+            .iter()
+            .any(|p| p.message.contains("ENROLLMENT")),
+        "{:?}",
+        warnings_of(&read)
+    );
+    assert!(read.plan.schedule.voting_opens.is_some());
+    assert!(read.plan.schedule.voting_closes.is_some());
+    let carried = read
+        .plan
+        .platform
+        .iter()
+        .find(|sheet| sheet.key == "scheduledevents")
+        .expect("the enrollment rows are kept with the plan");
+    let kinds: Vec<_> = carried
+        .rows
+        .iter()
+        .map(|row| {
+            (
+                row.text("election.external_id").unwrap_or_default(),
+                row.text("event_type").unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("north", "START_ENROLLMENT_PERIOD"),
+            ("", "START_ENROLLMENT_PERIOD"),
+            ("", "END_ENROLLMENT_PERIOD"),
+        ]
+    );
+
+    let rebuilt = to_workbook(&read.plan, &Sources::from_plan(&read.plan))
+        .expect("the plan writes back");
+    assert_eq!(rebuilt.rows("scheduledevents").len(), 5);
+    let report = super::super::architect::validate_plan(
+        &read.plan,
+        &Sources::from_plan(&read.plan),
+    );
+    assert!(
+        !report.errors().any(|p| p.message.contains("ENROLLMENT")
+            || p.message.contains("overlapping")),
+        "{report}"
+    );
+}
+
+/// The rows the plan carries for enrollment are checked as the other carried
+/// rows are, and an election's END_ENROLLMENT_PERIOD is refused: the platform
+/// closes enrollment for the whole event.
+#[test]
+fn an_imported_enrollment_schedule_refuses_what_it_cannot_mean() {
+    use serde_json::json;
+    let scheduled = |kind, election, at| {
+        vec![
+            ("election.external_id", json!(election)),
+            ("event_type", json!(kind)),
+            ("scheduled_datetime", json!(at)),
+        ]
+    };
+    let workbook = |rows| {
+        minimal(vec![
+            sheet_of(
+                "Elections",
+                vec![
+                    vec![("external_id", json!("north"))],
+                    vec![("external_id", json!("south"))],
+                ],
+            ),
+            sheet_of("ScheduledEvents", rows),
+        ])
+    };
+    let opens =
+        scheduled("START_ENROLLMENT_PERIOD", "north", "2027-01-10T09:00:00Z");
+    let opens_everywhere =
+        scheduled("START_ENROLLMENT_PERIOD", "", "2027-01-12T09:00:00Z");
+    let closes = scheduled("END_ENROLLMENT_PERIOD", "", "2027-02-01T17:00:00Z");
+
+    let per_election_close = errors_of(&workbook(vec![
+        opens.clone(),
+        scheduled("END_ENROLLMENT_PERIOD", "north", "2027-02-01T17:00:00Z"),
+    ]));
+    let refusal = per_election_close
+        .iter()
+        .find(|p| p.message.contains("event-wide"))
+        .unwrap_or_else(|| panic!("{per_election_close:?}"));
+    assert!(
+        refusal.message.contains("END_ENROLLMENT_PERIOD"),
+        "{refusal:?}"
+    );
+    assert_eq!(
+        refusal.at.as_ref().unwrap().column.as_deref(),
+        Some("election.external_id")
+    );
+
+    for (rows, needle) in [
+        (
+            vec![scheduled(
+                "START_ENROLLMENT_PERIOD",
+                "west",
+                "2027-01-10T09:00:00Z",
+            )],
+            "names no election",
+        ),
+        (
+            vec![opens.clone(), opens.clone()],
+            "already scheduled for 'north'",
+        ),
+        (
+            vec![closes.clone(), closes.clone()],
+            "already scheduled for the whole event",
+        ),
+        (
+            vec![scheduled(
+                "START_ENROLLMENT_PERIOD",
+                "north",
+                "2027-01-10T09:00",
+            )],
+            "RFC3339",
+        ),
+        (
+            vec![scheduled("END_ENROLLMENT_PERIOD", "", "2027-02-01T17:00")],
+            "RFC3339",
+        ),
+        (
+            vec![
+                opens.clone(),
+                scheduled("END_ENROLLMENT_PERIOD", "", "2027-01-10T09:00:00Z"),
+            ],
+            "must close after it opens for 'north'",
+        ),
+        (
+            vec![
+                opens.clone(),
+                opens_everywhere.clone(),
+                scheduled("END_ENROLLMENT_PERIOD", "", "2027-01-11T09:00:00Z"),
+            ],
+            "must close after it opens",
+        ),
+    ] {
+        let refused = errors_of(&workbook(rows));
+        assert!(
+            refused.iter().any(|p| p.message.contains(needle)),
+            "{needle}: {refused:?}"
+        );
+    }
+
+    let sound =
+        plan_from_workbook(&workbook(vec![opens, opens_everywhere, closes]))
+            .expect("enrollment that closes after every opening reads");
+    assert!(sound.plan.schedule.voting_opens.is_none());
+}
+
 #[test]
 fn a_ceremony_sheet_reads_its_keys_and_refuses_what_it_cannot_mean() {
     use serde_json::json;
