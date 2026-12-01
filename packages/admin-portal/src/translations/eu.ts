@@ -3887,6 +3887,24 @@ const basqueTranslation: TranslationType = {
             forbidden: {
                 header: "Ezin da Argitaratu Giltzen Zeremonia osatu arte.",
             },
+            designReview: {
+                check: "Egiaztatu onartutako diseinua",
+                checking: "Diseinua egiaztatzen",
+                failed: "Ezin izan da diseinua egiaztatu.",
+                approvedTitle: "Onartutako diseinua",
+                approved:
+                    "Txartel guztiak {{revision}}. berrikuspen sinatuan onartutako diseinua dira.",
+                notApprovedTitle: "Ez da onartutako diseinua",
+                notApproved:
+                    "Berrezarri onartutako diseinua, edo onarrarazi eta sinarazi aldaketa konfigurazioaren berrikuspen berri batean:",
+                unsigned:
+                    "Gertaera hau ez zen konfigurazio sinatu batetik inportatu; beraz, ez dago alderatzeko onartutako diseinurik.",
+                notForVotingTitle: "Ez da bozkatzeko",
+                keysPending:
+                    "Zirriborro hau diseinua berrikusteko baino ez da. Oraindik ez du hauteskunde-gako ofizialik: hautesleek ezin dute jaso, eta ezin da ezer eman, ireki edo zenbatu gakoen zeremoniaren ondoren argitaratu arte.",
+                notPublished:
+                    "Zirriborro hau ez dago argitaratuta: hautesleek ezin dute jaso argitaratu arte.",
+            },
             skippedElections: {
                 dismiss: "Baztertu",
                 title: "Hauteskunde batzuk itxita geratzen dira",

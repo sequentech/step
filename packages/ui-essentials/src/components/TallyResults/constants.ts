@@ -19,6 +19,15 @@ export const DATA_GRID_INITIAL_STATE = {
     },
 }
 
+// Winners first: rows without a winning position sort last (see winningPositionComparator).
+// Clicking the column header still cycles through descending and the configured order.
+export const CANDIDATE_RESULTS_INITIAL_STATE = {
+    ...DATA_GRID_INITIAL_STATE,
+    sorting: {
+        sortModel: [{field: "winningPosition", sort: "asc" as const}],
+    },
+}
+
 export const DATA_GRID_PAGE_SIZE_OPTIONS = [10, 20, 50, 100]
 
 export const CANDIDATE_CHART_COLORS = [
