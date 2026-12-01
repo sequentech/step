@@ -16,6 +16,7 @@ use windmill::postgres::document::{
     self as documents, DocumentPostScope, DocumentScopeError,
 };
 use windmill::postgres::rendered_document_source;
+use windmill::postgres::results_event;
 use windmill::postgres::tally_provenance::{
     self, PostTallyRefusal, PostTallyRun, TallyDocumentProvenance,
     TallyFileKind,
@@ -1411,6 +1412,134 @@ async fn a_reruns_files_get_their_own_records_and_leave_the_old_ones() {
     assert_files_of(&services, &event, &files, &north).await;
 }
 
+/// The results event's `documents` as its own row has them.
+async fn results_documents(services: &Services, results: &str) -> Value {
+    rows::query(
+        &services.hasura,
+        "SELECT documents FROM sequent_backend.results_event WHERE id = $1",
+        &[&uuid_of(results)],
+    )
+    .await
+    .first()
+    .map(|row| row.get::<_, Value>(0))
+    .expect("the results event")
+}
+
+/// Post-tally sets only the PDF archive's link in the results event's own
+/// row, the way it does after each run, and records the new archive. Each
+/// replaced archive keeps its record, and every archive stays its Post's.
+#[rocket::async_test]
+async fn a_replaced_pdf_archive_keeps_its_posts_and_only_its_link_changes() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let north = event.labelled_election(&services.hasura, "north").await;
+    event.labelled_election(&services.hasura, "south").await;
+    let (session, results, first, _) =
+        north_tally_files(&services, &event, &north).await;
+    event
+        .results_election(&services.hasura, &results, &north, json!({}))
+        .await;
+    let tar_gz = document(&services, &event, None).await;
+    rows::execute(
+        &services.hasura,
+        "UPDATE sequent_backend.results_event
+         SET documents = documents || jsonb_build_object('tar_gz', $2::text)
+         WHERE id = $1",
+        &[&uuid_of(&results), &tar_gz],
+    )
+    .await;
+    assert_eq!(
+        event
+            .tally_files(&services.hasura, &results, &session)
+            .await,
+        2
+    );
+    let first_record = recorded_file(&services, &first).await;
+    assert_eq!(
+        first_record,
+        Some((uuid_of(&results), Some("tar_gz_pdfs".to_string()), None))
+    );
+
+    let mut replaced = vec![first.clone()];
+    for _ in 0..2 {
+        let replacement = document(&services, &event, None).await;
+        let mut db = services.hasura.get().await.expect("a connection");
+        let tx = db.transaction().await.expect("a transaction");
+        results_event::set_results_event_tar_gz_pdfs(
+            &tx,
+            &event.tenant_id,
+            &event.election_event_id,
+            &results,
+            &replacement,
+        )
+        .await
+        .expect("the archive's link is set");
+        tally_provenance::record_results_documents_provenance(
+            &tx,
+            &event.tenant_id,
+            &event.election_event_id,
+            &results,
+            &session,
+        )
+        .await
+        .expect("the new archive is recorded");
+        tx.commit().await.expect("a commit");
+
+        // Only the archive's link changed; the tally archive's is kept.
+        assert_eq!(
+            results_documents(&services, &results).await,
+            json!({"tar_gz": tar_gz, "tar_gz_pdfs": replacement})
+        );
+        assert_eq!(
+            recorded_file(&services, &replacement).await,
+            Some((uuid_of(&results), Some("tar_gz_pdfs".to_string()), None))
+        );
+        // The first archive's record is the same, though no row lists it.
+        assert_eq!(recorded_file(&services, &first).await, first_record);
+        replaced.push(replacement);
+        for id in replaced.iter().chain([&tar_gz]) {
+            assert_north_only(&services, &event, id).await;
+        }
+    }
+}
+
+/// A results event the tally worker never recorded (a legacy one) gets no
+/// archive record from post-tally's writer, and its PDF archive stays its
+/// Post's, from the results rows: never opened by the missing record.
+#[rocket::async_test]
+async fn a_legacy_pdf_archive_is_recorded_by_nothing_and_stays_denied() {
+    let services = Services::on_test_database().await;
+    let event = rows::event(&services.hasura).await;
+    let north = event.labelled_election(&services.hasura, "north").await;
+    event.labelled_election(&services.hasura, "south").await;
+    let session = event
+        .tally_session(&services.hasura, &[north.clone()], "SUCCESS")
+        .await;
+    let archive = document(&services, &event, None).await;
+    let results = event
+        .results_event(&services.hasura, json!({"tar_gz_pdfs": archive}))
+        .await;
+    event
+        .results_election(&services.hasura, &results, &north, json!({}))
+        .await;
+
+    let mut db = services.hasura.get().await.expect("a connection");
+    let tx = db.transaction().await.expect("a transaction");
+    let refused = tally_provenance::record_results_documents_provenance(
+        &tx,
+        &event.tenant_id,
+        &event.election_event_id,
+        &results,
+        &session,
+    )
+    .await;
+    assert!(refused.is_err(), "{refused:?}");
+    drop(tx);
+
+    assert_eq!(recorded_file(&services, &archive).await, None);
+    assert_north_only(&services, &event, &archive).await;
+}
+
 /// The tally's records are never updated, and are deleted only with what
 /// they describe.
 #[rocket::async_test]
@@ -1750,10 +1879,15 @@ async fn render_and_complete(
     let mut db = services.hasura.get().await.expect("a connection");
     let tx = db.transaction().await.expect("a transaction");
     // As the worker does, the source must still be of its event.
-    documents::get_document_post_scope(&tx, &event.tenant_id, source, Some(event_id))
-        .await
-        .expect("the source's scope is read")
-        .expect("the source is of its event");
+    documents::get_document_post_scope(
+        &tx,
+        &event.tenant_id,
+        source,
+        Some(event_id),
+    )
+    .await
+    .expect("the source's scope is read")
+    .expect("the source is of its event");
     // The worker binds the queued tally again, from the tally's records:
     // the results events that list the report, by tenant and id.
     let listed = tally_provenance::get_document_tally_bindings(

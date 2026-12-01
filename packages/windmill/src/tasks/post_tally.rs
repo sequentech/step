@@ -47,7 +47,7 @@ use crate::services::pg_lock::PgLock;
 use crate::services::tasks_semaphore::acquire_semaphore;
 use chrono::Duration;
 
-use crate::postgres::results_event::{get_results_event_by_id, update_results_event_documents};
+use crate::postgres::results_event::{get_results_event_by_id, set_results_event_tar_gz_pdfs};
 use crate::postgres::tally_session::{
     lock_tally_session_for_update, set_post_tally_task_completed,
 };
@@ -250,14 +250,19 @@ pub async fn post_tally_task_impl(
         .into());
     }
 
-    let results_event_documents = results_event
+    // The results event's own row is the authoritative list of its files:
+    // the tally archive is read from it, never from the copy of the list
+    // inside the SQLite.
+    let tar_gz_document_id = persisted_results_event
+        .documents
+        .as_ref()
+        .and_then(|documents| documents.tar_gz.clone())
+        .ok_or(anyhow!("No tar gz in the recorded results event"))?;
+    // The SQLite keeps its own copy of the list, updated below.
+    let sqlite_documents = results_event
         .documents
         .or(persisted_results_event.documents)
         .ok_or(anyhow!("Could not find results event documents"))?;
-    let tar_gz_document_id = results_event_documents
-        .tar_gz
-        .clone()
-        .ok_or(anyhow!("No tar gz in results event"))?;
 
     let tar_gz_document = get_document(
         &hasura_transaction,
@@ -325,16 +330,17 @@ pub async fn post_tally_task_impl(
     let results_event_id_clone = results_event_id.clone();
     let database_path_clone = sqlite_file.path().to_path_buf();
 
-    let mut documents = results_event_documents.clone();
+    let mut documents = sqlite_documents;
     documents.tar_gz_pdfs = Some(updated_targz_document.id.clone());
 
-    // Update the documents in hasura database
-    update_results_event_documents(
+    // Only the new archive's link changes in the results event's own row;
+    // every other link stays as the row has it.
+    set_results_event_tar_gz_pdfs(
         &hasura_transaction,
         &tenant_id_clone,
-        &results_event_id_clone,
         &election_event_id_clone,
-        &documents,
+        &results_event_id_clone,
+        &updated_targz_document.id,
     )
     .await?;
     // The new archive (with its PDFs) is recorded as a file of the whole

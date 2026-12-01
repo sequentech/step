@@ -108,6 +108,14 @@ A newer execution that admin-user inserts, or an edited one, never changes the r
 SQLite post-tally reads: the execution rows are read only to skip a run whose execution head
 changed, and to copy their own editable fields into the execution post-tally adds.
 
+Post-tally reads the tally archive (`tar_gz`) from the results event's own row, never from the copy
+of the file list inside the SQLite. It then sets only the `tar_gz_pdfs` link in that row
+(`set_results_event_tar_gz_pdfs`), so every other link stays as the row has it, and records the new
+archive in `tally_document_provenance` in the same transaction. An archive it replaces keeps its
+row, so it stays its tally's Posts' file after no results row lists it. A results event that the
+tally worker never recorded gets no record from post-tally's writer, and its files keep only the
+Posts their results rows give.
+
 ## Legacy tallies
 
 Tallies run before these records existed, and imported tallies, have none. `LegacyTallyPolicy`
