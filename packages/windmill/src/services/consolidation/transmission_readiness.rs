@@ -152,18 +152,14 @@ impl Kind {
             Kind::Text => Ok(()),
             Kind::Integer => readable(text.parse::<i64>(), "an integer"),
             Kind::Threshold => readable(parse_area_threshold(text), "an integer"),
-            Kind::SbeiUsers => readable(
-                json::<Vec<MiruSbeiUser>>(text),
-                "a JSON list of SBEI users",
-            ),
+            Kind::SbeiUsers => {
+                readable(json::<Vec<MiruSbeiUser>>(text), "a JSON list of SBEI users")
+            }
             Kind::CcsServers => readable(
                 json::<Vec<MiruCcsServer>>(text),
                 "a JSON list of destinations",
             ),
-            Kind::Usernames => readable(
-                json::<Vec<String>>(text),
-                "a JSON list of usernames",
-            ),
+            Kind::Usernames => readable(json::<Vec<String>>(text), "a JSON list of usernames"),
         }
     }
 }

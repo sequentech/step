@@ -14,9 +14,6 @@ use super::package_manifest::{
     ALL_SERVERS_NAME,
 };
 use super::results_csv::csv_name;
-use super::transmission_readiness::{
-    package_problems, readiness_error, INCOMPLETE_CONFIGURATION,
-};
 use super::signed_transmission_package::{
     lock_transmission_data, transmission_zone, TallyAnnotations,
 };
@@ -24,6 +21,7 @@ use super::transmission_package::{
     create_logs_package, create_transmission_package, generate_base_compressed_xml,
     GeneratedReturns,
 };
+use super::transmission_readiness::{package_problems, readiness_error, INCOMPLETE_CONFIGURATION};
 use super::zip::compress_folder_to_zip;
 use crate::postgres::area::get_area_by_id;
 use crate::postgres::document::get_document;
