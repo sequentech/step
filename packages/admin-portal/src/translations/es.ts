@@ -4290,6 +4290,24 @@ const spanishTranslation: TranslationType = {
             forbidden: {
                 header: "No es posible Publicar hasta que la Ceremonia de Llaves haya terminado.",
             },
+            designReview: {
+                check: "Comprobar el diseño aprobado",
+                checking: "Comprobando el diseño",
+                failed: "No se pudo comprobar el diseño.",
+                approvedTitle: "Diseño aprobado",
+                approved:
+                    "Todas las papeletas son el diseño aprobado en la revisión firmada {{revision}}.",
+                notApprovedTitle: "No es el diseño aprobado",
+                notApproved:
+                    "Restaure el diseño aprobado, o haga aprobar y firmar el cambio en una nueva revisión de la configuración:",
+                unsigned:
+                    "Este evento no se importó de una configuración firmada, así que no hay diseño aprobado con el que comparar.",
+                notForVotingTitle: "No apto para votar",
+                keysPending:
+                    "Este borrador es solo para revisar el diseño. Aún no tiene claves electorales oficiales: los votantes no pueden recibirlo y nada se puede emitir, abrir ni escrutar hasta que se publique tras la ceremonia de claves.",
+                notPublished:
+                    "Este borrador no está publicado: los votantes no pueden recibirlo hasta que se publique.",
+            },
             skippedElections: {
                 dismiss: "Descartar",
                 title: "Algunas elecciones siguen cerradas",

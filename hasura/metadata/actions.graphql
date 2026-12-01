@@ -689,6 +689,13 @@ type Mutation {
 }
 
 type Mutation {
+    check_ballot_publication_design(
+        election_event_id: uuid!
+        ballot_publication_id: uuid!
+    ): CheckBallotPublicationDesignOutput
+}
+
+type Mutation {
     get_manual_verification_pdf(
         body: GetManualVerificationInput!
     ): GetManualVerificationOutput
@@ -1815,6 +1822,27 @@ type BallotPublicationStyles {
 type GetBallotPublicationChangesOutput {
     current: BallotPublicationStyles!
     previous: BallotPublicationStyles
+}
+
+type DesignReviewRuntime {
+    enrollment: String
+    locked_down: String
+}
+
+type SignedDesignReview {
+    external_id: String!
+    revision: Int!
+    manifest_sha256: String!
+    approved: Boolean!
+    mismatches: [String!]!
+    restored: DesignReviewRuntime
+}
+
+type CheckBallotPublicationDesignOutput {
+    ballot_publication_id: String!
+    published: Boolean!
+    signed: SignedDesignReview
+    official_keys: Boolean!
 }
 
 type CustodyProofSignatureStatusOutput {

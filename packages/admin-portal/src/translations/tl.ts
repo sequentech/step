@@ -3931,6 +3931,24 @@ const tagalogTranslation: TranslationType = {
             forbidden: {
                 header: "Hindi mai-publish hanggang sa makumpleto ang Key Ceremony.",
             },
+            designReview: {
+                check: "Suriin ang inaprubahang disenyo",
+                checking: "Sinusuri ang disenyo",
+                failed: "Hindi masuri ang disenyo.",
+                approvedTitle: "Inaprubahang disenyo",
+                approved:
+                    "Bawat balota ay ang disenyong inaprubahan sa nilagdaang rebisyon {{revision}}.",
+                notApprovedTitle: "Hindi ang inaprubahang disenyo",
+                notApproved:
+                    "Ibalik ang inaprubahang disenyo, o ipaaprubahan at ipalagda ang pagbabago sa bagong rebisyon ng configuration:",
+                unsigned:
+                    "Hindi na-import ang event na ito mula sa nilagdaang configuration, kaya walang inaprubahang disenyong mapaghahambingan.",
+                notForVotingTitle: "Hindi para sa pagboto",
+                keysPending:
+                    "Para lamang sa pagsusuri ng disenyo ang draft na ito. Wala pa itong opisyal na election key: hindi ito matatanggap ng mga botante at walang maiboboto, mabubuksan o mabibilang hangga't hindi ito nailalathala pagkatapos ng key ceremony.",
+                notPublished:
+                    "Hindi pa nailalathala ang draft na ito: hindi ito matatanggap ng mga botante hangga't hindi ito nailalathala.",
+            },
             skippedElections: {
                 dismiss: "Isara",
                 title: "May mga halalang nananatiling sarado",

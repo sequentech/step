@@ -4405,6 +4405,23 @@ const englishTranslation = {
             forbidden: {
                 header: "Cannot Publish until the Key Ceremony is completed.",
             },
+            designReview: {
+                check: "Check approved design",
+                checking: "Checking the design",
+                failed: "The design couldn't be checked.",
+                approvedTitle: "Approved design",
+                approved: "Every ballot is the design approved in signed revision {{revision}}.",
+                notApprovedTitle: "Not the approved design",
+                notApproved:
+                    "Restore the approved design, or have the change approved and signed in a new configuration revision:",
+                unsigned:
+                    "This event wasn't imported from a signed configuration, so there is no approved design to compare with.",
+                notForVotingTitle: "Not for voting",
+                keysPending:
+                    "This draft is for design review only. It has no official election keys yet: voters can't receive it and nothing can be cast, opened or tallied until it is published after the keys ceremony.",
+                notPublished:
+                    "This draft isn't published: voters can't receive it until it is published.",
+            },
             skippedElections: {
                 dismiss: "Dismiss",
                 title: "Some elections stay closed",
