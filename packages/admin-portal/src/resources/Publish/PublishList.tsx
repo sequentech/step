@@ -192,11 +192,11 @@ export const PublishList: React.FC<TPublishList> = ({
                 sx={{
                     "flexGrow": 2,
                     "minWidth": 0,
-                    // The history table's own width must not widen the toolbar
-                    // past the panel: the table scrolls inside its card instead.
+                    // The history table's own width must not widen the panel or
+                    // the toolbar: the table scrolls inside its card instead.
                     "& .RaList-main": {minWidth: 0},
                     "& .RaList-actions": {flexWrap: "wrap", minWidth: 0},
-                    "& .RaList-content": {maxWidth: "100%", overflowX: "auto"},
+                    "& .RaList-content": {overflowX: "auto", contain: "inline-size"},
                 }}
                 empty={<Empty />}
                 disableSyncWithLocation
