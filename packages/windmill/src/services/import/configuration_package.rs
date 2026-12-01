@@ -51,6 +51,30 @@ pub enum PackageMember {
     Companion(CompanionRole),
 }
 
+/// A package that declares an ERT (rehearsal) companion is refused whole,
+/// for every member, until this receiver imports that companion with its own
+/// signed census: importing it now would create the ERT event with the
+/// official roster, or the official event without its pair.
+fn rehearsal_not_yet_imported(
+    companions: &[sequent_core::election_config::companion::CompanionEvent],
+    configuration: &str,
+) -> Option<Problem> {
+    companion_of(companions, CompanionRole::Rehearsal).map(|companion| {
+        Problem::error(
+            Code::InvalidValue,
+            "manifest.content.companion_events",
+            format!(
+                "configuration '{configuration}' declares the ERT event '{}', which this \
+                 server cannot import yet: it needs the ERT event's own census, never the \
+                 official roster; nothing was applied",
+                companion.external_id
+            ),
+        )
+        .id("package.companion-ert-unsupported")
+        .detail("role", CompanionRole::Rehearsal.as_str())
+    })
+}
+
 impl PackageMember {
     /// The external id this member's import is recorded under, and whose
     /// last imported revision it must be newer than: the configuration's own
@@ -60,6 +84,9 @@ impl PackageMember {
     pub fn chain_key(self, manifest: &Manifest) -> Result<String, Problem> {
         let configuration = &manifest.configuration.external_id;
         let companions = &manifest.content.companion_events;
+        if let Some(problem) = rehearsal_not_yet_imported(companions, configuration) {
+            return Err(problem);
+        }
         match self {
             PackageMember::Standalone => {
                 match super::configuration_package_sections::companion_admission_problem(
@@ -388,6 +415,32 @@ mod tests {
             crate::postgres::configuration_packages::companion_role(&paired, "ov-2028"),
             None
         );
+    }
+
+    #[test]
+    fn a_package_with_an_ert_companion_is_refused_for_every_member_for_now() {
+        let with_ert = manifest(serde_json::json!([
+            {"role": "final-test", "external_id": "ov-2028-tfl"},
+            {
+                "role": "ert",
+                "external_id": "ov-2028-ert",
+                "display_name_suffix": "ERT",
+                "census": {"member": "ert/export_voters.csv", "sha256": "ab".repeat(32)}
+            }
+        ]));
+        for member in [
+            PackageMember::Standalone,
+            PackageMember::Official,
+            PackageMember::Companion(CompanionRole::FinalTest),
+            PackageMember::Companion(CompanionRole::Rehearsal),
+        ] {
+            let refused = member.chain_key(&with_ert).unwrap_err();
+            assert_eq!(
+                refused.id.as_deref(),
+                Some("package.companion-ert-unsupported"),
+                "{member:?}"
+            );
+        }
     }
 
     #[test]

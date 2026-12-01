@@ -1305,6 +1305,8 @@ fn v2_companions_stripped_or_changed_after_approval_are_refused() {
     renamed.content.companion_events = vec![CompanionEvent {
         role: CompanionRole::FinalTest,
         external_id: "ov-2029-tfl".to_string(),
+        display_name_suffix: None,
+        census: None,
     }];
     let bytes = package(
         "p.zip",
