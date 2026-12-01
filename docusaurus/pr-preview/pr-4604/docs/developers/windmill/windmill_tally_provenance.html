@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Tally provenance | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4604/docs/developers/windmill/windmill_tally_provenance"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Tally provenance | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4604/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4604/docs/developers/windmill/windmill_tally_provenance"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4604/docs/developers/windmill/windmill_tally_provenance" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4604/docs/developers/windmill/windmill_tally_provenance" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Tally provenance","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4604/docs/developers/windmill/windmill_tally_provenance"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4604/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4604/assets/js/runtime~main.81711036.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4604/assets/js/runtime~main.a52b4bc7.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4604/assets/js/main.ae40c935.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -36,20 +36,41 @@ than a server fault. A failed lookup is a 500 and never opens the document.</li>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="the-records">The records<a href="#the-records" class="hash-link" aria-label="Direct link to The records" title="Direct link to The records" translate="no">​</a></h2>
 <p>Migration <code>1796120000000_tally_provenance</code> adds two tables that Hasura does not track:</p>
 <ul>
-<li class=""><code>tally_results_provenance</code>: for each results event a tally creates, the tally session it ran for
+<li class="">
+<p><code>tally_results_provenance</code>: for each results event a tally creates, the tally session it ran for
 and the Posts it counted. <code>execute_tally_session</code> writes it in the transaction that inserts the
 results event, from its task&#x27;s session and its results, never from a tally session or execution
-row.</li>
-<li class=""><code>tally_document_provenance</code>: the tally files that no results row lists, with the results event
-they belong to: the execution&#x27;s SQLite (written with the results), the SQLite that post-tally
-rewrites and the XLSX export (both copied from the SQLite they are made from, which must be of the
-same tally session).</li>
+row.</p>
+</li>
+<li class="">
+<p><code>tally_document_provenance</code>: every file a tally stores, with the results event it belongs to,
+written in the transaction that stores it:</p>
+<ul>
+<li class="">the execution&#x27;s SQLite (written with the results), the SQLite that post-tally rewrites and the
+XLSX export (copied from the SQLite it is made from, which must be of the same tally session),
+with <code>kind</code> <code>sqlite</code> or <code>xlsx</code>;</li>
+<li class="">every file the results rows of that results event list once the tally stored them
+(<code>record_results_documents_provenance</code>): the archives <code>tar_gz</code>, <code>tar_gz_original</code> and, from
+post-tally, <code>tar_gz_pdfs</code>, and each Post&#x27;s, country&#x27;s and contest&#x27;s reports (<code>pdf</code>, <code>html</code>,
+<code>json</code>, <code>all_areas_html</code>, <code>all_areas_json</code>, ...), with <code>kind</code> the key they are listed under. A
+file that one Post&#x27;s rows list, and no other row, has that Post in <code>election_id</code>; any other is
+a file of the whole tally;</li>
+<li class="">a report released after its signatures for a Post (<code>set_result_pdf</code>), with that Post, which
+the results event must have counted.</li>
+</ul>
+<p>Migration <code>1796130000000_tally_document_provenance_scope</code> adds <code>kind</code> and <code>election_id</code>. Each
+file gets one row: a rerun (post-tally again, a recount, a release) records only its new files,
+and an earlier file keeps its row. The tally records the results event&#x27;s provenance before its
+files, and records nothing for a results event that counts no Post.</p>
+</li>
 </ul>
 <p>Both are never updated. A trigger refuses an <code>UPDATE</code>, and a <code>DELETE</code> unless it comes from the
 cascade of the results event or the election event. A document has no foreign key from these rows,
 so deleting a document row and inserting another with the same id keeps the file&#x27;s Posts.</p>
-<p>A tally file&#x27;s Posts are those of its results event&#x27;s results rows and those recorded in
-<code>tally_results_provenance</code>.</p>
+<p>A file of the whole tally has the Posts of its results event&#x27;s results rows and those recorded in
+<code>tally_results_provenance</code>; a Post&#x27;s file has its Post. Both come from these rows too, so a file
+keeps its Posts when its results row no longer lists it (a later post-tally replaces
+<code>tar_gz_pdfs</code>, for one).</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="the-tally-a-report-is-rendered-with">The tally a report is rendered with<a href="#the-tally-a-report-is-rendered-with" class="hash-link" aria-label="Direct link to The tally a report is rendered with" title="Direct link to The tally a report is rendered with" translate="no">​</a></h2>
 <p>A render takes its PDF options from the exact results event that produced its HTML: the one results
 event that lists it (through the results rows, the results event&#x27;s files, the signing hold and
@@ -58,8 +79,39 @@ requested tally session must be the one <code>tally_results_provenance</code> re
 and the options come from that results event&#x27;s archive: never from the session&#x27;s newest results
 event, its last execution or any other <code>tally_session_execution</code> row. A report that two results
 events list is refused (403) whether or not a session is requested, as the results event that made it
-is not known. Post-tally renders the PDFs of its archive with the options of the results event it
-holds in memory, the one its SQLite was checked against.</p>
+is not known. Post-tally renders the PDFs of its archive with the options of the results event its
+task names, once that results event is checked as below.</p>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="what-post-tally-reads">What post-tally reads<a href="#what-post-tally-reads" class="hash-link" aria-label="Direct link to What post-tally reads" title="Direct link to What post-tally reads" translate="no">​</a></h2>
+<p><code>post_tally_task</code> takes the results event it works on as a task argument, <code>results_event_id</code>. The
+board (<code>process_board</code>) queues it with the newest results event <code>tally_results_provenance</code> records
+for the session, never with what the session or its executions name. In its transaction,
+<code>get_post_tally_run</code> (<code>windmill::postgres::tally_provenance</code>) then decides, from server-written rows
+only:</p>
+<ul>
+<li class="">The results event must be recorded in <code>tally_results_provenance</code> for exactly that tenant, event
+and tally session. One recorded for another session, one not recorded in a session that has
+recorded results, and an id that is not a UUID are refused: post-tally fails and writes nothing.</li>
+<li class="">The source SQLite is the newest <code>tally_document_provenance</code> row of kind <code>sqlite</code> for that results
+event, and the SQLite&#x27;s own results event must be that one. None recorded is refused. Rows
+written before migration <code>1796130000000_tally_document_provenance_scope</code> have no kind and are
+never taken as a source.</li>
+<li class="">A results event that a newer recorded one of the session superseded (a recount ran since the task
+was queued) is skipped: nothing is written, and the board queues post-tally again for the newer
+one.</li>
+<li class="">A task queued before the argument existed has no results event and is refused without writing
+anything. Such tasks expire 15 seconds after they are queued, and the board queues the session
+again, now with its results event.</li>
+</ul>
+<p>A newer execution that admin-user inserts, or an edited one, never changes the results event or the
+SQLite post-tally reads: the execution rows are read only to skip a run whose execution head
+changed, and to copy their own editable fields into the execution post-tally adds.</p>
+<p>Post-tally reads the tally archive (<code>tar_gz</code>) from the results event&#x27;s own row, never from the copy
+of the file list inside the SQLite. It then sets only the <code>tar_gz_pdfs</code> link in that row
+(<code>set_results_event_tar_gz_pdfs</code>), so every other link stays as the row has it, and records the new
+archive in <code>tally_document_provenance</code> in the same transaction. An archive it replaces keeps its
+row, so it stays its tally&#x27;s Posts&#x27; file after no results row lists it. A results event that the
+tally worker never recorded gets no record from post-tally&#x27;s writer, and its files keep only the
+Posts their results rows give.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="legacy-tallies">Legacy tallies<a href="#legacy-tallies" class="hash-link" aria-label="Direct link to Legacy tallies" title="Direct link to Legacy tallies" translate="no">​</a></h2>
 <p>Tallies run before these records existed, and imported tallies, have none. <code>LegacyTallyPolicy</code>
 (<code>windmill::postgres::tally_provenance</code>) names what they get:</p>
@@ -78,6 +130,11 @@ answers 400 instead. The policy only changes the PDF options, never who may down
 report.</li>
 </ul>
 <p>A document bound to a recorded tally is still refused (400) when the request names another tally
-session.</p></div><footer class="theme-doc-footer docusaurus-mt-lg"><div class="row margin-top--sm theme-doc-footer-edit-meta-row"><div class="col noPrint_WFHX"><a href="https://github.com/sequentech/step/edit/main/docs/docusaurus/docs/07-developers/08-windmill/05-tally-provenance.md" target="_blank" rel="noopener noreferrer" class="theme-edit-this-page"><svg fill="currentColor" height="20" width="20" viewBox="0 0 40 40" class="iconEdit_Z9Sw" aria-hidden="true"><g><path d="m34.5 11.7l-3 3.1-6.3-6.3 3.1-3q0.5-0.5 1.2-0.5t1.1 0.5l3.9 3.9q0.5 0.4 0.5 1.1t-0.5 1.2z m-29.5 17.1l18.4-18.5 6.3 6.3-18.4 18.4h-6.3v-6.2z"></path></g></svg>Edit this page</a></div><div class="col lastUpdated_JAkA"></div></div></footer></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/docusaurus/pr-preview/pr-4604/docs/developers/windmill/windmill_voters_who_voted"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">List of voters who actually voted</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/docusaurus/pr-preview/pr-4604/docs/developers/windmill/developers_windmill"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Developers Windmill</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#binding-a-document-by-tenant-and-id" class="table-of-contents__link toc-highlight">Binding a document by tenant and id</a></li><li><a href="#the-records" class="table-of-contents__link toc-highlight">The records</a></li><li><a href="#the-tally-a-report-is-rendered-with" class="table-of-contents__link toc-highlight">The tally a report is rendered with</a></li><li><a href="#legacy-tallies" class="table-of-contents__link toc-highlight">Legacy tallies</a></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="footer__bottom text--center"><div class="footer__copyright">Copyright © 2026 Sequent</div></div></div></footer></div>
+session.</p>
+<p>Post-tally of a session with no provenance at all follows <code>LEGACY_POST_TALLY_POLICY</code>, which is
+<code>LegacyPostTallyPolicy::Refuse</code>: its results event and SQLite could only come from the session and
+execution rows, so it fails before it downloads or writes anything, and the board does not queue it.
+There is no variant that reads those rows. Such a session keeps the files its tally stored, with the
+Posts the server-written rows give them.</p></div><footer class="theme-doc-footer docusaurus-mt-lg"><div class="row margin-top--sm theme-doc-footer-edit-meta-row"><div class="col noPrint_WFHX"><a href="https://github.com/sequentech/step/edit/main/docs/docusaurus/docs/07-developers/08-windmill/05-tally-provenance.md" target="_blank" rel="noopener noreferrer" class="theme-edit-this-page"><svg fill="currentColor" height="20" width="20" viewBox="0 0 40 40" class="iconEdit_Z9Sw" aria-hidden="true"><g><path d="m34.5 11.7l-3 3.1-6.3-6.3 3.1-3q0.5-0.5 1.2-0.5t1.1 0.5l3.9 3.9q0.5 0.4 0.5 1.1t-0.5 1.2z m-29.5 17.1l18.4-18.5 6.3 6.3-18.4 18.4h-6.3v-6.2z"></path></g></svg>Edit this page</a></div><div class="col lastUpdated_JAkA"></div></div></footer></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/docusaurus/pr-preview/pr-4604/docs/developers/windmill/windmill_voters_who_voted"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">List of voters who actually voted</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/docusaurus/pr-preview/pr-4604/docs/developers/windmill/developers_windmill"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Developers Windmill</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#binding-a-document-by-tenant-and-id" class="table-of-contents__link toc-highlight">Binding a document by tenant and id</a></li><li><a href="#the-records" class="table-of-contents__link toc-highlight">The records</a></li><li><a href="#the-tally-a-report-is-rendered-with" class="table-of-contents__link toc-highlight">The tally a report is rendered with</a></li><li><a href="#what-post-tally-reads" class="table-of-contents__link toc-highlight">What post-tally reads</a></li><li><a href="#legacy-tallies" class="table-of-contents__link toc-highlight">Legacy tallies</a></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="footer__bottom text--center"><div class="footer__copyright">Copyright © 2026 Sequent</div></div></div></footer></div>
 </body>
 </html>
