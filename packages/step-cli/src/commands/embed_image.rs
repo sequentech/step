@@ -208,4 +208,25 @@ mod tests {
         assert!(error.contains("could not write"), "{error}");
         assert!(!dir.path().join("out.xlsx").exists());
     }
+
+    #[test]
+    fn an_encrypted_workbook_is_never_written_back_without_its_password() {
+        let dir = setup();
+        fs::write(
+            dir.path().join("in.xlsx"),
+            include_bytes!(
+                "../../../sequent-core/src/election_config/xlsx_password_fixtures/agile.xlsx"
+            ),
+        )
+        .unwrap();
+        let error = command(dir.path(), SEAL, "out.xlsx")
+            .embed()
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("save a copy without the password"),
+            "{error}"
+        );
+        assert!(!dir.path().join("out.xlsx").exists());
+    }
 }
