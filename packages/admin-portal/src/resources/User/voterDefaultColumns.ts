@@ -80,7 +80,7 @@ export const omittedColumns = (
     const attributes = attributeNames
         .filter((name) => !profile?.shownAttributes.includes(name))
         .map(attributeSource)
-    return [...new Set([...base, ...attributes, ...(profile?.hidden ?? [])])]
+    return Array.from(new Set([...base, ...attributes, ...(profile?.hidden ?? [])]))
 }
 
 /**
