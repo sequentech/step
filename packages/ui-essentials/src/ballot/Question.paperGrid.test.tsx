@@ -90,7 +90,9 @@ describe("a contest drawn as a paper ballot", () => {
         })
 
         it("offers details for a link alone", () => {
-            mountContest(alice({presentation: {urls: [photo, link]}}))
+            mountContest(alice({presentation: {urls: [link]}}))
+            expect(portrait()).toBeNull()
+            expect(document.querySelector("img")).toBeNull()
             const details = document.querySelector("details")!
             expect(details).not.toBeNull()
             expect(details.querySelector(".candidate-link")).toHaveAttribute(
