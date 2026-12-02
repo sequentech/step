@@ -480,14 +480,6 @@ export const RegenerateFailureNotifies: Story = {
     },
 }
 
-/** The signature upload and the logs accordions start expanded, each an unnamed region. */
-const signingRegions = {
-    expectedFailure: {
-        reason: "The expanded signature upload and logs accordions expose two regions without distinct names.",
-        a11y: ["landmark-unique"],
-    },
-}
-
 async function uploadSignature(canvasElement: HTMLElement) {
     const canvas = await loaded(canvasElement)
     await expect(canvas.getByText(i18n.t("tally.uploadTransmissionPackage"))).toBeVisible()
@@ -501,7 +493,6 @@ async function uploadSignature(canvasElement: HTMLElement) {
 }
 
 export const SbeiMemberSignsThePackage: Story = {
-    parameters: signingRegions,
     args: {roles: MIRU_ROLES},
     globals: {permissions: EStoryPermissions.ADMIN},
     play: async ({canvasElement}) => {
@@ -550,7 +541,6 @@ export const SbeiMemberSignsThePackage: Story = {
 }
 
 export const SigningWithoutPasswordUploadsNoSignature: Story = {
-    parameters: signingRegions,
     args: {roles: MIRU_ROLES},
     globals: {permissions: EStoryPermissions.ADMIN},
     play: async ({canvasElement}) => {
@@ -563,7 +553,6 @@ export const SigningWithoutPasswordUploadsNoSignature: Story = {
 }
 
 export const UploadUrlFailureShowsAnError: Story = {
-    parameters: signingRegions,
     args: {roles: MIRU_ROLES, service: "failure"},
     globals: {permissions: EStoryPermissions.ADMIN},
     play: async ({canvasElement}) => {
@@ -672,7 +661,6 @@ export const SignedPackageIsSentFromThePanel: Story = {
 }
 
 export const AnEndedRequestBringsBackTheCertificateUploadOnceTheRuleIsOff: Story = {
-    parameters: signingRegions,
     args: {
         roles: [...MIRU_ROLES, "signing-rules-read"],
         signed: [],
@@ -772,12 +760,6 @@ export const PackageWithoutHashesShowsNoSha256: Story = {
 }
 
 export const ManualReceiptHasNoSend: Story = {
-    parameters: {
-        expectedFailure: {
-            reason: "The expanded destinations and logs accordions expose two regions without distinct names.",
-            a11y: ["landmark-unique"],
-        },
-    },
     args: {signed: ["sbei-1", "sbei-2"], servers: [MANUAL_SERVER]},
     globals: {permissions: EStoryPermissions.ADMIN},
     play: async ({canvasElement}) => {
