@@ -1190,6 +1190,17 @@ pub(crate) const TEST_TWIN_LABEL_SUFFIX: &str = "-TEST";
 /// An election's permission label: one text, never a list.
 const ELECTION_LABEL: &str = "permission_label";
 
+/// Whether `label` is one permission label: no `|`, which separates an
+/// administrator's labels in a package, no `"` or `\`, which the Hasura
+/// claim's quoting of each label does not escape, and no control character.
+/// A label that is not one could be read back as several. Windmill's
+/// `post_scope::is_atomic_label` is the same rule at import.
+pub(crate) fn is_atomic_label(label: &str) -> bool {
+    !label
+        .chars()
+        .any(|c| matches!(c, '|' | '"' | '\\') || c.is_control())
+}
+
 fn twin_id(id: &str) -> String {
     format!("{id}{TEST_TWIN_ID_SUFFIX}")
 }
@@ -1257,7 +1268,8 @@ fn twin_names(election: &mut Row) -> Result<(), Problem> {
 /// `<LABEL>-TEST`, so the TEST election stays in its official election's Post
 /// but under a label of its own. An unlabelled election's twin stays
 /// unlabelled. An official label that already ends in the suffix is refused:
-/// it would read as a TEST label of another Post.
+/// it would read as a TEST label of another Post; so is one that is not one
+/// atomic label ([`is_atomic_label`]), which its twin's could not be either.
 fn twin_label(election: &mut Row) -> Result<(), Problem> {
     const ONE_TEXT: &str = "an election's permission label is one text";
     let origin = election.origin(Some(ELECTION_LABEL));
@@ -1274,6 +1286,11 @@ fn twin_label(election: &mut Row) -> Result<(), Problem> {
     let Some(label) = label.filter(|label| !label.is_empty()) else {
         return Ok(());
     };
+    if !is_atomic_label(&label) {
+        return Err(invalid(
+            "an election's permission label is one label: it may not hold '|', '\"' or '\\', which separate or quote labels, or a control character",
+        ));
+    }
     if label.ends_with(TEST_TWIN_LABEL_SUFFIX) {
         return Err(invalid(
             "an official election's permission label may not end in -TEST: its test twin is labelled <LABEL>-TEST",

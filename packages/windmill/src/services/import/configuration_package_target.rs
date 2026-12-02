@@ -21,8 +21,8 @@ use super::configuration_package_sections::{
 };
 use super::configuration_package_sections::{
     admission_problem, carries_messaging, census_usernames, event_document, messaging_problem,
-    paired_event_changes, test_label_collision_problems, test_twin_labels,
-    trustee_reference_problems, EventState, PairedEvent,
+    paired_event_changes, test_label_collision_problems, test_twin_label_problems,
+    test_twin_labels, trustee_reference_problems, EventState, PairedEvent,
 };
 use crate::postgres::election::get_test_label_collisions;
 use crate::postgres::election_event::get_election_event_by_id_if_exist;
@@ -876,6 +876,7 @@ impl PlatformTarget {
                         )
                         .await?;
                         problems.extend(test_label_collision_problems(&collisions));
+                        problems.extend(test_twin_label_problems(&schema.elections));
                     }
                     Err(error) => problems.push(format!("the event would be refused: {error:#}")),
                 }

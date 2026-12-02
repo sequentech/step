@@ -7,6 +7,7 @@
 //! calls these, so preview and convergence checks are the same code.
 
 use super::configuration_package_apply::SectionPreview;
+use crate::services::post_scope::is_atomic_label;
 use anyhow::{anyhow, Context, Result};
 use sequent_core::election_config::tenant_package::{TenantConfiguration, TrusteePublic};
 use sequent_core::types::hasura::core::{Tenant, Trustee};
@@ -439,10 +440,11 @@ pub fn read_admin_rows(csv_bytes: &[u8]) -> Result<Vec<AdminRow>> {
                 && !value.is_empty()
                 && value
                     .split('|')
-                    .any(|v| v.trim().is_empty() || v.trim() != v)
+                    .any(|v| v.trim().is_empty() || v.trim() != v || !is_atomic_label(v))
             {
                 return Err(anyhow!(
-                    "permission labels must be nonempty pipe-separated labels"
+                    "permission labels must be nonempty pipe-separated labels, without quotes, \
+                     backslashes or control characters"
                 ));
             }
             fields.insert(header.to_string(), value);
@@ -1033,6 +1035,24 @@ pub fn test_twin_labels(elections: &[sequent_core::types::hasura::core::Election
         .map(str::to_string)
         .collect::<BTreeSet<_>>()
         .into_iter()
+        .collect()
+}
+
+/// A blocker for each label of the package's test twins that is not one
+/// canonical permission label: trimmed and atomic
+/// (`post_scope::is_atomic_label`), so never read back as several.
+pub fn test_twin_label_problems(
+    elections: &[sequent_core::types::hasura::core::Election],
+) -> Vec<String> {
+    test_twin_labels(elections)
+        .into_iter()
+        .filter(|label| label.trim() != label.as_str() || !is_atomic_label(label))
+        .map(|label| {
+            format!(
+                "the permission label {label:?} of this package's ERT test elections is not one \
+                 label: it may not hold '|', '\"', '\\', a control character or surrounding spaces"
+            )
+        })
         .collect()
 }
 

@@ -1617,3 +1617,30 @@ fn a_test_twin_label_already_used_elsewhere_in_the_tenant_is_a_blocker() {
     assert!(problems[0].contains("'BANGKOK-TEST'"), "{}", problems[0]);
     assert!(problems[0].contains("event-b"), "{}", problems[0]);
 }
+
+#[test]
+fn an_administrators_labels_are_each_one_atomic_label() {
+    let header = "username,group_name,permission_labels\n";
+    let read = |labels: &str| read_admin_rows(format!("{header}one,admin,{labels}\n").as_bytes());
+    let rows = read("BANGKOK|BANGKOK-TEST").unwrap();
+    assert_eq!(rows[0].fields["permission_labels"], "BANGKOK|BANGKOK-TEST");
+    // A quote or backslash would let one label be read back as several.
+    for labels in ["\"BANGKOK\"\"\"", "BANGKOK\\", "BANG\u{7}KOK", "BANGKOK|"] {
+        assert!(read(labels).is_err(), "{labels:?}");
+    }
+}
+
+#[test]
+fn a_test_twin_label_that_is_not_one_canonical_label_is_a_blocker() {
+    let elections = [
+        twin_of("e1", Some("BANGKOK-TEST")),
+        twin_of("e2", Some("ROME|PARIS-TEST")),
+        twin_of("e3", Some(" LIMA-TEST")),
+        twin_of("e4", Some("QUITO\"-TEST")),
+        // An official label is not a twin's: checked where it is built.
+        labelled_election("e5", json!({}), Some("A|B")),
+    ];
+    let problems = test_twin_label_problems(&elections);
+    assert_eq!(problems.len(), 3, "{problems:?}");
+    assert!(!problems.join(" ").contains("BANGKOK-TEST"));
+}

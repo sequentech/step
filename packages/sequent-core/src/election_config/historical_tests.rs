@@ -6905,6 +6905,20 @@ fn an_official_label_with_the_test_suffix_is_refused() {
     assert_eq!(refused.code, Code::InvalidValue);
 }
 
+#[test]
+fn an_official_label_that_is_not_one_atomic_label_is_refused() {
+    // A list would be read back as several labels, so as more authority.
+    let lists = ["A|B", "A||B", "A\"B", "A\\B"];
+    let controls = ["A\tB", "A\nB", "A\u{7}B"];
+    for label in lists.into_iter().chain(controls) {
+        let elections = vec![labelled("e1", Some(json!(label)))];
+        let refused = twin_with_labels(elections).unwrap_err();
+        assert_eq!(refused.code, Code::InvalidValue, "{label:?}");
+    }
+    assert!(is_atomic_label("BANGKOK PCG"));
+    assert!(!is_atomic_label("BANGKOK|TOKYO"));
+}
+
 fn admin(number: usize, labels: Option<Value>) -> Row {
     let mut cells = vec![("username", json!(format!("admin-{number}")))];
     if let Some(labels) = labels {
@@ -6913,11 +6927,9 @@ fn admin(number: usize, labels: Option<Value>) -> Row {
     row("AdminUsers", number, cells)
 }
 
-#[test]
-fn ert_twins_carry_test_labels_and_grant_no_administrator_anything() {
-    let (sql, _) = overseas_voter_fixture("", "");
-    let (ert, _, _) = ert_overlay(&sql, json!("twin"));
-    let workbook = crate::election_config::xlsx::read_xlsx(&ert).unwrap();
+/// `xlsx` with every election labelled POST-ONE and two administrators.
+fn labelled_with_admins(xlsx: &[u8]) -> Vec<u8> {
+    let workbook = crate::election_config::xlsx::read_xlsx(xlsx).unwrap();
     let mut sheets = workbook.sheets().to_vec();
     for sheet in &mut sheets {
         if sheet.key == "elections" {
@@ -6933,10 +6945,24 @@ fn ert_twins_carry_test_labels_and_grant_no_administrator_anything() {
             admin(1, Some(json!(["POST-TWO"]))),
         ],
     ));
-    let xlsx = write_xlsx(&Workbook::new(sheets).unwrap()).unwrap();
+    write_xlsx(&Workbook::new(sheets).unwrap()).unwrap()
+}
 
-    let official = adapt(&sql, &xlsx, &preserving()).unwrap().workbook;
-    let paired = adapt(&sql, &xlsx, &with_twins()).unwrap().workbook;
+#[test]
+fn ert_twins_carry_test_labels_and_grant_no_administrator_anything() {
+    let (sql, _) = overseas_voter_fixture("", "");
+    // Without twins, a workbook without the synthetic ERT voters: only an
+    // ERT build may carry them, so the same workbook would be refused.
+    let plain = labelled_with_admins(&voter_overlay(vec![]));
+    let (ert, _, _) = ert_overlay(&sql, json!("twin"));
+    let ert = labelled_with_admins(&ert);
+
+    let official = adapt(&sql, &plain, &preserving()).unwrap().workbook;
+    for election in sheet_rows(&official, "elections") {
+        assert!(election.get(TEST_TWIN_OF).is_none());
+        assert_eq!(election.text("permission_label"), Some("POST-ONE"));
+    }
+    let paired = adapt(&sql, &ert, &with_twins()).unwrap().workbook;
     let elections = sheet_rows(&paired, "elections");
     assert!(!elections.is_empty());
     for election in elections {
