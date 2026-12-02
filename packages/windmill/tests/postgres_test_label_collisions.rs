@@ -129,12 +129,7 @@ async fn an_existing_twins_test_label_is_held_against_official_elections() {
     let foreign = new_event(&tx, &elsewhere).await;
     election(&tx, &elsewhere, &foreign, "TOKYO-TEST", twin).await;
 
-    let wanted = labels(&[
-        "BANGKOK-TEST",
-        "MELBOURNE-TEST",
-        "PARIS-TEST",
-        "TOKYO-TEST",
-    ]);
+    let wanted = labels(&["BANGKOK-TEST", "MELBOURNE-TEST", "PARIS-TEST", "TOKYO-TEST"]);
     let tenant_id = tenant.to_string();
     let own_events = vec![own.to_string()];
     let twins = LabelHolder::TestTwin;

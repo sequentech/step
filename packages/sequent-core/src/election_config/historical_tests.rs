@@ -6933,6 +6933,11 @@ fn labelled_with_admins(xlsx: &[u8]) -> Vec<u8> {
     let mut sheets = workbook.sheets().to_vec();
     for sheet in &mut sheets {
         if sheet.key == "elections" {
+            // The writer emits only declared columns.
+            let label = "permission_label".to_string();
+            if !sheet.headers.contains(&label) {
+                sheet.headers.push(label);
+            }
             for election in &mut sheet.rows {
                 set(election, "permission_label", json!("POST-ONE"));
             }
