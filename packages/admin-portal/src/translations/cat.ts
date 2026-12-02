@@ -1065,7 +1065,7 @@ const catalanTranslation: TranslationType = {
                     systemSignature: "Signatura del sistema",
                     approverKeyFingerprint: "Empremta SHA-256 de la clau pública de qui ha aprovat",
                     approverKeyFingerprintDetail:
-                        "Tal com la va registrar aquesta aprovació. No és l'empremta del certificat, la signatura ni la signatura del sistema del registre.",
+                        "Tal com la va registrar aquesta aprovació. No és l'empremta del certificat, la signatura, una clau en ús avui ni la signatura del sistema del registre.",
                     publicKey: "Clau d'administració publicada",
                 },
             },

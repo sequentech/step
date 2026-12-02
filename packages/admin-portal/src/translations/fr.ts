@@ -991,7 +991,7 @@ const frenchTranslation: TranslationType = {
                     systemSignature: "Signature du système",
                     approverKeyFingerprint: "Empreinte SHA-256 de la clé publique d’approbation",
                     approverKeyFingerprintDetail:
-                        "Telle que cette approbation l’a enregistrée. Ce n’est ni l’empreinte du certificat, ni la signature, ni la signature système du journal.",
+                        "Telle que cette approbation l’a enregistrée. Ce n’est ni l’empreinte du certificat, ni la signature, ni une clé utilisée aujourd’hui, ni la signature système du journal.",
                     publicKey: "Clé d'administration publiée",
                 },
             },

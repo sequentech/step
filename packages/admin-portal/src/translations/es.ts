@@ -1376,7 +1376,7 @@ const spanishTranslation: TranslationType = {
                     systemSignature: "Firma del sistema",
                     approverKeyFingerprint: "Huella SHA-256 de la clave pública de quien aprobó",
                     approverKeyFingerprintDetail:
-                        "Tal como la registró esta aprobación. No es la huella del certificado, la firma ni la firma del sistema del registro.",
+                        "Tal como la registró esta aprobación. No es la huella del certificado, la firma, una clave en uso hoy ni la firma del sistema del registro.",
                     publicKey: "Clave de administración publicada",
                 },
             },

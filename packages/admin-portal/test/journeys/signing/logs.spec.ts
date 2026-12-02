@@ -284,4 +284,15 @@ test("Election Event > Logs filters by any statement kind under Add filter", asy
         election_event_id: EVENT_ID,
         filter: {statement_kind: "SigningRequestCompleted"},
     })
+
+    // The approval's option, named with the kind the list prints, filters by that raw kind.
+    await page.getByRole("combobox", {name: "Statement kind", exact: true}).click()
+    const signed = {name: "Approval signed (SigningRequestSigned)", exact: true}
+    await page.getByRole("option", signed).click()
+    await expect(rows).toHaveCount(4)
+    await expect(rows.filter({hasText: "SigningRequestSigned"})).toHaveCount(4)
+    expect(portal.graphql.callsTo("listElectoralLog").at(-1)?.variables).toMatchObject({
+        election_event_id: EVENT_ID,
+        filter: {statement_kind: "SigningRequestSigned"},
+    })
 })

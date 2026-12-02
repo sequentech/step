@@ -482,7 +482,7 @@ export const ServerHeldApprovalSignerKey: Story = {
         expect(view.getByText(SIGNER_SPKI_SHA256, {exact: true})).toBeVisible()
         expect(
             view.getByText(
-                "As this approval recorded it. Not the certificate fingerprint, the signature or the log's system signature."
+                "As this approval recorded it. Not the certificate fingerprint, the signature, a key in use today or the log's system signature."
             )
         ).toBeVisible()
         expect(view.queryByText(SIGNER_CERTIFICATE_SHA256)).toBeNull()

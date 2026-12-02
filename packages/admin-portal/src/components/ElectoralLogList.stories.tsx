@@ -564,10 +564,11 @@ export const SigningApprovalFoundByItsKind: Story = {
                 {filter: {election_event_id: EVENT_ID, statement_kind: "SigningRequestSigned"}},
             ])
         )
+        // Only the filtered answer drops the request's creation.
         await waitFor(() =>
-            expect(canvas.getByText("Approval signed for Close voting (1 of 2)")).toBeVisible()
+            expect(canvas.queryByText("Signature request created for Close voting")).toBeNull()
         )
-        expect(canvas.queryByText("Signature request created for Close voting")).toBeNull()
+        expect(canvas.getByText("Approval signed for Close voting (1 of 2)")).toBeVisible()
         expect(canvas.getByRole("combobox", {name: "Statement kind"})).toHaveTextContent(
             "Approval signed (SigningRequestSigned)"
         )

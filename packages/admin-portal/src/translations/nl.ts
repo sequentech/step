@@ -994,7 +994,7 @@ const dutchTranslation: TranslationType = {
                     approverKeyFingerprint:
                         "SHA-256-vingerafdruk van de publieke sleutel van de goedkeurder",
                     approverKeyFingerprintDetail:
-                        "Zoals deze goedkeuring die vastlegde. Niet de vingerafdruk van het certificaat, de handtekening of de systeemhandtekening van het logboek.",
+                        "Zoals deze goedkeuring die vastlegde. Niet de vingerafdruk van het certificaat, de handtekening, een sleutel die nu in gebruik is of de systeemhandtekening van het logboek.",
                     publicKey: "Gepubliceerde beheersleutel",
                 },
             },

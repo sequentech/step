@@ -983,7 +983,7 @@ const galegoTranslation: TranslationType = {
                     approverKeyFingerprint:
                         "Pegada dixital SHA-256 da chave pública de quen aprobou",
                     approverKeyFingerprintDetail:
-                        "Tal como a rexistrou esta aprobación. Non é a pegada do certificado, a sinatura nin a sinatura do sistema do rexistro.",
+                        "Tal como a rexistrou esta aprobación. Non é a pegada do certificado, a sinatura, unha chave en uso hoxe nin a sinatura do sistema do rexistro.",
                     publicKey: "Clave de administración publicada",
                 },
             },

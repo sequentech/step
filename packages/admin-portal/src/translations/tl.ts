@@ -991,7 +991,7 @@ const tagalogTranslation: TranslationType = {
                     systemSignature: "Lagda ng system",
                     approverKeyFingerprint: "SHA-256 fingerprint ng public key ng nag-apruba",
                     approverKeyFingerprintDetail:
-                        "Ayon sa itinala ng pag-aprubang ito. Hindi ito ang fingerprint ng certificate, ang lagda, o ang system signature ng log.",
+                        "Ayon sa itinala ng pag-aprubang ito. Hindi ito ang fingerprint ng certificate, ang lagda, isang key na ginagamit ngayon, o ang system signature ng log.",
                     publicKey: "Nai-publish na admin key",
                 },
             },
