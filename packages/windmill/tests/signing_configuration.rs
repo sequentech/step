@@ -300,7 +300,11 @@ fn an_import_is_logged_for_its_importer_or_the_system() {
 
 // -- presets and fixtures ---------------------------------------------------------
 
-/// Every action once, every rule valid.
+/// Every action a preset configures once, every rule valid. The settings
+/// gate is not one of them: its rule and its signer (the realm's `admin`
+/// group) belong to the receiving tenant (sequentech/meta#15516, see
+/// `kept_on_import`), and an event without a saved gate rule gets its
+/// default: required, one signature.
 fn assert_complete(name: &str, rules: &[SigningRule]) {
     let actions: Vec<SigningAction> = rules.iter().map(|rule| rule.action).collect();
     let unique: BTreeSet<String> = actions.iter().map(ToString::to_string).collect();
@@ -308,10 +312,14 @@ fn assert_complete(name: &str, rules: &[SigningRule]) {
     assert_eq!(
         unique,
         SigningAction::iter()
+            .filter(|action| *action != SigningAction::ChangeSigningRules)
             .map(|action| action.to_string())
             .collect(),
-        "{name}: every action has a rule"
+        "{name}: every action but the settings gate has a rule"
     );
+    let gate = SigningRule::default_for(SigningAction::ChangeSigningRules);
+    assert!(gate.is_required(), "{name}: the settings gate is on");
+    assert_eq!(gate.required(), 1, "{name}: one gate signature");
     for rule in rules {
         assert_eq!(rule.validate(), Ok(()), "{name}: {}", rule.action);
     }
