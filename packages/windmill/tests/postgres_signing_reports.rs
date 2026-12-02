@@ -20,6 +20,8 @@ mod member_keys;
 mod schema;
 #[path = "support/signing.rs"]
 mod signing;
+#[path = "support/signing_service.rs"]
+mod signing_service;
 
 use async_trait::async_trait;
 use deadpool_postgres::Transaction;
@@ -35,6 +37,7 @@ use sequent_core::types::ceremonies::{TallyExecutionStatus, TallyType};
 use sequent_core::types::permissions::Permissions;
 use serde_json::{json, Value};
 use signing::*;
+use signing_service::SigningServiceDouble;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
@@ -937,9 +940,10 @@ async fn a_report_signed_by_server_held_keys_releases_all_embedded_signatures() 
     }
 }
 
-/// Members' keys on the signing service that `SIGNING_HSM_*` names, so each
-/// signature goes through its PKCS#11 token. Staff certificates come from an
-/// issuer key in memory, as in the other tests.
+/// Members' keys on a signing service over its HTTPS client: the one that
+/// `SIGNING_HSM_*` names, so each signature goes through its PKCS#11 token,
+/// or else the loopback double. Staff certificates come from an issuer key
+/// in memory, as in the other tests.
 struct ServiceKeys {
     members: HttpMemberKeyService,
     issuer: FakeKeys,
@@ -981,17 +985,24 @@ impl MemberKeyService for ServiceKeys {
     }
 }
 
-/// The release of a report its members signed on a signing service with a
-/// PKCS#11 token (SoftHSM, or a device). Each released PDF is written to the
+/// The release of a report its members signed on a signing service, through
+/// the platform's HTTPS client with its client certificate. With
+/// `SIGNING_HSM_*` set, that is the service with a PKCS#11 token (SoftHSM, or
+/// a device). Otherwise it is the loopback double, which requires mutual TLS
+/// but holds its keys in memory. Each released PDF is written to the
 /// `SIGNED_REPORT_PDF_DIR` directory, when set, for a PDF verifier to check.
 #[tokio::test]
-#[ignore = "needs a signing service: SIGNING_HSM_URL, SIGNING_HSM_CA, SIGNING_HSM_CLIENT_CERT and SIGNING_HSM_CLIENT_KEY"]
 async fn a_report_signed_on_the_signing_service_releases_its_embedded_signatures() {
     let _turn = HELD_MAILS.lock().await;
+    let (members, double) = match HttpMemberKeyService::from_settings(&SIGNING_HSM).unwrap() {
+        Some(service) => (service, None),
+        None => {
+            let double = SigningServiceDouble::start();
+            (double.client(), Some(double))
+        }
+    };
     let keys = ServiceKeys {
-        members: HttpMemberKeyService::from_settings(&SIGNING_HSM)
-            .unwrap()
-            .expect("SIGNING_HSM_URL names the signing service"),
+        members,
         issuer: FakeKeys::default(),
     };
     for preset in &PRESETS {
@@ -1017,6 +1028,32 @@ async fn a_report_signed_on_the_signing_service_releases_its_embedded_signatures
             std::fs::write(path, &published[0].1).unwrap();
         }
     }
+    if let Some(double) = double {
+        // The members' keys and signatures came over the wire.
+        let created = double.created();
+        let signed = double.signed();
+        assert!(!created.is_empty());
+        assert!(!signed.is_empty());
+        for (member, _, _) in &signed {
+            assert!(created.contains(member), "{member} has no key here");
+        }
+    }
+}
+
+/// The signing service takes only the platform's client certificate. The
+/// double requires mutual TLS, as the service does: a client whose
+/// certificate another CA issued is refused before any key is made.
+#[tokio::test]
+async fn the_signing_service_refuses_a_client_it_does_not_trust() {
+    let double = SigningServiceDouble::start();
+    let stranger = HttpMemberKeyService::from_settings(&double.stranger_settings())
+        .unwrap()
+        .expect("the double's URL is set");
+    assert!(stranger.create("stranger").await.is_err());
+    assert!(double.created().is_empty());
+
+    double.client().create("member").await.unwrap();
+    assert_eq!(double.created(), vec!["member".to_owned()]);
 }
 
 #[tokio::test]
