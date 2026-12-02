@@ -254,7 +254,7 @@ export const Senator66Review: Story = {
     },
 }
 
-/** Candidate information remains available without changing a vote. */
+/** The portrait shows inline; candidate information opens without changing a vote. */
 export const CandidateDetails: Story = {
     args: {
         contest: paperContest("details", "Candidates", 1, [
@@ -281,6 +281,9 @@ export const CandidateDetails: Story = {
         const mark = canvas.getByRole("checkbox", {name: "1. Alice"})
         const details = canvasElement.querySelector("details")!
         const summary = details.querySelector("summary")!
+        const portrait = canvasElement.querySelector(".paper-candidate-portrait")!
+        await expect(portrait).toBeVisible()
+        await expect(portrait.closest("details")).toBeNull()
         await userEvent.click(summary)
         await expect(details).toHaveAttribute("open")
         await expect(canvas.getByText("A candidate statement")).toBeVisible()

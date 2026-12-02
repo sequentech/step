@@ -48,32 +48,109 @@ describe("a contest drawn as a paper ballot", () => {
         expect(screen.getByRole("checkbox", {name: "1. Senator 003"})).toBeChecked()
     })
 
-    it("makes authored details available without changing the candidate's mark", async () => {
-        const contest = paperContest({
-            candidates: [
-                aCandidate("a", "Alice", {
-                    description: "A candidate statement",
-                    presentation: {
-                        urls: [
-                            {title: "Photo", url: "alice.png", is_image: true},
-                            {title: "URL", url: "https://example.com/alice", is_image: false},
-                        ],
-                    },
-                }),
-            ],
+    describe("candidate portraits and details", () => {
+        const photo = {title: "Photo", url: "alice.png", is_image: true}
+        const link = {title: "URL", url: "https://example.com/alice", is_image: false}
+        const alice = (over: Partial<ICandidate> = {}) =>
+            paperContest({candidates: [aCandidate("a", "Alice", over)]})
+        const portrait = () => document.querySelector(".paper-candidate-portrait") as HTMLElement
+
+        it("shows a photo-only candidate's portrait inline, with no disclosure", () => {
+            mountContest(alice({presentation: {urls: [photo]}}))
+            const image = portrait()
+            expect(image).toHaveAttribute("src", "https://assets.example/alice.png")
+            expect(image).toHaveAttribute("alt", "")
+            expect(image).toBeVisible()
+            expect(image.closest("details")).toBeNull()
+            expect(document.querySelector("details")).toBeNull()
+            expect(screen.queryByRole("img")).toBeNull()
+            expect(screen.queryByRole("button")).toBeNull()
+            expect(screen.getByRole("checkbox", {name: "1. Alice"})).not.toBeChecked()
         })
-        const mounted = mountContest(contest)
-        const details = document.querySelector("details")!
-        const summary = details.querySelector("summary")!
-        await userEvent.click(summary)
-        expect(details).toHaveAttribute("open")
-        expect(screen.getByText("A candidate statement")).toBeVisible()
-        expect(details.querySelector("img")).toHaveAttribute(
-            "src",
-            "https://assets.example/alice.png"
-        )
-        expect(screen.getByRole("link")).toHaveAttribute("href", "https://example.com/alice")
-        expect(mounted.held().choices[0].selected).toBe(-1)
+
+        it("keeps the portrait out of the details, which open without marking", async () => {
+            const user = userEvent.setup()
+            const mounted = mountContest(
+                alice({description: "A candidate statement", presentation: {urls: [photo, link]}})
+            )
+            const details = document.querySelector("details")!
+            expect(portrait()).toBeVisible()
+            expect(portrait().closest("details")).toBeNull()
+            expect(details).not.toHaveAttribute("open")
+            await user.click(details.querySelector("summary")!)
+            expect(details).toHaveAttribute("open")
+            expect(screen.getByText("A candidate statement")).toBeVisible()
+            const info = screen.getByRole("link", {name: "More information 1. Alice"})
+            expect(info).toHaveAttribute("href", "https://example.com/alice")
+            expect(info).toHaveAttribute("target", "_blank")
+            expect(info).toHaveAttribute("rel", "noopener noreferrer")
+            expect(details.querySelector("img")).toBeNull()
+            expect(screen.getByRole("checkbox", {name: "1. Alice"})).not.toBeChecked()
+            expect(mounted.held().choices[0].selected).toBe(-1)
+        })
+
+        it("offers details for a link alone", () => {
+            mountContest(alice({presentation: {urls: [photo, link]}}))
+            const details = document.querySelector("details")!
+            expect(details).not.toBeNull()
+            expect(details.querySelector(".candidate-link")).toHaveAttribute(
+                "href",
+                "https://example.com/alice"
+            )
+            expect(details.querySelector(".candidate-description")).toBeNull()
+        })
+
+        it("draws no portrait for a candidate without a photo", () => {
+            mountContest(alice({description: "A candidate statement"}))
+            expect(portrait()).toBeNull()
+            expect(document.querySelector("img")).toBeNull()
+            expect(document.querySelector("details")).not.toBeNull()
+        })
+
+        it("reaches the mark, then the details, by keyboard; never the portrait", async () => {
+            const user = userEvent.setup()
+            const mounted = mountContest(
+                alice({description: "A candidate statement", presentation: {urls: [photo]}})
+            )
+            const mark = screen.getByRole("checkbox", {name: "1. Alice"})
+            await user.tab()
+            expect(mark).toHaveFocus()
+            await user.tab()
+            expect(document.activeElement).toBe(document.querySelector("summary"))
+            expect(document.activeElement).toHaveAccessibleName("More information 1. Alice")
+            expect(portrait()).not.toHaveAttribute("tabindex")
+            await user.tab({shift: true})
+            await user.keyboard(" ")
+            expect(mark).toBeChecked()
+            expect(mounted.held().choices[0].selected).toBe(0)
+            expect(document.querySelector("details")).not.toHaveAttribute("open")
+        })
+
+        it("shows the supplied portrait when reviewing a marked candidate", () => {
+            const contest = alice({presentation: {urls: [photo]}})
+            mountContest(contest, {isReview: true, selection: marks(contest, {a: 0})})
+            expect(screen.queryAllByRole("checkbox")).toHaveLength(0)
+            expect(portrait()).toBeVisible()
+            expect(portrait()).toHaveAttribute("src", "https://assets.example/alice.png")
+            expect(document.querySelector(".paper-candidate")).toHaveTextContent("1. Alice")
+        })
+
+        it("bounds the portrait so a narrow grid cell keeps room for the name", () => {
+            mountContest(
+                paperContest({
+                    candidates: [
+                        aCandidate("a", "Alice", {presentation: {urls: [photo]}}),
+                        ...senators(65),
+                    ],
+                })
+            )
+            const style = getComputedStyle(portrait())
+            expect(style.width).toBe("36px")
+            expect(style.maxWidth).toBe("40%")
+            expect(style.height).toBe("auto")
+            expect(style.flexShrink).toBe("0")
+            expect(getComputedStyle(grid()).gridTemplateColumns).toBe("repeat(2, minmax(0, 1fr))")
+        })
     })
 
     it.each([
