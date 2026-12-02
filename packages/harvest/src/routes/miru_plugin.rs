@@ -146,7 +146,7 @@ async fn authorize_package_scope(
     authorize_election_permission_labels(&tx, claims, event_id, Some(&post))
         .await
         .map_err(|(status, _)| match status {
-            Status::Forbidden => package_refused(),
+            status if status == Status::Forbidden => package_refused(),
             _ => scope_error(),
         })?;
     let event = get_election_event_by_id(&tx, tenant_id, event_id)
