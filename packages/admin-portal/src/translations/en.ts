@@ -264,6 +264,10 @@ const englishTranslation = {
                     trustBlocked: {
                         title: "Import is unavailable",
                         help: "The signer roster does not currently allow imports for this tenant. The signer roster shows what is missing.",
+                        helpNoRoster:
+                            "No signer roster is active for this tenant: a new tenant has none, and a tenant reset removes it. Activate the roster under Signing trust, then import the package.",
+                        helpNoRosterLocked:
+                            "No signer roster is active for this tenant: a new tenant has none, and a tenant reset removes it. An administrator in this tenant's admin group must activate it under Signing trust before a package can be imported.",
                     },
                     choose: {
                         title: "Upload a package to preview",

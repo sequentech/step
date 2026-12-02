@@ -179,6 +179,20 @@ export type HeaderAction =
 /** Why import is blocked by trust: no active signer roster, or the check itself failed. */
 export type TrustBlock = "missingRoster" | "checkFailed"
 
+/** What the blocked-import banner says to do. A portal-managed roster never
+ * activated (generation 0: a new tenant, or one just reset) names who
+ * activates it; anything else points at the roster panel. */
+export const trustBlockedHelp = (
+    trustBlock: TrustBlock,
+    generation: string | undefined,
+    canManage: boolean
+): "help" | "helpNoRoster" | "helpNoRosterLocked" =>
+    trustBlock !== "missingRoster" || generation !== "0"
+        ? "help"
+        : canManage
+          ? "helpNoRoster"
+          : "helpNoRosterLocked"
+
 /** The header's actions. A blocked preview never offers Apply. */
 export const headerActions = (
     phase: PackageImportPhase,
