@@ -406,6 +406,35 @@ mod tests {
     }
 
     #[test]
+    fn design_publish_has_no_direct_hsm_shape() {
+        // Design Publish is non-voting and signed only through the ordinary
+        // approval path; no direct HSM operation exists for it in any scope.
+        let post = Some(anchor().post);
+        for scope in [
+            DirectRequestScope::default(),
+            DirectRequestScope {
+                election: post,
+                ..Default::default()
+            },
+            DirectRequestScope {
+                publication: Some(anchor().publication),
+                ..Default::default()
+            },
+            DirectRequestScope {
+                election: post,
+                publication: Some(anchor().publication),
+                ..Default::default()
+            },
+            DirectRequestScope {
+                publication: Some(ids(17)),
+                ..Default::default()
+            },
+        ] {
+            assert!(operation(PublishDesign, scope).is_none(), "{scope:?}");
+        }
+    }
+
+    #[test]
     fn initialization_publication_shape_depends_on_trusted_request_origin() {
         let anchor = anchor();
         let input = |binding, publication| {
