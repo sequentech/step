@@ -155,7 +155,10 @@ export const SettingsScreen: React.FC = () => {
                               {
                                   id: CONFIGURATION_PACKAGE_TAB_ID,
                                   label: t("configurationPackage.tab"),
-                                  component: () => <SettingsConfigurationPackage />,
+                                  // The component itself, not a new one each
+                                  // render: a re-render of this screen keeps
+                                  // the tab's state, e.g. a reset in progress.
+                                  component: SettingsConfigurationPackage,
                               },
                           ]
                         : []),

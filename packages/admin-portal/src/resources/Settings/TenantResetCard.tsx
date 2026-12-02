@@ -14,7 +14,9 @@
 //
 // A reset needs a Gold sign-in less than a minute old, as publishing does.
 // Without one, the confirmation waits in sessionStorage while the admin
-// verifies with Gold, and the reset is sent as soon as they are back.
+// verifies with Gold. Back from it, the reset is sent by itself, without
+// opening the dialog or typing again, also when the Settings tab is built
+// again meanwhile.
 
 import React, {useContext, useEffect, useId, useState} from "react"
 import {useTranslation} from "react-i18next"
@@ -125,13 +127,55 @@ const goldReturnUrl = (nonce: string): string => {
     return url.toString()
 }
 
-/** Drops the Gold return's parameter, so the address can't resume it again. */
+/** Drops the Gold return's parameter once its reset is over. */
 const forgetGoldReturn = () => {
     const url = new URL(window.location.href)
     if (!url.searchParams.has(PENDING_RESET_PARAM)) return
     url.searchParams.delete(PENDING_RESET_PARAM)
     window.history.replaceState(window.history.state, "", url.toString())
 }
+
+/** A reset back from its Gold sign-in, kept in this page's memory. The
+ * sessionStorage copy is read once, so a reload never sends it again, but
+ * the Settings tab can be built again while the reset waits for its preview
+ * or runs: the card built again carries on with it. */
+interface ResumedReset {
+    pending: PendingReset
+    /** waiting: sent once the new preview allows it; incomplete: the Gold
+     * sign-in did not complete; refused: not sent, or the server refused
+     * it; sending: the request is on its way; sent: its task runs. */
+    state: "waiting" | "incomplete" | "refused" | "sending" | "sent"
+    /** Settles with the reset's task, while it is sending. */
+    request?: Promise<string>
+    taskId?: string
+    error?: string
+}
+
+let resumedReset: ResumedReset | null = null
+
+/** The reset this card carries on with: the one just back from its Gold
+ * sign-in, or the one an earlier card on this page took, while the address
+ * is still that return's. */
+const resumeReset = (tenantId: string): ResumedReset | null => {
+    const pending = readPendingReset(tenantId)
+    // The same return read again, as StrictMode does, keeps its one record:
+    // a second one could send the reset again.
+    if (pending && pending.nonce !== resumedReset?.pending.nonce) {
+        resumedReset = {pending, state: "waiting"}
+    }
+    const returned = new URL(window.location.href).searchParams.get(PENDING_RESET_PARAM)
+    return resumedReset?.pending.tenantId === tenantId && resumedReset.pending.nonce === returned
+        ? resumedReset
+        : null
+}
+
+/** Ends the resumed reset: a card built later starts afresh. */
+const endResumedReset = () => {
+    resumedReset = null
+    forgetGoldReturn()
+}
+
+const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
 export type Refusal =
     | {kind: "disabled"}
@@ -228,23 +272,30 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
     const {t} = useTranslation()
     const auth = useContext(AuthContext)
     const titleId = useId()
-    // A confirmed reset that went to verify with Gold reopens the dialog.
-    const [resumed] = useState(() => readPendingReset(tenantId))
-    const [open, setOpen] = useState(!!resumed)
-    const [confirmation, setConfirmation] = useState(resumed?.confirmation ?? "")
-    const [phrase, setPhrase] = useState(resumed?.phrase ?? "")
+    // A confirmed reset that went to verify with Gold reopens the dialog, as
+    // far as it got.
+    const [resume] = useState(() => resumeReset(tenantId))
+    const [open, setOpen] = useState(!!resume)
+    const [confirmation, setConfirmation] = useState(resume?.pending.confirmation ?? "")
+    const [phrase, setPhrase] = useState(resume?.pending.phrase ?? "")
     /** The IDs of the other tenants chosen to delete. */
-    const [chosenIds, setChosenIds] = useState<string[]>(resumed?.deleteTenants ?? [])
+    const [chosenIds, setChosenIds] = useState<string[]>(resume?.pending.deleteTenants ?? [])
     /** The slug typed for each tenant to delete, by tenant ID. */
     const [typedTenants, setTypedTenants] = useState<Record<string, string>>(
-        resumed?.typedTenants ?? {}
+        resume?.pending.typedTenants ?? {}
     )
     const [gold, setGold] = useState<"none" | "returned" | "incomplete">(
-        resumed ? "returned" : "none"
+        resume?.state === "waiting"
+            ? "returned"
+            : resume?.state === "incomplete"
+              ? "incomplete"
+              : "none"
     )
-    const [phase, setPhase] = useState<Phase>("idle")
-    const [taskId, setTaskId] = useState<string | null>(null)
-    const [error, setError] = useState<string | null>(null)
+    const [phase, setPhase] = useState<Phase>(
+        resume?.state === "sending" ? "submitting" : resume?.state === "sent" ? "running" : "idle"
+    )
+    const [taskId, setTaskId] = useState<string | null>(resume?.taskId ?? null)
+    const [error, setError] = useState<string | null>(resume?.error ?? null)
 
     const [loadPreview, {data, loading, error: previewError, refetch}] = useLazyQuery<{
         tenant_reset_preview: TenantResetPreview
@@ -276,11 +327,13 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
     }, [tenantId, loadPreview])
 
     // It is sent once at most, and a reload never sends it again.
-    // Whichever tenant it was for, a waiting reset is read once: one this
-    // card doesn't resume can't become sendable later.
+    // Whichever tenant it was for, a waiting reset is read from storage once:
+    // one this card doesn't resume can't become sendable later.
     useEffect(() => {
         clearPendingReset()
-        forgetGoldReturn()
+        if (!resume) forgetGoldReturn()
+        // A card built while the reset was on its way shows how it ends.
+        if (resume?.state === "sending" && resume.request) void follow(resume.request)
     }, [])
 
     // Closing the dialog cancels the reset waiting to be sent on the Gold
@@ -288,6 +341,7 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
     const closeDialog = () => {
         setGold("none")
         setOpen(false)
+        endResumedReset()
     }
 
     // Errors show through `previewError`.
@@ -301,10 +355,12 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
         if (phase !== "running") return
         if (task?.execution_status === "SUCCESS") {
             setPhase("succeeded")
+            endResumedReset()
             reloadPreview()
             onReset?.()
         } else if (task?.execution_status === "FAILED") {
             setPhase("failed")
+            endResumedReset()
             reloadPreview()
             // A failed reset may have deleted part of it already.
             onReset?.()
@@ -338,6 +394,7 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
         phase === "idle"
 
     const openDialog = () => {
+        endResumedReset()
         setConfirmation("")
         setPhrase("")
         setChosenIds([])
@@ -357,10 +414,22 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
                 : ids.filter((other) => other !== id)
         )
 
+    /** Shows the reset's task once the request returns it. */
+    const follow = async (request: Promise<string>) => {
+        try {
+            setTaskId(await request)
+            setPhase("running")
+        } catch (e) {
+            setError(errorText(e))
+            setPhase("idle")
+            reloadPreview()
+        }
+    }
+
     const send = async () => {
         setPhase("submitting")
         setError(null)
-        try {
+        const request = (async () => {
             const result = await reset({
                 variables: {
                     tenant_id: tenantId,
@@ -374,13 +443,24 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
             })
             const id = result.data?.reset_tenant?.task_execution?.id
             if (!id) throw new Error(String(t("configurationPackage.reset.noTask")))
-            setTaskId(id)
-            setPhase("running")
-        } catch (e) {
-            setError(e instanceof Error ? e.message : String(e))
-            setPhase("idle")
-            reloadPreview()
+            return id
+        })()
+        // A card built again meanwhile follows this request, not a new one.
+        if (resume && resume === resumedReset) {
+            resume.state = "sending"
+            resume.request = request
+            request.then(
+                (id) => {
+                    resume.state = "sent"
+                    resume.taskId = id
+                },
+                (e) => {
+                    resume.state = "refused"
+                    resume.error = errorText(e)
+                }
+            )
         }
+        await follow(request)
     }
 
     const eventName = (id: string): string =>
@@ -410,20 +490,30 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
             await auth.reauthWithGold(goldReturnUrl(pending.nonce), true)
         } catch (e) {
             clearPendingReset()
-            setError(e instanceof Error ? e.message : String(e))
+            setError(errorText(e))
         }
     }
 
     // Back from verifying with Gold: send the reset the admin confirmed, once
-    // the preview read after the sign-in still allows it.
+    // the preview read after the sign-in still allows it. Otherwise the
+    // dialog stays open with what they typed, and says why.
     useEffect(() => {
         if (gold !== "returned" || !open || !preview || loading) return
+        if (resume?.state !== "waiting") {
+            setGold("none")
+            return
+        }
         if (!auth.isGoldUser()) {
+            resume.state = "incomplete"
             setGold("incomplete")
             return
         }
         setGold("none")
-        if (canConfirm) void send()
+        if (canConfirm) {
+            void send()
+        } else {
+            resume.state = "refused"
+        }
     }, [gold, preview, loading])
 
     const refusalText = (r: Refusal): string => {

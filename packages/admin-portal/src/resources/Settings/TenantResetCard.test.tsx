@@ -3,7 +3,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 import React from "react"
-import {cleanup, fireEvent, render, screen, waitFor} from "@testing-library/react"
+import {act, cleanup, fireEvent, render, screen, waitFor} from "@testing-library/react"
 import "@testing-library/jest-dom"
 import {
     blockingRefusals,
@@ -161,10 +161,12 @@ test("shows what the server refused and keeps the reset off", () => {
 })
 
 const pending = () => JSON.parse(window.sessionStorage.getItem(PENDING_RESET_KEY) ?? "null")
-const NONCE = "n0nce"
+let returns = 0
 /** Saves a confirmed reset waiting for Gold; `returned` makes this page the
- * return from its Gold sign-in. */
+ * return from its Gold sign-in. Each gets its own code, as each Gold return
+ * does: the page's memory keeps a reset by its code. */
 const savePending = (over: Record<string, unknown> = {}, returned = true) => {
+    const nonce = typeof over.nonce === "string" ? over.nonce : `n0nce-${++returns}`
     window.sessionStorage.setItem(
         PENDING_RESET_KEY,
         JSON.stringify({
@@ -174,15 +176,15 @@ const savePending = (over: Record<string, unknown> = {}, returned = true) => {
             deleteTenants: [],
             typedTenants: {},
             savedAt: Date.now(),
-            nonce: NONCE,
             ...over,
+            nonce,
         })
     )
     if (returned) {
         window.history.replaceState(
             null,
             "",
-            `/?tabId=configuration-package&${PENDING_RESET_PARAM}=${NONCE}`
+            `/?tabId=configuration-package&${PENDING_RESET_PARAM}=${nonce}`
         )
     }
 }
@@ -223,17 +225,22 @@ test("back from Gold, the confirmed reset is sent once and not kept", async () =
     )
     expect(mockReset).toHaveBeenCalledTimes(1)
     expect(window.sessionStorage.getItem(PENDING_RESET_KEY)).toBeNull()
-    expect(new URL(window.location.href).searchParams.has(PENDING_RESET_PARAM)).toBe(false)
     expect(await screen.findByText("configurationPackage.reset.running")).toBeInTheDocument()
 })
 
 test("back without Gold, nothing is sent and the dialog says so", async () => {
     mockGold = false
     savePending()
-    render(<TenantResetCard tenantId={TENANT} />)
+    const first = render(<TenantResetCard tenantId={TENANT} />)
     expect(await screen.findByTestId("tenant-reset-gold-incomplete")).toBeInTheDocument()
     expect(mockReset).not.toHaveBeenCalled()
     expect(window.sessionStorage.getItem(PENDING_RESET_KEY)).toBeNull()
+    // Built again, the card still says so, with what was typed.
+    first.unmount()
+    render(<TenantResetCard tenantId={TENANT} />)
+    expect(await screen.findByTestId("tenant-reset-gold-incomplete")).toBeInTheDocument()
+    expect(screen.getByTestId("tenant-reset-confirmation")).toHaveValue("acme")
+    expect(mockReset).not.toHaveBeenCalled()
 })
 
 test("back from Gold, a reset the server now refuses is not sent", async () => {
@@ -242,6 +249,80 @@ test("back from Gold, a reset the server now refuses is not sent", async () => {
     render(<TenantResetCard tenantId={TENANT} />)
     expect(await screen.findByTestId("tenant-reset-refusals")).toBeInTheDocument()
     expect(mockReset).not.toHaveBeenCalled()
+})
+
+const TASK = {data: {reset_tenant: {task_execution: {id: "task-1"}}}}
+const succeeded: Task[] = [{id: "task-1", execution_status: "SUCCESS", annotations: {}, logs: []}]
+const returnCode = () => new URL(window.location.href).searchParams.get(PENDING_RESET_PARAM)
+
+test("back from Gold, a card built again before the preview loads still sends the reset, once", async () => {
+    savePending()
+    mockLoading = true
+    // The Settings tab is built again while the preview loads.
+    render(<TenantResetCard tenantId={TENANT} />).unmount()
+    mockLoading = false
+    render(<TenantResetCard tenantId={TENANT} />)
+    await waitFor(() => expect(mockReset).toHaveBeenCalledTimes(1))
+    expect(mockReset).toHaveBeenCalledWith({
+        variables: {
+            tenant_id: TENANT,
+            confirmation: "acme",
+            erase_ballots_confirmation: null,
+            delete_tenant_ids: [],
+            delete_tenants_confirmation: [],
+        },
+    })
+    expect(await screen.findByText("configurationPackage.reset.running")).toBeInTheDocument()
+    expect(mockReauthWithGold).not.toHaveBeenCalled()
+})
+
+test("a card built again while the reset is sent follows it, and sends nothing more", async () => {
+    savePending()
+    let answer: (value: typeof TASK) => void = () => undefined
+    mockReset.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+    const first = render(<TenantResetCard tenantId={TENANT} />)
+    await waitFor(() => expect(mockReset).toHaveBeenCalledTimes(1))
+    first.unmount()
+    const {rerender} = render(<TenantResetCard tenantId={TENANT} />)
+    expect(screen.getByText("configurationPackage.reset.running")).toBeInTheDocument()
+    await act(async () => answer(TASK))
+    mockTasks = succeeded
+    rerender(<TenantResetCard tenantId={TENANT} />)
+    expect(await screen.findByTestId("tenant-reset-succeeded")).toBeInTheDocument()
+    expect(mockReset).toHaveBeenCalledTimes(1)
+    // Over: the address no longer carries the return, and nothing resumes.
+    expect(returnCode()).toBeNull()
+})
+
+test("a card built again while the reset runs shows its task", async () => {
+    savePending()
+    const first = render(<TenantResetCard tenantId={TENANT} />)
+    expect(await screen.findByText("configurationPackage.reset.running")).toBeInTheDocument()
+    first.unmount()
+    const onReset = jest.fn()
+    const {rerender} = render(<TenantResetCard tenantId={TENANT} onReset={onReset} />)
+    expect(screen.getByText("configurationPackage.reset.running")).toBeInTheDocument()
+    mockTasks = succeeded
+    rerender(<TenantResetCard tenantId={TENANT} onReset={onReset} />)
+    expect(await screen.findByTestId("tenant-reset-succeeded")).toBeInTheDocument()
+    expect(onReset).toHaveBeenCalledTimes(1)
+    expect(mockReset).toHaveBeenCalledTimes(1)
+})
+
+test("in StrictMode, as the portal runs in development, a card built again sends nothing more", async () => {
+    savePending()
+    const strict = () => (
+        <React.StrictMode>
+            <TenantResetCard tenantId={TENANT} />
+        </React.StrictMode>
+    )
+    const first = render(strict())
+    expect(await screen.findByText("configurationPackage.reset.running")).toBeInTheDocument()
+    first.unmount()
+    render(strict())
+    await act(async () => undefined)
+    expect(screen.getByText("configurationPackage.reset.running")).toBeInTheDocument()
+    expect(mockReset).toHaveBeenCalledTimes(1)
 })
 
 test("cancelling while the preview reloads after Gold sends nothing", async () => {
@@ -532,4 +613,30 @@ test("back from Gold, the tenants ticked are deleted with the reset", async () =
             },
         })
     )
+})
+
+test("back from Gold, a refused reset keeps what was typed until the dialog closes", async () => {
+    savePending({deleteTenants: [beta.id], typedTenants: {[beta.id]: "beta"}})
+    mockPreview = preview({
+        refusals: [{kind: "voting_open", election_event_id: "e1"}],
+        other_tenants: [alpha, beta],
+    })
+    const first = render(<TenantResetCard tenantId={TENANT} />)
+    expect(await screen.findByTestId("tenant-reset-refusals")).toBeInTheDocument()
+    first.unmount()
+    const {rerender} = render(<TenantResetCard tenantId={TENANT} />)
+    expect(await screen.findByTestId("tenant-reset-refusals")).toBeInTheDocument()
+    expect(screen.getByTestId("tenant-reset-confirmation")).toHaveValue("acme")
+    expect(screen.getByTestId("tenant-reset-delete-beta")).toHaveValue("beta")
+    // Allowed again later, it waits for the admin: it is not sent by itself.
+    mockPreview = preview({other_tenants: [alpha, beta]})
+    rerender(<TenantResetCard tenantId={TENANT} />)
+    expect(confirmButton()).toBeEnabled()
+    expect(mockReset).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole("button", {name: "configurationPackage.reset.cancel"}))
+    expect(returnCode()).toBeNull()
+    cleanup()
+    render(<TenantResetCard tenantId={TENANT} />)
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    expect(mockReset).not.toHaveBeenCalled()
 })
