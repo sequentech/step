@@ -556,7 +556,9 @@ export const SigningApprovalFoundByItsKind: Story = {
         })
         expect(options.queryByRole("option", {name: "Approval signed"})).toBeNull()
         // Other kinds keep their name alone.
-        expect(options.getByRole("option", {name: "Approval threshold reached"})).toBeVisible()
+        await waitFor(() =>
+            expect(options.getByRole("option", {name: "Approval threshold reached"})).toBeVisible()
+        )
         await userEvent.click(signed)
         await waitFor(() =>
             expect(data.calls.at(-1)?.args).toMatchObject([
