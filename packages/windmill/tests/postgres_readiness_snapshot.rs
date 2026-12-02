@@ -2345,3 +2345,80 @@ async fn design_publish_on_a_direct_hsm_event_is_refused_whatever_publishs_rule(
         }
     }
 }
+
+/// A new ballot publication for a Post supersedes the Post's waiting Design
+/// Publish, as it does its waiting Publish: the request is cancelled instead
+/// of waiting for signatures its execution would refuse. Another Post's
+/// generation leaves it waiting.
+#[tokio::test]
+async fn a_new_post_publication_cancels_the_posts_waiting_design_publish() {
+    use sequent_core::signing::{RequesterSigning, SigningAction, SigningRequestStatus};
+    use sequent_core::types::permissions::Permissions;
+    use signing::{caller, world};
+    use signing_actions::waiting_id;
+    use windmill::services::signing::actions::configuration::cancel_for_new_publication;
+
+    let w = world("design-superseded").await;
+    w.rule(
+        SigningAction::ApproveConfiguration,
+        2,
+        RequesterSigning::Allowed,
+        None,
+    )
+    .await;
+    let ids = FixtureIds {
+        tenant: w.tenant,
+        event: w.event,
+        election: w.post,
+        area: w.area,
+    };
+    let publication = {
+        let mut client = w.pool.get().await.unwrap();
+        let tx = client.transaction().await.unwrap();
+        let (content, publication) =
+            content_with_algorithm(&tx, ids, DesignDigestAlgorithm::V2, |_| {}, false).await;
+        windmill::postgres::trusted_write(&tx).await.unwrap();
+        tx.execute(
+            "UPDATE sequent_backend.ballot_publication SET election_ids = ARRAY[$2]::uuid[] WHERE id = $1",
+            &[&publication, &w.post],
+        )
+        .await
+        .unwrap();
+        imported_manifest(&tx, ids, 1, content).await;
+        tx.commit().await.unwrap();
+        publication
+    };
+    let publisher = caller(
+        "board-member",
+        &[Permissions::PUBLISH_ELECTION_WRITE],
+        &[w.label.as_str()],
+    );
+    let id = waiting_id(design_gate(&w, &publisher, publication).await);
+    let (t, e) = (w.tenant.to_string(), w.event.to_string());
+
+    // Another Post's generation: still waiting.
+    let other_post = Uuid::new_v4().to_string();
+    {
+        let mut client = w.pool.get().await.unwrap();
+        let tx = client.transaction().await.unwrap();
+        cancel_for_new_publication(&tx, &publisher, &t, &e, Some(&other_post))
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+    assert_eq!(w.request(id).await.status, SigningRequestStatus::Waiting);
+
+    // The Post's own generation: cancelled.
+    let post = w.post.to_string();
+    let cancelled = {
+        let mut client = w.pool.get().await.unwrap();
+        let tx = client.transaction().await.unwrap();
+        let cancelled = cancel_for_new_publication(&tx, &publisher, &t, &e, Some(&post))
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        cancelled
+    };
+    assert_eq!(cancelled, 1);
+    assert_eq!(w.request(id).await.status, SigningRequestStatus::Cancelled);
+}
