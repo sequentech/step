@@ -7,7 +7,7 @@
 //! calls these, so preview and convergence checks are the same code.
 
 use super::configuration_package_apply::SectionPreview;
-use crate::services::post_scope::is_atomic_label;
+use crate::services::post_scope::{is_atomic_label, TEST_LABEL_SUFFIX};
 use anyhow::{anyhow, Context, Result};
 use sequent_core::election_config::tenant_package::{TenantConfiguration, TrusteePublic};
 use sequent_core::types::hasura::core::{Tenant, Trustee};
@@ -1038,6 +1038,19 @@ pub fn test_twin_labels(elections: &[sequent_core::types::hasura::core::Election
         .collect()
 }
 
+/// The labels of the package's test twins that the twins build reserves:
+/// `<LABEL>-TEST` (`post_scope::TEST_LABEL_SUFFIX`). Only these are checked
+/// against the tenant: a legacy twin that shares its official election's
+/// plain label keeps importing as it did before (meta#15555).
+pub fn reserved_test_twin_labels(
+    elections: &[sequent_core::types::hasura::core::Election],
+) -> Vec<String> {
+    test_twin_labels(elections)
+        .into_iter()
+        .filter(|label| label.ends_with(TEST_LABEL_SUFFIX))
+        .collect()
+}
+
 /// A blocker for each label of the package's test twins that is not one
 /// canonical permission label: trimmed and atomic
 /// (`post_scope::is_atomic_label`), so never read back as several.
@@ -1051,6 +1064,35 @@ pub fn test_twin_label_problems(
             format!(
                 "the permission label {label:?} of this package's ERT test elections is not one \
                  label: it may not hold '|', '\"', '\\', a control character or surrounding spaces"
+            )
+        })
+        .collect()
+}
+
+/// A blocker for each reserved TEST label of the package's test twins
+/// (`reserved_test_twin_labels`) that an election of the same package, not
+/// itself a test twin, also carries: the package's own events are replaced
+/// on import rather than read from the tenant, so their incoming rows are
+/// checked here, and a TEST label stays a test twins' scope only.
+pub fn test_label_scope_problems(
+    elections: &[sequent_core::types::hasura::core::Election],
+) -> Vec<String> {
+    let reserved: BTreeSet<String> = reserved_test_twin_labels(elections).into_iter().collect();
+    elections
+        .iter()
+        .filter(|election| !crate::services::election_event_status::is_test_copy(election))
+        .filter_map(|election| {
+            let label = election.permission_label.as_deref()?;
+            let pair = (label.to_string(), election.id.clone());
+            reserved.contains(label).then_some(pair)
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .map(|(label, election)| {
+            format!(
+                "the permission label '{label}' of this package's ERT test elections is also \
+                 carried by its election {election}, which is not an ERT test election; a TEST \
+                 label may be carried only by ERT test elections"
             )
         })
         .collect()

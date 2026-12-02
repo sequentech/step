@@ -64,6 +64,9 @@ async fn existing_records_outside_the_twins_scope_are_collisions() {
     // Named like a twin, but not one: a blank test_copy_of is no twin.
     let blank = json!({"test_copy_of": " "});
     election(&tx, &tenant, &other, "PARIS-TEST", blank).await;
+    // Postgres' btrim keeps a tab that Rust's trim drops: still no twin.
+    let tab = json!({"test_copy_of": "\t"});
+    election(&tx, &tenant, &other, "ROME-TEST", tab).await;
     // Another event's test twin of the same Post shares the TEST scope.
     let twin = json!({"test_copy_of": "e1"});
     election(&tx, &tenant, &other, "CANBERRA-TEST", twin).await;
@@ -80,6 +83,7 @@ async fn existing_records_outside_the_twins_scope_are_collisions() {
         "HONGKONG-TEST",
         "MELBOURNE-TEST",
         "PARIS-TEST",
+        "ROME-TEST",
         "TOKYO-TEST",
     ]);
     let tenant_id = tenant.to_string();
@@ -93,7 +97,8 @@ async fn existing_records_outside_the_twins_scope_are_collisions() {
         vec![
             ("BANGKOK-TEST".to_string(), other.clone()),
             ("HONGKONG-TEST".to_string(), other.clone()),
-            ("PARIS-TEST".to_string(), other),
+            ("PARIS-TEST".to_string(), other.clone()),
+            ("ROME-TEST".to_string(), other),
         ]
     );
     // A package without labelled twins checks nothing.

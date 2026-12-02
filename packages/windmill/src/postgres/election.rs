@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
+use crate::services::election_event_status::is_test_copy_annotations;
 use crate::services::import::import_election_event::ImportElectionEventSchema;
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
@@ -1039,11 +1040,11 @@ pub async fn get_display_voting_closes(
 
 /// The `(permission label, event id)` pairs of the elections of `tenant_id`,
 /// outside `own_event_ids`, that already carry one of `labels` and are not ERT
-/// test twins (a non-blank `annotations.test_copy_of`, as
-/// `election_event_status::is_test_copy` reads it). Permission labels are
-/// tenant-wide: an administrator holding a label sees every election that
-/// carries it, so a package's test twins may share a label only with other
-/// test twins.
+/// test twins. Permission labels are tenant-wide: an administrator holding a
+/// label sees every election that carries it, so a package's test twins may
+/// share a label only with other test twins. Which stored row is a twin is
+/// read by `election_event_status::is_test_copy_annotations`, the same
+/// reading the package's elections get, never by a second one in SQL.
 #[instrument(skip(hasura_transaction), err)]
 pub async fn get_test_label_collisions(
     hasura_transaction: &Transaction<'_>,
@@ -1057,24 +1058,23 @@ pub async fn get_test_label_collisions(
     let tenant = Uuid::parse_str(tenant_id).context("tenant id")?;
     let rows = hasura_transaction
         .query(
-            "SELECT DISTINCT permission_label, election_event_id::text
+            "SELECT permission_label, election_event_id::text, annotations
              FROM sequent_backend.election
              WHERE tenant_id = $1
                AND permission_label = ANY($2)
-               AND NOT (election_event_id::text = ANY($3))
-               AND NOT COALESCE(
-                   jsonb_typeof(annotations -> 'test_copy_of') = 'string'
-                       AND btrim(annotations ->> 'test_copy_of') <> '',
-                   false
-               )
-             ORDER BY 1, 2",
+               AND NOT (election_event_id::text = ANY($3))",
             &[&tenant, &labels, &own_event_ids],
         )
         .await
         .context("reading the tenant's elections that carry the test twins' labels")?;
-    let mut collisions = Vec::with_capacity(rows.len());
+    let mut collisions = std::collections::BTreeSet::new();
     for row in rows {
-        collisions.push((row.get(0), row.get(1)));
+        let annotations: Option<Value> = row.try_get(2)?;
+        if !is_test_copy_annotations(annotations.as_ref()) {
+            let label: String = row.try_get(0)?;
+            let event: String = row.try_get(1)?;
+            collisions.insert((label, event));
+        }
     }
-    Ok(collisions)
+    Ok(collisions.into_iter().collect())
 }
