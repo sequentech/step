@@ -595,6 +595,28 @@ describe("Printing the vote receipt", () => {
     })
 })
 
+describe("admin-portal preview of a publication made after key generation", () => {
+    it("shows the demo confirmation: no ballot locator link and no receipt", async () => {
+        // The ballot style has keys and is not marked as demo. A preview runs
+        // with authentication disabled and leaves a flag in session storage.
+        mockDisableAuth = true
+        sessionStorage.setItem("isDemo", "true")
+        expect(mockState.ballotStyles["election-1"]!.ballot_eml.public_key?.is_demo).toBe(false)
+        renderRoute(<ConfirmationScreen />, "confirmation")
+        const links = screen.getAllByTestId("ballot-id")
+        expect(links.length).toBeGreaterThan(0)
+        for (const link of links) {
+            expect(link.getAttribute("href") ?? "").not.toContain("ballot-locator")
+            expect(link).not.toHaveAttribute("target")
+        }
+        await userEvent
+            .setup()
+            .click(screen.getByRole("button", {name: "confirmationScreen.printButton"}))
+        expect(document.querySelector(".demo-print-receipt-dialog")).not.toBeNull()
+        expect(mockInsertCastVote).not.toHaveBeenCalled()
+    })
+})
+
 describe("Ballot ID copy visibility", () => {
     it("can hide the complete receipt ID row without hiding verification or actions", async () => {
         setUpState({storedConfirmation: true})
