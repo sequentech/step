@@ -171,6 +171,7 @@ const savePending = (over: Record<string, unknown> = {}, returned = true) => {
             tenantId: TENANT,
             confirmation: "acme",
             phrase: "",
+            deleteTenants: [],
             typedTenants: {},
             savedAt: Date.now(),
             nonce: NONCE,
@@ -215,6 +216,8 @@ test("back from Gold, the confirmed reset is sent once and not kept", async () =
                 tenant_id: TENANT,
                 confirmation: "acme",
                 erase_ballots_confirmation: "ERASE BALLOTS",
+                delete_tenant_ids: [],
+                delete_tenants_confirmation: [],
             },
         })
     )
@@ -383,6 +386,7 @@ const alpha = {
     rows: 7,
     cast_ballots: 0,
     sealed_ballots: 0,
+    refusals: [],
 }
 const beta = {
     ...alpha,
@@ -390,20 +394,17 @@ const beta = {
     slug: "beta",
     election_events: [],
 }
+const choose = (slug: string) => fireEvent.click(screen.getByTestId(`tenant-reset-choose-${slug}`))
 
-test("the administration tenant's reset lists the tenants it deletes and asks for each slug", async () => {
-    mockPreview = preview({tenants_to_delete: [alpha, beta]})
+test("the administration tenant's reset lists the other tenants and keeps them unless ticked", async () => {
+    mockPreview = preview({other_tenants: [alpha, beta]})
     openDialog()
-    const listed = screen.getByTestId("tenant-reset-tenants")
-    expect(listed).toHaveTextContent("configurationPackage.reset.deletesTenants")
-    expect(listed.querySelectorAll("li")).toHaveLength(2)
+    const listed = screen.getByTestId("tenant-reset-other-tenants")
+    expect(listed).toHaveTextContent("configurationPackage.reset.otherTenants")
+    expect(listed.querySelectorAll("input[type=checkbox]")).toHaveLength(2)
+    expect(screen.queryByTestId("tenant-reset-tenants")).not.toBeInTheDocument()
+    expect(screen.queryByTestId("tenant-reset-delete-alpha")).not.toBeInTheDocument()
     type("tenant-reset-confirmation", "acme")
-    expect(confirmButton()).toBeDisabled()
-    type("tenant-reset-delete-alpha", "alpha")
-    expect(confirmButton()).toBeDisabled()
-    type("tenant-reset-delete-beta", "bet")
-    expect(confirmButton()).toBeDisabled()
-    type("tenant-reset-delete-beta", " beta ")
     expect(confirmButton()).toBeEnabled()
     fireEvent.click(confirmButton())
     await waitFor(() =>
@@ -412,31 +413,61 @@ test("the administration tenant's reset lists the tenants it deletes and asks fo
                 tenant_id: TENANT,
                 confirmation: "acme",
                 erase_ballots_confirmation: null,
-                delete_tenant_ids: [alpha.id, beta.id],
-                delete_tenants_confirmation: ["alpha", "beta"],
+                delete_tenant_ids: [],
+                delete_tenants_confirmation: [],
             },
         })
     )
 })
 
-test("a refusal of a tenant to delete names that tenant", () => {
-    mockPreview = preview({
-        tenants_to_delete: [alpha],
-        refusals: [
-            {
-                kind: "other_tenant",
-                tenant_id: alpha.id,
-                slug: "alpha",
-                refusal: {kind: "voting_open", election_event_id: "a1"},
+test("a tenant ticked is deleted once its slug is typed, and the others are kept", async () => {
+    mockPreview = preview({other_tenants: [alpha, beta]})
+    openDialog()
+    type("tenant-reset-confirmation", "acme")
+    choose("beta")
+    expect(screen.getByTestId("tenant-reset-tenants")).toHaveTextContent(
+        "configurationPackage.reset.deletesTenants"
+    )
+    expect(screen.queryByTestId("tenant-reset-delete-alpha")).not.toBeInTheDocument()
+    expect(confirmButton()).toBeDisabled()
+    type("tenant-reset-delete-beta", "bet")
+    expect(confirmButton()).toBeDisabled()
+    type("tenant-reset-delete-beta", " beta ")
+    expect(confirmButton()).toBeEnabled()
+    // Unticked again: nothing more to type.
+    choose("beta")
+    expect(confirmButton()).toBeEnabled()
+    choose("beta")
+    fireEvent.click(confirmButton())
+    await waitFor(() =>
+        expect(mockReset).toHaveBeenCalledWith({
+            variables: {
+                tenant_id: TENANT,
+                confirmation: "acme",
+                erase_ballots_confirmation: null,
+                delete_tenant_ids: [beta.id],
+                delete_tenants_confirmation: ["beta"],
             },
-        ],
+        })
+    )
+})
+
+test("a tenant that can't be deleted says why, and stops the reset only when ticked", () => {
+    mockPreview = preview({
+        other_tenants: [{...alpha, refusals: [{kind: "voting_open", election_event_id: "a1"}]}],
     })
     openDialog()
+    expect(screen.getByTestId("tenant-reset-other-tenants")).toHaveTextContent(
+        "configurationPackage.reset.tenantRefusals"
+    )
+    expect(screen.queryByTestId("tenant-reset-refusals")).not.toBeInTheDocument()
+    type("tenant-reset-confirmation", "acme")
+    expect(confirmButton()).toBeEnabled()
+    choose("alpha")
+    type("tenant-reset-delete-alpha", "alpha")
     expect(screen.getByTestId("tenant-reset-refusals")).toHaveTextContent(
         "configurationPackage.reset.refusal.other_tenant"
     )
-    type("tenant-reset-confirmation", "acme")
-    type("tenant-reset-delete-alpha", "alpha")
     expect(confirmButton()).toBeDisabled()
 })
 
@@ -450,21 +481,55 @@ test("the erase phrase also lifts the ballot refusal of a tenant to delete", () 
     }
     expect(blockingRefusals([other], true)).toEqual([])
     expect(blockingRefusals([other], false)).toEqual([other])
-    mockPreview = preview({tenants_to_delete: [alpha], refusals: [other]})
+    mockPreview = preview({other_tenants: [{...alpha, refusals: [ballots]}]})
     openDialog()
     type("tenant-reset-confirmation", "acme")
+    expect(screen.queryByTestId("tenant-reset-phrase")).not.toBeInTheDocument()
+    choose("alpha")
     type("tenant-reset-delete-alpha", "alpha")
     expect(confirmButton()).toBeDisabled()
     type("tenant-reset-phrase", "ERASE BALLOTS")
     expect(confirmButton()).toBeEnabled()
 })
 
-test("without the tenant deletion permission, the reset says so and stays off", () => {
-    mockPreview = preview({refusals: [{kind: "missing_permission", permission: "tenant-delete"}]})
+test("with nothing imported, ticking a tenant to delete is something to reset", () => {
+    mockPreview = preview({refusals: [{kind: "nothing_to_reset"}], other_tenants: [beta]})
     openDialog()
-    expect(screen.getByTestId("tenant-reset-refusals")).toHaveTextContent(
-        "configurationPackage.reset.refusal.missing_permission"
-    )
     type("tenant-reset-confirmation", "acme")
     expect(confirmButton()).toBeDisabled()
+    choose("beta")
+    type("tenant-reset-delete-beta", "beta")
+    expect(confirmButton()).toBeEnabled()
+})
+
+test("the tenants ticked wait with the confirmation while the admin verifies with Gold", async () => {
+    mockGold = false
+    mockPreview = preview({other_tenants: [alpha, beta]})
+    openDialog()
+    type("tenant-reset-confirmation", "acme")
+    choose("beta")
+    type("tenant-reset-delete-beta", "beta")
+    fireEvent.click(confirmButton())
+    await waitFor(() => expect(mockReauthWithGold).toHaveBeenCalledTimes(1))
+    expect(pending()).toMatchObject({
+        deleteTenants: [beta.id],
+        typedTenants: {[beta.id]: "beta"},
+    })
+})
+
+test("back from Gold, the tenants ticked are deleted with the reset", async () => {
+    savePending({deleteTenants: [beta.id], typedTenants: {[beta.id]: "beta"}})
+    mockPreview = preview({other_tenants: [alpha, beta]})
+    render(<TenantResetCard tenantId={TENANT} />)
+    await waitFor(() =>
+        expect(mockReset).toHaveBeenCalledWith({
+            variables: {
+                tenant_id: TENANT,
+                confirmation: "acme",
+                erase_ballots_confirmation: null,
+                delete_tenant_ids: [beta.id],
+                delete_tenants_confirmation: ["beta"],
+            },
+        })
+    )
 })

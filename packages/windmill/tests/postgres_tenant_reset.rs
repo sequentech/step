@@ -1127,7 +1127,7 @@ async fn operator_provisioned_rows_keep_a_tenant_from_being_deleted() {
 }
 
 #[tokio::test]
-async fn a_super_admin_preview_lists_the_tenants_its_reset_deletes() {
+async fn a_super_admin_preview_lists_the_other_tenants_it_may_delete() {
     let pool = schema::pool().await;
     let mut client = pool.get().await.unwrap();
     let tx = client.transaction().await.unwrap();
@@ -1146,11 +1146,9 @@ async fn a_super_admin_preview_lists_the_tenants_its_reset_deletes() {
     std::env::remove_var("SUPER_ADMIN_TENANT_ID");
     let preview = preview.unwrap();
 
-    // Other tenants are something to reset, even with nothing imported here.
-    assert!(!preview.refusals.contains(&Refusal::NothingToReset));
-    assert!(!preview.tenants_to_delete.iter().any(|t| t.id == admin_id));
+    assert!(!preview.other_tenants.iter().any(|t| t.id == admin_id));
     let listed = preview
-        .tenants_to_delete
+        .other_tenants
         .iter()
         .find(|t| t.id == other_id)
         .expect("the other tenant is listed");
@@ -1158,16 +1156,27 @@ async fn a_super_admin_preview_lists_the_tenants_its_reset_deletes() {
     assert_eq!(listed.election_events.len(), 1);
     assert_eq!(listed.cast_ballots, 2);
     assert!(listed.rows > 0);
-    assert!(preview.refusals.iter().any(|refusal| matches!(
-        refusal,
-        Refusal::OtherTenant { tenant_id, refusal, .. }
-            if *tenant_id == other_id
-                && matches!(**refusal, Refusal::Ballots { cast: 2, sealed: 0, .. })
-    )));
+    // Why it can't be deleted is its own: it stops the reset only if the
+    // admin chooses to delete it.
+    assert!(matches!(
+        listed.refusals.as_slice(),
+        [Refusal::Ballots {
+            cast: 2,
+            sealed: 0,
+            ..
+        }]
+    ));
+    assert!(!preview
+        .refusals
+        .iter()
+        .any(|refusal| matches!(refusal, Refusal::OtherTenant { .. })));
+    // Nothing was imported here: keeping the other tenants, there is nothing
+    // to reset (choosing one to delete is something).
+    assert!(preview.refusals.contains(&Refusal::NothingToReset));
 
     // Not the super-admin tenant: no other tenant is listed.
     let preview = preview_in(&tx, &admin_id, 0, &casts).await.unwrap();
-    assert!(preview.tenants_to_delete.is_empty());
+    assert!(preview.other_tenants.is_empty());
 }
 
 /// A configuration package run of the tenant in `mode`, as the task row

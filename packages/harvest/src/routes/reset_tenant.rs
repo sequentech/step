@@ -26,7 +26,7 @@ use windmill::services::celery_app::get_celery_app;
 use windmill::services::database::get_hasura_pool;
 use windmill::services::tasks_execution::{post, update_fail};
 use windmill::services::tenant_reset::{
-    self, Preview, Refusal, ResetOptions, TenantToDelete, ERASE_BALLOTS_PHRASE,
+    self, OtherTenant, Preview, Refusal, ResetOptions, ERASE_BALLOTS_PHRASE,
 };
 use windmill::tasks::reset_tenant::reset_tenant_t;
 use windmill::types::tasks::ETasksExecution;
@@ -53,12 +53,13 @@ pub struct ResetTenantInput {
     /// ballots where the deployment allows it.
     #[serde(default)]
     erase_ballots_confirmation: Option<String>,
-    /// The slugs of the other tenants the super-admin tenant's reset
-    /// deletes, each typed by the admin.
+    /// The slugs of the other tenants the admin chose to delete with the
+    /// super-admin tenant's reset, each typed by the admin.
     #[serde(default)]
     delete_tenants_confirmation: Option<Vec<String>>,
-    /// The IDs of the tenants the dialog showed: a tenant deleted and
-    /// created again under the same slug meanwhile is not the one reviewed.
+    /// The IDs of the tenants the admin chose to delete: a tenant deleted
+    /// and created again under the same slug meanwhile is not the one
+    /// reviewed. None chosen keeps every other tenant.
     #[serde(default)]
     delete_tenant_ids: Option<Vec<String>>,
 }
@@ -119,7 +120,7 @@ fn own_tenant(
 }
 
 /// Whether the admin may delete tenants (`TENANT_DELETE` on their own
-/// tenant), which the administration tenant's reset does: the reset
+/// tenant), which the administration tenant's reset can also do: the reset
 /// permission alone doesn't give it.
 fn may_delete_tenants(claims: &JwtClaims) -> bool {
     authorize(
@@ -131,19 +132,10 @@ fn may_delete_tenants(claims: &JwtClaims) -> bool {
     .is_ok()
 }
 
-/// What an admin without `TENANT_DELETE` sees of a reset that deletes other
-/// tenants: a refusal, and nothing of those tenants, their refusals
-/// (which name them) included.
-fn without_tenant_deletion(mut preview: Preview) -> Preview {
-    if !preview.tenants_to_delete.is_empty() {
-        preview.tenants_to_delete.clear();
-        preview
-            .refusals
-            .retain(|refusal| !matches!(refusal, Refusal::OtherTenant { .. }));
-        preview.refusals.push(Refusal::MissingPermission {
-            permission: Permissions::TENANT_DELETE.to_string(),
-        });
-    }
+/// What an admin without `TENANT_DELETE` sees of the administration
+/// tenant's reset: nothing of the other tenants, which it keeps.
+fn without_other_tenants(mut preview: Preview) -> Preview {
+    preview.other_tenants.clear();
     preview
 }
 
@@ -186,26 +178,58 @@ pub fn blocking_refusals(
         .collect()
 }
 
-/// The IDs of the tenants the reset deletes, once the admin typed the slug of
-/// each and no other, and the dialog showed exactly these tenants.
+/// The IDs of the tenants the admin chose to delete, once each is one of
+/// the `others` the reset may delete now and the admin typed the slug of each
+/// and no other. Choosing none keeps every other tenant.
 pub fn confirmed_tenants_to_delete(
-    tenants: &[TenantToDelete],
+    others: &[OtherTenant],
     typed: &[String],
-    shown: &[String],
+    chosen: &[String],
 ) -> Option<BTreeSet<String>> {
+    let chosen: BTreeSet<Uuid> = chosen
+        .iter()
+        .map(|id| Uuid::parse_str(id).ok())
+        .collect::<Option<_>>()?;
+    let tenants: Vec<&OtherTenant> = others
+        .iter()
+        .filter(|tenant| {
+            Uuid::parse_str(&tenant.id).is_ok_and(|id| chosen.contains(&id))
+        })
+        .collect();
     let typed: BTreeSet<&str> = typed.iter().map(|slug| slug.trim()).collect();
     let expected: BTreeSet<&str> =
         tenants.iter().map(|tenant| tenant.slug.as_str()).collect();
-    let ids: BTreeSet<Uuid> = tenants
+    (tenants.len() == chosen.len() && typed == expected)
+        .then(|| tenants.iter().map(|tenant| tenant.id.clone()).collect())
+}
+
+/// The refusals of a reset that deletes `chosen` of the other tenants: the
+/// tenant's own, and those of each tenant chosen, which name it. Deleting a
+/// tenant is something to reset.
+pub fn refusals_with_chosen(
+    preview: &Preview,
+    chosen: &BTreeSet<String>,
+) -> Vec<Refusal> {
+    let mut refusals: Vec<Refusal> = preview
+        .refusals
         .iter()
-        .filter_map(|tenant| Uuid::parse_str(&tenant.id).ok())
+        .filter(|refusal| {
+            chosen.is_empty() || **refusal != Refusal::NothingToReset
+        })
+        .cloned()
         .collect();
-    let shown: Option<BTreeSet<Uuid>> =
-        shown.iter().map(|id| Uuid::parse_str(id).ok()).collect();
-    (typed == expected
-        && ids.len() == tenants.len()
-        && shown.is_some_and(|shown| shown == ids))
-    .then(|| tenants.iter().map(|tenant| tenant.id.clone()).collect())
+    for tenant in &preview.other_tenants {
+        if chosen.contains(&tenant.id) {
+            refusals.extend(tenant.refusals.iter().map(|refusal| {
+                Refusal::OtherTenant {
+                    tenant_id: tenant.id.clone(),
+                    slug: tenant.slug.clone(),
+                    refusal: Box::new(refusal.clone()),
+                }
+            }));
+        }
+    }
+    refusals
 }
 
 #[instrument(skip(claims))]
@@ -219,7 +243,7 @@ pub async fn tenant_reset_preview(
     let mut preview =
         tenant_reset::preview(&tenant_id).await.map_err(internal)?;
     if !may_delete_tenants(&claims) {
-        preview = without_tenant_deletion(preview);
+        preview = without_other_tenants(preview);
     }
     Ok(Json(TenantResetPreviewOutput { preview, slug }))
 }
@@ -256,38 +280,41 @@ pub async fn reset_tenant_f(
         .erase_ballots_confirmation
         .as_deref()
         .is_some_and(|phrase| phrase.trim() == ERASE_BALLOTS_PHRASE);
-    // Its refusals include the super-admin tenant's while other tenants
-    // exist, which the claim checks again.
-    let preview = tenant_reset::preview(&tenant_id).await.map_err(internal)?;
-    if !preview.tenants_to_delete.is_empty() && !may_delete_tenants(&claims) {
+    let chosen = input.delete_tenant_ids.as_deref().unwrap_or_default();
+    if !chosen.is_empty() && !may_delete_tenants(&claims) {
         return Err((
             Status::Forbidden,
-            "Deleting the other tenants needs the tenant deletion permission"
+            "Deleting other tenants needs the tenant deletion permission"
                 .to_string(),
         ));
     }
-    let blocking = blocking_refusals(&preview.refusals, erase_ballots);
+    // The claim checks them all again.
+    let preview = tenant_reset::preview(&tenant_id).await.map_err(internal)?;
+    let Some(delete_tenants) = confirmed_tenants_to_delete(
+        &preview.other_tenants,
+        input
+            .delete_tenants_confirmation
+            .as_deref()
+            .unwrap_or_default(),
+        chosen,
+    ) else {
+        return Err((
+            Status::BadRequest,
+            "The tenants chosen for deletion changed, or not every one was \
+             typed: open the reset again"
+                .to_string(),
+        ));
+    };
+    let blocking = blocking_refusals(
+        &refusals_with_chosen(&preview, &delete_tenants),
+        erase_ballots,
+    );
     if !blocking.is_empty() {
         return Err((
             Status::Conflict,
             serde_json::to_string(&blocking).map_err(internal)?,
         ));
     }
-    let Some(delete_tenants) = confirmed_tenants_to_delete(
-        &preview.tenants_to_delete,
-        input
-            .delete_tenants_confirmation
-            .as_deref()
-            .unwrap_or_default(),
-        input.delete_tenant_ids.as_deref().unwrap_or_default(),
-    ) else {
-        return Err((
-            Status::BadRequest,
-            "The tenants the reset deletes changed, or not every one was \
-             typed: open the reset again"
-                .to_string(),
-        ));
-    };
 
     let executor_name = claims
         .name
@@ -353,14 +380,32 @@ mod tests {
         );
     }
 
-    fn to_delete(id: &str, slug: &str) -> TenantToDelete {
-        TenantToDelete {
+    fn other(id: &str, slug: &str) -> OtherTenant {
+        OtherTenant {
             id: id.into(),
             slug: slug.into(),
             election_events: vec![],
             rows: 0,
             cast_ballots: 0,
             sealed_ballots: 0,
+            refusals: vec![],
+        }
+    }
+
+    fn preview(refusals: Vec<Refusal>, others: Vec<OtherTenant>) -> Preview {
+        Preview {
+            enabled: true,
+            has_baseline: true,
+            baseline_captured_at: None,
+            resetting: false,
+            election_events: vec![],
+            rows: Default::default(),
+            cast_ballots: 0,
+            sealed_ballots: 0,
+            refusals,
+            erase_ballots_phrase: ERASE_BALLOTS_PHRASE,
+            other_tenants: others,
+            leftovers: Default::default(),
         }
     }
 
@@ -379,108 +424,112 @@ mod tests {
     }
 
     #[test]
-    fn without_the_permission_the_preview_hides_the_tenants_and_refuses() {
-        let preview = Preview {
-            enabled: true,
-            has_baseline: true,
-            baseline_captured_at: None,
-            resetting: false,
-            election_events: vec![],
-            rows: Default::default(),
-            cast_ballots: 0,
-            sealed_ballots: 0,
-            refusals: vec![
-                Refusal::OtherTenant {
-                    tenant_id: "a".into(),
-                    slug: "alpha".into(),
-                    refusal: Box::new(Refusal::TaskRunning {
-                        task_id: "t".into(),
-                        name: "export".into(),
-                    }),
-                },
-                Refusal::NothingToReset,
-            ],
-            erase_ballots_phrase: ERASE_BALLOTS_PHRASE,
-            tenants_to_delete: vec![to_delete("a", "alpha")],
-        };
-        let hidden = without_tenant_deletion(preview.clone());
-        assert!(hidden.tenants_to_delete.is_empty());
-        assert_eq!(
-            hidden.refusals,
-            [
-                Refusal::NothingToReset,
-                Refusal::MissingPermission {
-                    permission: "tenant-delete".into()
-                }
-            ]
-        );
-        // Nothing to delete: nothing to refuse.
-        let alone = Preview {
-            tenants_to_delete: vec![],
-            ..preview
-        };
-        assert_eq!(without_tenant_deletion(alone.clone()), alone);
+    fn without_the_permission_the_preview_hides_the_other_tenants_only() {
+        let mut busy = other("a", "alpha");
+        busy.refusals = vec![Refusal::TaskRunning {
+            task_id: "t".into(),
+            name: "export".into(),
+        }];
+        let full = preview(vec![Refusal::NothingToReset], vec![busy]);
+        let hidden = without_other_tenants(full.clone());
+        assert!(hidden.other_tenants.is_empty());
+        // The reset keeps them: nothing more is refused.
+        assert_eq!(hidden.refusals, full.refusals);
     }
 
     #[test]
-    fn the_tenants_a_reset_deletes_are_each_typed_and_were_shown() {
+    fn only_the_tenants_chosen_are_deleted_each_typed() {
         const A: &str = "11111111-1111-4111-8111-111111111111";
         const B: &str = "22222222-2222-4222-8222-222222222222";
-        let tenants = [to_delete(A, "alpha"), to_delete(B, "beta")];
+        let others = [other(A, "alpha"), other(B, "beta")];
         let strings = |values: &[&str]| -> Vec<String> {
             values.iter().map(|s| s.to_string()).collect()
         };
-        let shown = strings(&[B, &A.to_uppercase()]);
+        // Both, in any order and case.
         assert_eq!(
             confirmed_tenants_to_delete(
-                &tenants,
+                &others,
                 &strings(&["beta", " alpha "]),
-                &shown
+                &strings(&[B, &A.to_uppercase()])
             ),
             Some([A.to_string(), B.to_string()].into())
         );
-        for wrong in [
-            strings(&["alpha"]),
-            strings(&[]),
-            strings(&["alpha", "beta", "gamma"]),
-            strings(&["alpha", "Beta"]),
+        // One: the other is kept.
+        assert_eq!(
+            confirmed_tenants_to_delete(
+                &others,
+                &strings(&["beta"]),
+                &strings(&[B])
+            ),
+            Some([B.to_string()].into())
+        );
+        // None: every other tenant is kept, with nothing to type.
+        assert_eq!(
+            confirmed_tenants_to_delete(&others, &[], &[]),
+            Some(BTreeSet::new())
+        );
+        for (typed, chosen) in [
+            // Not typed, typed for another, or a slug typed too many.
+            (strings(&[]), strings(&[B])),
+            (strings(&["alpha"]), strings(&[B])),
+            (strings(&["alpha", "beta"]), strings(&[B])),
+            (strings(&["Beta"]), strings(&[B])),
+            // A slug typed with nothing chosen deletes nothing.
+            (strings(&["alpha"]), strings(&[])),
+            // Not one of the tenants the reset may delete, or not an ID.
+            (
+                strings(&["beta"]),
+                strings(&["33333333-3333-4333-8333-333333333333"]),
+            ),
+            (strings(&["beta"]), strings(&["beta"])),
         ] {
             assert_eq!(
-                confirmed_tenants_to_delete(&tenants, &wrong, &shown),
+                confirmed_tenants_to_delete(&others, &typed, &chosen),
                 None,
-                "{wrong:?}"
+                "{typed:?} {chosen:?}"
             );
         }
-        // A tenant deleted and created again under its slug: not the one shown.
-        let recreated = [
-            to_delete(A, "alpha"),
-            to_delete("33333333-3333-4333-8333-333333333333", "beta"),
-        ];
+        // A tenant deleted and created again under its slug: not the one
+        // chosen.
+        let recreated = [other("33333333-3333-4333-8333-333333333333", "beta")];
         assert_eq!(
             confirmed_tenants_to_delete(
                 &recreated,
-                &strings(&["alpha", "beta"]),
-                &shown
+                &strings(&["beta"]),
+                &strings(&[B])
             ),
             None
         );
-        // No IDs sent (an older client): no deletion.
-        assert_eq!(
-            confirmed_tenants_to_delete(
-                &tenants,
-                &strings(&["alpha", "beta"]),
-                &[]
-            ),
-            None
+    }
+
+    #[test]
+    fn only_the_refusals_of_tenants_chosen_stop_the_reset() {
+        const A: &str = "11111111-1111-4111-8111-111111111111";
+        const B: &str = "22222222-2222-4222-8222-222222222222";
+        let running = Refusal::TaskRunning {
+            task_id: "t".into(),
+            name: "export".into(),
+        };
+        let mut busy = other(A, "alpha");
+        busy.refusals = vec![running.clone()];
+        let full = preview(
+            vec![Refusal::NothingToReset],
+            vec![busy, other(B, "beta")],
         );
-        // No other tenant: nothing to type or show, nothing deleted.
+        // Keeping them all: only the tenant's own refusals.
         assert_eq!(
-            confirmed_tenants_to_delete(&[], &[], &[]),
-            Some(BTreeSet::new())
+            refusals_with_chosen(&full, &BTreeSet::new()),
+            [Refusal::NothingToReset]
         );
+        // Deleting one is something to reset, and its refusals count.
+        assert_eq!(refusals_with_chosen(&full, &[B.to_string()].into()), []);
         assert_eq!(
-            confirmed_tenants_to_delete(&[], &strings(&["alpha"]), &[]),
-            None
+            refusals_with_chosen(&full, &[A.to_string()].into()),
+            [Refusal::OtherTenant {
+                tenant_id: A.into(),
+                slug: "alpha".into(),
+                refusal: Box::new(running),
+            }]
         );
     }
 

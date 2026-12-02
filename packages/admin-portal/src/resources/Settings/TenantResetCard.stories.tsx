@@ -46,7 +46,7 @@ const PREVIEWS: Record<EResetStory, TenantResetPreview> = {
     }),
     [EResetStory.UNFINISHED]: preview({resetting: true}),
     [EResetStory.TENANTS]: preview({
-        tenants_to_delete: [
+        other_tenants: [
             {
                 id: "44444444-4444-4444-8444-444444444444",
                 slug: "embassy-tokyo",
@@ -54,6 +54,16 @@ const PREVIEWS: Record<EResetStory, TenantResetPreview> = {
                 rows: 120,
                 cast_ballots: 0,
                 sealed_ballots: 0,
+                refusals: [],
+            },
+            {
+                id: "66666666-6666-4666-8666-666666666666",
+                slug: "embassy-seoul",
+                election_events: [{id: "77777777-7777-4777-8777-777777777777", name: "Seoul"}],
+                rows: 90,
+                cast_ballots: 0,
+                sealed_ballots: 0,
+                refusals: [{kind: "voting_open", election_event_id: "77777777-7777-4777-8777-777777777777"}],
             },
         ],
     }),
@@ -157,11 +167,16 @@ export const AdministrationTenant: Story = {
     args: {preview: EResetStory.TENANTS},
     play: async ({canvasElement}) => {
         const dialog = await openDialog(canvasElement, "Reset tenant…")
-        const listed = await dialog.findByTestId("tenant-reset-tenants")
+        const listed = await dialog.findByTestId("tenant-reset-other-tenants")
         await waitFor(() => expect(listed).toBeVisible())
-        await expect(listed).toHaveTextContent(/embassy-tokyo: 1 election event/)
+        await expect(listed).toHaveTextContent(/Delete embassy-tokyo: 1 election event/)
+        await expect(listed).toHaveTextContent(/Can't be deleted now: Voting is open in Seoul/)
+        // Keeping the other tenants needs nothing more.
         await userEvent.type(dialog.getByRole("textbox", {name: "Type acme to confirm"}), "acme")
         const confirm = dialog.getByRole("button", {name: "Reset tenant"})
+        await expect(confirm).toBeEnabled()
+        // Deleting one takes its slug too.
+        await userEvent.click(dialog.getByRole("checkbox", {name: /Delete embassy-tokyo/}))
         await expect(confirm).toBeDisabled()
         await userEvent.type(
             dialog.getByRole("textbox", {name: "Type embassy-tokyo to delete this tenant"}),

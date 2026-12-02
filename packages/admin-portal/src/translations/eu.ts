@@ -105,10 +105,13 @@ const basqueTranslation: TranslationType = {
                 confirmWithGold: "Egiaztatu Gold bidez eta berrezarri",
                 erasePhrase:
                     "Boto-txartelak eman edo zigilatu dira. Horiek ere ezabatzeko, idatzi {{phrase}}",
+                otherTenants:
+                    "Hau administrazio-maizterra da. Beste maizterrak dauden bezala gordetzen dira eta funtzionatzen jarraitzen dute. Horietako batzuk berrezartze honekin ezabatzeko, dauzkaten guztiarekin, markatu itzazu:",
+                deleteTenant:
+                    "Ezabatu {{slug}}: {{events}} hauteskunde-gertaera, {{rows}} gordetako erregistro",
+                tenantRefusals: "Ezin da orain ezabatu: {{reasons}}",
                 deletesTenants:
-                    "Hau administrazio-maizterra da: berrezartzeak beste maizter guztiak ere ezabatzen ditu, dauzkaten guztiarekin:",
-                tenantToDelete:
-                    "{{slug}}: {{events}} hauteskunde-gertaera, {{rows}} gordetako erregistro",
+                    "Berrezartzeak {{count}} maizter ere ezabatzen ditu, dauzkaten guztiarekin. Ezin da desegin.",
                 deleteTenantLabel: "Idatzi {{slug}} maizter hau ezabatzeko",
                 confirmLabel: "Idatzi {{slug}} berresteko",
                 confirm: "Berrezarri maizterra",
@@ -120,10 +123,6 @@ const basqueTranslation: TranslationType = {
                     other_tenant: "{{tenant}} maizterra: {{reason}}",
                     operator_provisioned:
                         "Hedapenaren operadoreak konfiguratu du ({{tables}}), beraz ezin da ezabatu.",
-                    missing_permission:
-                        "Beste maizterrak ezabatzeko {{permission}} baimena behar da, eta ez duzu.",
-                    tenants_changed:
-                        "Maizterrak sortu dira berrezartzeak zein ezabatzen dituen berretsi zenuenetik. Ireki berriro berrezartzea.",
                     nothing_to_reset: "Oraindik ez da ezer inportatu maizter honetan.",
                     task_running: "Itxaron martxan dagoen zereginak amaitu arte: {{name}}.",
                     voting_open: "Bozketa irekita dago {{event}} gertaeran. Itxi lehenik.",

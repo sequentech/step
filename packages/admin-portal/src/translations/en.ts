@@ -112,9 +112,13 @@ const englishTranslation = {
                     "The Gold verification did not complete, so nothing was reset. Verify with Gold again to reset.",
                 confirmWithGold: "Verify with Gold and reset",
                 erasePhrase: "Ballots were cast or sealed. To erase them too, type {{phrase}}",
+                otherTenants:
+                    "This is the administration tenant. The other tenants are kept as they are and keep working. To delete some of them with this reset, with everything in them, tick them:",
+                deleteTenant:
+                    "Delete {{slug}}: {{events}} election event(s), {{rows}} stored record(s)",
+                tenantRefusals: "Can't be deleted now: {{reasons}}",
                 deletesTenants:
-                    "This is the administration tenant: the reset also deletes every other tenant, with everything in them:",
-                tenantToDelete: "{{slug}}: {{events}} election event(s), {{rows}} stored record(s)",
+                    "The reset also deletes {{count}} tenant(s), with everything in them. It cannot be undone.",
                 deleteTenantLabel: "Type {{slug}} to delete this tenant",
                 confirmLabel: "Type {{slug}} to confirm",
                 confirm: "Reset tenant",
@@ -126,10 +130,6 @@ const englishTranslation = {
                     other_tenant: "Tenant {{tenant}}: {{reason}}",
                     operator_provisioned:
                         "The deployment's operator set it up ({{tables}}), so it can't be deleted.",
-                    missing_permission:
-                        "Deleting the other tenants needs the {{permission}} permission, which you don't have.",
-                    tenants_changed:
-                        "Tenants were created since you confirmed which ones the reset deletes. Open the reset again.",
                     nothing_to_reset: "Nothing was imported into this tenant yet.",
                     task_running: "Wait for the running task to finish: {{name}}.",
                     voting_open: "Voting is open in {{event}}. Close it first.",

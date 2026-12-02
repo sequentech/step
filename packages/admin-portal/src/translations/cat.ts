@@ -106,10 +106,13 @@ const catalanTranslation: TranslationType = {
                 confirmWithGold: "Verificar amb Gold i restablir",
                 erasePhrase:
                     "S'han emès o segellat paperetes. Per esborrar-les també, escriviu {{phrase}}",
+                otherTenants:
+                    "Aquest és el llogater d'administració. Els altres llogaters es conserven tal com estan i continuen funcionant. Per esborrar-ne alguns amb aquest restabliment, amb tot el que contenen, marqueu-los:",
+                deleteTenant:
+                    "Esborrar {{slug}}: {{events}} esdeveniment(s) electoral(s), {{rows}} registre(s) desat(s)",
+                tenantRefusals: "Ara no es pot esborrar: {{reasons}}",
                 deletesTenants:
-                    "Aquest és el llogater d'administració: el restabliment també esborra tots els altres llogaters, amb tot el que contenen:",
-                tenantToDelete:
-                    "{{slug}}: {{events}} esdeveniment(s) electoral(s), {{rows}} registre(s) desat(s)",
+                    "El restabliment també esborra {{count}} llogater(s), amb tot el que contenen. No es pot desfer.",
                 deleteTenantLabel: "Escriviu {{slug}} per esborrar aquest llogater",
                 confirmLabel: "Escriviu {{slug}} per confirmar",
                 confirm: "Restablir llogater",
@@ -121,10 +124,6 @@ const catalanTranslation: TranslationType = {
                     other_tenant: "Llogater {{tenant}}: {{reason}}",
                     operator_provisioned:
                         "L'operador del desplegament l'ha configurat ({{tables}}), de manera que no es pot esborrar.",
-                    missing_permission:
-                        "Esborrar els altres llogaters requereix el permís {{permission}}, que no teniu.",
-                    tenants_changed:
-                        "S'han creat llogaters des que heu confirmat quins esborra el restabliment. Torneu a obrir el restabliment.",
                     nothing_to_reset: "Encara no s'ha importat res en aquest llogater.",
                     task_running: "Espereu que acabi la tasca en curs: {{name}}.",
                     voting_open: "La votació és oberta a {{event}}. Tanqueu-la primer.",

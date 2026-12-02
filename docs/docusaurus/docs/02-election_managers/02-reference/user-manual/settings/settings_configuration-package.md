@@ -121,8 +121,9 @@ Its first package upload after the reset records its state, as for a new tenant.
    less than a minute ago, as publishing does: you confirm with your second factor (the code
    from your authenticator app, or your passkey). Back on this page, the reset starts if it is
    still allowed: if, say, voting opened meanwhile, the dialog shows why it can't run. Closing
-   the dialog cancels it. An account without a second factor can't get Gold, so it can't reset. If you signed in with Gold within the last minute, the button
-   reads **Reset tenant** and starts the reset straight away.
+   the dialog cancels it. An account without a second factor can't get Gold, so it can't
+   reset. If you signed in with Gold within the last minute, the button reads **Reset tenant**
+   and starts the reset straight away.
 4. Keep the window open to follow the reset. When it finishes, the page says the package and
    its roster can be imported again.
 
@@ -132,16 +133,20 @@ Select **Finish the reset…** to run it again; it picks up what the earlier att
 
 ### Resetting the administration tenant
 
-The administration tenant is the one that creates the other tenants, so its reset also deletes
-every other tenant, with everything in them: their election events, voters, accounts, logs and
-files. The dialog lists them, with their election events and stored records, and asks you to
-type the slug of each one as well as the administration tenant's. The reset deletes exactly the
-tenants you confirmed: if a tenant is created after you opened the dialog, the reset is refused
-and you confirm the new list. No tenant can be created while the reset runs.
+The administration tenant is the one that creates the other tenants. Its reset keeps them as
+they are by default: nothing of theirs changes, and they keep working. The dialog lists them,
+with their election events and stored records, so that you can also delete some of them with
+the reset, with everything in them: their election events, voters, accounts, logs and files.
 
-Each tenant to delete must be deletable too: the reasons a reset is refused (voting open, a task
-running, ballots) apply to it, and are shown with its slug. The administration tenant's log
-records the deletion of each tenant.
+To delete a tenant, tick it and type its slug as well as the administration tenant's. The reset
+deletes exactly the tenants you ticked; a tenant created after you opened the dialog is kept.
+Deleting tenants needs the tenant-delete permission, besides the reset permission: without
+it, the dialog doesn't list them and the reset keeps them all. No tenant can be created while
+the reset runs.
+
+A tenant you tick must be deletable: the reasons a reset is refused (voting open, a task
+running, ballots) apply to it. The dialog shows them under the tenant, and they stop the reset
+only if you tick it. The administration tenant's log records the deletion of each tenant.
 
 ### When a reset is refused
 
@@ -150,11 +155,9 @@ The dialog lists every reason that applies:
 | Reason | What to do |
 |---|---|
 | Resets are turned off in this deployment. | Ask the operator. |
-| Tenant *slug*: a reason above. | A tenant that the administration tenant's reset deletes can't be deleted now, for that reason. |
-| Tenant *slug*: the deployment's operator set it up. | The operator provisioned rows for that tenant (such as its signing requirement), which nothing deletes. Ask the operator. |
-| Tenants were created since you confirmed which ones the reset deletes. | Open the reset again and confirm the new list. |
-| Deleting the other tenants needs the tenant-delete permission. | The administration tenant's reset deletes tenants, so it needs the permission that deleting a tenant needs, besides the reset permission. |
-| Nothing was imported into this tenant yet. | There is nothing to reset: no package, no election event and, for the administration tenant, no other tenant. |
+| Tenant *slug*: a reason above. | A tenant you ticked to delete with the administration tenant's reset can't be deleted now, for that reason. Untick it to keep it, or remove the reason. |
+| Tenant *slug*: the deployment's operator set it up. | The operator provisioned rows for that tenant (such as its signing requirement), which nothing deletes. Untick it to keep it, or ask the operator. |
+| Nothing was imported into this tenant yet. | There is nothing to reset: no package, no election event and, for the administration tenant, no other tenant ticked to delete. |
 | Wait for the running task to finish. | Another task of the tenant is running. Try again when it ends. |
 | Voting is open in an election event. | Close voting first. |
 | An election event is locked down. | A locked-down event can't be reset. |

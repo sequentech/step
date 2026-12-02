@@ -109,10 +109,13 @@ const dutchTranslation: TranslationType = {
                 confirmWithGold: "Verifiëren met Gold en terugzetten",
                 erasePhrase:
                     "Er zijn stembiljetten uitgebracht of verzegeld. Typ {{phrase}} om ze ook te wissen",
+                otherTenants:
+                    "Dit is de beheertenant. De andere tenants blijven zoals ze zijn en blijven werken. Vink ze aan om er enkele met dit terugzetten te verwijderen, met alles erin:",
+                deleteTenant:
+                    "{{slug}} verwijderen: {{events}} verkiezingsevenement(en), {{rows}} opgeslagen record(s)",
+                tenantRefusals: "Kan nu niet worden verwijderd: {{reasons}}",
                 deletesTenants:
-                    "Dit is de beheertenant: het terugzetten verwijdert ook alle andere tenants, met alles erin:",
-                tenantToDelete:
-                    "{{slug}}: {{events}} verkiezingsevenement(en), {{rows}} opgeslagen record(s)",
+                    "Het terugzetten verwijdert ook {{count}} tenant(s), met alles erin. Dit kan niet ongedaan worden gemaakt.",
                 deleteTenantLabel: "Typ {{slug}} om deze tenant te verwijderen",
                 confirmLabel: "Typ {{slug}} om te bevestigen",
                 confirm: "Tenant terugzetten",
@@ -124,10 +127,6 @@ const dutchTranslation: TranslationType = {
                     other_tenant: "Tenant {{tenant}}: {{reason}}",
                     operator_provisioned:
                         "De beheerder van de installatie heeft dit ingericht ({{tables}}), dus het kan niet worden verwijderd.",
-                    missing_permission:
-                        "Voor het verwijderen van de andere tenants is de machtiging {{permission}} nodig, die u niet hebt.",
-                    tenants_changed:
-                        "Er zijn tenants aangemaakt sinds u bevestigde welke het terugzetten verwijdert. Open het terugzetten opnieuw.",
                     nothing_to_reset: "Er is nog niets in deze tenant geïmporteerd.",
                     task_running: "Wacht tot de lopende taak klaar is: {{name}}.",
                     voting_open: "De stemming is open in {{event}}. Sluit die eerst.",

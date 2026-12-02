@@ -120,10 +120,13 @@ const spanishTranslation: TranslationType = {
                 confirmWithGold: "Verificar con Gold y restablecer",
                 erasePhrase:
                     "Se emitieron o sellaron papeletas. Para borrarlas también, escriba {{phrase}}",
+                otherTenants:
+                    "Este es el inquilino de administración. Los demás inquilinos se conservan tal como están y siguen funcionando. Para borrar algunos de ellos con este restablecimiento, con todo lo que contienen, márquelos:",
+                deleteTenant:
+                    "Borrar {{slug}}: {{events}} evento(s) electoral(es), {{rows}} registro(s) guardado(s)",
+                tenantRefusals: "No se puede borrar ahora: {{reasons}}",
                 deletesTenants:
-                    "Este es el inquilino de administración: el restablecimiento también borra todos los demás inquilinos, con todo lo que contienen:",
-                tenantToDelete:
-                    "{{slug}}: {{events}} evento(s) electoral(es), {{rows}} registro(s) guardado(s)",
+                    "El restablecimiento también borra {{count}} inquilino(s), con todo lo que contienen. No se puede deshacer.",
                 deleteTenantLabel: "Escriba {{slug}} para borrar este inquilino",
                 confirmLabel: "Escriba {{slug}} para confirmar",
                 confirm: "Restablecer inquilino",
@@ -135,10 +138,6 @@ const spanishTranslation: TranslationType = {
                     other_tenant: "Inquilino {{tenant}}: {{reason}}",
                     operator_provisioned:
                         "Lo configuró el operador del despliegue ({{tables}}), así que no se puede borrar.",
-                    missing_permission:
-                        "Borrar los demás inquilinos requiere el permiso {{permission}}, que no tiene.",
-                    tenants_changed:
-                        "Se crearon inquilinos desde que confirmó cuáles borra el restablecimiento. Vuelva a abrir el restablecimiento.",
                     nothing_to_reset: "Todavía no se ha importado nada en este inquilino.",
                     task_running: "Espere a que termine la tarea en curso: {{name}}.",
                     voting_open: "La votación está abierta en {{event}}. Ciérrela primero.",

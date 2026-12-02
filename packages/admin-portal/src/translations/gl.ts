@@ -106,10 +106,13 @@ const galegoTranslation: TranslationType = {
                 confirmWithGold: "Verificar con Gold e restablecer",
                 erasePhrase:
                     "Emitíronse ou seláronse papeletas. Para borralas tamén, escribe {{phrase}}",
+                otherTenants:
+                    "Este é o inquilino de administración. Os demais inquilinos consérvanse tal como están e seguen funcionando. Para borrar algúns deles con este restablecemento, con todo o que conteñen, márcaos:",
+                deleteTenant:
+                    "Borrar {{slug}}: {{events}} evento(s) electoral(es), {{rows}} rexistro(s) gardado(s)",
+                tenantRefusals: "Non se pode borrar agora: {{reasons}}",
                 deletesTenants:
-                    "Este é o inquilino de administración: o restablecemento tamén borra todos os demais inquilinos, con todo o que conteñen:",
-                tenantToDelete:
-                    "{{slug}}: {{events}} evento(s) electoral(es), {{rows}} rexistro(s) gardado(s)",
+                    "O restablecemento tamén borra {{count}} inquilino(s), con todo o que conteñen. Non se pode desfacer.",
                 deleteTenantLabel: "Escribe {{slug}} para borrar este inquilino",
                 confirmLabel: "Escribe {{slug}} para confirmar",
                 confirm: "Restablecer inquilino",
@@ -121,10 +124,6 @@ const galegoTranslation: TranslationType = {
                     other_tenant: "Inquilino {{tenant}}: {{reason}}",
                     operator_provisioned:
                         "Configurouno o operador do despregamento ({{tables}}), así que non se pode borrar.",
-                    missing_permission:
-                        "Borrar os demais inquilinos require o permiso {{permission}}, que non tes.",
-                    tenants_changed:
-                        "Creáronse inquilinos desde que confirmaches cales borra o restablecemento. Abre de novo o restablecemento.",
                     nothing_to_reset: "Aínda non se importou nada neste inquilino.",
                     task_running: "Agarda a que remate a tarefa en curso: {{name}}.",
                     voting_open: "A votación está aberta en {{event}}. Péchaa primeiro.",

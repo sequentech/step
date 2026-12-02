@@ -106,9 +106,13 @@ const tagalogTranslation: TranslationType = {
                 confirmWithGold: "Mag-verify gamit ang Gold at mag-reset",
                 erasePhrase:
                     "May mga balotang naihulog o na-seal. Para burahin din ang mga ito, i-type ang {{phrase}}",
+                otherTenants:
+                    "Ito ang administration tenant. Mananatili ang iba pang tenant kung ano sila at patuloy silang gagana. Para burahin ang ilan sa kanila kasabay ng reset na ito, kasama ang lahat ng laman nila, lagyan sila ng tsek:",
+                deleteTenant:
+                    "Burahin ang {{slug}}: {{events}} election event, {{rows}} naka-save na record",
+                tenantRefusals: "Hindi ito mabubura ngayon: {{reasons}}",
                 deletesTenants:
-                    "Ito ang administration tenant: buburahin din ng reset ang lahat ng iba pang tenant, kasama ang lahat ng laman nito:",
-                tenantToDelete: "{{slug}}: {{events}} election event, {{rows}} naka-save na record",
+                    "Buburahin din ng reset ang {{count}} tenant, kasama ang lahat ng laman nito. Hindi na ito maibabalik.",
                 deleteTenantLabel: "I-type ang {{slug}} para burahin ang tenant na ito",
                 confirmLabel: "I-type ang {{slug}} para kumpirmahin",
                 confirm: "I-reset ang tenant",
@@ -120,10 +124,6 @@ const tagalogTranslation: TranslationType = {
                     other_tenant: "Tenant {{tenant}}: {{reason}}",
                     operator_provisioned:
                         "Ini-set up ito ng operator ng deployment ({{tables}}), kaya hindi ito mabubura.",
-                    missing_permission:
-                        "Kailangan ang pahintulot na {{permission}} para burahin ang iba pang tenant, at wala ka nito.",
-                    tenants_changed:
-                        "May mga tenant na nalikha mula nang kumpirmahin mo kung alin ang buburahin ng reset. Buksan muli ang reset.",
                     nothing_to_reset: "Wala pang na-import sa tenant na ito.",
                     task_running: "Hintaying matapos ang tumatakbong task: {{name}}.",
                     voting_open: "Bukas ang botohan sa {{event}}. Isara muna ito.",

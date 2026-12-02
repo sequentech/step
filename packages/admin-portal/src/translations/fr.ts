@@ -110,10 +110,13 @@ const frenchTranslation: TranslationType = {
                 confirmWithGold: "Vérifier avec Gold et réinitialiser",
                 erasePhrase:
                     "Des bulletins ont été déposés ou scellés. Pour les effacer aussi, saisissez {{phrase}}",
+                otherTenants:
+                    "Ceci est le locataire d’administration. Les autres locataires sont conservés tels quels et continuent de fonctionner. Pour en supprimer certains avec cette réinitialisation, avec tout leur contenu, cochez-les :",
+                deleteTenant:
+                    "Supprimer {{slug}} : {{events}} événement(s) électoral(aux), {{rows}} enregistrement(s) stocké(s)",
+                tenantRefusals: "Ne peut pas être supprimé maintenant : {{reasons}}",
                 deletesTenants:
-                    "Ceci est le locataire d’administration : la réinitialisation supprime aussi tous les autres locataires, avec tout leur contenu :",
-                tenantToDelete:
-                    "{{slug}} : {{events}} événement(s) électoral(aux), {{rows}} enregistrement(s) stocké(s)",
+                    "La réinitialisation supprime aussi {{count}} locataire(s), avec tout leur contenu. C’est irréversible.",
                 deleteTenantLabel: "Saisissez {{slug}} pour supprimer ce locataire",
                 confirmLabel: "Saisissez {{slug}} pour confirmer",
                 confirm: "Réinitialiser le locataire",
@@ -125,10 +128,6 @@ const frenchTranslation: TranslationType = {
                     other_tenant: "Locataire {{tenant}} : {{reason}}",
                     operator_provisioned:
                         "L’opérateur du déploiement l’a configuré ({{tables}}), il ne peut donc pas être supprimé.",
-                    missing_permission:
-                        "La suppression des autres locataires demande l’autorisation {{permission}}, que vous n’avez pas.",
-                    tenants_changed:
-                        "Des locataires ont été créés depuis que vous avez confirmé ceux que la réinitialisation supprime. Rouvrez la réinitialisation.",
                     nothing_to_reset: "Rien n’a encore été importé dans ce locataire.",
                     task_running: "Attendez la fin de la tâche en cours : {{name}}.",
                     voting_open: "Le vote est ouvert dans {{event}}. Fermez-le d’abord.",
