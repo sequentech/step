@@ -299,3 +299,110 @@ export const CandidateDetails: Story = {
         await expect(mark).toBeChecked()
     },
 }
+
+const PORTRAIT_URL =
+    "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='60'%3E%3Crect width='40' height='60' fill='%23888'/%3E%3C/svg%3E"
+
+/** Long names, every one with a photo; some also carry a statement or a link. */
+const portraitCandidates = (): Array<ICandidate> =>
+    SURNAMES.slice(0, 8).map((surname, index) => ({
+        ...candidate(
+            "portraits",
+            `portrait-${index}`,
+            `${surname}, ${GIVEN_NAMES[index % 3]}`,
+            index
+        ),
+        description: index % 2 === 0 ? "A candidate statement" : "",
+        presentation: {
+            sort_order: index,
+            urls: [
+                {title: "Photo", url: PORTRAIT_URL, is_image: true},
+                ...(index % 4 === 1
+                    ? [{title: "URL", url: "https://example.com/candidate", is_image: false}]
+                    : []),
+            ],
+        },
+    })) as unknown as Array<ICandidate>
+
+const centre = (element: Element) => {
+    const box = element.getBoundingClientRect()
+    return {x: box.left + box.width / 2, y: box.top + box.height / 2}
+}
+
+const within1px = (inner: DOMRect, outer: DOMRect) =>
+    inner.left >= outer.left - 1 &&
+    inner.right <= outer.right + 1 &&
+    inner.top >= outer.top - 1 &&
+    inner.bottom <= outer.bottom + 1
+
+/**
+ * On a touch screen the portrait reflows inside its cell: no sideways scroll,
+ * the name keeps room beside it, a tap on the photo lands on the candidate's
+ * mark, and a tap on the details opens them without marking.
+ */
+const playPortraitReflow = async ({canvasElement}: {canvasElement: HTMLElement}) => {
+    const grid = canvasElement.querySelector<HTMLElement>(".candidates-paper-grid")!
+    const portraits = Array.from(
+        canvasElement.querySelectorAll<HTMLImageElement>(".paper-candidate-portrait")
+    )
+    await expect(portraits).toHaveLength(8)
+    await Promise.all(portraits.map((image) => image.decode()))
+    await expect(grid.scrollWidth).toBeLessThanOrEqual(grid.clientWidth)
+    for (const portrait of portraits) {
+        const cell = portrait.closest("li")!
+        const name = cell.querySelector(".paper-candidate-name")!
+        const box = portrait.getBoundingClientRect()
+        await expect(portrait.closest("details")).toBeNull()
+        await expect(box.width).toBeGreaterThan(0)
+        await expect(within1px(box, cell.getBoundingClientRect())).toBe(true)
+        await expect(box.right).toBeLessThanOrEqual(name.getBoundingClientRect().left + 1)
+        await expect(name.getBoundingClientRect().right).toBeLessThanOrEqual(
+            cell.getBoundingClientRect().right + 1
+        )
+    }
+
+    const first = portraits[0].closest("li")!
+    const mark = first.querySelector<HTMLInputElement>("input[type=checkbox]")!
+    const summary = first.querySelector("summary")!
+    first.scrollIntoView({block: "center"})
+    const photoPoint = centre(portraits[0])
+    await expect(document.elementFromPoint(photoPoint.x, photoPoint.y)).toBe(mark)
+    const summaryPoint = centre(summary)
+    const summaryHit = document.elementFromPoint(summaryPoint.x, summaryPoint.y)
+    await expect(summary.contains(summaryHit)).toBe(true)
+    await userEvent.click(summary)
+    await expect(summary.closest("details")).toHaveAttribute("open")
+    await expect(mark).not.toBeChecked()
+    await userEvent.click(mark)
+    await expect(mark).toBeChecked()
+}
+
+const portraitArgs = {
+    contest: paperContest("portraits", "Candidates", 2, portraitCandidates()),
+    selected: [],
+    isReview: false,
+}
+
+/** Phone: two columns; each portrait stays inside its cell beside the name. */
+export const PortraitsOnPhone: Story = {
+    args: portraitArgs,
+    globals: {viewport: {value: "iphone12", isRotated: false}},
+    play: async (context) => {
+        const grid = context.canvasElement.querySelector<HTMLElement>(".candidates-paper-grid")!
+        await expect(getComputedStyle(grid).gridTemplateColumns.split(" ")).toHaveLength(2)
+        await playPortraitReflow(context)
+    },
+}
+
+/** iPad, portrait and landscape: the same reflow at tablet widths. */
+export const PortraitsOnTablet: Story = {
+    args: portraitArgs,
+    globals: {viewport: {value: "ipad", isRotated: false}},
+    play: playPortraitReflow,
+}
+
+export const PortraitsOnTabletLandscape: Story = {
+    args: portraitArgs,
+    globals: {viewport: {value: "ipad", isRotated: true}},
+    play: playPortraitReflow,
+}
