@@ -778,6 +778,11 @@ impl PlatformTarget {
                 // is applied rather than when the import runs last.
                 let document = String::from_utf8(event_document(event_zip)?)
                     .context("the event document is not UTF-8")?;
+                // Annex A's enrollment dates and the Post options' areas.
+                let package_checks =
+                    super::configuration_package_checks::event_package_checks(event_zip)?;
+                problems.extend(package_checks.blockers);
+                warnings.extend(package_checks.warnings);
                 match get_election_event_schema(
                     &document,
                     Some(event_id.clone()),
