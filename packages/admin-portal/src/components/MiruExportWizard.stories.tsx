@@ -946,12 +946,18 @@ const memberStates = (canvasElement: HTMLElement) =>
         ])
     )
 
-/** Opens the Signatures section. */
+/**
+ * Opens the Signatures section by its own summary button, the one holding its status chip:
+ * with a signing request, the request's section is titled "Signatures" too.
+ */
 async function openSignatures(canvasElement: HTMLElement) {
-    const canvas = within(canvasElement)
-    await userEvent.click(
-        await canvas.findByText(i18n.t("tally.transmissionPackage.signatures.title"))
-    )
+    const chip = await signaturesChip(canvasElement)
+    const summary = within(canvasElement)
+        .getAllByRole("button")
+        .find((button) => button.contains(chip))
+    if (!summary) throw new Error("The Signatures section has no summary button")
+    await userEvent.click(summary)
+    await waitFor(() => expect(summary).toHaveAttribute("aria-expanded", "true"))
 }
 
 /** sbei-1, sbei-2 and sbei-3 by whether they signed. */
