@@ -28,6 +28,7 @@ pub mod election_event_status;
 pub mod election_statistics;
 pub mod electoral_log;
 pub mod electoral_log_outbox;
+pub mod voter_event_outbox;
 pub mod electoral_log_queue;
 pub mod ess_xml_converter;
 pub mod event_list;

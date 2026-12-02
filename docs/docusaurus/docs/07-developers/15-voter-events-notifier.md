@@ -1,0 +1,225 @@
+---
+id: voter_events_notifier
+title: Voter events and the notifier
+---
+
+<!--
+SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+
+An election event can tell systems outside the platform that a voter has
+voted. Three parts take part, and only the last one knows the receiving
+system:
+
+1. **Voter events.** Windmill publishes an event to a RabbitMQ queue for every
+   accepted vote.
+2. **The notifier**, a service that consumes that queue, stores the
+   notifications to deliver, sends them over HTTP and retries.
+3. **Notifier plugins**, WebAssembly components that decide whether an event
+   produces a notification, build the request and read the response.
+
+The browser redirect at the end of voting is best effort, because the voter
+can close the tab before it happens. A notification does not depend on the
+browser.
+
+## Voter events
+
+Voter events are off by default. Set `voter_events_policy` in the election
+event's presentation to turn them on:
+
+| `voter_events_policy` | Effect |
+|---|---|
+| `disabled` (default) | Votes publish nothing. |
+| `publish` | Every accepted vote publishes a `vote_cast` event. |
+
+The vote's transaction stores a row in `sequent_backend.voter_event_outbox`,
+so an accepted vote always has its event and a refused vote has none. The
+`relay_voter_event_outbox` beat task (every 2 seconds, `--voter-events-interval`)
+publishes each row to the durable queue `<ENV_SLUG>_voter_event_queue` with
+publisher confirms and then deletes it. No worker consumes this queue. If
+nothing else does either, its messages accumulate.
+
+The message is persistent JSON. Its `message_id` and `correlation_id` are the
+`event_id`:
+
+```json
+{
+  "event_id": "5b0c5f0e-3d0c-4d5e-9d5c-0d8a3c1f2b6a",
+  "type": "vote_cast",
+  "tenant_id": "…",
+  "election_event_id": "…",
+  "election_id": "…",
+  "voter_id": "the voter's user ID",
+  "username": "the voter's username",
+  "cast_at": "2026-01-02T03:04:05.678Z",
+  "all_ballots_cast": true
+}
+```
+
+`all_ballots_cast` is true when the voter has a valid vote in every election
+that has a published ballot style for the area they voted in. These are the
+elections the voting portal lists for the voter. The event never carries the
+area, the ballot, its content or its tracker.
+
+The body is built when the event is published, from committed data:
+
+- A vote that is not valid yet keeps its event waiting. If the vote has not
+  become valid after 24 hours, the event is dropped.
+- Two votes of one voter that are committed at the same moment can both say
+  `all_ballots_cast`, and so does a revote. Consumers must tolerate
+  duplicates, by `event_id` or by a key of their own.
+
+## The notifier
+
+`packages/notifier` consumes the queue with manual acknowledgements. For each
+event it asks every plugin bound to the election event for a notification
+key. A key means "notify", and the notifier stores a row in
+`sequent_backend.notification_outbox`, unique on plugin, election event and
+key. The message is acknowledged after its notifications are stored, so
+stopping the notifier loses nothing, and a message delivered twice creates no
+second notification.
+
+Delivery claims the notifications that are due for a 120-second lease, sends
+each outside any transaction and records the result. A notification whose
+attempt never reported back is sent again when its lease ends, so delivery is
+at least once. For each attempt the plugin builds the request again, with the
+same notification ID.
+
+| The plugin's reading of the response | Effect |
+|---|---|
+| delivered | Final. The code the plugin returns is stored. |
+| retry | Sent again after the delay the plugin gives, or after a backoff that doubles from 1 second up to 15 minutes, with jitter. |
+| failed | Final. Not sent again. |
+
+A network error, a timeout or a plugin error is retried with the backoff. A
+notification that is not delivered within its binding's retry window (24
+hours by default, counted from when it was stored) becomes `expired`. Rows are
+never deleted: they are the record a reconciliation is built from.
+
+### Configuration
+
+| Variable | Meaning |
+|---|---|
+| `NOTIFIER_CONFIG` | Path of the bindings file (below). |
+| `NOTIFIER_PLUGINS_DIR` | Directory with the plugins' `.wasm` components. |
+| `NOTIFIER_DATABASE_URL` | The Step database. |
+| `NOTIFIER_AMQP_URL` | RabbitMQ. |
+| `NOTIFIER_QUEUE` | `<ENV_SLUG>_voter_event_queue`. |
+| `NOTIFIER_METRICS_ADDR` | Where the metrics are served. Default `0.0.0.0:9090`. |
+| `NOTIFIER_PREFETCH`, `NOTIFIER_CONCURRENCY` | Unacknowledged messages and requests in flight. Defaults 20 and 16. |
+
+The bindings file enables plugins for election events:
+
+```json
+{
+  "bindings": [
+    {
+      "plugin": "notifier-example",
+      "election_event_ids": ["5b0c5f0e-3d0c-4d5e-9d5c-0d8a3c1f2b6a"],
+      "retry_window_secs": 86400,
+      "config": {"url": "https://example.org/notifications", "issuer": "voting"},
+      "keys": [
+        {
+          "kid": "2026-01",
+          "alg": "ES256",
+          "active_from": "2026-01-01T00:00:00Z",
+          "private_key_file": "/keys/2026-01.pem"
+        }
+      ]
+    }
+  ]
+}
+```
+
+`config` is passed to the plugin as it is. A plugin can be bound to an
+election event once. The notifier refuses to start if a binding names a plugin
+that is not in the plugins directory.
+
+Plugins are loaded from a local directory, not from the public bucket that
+Windmill's plugin manager reads, so a deployment can keep its plugins private.
+
+### Keys
+
+Private keys are PKCS#8 PEM files, `RS256` (RSA) or `ES256` (P-256). They stay
+in the notifier. A plugin asks the notifier to sign and never sees a key.
+
+The newest key whose `active_from` has passed signs. To rotate, add the new
+key with a future `active_from`, hand its public key to the receiving side,
+and remove the old key once it no longer signs. Print every public key with
+its `kid` and SHA-256 fingerprint:
+
+```bash
+notifier --config bindings.json keys
+```
+
+### Reconciliation
+
+```bash
+notifier --config bindings.json reconcile --plugin notifier-example \
+  --election-event-id 5b0c5f0e-3d0c-4d5e-9d5c-0d8a3c1f2b6a --output reconciliation.jws
+```
+
+The plugin gets every notification of the election event (ID, key, event,
+status and delivery time) and returns the document, which the notifier writes
+to the file.
+
+### Metrics and logs
+
+| Metric | Meaning |
+|---|---|
+| `notifier_events_consumed_total` | Voter events taken from the queue. |
+| `notifier_events_rejected_total` | Messages dropped because they are not voter events. |
+| `notifier_notifications_created_total{plugin}` | Notifications stored. |
+| `notifier_delivery_attempts_total{plugin,outcome}` | Attempts. `outcome` is `delivered`, `retry`, `failed`, `expired`, `network_error`, `build_error`, `classify_error`, `plugin_error` or `unbound`. |
+| `notifier_delivery_seconds` | Histogram of the time from storing a notification to its delivery. |
+| `notifier_pending_notifications` | Notifications waiting. |
+| `notifier_oldest_pending_seconds` | Age of the oldest waiting notification. |
+
+Every attempt logs one line with the notification ID, plugin, attempt number,
+HTTP status, code and outcome. Request bodies, URLs and voters are not logged.
+
+## Writing a plugin
+
+A plugin is a component of the `notifier-plugin` world in
+`packages/notifier/wit/notifier.wit`. It exports five functions:
+
+| Export | Called | Returns |
+|---|---|---|
+| `name` | When the plugin is loaded. | The name bindings refer to. |
+| `notification-key(event, config)` | For every event of a bound election event. | A key to notify, or nothing. |
+| `build-request(notification-id, event, config)` | For every attempt. | Method, URL, headers, body and timeout. |
+| `classify-response(response)` | After every answered attempt. | `delivered`, `retry` or `failed`. |
+| `build-reconciliation(notifications, config)` | By `notifier reconcile`. | The document's bytes. |
+
+It imports one function, `jws-sign(payload, typ)`, which returns a compact JWS
+of a JSON object signed with the binding's active key. The notifier sets `alg`
+and `kid`. A plugin has no network, file, environment or database access, and
+a call that runs longer than five seconds is interrupted.
+
+`packages/plugins/notifier-example` is a complete plugin: it notifies once
+per voter, when `all_ballots_cast` is true. Build it with
+[cargo-component](https://github.com/bytecodealliance/cargo-component):
+
+```bash
+cd packages/plugins/notifier-example
+cargo component build --release
+```
+
+Copy the resulting `.wasm` to the notifier's plugins directory.
+
+## Tests
+
+```bash
+# Windmill: the vote's event and the relay (PostgreSQL with the migrations, RabbitMQ)
+CAST_VOTE_TEST_DATABASE_URL=… ELECTORAL_LOG_TEST_AMQP_URL=… cargo test -p windmill --lib \
+  services::insert_cast_vote::voter_event_tests -- --include-ignored --test-threads=1
+
+# Notifier: queue to mock endpoint (PostgreSQL, RabbitMQ)
+NOTIFIER_TEST_DATABASE_URL=… NOTIFIER_TEST_AMQP_URL=… cargo test -p notifier \
+  --test integration -- --include-ignored --test-threads=1
+
+# Notifier: the WASM host with the example plugin's component
+NOTIFIER_TEST_PLUGIN_WASM=…/notifier_example.wasm cargo test -p notifier \
+  --test wasm_plugin -- --include-ignored
+```

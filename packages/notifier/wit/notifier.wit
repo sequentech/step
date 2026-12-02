@@ -1,0 +1,67 @@
+// SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+//
+// SPDX-License-Identifier: AGPL-3.0-only
+package sequent:notifier@0.1.0;
+
+/// What the notifier does for a plugin. A plugin has no network, file or
+/// database access; signing is the only capability it is given.
+interface signing {
+    /// Signs `payload`, a JSON object, as a compact JWS (RFC 7515) with the
+    /// active key configured for the plugin. The notifier sets `alg` and
+    /// `kid`; `typ` is added to the header when given. The private key never
+    /// reaches the plugin.
+    jws-sign: func(payload: string, typ: option<string>) -> result<string, string>;
+}
+
+interface types {
+    record request {
+        method: string,
+        url: string,
+        headers: list<tuple<string, string>>,
+        body: list<u8>,
+        /// Longest the notifier waits for the response.
+        timeout-ms: u32,
+    }
+
+    record response {
+        status: u16,
+        headers: list<tuple<string, string>>,
+        body: list<u8>,
+    }
+
+    variant outcome {
+        /// The endpoint has the notification. The value is a code stored
+        /// with the notification, for example the endpoint's own.
+        delivered(option<string>),
+        /// Send again, after this many seconds or after the notifier's own
+        /// backoff.
+        retry(option<u32>),
+        /// The endpoint refused the notification for good.
+        failed(option<string>),
+    }
+}
+
+world notifier-plugin {
+    use types.{request, response, outcome};
+
+    import signing;
+
+    /// The name the notifier's configuration refers to the plugin by.
+    export name: func() -> string;
+
+    /// Whether `event`, a voter event as JSON, produces a notification. The
+    /// key identifies it: an event that yields a key the plugin already
+    /// returned for the same election event creates no second notification.
+    export notification-key: func(event: string, config: string) -> result<option<string>, string>;
+
+    /// The request of one delivery attempt. Called again for every retry
+    /// with the same `notification-id`, so a signature can be renewed.
+    export build-request: func(notification-id: string, event: string, config: string) -> result<request, string>;
+
+    /// Reads the endpoint's answer to an attempt.
+    export classify-response: func(response: response) -> outcome;
+
+    /// A reconciliation document for `notifications`, a JSON array of
+    /// `{notification_id, key, event, status, delivered_at}`.
+    export build-reconciliation: func(notifications: string, config: string) -> result<list<u8>, string>;
+}

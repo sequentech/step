@@ -17,6 +17,7 @@
 - "!include sequent_backend_keys_ceremony.yaml"
 - "!include sequent_backend_lock.yaml"
 - "!include sequent_backend_notification.yaml"
+- "!include sequent_backend_notification_outbox.yaml"
 - "!include sequent_backend_phone_blacklist.yaml"
 - "!include sequent_backend_preview.yaml"
 - "!include sequent_backend_report.yaml"
@@ -42,3 +43,4 @@
 - "!include sequent_backend_template.yaml"
 - "!include sequent_backend_tenant.yaml"
 - "!include sequent_backend_trustee.yaml"
+- "!include sequent_backend_voter_event_outbox.yaml"

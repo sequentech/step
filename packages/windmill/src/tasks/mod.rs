@@ -11,6 +11,7 @@ pub mod delete_tenant;
 pub mod delete_users;
 pub mod edit_user;
 pub mod electoral_log;
+pub mod voter_events;
 pub mod execute_tally_session;
 pub mod export_application;
 pub mod export_ballot_publication;
