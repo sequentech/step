@@ -6934,16 +6934,10 @@ fn an_administrator_holding_a_twinned_label_also_holds_its_test_label() {
         BTreeSet::from(["BANGKOK".to_string(), "CANBERRA".to_string()]);
     let granted = grant_test_labels(&sheet, &twinned);
     let labels = |i: usize| granted.rows[i].get(ADMIN_LABELS).cloned();
-    assert_eq!(
-        labels(0),
-        Some(json!(["BANGKOK", "BANGKOK-TEST", "TOKYO"]))
-    );
+    assert_eq!(labels(0), Some(json!(["BANGKOK", "BANGKOK-TEST", "TOKYO"])));
     // Already held: nothing is added twice.
     assert_eq!(granted.rows[1].cells, sheet.rows[1].cells);
-    assert_eq!(
-        labels(2),
-        Some(json!(["BANGKOK", "BANGKOK-TEST"]))
-    );
+    assert_eq!(labels(2), Some(json!(["BANGKOK", "BANGKOK-TEST"])));
     // No Post is granted that the administrator did not hold.
     assert_eq!(granted.rows[3].cells, sheet.rows[3].cells);
     assert_eq!(granted.rows[4].cells, sheet.rows[4].cells);
