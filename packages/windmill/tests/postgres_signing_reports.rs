@@ -69,7 +69,6 @@ use windmill::services::signing::guard::SigningRequestSummary;
 use windmill::services::signing::log::Actor;
 use windmill::services::signing::member_keys::{
     HttpMemberKeyService, IssuerKey, MemberKeyPurpose, MemberKeyService, NewMemberKey, StepUpToken,
-    SIGNING_HSM,
 };
 use windmill::services::signing::pades::{signature_fields, verify_cms, CmsTrust};
 use windmill::services::signing::pdf::{
@@ -940,10 +939,10 @@ async fn a_report_signed_by_server_held_keys_releases_all_embedded_signatures() 
     }
 }
 
-/// Members' keys on a signing service over its HTTPS client: the one that
-/// `SIGNING_HSM_*` names, so each signature goes through its PKCS#11 token,
-/// or else the loopback double. Staff certificates come from an issuer key
-/// in memory, as in the other tests.
+/// Members' keys on a signing service over its HTTPS client: the loopback
+/// double, or, in the opt-in integration test, the one `SIGNING_HSM_*` names,
+/// with its PKCS#11 token. Staff certificates come from an issuer key in
+/// memory, as in the other tests.
 struct ServiceKeys {
     members: HttpMemberKeyService,
     issuer: FakeKeys,
@@ -985,22 +984,12 @@ impl MemberKeyService for ServiceKeys {
     }
 }
 
-/// The release of a report its members signed on a signing service, through
-/// the platform's HTTPS client with its client certificate. With
-/// `SIGNING_HSM_*` set, that is the service with a PKCS#11 token (SoftHSM, or
-/// a device). Otherwise it is the loopback double, which requires mutual TLS
-/// but holds its keys in memory. Each released PDF is written to the
-/// `SIGNED_REPORT_PDF_DIR` directory, when set, for a PDF verifier to check.
-#[tokio::test]
-async fn a_report_signed_on_the_signing_service_releases_its_embedded_signatures() {
+/// Releases each preset's report, signed by members whose keys are on a
+/// signing service that `members`, the platform's HTTPS client, reaches. Each
+/// released PDF is written to the `SIGNED_REPORT_PDF_DIR` directory, when
+/// set, for a PDF verifier to check.
+async fn release_signed_on_the_service(members: HttpMemberKeyService) {
     let _turn = HELD_MAILS.lock().await;
-    let (members, double) = match HttpMemberKeyService::from_settings(&SIGNING_HSM).unwrap() {
-        Some(service) => (service, None),
-        None => {
-            let double = SigningServiceDouble::start();
-            (double.client(), Some(double))
-        }
-    };
     let keys = ServiceKeys {
         members,
         issuer: FakeKeys::default(),
@@ -1028,16 +1017,42 @@ async fn a_report_signed_on_the_signing_service_releases_its_embedded_signatures
             std::fs::write(path, &published[0].1).unwrap();
         }
     }
-    if let Some(double) = double {
-        // The members' keys and signatures came over the wire.
-        let created = double.created();
-        let signed = double.signed();
-        assert!(!created.is_empty());
-        assert!(!signed.is_empty());
-        for (member, _, _) in &signed {
-            assert!(created.contains(member), "{member} has no key here");
-        }
+}
+
+/// The release of a report its members signed on a signing service, through
+/// the platform's HTTPS client with its client certificate. The service is
+/// always the loopback double, which requires mutual TLS but holds its keys
+/// in memory. The double ignores `SIGNING_HSM_*`, so this test never
+/// contacts a real signer, whatever the environment holds.
+#[tokio::test]
+async fn a_report_signed_on_the_signing_service_releases_its_embedded_signatures() {
+    let double = SigningServiceDouble::start();
+    release_signed_on_the_service(double.client()).await;
+    // The members' keys and signatures came over the wire.
+    let created = double.created();
+    let signed = double.signed();
+    assert!(!created.is_empty());
+    assert!(!signed.is_empty());
+    for (member, _, _) in &signed {
+        assert!(created.contains(member), "{member} has no key here");
     }
+}
+
+/// The same release on the signing service that `SIGNING_HSM_*` names, with
+/// a PKCS#11 token (SoftHSM, or a device). It contacts that service, so it
+/// is built only with the `signing-service-integration-tests` feature and
+/// runs only on request:
+/// `cargo test -p windmill --features signing-service-integration-tests
+/// --test postgres_signing_reports -- --ignored configured_signing_service`.
+#[cfg(feature = "signing-service-integration-tests")]
+#[tokio::test]
+#[ignore = "contacts the signing service that SIGNING_HSM_* names"]
+async fn a_report_signed_on_the_configured_signing_service_releases_its_embedded_signatures() {
+    use windmill::services::signing::member_keys::SIGNING_HSM;
+    let members = HttpMemberKeyService::from_settings(&SIGNING_HSM)
+        .unwrap()
+        .expect("SIGNING_HSM_URL names the signing service");
+    release_signed_on_the_service(members).await;
 }
 
 /// The signing service takes only the platform's client certificate. The

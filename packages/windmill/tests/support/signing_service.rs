@@ -7,8 +7,10 @@
 //! roots, the platform's client certificate and the JSON of the member-key
 //! routes. Its member keys are P-256 keys in memory, and its signatures are
 //! real ECDSA signatures that the release checks against each member's
-//! certificate. It is no PKCS#11 token: a run with `SIGNING_HSM_*` set
-//! checks one.
+//! certificate. It is no PKCS#11 token: the opt-in test built with the
+//! `signing-service-integration-tests` feature checks one. The double reads
+//! no `SIGNING_HSM_*` setting, so a test that uses it never contacts a real
+//! signer.
 //! A test that includes it (`#[path = "support/signing_service.rs"] mod
 //! signing_service;`) includes `member_keys` too.
 
