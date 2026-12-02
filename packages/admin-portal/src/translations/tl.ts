@@ -989,7 +989,9 @@ const tagalogTranslation: TranslationType = {
                     adminKey: "Admin key ni {{name}}",
                     systemOnly: "Ang system key lamang ng log",
                     systemSignature: "Lagda ng system",
-                    approverKeyFingerprint: "Fingerprint ng key ng nag-apruba",
+                    approverKeyFingerprint: "SHA-256 fingerprint ng public key ng nag-apruba",
+                    approverKeyFingerprintDetail:
+                        "Ayon sa itinala ng pag-aprubang ito. Hindi ito ang fingerprint ng certificate, ang lagda, o ang system signature ng log.",
                     publicKey: "Nai-publish na admin key",
                 },
             },

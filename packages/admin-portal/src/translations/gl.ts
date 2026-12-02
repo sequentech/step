@@ -980,7 +980,10 @@ const galegoTranslation: TranslationType = {
                     adminKey: "Clave de administración de {{name}}",
                     systemOnly: "Só a clave de sistema do rexistro",
                     systemSignature: "Sinatura do sistema",
-                    approverKeyFingerprint: "Pegada dixital da chave de quen aprobou",
+                    approverKeyFingerprint:
+                        "Pegada dixital SHA-256 da chave pública de quen aprobou",
+                    approverKeyFingerprintDetail:
+                        "Tal como a rexistrou esta aprobación. Non é a pegada do certificado, a sinatura nin a sinatura do sistema do rexistro.",
                     publicKey: "Clave de administración publicada",
                 },
             },

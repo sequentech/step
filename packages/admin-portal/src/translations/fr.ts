@@ -989,7 +989,9 @@ const frenchTranslation: TranslationType = {
                     adminKey: "Clé d'administration de {{name}}",
                     systemOnly: "Uniquement la clé système du journal",
                     systemSignature: "Signature du système",
-                    approverKeyFingerprint: "Empreinte de la clé d’approbation",
+                    approverKeyFingerprint: "Empreinte SHA-256 de la clé publique d’approbation",
+                    approverKeyFingerprintDetail:
+                        "Telle que cette approbation l’a enregistrée. Ce n’est ni l’empreinte du certificat, ni la signature, ni la signature système du journal.",
                     publicKey: "Clé d'administration publiée",
                 },
             },

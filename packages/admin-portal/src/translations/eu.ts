@@ -982,7 +982,10 @@ const basqueTranslation: TranslationType = {
                     adminKey: "{{name}} erabiltzailearen administrazio gakoa",
                     systemOnly: "Egunkariaren sistema gakoa soilik",
                     systemSignature: "Sistemaren sinadura",
-                    approverKeyFingerprint: "Onarpena eman duenaren gakoaren hatz-marka",
+                    approverKeyFingerprint:
+                        "Onarpena eman duenaren gako publikoaren SHA-256 hatz-marka",
+                    approverKeyFingerprintDetail:
+                        "Onarpen honek erregistratu zuen bezala. Ez da ziurtagiriaren hatz-marka, sinadura edo erregistroaren sistema-sinadura.",
                     publicKey: "Argitaratutako administrazio gakoa",
                 },
             },

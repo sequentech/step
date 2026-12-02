@@ -1374,7 +1374,9 @@ const spanishTranslation: TranslationType = {
                     adminKey: "Clave de administración de {{name}}",
                     systemOnly: "Solo la clave de sistema de la bitácora",
                     systemSignature: "Firma del sistema",
-                    approverKeyFingerprint: "Huella de la clave de quien aprobó",
+                    approverKeyFingerprint: "Huella SHA-256 de la clave pública de quien aprobó",
+                    approverKeyFingerprintDetail:
+                        "Tal como la registró esta aprobación. No es la huella del certificado, la firma ni la firma del sistema del registro.",
                     publicKey: "Clave de administración publicada",
                 },
             },
