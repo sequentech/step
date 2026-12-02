@@ -78,7 +78,6 @@ impl FakeKeycloak {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let realms = Arc::new(Mutex::new(Realms {
             names: names.into_iter().collect(),
-            ..Default::default()
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let (state, stopped) = (realms.clone(), stop.clone());
