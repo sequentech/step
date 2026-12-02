@@ -19,6 +19,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 		<aws.version>2.25.23</aws.version>
 		<aws.sts.version>1.12.674</aws.sts.version>
+		<netty.version>4.1.141.Final</netty.version>
 		<keycloak.version>24.0.0</keycloak.version>
 		<maven.compiler.release>17</maven.compiler.release>
 		<jakarta.validation.version>3.0.2</jakarta.validation.version>
@@ -31,6 +32,15 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 	<dependencyManagement>
 		<dependencies>
+			<!-- netty arrives transitively through the AWS SDK's sts module;
+			     pin it to a patched 4.1 release. -->
+			<dependency>
+				<groupId>io.netty</groupId>
+				<artifactId>netty-bom</artifactId>
+				<version>${netty.version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
 			<dependency>
 				<groupId>com.github.dasniko</groupId>
 				<artifactId>keycloak-spi-bom</artifactId>
