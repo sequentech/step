@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Permissions | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4563/docs/election_managers/reference/user-manual/users-and-roles/users-and-roles_permissions"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Permissions | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4563/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4563/docs/election_managers/reference/user-manual/users-and-roles/users-and-roles_permissions"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4563/docs/election_managers/reference/user-manual/users-and-roles/users-and-roles_permissions" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4563/docs/election_managers/reference/user-manual/users-and-roles/users-and-roles_permissions" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Permissions","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4563/docs/election_managers/reference/user-manual/users-and-roles/users-and-roles_permissions"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4563/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4563/assets/js/runtime~main.57f952a2.js" defer="defer"></script>
-<script src="/docusaurus/pr-preview/pr-4563/assets/js/main.eda20e6a.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4563/assets/js/runtime~main.908de6f5.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4563/assets/js/main.2675221e.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
 <svg style="display: none;"><defs>
@@ -20,6 +20,25 @@ it.</p>
 permission. Trustees work with the key and tally ceremony permissions, and admin lockdown users
 with the publication permissions and <code>document-read</code> and <code>document-download</code>, which let them
 download exports. The admin portal runs their requests with those permissions.</p>
+<p>Downloading or rendering a Post&#x27;s report (its election returns, the report of a Post and country,
+or a signed report) also needs that Post&#x27;s permission label, as seeing its results does. A tally&#x27;s archives (the results and PDF archives, and the tally&#x27;s SQLite and XLSX
+files) hold every Post of the tally, so they need the label of each of those Posts. A PDF rendered
+from a Post&#x27;s report keeps that Post, so downloading it needs the same label, and a report is
+rendered only with the settings of the tally that produced it. A user without
+labels gets the reports and archives of Posts without a label, and the documents of the whole event
+that no tally or Post lists. A Post&#x27;s document that has been moved to another election event, or out
+of its event, is refused to everyone, as is a report that two tallies list.</p>
+<p>Which Posts a tally&#x27;s files belong to, and which tally a report is rendered with, is recorded by the
+server when the tally runs. Editing a tally session or its executions (their elections, results or
+files) changes neither. Tallies run before this release, and imported tallies, have no such record:
+their reports and archives keep the Posts of their results, and their reports are rendered with the
+default PDF settings even when a tally session is chosen. A file of such a tally that no results
+give a Post (its SQLite or XLSX, or an archive of a tally whose results list no Post) is downloaded
+or rendered only by users whose labels reach every election of the event; a user with only some of
+those labels, or none, is refused. To get files with their Posts, recount the tally: a tally run
+that creates new results records them, and the files it and its post-tally store, with the Posts it
+counted. Post-tally of a tally without that record is refused. Exports and other documents of the
+event that no tally lists are not affected.</p>
 <p>Tenants created before this change keep the roles they were created with. After upgrading, open
 <strong>Users and Roles</strong> &gt; <strong>Roles</strong>, edit the <code>trustee</code> and <code>admin-lockdown</code> roles of each tenant, and
 remove the <code>admin-user</code> permission from them. Add <code>document-read</code> and <code>document-download</code> to
