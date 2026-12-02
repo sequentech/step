@@ -8,6 +8,7 @@
 //! importable archive handed to the importer. An unsigned file is refused
 //! where the tenant requires signatures.
 
+use std::collections::BTreeMap;
 use std::io::Write;
 
 use anyhow::{anyhow, Context, Result};
@@ -89,6 +90,31 @@ pub fn display_name_suffix(member: PackageMember, manifest: &Manifest) -> Option
             .and_then(|companion| companion.display_name_suffix.clone()),
         PackageMember::Standalone | PackageMember::Official => None,
     }
+}
+
+/// The suffix, per interface language, the Admin Portal shows after a
+/// companion event's alias, so that the final test (FTL) and the rehearsal
+/// (ERT) are never shown with the official event's name. English and
+/// Tagalog are given; any other language falls back to English.
+///
+/// Derived from the companion's role only, never read from the package: the
+/// signed declaration of a final test carries no suffix (the verifier
+/// refuses one) and the event's presentation, where its alias lives, is part
+/// of the signed ballot design digest, so neither can carry it. The same
+/// role always gives the same suffixes, so every import of a package stores
+/// the same labels.
+pub fn localized_display_name_suffixes(member: PackageMember) -> BTreeMap<String, String> {
+    let pairs: &[(&str, &str)] = match member {
+        PackageMember::Companion(CompanionRole::FinalTest) => {
+            &[("en", "(Final Test)"), ("tl", "(Huling Pagsubok)")]
+        }
+        PackageMember::Companion(CompanionRole::Rehearsal) => &[("en", "(ERT)"), ("tl", "(ERT)")],
+        PackageMember::Standalone | PackageMember::Official => &[],
+    };
+    pairs
+        .iter()
+        .map(|(language, suffix)| (language.to_string(), suffix.to_string()))
+        .collect()
 }
 
 /// The SHA-256 the signed package declares for `member`'s census
@@ -561,6 +587,54 @@ mod tests {
             ),
             serde_json::json!({"display_name_suffix": "ERT"})
         );
+    }
+
+    #[test]
+    fn the_final_test_and_ert_take_their_own_alias_suffix_in_english_and_tagalog() {
+        use super::super::import_election_event::{
+            labeled_with_localized_display_suffixes, LOCALIZED_DISPLAY_NAME_SUFFIX_LABEL,
+        };
+        let final_test =
+            localized_display_name_suffixes(PackageMember::Companion(CompanionRole::FinalTest));
+        let ert =
+            localized_display_name_suffixes(PackageMember::Companion(CompanionRole::Rehearsal));
+        assert_eq!(
+            final_test.get("en").map(String::as_str),
+            Some("(Final Test)")
+        );
+        assert_eq!(
+            final_test.get("tl").map(String::as_str),
+            Some("(Huling Pagsubok)")
+        );
+        assert_eq!(ert.get("en").map(String::as_str), Some("(ERT)"));
+        assert_eq!(ert.get("tl").map(String::as_str), Some("(ERT)"));
+        // The official event keeps its alias as signed.
+        for member in [PackageMember::Official, PackageMember::Standalone] {
+            assert!(localized_display_name_suffixes(member).is_empty());
+        }
+        // Distinct from each other in every language, so the three events
+        // never share a name.
+        for language in ["en", "tl"] {
+            assert_ne!(final_test.get(language), ert.get(language));
+        }
+
+        // A reimport stores the same labels: derived, never accumulated.
+        let official_labels = serde_json::json!({"kept": "yes"});
+        let once =
+            labeled_with_localized_display_suffixes(Some(official_labels.clone()), &final_test);
+        let again = labeled_with_localized_display_suffixes(
+            Some(once.clone()),
+            &localized_display_name_suffixes(PackageMember::Companion(CompanionRole::FinalTest)),
+        );
+        assert_eq!(once, again);
+        assert_eq!(
+            once,
+            serde_json::json!({
+                "kept": "yes",
+                LOCALIZED_DISPLAY_NAME_SUFFIX_LABEL: {"en": "(Final Test)", "tl": "(Huling Pagsubok)"}
+            })
+        );
+        assert_ne!(once, official_labels);
     }
 
     #[test]
