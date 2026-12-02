@@ -80,7 +80,8 @@ export const Populated: Story = {
     parameters: {widgets: ["SequentSidebar"]},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
-        await expect(canvas.getByRole("heading", {name: "Election events"})).toBeVisible()
+        // The layout shows once the tenant's look applies (TenantStyleGate).
+        await expect(await canvas.findByRole("heading", {name: "Election events"})).toBeVisible()
         await expect(await canvas.findByText("example-council")).toBeVisible()
         await expect(await canvas.findByRole("link", {name: "Council"})).toBeVisible()
         expect(canvas.getByRole("img", {name: "Logo Image"})).toBeVisible()
@@ -147,7 +148,8 @@ export const CollapsedSidebar: Story = {
     },
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
-        await expect(canvas.getByRole("heading", {name: "Election events"})).toBeVisible()
+        // The layout shows once the tenant's look applies (TenantStyleGate).
+        await expect(await canvas.findByRole("heading", {name: "Election events"})).toBeVisible()
         await waitFor(() => expect(tenantReads()).not.toEqual([]))
         expect(canvas.queryByText("example-council")).toBeNull()
         expect(canvas.queryByRole("link", {name: "Council"})).toBeNull()
