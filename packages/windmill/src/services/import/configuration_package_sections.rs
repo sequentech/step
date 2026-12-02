@@ -900,12 +900,23 @@ pub enum EventState {
     /// Neither the event nor its realm.
     Absent,
     /// The event's realm exists without the event: an earlier import stopped
-    /// after creating it. Importing again would meet that realm.
+    /// after creating it. The Apply deletes that realm and imports the event
+    /// with a fresh one (sequentech/meta#15549): it is this tenant's realm of
+    /// the package's own event id, and no event row exists, so nothing
+    /// finished is lost. Not an existing event.
     RealmOnly,
     /// The event exists. The import commits the event last, after its
     /// census, so its existence means the import finished; `voters` are the
     /// realm's people, compared with the package's census.
     Present { voters: BTreeSet<String> },
+}
+
+impl EventState {
+    /// No event row: the event is still to be imported, whether or not an
+    /// earlier run left its realm.
+    pub fn is_missing(&self) -> bool {
+        matches!(self, EventState::Absent | EventState::RealmOnly)
+    }
 }
 
 /// The event: imported once, and confirmed with its census by username.
@@ -920,12 +931,7 @@ pub fn event_changes(
     let mut blockers = problems;
     let action = match state {
         EventState::Absent => "import",
-        EventState::RealmOnly => {
-            blockers.push(format!(
-                "the realm of event {event_id} exists without the event: an earlier import stopped part-way; remove that realm before applying again"
-            ));
-            "partial"
-        }
+        EventState::RealmOnly => "recreate-realm",
         EventState::Present { voters } if voters == census => "exists",
         EventState::Present { voters } => {
             let missing = census.difference(voters).count();
@@ -937,7 +943,7 @@ pub fn event_changes(
         }
     };
     SectionPreview {
-        needs_apply: *state == EventState::Absent,
+        needs_apply: state.is_missing(),
         changes: json!([{"electionEventId": event_id, "action": action, "censusSize": census.len()}]),
         blockers,
     }
@@ -962,7 +968,9 @@ pub struct PairedEvent {
 /// external id and role. They are created together, in one transaction, so
 /// they are applied only while none of them exists, and some existing
 /// without the others is a blocker, never a completed pair: one was removed
-/// or created by hand, and nothing here overwrites or deletes either.
+/// or created by hand, and nothing here overwrites or deletes either. An
+/// event whose realm alone exists is not an existing one
+/// ([`EventState::is_missing`]).
 pub fn paired_event_changes(
     events: &[PairedEvent],
     census: &BTreeSet<String>,
@@ -981,7 +989,7 @@ pub fn paired_event_changes(
     }
     let absent: Vec<&PairedEvent> = events
         .iter()
-        .filter(|event| event.state == EventState::Absent)
+        .filter(|event| event.state.is_missing())
         .collect();
     if !absent.is_empty() && absent.len() < events.len() {
         let names = |events: Vec<&PairedEvent>| {
@@ -1003,7 +1011,7 @@ pub fn paired_event_changes(
             names(
                 events
                     .iter()
-                    .filter(|event| event.state != EventState::Absent)
+                    .filter(|event| !event.state.is_missing())
                     .collect()
             ),
         ));
