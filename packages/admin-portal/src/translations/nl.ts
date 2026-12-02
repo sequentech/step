@@ -533,6 +533,7 @@ const dutchTranslation: TranslationType = {
         driversLicense: "Rijbewijs",
         loading: "Laden...",
         loadingDataProvider: "Gegevensprovider laden...",
+        loadingTenantLook: "Laden...",
         tallySheetImport: {
             title: "Importen van processen-verbaal",
             subtitle:

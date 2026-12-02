@@ -462,7 +462,9 @@ becomes:
 | `REJECT` (default) | Rejected automatically (`no-matching-voter`). |
 | `PENDING_APPROVAL` | Pending in the election event's **Approvals**, with the same reason, for an election manager to review. The voter sees that their enrollment needs a manual verification. |
 
-The COMELEC template and the sample election event use `PENDING_APPROVAL`.
+The COMELEC template and the sample election event use `REJECT`: COMELEC's
+validation matrix (Annex B) disapproves such an applicant automatically, with
+notice, and keeps manual review for applicants the system can't validate.
 Approving a pending enrollment links it to a voter of the census, so a voter
 missing from it is added to the census first.
 

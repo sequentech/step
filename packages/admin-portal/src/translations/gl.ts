@@ -523,6 +523,7 @@ const galegoTranslation: TranslationType = {
         driversLicense: "Licencia de conducir",
         loading: "Cargando...",
         loadingDataProvider: "Cargando o provedor de datos...",
+        loadingTenantLook: "Cargando...",
         tallySheetImport: {
             title: "Importacións de actas de escrutinio",
             subtitle:

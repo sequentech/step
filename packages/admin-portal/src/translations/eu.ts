@@ -525,6 +525,7 @@ const basqueTranslation: TranslationType = {
         driversLicense: "Gidabaimena",
         loading: "Kargatzen...",
         loadingDataProvider: "Datu hornitzailea kargatzen...",
+        loadingTenantLook: "Kargatzen...",
         tallySheetImport: {
             title: "Eskrutinio-akten inportazioak",
             subtitle:

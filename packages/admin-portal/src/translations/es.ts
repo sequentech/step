@@ -917,6 +917,7 @@ const spanishTranslation: TranslationType = {
         driversLicense: "Licencia de conducir",
         loading: "Cargando...",
         loadingDataProvider: "Cargando proveedor de datos...",
+        loadingTenantLook: "Cargando...",
         tallySheetImport: {
             title: "Importaciones de actas de escrutinio",
             subtitle:

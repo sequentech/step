@@ -9,6 +9,7 @@ use super::initialize::is_initialization;
 use super::voter::{approval_log_details, choose_post, registry_line, VoterApprovalSubject};
 use super::voting::{action_of, plan, transitioned, VotingSubject};
 use super::{refuse, EffectProgress, EffectRefused, SignedActionTask};
+use crate::postgres::signing_actions::AreaElection;
 use crate::services::signing::{InvalidReason, SigningError};
 use sequent_core::ballot::{ElectionStatus, VotingStatus, VotingStatusChannel};
 use sequent_core::signing::SigningAction;
@@ -180,20 +181,66 @@ fn a_voter_approval_logs_its_application_and_support_reference() {
     );
 }
 
+fn election(id: Uuid, label: Option<&str>) -> AreaElection {
+    AreaElection {
+        id,
+        permission_label: label.map(str::to_string),
+    }
+}
+
 #[test]
 fn an_application_votes_in_one_post_or_its_label_says_which() {
     let (a, b) = (Uuid::new_v4(), Uuid::new_v4());
-    assert_eq!(choose_post(&[(a, false)]).unwrap(), a);
-    assert_eq!(choose_post(&[(a, false), (b, true)]).unwrap(), b);
+    assert_eq!(choose_post(&[election(a, None)], None).unwrap(), a);
     assert_eq!(
-        reason(choose_post(&[(a, false), (b, false)])),
+        choose_post(&[election(a, Some("x"))], Some("y")).unwrap(),
+        a
+    );
+    // Two Posts on one area: the label picks one.
+    let two = [election(a, Some("rome")), election(b, Some("paris"))];
+    assert_eq!(choose_post(&two, Some("paris")).unwrap(), b);
+    assert_eq!(
+        reason(choose_post(&two, None)),
         InvalidReason::AmbiguousPost
     );
     assert_eq!(
-        reason(choose_post(&[(a, true), (b, true)])),
+        reason(choose_post(&two, Some("oslo"))),
         InvalidReason::AmbiguousPost
     );
-    assert_eq!(reason(choose_post(&[])), InvalidReason::Input);
+    assert_eq!(reason(choose_post(&[], None)), InvalidReason::Input);
+}
+
+#[test]
+fn an_official_and_a_test_election_are_one_post_scoped_to_the_official() {
+    let mut ids = [Uuid::new_v4(), Uuid::new_v4()];
+    ids.sort();
+    for (official, test) in [(ids[0], ids[1]), (ids[1], ids[0])] {
+        // TEST labelled `<LABEL>-TEST`: the official election, by label.
+        let post = [
+            election(official, Some("rome")),
+            election(test, Some("rome-TEST")),
+        ];
+        assert_eq!(choose_post(&post, Some("rome")).unwrap(), official);
+        assert_eq!(choose_post(&post, None).unwrap(), official);
+        assert_eq!(choose_post(&post, Some("rome-TEST")).unwrap(), test);
+        // A shared label (or none): the first by id, the same every time.
+        for label in [Some("rome"), None] {
+            let post = [election(official, label), election(test, label)];
+            assert_eq!(choose_post(&post, label).unwrap(), ids[0]);
+            assert_eq!(choose_post(&post, None).unwrap(), ids[0]);
+        }
+    }
+    // Another Post's TEST election on the area is still another Post.
+    let (rome, paris_test) = (Uuid::new_v4(), Uuid::new_v4());
+    let mixed = [
+        election(rome, Some("rome")),
+        election(paris_test, Some("paris-TEST")),
+    ];
+    assert_eq!(
+        reason(choose_post(&mixed, None)),
+        InvalidReason::AmbiguousPost
+    );
+    assert_eq!(choose_post(&mixed, Some("rome")).unwrap(), rome);
 }
 
 #[test]
