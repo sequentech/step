@@ -531,6 +531,7 @@ const tagalogTranslation: TranslationType = {
         seamanBook: "Libro ng Seaman",
         loading: "Naglo-load...",
         loadingDataProvider: "Naglo-load ng tagapagbigay ng datos...",
+        loadingTenantLook: "Naglo-load...",
         tallySheetImport: {
             title: "Mga import ng tally sheet",
             subtitle:
