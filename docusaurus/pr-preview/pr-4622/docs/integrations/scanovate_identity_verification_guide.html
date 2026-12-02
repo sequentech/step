@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Scanovate Identity Verification | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4622/docs/integrations/scanovate_identity_verification_guide"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Scanovate Identity Verification | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4622/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4622/docs/integrations/scanovate_identity_verification_guide"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4622/docs/integrations/scanovate_identity_verification_guide" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4622/docs/integrations/scanovate_identity_verification_guide" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Scanovate Identity Verification","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4622/docs/integrations/scanovate_identity_verification_guide"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4622/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4622/assets/js/runtime~main.a11f1d01.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4622/assets/js/runtime~main.0a905bcc.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4622/assets/js/main.35497c30.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -304,17 +304,14 @@ Keycloak falls back to its built-in theme for the whole realm.</p></div></div>
 <p>Once the voter confirms the details from their ID, the registration flow of
 the COMELEC template looks them up in the census (<code>lookup-and-update-user</code>),
 by the names and date of birth read from the document, which the Scanovate
-step stores in place of what the voter typed. The election event&#x27;s approval
-matrix then decides the enrollment. An enrollment that matches no voter of the
-census is rejected automatically (<code>no-matching-voter</code>), and the voter gets the
-rejection notice, as COMELEC&#x27;s validation matrix (Annex B) requires; only a
-matrix rule sends an enrollment to an election manager&#x27;s review.</p>
-<p>The step&#x27;s <code>no-matching-voter-policy</code> used to send such an enrollment to review
-with <code>PENDING_APPROVAL</code>. Windmill no longer follows it: a matrix rejection
-always stands, and a realm that still sets it logs a warning. The COMELEC
-template and the sample election event use <code>REJECT</code>. To review enrollments that
-match no voter, save a matrix whose Otherwise is Pending, reason <code>NO_VOTER</code>.</p>
-<p>Approving a pending enrollment links it to a voter of the census, so a voter
+step stores in place of what the voter typed. The step&#x27;s
+<code>no-matching-voter-policy</code> decides what an enrollment that matches no voter
+becomes:</p>
+<table><thead><tr><th>Value</th><th>Enrollment that matches no voter of the census</th></tr></thead><tbody><tr><td><code>REJECT</code> (default)</td><td>Rejected automatically (<code>no-matching-voter</code>).</td></tr><tr><td><code>PENDING_APPROVAL</code></td><td>Pending in the election event&#x27;s <strong>Approvals</strong>, with the same reason, for an election manager to review. The voter sees that their enrollment needs a manual verification.</td></tr></tbody></table>
+<p>The COMELEC template and the sample election event use <code>REJECT</code>: COMELEC&#x27;s
+validation matrix (Annex B) disapproves such an applicant automatically, with
+notice, and keeps manual review for applicants the system can&#x27;t validate.
+Approving a pending enrollment links it to a voter of the census, so a voter
 missing from it is added to the census first.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="several-codes-in-a-row">Several codes in a row<a href="#several-codes-in-a-row" class="hash-link" aria-label="Direct link to Several codes in a row" title="Direct link to Several codes in a row" translate="no">​</a></h3>
 <p>The COMELEC registration flow asks for a code by email if the voter gave an
