@@ -104,7 +104,8 @@ pub async fn stage_request_step(
         description,
         details: Value::Object(details),
     };
-    match voter_approval(request) {
+    // A rejection often names no registry record: no voter to be about.
+    match voter_approval(request).filter(|approval| !approval.applicant_registry_id.is_empty()) {
         Some(approval) => {
             let voter =
                 admitted_voter(request.tenant_id, request.election_event_id, &approval).await;

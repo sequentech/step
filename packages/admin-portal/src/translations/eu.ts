@@ -5591,13 +5591,13 @@ const basqueTranslation: TranslationType = {
                         "Zenbaketa atalean hasten da, Transmisioa urratsean. Sinatutako emaitza-paketea sortzen du bere helburuetarako; sinadurek haren sinadura-zerrenda betetzen dute.",
                 },
                 "approve-voter": {
-                    label: "Inskripzio-eskaera bat onartu",
+                    label: "Inskripzio-eskaera bat onartu edo baztertu",
                     short: "Inskripzioaren onarpena",
                     permissionName: "inskripzio-eskaera bat onartu",
                     object: "inskripzioaren onarpena",
                     appliesTo: "Hauteslearen $t(signing.terms.post)a",
                     description:
-                        "Onarpenak fitxan, eskaera onartu eta hauteslearen kredentzialak ematen dira.",
+                        "Onarpenak fitxan, eskaera onartu eta hauteslearen kredentzialak ematen dira, edo baztertu eta eskatzaileari jakinarazten zaio.",
                 },
                 "authorize-manual-verification": {
                     label: "Identitatea eskuz egiaztatzea baimendu",
@@ -6090,6 +6090,8 @@ const basqueTranslation: TranslationType = {
                 submitted_at: "Bidalia",
                 reason: "Zergatik behar duen pertsona bat",
                 registry_record: "Erroldako erregistroa",
+                rejection_reason: "Baztertzeko arrazoia",
+                rejection_message: "Eskatzaileari mezua",
                 status: "Izen-emate eskaeraren egoera",
                 from: "Aurreko egoera",
             },
@@ -6146,6 +6148,7 @@ const basqueTranslation: TranslationType = {
                 ruleOff: "desaktibatuta",
                 decision: {
                     approve: "Onartu",
+                    reject: "Baztertu",
                 },
             },
             results: {
@@ -6186,6 +6189,8 @@ const basqueTranslation: TranslationType = {
             notes: {
                 afterApproval: "Onartu ondoren",
                 afterApprovalValue: "Hautesleari kredentzialak igorri eta bidaltzen zaizkio",
+                afterRejection: "Baztertu ondoren",
+                afterRejectionValue: "Eskaera baztertzen da eta eskatzaileari jakinarazten zaio",
                 custodyProof: "Zure zaintza-frogaa",
                 custodyProofChecked: "Egiaztatuta: zeremonia honetarako zure zaintza-frogaa da",
                 recordedIn: "Non jasotzen den",

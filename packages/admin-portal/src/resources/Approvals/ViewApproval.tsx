@@ -537,7 +537,7 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
     const reject = async () => {
         setSending(true)
         try {
-            await changeStatus({
+            const {data: reply, errors} = await changeStatus({
                 variables: {
                     tenant_id: tenantId,
                     id: task.id,
@@ -548,7 +548,14 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
                     rejection_message: reason === RejectReason.OTHER ? message.trim() : undefined,
                 },
             })
-            notify(t("approvalsScreen.notifications.rejectSuccess", {name}), {type: "success"})
+            if (reply?.ApplicationChangeStatus?.error || errors) {
+                notify(t("approvalsScreen.notifications.rejectError"), {type: "error"})
+                return
+            }
+            // Rejecting is the same protected action as approving: it may wait for signatures.
+            if (!openSigning(reply?.ApplicationChangeStatus, {onChange: () => refresh()})) {
+                notify(t("approvalsScreen.notifications.rejectSuccess", {name}), {type: "success"})
+            }
             goBack()
         } catch {
             notify(t("approvalsScreen.notifications.rejectError"), {type: "error"})

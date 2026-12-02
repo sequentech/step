@@ -6059,13 +6059,13 @@ const spanishTranslation: TranslationType = {
                         "Se inicia en Recuento, Transmisión. Genera el paquete de resultados firmado para sus destinos; las firmas completan su lista de firmas.",
                 },
                 "approve-voter": {
-                    label: "Aprobar una solicitud de inscripción",
+                    label: "Aprobar o rechazar una solicitud de inscripción",
                     short: "Aprobación de inscripción",
                     permissionName: "aprobar una solicitud de inscripción",
                     object: "aprobación de inscripción",
                     appliesTo: "El $t(signing.terms.post) del votante",
                     description:
-                        "En la pestaña Aprobaciones, aprueba la solicitud y emite las credenciales del votante.",
+                        "En la pestaña Aprobaciones, aprueba la solicitud y emite las credenciales del votante, o la rechaza y se lo comunica al solicitante.",
                 },
                 "authorize-manual-verification": {
                     label: "Autorizar la verificación manual de identidad",
@@ -6556,6 +6556,8 @@ const spanishTranslation: TranslationType = {
                 submitted_at: "Enviada",
                 reason: "Por qué requiere a una persona",
                 registry_record: "Registro del padrón",
+                rejection_reason: "Motivo del rechazo",
+                rejection_message: "Mensaje al solicitante",
                 status: "Estado de la solicitud de inscripción",
                 from: "Estado anterior",
             },
@@ -6612,6 +6614,7 @@ const spanishTranslation: TranslationType = {
                 ruleOff: "desactivada",
                 decision: {
                     approve: "Aprobar",
+                    reject: "Rechazar",
                 },
             },
             results: {
@@ -6652,6 +6655,8 @@ const spanishTranslation: TranslationType = {
             notes: {
                 afterApproval: "Tras la aprobación",
                 afterApprovalValue: "Se emiten las credenciales del votante y se le envían",
+                afterRejection: "Tras el rechazo",
+                afterRejectionValue: "Se rechaza la solicitud y se avisa al solicitante",
                 custodyProof: "Su prueba de custodia",
                 custodyProofChecked: "Comprobado: es su prueba de custodia para esta ceremonia",
                 recordedIn: "Se registra en",

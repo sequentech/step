@@ -5621,13 +5621,13 @@ const catalanTranslation: TranslationType = {
                         "S'inicia a Recompte, Transmissió. Genera el paquet de resultats signat per als seus destins; les signatures completen la seva llista de signatures.",
                 },
                 "approve-voter": {
-                    label: "Aprovar una sol·licitud d’inscripció",
+                    label: "Aprovar o rebutjar una sol·licitud d’inscripció",
                     short: "Aprovació d’inscripció",
                     permissionName: "aprovar una sol·licitud d’inscripció",
                     object: "aprovació d’inscripció",
                     appliesTo: "El $t(signing.terms.post) del votant",
                     description:
-                        "A la pestanya Aprovacions, aprova la sol·licitud i emet les credencials del votant.",
+                        "A la pestanya Aprovacions, aprova la sol·licitud i emet les credencials del votant, o la rebutja i ho comunica al sol·licitant.",
                 },
                 "authorize-manual-verification": {
                     label: "Autoritzar la verificació manual de la identitat",
@@ -6116,6 +6116,8 @@ const catalanTranslation: TranslationType = {
                 submitted_at: "Enviada",
                 reason: "Per què requereix una persona",
                 registry_record: "Registre del cens",
+                rejection_reason: "Motiu del rebuig",
+                rejection_message: "Missatge al sol·licitant",
                 status: "Estat de la sol·licitud d'inscripció",
                 from: "Estat anterior",
             },
@@ -6172,6 +6174,7 @@ const catalanTranslation: TranslationType = {
                 ruleOff: "desactivada",
                 decision: {
                     approve: "Aprovar",
+                    reject: "Rebutjar",
                 },
             },
             results: {
@@ -6213,6 +6216,8 @@ const catalanTranslation: TranslationType = {
             notes: {
                 afterApproval: "Després de l'aprovació",
                 afterApprovalValue: "S'emeten les credencials del votant i se li envien",
+                afterRejection: "Després del rebuig",
+                afterRejectionValue: "Es rebutja la sol·licitud i s'avisa el sol·licitant",
                 custodyProof: "El vostre prova de custòdia",
                 custodyProofChecked:
                     "Comprovat: és el vostre prova de custòdia per a aquesta cerimònia",

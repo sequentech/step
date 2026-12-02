@@ -5630,13 +5630,13 @@ const dutchTranslation: TranslationType = {
                         "Gestart in Telling, Verzending. Stelt het ondertekende resultatenpakket samen voor de bestemmingen; de handtekeningen vullen de handtekeningenlijst.",
                 },
                 "approve-voter": {
-                    label: "Een inschrijvingsaanvraag goedkeuren",
+                    label: "Een inschrijvingsaanvraag goedkeuren of afwijzen",
                     short: "Goedkeuring van inschrijving",
                     permissionName: "een inschrijvingsaanvraag goedkeuren",
                     object: "goedkeuring van inschrijving",
                     appliesTo: "De $t(signing.terms.post) van de kiezer",
                     description:
-                        "Op het tabblad Goedkeuringen wordt de aanvraag goedgekeurd en krijgt de kiezer inloggegevens.",
+                        "Op het tabblad Goedkeuringen wordt de aanvraag goedgekeurd en krijgt de kiezer inloggegevens, of afgewezen en krijgt de aanvrager bericht.",
                 },
                 "authorize-manual-verification": {
                     label: "Handmatige identiteitsverificatie toestaan",
@@ -6132,6 +6132,8 @@ const dutchTranslation: TranslationType = {
                 submitted_at: "Ingediend",
                 reason: "Waarom een persoon nodig is",
                 registry_record: "Registerrecord",
+                rejection_reason: "Reden van afwijzing",
+                rejection_message: "Bericht aan de aanvrager",
                 status: "Status van de aanvraag",
                 from: "Vorige status",
             },
@@ -6188,6 +6190,7 @@ const dutchTranslation: TranslationType = {
                 ruleOff: "uit",
                 decision: {
                     approve: "Goedkeuren",
+                    reject: "Afwijzen",
                 },
             },
             results: {
@@ -6231,6 +6234,8 @@ const dutchTranslation: TranslationType = {
             notes: {
                 afterApproval: "Na goedkeuring",
                 afterApprovalValue: "De inloggegevens van de kiezer worden uitgegeven en verzonden",
+                afterRejection: "Na afwijzing",
+                afterRejectionValue: "De aanvraag wordt afgewezen en de aanvrager krijgt bericht",
                 custodyProof: "Uw bewijs van bewaring",
                 custodyProofChecked:
                     "Gecontroleerd: het is uw bewijs van bewaring voor deze ceremonie",

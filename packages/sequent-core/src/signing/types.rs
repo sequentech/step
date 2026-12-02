@@ -640,8 +640,13 @@ impl TransmitResultsSubject {
 }
 
 signing_enum! {
+    /// What a person decides about an enrollment application. Both
+    /// decisions are the one protected action [`SigningAction::ApproveVoter`]
+    /// (its id is kept for the requests and signatures already made), with
+    /// the same Post, signers and threshold.
     pub enum ApplicationDecision {
         Approve,
+        Reject,
     }
 }
 
@@ -650,6 +655,14 @@ pub struct ApproveVoterSubject {
     pub application_id: String,
     pub applicant_registry_id: String,
     pub decision: ApplicationDecision,
+    /// Why the application is rejected; only a rejection carries it, so an
+    /// approval's subject reads as it always did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rejection_reason: Option<String>,
+    /// The rejection's message to the applicant; only a rejection carries
+    /// it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rejection_message: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
