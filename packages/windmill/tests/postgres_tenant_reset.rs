@@ -18,14 +18,15 @@ use windmill::postgres::tenant_reset::apply_runs;
 use windmill::postgres::tenant_reset::{
     allow_tenant_reset, capture_new_tenant_rows, capture_rows, capture_tenant_row,
     claim_application, claim_reset, delete_tenant_rows, get_baseline, hold_against_reset,
-    lock_tenant, operator_provisioned_tables, other_tenants, purge_tenant_rows, reset_tenant_row,
-    restore_rows, restore_tenant_row, save_baseline, set_lifecycle_state, tenant_tables,
-    try_application_lock, ApplicationClaim, Baseline, LifecycleState, TableRole,
+    lifecycle_state, lock_tenant, operator_provisioned_tables, other_tenants, purge_tenant_rows,
+    reset_tenant_row, restore_rows, restore_tenant_row, save_baseline, set_lifecycle_state,
+    tenant_tables, try_application_lock, ApplicationClaim, Baseline, LifecycleState, TableRole,
     NOT_RESTORED_TABLES, PRESERVED_TABLES, TENANT_LOG_TABLES,
 };
 use windmill::postgres::trusted_write::trusted_write;
 use windmill::services::tenant_reset::{
-    preview_in, record_baseline, Refusal, ERASE_BALLOTS_PHRASE,
+    forget_deleted_tenants, preview_in, record_baseline, settle_unfinished_tenants, DeletedTenant,
+    Manifest, Refusal, DELETED_TENANTS_ANNOTATION, ERASE_BALLOTS_PHRASE,
 };
 
 const TRUST: &str =
@@ -1179,6 +1180,78 @@ async fn a_super_admin_preview_lists_the_other_tenants_it_may_delete() {
     assert!(preview.other_tenants.is_empty());
 }
 
+#[tokio::test]
+async fn running_a_reset_again_deletes_only_the_tenants_chosen_again() {
+    let pool = schema::pool().await;
+    let mut client = pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let admin = tenant(&tx, "admin").await;
+    // An earlier attempt moved these to RESETTING and failed before reaching
+    // their rows; "own" was already being reset on its own.
+    let unticked = tenant(&tx, "unticked").await;
+    let ticked = tenant(&tx, "ticked").await;
+    let own = tenant(&tx, "own").await;
+    for other in [unticked, ticked, own] {
+        claim_reset(&tx, &other.to_string(), false).await.unwrap();
+    }
+    // Its rows went in the earlier attempt.
+    let gone = Uuid::new_v4();
+    let deleted = |id: Uuid, claimed: bool| DeletedTenant {
+        tenant_id: id.to_string(),
+        slug: format!("slug-{id}"),
+        manifest: Manifest::default(),
+        claimed,
+    };
+    let recorded = json!({
+        DELETED_TENANTS_ANNOTATION: [
+            deleted(unticked, true),
+            deleted(ticked, true),
+            deleted(own, false),
+            deleted(gone, true),
+        ],
+    });
+    tx.execute(
+        "INSERT INTO sequent_backend.tasks_execution \
+         (tenant_id, name, type, execution_status, executed_by_user, annotations) \
+         VALUES ($1, 'reset', 'RESET_TENANT', 'FAILED', 'admin', $2)",
+        &[&admin, &recorded],
+    )
+    .await
+    .unwrap();
+
+    let chosen = [ticked.to_string()].into();
+    let still: Vec<String> = settle_unfinished_tenants(&tx, &admin, &chosen)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|d| d.tenant_id)
+        .collect();
+    assert_eq!(still, [ticked.to_string(), gone.to_string()]);
+    // The unticked tenant is released; another reset's tenant stays as it
+    // was.
+    for (other, state) in [
+        (unticked, LifecycleState::Active),
+        (ticked, LifecycleState::Resetting),
+        (own, LifecycleState::Resetting),
+    ] {
+        assert_eq!(
+            lifecycle_state(&tx, &other.to_string()).await.unwrap(),
+            state
+        );
+    }
+
+    // Once the reset is over, a later one inherits none of them.
+    forget_deleted_tenants(&tx, &admin, None).await.unwrap();
+    assert!(settle_unfinished_tenants(&tx, &admin, &Default::default())
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        lifecycle_state(&tx, &own.to_string()).await.unwrap(),
+        LifecycleState::Resetting
+    );
+}
+
 /// A configuration package run of the tenant in `mode`, as the task row
 /// keeps it, stopped with `status`.
 async fn package_run(tx: &Transaction<'_>, tenant: Uuid, mode: &str, status: &str) -> Uuid {
@@ -1217,7 +1290,7 @@ async fn a_reset_removes_what_a_part_way_import_left() {
 
     // A Preview changes nothing: still nothing to reset.
     package_run(&tx, target, "preview", "SUCCESS").await;
-    let preview = preview_in(&tx, &id, 0).await.unwrap();
+    let preview = preview_in(&tx, &id, 0, &BTreeMap::new()).await.unwrap();
     assert_eq!(preview.refusals, vec![Refusal::NothingToReset]);
     assert!(preview.leftovers.is_empty());
 
@@ -1231,7 +1304,7 @@ async fn a_reset_removes_what_a_part_way_import_left() {
     .await
     .unwrap();
     assert_eq!(apply_runs(&tx, &id).await.unwrap(), vec![run.to_string()]);
-    let preview = preview_in(&tx, &id, 0).await.unwrap();
+    let preview = preview_in(&tx, &id, 0, &BTreeMap::new()).await.unwrap();
     assert_eq!(preview.refusals, vec![], "a part-way import resets");
     assert!(preview.election_events.is_empty());
     assert_eq!(preview.leftovers.apply_runs, vec![run.to_string()]);
@@ -1247,7 +1320,7 @@ async fn a_reset_removes_what_a_part_way_import_left() {
         .await
         .unwrap();
     }
-    let preview = preview_in(&tx, &id, 0).await.unwrap();
+    let preview = preview_in(&tx, &id, 0, &BTreeMap::new()).await.unwrap();
     assert_eq!(preview.refusals, vec![]);
     assert_eq!(preview.election_events.len(), 2);
 
@@ -1273,6 +1346,6 @@ async fn a_reset_removes_what_a_part_way_import_left() {
         apply_runs(&tx, &other.to_string()).await.unwrap(),
         vec![other_run.to_string()]
     );
-    let preview = preview_in(&tx, &id, 0).await.unwrap();
+    let preview = preview_in(&tx, &id, 0, &BTreeMap::new()).await.unwrap();
     assert_eq!(preview.refusals, vec![Refusal::NothingToReset]);
 }

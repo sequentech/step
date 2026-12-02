@@ -260,6 +260,10 @@ pub struct DeletedTenant {
     pub tenant_id: String,
     pub slug: String,
     pub manifest: Manifest,
+    /// The reset moved it from ACTIVE to RESETTING: if the admin no longer
+    /// chooses it when an attempt is run again, it goes back to ACTIVE.
+    #[serde(default)]
+    pub claimed: bool,
 }
 
 /// What a reset did, kept in its task's annotations.
@@ -840,7 +844,10 @@ async fn unfinished_manifests(tx: &Transaction<'_>, tenant: &Uuid) -> Result<Man
 /// tenant from an earlier attempt.
 pub fn merge_deleted_tenant(deleted: &mut Vec<DeletedTenant>, found: DeletedTenant) {
     match deleted.iter_mut().find(|d| d.tenant_id == found.tenant_id) {
-        Some(earlier) => earlier.manifest.merge(found.manifest),
+        Some(earlier) => {
+            earlier.manifest.merge(found.manifest);
+            earlier.claimed |= found.claimed;
+        }
         None => deleted.push(found),
     }
 }
@@ -871,6 +878,59 @@ async fn unfinished_deleted_tenants(
         }
     }
     Ok(deleted)
+}
+
+/// Of the tenants earlier, unfinished attempts of the reset were deleting,
+/// those it still deletes: the ones whose rows are already gone, so that
+/// their cleanup finishes, and the ones the admin chose again (`chosen`).
+/// Any other is not deleted: its rows were never reached, and one an earlier
+/// attempt moved to RESETTING goes back to ACTIVE.
+pub async fn settle_unfinished_tenants(
+    tx: &Transaction<'_>,
+    tenant: &Uuid,
+    chosen: &BTreeSet<String>,
+) -> Result<Vec<DeletedTenant>> {
+    let mut kept = vec![];
+    for found in unfinished_deleted_tenants(tx, tenant).await? {
+        let other = Uuid::parse_str(&found.tenant_id)?;
+        let exists: bool = tx
+            .query_one(
+                "SELECT EXISTS (SELECT 1 FROM sequent_backend.tenant WHERE id = $1)",
+                &[&other],
+            )
+            .await?
+            .get(0);
+        if !exists || is_chosen(&other, chosen) {
+            kept.push(found);
+        } else if found.claimed {
+            info!(
+                "Tenant {} is no longer chosen for deletion: it goes back to ACTIVE",
+                found.slug
+            );
+            set_lifecycle_state(tx, &found.tenant_id, LifecycleState::Active).await?;
+        }
+    }
+    Ok(kept)
+}
+
+/// Clears what the tenant's unfinished resets, other than `except`, recorded
+/// as the tenants they delete. Once a reset finished or was backed out, none
+/// of them is being deleted any more, and a later reset deletes only those
+/// its admin chooses.
+pub async fn forget_deleted_tenants(
+    tx: &Transaction<'_>,
+    tenant: &Uuid,
+    except: Option<&Uuid>,
+) -> Result<()> {
+    tx.execute(
+        "UPDATE sequent_backend.tasks_execution SET annotations = annotations - $2 \
+         WHERE tenant_id = $1 AND type = $3 AND execution_status <> 'SUCCESS' \
+           AND annotations ? $2 AND ($4::uuid IS NULL OR id <> $4)",
+        &[tenant, &DELETED_TENANTS_ANNOTATION, &TASK_TYPE, &except],
+    )
+    .await
+    .context("Error clearing the tenants an unfinished reset deleted")?;
+    Ok(())
 }
 
 /// What a deleted tenant has outside the database: its electoral-log
@@ -1118,7 +1178,8 @@ pub async fn run_reset(
         )
         .await?;
         // Each tenant to delete takes no new rows from now on either.
-        let mut deleted_tenants = unfinished_deleted_tenants(&tx, &tenant).await?;
+        let mut deleted_tenants =
+            settle_unfinished_tenants(&tx, &tenant, &options.delete_tenants).await?;
         let mut newly_claimed = vec![];
         // refusals read the others under the lock that keeps new tenants
         // out. Only those the admin chose go; one chosen that no longer
@@ -1128,7 +1189,8 @@ pub async fn run_reset(
             .filter(|(other, ..)| is_chosen(other, &options.delete_tenants))
         {
             let other_id = other.to_string();
-            if claim_reset(&tx, &other_id, false).await? == LifecycleState::Active {
+            let claimed = claim_reset(&tx, &other_id, false).await? == LifecycleState::Active;
+            if claimed {
                 newly_claimed.push(other_id.clone());
             }
             // With what its own unfinished reset was still to clean: its
@@ -1139,6 +1201,7 @@ pub async fn run_reset(
                 manifest,
                 tenant_id: other_id,
                 slug: slug.clone(),
+                claimed,
             };
             merge_deleted_tenant(&mut deleted_tenants, found);
         }
@@ -1193,6 +1256,9 @@ pub async fn run_reset(
                 for other in &newly_claimed {
                     set_lifecycle_state(&tx, other, LifecycleState::Active).await?;
                 }
+                // Backed out: a later reset deletes only what its admin
+                // chooses.
+                forget_deleted_tenants(&tx, &tenant, None).await?;
                 tx.commit().await?;
             }
             return Err(anyhow!(
@@ -1324,6 +1390,8 @@ pub async fn run_reset(
     let tx = client.transaction().await?;
     // The tenant is still RESETTING: the audit entry needs the reset's leave.
     allow_tenant_reset(&tx, tenant_id).await?;
+    // The earlier attempts this one finished delete nothing more.
+    forget_deleted_tenants(&tx, &tenant, Some(&task_id)).await?;
     let extra = json!({
         "task_id": task.id,
         "election_events": manifest.election_event_ids,
@@ -1454,11 +1522,20 @@ mod tests {
                 board_names: [board.to_string()].into(),
                 ..Manifest::default()
             },
+            claimed: false,
         };
         let mut all = vec![deleted("first")];
-        merge_deleted_tenant(&mut all, deleted("second"));
+        merge_deleted_tenant(
+            &mut all,
+            DeletedTenant {
+                claimed: true,
+                ..deleted("second")
+            },
+        );
         assert_eq!(all.len(), 1);
         assert_eq!(all[0].manifest.board_names.len(), 2);
+        // An attempt that moved it to RESETTING is remembered.
+        assert!(all[0].claimed);
         merge_deleted_tenant(
             &mut all,
             DeletedTenant {
