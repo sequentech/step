@@ -10,6 +10,7 @@ use crate::services::authorization::{
 use crate::services::dependencies::HarvestServices;
 use crate::types::error_response::{ErrorCode, ErrorResponse, JsonError};
 use rocket::{http::Status, serde::json::Json, State};
+use sequent_core::election_config::companion::CompanionRole;
 use sequent_core::services::jwt::JwtClaims;
 use sequent_core::services::uuid_validation::parse_uuid_v4;
 use sequent_core::types::permissions::Permissions;
@@ -115,30 +116,50 @@ async fn authorize_events(
 }
 
 /// The strict check runs from the official event towards the one tested
-/// against it, so an event a package created as another's companion (its
-/// final test) is never the official side.
-async fn refuse_companion_as_official(
+/// against it, so an event a package created as another's companion is
+/// never the official side, and an ERT (rehearsal) companion is never the
+/// tested side: it is compared with the official event only by the
+/// read-only Official vs ERT rehearsal, which can never record
+/// `ReadinessVerified`. The roles come from the signed package each event
+/// was imported from, never from its name.
+async fn refuse_companions_out_of_place(
     tx: &deadpool_postgres::Transaction<'_>,
     tenant: &str,
     official_event_id: &str,
+    tested_event_id: &str,
 ) -> Result<(), JsonError> {
-    let role =
-        windmill::postgres::configuration_packages::companion_role_of_event(
-            tx,
-            tenant,
-            official_event_id,
-        )
+    use windmill::postgres::configuration_packages::companion_role_of_event;
+    let official = companion_role_of_event(tx, tenant, official_event_id)
         .await
         .map_err(internal)?;
-    match role {
-        Some(_) => Err(invalid(COMPANION_AS_OFFICIAL)),
+    let tested = companion_role_of_event(tx, tenant, tested_event_id)
+        .await
+        .map_err(internal)?;
+    match production_refusal(official, tested) {
+        Some(message) => Err(invalid(message)),
         None => Ok(()),
     }
 }
 
+/// Why the strict production check refuses this pair of roles, if it does.
+fn production_refusal(
+    official: Option<CompanionRole>,
+    tested: Option<CompanionRole>,
+) -> Option<&'static str> {
+    match (official, tested) {
+        (Some(_), _) => Some(COMPANION_AS_OFFICIAL),
+        (None, Some(CompanionRole::Rehearsal)) => Some(REHEARSAL_AS_TESTED),
+        (None, Some(CompanionRole::FinalTest) | None) => None,
+    }
+}
+
 const COMPANION_AS_OFFICIAL: &str =
-    "The official event is a final test created with another event; run \
+    "The official event is a companion created with another event; run \
      the readiness check from that official event";
+
+const REHEARSAL_AS_TESTED: &str =
+    "The tested event is an ERT rehearsal; compare it with the official \
+     event only in the read-only Official vs ERT mode";
 
 #[post("/readiness-check", format = "json", data = "<input>")]
 pub async fn readiness_check(
@@ -222,7 +243,13 @@ pub async fn readiness_check(
     }
     let tx = client.transaction().await.map_err(internal)?;
     authorize_events(&tx, &claims, &input).await?;
-    refuse_companion_as_official(&tx, tenant, &input.official_event_id).await?;
+    refuse_companions_out_of_place(
+        &tx,
+        tenant,
+        &input.official_event_id,
+        &input.tested_event_id,
+    )
+    .await?;
     windmill::services::readiness::lock_events(
         &tx,
         tenant,
@@ -249,6 +276,33 @@ pub async fn readiness_check(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn strict_production_refuses_an_ert_tested_side_and_a_companion_official_side(
+    ) {
+        use super::{
+            production_refusal, CompanionRole, COMPANION_AS_OFFICIAL,
+            REHEARSAL_AS_TESTED,
+        };
+        use CompanionRole::{FinalTest, Rehearsal};
+        // The official event and its final test: the strict check.
+        assert_eq!(production_refusal(None, Some(FinalTest)), None);
+        assert_eq!(production_refusal(None, None), None);
+        // An ERT rehearsal is never the tested side of the strict check.
+        assert_eq!(
+            production_refusal(None, Some(Rehearsal)),
+            Some(REHEARSAL_AS_TESTED)
+        );
+        // A companion is never the official side, whatever is tested.
+        for official in [FinalTest, Rehearsal] {
+            for tested in [None, Some(FinalTest), Some(Rehearsal)] {
+                assert_eq!(
+                    production_refusal(Some(official), tested),
+                    Some(COMPANION_AS_OFFICIAL)
+                );
+            }
+        }
+    }
+
     use super::*;
 
     fn message(error: JsonError) -> (Status, String) {

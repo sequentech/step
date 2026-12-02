@@ -531,6 +531,7 @@ const frenchTranslation: TranslationType = {
         driversLicense: "Permis de conduire",
         loading: "Chargement...",
         loadingDataProvider: "Chargement du fournisseur de données...",
+        loadingTenantLook: "Chargement...",
         tallySheetImport: {
             title: "Importations de procès-verbaux de dépouillement",
             subtitle:
@@ -5663,13 +5664,13 @@ const frenchTranslation: TranslationType = {
                         "Lancée dans Comptage, Transmission. Construit le paquet de résultats signé pour ses destinations ; les signatures remplissent sa liste de signatures.",
                 },
                 "approve-voter": {
-                    label: "Approuver une demande d’inscription",
+                    label: "Approuver ou rejeter une demande d’inscription",
                     short: "Approbation d’inscription",
                     permissionName: "approuver une demande d’inscription",
                     object: "approbation d’inscription",
                     appliesTo: "Le $t(signing.terms.post) de l'électeur",
                     description:
-                        "Dans l’onglet Approbations, approuve la demande et délivre les identifiants de l’électeur.",
+                        "Dans l’onglet Approbations, approuve la demande et délivre les identifiants de l’électeur, ou la rejette et en informe le demandeur.",
                 },
                 "authorize-manual-verification": {
                     label: "Autoriser la vérification manuelle de l’identité",
@@ -5920,6 +5921,17 @@ const frenchTranslation: TranslationType = {
                 exportFileName: "signing-requests.csv",
                 status: "Statut",
                 statusAll: "Toutes",
+                view: "Afficher",
+                views: {
+                    active: "En cours",
+                    archived: "Archivées",
+                    all: "Toutes",
+                },
+                archivedOn: "Archivée {{time}}",
+                emptyArchived: "Aucune demande de signature archivée.",
+                archive: "Archiver",
+                unarchive: "Restaurer",
+                archiveError: "La demande de signature n'a pas pu être archivée ni restaurée.",
                 statusCount: "{{status}} · {{count}} sur {{total}}",
                 expires: "Expire {{time}}",
                 lastSignatureBy: "{{name}}, {{time}}",
@@ -6160,6 +6172,8 @@ const frenchTranslation: TranslationType = {
                 submitted_at: "Soumise",
                 reason: "Pourquoi une personne est nécessaire",
                 registry_record: "Fiche du registre",
+                rejection_reason: "Motif du rejet",
+                rejection_message: "Message au demandeur",
                 status: "Statut de la demande d'inscription",
                 from: "Statut précédent",
             },
@@ -6216,6 +6230,7 @@ const frenchTranslation: TranslationType = {
                 ruleOff: "désactivée",
                 decision: {
                     approve: "Approuver",
+                    reject: "Rejeter",
                 },
             },
             results: {
@@ -6258,6 +6273,8 @@ const frenchTranslation: TranslationType = {
                 afterApproval: "Après l'approbation",
                 afterApprovalValue:
                     "Les identifiants de l'électeur sont délivrés et lui sont envoyés",
+                afterRejection: "Après le rejet",
+                afterRejectionValue: "La demande est rejetée et le demandeur en est informé",
                 custodyProof: "Votre preuve de garde",
                 custodyProofChecked: "Vérifié : c'est votre preuve de garde pour cette cérémonie",
                 recordedIn: "Consigné dans",

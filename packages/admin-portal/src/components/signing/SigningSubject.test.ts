@@ -100,6 +100,18 @@ describe("the rows that explain an action beside what it signs", () => {
         ])
     })
 
+    it("says what happens after a voter's rejection, the same protected action", () => {
+        expect(subjectNotes(t, SigningAction.ApproveVoter, {decision: "reject"})).toEqual([
+            {
+                label: "After rejection",
+                value: "The application is rejected and the applicant is told",
+            },
+        ])
+        expect(subjectNotes(t, SigningAction.ApproveVoter, {decision: "approve"})).toEqual(
+            subjectNotes(t, SigningAction.ApproveVoter)
+        )
+    })
+
     it("says a trustee's custody proof was checked and where it is recorded", () => {
         expect(subjectNotes(t, SigningAction.ConfirmCustodyProof)).toEqual([
             {

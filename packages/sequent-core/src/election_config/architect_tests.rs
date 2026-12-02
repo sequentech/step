@@ -8287,3 +8287,57 @@ fn an_elections_enrollment_close_is_refused_after_a_plan_edit_too() {
         .errors()
         .any(|p| p.message.contains("names no election")));
 }
+
+/// The ERT roster policy both ways: an ERT event needs its synthetic test
+/// voters, and test voters need an ERT event.
+#[test]
+fn the_ert_roster_and_the_ert_event_come_together() {
+    use crate::election_config::companion::CompanionEventsPolicy;
+    const ROSTER_IDS: [&str; 2] =
+        ["ert.roster-missing", "ert.roster-without-event"];
+    let ert_voters = || {
+        platform_sheet(
+            "ERT Voters",
+            &[&["username", "area.external_id"], &["ert-1", "area-north"]],
+        )
+    };
+    for (policy, with_ert_rows, refused) in [
+        (
+            CompanionEventsPolicy::Rehearsal,
+            false,
+            Some("ert.roster-missing"),
+        ),
+        (
+            CompanionEventsPolicy::FinalTestAndRehearsal,
+            false,
+            Some("ert.roster-missing"),
+        ),
+        (
+            CompanionEventsPolicy::None,
+            true,
+            Some("ert.roster-without-event"),
+        ),
+        (
+            CompanionEventsPolicy::FinalTest,
+            true,
+            Some("ert.roster-without-event"),
+        ),
+        (CompanionEventsPolicy::Rehearsal, true, None),
+        (CompanionEventsPolicy::None, false, None),
+    ] {
+        let mut plan = sound();
+        plan.companion_events = policy;
+        if with_ert_rows {
+            plan.platform.push(ert_voters());
+        }
+        let ids: Vec<String> = checked(&plan)
+            .problems
+            .iter()
+            .filter_map(|problem| problem.id.clone())
+            .filter(|id| ROSTER_IDS.contains(&id.as_str()))
+            .collect();
+        let expected: Vec<String> =
+            refused.into_iter().map(String::from).collect();
+        assert_eq!(ids, expected, "{policy:?} with ERT rows: {with_ert_rows}");
+    }
+}

@@ -141,14 +141,16 @@ async fn voter_scope(
     let area: String = assigned.try_get(0)?;
     let area = Uuid::parse_str(&area)
         .map_err(|_| SigningError::bad_input("The voter’s area is not valid."))?;
-    let posts = posts_of_area(tx, tenant, event, area, None).await?;
-    let [(post, _)] = posts.as_slice() else {
-        return Err(SigningError::invalid(
+    // The area's elections must be one Post (an official and its TEST
+    // election are); the request is scoped to the same one of them each time.
+    let posts = posts_of_area(tx, tenant, event, area).await?;
+    let post = super::voter::choose_post(&posts, None).map_err(|_| {
+        SigningError::invalid(
             crate::services::signing::InvalidReason::AmbiguousPost,
             "The voter’s area must resolve to exactly one Post.",
-        ));
-    };
-    Ok((area, *post))
+        )
+    })?;
+    Ok((area, post))
 }
 
 /// A retried initiation is never transferred to another voter, account or

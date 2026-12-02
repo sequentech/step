@@ -523,6 +523,7 @@ const galegoTranslation: TranslationType = {
         driversLicense: "Licencia de conducir",
         loading: "Cargando...",
         loadingDataProvider: "Cargando o provedor de datos...",
+        loadingTenantLook: "Cargando...",
         tallySheetImport: {
             title: "Importacións de actas de escrutinio",
             subtitle:
@@ -5599,13 +5600,13 @@ const galegoTranslation: TranslationType = {
                         "Iníciase en Escrutinio, Transmisión. Xera o paquete de resultados asinado para os seus destinos; as sinaturas completan a súa lista de sinaturas.",
                 },
                 "approve-voter": {
-                    label: "Aprobar unha solicitude de inscrición",
+                    label: "Aprobar ou rexeitar unha solicitude de inscrición",
                     short: "Aprobación da inscrición",
                     permissionName: "aprobar unha solicitude de inscrición",
                     object: "aprobación da inscrición",
                     appliesTo: "O $t(signing.terms.post) do votante",
                     description:
-                        "Na lapela Aprobacións, aproba a solicitude e emite as credenciais do votante.",
+                        "Na lapela Aprobacións, aproba a solicitude e emite as credenciais do votante, ou rexéitaa e comunícallo ao solicitante.",
                 },
                 "authorize-manual-verification": {
                     label: "Autorizar a verificación manual da identidade",
@@ -5852,6 +5853,17 @@ const galegoTranslation: TranslationType = {
                 exportFileName: "signing-requests.csv",
                 status: "Estado",
                 statusAll: "Todas",
+                view: "Mostrar",
+                views: {
+                    active: "Actuais",
+                    archived: "Arquivadas",
+                    all: "Todas",
+                },
+                archivedOn: "Arquivada {{time}}",
+                emptyArchived: "Non hai solicitudes de sinatura arquivadas.",
+                archive: "Arquivar",
+                unarchive: "Restaurar",
+                archiveError: "Non se puido arquivar nin restaurar a solicitude de sinatura.",
                 statusCount: "{{status}} · {{count}} de {{total}}",
                 expires: "Caduca {{time}}",
                 lastSignatureBy: "{{name}}, {{time}}",
@@ -6091,6 +6103,8 @@ const galegoTranslation: TranslationType = {
                 submitted_at: "Enviada",
                 reason: "Por que require unha persoa",
                 registry_record: "Rexistro do censo",
+                rejection_reason: "Motivo do rexeitamento",
+                rejection_message: "Mensaxe ao solicitante",
                 status: "Estado da solicitude de inscrición",
                 from: "Estado anterior",
             },
@@ -6147,6 +6161,7 @@ const galegoTranslation: TranslationType = {
                 ruleOff: "desactivada",
                 decision: {
                     approve: "Aprobar",
+                    reject: "Rexeitar",
                 },
             },
             results: {
@@ -6188,6 +6203,8 @@ const galegoTranslation: TranslationType = {
             notes: {
                 afterApproval: "Despois da aprobación",
                 afterApprovalValue: "Emítense as credenciais do votante e envíanselle",
+                afterRejection: "Despois do rexeitamento",
+                afterRejectionValue: "Rexéitase a solicitude e avísase ao solicitante",
                 custodyProof: "O seu proba de custodia",
                 custodyProofChecked: "Comprobado: é o seu proba de custodia para esta cerimonia",
                 recordedIn: "Anótase en",

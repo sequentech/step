@@ -374,6 +374,8 @@ select_permissions:
               - open_failures
               - permission_label
               - created_at
+              - archived_at
+              - archived_by
           filter:
               _and:
                   - tenant_id:

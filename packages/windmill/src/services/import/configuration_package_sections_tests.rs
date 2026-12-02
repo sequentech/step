@@ -379,7 +379,7 @@ fn structurally_valid_but_non_native_keys_block() {
 }
 
 #[test]
-fn an_imported_event_is_confirmed_with_its_census_and_a_partial_one_blocks() {
+fn an_imported_event_is_confirmed_with_its_census_and_a_differing_one_blocks() {
     let census = set(&["a", "b", "c"]);
     let absent = event_changes("e1", &EventState::Absent, &census, vec![]);
     assert!(absent.needs_apply);
@@ -407,9 +407,12 @@ fn an_imported_event_is_confirmed_with_its_census_and_a_partial_one_blocks() {
     assert!(!swapped.needs_apply, "never imported twice");
     assert_eq!(swapped.changes[0]["action"], "census-differs");
     assert!(swapped.blockers[0].contains("1 of the census are not in the event and 1 people"));
+    // sequentech/meta#15549: a realm left by a run that stopped part-way is
+    // recreated by the Apply, not a blocker.
     let partial = event_changes("e1", &EventState::RealmOnly, &census, vec![]);
-    assert!(!partial.needs_apply);
-    assert_eq!(partial.blockers.len(), 1);
+    assert!(partial.needs_apply);
+    assert!(partial.blockers.is_empty(), "{:?}", partial.blockers);
+    assert_eq!(partial.changes[0]["action"], "recreate-realm");
     // The event's own preflight problems block an import that is otherwise due.
     let invalid = event_changes("e1", &EventState::Absent, &census, vec!["bad".into()]);
     assert_eq!(invalid.blockers, vec!["bad"]);
@@ -1365,12 +1368,14 @@ fn paired(official: EventState, final_test: EventState) -> Vec<PairedEvent> {
             external_id: "ov-2028".into(),
             role: "official",
             state: official,
+            census: None,
         },
         PairedEvent {
             event_id: "final-test-id".into(),
             external_id: "ov-2028-tfl".into(),
             role: "final-test",
             state: final_test,
+            census: None,
         },
     ]
 }
@@ -1417,18 +1422,154 @@ fn a_paired_package_previews_both_events_and_applies_them_only_together() {
         );
     }
 
-    let stopped = paired_event_changes(
+    // sequentech/meta#15549: an event whose realm alone exists is not an
+    // existing event. A pair with no event rows is applied, the realms
+    // recreated; the event's own problems still block it.
+    for stopped in [
+        paired(EventState::Absent, EventState::RealmOnly),
+        paired(EventState::RealmOnly, EventState::Absent),
+        paired(EventState::RealmOnly, EventState::RealmOnly),
+    ] {
+        let preview = paired_event_changes(&stopped, &census, vec![]);
+        assert!(preview.needs_apply);
+        assert!(preview.blockers.is_empty(), "{:?}", preview.blockers);
+        let refused =
+            paired_event_changes(&stopped, &census, vec!["the event would be refused".into()]);
+        assert_eq!(refused.blockers, vec!["the event would be refused"]);
+    }
+    let recreated = paired_event_changes(
         &paired(EventState::Absent, EventState::RealmOnly),
         &census,
-        vec!["the event would be refused".into()],
+        vec![],
     );
-    assert!(!stopped.needs_apply);
-    assert!(stopped
-        .blockers
-        .iter()
-        .any(|b| b == "the event would be refused"));
-    assert!(stopped
-        .blockers
-        .iter()
-        .any(|b| b.contains("realm of event final-test-id exists without the event")));
+    assert_eq!(recreated.changes[0]["action"], "import");
+    assert_eq!(recreated.changes[1]["action"], "recreate-realm");
+
+    // A realm-only event next to an existing one is still half a pair.
+    for half in [
+        paired(present(), EventState::RealmOnly),
+        paired(EventState::RealmOnly, present()),
+    ] {
+        let preview = paired_event_changes(&half, &census, vec![]);
+        assert!(!preview.needs_apply);
+        assert_eq!(preview.blockers.len(), 1, "{:?}", preview.blockers);
+        assert!(
+            preview.blockers[0].contains("only some of them exist"),
+            "{}",
+            preview.blockers[0]
+        );
+    }
+}
+
+const ERT: &str = "ert_census-e1.csv";
+
+#[test]
+fn each_member_previews_its_own_census_and_the_ert_event_never_the_official_one() {
+    use crate::services::import::configuration_package::PackageMember;
+    use sequent_core::election_config::companion::CompanionRole;
+    let zip = event_zip(&[
+        ("export_election_event-e1.json", b"{}"),
+        ("export_voters-e1.csv", b"area,username\nx,Ada\nx,bob\n"),
+        (ERT, b"area_name,username\nx,ert-th-001\nx,ERT-TH-002\n"),
+    ]);
+    let ert = PackageMember::Companion(CompanionRole::Rehearsal);
+    assert_eq!(
+        member_census_usernames(&zip, ert, Some(ERT)).unwrap(),
+        Ok(set(&["ert-th-001", "ert-th-002"]))
+    );
+    for member in [
+        PackageMember::Official,
+        PackageMember::Companion(CompanionRole::FinalTest),
+        PackageMember::Standalone,
+    ] {
+        assert_eq!(
+            member_census_usernames(&zip, member, Some(ERT)).unwrap(),
+            Ok(set(&["ada", "bob"]))
+        );
+    }
+    // The official census is still read as before, the ERT member beside it.
+    assert_eq!(census_usernames(&zip).unwrap(), Ok(set(&["ada", "bob"])));
+    // Without its declared member the ERT event has no census, never the
+    // official one.
+    assert_eq!(
+        member_census_usernames(&zip, ert, None).unwrap(),
+        Ok(set(&[]))
+    );
+    assert!(ert_roster_problems(&zip, ERT).unwrap().is_empty());
+}
+
+#[test]
+fn an_ert_roster_overlapping_the_official_census_is_refused_as_the_import_compares() {
+    // `Ada` and `ada` are one voter to the import (lowercased, not trimmed).
+    let overlapping = event_zip(&[
+        ("export_voters-e1.csv", b"username\nada\nbob\n"),
+        (ERT, b"username\nert-th-001\nAda\n"),
+    ]);
+    let problems = ert_roster_problems(&overlapping, ERT).unwrap();
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(
+        problems[0].starts_with("1 username(s) are in both"),
+        "{}",
+        problems[0]
+    );
+    // Counted, never named.
+    assert!(!problems[0].to_lowercase().contains("ada"));
+    // The normalization is the import's own.
+    assert_eq!(
+        crate::services::import::import_users::normalize_username("Ada"),
+        "ada"
+    );
+    assert_eq!(
+        crate::services::import::import_users::normalize_username(" ada"),
+        " ada"
+    );
+}
+
+#[test]
+fn the_ert_roster_is_one_dedicated_member_with_voters() {
+    let official = ("export_voters-e1.csv", b"username\nada\n" as &[u8]);
+    // A name the official census rule would also read.
+    let misnamed = event_zip(&[official, ("ert_export_voters-e1.csv", b"username\nx\n")]);
+    assert!(
+        ert_roster_problems(&misnamed, "ert_export_voters-e1.csv").unwrap()[0]
+            .contains("not a dedicated ert_census- CSV")
+    );
+    // Declared but absent, or twice.
+    let absent = event_zip(&[official]);
+    assert!(ert_roster_problems(&absent, ERT).unwrap()[0].contains("0 time(s)"));
+    // Repeated or empty.
+    let repeated = event_zip(&[official, (ERT, b"username\nert-1\nERT-1\n")]);
+    assert!(
+        ert_roster_problems(&repeated, ERT).unwrap()[0].starts_with("the ERT census: census row 3")
+    );
+    let empty = event_zip(&[official, (ERT, b"username\n")]);
+    assert_eq!(
+        ert_roster_problems(&empty, ERT).unwrap(),
+        vec!["the ERT census has no voters".to_string()]
+    );
+}
+
+#[test]
+fn a_paired_preview_counts_the_ert_event_by_its_own_roster() {
+    let official: BTreeSet<String> = set(&["ada", "bob", "cy"]);
+    let events = vec![
+        PairedEvent {
+            event_id: "official-id".into(),
+            external_id: "ov-2028".into(),
+            role: "official",
+            state: EventState::Absent,
+            census: None,
+        },
+        PairedEvent {
+            event_id: "ert-id".into(),
+            external_id: "ov-2028-ert".into(),
+            role: "ert",
+            state: EventState::Absent,
+            census: Some(set(&["ert-th-001"])),
+        },
+    ];
+    let preview = paired_event_changes(&events, &official, vec![]);
+    assert_eq!(preview.changes[0]["censusSize"], json!(3));
+    assert_eq!(preview.changes[1]["censusSize"], json!(1));
+    assert_eq!(preview.changes[1]["role"], json!("ert"));
 }

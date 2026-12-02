@@ -1002,6 +1002,48 @@ const basqueTranslation: TranslationType = {
                         lead: "1. formatuko paketea ukatuta",
                         text: "1. formatuko paketea ukatuta — tenant honek 2. formatuko paketeak bakarrik inportatzen ditu.",
                     },
+                    "companion-display-name": {
+                        lead: "Izen-atzizki okerra",
+                        text: "Izen-atzizki okerra — ERT gertaera baten izenak ERT du amaieran, eta azken proba batenak ez du atzizkirik.",
+                    },
+                    "companion-census-missing": {
+                        lead: "ERT gertaerak ez du errolda",
+                        text: "ERT gertaerak ez du errolda — ERT gertaerak bere errolda sintetikoa behar du paketean; ez da inoiz hautesle ofizialekin inportatzen.",
+                    },
+                    "companion-census-unexpected": {
+                        lead: "Azken probak errolda bat du",
+                        text: "Azken probak errolda bat du — azken probako gertaerak errolda ofiziala erabiltzen du, beraz ezin du berea izendatu.",
+                    },
+                    "companion-census-member": {
+                        lead: "ERT erroldaren bide okerra",
+                        text: "ERT erroldaren bide okerra — ERT errolda paketearen barruko fitxategi baterako bide erlatiboa izan behar da.",
+                    },
+                    "companion-census-digest": {
+                        lead: "ERT erroldaren laburpen okerra",
+                        text: "ERT erroldaren laburpen okerra — ERT erroldaren laburpenak minuskulazko 64 digitu hamaseitar izan behar ditu.",
+                    },
+                    "companion-census-digest-mismatch": {
+                        lead: "ERT erroldaren laburpena ez dator bat",
+                        text: "ERT erroldaren laburpena ez dator bat — paketeko ERT erroldak ERT gertaerarako sinatutakoa ez den beste laburpen bat du.",
+                    },
+                    "companion-census-absent": {
+                        lead: "ERT errolda ez dago paketean",
+                        text: "ERT errolda ez dago paketean — ERT gertaeraren errolda ez da paketearen fitxategi sinatu bat.",
+                    },
+                    "companion-census-ambiguous": {
+                        lead: "ERT errolda bi aldiz izendatua",
+                        text: "ERT errolda bi aldiz izendatua — ERT gertaeraren erroldak paketearen fitxategi sinatu bat baino gehiagorekin bat egiten du.",
+                    },
+                },
+                "ert": {
+                    "roster-missing": {
+                        lead: "ERT hautesle sintetikorik ez",
+                        text: "ERT hautesle sintetikorik ez — ERT gertaerak bere proba-hautesleak behar ditu: ert = TRUE, area_name eta authorized-election-ids dituzten Voters errenkadak. Hautesle errealak ez dira inoiz bere errolda.",
+                    },
+                    "roster-without-event": {
+                        lead: "ERT hautesleak ERT gertaerarik gabe",
+                        text: "ERT hautesleak ERT gertaerarik gabe — planak ERT hautesle sintetikoak ditu baina ez du ERT gertaerarik adierazten; baztertu egiten dira, gertaera ofizialarekin inportatu beharrean.",
+                    },
                 },
                 "plan": {
                     "not-a-plan": {

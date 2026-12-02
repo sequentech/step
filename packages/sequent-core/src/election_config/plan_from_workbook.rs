@@ -82,6 +82,10 @@ const PLATFORM_SHEETS: &[&str] = &[
     "permissions",
     "templates",
     "reports",
+    // The ERT event's synthetic roster, carried whole to the build, which
+    // writes it as the ERT census member. Whether there is an ERT event is the
+    // plan's companion policy, never this sheet.
+    super::sheet::SHEET_ERT_VOTERS,
 ];
 
 /// Read a workbook as a plan.

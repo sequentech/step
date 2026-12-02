@@ -38,6 +38,9 @@ pub const SHEET_CANDIDATES: &str = "candidates";
 pub const SHEET_AREAS: &str = "areas";
 pub const SHEET_AREA_CONTESTS: &str = "areacontests";
 pub const SHEET_VOTERS: &str = "voters";
+/// The ERT event's synthetic test voters, written by the historical build
+/// from the Voters rows flagged `ert`. Never the official census.
+pub const SHEET_ERT_VOTERS: &str = "ertvoters";
 pub const SHEET_SCHEDULED_EVENTS: &str = "scheduledevents";
 pub const SHEET_PARAMETERS: &str = "parameters";
 pub const SHEET_ADMIN_USERS: &str = "adminusers";
@@ -76,6 +79,7 @@ pub const KNOWN_SHEETS: &[&str] = &[
     SHEET_AREAS,
     SHEET_AREA_CONTESTS,
     SHEET_VOTERS,
+    SHEET_ERT_VOTERS,
     SHEET_SCHEDULED_EVENTS,
     SHEET_PARAMETERS,
     SHEET_ADMIN_USERS,
@@ -104,7 +108,7 @@ pub const KNOWN_SHEETS: &[&str] = &[
 /// deserialization — which is exactly the bug this shape prevents.
 pub fn multi_value_columns(sheet_key: &str) -> &'static [&'static str] {
     match sheet_key {
-        SHEET_VOTERS => &["authorized-election-ids"],
+        SHEET_VOTERS | SHEET_ERT_VOTERS => &["authorized-election-ids"],
         SHEET_ADMIN_USERS => &["permission_labels", "authorized-election-ids"],
         SHEET_REPORTS => &["permission_label"],
         // A reminder's days are a list in one cell, the same way a voter's
