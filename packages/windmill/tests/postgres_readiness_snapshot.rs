@@ -1386,7 +1386,11 @@ async fn design_publish_records_the_signed_design_before_keys_without_publishing
             windmill::postgres::trusted_write(&savepoint).await.unwrap();
         }
         let error = savepoint.execute(sql, &[&publication]).await.unwrap_err();
-        assert!(error.to_string().contains("Design Publish"), "{error}");
+        // tokio-postgres displays a server error only as "db error"; the
+        // guard's own SQLSTATE and message are on the DbError.
+        let db = error.as_db_error().expect("a database error");
+        assert_eq!(db.code().code(), "42501", "{db:?}");
+        assert!(db.message().contains("Design Publish"), "{db:?}");
         savepoint.rollback().await.unwrap();
     }
 
