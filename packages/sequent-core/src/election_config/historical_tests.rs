@@ -6849,6 +6849,160 @@ fn a_twin_id_that_is_already_configured_or_a_declared_twin_is_refused() {
     assert_eq!(refused.code, Code::ConflictingColumns);
 }
 
+fn labelled(id: &str, label: Option<Value>) -> (String, Row) {
+    let mut cells = vec![("external_id", json!(id))];
+    if let Some(label) = label {
+        cells.push(("permission_label", label));
+    }
+    (id.to_string(), row("Elections", 0, cells))
+}
+
+fn twin_with_labels(
+    elections: Vec<(String, Row)>,
+) -> Result<(BTreeMap<String, Row>, BTreeSet<String>), Problem> {
+    let mut elections: BTreeMap<String, Row> = elections.into_iter().collect();
+    let twinned = add_test_twins(
+        &mut elections,
+        &mut BTreeMap::new(),
+        &mut BTreeMap::new(),
+        &mut BTreeMap::new(),
+        &mut Vec::new(),
+    )?;
+    Ok((elections, twinned))
+}
+
+#[test]
+fn a_test_twin_is_labelled_its_official_label_with_the_test_suffix() {
+    let (elections, twinned) = twin_with_labels(vec![
+        labelled("e1", Some(json!("BANGKOK"))),
+        labelled("e2", Some(json!(" CANBERRA "))),
+        labelled("e3", None),
+        labelled("e4", Some(json!("  "))),
+        labelled("e5", Some(Value::Null)),
+    ])
+    .unwrap();
+    let label = |id: &str| elections[id].get("permission_label").cloned();
+    assert_eq!(label("e1:test"), Some(json!("BANGKOK-TEST")));
+    assert_eq!(label("e2:test"), Some(json!("CANBERRA-TEST")));
+    // An unlabelled election's twin stays unlabelled.
+    assert_eq!(label("e3:test"), None);
+    assert_eq!(label("e4:test"), Some(json!("  ")));
+    assert_eq!(label("e5:test"), Some(Value::Null));
+    // The official elections keep their labels as written.
+    assert_eq!(label("e1"), Some(json!("BANGKOK")));
+    assert_eq!(label("e2"), Some(json!(" CANBERRA ")));
+    assert_eq!(
+        twinned,
+        BTreeSet::from(["BANGKOK".to_string(), "CANBERRA".to_string()])
+    );
+}
+
+#[test]
+fn an_official_label_with_the_test_suffix_is_refused() {
+    for label in ["BANGKOK-TEST", " BANGKOK-TEST ", "-TEST"] {
+        let elections = vec![labelled("e1", Some(json!(label)))];
+        let refused = twin_with_labels(elections).unwrap_err();
+        assert_eq!(refused.code, Code::InvalidValue, "{label}");
+    }
+    let elections = vec![labelled("e1", Some(json!(["A"])))];
+    let refused = twin_with_labels(elections).unwrap_err();
+    assert_eq!(refused.code, Code::InvalidValue);
+}
+
+fn admin(number: usize, labels: Option<Value>) -> Row {
+    let mut cells = vec![("username", json!(format!("admin-{number}")))];
+    if let Some(labels) = labels {
+        cells.push(("permission_labels", labels));
+    }
+    row("AdminUsers", number, cells)
+}
+
+#[test]
+fn an_administrator_holding_a_twinned_label_also_holds_its_test_label() {
+    let sheet = rows_sheet(
+        "AdminUsers",
+        vec![
+            admin(0, Some(json!(["BANGKOK", "TOKYO"]))),
+            admin(1, Some(json!(["CANBERRA", "CANBERRA-TEST"]))),
+            admin(2, Some(json!("BANGKOK"))),
+            admin(3, Some(json!(["TOKYO"]))),
+            admin(4, None),
+            admin(5, Some(json!([" BANGKOK ", "BANGKOK"]))),
+        ],
+    );
+    let twinned =
+        BTreeSet::from(["BANGKOK".to_string(), "CANBERRA".to_string()]);
+    let granted = grant_test_labels(&sheet, &twinned);
+    let labels = |i: usize| granted.rows[i].get(ADMIN_LABELS).cloned();
+    assert_eq!(
+        labels(0),
+        Some(json!(["BANGKOK", "BANGKOK-TEST", "TOKYO"]))
+    );
+    // Already held: nothing is added twice.
+    assert_eq!(granted.rows[1].cells, sheet.rows[1].cells);
+    assert_eq!(
+        labels(2),
+        Some(json!(["BANGKOK", "BANGKOK-TEST"]))
+    );
+    // No Post is granted that the administrator did not hold.
+    assert_eq!(granted.rows[3].cells, sheet.rows[3].cells);
+    assert_eq!(granted.rows[4].cells, sheet.rows[4].cells);
+    assert_eq!(
+        labels(5),
+        Some(json!([" BANGKOK ", "BANGKOK-TEST", "BANGKOK"]))
+    );
+}
+
+#[test]
+fn ert_twins_carry_test_labels_that_their_post_staff_also_hold() {
+    let (sql, _) = overseas_voter_fixture("", "");
+    let (ert, _, _) = ert_overlay(&sql, json!("twin"));
+    let workbook = crate::election_config::xlsx::read_xlsx(&ert).unwrap();
+    let mut sheets = workbook.sheets().to_vec();
+    for sheet in &mut sheets {
+        if sheet.key == "elections" {
+            for election in &mut sheet.rows {
+                set(election, "permission_label", json!("POST-ONE"));
+            }
+        }
+    }
+    sheets.push(rows_sheet(
+        "AdminUsers",
+        vec![
+            admin(0, Some(json!(["POST-ONE"]))),
+            admin(1, Some(json!(["POST-TWO"]))),
+        ],
+    ));
+    let xlsx = write_xlsx(&Workbook::new(sheets).unwrap()).unwrap();
+
+    let official = adapt(&sql, &xlsx, &preserving()).unwrap().workbook;
+    let paired = adapt(&sql, &xlsx, &with_twins()).unwrap().workbook;
+    let elections = sheet_rows(&paired, "elections");
+    assert!(!elections.is_empty());
+    for election in elections {
+        let expected = if election.get(TEST_TWIN_OF).is_some() {
+            "POST-ONE-TEST"
+        } else {
+            "POST-ONE"
+        };
+        assert_eq!(election.text("permission_label"), Some(expected));
+    }
+    let admins = sheet_rows(&paired, "adminusers");
+    assert_eq!(
+        admins[0].get("permission_labels"),
+        Some(&json!(["POST-ONE", "POST-ONE-TEST"]))
+    );
+    assert_eq!(
+        admins[1].get("permission_labels"),
+        Some(&json!(["POST-TWO"]))
+    );
+    // Without twins, the Admin Users sheet is carried as it is.
+    assert_eq!(
+        sheet_rows(&official, "adminusers")[0].get("permission_labels"),
+        Some(&json!(["POST-ONE"]))
+    );
+}
+
 /// An ERT row of the fixture's first resolved area, eligible for `elections`.
 fn ert_overlay(sql: &[u8], elections: Value) -> (Vec<u8>, String, String) {
     let plain = adapt(sql, &voter_overlay(vec![]), &preserving())

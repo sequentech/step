@@ -1183,6 +1183,14 @@ pub(crate) const TEST_TWIN_NAME_SUFFIX: &str = " TEST";
 /// The annotation naming the election a test twin copies: the machine-readable
 /// classification of a twin, never its name.
 pub(crate) const TEST_TWIN_OF: &str = "annotations.test_copy_of";
+/// What a test twin's permission label adds to its original's: Step reads
+/// `<LABEL>-TEST` as the same Post as `<LABEL>` (windmill's
+/// `post_scope::TEST_LABEL_SUFFIX`, which this must equal).
+pub(crate) const TEST_TWIN_LABEL_SUFFIX: &str = "-TEST";
+/// An election's permission label: one text, never a list.
+const ELECTION_LABEL: &str = "permission_label";
+/// An administrator's permission labels, a list (see `multi_value_columns`).
+const ADMIN_LABELS: &str = "permission_labels";
 
 fn twin_id(id: &str) -> String {
     format!("{id}{TEST_TWIN_ID_SUFFIX}")
@@ -1247,6 +1255,90 @@ fn twin_names(election: &mut Row) -> Result<(), Problem> {
     Ok(())
 }
 
+/// A twin election's permission label: its original's `<LABEL>`, trimmed, as
+/// `<LABEL>-TEST`, so the TEST election stays in its official election's Post
+/// but under a label of its own. An unlabelled election's twin stays
+/// unlabelled. An official label that already ends in the suffix is refused:
+/// it would read as a TEST label of another Post. Returns the official label
+/// the twin was labelled after.
+fn twin_label(election: &mut Row) -> Result<Option<String>, Problem> {
+    const ONE_TEXT: &str = "an election's permission label is one text";
+    let origin = election.origin(Some(ELECTION_LABEL));
+    let invalid = |message: &str| {
+        Problem::error(Code::InvalidValue, origin.to_string(), message)
+            .at(&origin)
+    };
+    let label = match election.get(ELECTION_LABEL) {
+        None | Some(Value::Null) => None,
+        Some(Value::String(text)) => Some(text.trim().to_string()),
+        Some(Value::Number(number)) => Some(number.to_string()),
+        Some(_) => return Err(invalid(ONE_TEXT)),
+    };
+    let Some(label) = label.filter(|label| !label.is_empty()) else {
+        return Ok(None);
+    };
+    if label.ends_with(TEST_TWIN_LABEL_SUFFIX) {
+        return Err(invalid(
+            "an official election's permission label may not end in -TEST: its test twin is labelled <LABEL>-TEST",
+        ));
+    }
+    let twin = format!("{label}{TEST_TWIN_LABEL_SUFFIX}");
+    set(election, ELECTION_LABEL, json!(twin));
+    Ok(Some(label))
+}
+
+/// A permission label as text, trimmed; none for a blank or non-text cell.
+fn label_text(value: &Value) -> Option<String> {
+    let text = match value {
+        Value::String(text) => text.trim().to_string(),
+        Value::Number(number) => number.to_string(),
+        _ => return None,
+    };
+    (!text.is_empty()).then_some(text)
+}
+
+/// The Admin Users sheet with `<LABEL>-TEST` granted, right after `<LABEL>`,
+/// to every administrator who holds the `<LABEL>` of a twinned election, so
+/// whoever sees an official election sees its test twin. Nobody gains a Post
+/// they did not hold, and the other rows are carried as they are.
+fn grant_test_labels(sheet: &Sheet, twinned: &BTreeSet<String>) -> Sheet {
+    let mut sheet = sheet.clone();
+    for admin in &mut sheet.rows {
+        let Some(cell) = admin
+            .cells
+            .iter_mut()
+            .find(|(column, _)| column == ADMIN_LABELS)
+        else {
+            continue;
+        };
+        let held = match &cell.1 {
+            Value::Array(items) => items.clone(),
+            Value::Null => continue,
+            other => vec![other.clone()],
+        };
+        let mut present: BTreeSet<String> =
+            held.iter().filter_map(label_text).collect();
+        let mut granted = Vec::with_capacity(held.len());
+        let mut changed = false;
+        for label in held {
+            let base = label_text(&label);
+            granted.push(label);
+            let Some(base) = base.filter(|base| twinned.contains(base)) else {
+                continue;
+            };
+            let test = format!("{base}{TEST_TWIN_LABEL_SUFFIX}");
+            if present.insert(test.clone()) {
+                granted.push(json!(test));
+                changed = true;
+            }
+        }
+        if changed {
+            cell.1 = Value::Array(granted);
+        }
+    }
+    sheet
+}
+
 /// Adds an ERT test twin of every resolved election, after the canonical
 /// Post, area and seat resolution so the source's raw rows are never
 /// duplicated. Each twin is the resolved graph again under deterministic ids:
@@ -1254,14 +1346,15 @@ fn twin_names(election: &mut Row) -> Result<(), Problem> {
 /// annotated [`TEST_TWIN_OF`]; each of its contests `C` becomes `C:test`
 /// with the same area links, and each candidate moves with its contest.
 /// Each election's schedule rows are copied to its twin, and a schedule row
-/// of no election is the event's: it stays once.
+/// of no election is the event's: it stays once. Each twin is labelled
+/// `<LABEL>-TEST` ([`twin_label`]); returns the official labels twinned.
 fn add_test_twins(
     elections: &mut BTreeMap<String, Row>,
     contests: &mut BTreeMap<String, Row>,
     candidates: &mut BTreeMap<String, Row>,
     links: &mut BTreeMap<(String, String), Row>,
     schedules: &mut Vec<Row>,
-) -> Result<(), Problem> {
+) -> Result<BTreeSet<String>, Problem> {
     let collision = |id: &str| {
         Problem::error(
             Code::DuplicateId,
@@ -1274,6 +1367,7 @@ fn add_test_twins(
         .map(|(id, row)| (id.clone(), row.clone()))
         .collect();
     let mut contest_twins = BTreeMap::new();
+    let mut twinned_labels = BTreeSet::new();
     for (id, original) in &originals {
         if original.get(TEST_TWIN_OF).is_some() {
             let origin = original.origin(Some(TEST_TWIN_OF));
@@ -1291,6 +1385,7 @@ fn add_test_twins(
         let mut row = original.clone();
         set(&mut row, "external_id", json!(twin));
         twin_names(&mut row)?;
+        twinned_labels.extend(twin_label(&mut row)?);
         set(&mut row, TEST_TWIN_OF, json!(id));
         elections.insert(twin, row);
     }
@@ -1368,7 +1463,7 @@ fn add_test_twins(
         twinned.extend(twin);
     }
     *schedules = twinned;
-    Ok(())
+    Ok(twinned_labels)
 }
 
 /// Each synthetic ERT voter is eligible only for test twins, explicitly, and
@@ -3076,15 +3171,17 @@ fn map(
         &mut output_candidates,
         &mut placement_budget,
     )?;
-    if options.ert_test_elections {
+    let twinned_labels = if options.ert_test_elections {
         add_test_twins(
             &mut output_elections,
             &mut output_contests,
             &mut output_candidates,
             &mut output_links,
             &mut schedules,
-        )?;
-    }
+        )?
+    } else {
+        BTreeSet::new()
+    };
     if options.ert_test_elections && ert_voters.is_empty() {
         // The ERT event is never given the official roster instead.
         return Err(Problem::error(
@@ -3137,6 +3234,9 @@ fn map(
         if let Some(sheet) = workbook.sheet(key) {
             sheets.push(match *key {
                 "reports" => reports_by_alias(sheet, &aliases)?,
+                // Whoever holds an official election's label holds its
+                // twin's too.
+                "adminusers" => grant_test_labels(sheet, &twinned_labels),
                 _ => sheet.clone(),
             });
         }
