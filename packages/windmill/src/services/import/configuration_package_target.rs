@@ -1464,6 +1464,25 @@ impl PackageTarget for PlatformTarget {
                 );
                 let event_id =
                     derived_event_id(&self.context.tenant_id, &self.context.package_sha256);
+                // A realm that an earlier run left without its event is
+                // recreated, never adopted (sequentech/meta#15549).
+                let event_ids: Vec<String> = members
+                    .iter()
+                    .map(|member| member.event_id.clone())
+                    .collect();
+                let recreated = match super::event_realms::recreate_orphan_realms(
+                    &self.context.tenant_id,
+                    &event_ids,
+                )
+                .await
+                {
+                    Ok(recreated) => recreated,
+                    Err(error) => {
+                        let message = format!("{error:#}");
+                        let _ = update_fail(&task, &message).await;
+                        return Err(error);
+                    }
+                };
                 let mut body = self.context.event_import.clone();
                 body.tenant_id = self.context.tenant_id.clone();
                 body.document_id = document_id;
@@ -1486,6 +1505,9 @@ impl PackageTarget for PlatformTarget {
                 self.event_imported_by_this_run
                     .store(true, std::sync::atomic::Ordering::SeqCst);
                 submission.detail["electionEventId"] = json!(event_id);
+                if !recreated.is_empty() {
+                    submission.detail["recreatedRealms"] = json!(recreated);
+                }
                 let companions: Vec<Value> = members
                     .iter()
                     .filter(|member| matches!(member.member, PackageMember::Companion(_)))

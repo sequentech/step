@@ -379,7 +379,7 @@ fn structurally_valid_but_non_native_keys_block() {
 }
 
 #[test]
-fn an_imported_event_is_confirmed_with_its_census_and_a_partial_one_blocks() {
+fn an_imported_event_is_confirmed_with_its_census_and_a_differing_one_blocks() {
     let census = set(&["a", "b", "c"]);
     let absent = event_changes("e1", &EventState::Absent, &census, vec![]);
     assert!(absent.needs_apply);
@@ -407,9 +407,12 @@ fn an_imported_event_is_confirmed_with_its_census_and_a_partial_one_blocks() {
     assert!(!swapped.needs_apply, "never imported twice");
     assert_eq!(swapped.changes[0]["action"], "census-differs");
     assert!(swapped.blockers[0].contains("1 of the census are not in the event and 1 people"));
+    // sequentech/meta#15549: a realm left by a run that stopped part-way is
+    // recreated by the Apply, not a blocker.
     let partial = event_changes("e1", &EventState::RealmOnly, &census, vec![]);
-    assert!(!partial.needs_apply);
-    assert_eq!(partial.blockers.len(), 1);
+    assert!(partial.needs_apply);
+    assert!(partial.blockers.is_empty(), "{:?}", partial.blockers);
+    assert_eq!(partial.changes[0]["action"], "recreate-realm");
     // The event's own preflight problems block an import that is otherwise due.
     let invalid = event_changes("e1", &EventState::Absent, &census, vec!["bad".into()]);
     assert_eq!(invalid.blockers, vec!["bad"]);
@@ -1419,20 +1422,43 @@ fn a_paired_package_previews_both_events_and_applies_them_only_together() {
         );
     }
 
-    let stopped = paired_event_changes(
+    // sequentech/meta#15549: an event whose realm alone exists is not an
+    // existing event. A pair with no event rows is applied, the realms
+    // recreated; the event's own problems still block it.
+    for stopped in [
+        paired(EventState::Absent, EventState::RealmOnly),
+        paired(EventState::RealmOnly, EventState::Absent),
+        paired(EventState::RealmOnly, EventState::RealmOnly),
+    ] {
+        let preview = paired_event_changes(&stopped, &census, vec![]);
+        assert!(preview.needs_apply);
+        assert!(preview.blockers.is_empty(), "{:?}", preview.blockers);
+        let refused =
+            paired_event_changes(&stopped, &census, vec!["the event would be refused".into()]);
+        assert_eq!(refused.blockers, vec!["the event would be refused"]);
+    }
+    let recreated = paired_event_changes(
         &paired(EventState::Absent, EventState::RealmOnly),
         &census,
-        vec!["the event would be refused".into()],
+        vec![],
     );
-    assert!(!stopped.needs_apply);
-    assert!(stopped
-        .blockers
-        .iter()
-        .any(|b| b == "the event would be refused"));
-    assert!(stopped
-        .blockers
-        .iter()
-        .any(|b| b.contains("realm of event final-test-id exists without the event")));
+    assert_eq!(recreated.changes[0]["action"], "import");
+    assert_eq!(recreated.changes[1]["action"], "recreate-realm");
+
+    // A realm-only event next to an existing one is still half a pair.
+    for half in [
+        paired(present(), EventState::RealmOnly),
+        paired(EventState::RealmOnly, present()),
+    ] {
+        let preview = paired_event_changes(&half, &census, vec![]);
+        assert!(!preview.needs_apply);
+        assert_eq!(preview.blockers.len(), 1, "{:?}", preview.blockers);
+        assert!(
+            preview.blockers[0].contains("only some of them exist"),
+            "{}",
+            preview.blockers[0]
+        );
+    }
 }
 
 const ERT: &str = "ert_census-e1.csv";
