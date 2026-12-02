@@ -76,8 +76,10 @@ interface Scenario {
     signatures?: IMiruSignature[]
     /** The live area's SBEI roster annotation, instead of the three SBEIs; null stores none. */
     liveRoster?: string | null
-    /** The live area cannot be read, so only the tally's snapshot of it is at hand. */
-    liveAreaUnavailable?: boolean
+    /** The live area's read fails (unavailable or denied), with no roster at hand. */
+    liveAreaFails?: boolean
+    /** The older generation, with these signatures, is listed after the current one. */
+    olderDocumentLast?: IMiruSignature[]
     /**
      * The tally snapshot's area annotations, serialized as GetTallyData returns them,
      * instead of the fixture's roster-less "{}".
@@ -97,17 +99,21 @@ const packageOf = ({
     threshold,
     withoutHashes,
     signatures,
-}: Scenario) =>
-    miruPackage({
-        documents: miruDocuments(signed, sentTo).map((document, index, all) => ({
-            ...document,
-            ...(withoutHashes ? {sha256: undefined} : {}),
-            ...(signatures && index === all.length - 1 ? {signatures} : {}),
-        })),
+    olderDocumentLast,
+}: Scenario) => {
+    const [older, current] = miruDocuments(signed, sentTo).map((document) =>
+        withoutHashes ? {...document, sha256: undefined} : document
+    )
+    const newest = signatures ? {...current, signatures} : current
+    return miruPackage({
+        documents: olderDocumentLast
+            ? [newest, {...older, signatures: olderDocumentLast}]
+            : [older, newest],
         signing_request: signingRequest ? SIGNING_REQUEST : undefined,
         ...(servers ? {servers} : {}),
         ...(threshold === undefined ? {} : {threshold}),
     })
+}
 
 /** The transmission request as the signing panel shows it. */
 const transmissionPanel = async (status: SigningRequestStatus): Promise<ISigningPanelData> => {
@@ -157,8 +163,8 @@ function snapshotOf(annotations?: string) {
     }
 }
 
-/** The live areas: north with its SBEI roster (unless unavailable), and south. */
-function liveAreas({liveRoster, liveAreaUnavailable}: Scenario) {
+/** The live areas: north with its SBEI roster, and south. */
+function liveAreas({liveRoster}: Scenario) {
     const [north, south] = areaRecords()
     const roster =
         liveRoster === undefined
@@ -166,7 +172,7 @@ function liveAreas({liveRoster, liveAreaUnavailable}: Scenario) {
             : liveRoster === null
               ? {}
               : {"miru:area-trustee-users": liveRoster}
-    return liveAreaUnavailable ? [south] : [{...north, annotations: roster}, south]
+    return [{...north, annotations: roster}, south]
 }
 
 function Fixture(scenario: Scenario) {
@@ -207,6 +213,7 @@ const meta = {
         service: {control: "inline-radio", options: ["success", "failure"]},
         roles: {table: {disable: true}},
         signatures: {table: {disable: true}},
+        olderDocumentLast: {table: {disable: true}},
         onBack: {table: {disable: true}},
         servers: {table: {disable: true}},
     },
@@ -219,16 +226,19 @@ const meta = {
         signingApi = fakeApi(
             await transmissionPanel(args.signingRequest ?? SigningRequestStatus.Waiting)
         )
-        data = resourceBoundary({
-            sequent_backend_tally_session: [
-                tallySession(EStoryWorkflow.RESULTS, {
-                    annotations: miruTallyAnnotations([packageData]),
-                }),
-            ],
-            sequent_backend_tally_session_execution: [tallyExecution(EStoryWorkflow.RESULTS)],
-            sequent_backend_results_event: [resultsEvent()],
-            sequent_backend_area: liveAreas(args),
-        })
+        data = resourceBoundary(
+            {
+                sequent_backend_tally_session: [
+                    tallySession(EStoryWorkflow.RESULTS, {
+                        annotations: miruTallyAnnotations([packageData]),
+                    }),
+                ],
+                sequent_backend_tally_session_execution: [tallyExecution(EStoryWorkflow.RESULTS)],
+                sequent_backend_results_event: [resultsEvent()],
+                sequent_backend_area: liveAreas(args),
+            },
+            args.liveAreaFails ? {reads: {sequent_backend_area: "error"}} : {}
+        )
         boundary = graphqlBoundary(
             {
                 SendTransmissionPackage: () => {
@@ -296,7 +306,8 @@ const mutations = () =>
 const notified = (text: string) =>
     waitFor(() => expect(within(document.body).getByText(text)).toBeVisible())
 
-async function loaded(canvasElement: HTMLElement) {
+/** The wizard shows its package, with `signed` of the area's three SBEIs. */
+async function loaded(canvasElement: HTMLElement, signed = 1) {
     const canvas = within(canvasElement)
     // The title reads the alias from the election row itself, whose presentation the
     // SQLite results keep as a JSON string, so the election shows as "-".
@@ -307,7 +318,7 @@ async function loaded(canvasElement: HTMLElement) {
     ).toBeVisible()
     // The area has three SBEIs; the package needs two signatures.
     await canvas.findByText(
-        i18n.t("tally.transmissionPackage.signatures.status", {signed: 1, total: 3, minimum: 2}),
+        i18n.t("tally.transmissionPackage.signatures.status", {signed, total: 3, minimum: 2}),
         {exact: false}
     )
     return canvas
@@ -943,41 +954,69 @@ async function openSignatures(canvasElement: HTMLElement) {
     )
 }
 
+/** sbei-1, sbei-2 and sbei-3 by whether they signed. */
+const SIGNED_TWO_OF_THREE = {"sbei-1": true, "sbei-2": true, "sbei-3": false}
+
+/** Waits for the wizard to have read the live area, before checking that no row shows. */
+const areaRead = () =>
+    waitFor(() =>
+        expect(data.calls.map(({method, args}) => [method, args[0]])).toContainEqual([
+            "getOne",
+            "sequent_backend_area",
+        ])
+    )
+
 // meta#15570: the tally's snapshot of the area keeps its annotations as a JSON
 // string without the SBEI roster, so the table showed no SBEI at all although the
-// package was signed. The rows come from the live area of the selected package.
+// package's signing request was executed. The rows come from the live area of the
+// selected package; the signatures from its newest document.
 export const SignaturesListTheLiveAreaSbeis: Story = {
-    args: {signed: [], signatures: TWO_OF_THREE},
+    args: {
+        roles: MIRU_ROLES,
+        signed: [],
+        signatures: TWO_OF_THREE,
+        signingRequest: SigningRequestStatus.Executed,
+    },
     globals: {permissions: EStoryPermissions.ADMIN},
     play: async ({canvasElement}) => {
-        await loaded(canvasElement)
+        const canvas = await loaded(canvasElement, 2)
+        await expect(
+            await canvas.findByText(i18n.t("signing.results.transmission.signed"))
+        ).toBeVisible()
+        await openSignatures(canvasElement)
+        await waitFor(() => expect(memberStates(canvasElement)).toEqual(SIGNED_TWO_OF_THREE))
+        expect(mutations()).toEqual([])
+    },
+}
+
+// The signing request's approvals are not package signatures: with none stored in
+// the package, every SBEI is still pending.
+export const AnExecutedRequestWithoutPackageSignaturesShowsNoneSigned: Story = {
+    args: {roles: MIRU_ROLES, signed: [], signingRequest: SigningRequestStatus.Executed},
+    globals: {permissions: EStoryPermissions.ADMIN},
+    play: async ({canvasElement}) => {
+        await loaded(canvasElement, 0)
         await openSignatures(canvasElement)
         await waitFor(() =>
             expect(memberStates(canvasElement)).toEqual({
-                "sbei-1": true,
-                "sbei-2": true,
+                "sbei-1": false,
+                "sbei-2": false,
                 "sbei-3": false,
             })
         )
     },
 }
 
-export const SignaturesFromASerializedSnapshotRoster: Story = {
-    args: {
-        signed: [],
-        signatures: TWO_OF_THREE,
-        snapshotAreaAnnotations: JSON.stringify(AREA_TRUSTEES_ANNOTATION),
-    },
+// The signatures shown are the newest generation's, as the ER file's SHA-256 is,
+// even when an older generation is listed after it.
+export const SignaturesComeFromTheNewestDocument: Story = {
+    args: {signed: [], signatures: TWO_OF_THREE, olderDocumentLast: [signedBy("sbei-3")]},
     globals: {permissions: EStoryPermissions.ADMIN},
     play: async ({canvasElement}) => {
-        await loaded(canvasElement)
         await openSignatures(canvasElement)
-        await waitFor(() =>
-            expect(memberStates(canvasElement)).toEqual({
-                "sbei-1": true,
-                "sbei-2": true,
-                "sbei-3": false,
-            })
+        await waitFor(() => expect(memberStates(canvasElement)).toEqual(SIGNED_TWO_OF_THREE))
+        expect(within(canvasElement).getByTestId("er-file-sha256")).toHaveTextContent(
+            ER_FILE_SHA256.match(/.{8}/g)?.join(" ") ?? ""
         )
     },
 }
@@ -1007,35 +1046,25 @@ export const AnEmptyLiveRosterIsNotReplacedByTheSnapshot: Story = {
     globals: {permissions: EStoryPermissions.ADMIN},
     play: async ({canvasElement}) => {
         await openSignatures(canvasElement)
-        await waitFor(() =>
-            expect(data.calls.map(({method, args}) => [method, args[0]])).toContainEqual([
-                "getOne",
-                "sequent_backend_area",
-            ])
-        )
+        await areaRead()
         await waitFor(() => expect(memberRows(canvasElement)).toEqual([]))
     },
 }
 
-// Without the live area (it cannot be read) the decoded snapshot of the same area
-// still lists the SBEIs, as before.
-export const TheSnapshotRosterWhenTheLiveAreaIsUnavailable: Story = {
+// When the live area cannot be read, the tally's snapshot of it does not stand
+// in: no SBEI is listed rather than an outdated roster.
+export const AnUnreadableLiveAreaListsNobody: Story = {
     args: {
         signed: [],
         signatures: TWO_OF_THREE,
-        liveAreaUnavailable: true,
+        liveAreaFails: true,
         snapshotAreaAnnotations: JSON.stringify(AREA_TRUSTEES_ANNOTATION),
     },
     globals: {permissions: EStoryPermissions.ADMIN},
     play: async ({canvasElement}) => {
         await openSignatures(canvasElement)
-        await waitFor(() =>
-            expect(memberStates(canvasElement)).toEqual({
-                "sbei-1": true,
-                "sbei-2": true,
-                "sbei-3": false,
-            })
-        )
+        await areaRead()
+        await waitFor(() => expect(memberRows(canvasElement)).toEqual([]))
     },
 }
 
@@ -1045,12 +1074,7 @@ export const AMalformedLiveRosterListsNobody: Story = {
     globals: {permissions: EStoryPermissions.ADMIN},
     play: async ({canvasElement}) => {
         await openSignatures(canvasElement)
-        await waitFor(() =>
-            expect(data.calls.map(({method, args}) => [method, args[0]])).toContainEqual([
-                "getOne",
-                "sequent_backend_area",
-            ])
-        )
+        await areaRead()
         await waitFor(() => expect(memberRows(canvasElement)).toEqual([]))
     },
 }

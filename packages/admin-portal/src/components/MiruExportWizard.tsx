@@ -122,7 +122,7 @@ export const MiruExportWizard: React.FC<IMiruExportWizardProps> = () => {
     const aliasRenderer = useAliasRenderer()
     const [addWidget, setWidgetTaskId, updateWidgetFail] = useWidgetStore()
 
-    const {data: areaData} = useGetOne<Sequent_Backend_Area>(
+    const {data: areaData, error: areaError} = useGetOne<Sequent_Backend_Area>(
         "sequent_backend_area",
         {id: selectedTallySessionData?.area_id || electionEventId},
         {enabled: !!selectedTallySessionData?.area_id}
@@ -463,18 +463,19 @@ export const MiruExportWizard: React.FC<IMiruExportWizardProps> = () => {
         [selectedTallySessionData?.area_id, tallyData?.sequent_backend_area]
     )
 
-    // The SBEIs of the area sign the package: the live area of the selected
-    // package, or the tally's snapshot of it while the live one is not at hand.
+    // The SBEIs of the area sign the package: only the live area of the selected
+    // package lists them, never the tally's snapshot of it, nor data cached from
+    // before the area failed to load.
     const areaSbeiRoster = useMemo(
-        () => resolveAreaSbeiRoster(selectedTallySessionData?.area_id, areaData, area),
-        [selectedTallySessionData?.area_id, areaData, area]
+        () => resolveAreaSbeiRoster(selectedTallySessionData?.area_id, areaError ? null : areaData),
+        [selectedTallySessionData?.area_id, areaData, areaError]
     )
     const areaSbeiCount: number | null = areaSbeiRoster?.length ?? null
-    const latestSignatures =
-        selectedTallySessionData?.documents?.[selectedTallySessionData.documents.length - 1]
-            ?.signatures ?? []
 
-    const erFileSha256 = latestDocument(selectedTallySessionData?.documents)?.sha256?.eml
+    // The signatures table and the ER file's SHA-256 read the same, newest document.
+    const currentDocument = latestDocument(selectedTallySessionData?.documents)
+    const latestSignatures = currentDocument?.signatures ?? []
+    const erFileSha256 = currentDocument?.sha256?.eml
 
     const election = useMemo(
         () =>

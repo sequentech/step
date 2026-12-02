@@ -55,26 +55,19 @@ export function areaSbeiRoster(area: IAreaWithAnnotations | null | undefined): s
 }
 
 /**
- * The SBEI roster of the selected package's area. The live area is authoritative
- * once it is the selected one (a previous package's area, still loaded after
- * navigating, is not); only while it is not at hand does the tally's snapshot of
- * the same area stand in for it.
+ * The SBEI roster of the selected package's area, read only from the live area
+ * record once it is the selected one. Null while it loads, when it cannot be read,
+ * or when it is a previous package's area still loaded after navigating: the
+ * tally's snapshot of the area is never used, so no outdated roster comes back.
  */
 export function resolveAreaSbeiRoster(
     selectedAreaId: string | null | undefined,
-    liveArea: IAreaWithAnnotations | null | undefined,
-    snapshotArea: IAreaWithAnnotations | null | undefined
+    liveArea: IAreaWithAnnotations | null | undefined
 ): string[] | null {
-    if (!selectedAreaId) {
+    if (!selectedAreaId || liveArea?.id !== selectedAreaId) {
         return null
     }
-    if (liveArea?.id === selectedAreaId) {
-        return areaSbeiRoster(liveArea)
-    }
-    if (snapshotArea?.id === selectedAreaId) {
-        return areaSbeiRoster(snapshotArea)
-    }
-    return null
+    return areaSbeiRoster(liveArea)
 }
 
 /** Whether `sbeiMiruId` signed: an entry of theirs with both a signature and a public key. */

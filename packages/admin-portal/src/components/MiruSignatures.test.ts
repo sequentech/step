@@ -54,39 +54,29 @@ describe("areaSbeiRoster", () => {
 
 describe("resolveAreaSbeiRoster", () => {
     it("uses the live area of the selected package", () => {
-        expect(resolveAreaSbeiRoster(NORTH, withRoster(NORTH), area(NORTH, "{}"))).toEqual(ROSTER)
+        expect(resolveAreaSbeiRoster(NORTH, withRoster(NORTH))).toEqual(ROSTER)
     })
 
-    it("does not let the snapshot replace an authoritative empty live roster", () => {
-        expect(resolveAreaSbeiRoster(NORTH, withRoster(NORTH, "[]"), withRoster(NORTH))).toEqual([])
+    it("keeps an empty live roster empty", () => {
+        expect(resolveAreaSbeiRoster(NORTH, withRoster(NORTH, "[]"))).toEqual([])
     })
 
-    it("does not let the snapshot replace a live area without a roster", () => {
-        expect(resolveAreaSbeiRoster(NORTH, area(NORTH, {}), withRoster(NORTH))).toBeNull()
+    it("has no roster when the live area lists none", () => {
+        expect(resolveAreaSbeiRoster(NORTH, area(NORTH, {}))).toBeNull()
     })
 
     it("ignores a live area of another package (stale navigation)", () => {
-        expect(resolveAreaSbeiRoster(NORTH, withRoster(SOUTH, '["sbei-9"]'), null)).toBeNull()
+        expect(resolveAreaSbeiRoster(NORTH, withRoster(SOUTH, '["sbei-9"]'))).toBeNull()
     })
 
-    it("falls back to the decoded snapshot of the same area while the live one is unavailable", () => {
-        const snapshot = area(
-            NORTH,
-            JSON.stringify({"miru:area-trustee-users": JSON.stringify(ROSTER)})
-        )
-        expect(resolveAreaSbeiRoster(NORTH, withRoster(SOUTH, '["sbei-9"]'), snapshot)).toEqual(
-            ROSTER
-        )
-        expect(resolveAreaSbeiRoster(NORTH, undefined, snapshot)).toEqual(ROSTER)
-    })
-
-    it("ignores a snapshot of another area", () => {
-        expect(resolveAreaSbeiRoster(NORTH, undefined, withRoster(SOUTH))).toBeNull()
+    it("has no roster while the live area is loading, denied or missing", () => {
+        expect(resolveAreaSbeiRoster(NORTH, undefined)).toBeNull()
+        expect(resolveAreaSbeiRoster(NORTH, null)).toBeNull()
     })
 
     it("has no roster without a selected area", () => {
-        expect(resolveAreaSbeiRoster(undefined, withRoster(NORTH), withRoster(NORTH))).toBeNull()
-        expect(resolveAreaSbeiRoster("", withRoster(NORTH), withRoster(NORTH))).toBeNull()
+        expect(resolveAreaSbeiRoster(undefined, withRoster(NORTH))).toBeNull()
+        expect(resolveAreaSbeiRoster("", withRoster(NORTH))).toBeNull()
     })
 })
 
