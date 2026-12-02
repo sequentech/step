@@ -1388,10 +1388,13 @@ async fn w_request_post(tx: &Transaction<'_>, id: Uuid) -> Option<Uuid> {
 
 /// Keycloak and the messages, as a fake: whether the registry record is
 /// verified, and the confirmations it made.
+/// A rejection the fake made: application, reason, message and who.
+type FakeRejection = (String, Option<String>, Option<String>, String);
+
 struct FakeVoters {
     verified: bool,
     confirmed: Mutex<Vec<(String, String, String)>>,
-    rejected: Mutex<Vec<(String, Option<String>, Option<String>, String)>>,
+    rejected: Mutex<Vec<FakeRejection>>,
 }
 
 #[async_trait]
