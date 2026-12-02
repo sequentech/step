@@ -1382,7 +1382,8 @@ async fn an_area_voting_in_two_posts_needs_the_application_s_label() {
 #[tokio::test]
 async fn an_area_with_an_official_and_a_test_election_is_one_post() {
     for test_label in [None, Some("-TEST")] {
-        let w = world(&format!("official-test{}", test_label.unwrap_or(""))).await;
+        // An official label never ends in the TEST suffix itself.
+        let w = world(&format!("official-and-test-{}", test_label.is_some())).await;
         let who = caller("ofov", &[Permissions::APPLICATION_WRITE], &[&w.label]);
         w.rule(
             SigningAction::ApproveVoter,
