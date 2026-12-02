@@ -1288,9 +1288,9 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
         new ProviderConfigProperty(
             NO_MATCHING_VOTER_POLICY,
             "No matching voter",
-            "What an enrollment whose identity matches no voter of the census becomes: REJECT"
-                + " rejects it, PENDING_APPROVAL leaves it pending in the election event's"
-                + " Approvals, for an election manager to review.",
+            "No longer followed: the election event's approval matrix decides an enrollment"
+                + " that matches no voter of the census, and its rejection stands. Use REJECT;"
+                + " PENDING_APPROVAL is logged and ignored.",
             ProviderConfigProperty.LIST_TYPE,
             NoMatchingVoterPolicy.REJECT.name());
     noMatchingVoterPolicy.setOptions(

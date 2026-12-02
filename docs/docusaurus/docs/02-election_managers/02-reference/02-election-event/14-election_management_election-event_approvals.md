@@ -299,11 +299,13 @@ version 1 of the new election event. Earlier versions are not exported.
 ## Enrollments that match no voter
 
 An enrollment that matches **no voter of the registry** is decided by the approval matrix like any
-other, and its built-in rules reject it. An election event's realm can send it to review instead,
-whatever the matrix decides, with the `no-matching-voter-policy` setting of its census lookup
-(`lookup-and-update-user`) set to `PENDING_APPROVAL`: it then waits in the queue with the reason
-*no matching voter*. The COMELEC template does this. See
+other, and its built-in rules reject it automatically: the applicant sees the rejection and gets
+the rejection notice on their channel, as COMELEC's validation matrix (Annex B) requires. Only the
+matrix sends an enrollment to review. To review enrollments that match no voter, save a matrix
+whose **Otherwise** is *Pending* with the reason *no matching voter*. The census lookup's
+`no-matching-voter-policy` setting (`lookup-and-update-user`) no longer turns a rejection into a
+pending enrollment: `PENDING_APPROVAL` there is logged and ignored. See
 [Scanovate Identity Verification](../../../integrations/scanovate_identity_verification_guide.md#after-the-identity-verification).
 
-A voter who isn't in the registry yet has to be added to it before the enrollment can be approved;
-otherwise, reject it.
+A voter who isn't in the registry yet has to be added to it before a pending enrollment can be
+approved; otherwise, reject it.

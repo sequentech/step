@@ -9,7 +9,10 @@ import java.util.Arrays;
 public enum NoMatchingVoterPolicy {
   /** Rejected automatically. */
   REJECT,
-  /** Pending, for an election manager to review in the election event's Approvals. */
+  /**
+   * Formerly: pending, for an election manager to review. Windmill no longer follows it, since the
+   * approval matrix's rejection stands; it logs a warning instead.
+   */
   PENDING_APPROVAL;
 
   /** The configured policy, or {@link #REJECT} when unset or unknown. */
