@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 import type {Meta, StoryObj} from "@storybook/react-vite"
+import {decomposeColor, getContrastRatio} from "@mui/material"
 import {expect, fn, userEvent, within} from "storybook/test"
 import {PackageScheduleImport} from "./PackageScheduleImport"
 import {PackageScheduleMode, PackageScheduleRequest, PluginHost} from "../contracts"
@@ -91,13 +92,23 @@ const choosePackage = async (name: string) => {
     )
 }
 
+/** A colour as drawn over its background: MUI's greys are translucent black. */
+const drawn = (color: string, background: string): string => {
+    const values: number[] = decomposeColor(color).values
+    const base: number[] = decomposeColor(background).values
+    const alpha = values[3] ?? 1
+    const mix = (index: number) => Math.round(values[index] * alpha + base[index] * (1 - alpha))
+    return `rgb(${mix(0)}, ${mix(1)}, ${mix(2)})`
+}
+
 /**
  * A later revision updates the planned dates, removes what the package no
  * longer schedules and keeps the tasks people added.
  */
 export const LaterRevision: Story = {
     play: async ({args}) => {
-        const dialog = within(await within(document.body).findByRole("dialog"))
+        const element = await within(document.body).findByRole("dialog")
+        const dialog = within(element)
         await userEvent.type(dialog.getByRole("textbox", {name: "Project name"}), "Plan")
         await choosePackage("delivery.zip")
         const preview = dialog.getByRole("button", {name: "Preview"})
@@ -108,6 +119,23 @@ export const LaterRevision: Story = {
         await expect(dialog.getByText("Removed")).toBeVisible()
         await userEvent.click(dialog.getByRole("button", {name: "Import schedule"}))
         await expect(args.onImported).toHaveBeenCalledWith(update.project_id)
+        // While the import saves, the fields stay disabled, their help stays
+        // readable, and the long preview still scrolls by keyboard.
+        await expect(dialog.getByRole("textbox", {name: "Project name"})).toBeDisabled()
+        await expect(dialog.getByRole("combobox", {name: "Timezone"})).toBeDisabled()
+        const paper = getComputedStyle(element).backgroundColor
+        for (const help of [
+            "Used only when the package has no project yet.",
+            "Only needed when the schedule names more than one timezone.",
+        ]) {
+            const color = drawn(getComputedStyle(dialog.getByText(help)).color, paper)
+            await expect(getContrastRatio(color, paper)).toBeGreaterThanOrEqual(4.5)
+        }
+        const content = dialog.getByRole("region", {
+            name: "Plan a configuration package's schedule",
+        })
+        content.focus()
+        await expect(content).toHaveFocus()
         expect(requests.map(([, request]) => Object.keys(request).sort())).toEqual([
             ["applied_task_id", "document_id", "name", "timezone"],
             ["applied_task_id", "document_id", "name", "timezone"],
