@@ -531,6 +531,7 @@ const frenchTranslation: TranslationType = {
         driversLicense: "Permis de conduire",
         loading: "Chargement...",
         loadingDataProvider: "Chargement du fournisseur de données...",
+        loadingTenantLook: "Chargement...",
         tallySheetImport: {
             title: "Importations de procès-verbaux de dépouillement",
             subtitle:

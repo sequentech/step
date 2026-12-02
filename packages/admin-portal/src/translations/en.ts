@@ -1049,6 +1049,7 @@ const englishTranslation = {
         driversLicense: "Driver's License",
         loading: "Loading...",
         loadingDataProvider: "Loading data provider...",
+        loadingTenantLook: "Loading...",
         tallySheetImport: {
             title: "Tally sheet imports",
             subtitle:

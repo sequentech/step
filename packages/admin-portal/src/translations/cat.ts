@@ -526,6 +526,7 @@ const catalanTranslation: TranslationType = {
         driversLicense: "Permís de conduir",
         loading: "Carregant...",
         loadingDataProvider: "Carregant proveïdor de dades...",
+        loadingTenantLook: "Carregant...",
         tallySheetImport: {
             title: "Importacions d'actes d'escrutini",
             subtitle:
