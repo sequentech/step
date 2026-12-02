@@ -111,7 +111,7 @@ test.describe("a configuration manager", () => {
             [
                 enrollment,
                 enrollmentLabel,
-                "In the Approvals tab, this approves the application and issues the voter’s credentials.",
+                "In the Approvals tab, this approves the application and issues the voter’s credentials, or rejects it and tells the applicant.",
             ],
             [
                 manual,
