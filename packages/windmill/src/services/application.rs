@@ -562,18 +562,6 @@ fn rule_fields(
         .collect()
 }
 
-/// Whether the realm's census lookup asked to review an enrollment the
-/// approval matrix rejected as matching no voter. That request is no longer
-/// followed: a matrix rejection is never turned into a pending application.
-fn ignores_no_matching_voter_policy(
-    record: &DecisionRecord,
-    policy: Option<&NoMatchingVoterPolicy>,
-) -> bool {
-    record.decision == ApplicationStatus::REJECTED
-        && record.reason == Some(ApplicationRejectReason::NO_VOTER)
-        && policy == Some(&NoMatchingVoterPolicy::PENDING_APPROVAL)
-}
-
 /// Decides the enrollment with the approval matrix from the registry voters
 /// the lookup returned.
 #[instrument(err, skip_all)]
@@ -621,17 +609,17 @@ fn automatic_verification(
     let evaluation = evaluate(matrix, identity, valid_id, candidates);
     let record = evaluation.record;
 
-    // The approval matrix decides, and its rejection stands (COMELEC Annex B):
-    // only the matrix sends an enrollment to review. A realm still asking to
-    // review identities that match no voter is logged and not followed; an
-    // event that wants them reviewed says so in its matrix.
-    if ignores_no_matching_voter_policy(&record, annotations.no_matching_voter_policy.as_ref()) {
-        warn!(
-            "no-matching-voter-policy PENDING_APPROVAL is not followed: the approval matrix \
-             rejected the enrollment as NO_VOTER"
-        );
-    }
-    let status = record.decision.clone();
+    // An identity that matches no voter of the census goes to review, if the
+    // realm asks for it, instead of being rejected. The record keeps what the
+    // approval matrix decided.
+    let no_voter_to_review = record.decision == ApplicationStatus::REJECTED
+        && record.reason == Some(ApplicationRejectReason::NO_VOTER)
+        && annotations.no_matching_voter_policy == Some(NoMatchingVoterPolicy::PENDING_APPROVAL);
+    let status = if no_voter_to_review {
+        ApplicationStatus::PENDING
+    } else {
+        record.decision.clone()
+    };
     info!(
         "Approval matrix version {} decided {} with rule {:?}",
         record.matrix_version, record.decision, record.rule
@@ -2777,33 +2765,11 @@ mod tests {
         );
     }
 
+    /// COMELEC Annex B: with REJECT (the OVCS preset's value) or no policy,
+    /// a matrix rejection is disapproved automatically (meta#15553).
     #[test]
     fn test_no_matching_voter_is_rejected_by_default() {
-        let (result, decision) = automatic_verification(
-            vec![],
-            &census_matrix(),
-            &census_annotations(None),
-            &HashMap::new(),
-        )
-        .unwrap();
-        assert_eq!(decision.decision, ApplicationStatus::REJECTED);
-        assert_eq!(result.application_status, ApplicationStatus::REJECTED);
-        assert_eq!(result.application_type, ApplicationType::AUTOMATIC);
-        assert_eq!(
-            result.rejection_reason,
-            Some(ApplicationRejectReason::NO_VOTER)
-        );
-    }
-
-    /// COMELEC Annex B: a matrix rejection is disapproved automatically,
-    /// whatever the realm's `no-matching-voter-policy` says (meta#15547).
-    #[test]
-    fn test_no_matching_voter_stays_rejected_whatever_the_policy() {
-        for policy in [
-            None,
-            Some(NoMatchingVoterPolicy::REJECT),
-            Some(NoMatchingVoterPolicy::PENDING_APPROVAL),
-        ] {
+        for policy in [None, Some(NoMatchingVoterPolicy::REJECT)] {
             let (result, decision) = automatic_verification(
                 vec![],
                 &census_matrix(),
@@ -2812,7 +2778,6 @@ mod tests {
             )
             .unwrap();
             assert_eq!(decision.decision, ApplicationStatus::REJECTED, "{policy:?}");
-            assert_eq!(decision.reason, Some(ApplicationRejectReason::NO_VOTER));
             assert_eq!(result.application_status, ApplicationStatus::REJECTED);
             assert_eq!(result.application_type, ApplicationType::AUTOMATIC);
             assert_eq!(
@@ -2824,17 +2789,16 @@ mod tests {
     }
 
     /// The rc.46 report: every compared field differs from the registry
-    /// voter, the matrix rejects as NO_VOTER, and a PENDING_APPROVAL realm
-    /// used to turn that into a pending application.
+    /// voter and the matrix rejects as NO_VOTER; with REJECT it stays so.
     #[test]
-    fn test_every_field_differing_is_rejected_with_a_pending_approval_policy() {
+    fn test_every_field_differing_is_rejected_with_the_reject_policy() {
         let mut applicant = census_applicant("1999-09-09");
         applicant.insert("firstName".to_string(), "Juan".to_string());
         applicant.insert("lastName".to_string(), "Cruz".to_string());
         let (result, decision) = automatic_verification(
             vec![census_voter()],
             &census_matrix(),
-            &census_annotations(Some(NoMatchingVoterPolicy::PENDING_APPROVAL)),
+            &census_annotations(Some(NoMatchingVoterPolicy::REJECT)),
             &applicant,
         )
         .unwrap();
@@ -2843,20 +2807,12 @@ mod tests {
         assert_eq!(result.application_status, ApplicationStatus::REJECTED);
         assert_eq!(result.application_type, ApplicationType::AUTOMATIC);
         assert_eq!(result.mismatches, Some(3));
-        assert!(ignores_no_matching_voter_policy(
-            &decision,
-            Some(&NoMatchingVoterPolicy::PENDING_APPROVAL)
-        ));
-        assert!(!ignores_no_matching_voter_policy(
-            &decision,
-            Some(&NoMatchingVoterPolicy::REJECT)
-        ));
     }
 
-    /// What the matrix itself sends to review still goes there: a near miss
-    /// and an identity entered by hand, which the system can't validate.
+    /// What the matrix itself sends to review still goes there with REJECT:
+    /// a near miss and an identity entered by hand.
     #[test]
-    fn test_matrix_reviews_stay_pending_without_any_policy() {
+    fn test_matrix_reviews_stay_pending_with_the_reject_policy() {
         let (near_miss, _) = automatic_verification(
             vec![census_voter()],
             &census_matrix(),
@@ -2882,6 +2838,27 @@ mod tests {
             decision.reason,
             Some(ApplicationRejectReason::IDENTITY_NOT_VERIFIED)
         );
+    }
+
+    #[test]
+    fn test_no_matching_voter_goes_to_approval_with_its_policy() {
+        let (result, decision) = automatic_verification(
+            vec![],
+            &census_matrix(),
+            &census_annotations(Some(NoMatchingVoterPolicy::PENDING_APPROVAL)),
+            &HashMap::new(),
+        )
+        .unwrap();
+        // The record keeps what the approval matrix decided.
+        assert_eq!(decision.decision, ApplicationStatus::REJECTED);
+        assert_eq!(decision.reason, Some(ApplicationRejectReason::NO_VOTER));
+        assert_eq!(result.application_status, ApplicationStatus::PENDING);
+        assert_eq!(result.application_type, ApplicationType::MANUAL);
+        assert_eq!(
+            result.rejection_reason,
+            Some(ApplicationRejectReason::NO_VOTER)
+        );
+        assert_eq!(result.user_id, None);
     }
 
     #[test]

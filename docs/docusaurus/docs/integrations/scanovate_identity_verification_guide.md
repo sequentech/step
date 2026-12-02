@@ -453,18 +453,18 @@ Keycloak falls back to its built-in theme for the whole realm.
 Once the voter confirms the details from their ID, the registration flow of
 the COMELEC template looks them up in the census (`lookup-and-update-user`),
 by the names and date of birth read from the document, which the Scanovate
-step stores in place of what the voter typed. The election event's approval
-matrix then decides the enrollment. An enrollment that matches no voter of the
-census is rejected automatically (`no-matching-voter`), and the voter gets the
-rejection notice, as COMELEC's validation matrix (Annex B) requires; only a
-matrix rule sends an enrollment to an election manager's review.
+step stores in place of what the voter typed. The step's
+`no-matching-voter-policy` decides what an enrollment that matches no voter
+becomes:
 
-The step's `no-matching-voter-policy` used to send such an enrollment to review
-with `PENDING_APPROVAL`. Windmill no longer follows it: a matrix rejection
-always stands, and a realm that still sets it logs a warning. The COMELEC
-template and the sample election event use `REJECT`. To review enrollments that
-match no voter, save a matrix whose Otherwise is Pending, reason `NO_VOTER`.
+| Value | Enrollment that matches no voter of the census |
+| --- | --- |
+| `REJECT` (default) | Rejected automatically (`no-matching-voter`). |
+| `PENDING_APPROVAL` | Pending in the election event's **Approvals**, with the same reason, for an election manager to review. The voter sees that their enrollment needs a manual verification. |
 
+The COMELEC template and the sample election event use `REJECT`: COMELEC's
+validation matrix (Annex B) disapproves such an applicant automatically, with
+notice, and keeps manual review for applicants the system can't validate.
 Approving a pending enrollment links it to a voter of the census, so a voter
 missing from it is added to the census first.
 

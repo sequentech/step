@@ -83,9 +83,8 @@ pub enum NoMatchingVoterPolicy {
     /// Rejected automatically.
     #[default]
     REJECT,
-    /// Formerly: pending, for an election manager to review. No longer
-    /// followed: the approval matrix's rejection stands (COMELEC Annex B),
-    /// and the request is logged.
+    /// Pending, for an election manager to review in the election event's
+    /// Approvals.
     PENDING_APPROVAL,
 }
 
