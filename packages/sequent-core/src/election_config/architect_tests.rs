@@ -4077,7 +4077,7 @@ fn the_delivery_is_a_zip_that_is_not_importable_holding_one_that_is() {
         .expect("the delivery should be a readable zip");
 
     let names: Vec<String> = (0..outer.len())
-        .map(|at| outer.by_index(at).unwrap().name().to_string())
+        .map(|at| outer.by_index(at).unwrap().name().unwrap().to_string())
         .collect();
 
     assert!(
@@ -4112,7 +4112,15 @@ fn the_delivery_is_a_zip_that_is_not_importable_holding_one_that_is() {
     let inner = zip::ZipArchive::new(std::io::Cursor::new(&nested))
         .expect("the nested member should itself be a zip");
     let inner_names: Vec<String> = (0..inner.len())
-        .map(|at| inner.clone().by_index(at).unwrap().name().to_string())
+        .map(|at| {
+            inner
+                .clone()
+                .by_index(at)
+                .unwrap()
+                .name()
+                .unwrap()
+                .to_string()
+        })
         .collect();
     assert!(
         inner_names.iter().any(|name| name.ends_with(".json")),

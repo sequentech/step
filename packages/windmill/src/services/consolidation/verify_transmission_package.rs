@@ -570,12 +570,17 @@ fn read_member(
     Ok(bytes)
 }
 
-fn file_names(archive: &ZipArchive<Cursor<&[u8]>>) -> Vec<String> {
-    archive
-        .file_names()
-        .filter(|name| !name.ends_with('/'))
-        .map(str::to_string)
-        .collect()
+fn file_names(
+    archive: &ZipArchive<Cursor<&[u8]>>,
+) -> std::result::Result<Vec<String>, TransmissionRefusal> {
+    let mut names = Vec::new();
+    for name in archive.file_names() {
+        let name = name.map_err(|error| unreadable(format!("bad entry name: {error}")))?;
+        if !name.ends_with('/') {
+            names.push(name.into_owned());
+        }
+    }
+    Ok(names)
 }
 
 fn base_name(path: &str) -> &str {
@@ -613,7 +618,7 @@ fn destinations(names: &[String]) -> Vec<(String, String)> {
 
 fn read_sealed_returns(er_zip: &[u8]) -> std::result::Result<SealedReturns, TransmissionRefusal> {
     let mut archive = open_zip(er_zip)?;
-    let names = file_names(&archive);
+    let names = file_names(&archive)?;
     let json_name = single_er_file(&names, JSON_EXTENSION)
         .ok_or_else(|| unreadable("the returns' package has no single er_*.json"))?;
     let exz_name = single_er_file(&names, EXZ_EXTENSION)
@@ -668,7 +673,7 @@ fn open_package(
     options: &VerifyOptions,
 ) -> std::result::Result<OpenedPackage, TransmissionRefusal> {
     let mut archive = open_zip(package)?;
-    let names = file_names(&archive);
+    let names = file_names(&archive)?;
     let found = destinations(&names);
     if found.is_empty() {
         if single_er_file(&names, JSON_EXTENSION).is_none() {

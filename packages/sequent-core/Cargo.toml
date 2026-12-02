@@ -121,7 +121,6 @@ rand = { package="rand", version = "=0.8" }
 # for lambda/openwhisk
 async-trait = { version = "0.1", optional = true }
 
-printpdf = { version = "0.8", optional = true }
 kuchiki = { version = "0.8", optional = true }
 
 # sqlite
@@ -130,7 +129,7 @@ csv = "1.3.0"
 
 # reading authoring spreadsheets; optional so front ends with no workbook to read
 # do not carry it into their WASM bundle
-calamine = { version = "0.36", features = ["dates"], optional = true }
+calamine = { version = "0.38", features = ["dates"], optional = true }
 # Opening a workbook saved with a password (AES, and the XML that says how its
 # key was derived). Both are already in the workspace lock.
 aes = { version = "0.8", features = ["zeroize"], optional = true }
@@ -162,7 +161,7 @@ hmac = { version = "0.12", optional = true }
 # default-features = false is load-bearing: the default set pulls bzip2, zstd and
 # lzma, all of which are C libraries with no wasm32 target, and this module has to
 # compile for a browser. Deflate is the only method an import archive uses.
-zip = { version = "2.1", default-features = false, features = ["deflate"], optional = true }
+zip = { version = "9.0.5", default-features = false, features = ["deflate"], optional = true }
 
 # Monitoring dashboard configuration is authored as YAML and edited in the
 # Admin Portal, so the same parser runs on the server and in the browser.
@@ -186,8 +185,8 @@ zeroize = { version = "1.8", optional = true }
 
 
 # WASM plugin management
-wasmtime = {version = "44.0.3", optional = true}
-wasmtime-wasi = {version = "44.0.3", optional = true}
+wasmtime = {version = "48.0.10", optional = true}
+wasmtime-wasi = {version = "48.0.10", optional = true}
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 # A test PKI for the package checks: roots, issuers, signers and revocation lists.
