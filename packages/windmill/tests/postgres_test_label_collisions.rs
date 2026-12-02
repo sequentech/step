@@ -11,7 +11,7 @@ mod schema;
 use deadpool_postgres::Transaction;
 use serde_json::{json, Value};
 use uuid::Uuid;
-use windmill::postgres::election::get_test_label_collisions;
+use windmill::postgres::election::{get_label_holders, LabelHolder};
 
 async fn new_tenant(tx: &Transaction<'_>) -> Uuid {
     let tenant = Uuid::new_v4();
@@ -88,7 +88,8 @@ async fn existing_records_outside_the_twins_scope_are_collisions() {
     ]);
     let tenant_id = tenant.to_string();
     let own_events = vec![own.to_string()];
-    let collisions = get_test_label_collisions(&tx, &tenant_id, &wanted, &own_events)
+    let not_twins = LabelHolder::NotTestTwin;
+    let collisions = get_label_holders(&tx, &tenant_id, &wanted, &own_events, not_twins)
         .await
         .unwrap();
     let other = other.to_string();
@@ -102,9 +103,45 @@ async fn existing_records_outside_the_twins_scope_are_collisions() {
         ]
     );
     // A package without labelled twins checks nothing.
-    let none = get_test_label_collisions(&tx, &tenant_id, &[], &[])
+    let none = get_label_holders(&tx, &tenant_id, &[], &[], not_twins)
         .await
         .unwrap();
     assert!(none.is_empty());
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_existing_twins_test_label_is_held_against_official_elections() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let tenant = new_tenant(&tx).await;
+    let own = new_event(&tx, &tenant).await;
+    let other = new_event(&tx, &tenant).await;
+    // Another event's twin already carries the TEST label.
+    let twin = json!({"test_copy_of": "e1"});
+    election(&tx, &tenant, &other, "BANGKOK-TEST", twin.clone()).await;
+    // A legacy official election of the same name is no twin.
+    election(&tx, &tenant, &other, "PARIS-TEST", json!({})).await;
+    // The package's own events are replaced by the import.
+    election(&tx, &tenant, &own, "MELBOURNE-TEST", twin.clone()).await;
+    // Another tenant's twins are never seen.
+    let elsewhere = new_tenant(&tx).await;
+    let foreign = new_event(&tx, &elsewhere).await;
+    election(&tx, &elsewhere, &foreign, "TOKYO-TEST", twin).await;
+
+    let wanted = labels(&[
+        "BANGKOK-TEST",
+        "MELBOURNE-TEST",
+        "PARIS-TEST",
+        "TOKYO-TEST",
+    ]);
+    let tenant_id = tenant.to_string();
+    let own_events = vec![own.to_string()];
+    let twins = LabelHolder::TestTwin;
+    let held = get_label_holders(&tx, &tenant_id, &wanted, &own_events, twins)
+        .await
+        .unwrap();
+    let other = other.to_string();
+    assert_eq!(held, vec![("BANGKOK-TEST".to_string(), other)]);
     tx.rollback().await.unwrap();
 }

@@ -1655,6 +1655,38 @@ fn a_reserved_test_label_on_an_incoming_non_twin_is_a_blocker() {
 }
 
 #[test]
+fn only_official_test_labels_are_checked_against_existing_twins() {
+    let elections = [
+        labelled_election("e1", json!({}), Some("BANGKOK")),
+        labelled_election("e2", json!({}), Some("PARIS-TEST")),
+        labelled_election("e3", json!({}), Some("PARIS-TEST")),
+        twin_of("e1", Some("BANGKOK-TEST")),
+        labelled_election("e4", json!({}), None),
+    ];
+    // An official-only package is checked too.
+    assert_eq!(
+        official_test_labels(&elections[..3]),
+        vec!["PARIS-TEST".to_string()]
+    );
+    // The twins' own labels are never official ones.
+    assert_eq!(
+        official_test_labels(&elections),
+        vec!["PARIS-TEST".to_string()]
+    );
+    assert!(official_test_labels(&elections[..1]).is_empty());
+}
+
+#[test]
+fn an_official_label_an_existing_twin_carries_is_a_blocker() {
+    assert!(official_label_collision_problems(&[]).is_empty());
+    let collision = ("PARIS-TEST".to_string(), "event-b".to_string());
+    let problems = official_label_collision_problems(&[collision]);
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].contains("'PARIS-TEST'"), "{}", problems[0]);
+    assert!(problems[0].contains("event-b"), "{}", problems[0]);
+}
+
+#[test]
 fn twins_alone_and_legacy_plain_labels_keep_their_scope() {
     let paired = [
         labelled_election("e1", json!({}), Some("BANGKOK")),

@@ -1038,19 +1038,29 @@ pub async fn get_display_voting_closes(
         .collect()
 }
 
+/// Which elections that carry a label are read: the ERT test twins, or the
+/// elections that are not twins. Which stored row is a twin is read by
+/// `election_event_status::is_test_copy_annotations`, the same reading the
+/// package's elections get, never by a second one in SQL.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LabelHolder {
+    TestTwin,
+    NotTestTwin,
+}
+
 /// The `(permission label, event id)` pairs of the elections of `tenant_id`,
-/// outside `own_event_ids`, that already carry one of `labels` and are not ERT
-/// test twins. Permission labels are tenant-wide: an administrator holding a
-/// label sees every election that carries it, so a package's test twins may
-/// share a label only with other test twins. Which stored row is a twin is
-/// read by `election_event_status::is_test_copy_annotations`, the same
-/// reading the package's elections get, never by a second one in SQL.
+/// outside `own_event_ids`, that already carry one of `labels` and are
+/// `holder`s. Permission labels are tenant-wide: an administrator holding a
+/// label sees every election that carries it, so a TEST label is shared
+/// only among test twins, and an official election never takes one a twin
+/// already carries (meta#15555).
 #[instrument(skip(hasura_transaction), err)]
-pub async fn get_test_label_collisions(
+pub async fn get_label_holders(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     labels: &[String],
     own_event_ids: &[String],
+    holder: LabelHolder,
 ) -> Result<Vec<(String, String)>> {
     if labels.is_empty() {
         return Ok(Vec::new());
@@ -1066,15 +1076,20 @@ pub async fn get_test_label_collisions(
             &[&tenant, &labels, &own_event_ids],
         )
         .await
-        .context("reading the tenant's elections that carry the test twins' labels")?;
-    let mut collisions = std::collections::BTreeSet::new();
+        .context("reading the tenant's elections that carry the package's labels")?;
+    let mut holders = std::collections::BTreeSet::new();
     for row in rows {
         let annotations: Option<Value> = row.try_get(2)?;
-        if !is_test_copy_annotations(annotations.as_ref()) {
+        let twin = is_test_copy_annotations(annotations.as_ref());
+        let wanted = match holder {
+            LabelHolder::TestTwin => twin,
+            LabelHolder::NotTestTwin => !twin,
+        };
+        if wanted {
             let label: String = row.try_get(0)?;
             let event: String = row.try_get(1)?;
-            collisions.insert((label, event));
+            holders.insert((label, event));
         }
     }
-    Ok(collisions.into_iter().collect())
+    Ok(holders.into_iter().collect())
 }

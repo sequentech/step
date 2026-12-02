@@ -1114,6 +1114,42 @@ pub fn test_label_collision_problems(collisions: &[(String, String)]) -> Vec<Str
         .collect()
 }
 
+/// The TEST labels the package's elections that are not test twins carry,
+/// each once: a legacy official label that ends in `-TEST`
+/// (`post_scope::TEST_LABEL_SUFFIX`). Only these can meet a test twin's
+/// reserved label in the tenant; every other official label is never
+/// checked, so a legacy official label keeps importing as before.
+pub fn official_test_labels(
+    elections: &[sequent_core::types::hasura::core::Election],
+) -> Vec<String> {
+    elections
+        .iter()
+        .filter(|election| !crate::services::election_event_status::is_test_copy(election))
+        .filter_map(|election| election.permission_label.as_deref())
+        .filter(|label| label.ends_with(TEST_LABEL_SUFFIX))
+        .map(str::to_string)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+/// A blocker for each label of the package's elections that are not test
+/// twins that a test twin of another event already carries in the tenant:
+/// labels are tenant-wide, so the official election would join that twin's
+/// TEST scope, and every administrator assigned it would see the election.
+pub fn official_label_collision_problems(collisions: &[(String, String)]) -> Vec<String> {
+    collisions
+        .iter()
+        .map(|(label, event)| {
+            format!(
+                "the permission label '{label}' of this package's official elections is \
+                 already the TEST label of an ERT test election in event {event}; labels are \
+                 tenant-wide, so relabel one of them before applying"
+            )
+        })
+        .collect()
+}
+
 /// The usernames of the event zip's census, read the way the importer would
 /// find it. More than one census file, or one that is not CSV, is ambiguous
 /// and refused rather than guessed.
