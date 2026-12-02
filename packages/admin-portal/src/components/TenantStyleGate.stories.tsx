@@ -43,7 +43,7 @@ function Fixture({tenantAnswers}: Scenario) {
  */
 function tenantLoader(canvas: ReturnType<typeof within>) {
     const label = i18n.t("loadingTenantLook")
-    const regions = canvas.queryAllByRole("status")
+    const regions: HTMLElement[] = canvas.queryAllByRole("status")
     return regions.find((region) => within(region).queryByText(label) !== null)
 }
 
