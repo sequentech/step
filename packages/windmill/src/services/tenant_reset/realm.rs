@@ -1080,11 +1080,41 @@ pub async fn event_realms(client: &PubKeycloakAdmin, tenant_id: &str) -> Result<
         return Err(anyhow!("GET realms: HTTP {status}"));
     }
     let realms: Vec<Value> = response.json().await?;
-    Ok(realms
-        .iter()
-        .filter_map(|r| str_field(r, "realm"))
+    Ok(tenant_event_realms(
+        realms.iter().filter_map(|r| str_field(r, "realm")),
+        tenant_id,
+    ))
+}
+
+/// Of the realm names `names`, the election event realms of `tenant_id`, by
+/// `parse_realm`: whatever the database says, so an event realm whose event
+/// row was never written (an import that stopped part-way) is one too.
+/// Another tenant's realms, the tenant realm and malformed names are not.
+pub fn tenant_event_realms(
+    names: impl IntoIterator<Item = String>,
+    tenant_id: &str,
+) -> Vec<String> {
+    names
+        .into_iter()
         .filter(|name| matches!(parse_realm(name), Some((tenant, Some(_))) if tenant == tenant_id))
-        .collect())
+        .collect()
+}
+
+/// Of the tenant's event realms `realms`, those whose election event is not
+/// in `events`: left by an import that stopped part-way.
+pub fn orphan_event_realms(
+    realms: &[String],
+    tenant_id: &str,
+    events: &BTreeSet<String>,
+) -> Vec<String> {
+    realms
+        .iter()
+        .filter(|name| match parse_realm(name) {
+            Some((tenant, Some(event))) => tenant == tenant_id && !events.contains(&event),
+            _ => false,
+        })
+        .cloned()
+        .collect()
 }
 
 #[cfg(test)]
@@ -1093,6 +1123,60 @@ mod tests {
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    const TENANT: &str = "11111111-1111-4111-8111-111111111111";
+
+    fn event_realm(tenant: &str, event: &str) -> String {
+        format!("tenant-{tenant}-event-{event}")
+    }
+
+    #[test]
+    fn a_part_way_imports_realms_are_the_tenants_and_no_one_elses() {
+        // The tenant's three event realms: the official event's and the
+        // final-test's realms were created by an import that stopped before
+        // their events; the third belongs to an event that exists.
+        let official = event_realm(TENANT, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+        let final_test = event_realm(TENANT, "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");
+        let existing = event_realm(TENANT, "cccccccc-cccc-4ccc-8ccc-cccccccccccc");
+        // A tenant whose id starts like this one's, another tenant, the
+        // tenant realm, master and malformed names.
+        let longer = event_realm(
+            &format!("{TENANT}-1"),
+            "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+        );
+        let other = event_realm(
+            "99999999-9999-4999-8999-999999999999",
+            "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+        );
+        let names = vec![
+            "master".to_string(),
+            format!("tenant-{TENANT}"),
+            official.clone(),
+            longer,
+            other,
+            final_test.clone(),
+            existing.clone(),
+            format!("tenant-{TENANT}-event-"),
+            format!("tenant--event-{TENANT}"),
+        ];
+        let realms = tenant_event_realms(names, TENANT);
+        assert_eq!(
+            realms,
+            vec![official.clone(), final_test.clone(), existing.clone()]
+        );
+        let events = BTreeSet::from(["cccccccc-cccc-4ccc-8ccc-cccccccccccc".to_string()]);
+        assert_eq!(
+            orphan_event_realms(&realms, TENANT, &events),
+            vec![official, final_test]
+        );
+        // Another tenant's realm is never an orphan of this one, even when
+        // handed in.
+        let foreign = vec![event_realm(
+            "99999999-9999-4999-8999-999999999999",
+            "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+        )];
+        assert!(orphan_event_realms(&foreign, TENANT, &BTreeSet::new()).is_empty());
     }
 
     #[test]

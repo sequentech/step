@@ -449,6 +449,27 @@ pub async fn has_imported(tx: &Transaction<'_>, tenant_id: &str) -> Result<bool>
         .get(0))
 }
 
+/// The tenant's configuration package runs in Apply mode, whatever their
+/// outcome, oldest first. One that stopped part-way records no package and
+/// may have written no election event, yet what it did write (event realms,
+/// trustees, accounts) is the tenant's to reset.
+pub async fn apply_runs(tx: &Transaction<'_>, tenant_id: &str) -> Result<Vec<String>> {
+    let tenant = parse_uuid_v4(tenant_id)?;
+    Ok(tx
+        .query(
+            "SELECT id::text FROM sequent_backend.tasks_execution \
+             WHERE tenant_id = $1 AND type = 'APPLY_CONFIGURATION_PACKAGE' \
+               AND annotations -> 'application' ->> 'mode' = 'apply' \
+             ORDER BY created_at, id",
+            &[&tenant],
+        )
+        .await
+        .context("Error reading the tenant's Apply runs")?
+        .iter()
+        .map(|row| row.get(0))
+        .collect())
+}
+
 /// Stores `baseline` unless the tenant already has one. Returns whether it
 /// was stored.
 pub async fn save_baseline(

@@ -281,6 +281,10 @@ const spanishTranslation: TranslationType = {
                     trustBlocked: {
                         title: "La importación no está disponible",
                         help: "La lista de firmantes no permite actualmente importaciones para esta organización. La lista de firmantes muestra lo que falta.",
+                        helpNoRoster:
+                            "Esta organización no tiene ninguna lista de firmantes activa: una organización nueva no la tiene y un restablecimiento la elimina. Activa la lista en Confianza de firma y después importa el paquete.",
+                        helpNoRosterLocked:
+                            "Esta organización no tiene ninguna lista de firmantes activa: una organización nueva no la tiene y un restablecimiento la elimina. Un administrador del grupo admin de esta organización debe activarla en Confianza de firma antes de importar un paquete.",
                     },
                     choose: {
                         title: "Sube un paquete para previsualizarlo",

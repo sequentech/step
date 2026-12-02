@@ -90,6 +90,7 @@ import {
     readRecovery,
     readRunIdentity,
     runStages,
+    trustBlockedHelp,
     type CurrentTrust,
     type Recovery,
 } from "./packageOverview"
@@ -1552,6 +1553,15 @@ const SettingsConfigurationPackageForScope: React.FC<{
 
             <PackageStatusHeader
                 phase={phase}
+                helpKey={
+                    phase === "trustBlocked"
+                        ? trustBlockedHelp(
+                              trustBlock,
+                              roster.status?.generation,
+                              !!roster.status?.can_manage
+                          )
+                        : undefined
+                }
                 trust={trustSummary}
                 // The roster panel carries this id while Signing trust is open.
                 trustTextId={
