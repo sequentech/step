@@ -1106,10 +1106,31 @@ async fn windows(tx: &Transaction<'_>, post: Uuid) -> Value {
     election["status"]["lifecycle_windows"].clone()
 }
 
+/// Seeds a Post's `status` as a preexisting state (even one the server would
+/// never write). The database refuses an untrusted change of the voting
+/// status, so only this write is trusted: the transaction's previous setting
+/// comes back after it, and the code under test runs as it would in production.
 async fn set_status(tx: &Transaction<'_>, post: Uuid, status: Value) {
+    let previous: Option<String> = tx
+        .query_one(
+            "SELECT current_setting('sequent.trusted_write', true) AS previous",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    windmill::postgres::trusted_write::trusted_write(tx)
+        .await
+        .unwrap();
     tx.execute(
         "UPDATE sequent_backend.election SET status = $2 WHERE id = $1",
         &[&post, &status],
+    )
+    .await
+    .unwrap();
+    tx.execute(
+        "SELECT set_config('sequent.trusted_write', $1, true)",
+        &[&previous.unwrap_or_default()],
     )
     .await
     .unwrap();
