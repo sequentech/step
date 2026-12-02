@@ -2100,3 +2100,131 @@ async fn after_the_ceremony_a_regenerated_post_publication_needs_its_own_publish
         .unwrap();
     assert!(row.get::<_, bool>(0) && row.get::<_, bool>(1));
 }
+
+/// Design Publish's real entry point on an event a direct HSM path governs
+/// (its action scope, which this build cannot verify): refused whether
+/// Publish's rule is off or required, and no request is left waiting. The
+/// same event without that scope keeps the ordinary policy: off runs now,
+/// required waits for signatures. Synthetic: only the optional schema
+/// boundary is substituted, in a rolled-back transaction of the test
+/// binary's private database.
+#[cfg(not(feature = "comelec-demo-direct-hsm"))]
+#[tokio::test]
+async fn design_publish_on_a_direct_hsm_event_is_refused_whatever_publishs_rule() {
+    use sequent_core::ballot::{Enrollment, LockedDown};
+    use sequent_core::signing::{RequesterSigning, SigningAction};
+    use sequent_core::types::permissions::Permissions;
+    use signing::{caller, world_in};
+    use windmill::services::signing::actions::design::gate_design_publication;
+    use windmill::services::signing::guard::GuardOutcome;
+
+    let w = world_in(schema::isolated_pool().await, "design-direct").await;
+    let ids = FixtureIds {
+        tenant: w.tenant,
+        event: w.event,
+        election: w.post,
+        area: w.area,
+    };
+    let publication = {
+        let mut client = w.pool.get().await.unwrap();
+        let tx = client.transaction().await.unwrap();
+        let (content, publication) = content_with_algorithm(
+            &tx,
+            ids,
+            DesignDigestAlgorithm::V2,
+            |style| {
+                let presentation = style
+                    .election_event_presentation
+                    .get_or_insert_with(Default::default);
+                presentation.enrollment = Some(Enrollment::ENABLED);
+                presentation.locked_down = Some(LockedDown::LOCKED_DOWN);
+            },
+            false,
+        )
+        .await;
+        windmill::postgres::trusted_write(&tx).await.unwrap();
+        tx.execute(
+            "UPDATE sequent_backend.ballot_publication SET election_ids = ARRAY[$2]::uuid[] WHERE id = $1",
+            &[&publication, &w.post],
+        )
+        .await
+        .unwrap();
+        imported_manifest(&tx, ids, 1, content).await;
+        tx.commit().await.unwrap();
+        publication
+    };
+    let publisher = caller(
+        "board-member",
+        &[Permissions::PUBLISH_ELECTION_WRITE],
+        &[w.label.as_str()],
+    );
+    let (t, e) = (w.tenant.to_string(), w.event.to_string());
+
+    // Publish's rule off (the default), then required.
+    for required in [false, true] {
+        if required {
+            w.rule(
+                SigningAction::ApproveConfiguration,
+                2,
+                RequesterSigning::Allowed,
+                None,
+            )
+            .await;
+        }
+        for direct in [false, true] {
+            let mut client = w.pool.get().await.unwrap();
+            let tx = client.transaction().await.unwrap();
+            // Same exclusive lock used by installation; the DDL is rolled back.
+            tx.query_one(
+                "SELECT pg_advisory_xact_lock(hashtextextended('operational-signing-policy:deployment',0))",
+                &[],
+            )
+            .await
+            .unwrap();
+            if direct {
+                tx.batch_execute(&format!(
+                    "CREATE SCHEMA felix3_initialize_direct;
+                     CREATE TABLE felix3_initialize_direct.action_installation (id uuid);
+                     CREATE FUNCTION felix3_initialize_direct.action_scope(uuid,uuid)
+                     RETURNS TABLE(post_id uuid, publication_id uuid, installation_id uuid)
+                     LANGUAGE sql STABLE AS $$ SELECT '{post}'::uuid, '{publication}'::uuid,
+                     '{installation}'::uuid WHERE $1='{t}'::uuid AND $2='{e}'::uuid $$",
+                    post = w.post,
+                    installation = Uuid::new_v4(),
+                ))
+                .await
+                .unwrap();
+            }
+            let outcome =
+                gate_design_publication(&tx, &publisher, &t, &e, &publication.to_string()).await;
+            let requests: i64 = tx
+                .query_one(
+                    "SELECT count(*) FROM sequent_backend.signing_request
+                     WHERE tenant_id = $1 AND election_event_id = $2",
+                    &[&w.tenant, &w.event],
+                )
+                .await
+                .unwrap()
+                .get(0);
+            match (direct, required) {
+                (true, _) => {
+                    assert!(outcome.is_err(), "required {required}: {outcome:?}");
+                    assert_eq!(requests, 0, "required {required}");
+                }
+                (false, false) => {
+                    assert!(matches!(outcome, Ok(GuardOutcome::Proceed)), "{outcome:?}");
+                    assert_eq!(requests, 0);
+                }
+                (false, true) => {
+                    assert!(
+                        matches!(outcome, Ok(GuardOutcome::SigningRequired(_))),
+                        "{outcome:?}"
+                    );
+                    assert_eq!(requests, 1);
+                }
+            }
+            assert_eq!(design_row(&tx, publication).await.0, None);
+            tx.rollback().await.unwrap();
+        }
+    }
+}
