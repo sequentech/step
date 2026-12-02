@@ -726,6 +726,17 @@ pub struct DesignPublishBallotOutput {
     signing_request: Option<SigningRequestSummary>,
 }
 
+/// Design Publish's answer when the database or an unexpected error stops
+/// it: logged here, never sent to the caller.
+fn design_publish_failed(error: impl std::fmt::Debug) -> JsonError {
+    tracing::error!("Design Publish could not be completed: {error:?}");
+    ErrorResponse::new(
+        Status::InternalServerError,
+        "Design Publish could not be completed.",
+        ErrorCode::InternalServerError,
+    )
+}
+
 /// Design Publish: records a generated publication as the event's signed
 /// design before the keys ceremony, **not for voting**.
 ///
@@ -753,13 +764,6 @@ pub async fn design_publish_ballot(
     let input = body.into_inner();
     let tenant_id = claims.hasura_claims.tenant_id.clone();
     let user_id = claims.hasura_claims.user_id.clone();
-    let internal = |error: String| {
-        json_error(
-            Status::InternalServerError,
-            &error,
-            ErrorCode::InternalServerError,
-        )
-    };
 
     let mut hasura_db_client: DbClient = services
         .databases
@@ -767,11 +771,11 @@ pub async fn design_publish_ballot(
         .await
         .get()
         .await
-        .map_err(|e| internal(format!("{e:?}")))?;
+        .map_err(design_publish_failed)?;
     let hasura_transaction = hasura_db_client
         .transaction()
         .await
-        .map_err(|e| internal(format!("{e:?}")))?;
+        .map_err(design_publish_failed)?;
     audit::act_for(&hasura_transaction, &claims)
         .await
         .map_err(audit::json_error)?;
@@ -802,7 +806,7 @@ pub async fn design_publish_ballot(
         hasura_transaction
             .commit()
             .await
-            .map_err(|e| internal(format!("Commit failed: {e:?}")))?;
+            .map_err(design_publish_failed)?;
         kick_signing_log_outbox();
         kick_audit_log_outbox();
         return Ok(Json(DesignPublishBallotOutput {
@@ -841,12 +845,12 @@ pub async fn design_publish_ballot(
             &refused.message,
             ErrorCode::BallotPublicationValidation,
         ),
-        None => internal(format!("{error:?}")),
+        None => design_publish_failed(error),
     })?;
     hasura_transaction
         .commit()
         .await
-        .map_err(|e| internal(format!("Commit failed: {e:?}")))?;
+        .map_err(design_publish_failed)?;
     kick_audit_log_outbox();
     Ok(Json(DesignPublishBallotOutput {
         ballot_publication_id: input.ballot_publication_id,
