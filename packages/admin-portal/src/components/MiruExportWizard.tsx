@@ -793,7 +793,10 @@ export const MiruExportWizard: React.FC<IMiruExportWizardProps> = () => {
             </TallyStyles.MiruHeader>
             {signingRequest ? (
                 <Accordion sx={{width: "100%"}} expanded>
-                    <AccordionSummary>
+                    <AccordionSummary
+                        id="tally-miru-signing-request-header"
+                        aria-controls="tally-miru-signing-request-content"
+                    >
                         <Box className="flex flex-col items-start">
                             <WizardStyles.AccordionTitle>
                                 {t("signing.results.transmission.title")}
@@ -839,7 +842,10 @@ export const MiruExportWizard: React.FC<IMiruExportWizardProps> = () => {
                             }))
                         }
                     >
-                        <AccordionSummary>
+                        <AccordionSummary
+                            id="tally-miru-upload-header"
+                            aria-controls="tally-miru-upload-content"
+                        >
                             <Box className="flex flex-col items-start">
                                 <WizardStyles.AccordionTitle>
                                     {t("tally.uploadTransmissionPackage")}
@@ -873,6 +879,8 @@ export const MiruExportWizard: React.FC<IMiruExportWizardProps> = () => {
                 }
             >
                 <AccordionSummary
+                    id="tally-miru-signatures-header"
+                    aria-controls="tally-miru-signatures-content"
                     expandIcon={<ExpandMoreIcon id="tally-miru-signatures" />}
                     sx={sectionSummary}
                 >
@@ -920,6 +928,8 @@ export const MiruExportWizard: React.FC<IMiruExportWizardProps> = () => {
                 }
             >
                 <AccordionSummary
+                    id="tally-miru-servers-header"
+                    aria-controls="tally-miru-servers-content"
                     expandIcon={<ExpandMoreIcon id="tally-miru-servers" />}
                     sx={sectionSummary}
                 >
