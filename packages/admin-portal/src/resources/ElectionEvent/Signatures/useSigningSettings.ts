@@ -263,7 +263,9 @@ const EVENT_INFO_ROLES: IPermissions[] = [
     IPermissions.SIGNING_CERTIFICATES_READ,
     IPermissions.SIGNING_REQUESTS_READ,
     IPermissions.SIGNING_RULES_READ,
-    ...new Set(Object.values(SIGNING_ACTIONS).map(({signPermission}) => signPermission)),
+    ...Array.from(
+        new Set(Object.values(SIGNING_ACTIONS).map(({signPermission}) => signPermission))
+    ),
 ]
 
 /**
