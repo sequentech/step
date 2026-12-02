@@ -16,7 +16,7 @@ import {WizardStyles} from "./styles/WizardStyles"
 import {TallyStyles} from "./styles/TallyStyles"
 import {MiruServers} from "./MiruServers"
 import {directHsmApprovalBuild} from "@/lib/signing/operationalApprovalPolicy"
-import {MiruSignatures} from "./MiruSignatures"
+import {MiruSignatures, resolveAreaSbeiRoster} from "./MiruSignatures"
 import {theme, DropFile, Dialog} from "@sequentech/ui-essentials"
 import {Logs} from "./Logs"
 import {MiruPackageDownload} from "./MiruPackageDownload"
@@ -463,21 +463,16 @@ export const MiruExportWizard: React.FC<IMiruExportWizardProps> = () => {
         [selectedTallySessionData?.area_id, tallyData?.sequent_backend_area]
     )
 
-    // The SBEIs of the area sign the package.
-    const areaSbeiAnnotation: string | undefined =
-        areaData?.annotations?.["miru:area-trustee-users"] ??
-        area?.annotations?.["miru:area-trustee-users"]
-    const areaSbeiCount = useMemo((): number | null => {
-        if (!areaSbeiAnnotation) {
-            return null
-        }
-        try {
-            const sbeis: unknown = JSON.parse(areaSbeiAnnotation)
-            return Array.isArray(sbeis) ? sbeis.length : null
-        } catch {
-            return null
-        }
-    }, [areaSbeiAnnotation])
+    // The SBEIs of the area sign the package: the live area of the selected
+    // package, or the tally's snapshot of it while the live one is not at hand.
+    const areaSbeiRoster = useMemo(
+        () => resolveAreaSbeiRoster(selectedTallySessionData?.area_id, areaData, area),
+        [selectedTallySessionData?.area_id, areaData, area]
+    )
+    const areaSbeiCount: number | null = areaSbeiRoster?.length ?? null
+    const latestSignatures =
+        selectedTallySessionData?.documents?.[selectedTallySessionData.documents.length - 1]
+            ?.signatures ?? []
 
     const erFileSha256 = latestDocument(selectedTallySessionData?.documents)?.sha256?.eml
 
@@ -910,14 +905,7 @@ export const MiruExportWizard: React.FC<IMiruExportWizardProps> = () => {
                     <WizardStyles.AccordionSubTitle>
                         {t("tally.transmissionPackage.signatures.description")}
                     </WizardStyles.AccordionSubTitle>
-                    <MiruSignatures
-                        signatures={
-                            selectedTallySessionData?.documents[
-                                selectedTallySessionData?.documents.length - 1
-                            ].signatures ?? []
-                        }
-                        area={area}
-                    />
+                    <MiruSignatures signatures={latestSignatures} roster={areaSbeiRoster} />
                 </WizardStyles.AccordionDetails>
             </Accordion>
             <Accordion

@@ -7,7 +7,7 @@ import {expect, fn, userEvent, waitFor, within} from "storybook/test"
 import {RecordContextProvider} from "react-admin"
 import {i18n} from "@sequentech/ui-core"
 import {theme} from "@sequentech/ui-essentials"
-import type {IMiruCcsServer, IMiruTransmissionPackageData} from "@/types/miru"
+import type {IMiruCcsServer, IMiruSignature, IMiruTransmissionPackageData} from "@/types/miru"
 import {AdminStoryProvider, EVENT_ID, graphqlBoundary} from "@/__stories__/AdminStoryProvider"
 import {resourceBoundary} from "@/__stories__/resourceBoundary"
 import {storyFetch} from "@/__stories__/storyNetwork"
@@ -72,17 +72,38 @@ interface Scenario {
     threshold?: number
     /** A package generated before the files' hashes were stored. */
     withoutHashes?: boolean
+    /** The current document's signatures, instead of one complete entry per `signed`. */
+    signatures?: IMiruSignature[]
+    /** The live area's SBEI roster annotation, instead of the three SBEIs; null stores none. */
+    liveRoster?: string | null
+    /** The live area cannot be read, so only the tally's snapshot of it is at hand. */
+    liveAreaUnavailable?: boolean
+    /**
+     * The tally snapshot's area annotations, serialized as GetTallyData returns them,
+     * instead of the fixture's roster-less "{}".
+     */
+    snapshotAreaAnnotations?: string
 }
 
 /** The transmit-results rule asks for two signatures. */
 const REQUIRED = 2
 const SIGNING_REQUEST = {id: REQUEST_ID, code: CODE, required: REQUIRED}
 
-const packageOf = ({signed, sentTo, signingRequest, servers, threshold, withoutHashes}: Scenario) =>
+const packageOf = ({
+    signed,
+    sentTo,
+    signingRequest,
+    servers,
+    threshold,
+    withoutHashes,
+    signatures,
+}: Scenario) =>
     miruPackage({
-        documents: miruDocuments(signed, sentTo).map((document) =>
-            withoutHashes ? {...document, sha256: undefined} : document
-        ),
+        documents: miruDocuments(signed, sentTo).map((document, index, all) => ({
+            ...document,
+            ...(withoutHashes ? {sha256: undefined} : {}),
+            ...(signatures && index === all.length - 1 ? {signatures} : {}),
+        })),
         signing_request: signingRequest ? SIGNING_REQUEST : undefined,
         ...(servers ? {servers} : {}),
         ...(threshold === undefined ? {} : {threshold}),
@@ -122,8 +143,34 @@ let boundary: ReturnType<typeof graphqlBoundary>
 let data: ReturnType<typeof resourceBoundary>
 let uploads: ReturnType<typeof storyFetch>
 
+/** The tally data, with the north area's snapshot annotations replaced when given. */
+function snapshotOf(annotations?: string) {
+    const tally = tallyData()
+    if (annotations === undefined) {
+        return tally
+    }
+    return {
+        ...tally,
+        sequent_backend_area: tally.sequent_backend_area.map((area) =>
+            area.id === STORY_IDS.area ? {...area, annotations} : area
+        ),
+    }
+}
+
+/** The live areas: north with its SBEI roster (unless unavailable), and south. */
+function liveAreas({liveRoster, liveAreaUnavailable}: Scenario) {
+    const [north, south] = areaRecords()
+    const roster =
+        liveRoster === undefined
+            ? AREA_TRUSTEES_ANNOTATION
+            : liveRoster === null
+              ? {}
+              : {"miru:area-trustee-users": liveRoster}
+    return liveAreaUnavailable ? [south] : [{...north, annotations: roster}, south]
+}
+
 function Fixture(scenario: Scenario) {
-    const {roles, onBack} = scenario
+    const {roles, onBack, snapshotAreaAnnotations} = scenario
     const {permissions} = useStoryGlobals()
     const selected = packageOf(scenario)
     return (
@@ -134,7 +181,7 @@ function Fixture(scenario: Scenario) {
             roles={roles}
         >
             <TallyStoryContext
-                data={tallyData()}
+                data={snapshotOf(snapshotAreaAnnotations)}
                 selectedTallySessionData={selected}
                 onSetSelectedTallySessionData={onBack}
             >
@@ -159,6 +206,7 @@ const meta = {
     argTypes: {
         service: {control: "inline-radio", options: ["success", "failure"]},
         roles: {table: {disable: true}},
+        signatures: {table: {disable: true}},
         onBack: {table: {disable: true}},
         servers: {table: {disable: true}},
     },
@@ -179,10 +227,7 @@ const meta = {
             ],
             sequent_backend_tally_session_execution: [tallyExecution(EStoryWorkflow.RESULTS)],
             sequent_backend_results_event: [resultsEvent()],
-            sequent_backend_area: [
-                {...areaRecords()[0], annotations: AREA_TRUSTEES_ANNOTATION},
-                areaRecords()[1],
-            ],
+            sequent_backend_area: liveAreas(args),
         })
         boundary = graphqlBoundary(
             {
@@ -856,5 +901,156 @@ export const TabletLayout: Story = {
     play: async ({canvasElement}) => {
         await fitsTheScreen(canvasElement)
         await expect(await signaturesChip(canvasElement)).toBeVisible()
+    },
+}
+
+/** Real-looking synthetic signature material: base64 DER, as the signing upload stores it. */
+const SYNTHETIC_PUB_KEY =
+    "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEIncvQYyXXWk+rde84ASofRlw47zRqqA3pKbPu6zS7PfY92n5ZDaXFWC5/oGqKsCQVvgHgy8KkoeH3fr9awfDIg=="
+const syntheticSignature = (seed: string) =>
+    btoa(`synthetic-ecdsa-p256-sha256:${seed}:`.padEnd(70, "\u0001"))
+const signedBy = (sbei: string): IMiruSignature => ({
+    sbei_miru_id: sbei,
+    pub_key: SYNTHETIC_PUB_KEY,
+    signature: syntheticSignature(sbei),
+})
+/** sbei-1 and sbei-2 signed; sbei-3's upload left an entry without a signature. */
+const TWO_OF_THREE: IMiruSignature[] = [
+    signedBy("sbei-1"),
+    signedBy("sbei-2"),
+    {sbei_miru_id: "sbei-3", pub_key: SYNTHETIC_PUB_KEY, signature: ""},
+]
+
+/** The signatures table's member rows, by member. */
+const memberRows = (canvasElement: HTMLElement) =>
+    within(canvasElement)
+        .queryAllByRole("row")
+        .filter((row) => /^sbei-/.test(row.textContent ?? ""))
+const memberSigned = (row: HTMLElement) => !!within(row).queryByTestId("DoneOutlineIcon")
+const memberStates = (canvasElement: HTMLElement) =>
+    Object.fromEntries(
+        memberRows(canvasElement).map((row) => [
+            within(row).getByRole("rowheader").textContent,
+            memberSigned(row),
+        ])
+    )
+
+/** Opens the Signatures section. */
+async function openSignatures(canvasElement: HTMLElement) {
+    const canvas = within(canvasElement)
+    await userEvent.click(
+        await canvas.findByText(i18n.t("tally.transmissionPackage.signatures.title"))
+    )
+}
+
+// meta#15570: the tally's snapshot of the area keeps its annotations as a JSON
+// string without the SBEI roster, so the table showed no SBEI at all although the
+// package was signed. The rows come from the live area of the selected package.
+export const SignaturesListTheLiveAreaSbeis: Story = {
+    args: {signed: [], signatures: TWO_OF_THREE},
+    globals: {permissions: EStoryPermissions.ADMIN},
+    play: async ({canvasElement}) => {
+        await loaded(canvasElement)
+        await openSignatures(canvasElement)
+        await waitFor(() =>
+            expect(memberStates(canvasElement)).toEqual({
+                "sbei-1": true,
+                "sbei-2": true,
+                "sbei-3": false,
+            })
+        )
+    },
+}
+
+export const SignaturesFromASerializedSnapshotRoster: Story = {
+    args: {
+        signed: [],
+        signatures: TWO_OF_THREE,
+        snapshotAreaAnnotations: JSON.stringify(AREA_TRUSTEES_ANNOTATION),
+    },
+    globals: {permissions: EStoryPermissions.ADMIN},
+    play: async ({canvasElement}) => {
+        await loaded(canvasElement)
+        await openSignatures(canvasElement)
+        await waitFor(() =>
+            expect(memberStates(canvasElement)).toEqual({
+                "sbei-1": true,
+                "sbei-2": true,
+                "sbei-3": false,
+            })
+        )
+    },
+}
+
+// Only the area's own SBEIs are listed: a signature of another area's member is not shown.
+export const SignaturesShowOnlyTheAreaRoster: Story = {
+    args: {signed: [], signatures: [...TWO_OF_THREE, signedBy("sbei-south-9")]},
+    globals: {permissions: EStoryPermissions.ADMIN},
+    play: async ({canvasElement}) => {
+        await openSignatures(canvasElement)
+        await waitFor(() =>
+            expect(Object.keys(memberStates(canvasElement))).toEqual(["sbei-1", "sbei-2", "sbei-3"])
+        )
+        expect(within(canvasElement).queryByText("sbei-south-9")).toBeNull()
+    },
+}
+
+// The live area is the authority: once it says the roster is empty, the snapshot's
+// roster does not bring rows back.
+export const AnEmptyLiveRosterIsNotReplacedByTheSnapshot: Story = {
+    args: {
+        signed: [],
+        signatures: TWO_OF_THREE,
+        liveRoster: "[]",
+        snapshotAreaAnnotations: JSON.stringify(AREA_TRUSTEES_ANNOTATION),
+    },
+    globals: {permissions: EStoryPermissions.ADMIN},
+    play: async ({canvasElement}) => {
+        await openSignatures(canvasElement)
+        await waitFor(() =>
+            expect(data.calls.map(({method, args}) => [method, args[0]])).toContainEqual([
+                "getOne",
+                "sequent_backend_area",
+            ])
+        )
+        await waitFor(() => expect(memberRows(canvasElement)).toEqual([]))
+    },
+}
+
+// Without the live area (it cannot be read) the decoded snapshot of the same area
+// still lists the SBEIs, as before.
+export const TheSnapshotRosterWhenTheLiveAreaIsUnavailable: Story = {
+    args: {
+        signed: [],
+        signatures: TWO_OF_THREE,
+        liveAreaUnavailable: true,
+        snapshotAreaAnnotations: JSON.stringify(AREA_TRUSTEES_ANNOTATION),
+    },
+    globals: {permissions: EStoryPermissions.ADMIN},
+    play: async ({canvasElement}) => {
+        await openSignatures(canvasElement)
+        await waitFor(() =>
+            expect(memberStates(canvasElement)).toEqual({
+                "sbei-1": true,
+                "sbei-2": true,
+                "sbei-3": false,
+            })
+        )
+    },
+}
+
+// A malformed live roster lists nobody rather than guessing members.
+export const AMalformedLiveRosterListsNobody: Story = {
+    args: {signed: [], signatures: TWO_OF_THREE, liveRoster: "[not json"},
+    globals: {permissions: EStoryPermissions.ADMIN},
+    play: async ({canvasElement}) => {
+        await openSignatures(canvasElement)
+        await waitFor(() =>
+            expect(data.calls.map(({method, args}) => [method, args[0]])).toContainEqual([
+                "getOne",
+                "sequent_backend_area",
+            ])
+        )
+        await waitFor(() => expect(memberRows(canvasElement)).toEqual([]))
     },
 }
