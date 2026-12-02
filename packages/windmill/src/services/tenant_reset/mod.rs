@@ -27,8 +27,8 @@
 pub mod realm;
 
 use crate::postgres::tenant_reset::{
-    allow_tenant_reset, capture_new_tenant_rows, capture_rows, capture_tenant_row, claim_reset,
-    count_tenant_rows, delete_tenant_rows, get_baseline, has_baseline, has_imported,
+    allow_tenant_reset, apply_runs, capture_new_tenant_rows, capture_rows, capture_tenant_row,
+    claim_reset, count_tenant_rows, delete_tenant_rows, get_baseline, has_baseline, has_imported,
     lifecycle_state, lock_tenant, operator_provisioned_tables, other_tenants, purge_tenant_rows,
     reset_tenant_row, restore_rows, restore_tenant_row, save_baseline, set_lifecycle_state,
     try_application_lock, Baseline, LifecycleState, TableCounts,
@@ -46,8 +46,8 @@ use crate::tasks::insert_tenant::{prepare_new_tenant_realm, read_default_tenant_
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
 use realm::{
-    capture_realm, check_caller, event_realms, new_tenant_realm, restore_realm, RealmBaseline,
-    RealmRestoreSummary, RealmTarget,
+    capture_realm, check_caller, event_realms, new_tenant_realm, orphan_event_realms,
+    restore_realm, RealmBaseline, RealmRestoreSummary, RealmTarget,
 };
 use sequent_core::services::keycloak::{get_event_realm, get_tenant_realm, KeycloakAdminClient};
 use sequent_core::services::s3;
@@ -161,6 +161,49 @@ pub struct Preview {
     /// The super-admin tenant's reset deletes every other tenant.
     #[serde(default)]
     pub tenants_to_delete: Vec<TenantToDelete>,
+    /// What an import that stopped part-way left without a package or an
+    /// event row.
+    #[serde(default)]
+    pub leftovers: Leftovers,
+}
+
+/// What an import that stopped part-way leaves in a tenant that has no
+/// configuration package row and no row for some or all of its events: the
+/// Apply runs (their task rows are what the Import screen reads as an
+/// unfinished run) and the event realms with no event. A reset removes
+/// both, so either one is something to reset.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Leftovers {
+    pub apply_runs: Vec<String>,
+    pub event_realms: Vec<String>,
+}
+
+impl Leftovers {
+    pub fn is_empty(&self) -> bool {
+        self.apply_runs.is_empty() && self.event_realms.is_empty()
+    }
+}
+
+/// `refused`, where `NothingToReset` stands only when nothing an import
+/// left behind is found. With or without a baseline: a tenant without one
+/// goes back to a new tenant's state.
+pub fn settle_nothing_to_reset(refused: Vec<Refusal>, leftovers: &Leftovers) -> Vec<Refusal> {
+    if leftovers.is_empty() {
+        return refused;
+    }
+    refused
+        .into_iter()
+        .filter(|refusal| *refusal != Refusal::NothingToReset)
+        .collect()
+}
+
+/// The tenant's event realms in Keycloak that have no election event in
+/// `events`.
+async fn orphan_realms(tenant_id: &str, events: &[EventSummary]) -> Result<Vec<String>> {
+    let keycloak = KeycloakAdminClient::pub_new().await?;
+    let realms = event_realms(&keycloak, tenant_id).await?;
+    let events: BTreeSet<String> = events.iter().map(|event| event.id.clone()).collect();
+    Ok(orphan_event_realms(&realms, tenant_id, &events))
 }
 
 /// What the external cleanup needs, read before the rows that name it are
@@ -509,8 +552,12 @@ pub async fn preview(tenant_id: &str) -> Result<Preview> {
     let other_casts = other_tenant_casts(tenant_id).await?;
     let mut client = hasura_client().await?;
     let tx = client.build_transaction().read_only(true).start().await?;
-    let preview = preview_in(&tx, tenant_id, cast, &other_casts).await?;
+    let mut preview = preview_in(&tx, tenant_id, cast, &other_casts).await?;
     tx.commit().await?;
+    // Event realms are in Keycloak, not in the transaction: an import that
+    // stopped part-way can leave them with no row at all.
+    preview.leftovers.event_realms = orphan_realms(tenant_id, &preview.election_events).await?;
+    preview.refusals = settle_nothing_to_reset(std::mem::take(&mut preview.refusals), &preview.leftovers);
     Ok(preview)
 }
 
@@ -554,6 +601,11 @@ pub async fn preview_in(
         )
         .await?
         .map(|row| row.get(0));
+    let leftovers = Leftovers {
+        apply_runs: apply_runs(tx, tenant_id).await?,
+        event_realms: vec![],
+    };
+    let refused = settle_nothing_to_reset(refused, &leftovers);
     let preview = Preview {
         enabled: enabled(),
         has_baseline: captured_at.is_some(),
@@ -568,6 +620,7 @@ pub async fn preview_in(
         refusals: refused,
         erase_ballots_phrase: ERASE_BALLOTS_PHRASE,
         tenants_to_delete,
+        leftovers,
     };
     Ok(preview)
 }
@@ -930,13 +983,19 @@ pub async fn run_reset(
     let cast = cast_ballots(tenant_id).await?;
     let other_casts = other_tenant_casts(tenant_id).await?;
     let mut summary = ResetSummary::default();
+    // Every event realm of the tenant, read before the claim: those of an
+    // import that stopped part-way have no event row to be found by.
+    let keycloak_realms = {
+        let keycloak = KeycloakAdminClient::pub_new().await?;
+        event_realms(&keycloak, tenant_id).await?
+    };
 
     // 1. Claim, with the other tenants a super-admin reset deletes.
     let (manifest, retry, deleted_tenants, newly_claimed) = {
         let mut client = hasura_client().await?;
         let tx = client.transaction().await?;
         let retry = lock_tenant(&tx, tenant_id).await? == LifecycleState::Resetting;
-        let (mut refused, _, others) = refusals(
+        let (refused, _, others) = refusals(
             &tx,
             tenant_id,
             cast,
@@ -946,6 +1005,25 @@ pub async fn run_reset(
             &other_casts,
         )
         .await?;
+        let events: BTreeSet<String> = tenant_events(&tx, &tenant)
+            .await?
+            .into_iter()
+            .map(|event| event.id)
+            .collect();
+        let leftovers = Leftovers {
+            apply_runs: apply_runs(&tx, tenant_id).await?,
+            event_realms: orphan_event_realms(&keycloak_realms, tenant_id, &events),
+        };
+        let mut refused = settle_nothing_to_reset(refused, &leftovers);
+        // `refusals` takes the Apply lock only when it found nothing to
+        // refuse; with the leftovers that may have changed. Taking it again
+        // in the same transaction is a no-op when it is already held.
+        if refused.is_empty() && !try_application_lock(&tx, tenant_id).await? {
+            refused.push(Refusal::TaskRunning {
+                task_id: String::new(),
+                name: "Apply configuration package".to_string(),
+            });
+        }
         // refusals read the others under the lock that keeps new tenants
         // out: these are all of them until the claim commits.
         if refused.is_empty() && !unconfirmed_tenants(&others, &options.delete_tenants).is_empty() {
@@ -1360,6 +1438,44 @@ mod tests {
         assert_eq!(a.created_after_ms, Some(10));
         a.merge(Manifest::default());
         assert_eq!(a.created_after_ms, Some(10));
+    }
+
+    #[test]
+    fn what_a_part_way_import_left_is_something_to_reset() {
+        let none = Leftovers::default();
+        let realm_only = Leftovers {
+            apply_runs: vec![],
+            event_realms: vec!["tenant-t-event-e".into()],
+        };
+        let run_only = Leftovers {
+            apply_runs: vec!["8715a31c-356a-4ca4-b7d0-2fda3dc25d77".into()],
+            event_realms: vec![],
+        };
+        let running = Refusal::TaskRunning {
+            task_id: "t".into(),
+            name: "n".into(),
+        };
+        // Nothing left behind: still nothing to reset.
+        assert_eq!(
+            settle_nothing_to_reset(vec![Refusal::NothingToReset], &none),
+            vec![Refusal::NothingToReset]
+        );
+        // A realm with no event, or an Apply run, is, with a baseline or
+        // without one (a new tenant's state): the refusal goes, and the
+        // others stay.
+        for leftovers in [&realm_only, &run_only] {
+            assert_eq!(
+                settle_nothing_to_reset(vec![Refusal::NothingToReset], leftovers),
+                vec![]
+            );
+            assert_eq!(
+                settle_nothing_to_reset(
+                    vec![Refusal::NothingToReset, running.clone()],
+                    leftovers
+                ),
+                vec![running.clone()]
+            );
+        }
     }
 
     #[test]

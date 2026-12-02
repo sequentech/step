@@ -20,6 +20,7 @@ import {
     readRecovery,
     changingSections,
     headerActions,
+    trustBlockedHelp,
     isConfirmedApply,
     lastAppliedReceipt,
     readRunIdentity,
@@ -562,5 +563,17 @@ describe("readRecovery: continuing the same signed import", () => {
 
     it("is unknown until the history has answered", () => {
         expect(readRecovery(undefined, "t1", legacy, null)).toEqual({kind: "none"})
+    })
+})
+
+describe("trustBlockedHelp", () => {
+    it("says who activates a missing roster, as after a tenant reset", () => {
+        expect(trustBlockedHelp("missingRoster", "0", true)).toBe("helpNoRoster")
+        expect(trustBlockedHelp("missingRoster", "0", false)).toBe("helpNoRosterLocked")
+    })
+    it("keeps the general help for a roster to replace or a failed check", () => {
+        expect(trustBlockedHelp("missingRoster", "3", true)).toBe("help")
+        expect(trustBlockedHelp("checkFailed", "0", true)).toBe("help")
+        expect(trustBlockedHelp("checkFailed", undefined, false)).toBe("help")
     })
 })

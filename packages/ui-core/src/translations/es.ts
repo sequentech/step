@@ -770,16 +770,16 @@ const spanishTranslation: TranslationType = {
                 },
                 "package": {
                     "companion-of-companion": {
-                        lead: "Acompañante de una prueba final",
-                        text: "Acompañante de una prueba final — La configuración {{external_id}} tiene nombre de prueba final, así que no puede declarar un evento acompañante.",
+                        lead: "Una prueba final con un evento acompañante",
+                        text: "Una prueba final con un evento acompañante — {{external_id}} tiene nombre de prueba final, así que no puede declarar un evento acompañante.",
                     },
                     "companion-duplicate-role": {
-                        lead: "Evento acompañante duplicado",
-                        text: "Evento acompañante duplicado — La configuración declara más de un evento acompañante {{role}}.",
+                        lead: "Acompañante declarado dos veces",
+                        text: "Acompañante declarado dos veces — la configuración declara más de un evento acompañante {{role}}.",
                     },
                     "companion-external-id": {
-                        lead: "Identificador de acompañante incorrecto",
-                        text: "Identificador de acompañante incorrecto — El identificador del evento acompañante debe ser {{expected}}, y la configuración indica {{actual}}.",
+                        lead: "ID externo del acompañante incorrecto",
+                        text: "ID externo del acompañante incorrecto — el evento acompañante debe ser {{expected}}, y la configuración dice {{actual}}.",
                     },
                     "ambiguous-signature-member": {
                         lead: "Archivo de firma ambiguo",
@@ -1004,6 +1004,48 @@ const spanishTranslation: TranslationType = {
                     "downgrade-refused": {
                         lead: "Paquete de formato 1 rechazado",
                         text: "Paquete de formato 1 rechazado — este tenant solo importa paquetes de formato 2.",
+                    },
+                    "companion-display-name": {
+                        lead: "Sufijo de nombre incorrecto",
+                        text: "Sufijo de nombre incorrecto — el nombre de un evento ERT termina en ERT, y el de una prueba final no lleva sufijo.",
+                    },
+                    "companion-census-missing": {
+                        lead: "El evento ERT no tiene censo",
+                        text: "El evento ERT no tiene censo — el evento ERT necesita su propio censo sintético en el paquete; nunca se importa con los votantes oficiales.",
+                    },
+                    "companion-census-unexpected": {
+                        lead: "La prueba final nombra un censo",
+                        text: "La prueba final nombra un censo — un evento de prueba final usa el censo oficial, así que no puede nombrar uno propio.",
+                    },
+                    "companion-census-member": {
+                        lead: "Ruta del censo ERT no válida",
+                        text: "Ruta del censo ERT no válida — el censo ERT debe ser una ruta relativa a un archivo dentro del paquete.",
+                    },
+                    "companion-census-digest": {
+                        lead: "Huella del censo ERT no válida",
+                        text: "Huella del censo ERT no válida — la huella del censo ERT debe tener 64 dígitos hexadecimales en minúscula.",
+                    },
+                    "companion-census-digest-mismatch": {
+                        lead: "La huella del censo ERT no coincide",
+                        text: "La huella del censo ERT no coincide — el censo ERT del paquete tiene otra huella que la firmada para el evento ERT.",
+                    },
+                    "companion-census-absent": {
+                        lead: "Censo ERT ausente del paquete",
+                        text: "Censo ERT ausente del paquete — el censo del evento ERT no es un archivo firmado del paquete.",
+                    },
+                    "companion-census-ambiguous": {
+                        lead: "Censo ERT nombrado dos veces",
+                        text: "Censo ERT nombrado dos veces — el censo del evento ERT coincide con más de un archivo firmado del paquete.",
+                    },
+                },
+                "ert": {
+                    "roster-missing": {
+                        lead: "Sin votantes ERT sintéticos",
+                        text: "Sin votantes ERT sintéticos — el evento ERT necesita sus votantes de prueba: filas de Voters con ert = TRUE, area_name y authorized-election-ids. Los votantes reales nunca son su censo.",
+                    },
+                    "roster-without-event": {
+                        lead: "Votantes ERT sin evento ERT",
+                        text: "Votantes ERT sin evento ERT — el plan incluye votantes ERT sintéticos pero no declara un evento ERT; se rechazan en lugar de importarse con el evento oficial.",
                     },
                 },
                 "plan": {

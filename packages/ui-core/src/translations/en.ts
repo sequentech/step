@@ -770,16 +770,16 @@ const englishTranslation = {
                 },
                 "package": {
                     "companion-of-companion": {
-                        lead: "Companion of a final test",
-                        text: "Companion of a final test — Configuration {{external_id}} is named as a final test, so it can't declare a companion event.",
+                        lead: "Final test with a companion",
+                        text: "Final test with a companion — {{external_id}} is named as a final test, so it can't declare a companion event.",
                     },
                     "companion-duplicate-role": {
-                        lead: "Duplicate companion event",
-                        text: "Duplicate companion event — The configuration declares more than one {{role}} companion event.",
+                        lead: "Companion declared twice",
+                        text: "Companion declared twice — the configuration declares more than one {{role}} companion event.",
                     },
                     "companion-external-id": {
-                        lead: "Wrong companion identifier",
-                        text: "Wrong companion identifier — The companion event's identifier must be {{expected}}, and the configuration says {{actual}}.",
+                        lead: "Wrong companion external ID",
+                        text: "Wrong companion external ID — the companion event must be {{expected}}, and the configuration says {{actual}}.",
                     },
                     "ambiguous-signature-member": {
                         lead: "Ambiguous signature file",
@@ -1004,6 +1004,48 @@ const englishTranslation = {
                     "downgrade-refused": {
                         lead: "Format-1 package refused",
                         text: "Format-1 package refused — this tenant imports format-2 packages only.",
+                    },
+                    "companion-display-name": {
+                        lead: "Companion name suffix is wrong",
+                        text: "Companion name suffix is wrong — an ERT event's name is followed by ERT, and a final test's by nothing.",
+                    },
+                    "companion-census-missing": {
+                        lead: "ERT event has no census",
+                        text: "ERT event has no census — the ERT event needs its own synthetic census in the package; it is never imported with the official voters.",
+                    },
+                    "companion-census-unexpected": {
+                        lead: "Final test names a census",
+                        text: "Final test names a census — a final-test event uses the official census, so it can't name its own.",
+                    },
+                    "companion-census-member": {
+                        lead: "ERT census path is invalid",
+                        text: "ERT census path is invalid — the ERT census must be a relative path to a file inside the package.",
+                    },
+                    "companion-census-digest": {
+                        lead: "ERT census digest is invalid",
+                        text: "ERT census digest is invalid — the ERT census digest must be 64 lowercase hexadecimal digits.",
+                    },
+                    "companion-census-digest-mismatch": {
+                        lead: "ERT census digest differs",
+                        text: "ERT census digest differs — the ERT census in the package has another digest than the one signed for the ERT event.",
+                    },
+                    "companion-census-absent": {
+                        lead: "ERT census not in package",
+                        text: "ERT census not in package — the ERT event's census is not a signed file of the package.",
+                    },
+                    "companion-census-ambiguous": {
+                        lead: "ERT census named twice",
+                        text: "ERT census named twice — the ERT event's census matches more than one signed file of the package.",
+                    },
+                },
+                "ert": {
+                    "roster-missing": {
+                        lead: "No synthetic ERT voters",
+                        text: "No synthetic ERT voters — the ERT event needs its test voters: Voters rows marked ert = TRUE, with area_name and authorized-election-ids. Real voters are never its roster.",
+                    },
+                    "roster-without-event": {
+                        lead: "ERT voters without ERT event",
+                        text: "ERT voters without ERT event — the plan carries synthetic ERT voters but declares no ERT event; they are refused rather than imported with the official event.",
                     },
                 },
                 "plan": {

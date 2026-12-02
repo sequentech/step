@@ -369,6 +369,42 @@ const dutchTranslation: TranslationType = {
                 rowValid: "Klaar",
                 commit: "Project maken",
             },
+            package: {
+                open: "Uit configuratiepakket",
+                title: "De planning van een configuratiepakket plannen",
+                help: "Kies het ondertekende configuratiepakket (.zip). De server controleert de handtekening en neemt de planning, revisie en digest eruit over. Een latere revisie importeren werkt hetzelfde project bij: geïmporteerde datums veranderen, terwijl status, notities en door mensen toegevoegde taken behouden blijven. Er wordt niets opgeslagen tot je importeert.",
+                nameHelp: "Alleen gebruikt als het pakket nog geen project heeft.",
+                timezoneHelp: "Alleen nodig als de planning meer dan één tijdzone noemt.",
+                choose: "Pakket kiezen",
+                encrypted: "Dit is een versleuteld pakket (.ezip). Kies de ondertekende ZIP.",
+                uploadFailed: "Het pakket kon niet worden geüpload.",
+                useApplied: "Het in Instellingen toegepaste pakket gebruiken",
+                applied: "Toegepast in Instellingen op {{date}} (SHA-256 {{sha}}…)",
+                noneApplied:
+                    "Er is nog geen configuratiepakket toegepast in Instellingen. Pas het daar eerst toe; versleutelde pakketten worden daar ontgrendeld.",
+                preview: "Voorbeeld",
+                stale: "De waarden zijn gewijzigd. Bekijk het voorbeeld opnieuw voordat je importeert.",
+                create: "Maakt project “{{name}}” aan uit revisie {{revision}}.",
+                update: "Werkt project “{{name}}” bij van revisie {{from}} naar revisie {{revision}}.",
+                noChanges:
+                    "Het project komt al overeen met dit pakket; importeren verandert niets.",
+                counts: "{{create}} nieuw, {{update}} bijgewerkt, {{unchanged}} ongewijzigd, {{delete}} verwijderd.",
+                kept_one: "{{count}} door mensen toegevoegde taak blijft behouden.",
+                kept_other: "{{count}} door mensen toegevoegde taken blijven behouden.",
+                source: "Pakket {{key}} · {{sha}}…",
+                invalid: "De planning kan niet worden geïmporteerd:",
+                line: "Regel {{line}}: {{message}}",
+                table: "Wijzigingen in de planning",
+                when: "Wanneer",
+                change: "Wijziging",
+                commit: "Planning importeren",
+                changes: {
+                    create: "Nieuw",
+                    update: "Bijgewerkt",
+                    unchanged: "Ongewijzigd",
+                    delete: "Verwijderd",
+                },
+            },
             detail: {
                 timezone: "Alle datums en tijden zijn in {{timezone}}.",
                 export: "Exporteren",
@@ -507,6 +543,7 @@ const dutchTranslation: TranslationType = {
         driversLicense: "Rijbewijs",
         loading: "Laden...",
         loadingDataProvider: "Gegevensprovider laden...",
+        loadingTenantLook: "Laden...",
         tallySheetImport: {
             title: "Importen van processen-verbaal",
             subtitle:
@@ -1406,6 +1443,9 @@ const dutchTranslation: TranslationType = {
             voterEnrollKioskURL: "Inschrijvings-URL kiosk kiezer",
             showQrCode: "QR-code tonen: {{link}}",
             closeQrCode: "Sluiten",
+            copyUrl: "URL kopiëren: {{link}}",
+            urlCopied: "URL gekopieerd: {{link}}",
+            urlCopyError: "Kon de URL niet kopiëren: {{link}}",
             ballotBoxes: {
                 show: "Stembussen tonen",
                 loadError:
@@ -2560,6 +2600,8 @@ const dutchTranslation: TranslationType = {
                 "sign-authorize-manual-verification":
                     "Ondertekenen: handmatige identiteitsverificatie toestaan",
                 "sign-approve-configuration": "Ondertekenen: een configuratieversie goedkeuren",
+                "sign-change-signing-rules":
+                    "Ondertekenen: de instellingen van beschermde acties wijzigen",
                 "sign-key-ceremony": "Ondertekenen: een sleutelfragment bevestigen",
                 "sign-tally-key": "Ondertekenen: een sleutelfragment bijdragen",
                 "application-export": "Applicatie Exporteren",
@@ -3918,6 +3960,24 @@ const dutchTranslation: TranslationType = {
             },
             forbidden: {
                 header: "Publiceren niet mogelijk totdat de Sleutelceremonie is voltooid.",
+            },
+            designReview: {
+                check: "Goedgekeurd ontwerp controleren",
+                checking: "Ontwerp wordt gecontroleerd",
+                failed: "Het ontwerp kon niet worden gecontroleerd.",
+                approvedTitle: "Goedgekeurd ontwerp",
+                approved:
+                    "Elk stembiljet is het ontwerp dat in ondertekende revisie {{revision}} is goedgekeurd.",
+                notApprovedTitle: "Niet het goedgekeurde ontwerp",
+                notApproved:
+                    "Herstel het goedgekeurde ontwerp, of laat de wijziging goedkeuren en ondertekenen in een nieuwe configuratierevisie:",
+                unsigned:
+                    "Dit evenement is niet uit een ondertekende configuratie geïmporteerd, dus er is geen goedgekeurd ontwerp om mee te vergelijken.",
+                notForVotingTitle: "Niet om te stemmen",
+                keysPending:
+                    "Dit concept is alleen voor het beoordelen van het ontwerp. Het heeft nog geen officiële verkiezingssleutels: kiezers kunnen het niet ontvangen en er kan niets worden uitgebracht, geopend of geteld tot het na de sleutelceremonie is gepubliceerd.",
+                notPublished:
+                    "Dit concept is niet gepubliceerd: kiezers kunnen het pas ontvangen als het is gepubliceerd.",
             },
             skippedElections: {
                 dismiss: "Sluiten",
@@ -5580,13 +5640,13 @@ const dutchTranslation: TranslationType = {
                         "Gestart in Telling, Verzending. Stelt het ondertekende resultatenpakket samen voor de bestemmingen; de handtekeningen vullen de handtekeningenlijst.",
                 },
                 "approve-voter": {
-                    label: "Een inschrijvingsaanvraag goedkeuren",
+                    label: "Een inschrijvingsaanvraag goedkeuren of afwijzen",
                     short: "Goedkeuring van inschrijving",
                     permissionName: "een inschrijvingsaanvraag goedkeuren",
                     object: "goedkeuring van inschrijving",
                     appliesTo: "De $t(signing.terms.post) van de kiezer",
                     description:
-                        "Op het tabblad Goedkeuringen wordt de aanvraag goedgekeurd en krijgt de kiezer inloggegevens.",
+                        "Op het tabblad Goedkeuringen wordt de aanvraag goedgekeurd en krijgt de kiezer inloggegevens, of afgewezen en krijgt de aanvrager bericht.",
                 },
                 "authorize-manual-verification": {
                     label: "Handmatige identiteitsverificatie toestaan",
@@ -5596,6 +5656,15 @@ const dutchTranslation: TranslationType = {
                     appliesTo: "De $t(signing.terms.post) van de kiezer",
                     description:
                         "In de kiezerslijst kan een medewerker hiermee een document met een verificatielink uitgeven. Dit keurt geen inschrijvingsaanvraag goed.",
+                },
+                "change-signing-rules": {
+                    label: "De instellingen van beschermde acties wijzigen",
+                    short: "Instellingen van beschermde acties",
+                    permissionName: "de instellingen van beschermde acties wijzigen",
+                    object: "instellingswijziging",
+                    appliesTo: "Het verkiezingsevenement",
+                    description:
+                        "Gestart in Handtekeningen > Beschermde acties. Past de ondertekende regelwijziging één keer toe; er is altijd minstens één handtekening nodig.",
                 },
                 "approve-configuration": {
                     label: "Een configuratieversie goedkeuren",
@@ -5679,6 +5748,15 @@ const dutchTranslation: TranslationType = {
                 cancel: "Annuleren",
                 save: "Opslaan",
                 saved: "De ondertekeningsregel is opgeslagen.",
+                signatureNeeded:
+                    "Deze wijziging moet eerst ondertekend worden. Pas haar hier toe zodra ze ondertekend is.",
+                applySigned: "Ondertekende wijziging toepassen",
+                notSignedYet:
+                    "De wijziging is nog niet ondertekend. Pas haar toe zodra ze ondertekend is.",
+                startAgain:
+                    "Dit ondertekende verzoek kan de wijziging niet meer toepassen. Sla opnieuw op om een nieuw te starten.",
+                refreshed:
+                    "Deze regel is intussen gewijzigd. De huidige instellingen worden getoond: controleer ze en sla op om een nieuwe ondertekende wijziging te starten.",
                 savedShort_one:
                     "De ondertekeningsregel is opgeslagen. {{posts}} kan het aantal nog niet halen: voeg daar een ondertekenaar toe.",
                 savedShort_other:
@@ -5810,6 +5888,18 @@ const dutchTranslation: TranslationType = {
                 exportFileName: "signing-requests.csv",
                 status: "Status",
                 statusAll: "Alle",
+                view: "Tonen",
+                views: {
+                    active: "Huidige",
+                    archived: "Gearchiveerd",
+                    all: "Alle",
+                },
+                archivedOn: "Gearchiveerd {{time}}",
+                emptyArchived: "Geen gearchiveerde ondertekeningsverzoeken.",
+                archive: "Archiveren",
+                unarchive: "Terugzetten",
+                archiveError:
+                    "Het ondertekeningsverzoek kon niet worden gearchiveerd of teruggezet.",
                 statusCount: "{{status}} · {{count}} van {{total}}",
                 expires: "Verloopt {{time}}",
                 lastSignatureBy: "{{name}}, {{time}}",
@@ -6052,6 +6142,8 @@ const dutchTranslation: TranslationType = {
                 submitted_at: "Ingediend",
                 reason: "Waarom een persoon nodig is",
                 registry_record: "Registerrecord",
+                rejection_reason: "Reden van afwijzing",
+                rejection_message: "Bericht aan de aanvrager",
                 status: "Status van de aanvraag",
                 from: "Vorige status",
             },
@@ -6108,6 +6200,7 @@ const dutchTranslation: TranslationType = {
                 ruleOff: "uit",
                 decision: {
                     approve: "Goedkeuren",
+                    reject: "Afwijzen",
                 },
             },
             results: {
@@ -6151,6 +6244,8 @@ const dutchTranslation: TranslationType = {
             notes: {
                 afterApproval: "Na goedkeuring",
                 afterApprovalValue: "De inloggegevens van de kiezer worden uitgegeven en verzonden",
+                afterRejection: "Na afwijzing",
+                afterRejectionValue: "De aanvraag wordt afgewezen en de aanvrager krijgt bericht",
                 custodyProof: "Uw bewijs van bewaring",
                 custodyProofChecked:
                     "Gecontroleerd: het is uw bewijs van bewaring voor deze ceremonie",

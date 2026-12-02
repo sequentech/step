@@ -273,6 +273,10 @@ const englishTranslation = {
                     trustBlocked: {
                         title: "Import is unavailable",
                         help: "The signer roster does not currently allow imports for this tenant. The signer roster shows what is missing.",
+                        helpNoRoster:
+                            "No signer roster is active for this tenant: a new tenant has none, and a tenant reset removes it. Activate the roster under Signing trust, then import the package.",
+                        helpNoRosterLocked:
+                            "No signer roster is active for this tenant: a new tenant has none, and a tenant reset removes it. An administrator in this tenant's admin group must activate it under Signing trust before a package can be imported.",
                     },
                     choose: {
                         title: "Upload a package to preview",
@@ -880,6 +884,43 @@ const englishTranslation = {
                 rowValid: "Ready",
                 commit: "Create project",
             },
+            package: {
+                open: "From configuration package",
+                title: "Plan a configuration package's schedule",
+                help: "Choose the signed configuration package (.zip). The server checks its signature and takes the schedule, revision and digest from it. Importing a later revision updates the same project: imported dates change, while status, notes and tasks people added are kept. Nothing is saved until you import.",
+                nameHelp: "Used only when the package has no project yet.",
+                timezoneHelp: "Only needed when the schedule names more than one timezone.",
+                choose: "Choose package",
+                encrypted:
+                    "This is an encrypted package (.ezip). Apply it in Settings, then use the package applied there.",
+                uploadFailed: "The package could not be uploaded.",
+                useApplied: "Use the package applied in Settings",
+                applied: "Applied in Settings on {{date}} (SHA-256 {{sha}}…)",
+                noneApplied:
+                    "No configuration package has been applied in Settings yet. Apply it there first; encrypted packages are unlocked there.",
+                preview: "Preview",
+                stale: "The values changed. Preview again before importing.",
+                create: "Creates project “{{name}}” from revision {{revision}}.",
+                update: "Updates project “{{name}}” from revision {{from}} to revision {{revision}}.",
+                noChanges:
+                    "The project already matches this package; importing it changes nothing.",
+                counts: "{{create}} new, {{update}} updated, {{unchanged}} unchanged, {{delete}} removed.",
+                kept_one: "{{count}} task added by people is kept.",
+                kept_other: "{{count}} tasks added by people are kept.",
+                source: "Package {{key}} · {{sha}}…",
+                invalid: "The schedule can't be imported:",
+                line: "Line {{line}}: {{message}}",
+                table: "Schedule changes",
+                when: "When",
+                change: "Change",
+                commit: "Import schedule",
+                changes: {
+                    create: "New",
+                    update: "Updated",
+                    unchanged: "Unchanged",
+                    delete: "Removed",
+                },
+            },
             detail: {
                 timezone: "All dates and times are in {{timezone}}.",
                 export: "Export",
@@ -1017,6 +1058,7 @@ const englishTranslation = {
         driversLicense: "Driver's License",
         loading: "Loading...",
         loadingDataProvider: "Loading data provider...",
+        loadingTenantLook: "Loading...",
         tallySheetImport: {
             title: "Tally sheet imports",
             subtitle:
@@ -1921,6 +1963,9 @@ const englishTranslation = {
             voterEnrollKioskURL: "Voter Enroll Kiosk URL",
             showQrCode: "Show QR code: {{link}}",
             closeQrCode: "Close",
+            copyUrl: "Copy URL: {{link}}",
+            urlCopied: "URL copied: {{link}}",
+            urlCopyError: "Couldn't copy the URL: {{link}}",
             ballotBoxes: {
                 show: "Show ballot boxes",
                 loadError:
@@ -3052,6 +3097,7 @@ const englishTranslation = {
                 "sign-authorize-manual-verification":
                     "Sign: authorize manual identity verification",
                 "sign-approve-configuration": "Sign: approve a configuration version",
+                "sign-change-signing-rules": "Sign: change the protected actions settings",
                 "sign-key-ceremony": "Sign: confirm custody",
                 "sign-tally-key": "Sign: authorize tally custody",
                 "application-export": "Application Export",
@@ -4412,6 +4458,23 @@ const englishTranslation = {
             },
             forbidden: {
                 header: "Cannot Publish until the Key Ceremony is completed.",
+            },
+            designReview: {
+                check: "Check approved design",
+                checking: "Checking the design",
+                failed: "The design couldn't be checked.",
+                approvedTitle: "Approved design",
+                approved: "Every ballot is the design approved in signed revision {{revision}}.",
+                notApprovedTitle: "Not the approved design",
+                notApproved:
+                    "Restore the approved design, or have the change approved and signed in a new configuration revision:",
+                unsigned:
+                    "This event wasn't imported from a signed configuration, so there is no approved design to compare with.",
+                notForVotingTitle: "Not for voting",
+                keysPending:
+                    "This draft is for design review only. It has no official election keys yet: voters can't receive it and nothing can be cast, opened or tallied until it is published after the keys ceremony.",
+                notPublished:
+                    "This draft isn't published: voters can't receive it until it is published.",
             },
             skippedElections: {
                 dismiss: "Dismiss",
@@ -6096,13 +6159,13 @@ const englishTranslation = {
                         "Started in Tally, Transmission. Builds the signed results package for its destinations; the signatures fill its signature list.",
                 },
                 "approve-voter": {
-                    label: "Approve an enrollment application",
+                    label: "Approve or reject an enrollment application",
                     short: "Enrollment approval",
                     permissionName: "approve an enrollment application",
                     object: "enrollment approval",
                     appliesTo: "The voter's $t(signing.terms.post)",
                     description:
-                        "In the Approvals tab, this approves the application and issues the voter’s credentials.",
+                        "In the Approvals tab, this approves the application and issues the voter’s credentials, or rejects it and tells the applicant.",
                 },
                 "authorize-manual-verification": {
                     label: "Authorize manual identity verification",
@@ -6112,6 +6175,15 @@ const englishTranslation = {
                     appliesTo: "The voter's $t(signing.terms.post)",
                     description:
                         "In the Voters list, this allows staff to issue a document with a verification link. It does not approve an enrollment application.",
+                },
+                "change-signing-rules": {
+                    label: "Change the protected actions settings",
+                    short: "Protected actions settings",
+                    permissionName: "change the protected actions settings",
+                    object: "settings change",
+                    appliesTo: "The election event",
+                    description:
+                        "Started in Signatures > Protected actions. Applies the signed rule change once; it always needs at least one signature.",
                 },
                 "approve-configuration": {
                     label: "Approve a configuration version",
@@ -6194,6 +6266,14 @@ const englishTranslation = {
                 cancel: "Cancel",
                 save: "Save",
                 saved: "The signing rule was saved.",
+                signatureNeeded:
+                    "This change needs a signature first. Once it is signed, apply it here.",
+                applySigned: "Apply signed change",
+                notSignedYet: "The change isn't signed yet. Apply it once it is.",
+                startAgain:
+                    "This signed request can no longer apply the change. Save again to start a new one.",
+                refreshed:
+                    "This rule was changed meanwhile. Its current settings are shown: review them, then save to start a new signed change.",
                 savedShort_one:
                     "The signing rule was saved. {{posts}} can't reach the number yet: add a signer there.",
                 savedShort_other:
@@ -6321,6 +6401,17 @@ const englishTranslation = {
                 exportFileName: "signing-requests.csv",
                 status: "Status",
                 statusAll: "All",
+                view: "Show",
+                views: {
+                    active: "Current",
+                    archived: "Archived",
+                    all: "All",
+                },
+                archivedOn: "Archived {{time}}",
+                emptyArchived: "No archived signing requests.",
+                archive: "Archive",
+                unarchive: "Restore",
+                archiveError: "The signing request couldn't be archived or restored.",
                 statusCount: "{{status}} · {{count}} of {{total}}",
                 expires: "Expires {{time}}",
                 lastSignatureBy: "{{name}}, {{time}}",
@@ -6556,6 +6647,8 @@ const englishTranslation = {
                 submitted_at: "Submitted",
                 reason: "Why it needs a person",
                 registry_record: "Registry record",
+                rejection_reason: "Rejection reason",
+                rejection_message: "Message to the applicant",
                 status: "Application status",
                 from: "Status before",
             },
@@ -6612,6 +6705,7 @@ const englishTranslation = {
                 ruleOff: "off",
                 decision: {
                     approve: "Approve",
+                    reject: "Reject",
                 },
             },
             waiting: {
@@ -6632,6 +6726,8 @@ const englishTranslation = {
             notes: {
                 afterApproval: "After approval",
                 afterApprovalValue: "The voter's credentials are issued and sent to them",
+                afterRejection: "After rejection",
+                afterRejectionValue: "The application is rejected and the applicant is told",
                 custodyProof: "Your custody proof",
                 custodyProofChecked: "Checked: it is your custody proof for this ceremony",
                 recordedIn: "Recorded in",

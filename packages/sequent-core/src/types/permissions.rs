@@ -531,6 +531,8 @@ pub enum Permissions {
     SIGN_AUTHORIZE_MANUAL_VERIFICATION,
     #[strum(serialize = "sign-approve-configuration")]
     SIGN_APPROVE_CONFIGURATION,
+    #[strum(serialize = "sign-change-signing-rules")]
+    SIGN_CHANGE_SIGNING_RULES,
     #[strum(serialize = "sign-key-ceremony")]
     SIGN_KEY_CEREMONY,
     #[strum(serialize = "sign-tally-key")]

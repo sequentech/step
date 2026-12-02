@@ -357,6 +357,43 @@ const basqueTranslation: TranslationType = {
                 rowValid: "Prest",
                 commit: "Sortu proiektua",
             },
+            package: {
+                open: "Konfigurazio-paketetik",
+                title: "Konfigurazio-pakete baten egutegia planifikatu",
+                help: "Aukeratu sinatutako konfigurazio-paketea (.zip). Zerbitzariak sinadura egiaztatzen du eta handik hartzen ditu egutegia, berrikuspena eta laburpena. Geroagoko berrikuspen bat inportatzeak proiektu bera eguneratzen du: inportatutako datak aldatzen dira, eta egoera, oharrak eta pertsonek gehitutako zereginak mantentzen dira. Ez da ezer gordetzen inportatu arte.",
+                nameHelp: "Paketeak oraindik proiekturik ez duenean bakarrik erabiltzen da.",
+                timezoneHelp:
+                    "Egutegiak ordu-eremu bat baino gehiago adierazten dituenean bakarrik behar da.",
+                choose: "Aukeratu paketea",
+                encrypted: "Pakete zifratua da (.ezip). Aukeratu sinatutako ZIPa.",
+                uploadFailed: "Ezin izan da paketea igo.",
+                useApplied: "Erabili Ezarpenetan aplikatutako paketea",
+                applied: "Ezarpenetan aplikatua: {{date}} (SHA-256 {{sha}}…)",
+                noneApplied:
+                    "Oraindik ez da konfigurazio-paketerik aplikatu Ezarpenetan. Aplikatu han lehenik; pakete enkriptatuak han desblokeatzen dira.",
+                preview: "Aurrebista",
+                stale: "Balioak aldatu dira. Egin aurrebista berriro inportatu aurretik.",
+                create: "«{{name}}» proiektua sortzen du {{revision}}. berrikuspenetik.",
+                update: "«{{name}}» proiektua eguneratzen du {{from}}. berrikuspenetik {{revision}}. berrikuspenera.",
+                noChanges:
+                    "Proiektua dagoeneko bat dator pakete honekin; inportatzeak ez du ezer aldatzen.",
+                counts: "{{create}} berri, {{update}} eguneratuta, {{unchanged}} aldaketarik gabe, {{delete}} kenduta.",
+                kept_one: "Pertsonek gehitutako {{count}} zeregin mantentzen da.",
+                kept_other: "Pertsonek gehitutako {{count}} zeregin mantentzen dira.",
+                source: "{{key}} paketea · {{sha}}…",
+                invalid: "Ezin da egutegia inportatu:",
+                line: "{{line}}. lerroa: {{message}}",
+                table: "Egutegiaren aldaketak",
+                when: "Noiz",
+                change: "Aldaketa",
+                commit: "Inportatu egutegia",
+                changes: {
+                    create: "Berria",
+                    update: "Eguneratua",
+                    unchanged: "Aldaketarik gabe",
+                    delete: "Kendua",
+                },
+            },
             detail: {
                 timezone: "Data eta ordu guztiak {{timezone}} zonan daude.",
                 export: "Esportatu",
@@ -498,6 +535,7 @@ const basqueTranslation: TranslationType = {
         driversLicense: "Gidabaimena",
         loading: "Kargatzen...",
         loadingDataProvider: "Datu hornitzailea kargatzen...",
+        loadingTenantLook: "Kargatzen...",
         tallySheetImport: {
             title: "Eskrutinio-akten inportazioak",
             subtitle:
@@ -1396,6 +1434,9 @@ const basqueTranslation: TranslationType = {
             voterEnrollKioskURL: "Bozkatzaile Matrikula Kiosko URLa",
             showQrCode: "Erakutsi QR kodea: {{link}}",
             closeQrCode: "Itxi",
+            copyUrl: "Kopiatu URLa: {{link}}",
+            urlCopied: "URLa kopiatu da: {{link}}",
+            urlCopyError: "Ezin izan da URLa kopiatu: {{link}}",
             ballotBoxes: {
                 show: "Erakutsi hautestontziak",
                 loadError:
@@ -2537,6 +2578,7 @@ const basqueTranslation: TranslationType = {
                 "sign-authorize-manual-verification":
                     "Sinatu: identitatea eskuz egiaztatzea baimendu",
                 "sign-approve-configuration": "Sinatu: konfigurazio-bertsio bat onartu",
+                "sign-change-signing-rules": "Sinatu: ekintza babestuen ezarpenak aldatu",
                 "sign-key-ceremony": "Sinatu: giltza-zati bat berretsi",
                 "sign-tally-key": "Sinatu: giltza-zati bat eman",
                 "application-export": "Aplikazio Esportazioa",
@@ -3896,6 +3938,24 @@ const basqueTranslation: TranslationType = {
             },
             forbidden: {
                 header: "Ezin da Argitaratu Giltzen Zeremonia osatu arte.",
+            },
+            designReview: {
+                check: "Egiaztatu onartutako diseinua",
+                checking: "Diseinua egiaztatzen",
+                failed: "Ezin izan da diseinua egiaztatu.",
+                approvedTitle: "Onartutako diseinua",
+                approved:
+                    "Txartel guztiak {{revision}}. berrikuspen sinatuan onartutako diseinua dira.",
+                notApprovedTitle: "Ez da onartutako diseinua",
+                notApproved:
+                    "Berrezarri onartutako diseinua, edo onarrarazi eta sinarazi aldaketa konfigurazioaren berrikuspen berri batean:",
+                unsigned:
+                    "Gertaera hau ez zen konfigurazio sinatu batetik inportatu; beraz, ez dago alderatzeko onartutako diseinurik.",
+                notForVotingTitle: "Ez da bozkatzeko",
+                keysPending:
+                    "Zirriborro hau diseinua berrikusteko baino ez da. Oraindik ez du hauteskunde-gako ofizialik: hautesleek ezin dute jaso, eta ezin da ezer eman, ireki edo zenbatu gakoen zeremoniaren ondoren argitaratu arte.",
+                notPublished:
+                    "Zirriborro hau ez dago argitaratuta: hautesleek ezin dute jaso argitaratu arte.",
             },
             skippedElections: {
                 dismiss: "Baztertu",
@@ -5541,13 +5601,13 @@ const basqueTranslation: TranslationType = {
                         "Zenbaketa atalean hasten da, Transmisioa urratsean. Sinatutako emaitza-paketea sortzen du bere helburuetarako; sinadurek haren sinadura-zerrenda betetzen dute.",
                 },
                 "approve-voter": {
-                    label: "Inskripzio-eskaera bat onartu",
+                    label: "Inskripzio-eskaera bat onartu edo baztertu",
                     short: "Inskripzioaren onarpena",
                     permissionName: "inskripzio-eskaera bat onartu",
                     object: "inskripzioaren onarpena",
                     appliesTo: "Hauteslearen $t(signing.terms.post)a",
                     description:
-                        "Onarpenak fitxan, eskaera onartu eta hauteslearen kredentzialak ematen dira.",
+                        "Onarpenak fitxan, eskaera onartu eta hauteslearen kredentzialak ematen dira, edo baztertu eta eskatzaileari jakinarazten zaio.",
                 },
                 "authorize-manual-verification": {
                     label: "Identitatea eskuz egiaztatzea baimendu",
@@ -5557,6 +5617,15 @@ const basqueTranslation: TranslationType = {
                     appliesTo: "Hauteslearen $t(signing.terms.post)a",
                     description:
                         "Hautesleen zerrendan, egiaztapen-esteka duen dokumentu bat ematea baimentzen du. Ez du inskripzio-eskaerarik onartzen.",
+                },
+                "change-signing-rules": {
+                    label: "Ekintza babestuen ezarpenak aldatu",
+                    short: "Ekintza babestuen ezarpenak",
+                    permissionName: "ekintza babestuen ezarpenak aldatu",
+                    object: "ezarpen-aldaketa",
+                    appliesTo: "Hauteskunde-gertaera",
+                    description:
+                        "Sinadurak > Ekintza babestuak atalean hasten da. Sinatutako arau-aldaketa behin aplikatzen du; beti behar du sinadura bat gutxienez.",
                 },
                 "approve-configuration": {
                     label: "Konfigurazio-bertsio bat onartu",
@@ -5642,6 +5711,14 @@ const basqueTranslation: TranslationType = {
                 cancel: "Ezeztatu",
                 save: "Gorde",
                 saved: "Sinadura-araua gorde da.",
+                signatureNeeded:
+                    "Aldaketa honek sinadura bat behar du lehenik. Sinatuta dagoenean, aplikatu hemen.",
+                applySigned: "Aplikatu sinatutako aldaketa",
+                notSignedYet: "Aldaketa ez dago oraindik sinatuta. Aplikatu sinatuta dagoenean.",
+                startAgain:
+                    "Sinatutako eskaera honek ezin du aldaketa aplikatu. Gorde berriro beste bat hasteko.",
+                refreshed:
+                    "Arau hau bitartean aldatu da. Uneko ezarpenak erakusten dira: berrikusi eta gorde sinatutako aldaketa berri bat hasteko.",
                 savedShort_one:
                     "Sinadura-araua gorde da. {{posts}} ezin da oraindik kopurura iritsi: gehitu sinatzaile bat bertan.",
                 savedShort_other:
@@ -5772,6 +5849,17 @@ const basqueTranslation: TranslationType = {
                 exportFileName: "signing-requests.csv",
                 status: "Egoera",
                 statusAll: "Guztiak",
+                view: "Erakutsi",
+                views: {
+                    active: "Unekoak",
+                    archived: "Artxibatuak",
+                    all: "Guztiak",
+                },
+                archivedOn: "Artxibatua {{time}}",
+                emptyArchived: "Ez dago sinadura-eskaera artxibaturik.",
+                archive: "Artxibatu",
+                unarchive: "Leheneratu",
+                archiveError: "Ezin izan da sinadura-eskaera artxibatu edo leheneratu.",
                 statusCount: "{{status}} · {{count}} / {{total}}",
                 expires: "Iraungitzea: {{time}}",
                 lastSignatureBy: "{{name}}, {{time}}",
@@ -6012,6 +6100,8 @@ const basqueTranslation: TranslationType = {
                 submitted_at: "Bidalia",
                 reason: "Zergatik behar duen pertsona bat",
                 registry_record: "Erroldako erregistroa",
+                rejection_reason: "Baztertzeko arrazoia",
+                rejection_message: "Eskatzaileari mezua",
                 status: "Izen-emate eskaeraren egoera",
                 from: "Aurreko egoera",
             },
@@ -6068,6 +6158,7 @@ const basqueTranslation: TranslationType = {
                 ruleOff: "desaktibatuta",
                 decision: {
                     approve: "Onartu",
+                    reject: "Baztertu",
                 },
             },
             results: {
@@ -6108,6 +6199,8 @@ const basqueTranslation: TranslationType = {
             notes: {
                 afterApproval: "Onartu ondoren",
                 afterApprovalValue: "Hautesleari kredentzialak igorri eta bidaltzen zaizkio",
+                afterRejection: "Baztertu ondoren",
+                afterRejectionValue: "Eskaera baztertzen da eta eskatzaileari jakinarazten zaio",
                 custodyProof: "Zure zaintza-frogaa",
                 custodyProofChecked: "Egiaztatuta: zeremonia honetarako zure zaintza-frogaa da",
                 recordedIn: "Non jasotzen den",

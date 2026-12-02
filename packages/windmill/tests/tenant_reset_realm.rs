@@ -16,8 +16,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use windmill::services::tenant_reset::realm::{
-    capture_realm, check_caller, event_realms, restore_realm, BaselineGroup, RealmBaseline,
-    RealmTarget,
+    capture_realm, check_caller, event_realms, orphan_event_realms, restore_realm, BaselineGroup,
+    RealmBaseline, RealmTarget,
 };
 use windmill::tasks::migrate_realm_permissions::TEMPLATE_GROUP_GRANTS;
 
@@ -1080,4 +1080,30 @@ async fn only_the_tenants_event_realms_are_listed() {
 
     let found = event_realms(&keycloak.client(), tenant).await.unwrap();
     assert_eq!(found, vec![event]);
+}
+
+/// sequentech/meta#15545: an import of an official event with its final-test
+/// and ERT companions stopped part-way. Official and final-test realms were
+/// made, only the final-test event row was written, the ERT has neither.
+/// The official realm has no event and is found by its name alone.
+#[tokio::test]
+async fn a_half_created_triples_realms_are_found_without_their_events() {
+    let mut realm = Realm::new();
+    let official = format!("{REALM}-event-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+    let final_test = format!("{REALM}-event-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb");
+    let other_tenant =
+        "tenant-99999999-9999-4999-8999-999999999999-event-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    realm
+        .realms
+        .extend([official.clone(), final_test.clone(), other_tenant.into()]);
+    let keycloak = FakeKeycloak::start(realm);
+    let tenant = REALM.strip_prefix("tenant-").unwrap();
+
+    let found = event_realms(&keycloak.client(), tenant).await.unwrap();
+    assert_eq!(
+        found.iter().cloned().collect::<BTreeSet<_>>(),
+        BTreeSet::from([official.clone(), final_test.clone()])
+    );
+    let events = BTreeSet::from(["bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb".to_string()]);
+    assert_eq!(orphan_event_realms(&found, tenant, &events), vec![official]);
 }

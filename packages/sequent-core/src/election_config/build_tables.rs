@@ -137,7 +137,21 @@ impl Builder<'_> {
     /// The voters CSV, from the workbook's Voters sheet. Direct imports and
     /// plans both use this boundary for account defaults and election references.
     pub(super) fn build_voters(&mut self) -> PlainTable {
-        let Some(sheet) = self.workbook.sheet(SHEET_VOTERS).cloned() else {
+        self.build_census(SHEET_VOTERS, "Voters")
+    }
+
+    /// The ERT event's census, from the `ErtVoters` sheet, in exactly the
+    /// official census's shape. `None` without synthetic voters.
+    pub(super) fn build_ert_voters(&mut self) -> Option<PlainTable> {
+        let table = self.build_census(
+            crate::election_config::sheet::SHEET_ERT_VOTERS,
+            "ErtVoters",
+        );
+        (!table.rows.is_empty()).then_some(table)
+    }
+
+    fn build_census(&mut self, key: &str, label: &str) -> PlainTable {
+        let Some(sheet) = self.workbook.sheet(key).cloned() else {
             return PlainTable::default();
         };
 
@@ -159,7 +173,7 @@ impl Builder<'_> {
             .map(|column| (*column).to_string())
             .collect();
         columns.extend(passthrough.iter().cloned());
-        self.check_csv_headers(&columns, "Voters");
+        self.check_csv_headers(&columns, label);
 
         let mut rows: Vec<Vec<String>> = Vec::new();
         // An index, not a list: every voter is checked against all the earlier

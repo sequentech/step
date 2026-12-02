@@ -52,7 +52,7 @@ use sequent_core::{
 use std::io::{Read, Seek};
 use std::{cmp::Ordering, path::Path};
 use tempfile::{tempdir, NamedTempFile};
-use tracing::{info, instrument};
+use tracing::{info, instrument, warn};
 use uuid::Uuid;
 
 const SEND_ELECTION_RESULTS_API_PATH: &str = "/api/receiver/v1/acm/election-results";
@@ -277,6 +277,24 @@ pub async fn signed_transmission_refusal(
 /// The package's latest document: the last one written. Documents are
 /// only ever appended, so their order is the order they were made in,
 /// whatever clock the workers that made them had.
+/// Why a results package is never dispatched to a CCS server, if it isn't:
+/// an ERT event (by its signed package) or an ERT test twin (by its
+/// annotation) never sends results under the official elections' Miru ids.
+/// Their tally, reports and local package stay as they are; only the send
+/// is refused, before any network call.
+pub fn rehearsal_dispatch_refusal(
+    election_is_test_copy: bool,
+    event_is_rehearsal: bool,
+) -> Option<&'static str> {
+    if event_is_rehearsal {
+        Some("this is an ERT rehearsal event: its results are never sent to a CCS server")
+    } else if election_is_test_copy {
+        Some("this is an ERT test election: its results are never sent to a CCS server")
+    } else {
+        None
+    }
+}
+
 pub fn get_latest_miru_document(input_documents: &[MiruDocument]) -> Option<MiruDocument> {
     input_documents.last().cloned()
 }
@@ -509,6 +527,21 @@ pub async fn send_transmission_package_service(
         info!("Election not found");
         return Ok(());
     };
+    // The no-official-dispatch boundary, at the sender: checked before any
+    // lock, archive or network call, whatever asked for the send.
+    let event_is_rehearsal = crate::services::election_event_status::is_rehearsal_event(
+        &hasura_transaction,
+        tenant_id,
+        &election_event.id,
+    )
+    .await?;
+    if let Some(refusal) = rehearsal_dispatch_refusal(
+        crate::services::election_event_status::is_test_copy(&election),
+        event_is_rehearsal,
+    ) {
+        warn!(%election_id, %area_id, "{refusal}");
+        return Err(anyhow!("Not sent: {refusal}"));
+    }
     let election_annotations = election.get_annotations()?;
     let area = get_area_by_id(&hasura_transaction, tenant_id, &area_id)
         .await
@@ -802,6 +835,50 @@ pub async fn send_transmission_package_service(
 
 #[cfg(test)]
 mod tests {
+
+    /// ERT never sends official results: not from the ERT event, not for a
+    /// test twin in any event. The official elections of the official event
+    /// still send.
+    #[test]
+    fn a_rehearsal_is_never_dispatched_and_the_official_results_are() {
+        assert_eq!(rehearsal_dispatch_refusal(false, false), None);
+        for (twin, ert) in [(true, false), (false, true), (true, true)] {
+            assert!(
+                rehearsal_dispatch_refusal(twin, ert).is_some(),
+                "{twin} {ert}"
+            );
+        }
+        assert!(rehearsal_dispatch_refusal(false, true)
+            .unwrap()
+            .contains("ERT rehearsal event"));
+        assert!(rehearsal_dispatch_refusal(true, false)
+            .unwrap()
+            .contains("ERT test election"));
+    }
+
+    /// The boundary sits before every network call of the sender.
+    #[test]
+    fn the_dispatch_boundary_comes_before_any_send() {
+        let source = include_str!("send_transmission_package_service.rs");
+        let service = source
+            .find("pub async fn send_transmission_package_service(")
+            .unwrap();
+        let boundary = service
+            + source[service..]
+                .find("rehearsal_dispatch_refusal(")
+                .unwrap();
+        let first_send = [
+            "send_package_to_ccs_server(",
+            "send_current_hardware_member(",
+        ]
+        .iter()
+        .filter_map(|call| source[service..].find(call))
+        .min()
+        .map(|at| service + at)
+        .unwrap();
+        assert!(boundary < first_send);
+    }
+
     use super::*;
 
     fn server(name: &str, address: &str) -> MiruCcsServer {

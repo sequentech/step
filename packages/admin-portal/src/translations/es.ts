@@ -291,6 +291,10 @@ const spanishTranslation: TranslationType = {
                     trustBlocked: {
                         title: "La importación no está disponible",
                         help: "La lista de firmantes no permite actualmente importaciones para esta organización. La lista de firmantes muestra lo que falta.",
+                        helpNoRoster:
+                            "Esta organización no tiene ninguna lista de firmantes activa: una organización nueva no la tiene y un restablecimiento la elimina. Activa la lista en Confianza de firma y después importa el paquete.",
+                        helpNoRosterLocked:
+                            "Esta organización no tiene ninguna lista de firmantes activa: una organización nueva no la tiene y un restablecimiento la elimina. Un administrador del grupo admin de esta organización debe activarla en Confianza de firma antes de importar un paquete.",
                     },
                     choose: {
                         title: "Sube un paquete para previsualizarlo",
@@ -750,6 +754,41 @@ const spanishTranslation: TranslationType = {
                 rowValid: "Lista",
                 commit: "Crear proyecto",
             },
+            package: {
+                open: "Desde paquete de configuración",
+                title: "Planificar el calendario de un paquete de configuración",
+                help: "Elige el paquete de configuración firmado (.zip). El servidor comprueba su firma y toma de él el calendario, la revisión y el resumen. Importar una revisión posterior actualiza el mismo proyecto: cambian las fechas importadas y se conservan el estado, las notas y las tareas añadidas por personas. No se guarda nada hasta que importes.",
+                nameHelp: "Solo se usa cuando el paquete aún no tiene proyecto.",
+                timezoneHelp: "Solo hace falta si el calendario indica más de una zona horaria.",
+                choose: "Elegir paquete",
+                encrypted: "Es un paquete cifrado (.ezip). Elige el ZIP firmado.",
+                uploadFailed: "No se pudo subir el paquete.",
+                useApplied: "Usar el paquete aplicado en Ajustes",
+                applied: "Aplicado en Ajustes el {{date}} (SHA-256 {{sha}}…)",
+                noneApplied:
+                    "Todavía no se ha aplicado ningún paquete de configuración en Ajustes. Aplíquelo allí primero; los paquetes cifrados se desbloquean allí.",
+                preview: "Vista previa",
+                stale: "Los valores cambiaron. Vuelve a previsualizar antes de importar.",
+                create: "Crea el proyecto «{{name}}» a partir de la revisión {{revision}}.",
+                update: "Actualiza el proyecto «{{name}}» de la revisión {{from}} a la revisión {{revision}}.",
+                noChanges: "El proyecto ya coincide con este paquete; importarlo no cambia nada.",
+                counts: "{{create}} nuevas, {{update}} actualizadas, {{unchanged}} sin cambios, {{delete}} eliminadas.",
+                kept_one: "Se conserva {{count}} tarea añadida por personas.",
+                kept_other: "Se conservan {{count}} tareas añadidas por personas.",
+                source: "Paquete {{key}} · {{sha}}…",
+                invalid: "El calendario no se puede importar:",
+                line: "Línea {{line}}: {{message}}",
+                table: "Cambios del calendario",
+                when: "Cuándo",
+                change: "Cambio",
+                commit: "Importar calendario",
+                changes: {
+                    create: "Nueva",
+                    update: "Actualizada",
+                    unchanged: "Sin cambios",
+                    delete: "Eliminada",
+                },
+            },
             detail: {
                 timezone: "Todas las fechas y horas están en {{timezone}}.",
                 export: "Exportar",
@@ -888,6 +927,7 @@ const spanishTranslation: TranslationType = {
         driversLicense: "Licencia de conducir",
         loading: "Cargando...",
         loadingDataProvider: "Cargando proveedor de datos...",
+        loadingTenantLook: "Cargando...",
         tallySheetImport: {
             title: "Importaciones de actas de escrutinio",
             subtitle:
@@ -1787,6 +1827,9 @@ const spanishTranslation: TranslationType = {
             voterEnrollKioskURL: "Kiosk URL de inscripción de votantes",
             showQrCode: "Mostrar código QR: {{link}}",
             closeQrCode: "Cerrar",
+            copyUrl: "Copiar URL: {{link}}",
+            urlCopied: "URL copiada: {{link}}",
+            urlCopyError: "No se pudo copiar la URL: {{link}}",
             ballotBoxes: {
                 show: "Mostrar urnas",
                 loadError:
@@ -2940,6 +2983,8 @@ const spanishTranslation: TranslationType = {
                 "sign-authorize-manual-verification":
                     "Firmar: autorizar la verificación manual de identidad",
                 "sign-approve-configuration": "Firmar: aprobar una versión de configuración",
+                "sign-change-signing-rules":
+                    "Firmar: cambiar la configuración de acciones protegidas",
                 "sign-key-ceremony": "Firmar: confirmar un fragmento de clave",
                 "sign-tally-key": "Firmar: aportar un fragmento de clave",
                 "application-export": "Exportación de Aplicaciones",
@@ -4297,6 +4342,24 @@ const spanishTranslation: TranslationType = {
             },
             forbidden: {
                 header: "No es posible Publicar hasta que la Ceremonia de Llaves haya terminado.",
+            },
+            designReview: {
+                check: "Comprobar el diseño aprobado",
+                checking: "Comprobando el diseño",
+                failed: "No se pudo comprobar el diseño.",
+                approvedTitle: "Diseño aprobado",
+                approved:
+                    "Todas las papeletas son el diseño aprobado en la revisión firmada {{revision}}.",
+                notApprovedTitle: "No es el diseño aprobado",
+                notApproved:
+                    "Restaure el diseño aprobado, o haga aprobar y firmar el cambio en una nueva revisión de la configuración:",
+                unsigned:
+                    "Este evento no se importó de una configuración firmada, así que no hay diseño aprobado con el que comparar.",
+                notForVotingTitle: "No apto para votar",
+                keysPending:
+                    "Este borrador es solo para revisar el diseño. Aún no tiene claves electorales oficiales: los votantes no pueden recibirlo y nada se puede emitir, abrir ni escrutar hasta que se publique tras la ceremonia de claves.",
+                notPublished:
+                    "Este borrador no está publicado: los votantes no pueden recibirlo hasta que se publique.",
             },
             skippedElections: {
                 dismiss: "Descartar",
@@ -6006,13 +6069,13 @@ const spanishTranslation: TranslationType = {
                         "Se inicia en Recuento, Transmisión. Genera el paquete de resultados firmado para sus destinos; las firmas completan su lista de firmas.",
                 },
                 "approve-voter": {
-                    label: "Aprobar una solicitud de inscripción",
+                    label: "Aprobar o rechazar una solicitud de inscripción",
                     short: "Aprobación de inscripción",
                     permissionName: "aprobar una solicitud de inscripción",
                     object: "aprobación de inscripción",
                     appliesTo: "El $t(signing.terms.post) del votante",
                     description:
-                        "En la pestaña Aprobaciones, aprueba la solicitud y emite las credenciales del votante.",
+                        "En la pestaña Aprobaciones, aprueba la solicitud y emite las credenciales del votante, o la rechaza y se lo comunica al solicitante.",
                 },
                 "authorize-manual-verification": {
                     label: "Autorizar la verificación manual de identidad",
@@ -6022,6 +6085,15 @@ const spanishTranslation: TranslationType = {
                     appliesTo: "El $t(signing.terms.post) del votante",
                     description:
                         "En la lista de votantes, permite emitir un documento con un enlace de verificación. No aprueba ninguna solicitud de inscripción.",
+                },
+                "change-signing-rules": {
+                    label: "Cambiar la configuración de acciones protegidas",
+                    short: "Configuración de acciones protegidas",
+                    permissionName: "cambiar la configuración de acciones protegidas",
+                    object: "cambio de configuración",
+                    appliesTo: "El evento electoral",
+                    description:
+                        "Se inicia en Firmas > Acciones protegidas. Aplica una vez el cambio de regla firmado; siempre necesita al menos una firma.",
                 },
                 "approve-configuration": {
                     label: "Aprobar una versión de configuración",
@@ -6105,6 +6177,14 @@ const spanishTranslation: TranslationType = {
                 cancel: "Cancelar",
                 save: "Guardar",
                 saved: "Se guardó la regla de firma.",
+                signatureNeeded:
+                    "Este cambio necesita antes una firma. Cuando esté firmado, aplícalo aquí.",
+                applySigned: "Aplicar el cambio firmado",
+                notSignedYet: "El cambio aún no está firmado. Aplícalo cuando lo esté.",
+                startAgain:
+                    "Esta solicitud firmada ya no puede aplicar el cambio. Guarda de nuevo para iniciar otra.",
+                refreshed:
+                    "Esta regla cambió mientras tanto. Se muestra su configuración actual: revísala y guarda para iniciar un nuevo cambio firmado.",
                 savedShort_one:
                     "Se guardó la regla de firma. {{posts}} aún no puede alcanzar el número: añada un firmante allí.",
                 savedShort_other:
@@ -6235,6 +6315,17 @@ const spanishTranslation: TranslationType = {
                 exportFileName: "signing-requests.csv",
                 status: "Estado",
                 statusAll: "Todas",
+                view: "Mostrar",
+                views: {
+                    active: "Actuales",
+                    archived: "Archivadas",
+                    all: "Todas",
+                },
+                archivedOn: "Archivada {{time}}",
+                emptyArchived: "No hay solicitudes de firma archivadas.",
+                archive: "Archivar",
+                unarchive: "Restaurar",
+                archiveError: "No se pudo archivar ni restaurar la solicitud de firma.",
                 statusCount: "{{status}} · {{count}} de {{total}}",
                 expires: "Caduca {{time}}",
                 lastSignatureBy: "{{name}}, {{time}}",
@@ -6475,6 +6566,8 @@ const spanishTranslation: TranslationType = {
                 submitted_at: "Enviada",
                 reason: "Por qué requiere a una persona",
                 registry_record: "Registro del padrón",
+                rejection_reason: "Motivo del rechazo",
+                rejection_message: "Mensaje al solicitante",
                 status: "Estado de la solicitud de inscripción",
                 from: "Estado anterior",
             },
@@ -6531,6 +6624,7 @@ const spanishTranslation: TranslationType = {
                 ruleOff: "desactivada",
                 decision: {
                     approve: "Aprobar",
+                    reject: "Rechazar",
                 },
             },
             results: {
@@ -6571,6 +6665,8 @@ const spanishTranslation: TranslationType = {
             notes: {
                 afterApproval: "Tras la aprobación",
                 afterApprovalValue: "Se emiten las credenciales del votante y se le envían",
+                afterRejection: "Tras el rechazo",
+                afterRejectionValue: "Se rechaza la solicitud y se avisa al solicitante",
                 custodyProof: "Su prueba de custodia",
                 custodyProofChecked: "Comprobado: es su prueba de custodia para esta ceremonia",
                 recordedIn: "Se registra en",

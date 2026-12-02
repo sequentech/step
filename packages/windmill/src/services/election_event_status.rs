@@ -487,6 +487,24 @@ async fn update_event_voting_status_impl(
         board_posts.push((channel, elections_ids));
     }
 
+    // An event-wide opening never opens the test twins of a non-ERT event:
+    // the official elections open, the twins stay as they were.
+    if *new_status == VotingStatus::OPEN
+        && elections.iter().any(is_test_copy)
+        && !is_rehearsal_event(hasura_transaction, tenant_id, election_event_id).await?
+    {
+        for election_id in
+            keep_test_copies_unopened(&elections, &mut elections_status, &mut board_posts)
+        {
+            info!(
+                %election_id,
+                refusal = TransitionRefusal::TestCopyOutsideRehearsal.code(),
+                "Not opening an ERT test election outside the ERT event"
+            );
+        }
+        board_posts.retain(|(_, ids)| !ids.is_empty());
+    }
+
     if matches!(*new_status, VotingStatus::OPEN | VotingStatus::CLOSED) && !board_posts.is_empty() {
         finish_cast_vote_key_for_status_change(
             hasura_transaction,
@@ -757,6 +775,20 @@ pub async fn change_election_voting_status(
         .into());
     }
 
+    // An ERT test twin opens only in its ERT event.
+    if new_status == VotingStatus::OPEN && is_test_copy(&election) {
+        let rehearsal =
+            is_rehearsal_event(hasura_transaction, &tenant_id, &election_event_id).await?;
+        if let Some(refusal) = test_copy_refusal(&election, &new_status, rehearsal) {
+            return Err(VotingTransitionError(refusal.message(
+                &election_id,
+                &new_status,
+                &current_voting_status,
+            ))
+            .into());
+        }
+    }
+
     if new_status == VotingStatus::OPEN {
         if let Some(refusal) =
             initialization_refusal_for(hasura_transaction, &election_event, &election).await?
@@ -858,6 +890,10 @@ pub enum TransitionRefusal {
     /// The event seals its ballot boxes at close: closed voting stays
     /// closed (VOTE-FREEZE).
     BallotBoxSealPolicy,
+    /// An ERT test twin (`annotations.test_copy_of`) opens only in its ERT
+    /// event: in the official event, its final test or any other it stays
+    /// unopened and ballot-free.
+    TestCopyOutsideRehearsal,
 }
 
 impl TransitionRefusal {
@@ -871,6 +907,7 @@ impl TransitionRefusal {
             TransitionRefusal::EventNotInitialized { .. } => "event-not-initialized",
             TransitionRefusal::CountriesNotInitialized { .. } => "countries-not-initialized",
             TransitionRefusal::BallotBoxSealPolicy => "ballot-box-seal-policy",
+            TransitionRefusal::TestCopyOutsideRehearsal => "test-copy-outside-rehearsal",
         }
     }
 
@@ -901,8 +938,76 @@ impl TransitionRefusal {
                 name_list(names)
             ),
             TransitionRefusal::BallotBoxSealPolicy => "Voting can't start again: with the Ballot Box Seal Policy set to Seal at close, voting that has closed stays closed and its ballot boxes are sealed.".to_string(),
+            TransitionRefusal::TestCopyOutsideRehearsal => format!(
+                "election {election_id:?} is an ERT test election: it opens only in the ERT event, never in the official event or its final test"
+            ),
         }
     }
+}
+
+/// The election annotation naming the election an ERT test twin copies.
+pub const TEST_COPY_OF_ANNOTATION: &str = "test_copy_of";
+
+/// Whether `election` is an ERT test twin, by its machine-readable
+/// annotation; never by its name.
+pub fn is_test_copy(election: &sequent_core::types::hasura::core::Election) -> bool {
+    election
+        .annotations
+        .as_ref()
+        .and_then(|annotations| annotations.get(TEST_COPY_OF_ANNOTATION))
+        .and_then(Value::as_str)
+        .is_some_and(|original| !original.trim().is_empty())
+}
+
+/// Whether opening `election` is refused because it is a test twin and the
+/// event is not its ERT event (`rehearsal_event`). Closing is never refused.
+pub fn test_copy_refusal(
+    election: &sequent_core::types::hasura::core::Election,
+    new_status: &VotingStatus,
+    rehearsal_event: bool,
+) -> Option<TransitionRefusal> {
+    (*new_status == VotingStatus::OPEN && is_test_copy(election) && !rehearsal_event)
+        .then_some(TransitionRefusal::TestCopyOutsideRehearsal)
+}
+
+/// Whether the event is an ERT companion, by the signed package it was
+/// imported from; never by its name.
+pub async fn is_rehearsal_event(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+) -> Result<bool> {
+    Ok(
+        crate::postgres::configuration_packages::companion_role_of_event(
+            hasura_transaction,
+            tenant_id,
+            election_event_id,
+        )
+        .await?
+            == Some(sequent_core::election_config::companion::CompanionRole::Rehearsal),
+    )
+}
+
+/// An event-wide opening leaves the test twins of a non-ERT event as they
+/// were: each keeps its stored status and leaves the board entries. Returns
+/// the twins it kept.
+pub fn keep_test_copies_unopened(
+    elections: &[sequent_core::types::hasura::core::Election],
+    elections_status: &mut HashMap<String, ElectionStatus>,
+    board_posts: &mut [(VotingStatusChannel, Vec<String>)],
+) -> Vec<String> {
+    let mut kept = Vec::new();
+    for election in elections.iter().filter(|election| is_test_copy(election)) {
+        let stored = get_election_status(election.status.clone()).unwrap_or_default();
+        if let Some(status) = elections_status.get_mut(&election.id) {
+            *status = stored;
+        }
+        kept.push(election.id.clone());
+    }
+    for (_, ids) in board_posts.iter_mut() {
+        ids.retain(|id| !kept.contains(id));
+    }
+    kept
 }
 
 /// Whether the event's Ballot Box Seal Policy refuses a channel in status
@@ -1818,6 +1923,100 @@ mod scheduled_channel_tests {
         assert_eq!(
             elections["unstarted"].early_voting_status,
             VotingStatus::OPEN
+        );
+    }
+}
+
+#[cfg(test)]
+mod test_copy_tests {
+    use super::*;
+    use sequent_core::types::hasura::core::Election;
+
+    fn election(id: &str, annotations: Value, status: Option<ElectionStatus>) -> Election {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "tenant_id": "tenant", "election_event_id": "event",
+            "annotations": annotations,
+            "status": status.map(|status| serde_json::to_value(status).unwrap()),
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_twin_is_known_by_its_annotation_never_its_name() {
+        assert!(is_test_copy(&election(
+            "e1:test",
+            serde_json::json!({"test_copy_of": "e1"}),
+            None
+        )));
+        for annotations in [
+            serde_json::json!({}),
+            serde_json::json!({"test_copy_of": ""}),
+            serde_json::json!({"test_copy_of": 7}),
+            serde_json::json!(null),
+        ] {
+            assert!(!is_test_copy(&election(
+                "BANGKOK PCG TEST",
+                annotations,
+                None
+            )));
+        }
+    }
+
+    #[test]
+    fn a_twin_opens_only_in_its_ert_event_and_always_closes() {
+        let twin = election("e1:test", serde_json::json!({"test_copy_of": "e1"}), None);
+        let official = election("e1", serde_json::json!({}), None);
+        assert_eq!(
+            test_copy_refusal(&twin, &VotingStatus::OPEN, false),
+            Some(TransitionRefusal::TestCopyOutsideRehearsal)
+        );
+        assert_eq!(test_copy_refusal(&twin, &VotingStatus::OPEN, true), None);
+        for status in [
+            VotingStatus::CLOSED,
+            VotingStatus::PAUSED,
+            VotingStatus::NOT_STARTED,
+        ] {
+            assert_eq!(test_copy_refusal(&twin, &status, false), None);
+        }
+        assert_eq!(
+            test_copy_refusal(&official, &VotingStatus::OPEN, false),
+            None
+        );
+        assert_eq!(
+            TransitionRefusal::TestCopyOutsideRehearsal.code(),
+            "test-copy-outside-rehearsal"
+        );
+        assert!(TransitionRefusal::TestCopyOutsideRehearsal
+            .message("e1:test", &VotingStatus::OPEN, &VotingStatus::NOT_STARTED)
+            .contains("opens only in the ERT event"));
+    }
+
+    #[test]
+    fn an_event_wide_opening_leaves_the_twins_as_they_were() {
+        let stored = ElectionStatus::default();
+        let twin = election(
+            "e1:test",
+            serde_json::json!({"test_copy_of": "e1"}),
+            Some(stored.clone()),
+        );
+        let official = election("e1", serde_json::json!({}), Some(stored.clone()));
+        let mut opened = stored.clone();
+        opened.set_status_by_channel(VotingStatusChannel::ONLINE, VotingStatus::OPEN);
+        let mut statuses = HashMap::from([
+            ("e1".to_string(), opened.clone()),
+            ("e1:test".to_string(), opened.clone()),
+        ]);
+        let mut board = vec![(
+            VotingStatusChannel::ONLINE,
+            vec!["e1".to_string(), "e1:test".to_string()],
+        )];
+        let kept = keep_test_copies_unopened(&[official, twin], &mut statuses, &mut board);
+        assert_eq!(kept, vec!["e1:test".to_string()]);
+        assert_eq!(statuses["e1"], opened);
+        assert_eq!(statuses["e1:test"], stored);
+        assert_eq!(
+            board,
+            vec![(VotingStatusChannel::ONLINE, vec!["e1".to_string()])]
         );
     }
 }

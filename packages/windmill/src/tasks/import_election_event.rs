@@ -8,6 +8,7 @@ use crate::services::audit_log::{stage, AdminAction, AdminChange, AuditActor, Au
 use crate::services::delete_election_event::drop_uncommitted_event_database;
 use crate::services::electoral_log::ElectoralLogAdminContext;
 use crate::services::import::configuration_package::PackageMember;
+use crate::services::import::event_realms;
 use crate::services::import::import_users::ImportUsersPrivileges;
 use crate::services::import::rejection::problems_of;
 use crate::services::providers::transactions_provider::provide_hasura_transaction;
@@ -168,6 +169,25 @@ pub(crate) async fn execute_with_package_snapshot(
     if events.is_empty() {
         return Err("an import needs at least one event".into());
     }
+    // Which events have a realm before the import, so that a failed import
+    // deletes only the realms it created (sequentech/meta#15549).
+    let realms_before = {
+        let event_ids: Vec<String> = events.iter().map(|(id, _)| id.clone()).collect();
+        let read = async {
+            let client = sequent_core::services::keycloak::KeycloakAdminClient::pub_new().await?;
+            event_realms::RealmsBefore::read(&client, &tenant_id, &event_ids).await
+        }
+        .await;
+        match read {
+            Ok(before) => before,
+            Err(error) => {
+                let err_str =
+                    format!("Error reading the event realms before the import: {error:#}");
+                let _ = update_fail(&task_execution, &err_str).await;
+                return Err(err_str.into());
+            }
+        }
+    };
     // What the import left out, with its reason, for the task's log.
     let notes = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let result = provide_hasura_transaction(|hasura_transaction| {
@@ -234,6 +254,12 @@ pub(crate) async fn execute_with_package_snapshot(
             let err_str = format!("Error processing election event document: {error:#}");
             for (election_event_id, _) in &events {
                 drop_uncommitted_event_database(&tenant_id, election_event_id).await;
+            }
+            // The rolled-back transaction did not take the realms with it.
+            if let Err(cleanup) = event_realms::discard_created_realms(&realms_before).await {
+                tracing::error!(
+                    "Could not delete the event realms of the failed import: {cleanup:?}"
+                );
             }
             let _ = match problems_of(error) {
                 Some(problems) => {

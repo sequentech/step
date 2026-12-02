@@ -44,11 +44,43 @@ pub fn read_group_roles(csv_bytes: &[u8]) -> Result<Vec<GroupRoles>> {
     Ok(rows)
 }
 
-/// Whether an import must leave `role` on a group that has it. `tenant-reset`
-/// belongs to the receiving tenant: a package can grant it, but revoking it
-/// would take away the right to reset the very import that revoked it.
-pub fn kept_on_import(role: &str) -> bool {
+/// The template group the receiving tenant keeps `sign-change-signing-rules`
+/// on (see [`kept_on_import`]).
+pub const RULES_SIGNER_GROUP: &str = "admin";
+
+/// Whether an import must leave `role` on `group` when the group has it.
+/// Preview and apply both decide with this, and it only ever keeps a grant
+/// the group holds directly: it never adds one.
+///
+/// - `tenant-reset` belongs to the receiving tenant: a package can grant it,
+///   but revoking it would take away the right to reset the very import that
+///   revoked it.
+/// - `sign-change-signing-rules` on the `admin` group is receiver-managed
+///   (sequentech/meta#15516): the release that adds it grants it to `admin`
+///   when the realm upgrades, and a workbook written before that release has
+///   no row for it, so its roles file cannot tell "never heard of it" from
+///   "revoked". Keeping it there stops an older workbook from silently
+///   removing the only signer of Protected Actions changes. Any other group
+///   gets exactly what the package lists, so an SBEI group's omission still
+///   removes it.
+pub fn kept_on_import(group: &str, role: &str) -> bool {
     role == Permissions::TENANT_RESET.to_string()
+        || (group == RULES_SIGNER_GROUP
+            && role == Permissions::SIGN_CHANGE_SIGNING_RULES.to_string())
+}
+
+/// The roles an import takes from `group`: those it holds directly that the
+/// package does not list, except the ones [`kept_on_import`] leaves. Preview
+/// and apply both remove exactly these.
+pub fn removed_on_import<'a>(
+    group: &str,
+    assigned: impl IntoIterator<Item = &'a String>,
+    listed: impl Fn(&String) -> bool,
+) -> Vec<&'a String> {
+    assigned
+        .into_iter()
+        .filter(|role| !listed(*role) && !kept_on_import(group, role))
+        .collect()
 }
 
 /// The role section's changes. `current` maps each existing group to the
@@ -96,10 +128,8 @@ pub fn role_changes(
             }
             Some(assigned) => {
                 let add: Vec<&String> = row.roles.difference(assigned).collect();
-                let remove: Vec<&String> = assigned
-                    .difference(&row.roles)
-                    .filter(|role| !kept_on_import(role))
-                    .collect();
+                let remove =
+                    removed_on_import(&row.group, assigned, |role| row.roles.contains(role));
                 let action = if add.is_empty() && remove.is_empty() {
                     "unchanged"
                 } else {
@@ -870,12 +900,23 @@ pub enum EventState {
     /// Neither the event nor its realm.
     Absent,
     /// The event's realm exists without the event: an earlier import stopped
-    /// after creating it. Importing again would meet that realm.
+    /// after creating it. The Apply deletes that realm and imports the event
+    /// with a fresh one (sequentech/meta#15549): it is this tenant's realm of
+    /// the package's own event id, and no event row exists, so nothing
+    /// finished is lost. Not an existing event.
     RealmOnly,
     /// The event exists. The import commits the event last, after its
     /// census, so its existence means the import finished; `voters` are the
     /// realm's people, compared with the package's census.
     Present { voters: BTreeSet<String> },
+}
+
+impl EventState {
+    /// No event row: the event is still to be imported, whether or not an
+    /// earlier run left its realm.
+    pub fn is_missing(&self) -> bool {
+        matches!(self, EventState::Absent | EventState::RealmOnly)
+    }
 }
 
 /// The event: imported once, and confirmed with its census by username.
@@ -890,12 +931,7 @@ pub fn event_changes(
     let mut blockers = problems;
     let action = match state {
         EventState::Absent => "import",
-        EventState::RealmOnly => {
-            blockers.push(format!(
-                "the realm of event {event_id} exists without the event: an earlier import stopped part-way; remove that realm before applying again"
-            ));
-            "partial"
-        }
+        EventState::RealmOnly => "recreate-realm",
         EventState::Present { voters } if voters == census => "exists",
         EventState::Present { voters } => {
             let missing = census.difference(voters).count();
@@ -907,7 +943,7 @@ pub fn event_changes(
         }
     };
     SectionPreview {
-        needs_apply: *state == EventState::Absent,
+        needs_apply: state.is_missing(),
         changes: json!([{"electionEventId": event_id, "action": action, "censusSize": census.len()}]),
         blockers,
     }
@@ -922,6 +958,9 @@ pub struct PairedEvent {
     /// `official`, or the companion's role.
     pub role: &'static str,
     pub state: EventState,
+    /// The event's own census, when it is not the official one: the ERT
+    /// event's signed roster. `None` is the package's official census.
+    pub census: Option<BTreeSet<String>>,
 }
 
 /// The events of a package that declares companions, official first: each
@@ -929,7 +968,9 @@ pub struct PairedEvent {
 /// external id and role. They are created together, in one transaction, so
 /// they are applied only while none of them exists, and some existing
 /// without the others is a blocker, never a completed pair: one was removed
-/// or created by hand, and nothing here overwrites or deletes either.
+/// or created by hand, and nothing here overwrites or deletes either. An
+/// event whose realm alone exists is not an existing one
+/// ([`EventState::is_missing`]).
 pub fn paired_event_changes(
     events: &[PairedEvent],
     census: &BTreeSet<String>,
@@ -938,7 +979,8 @@ pub fn paired_event_changes(
     let mut blockers = problems;
     let mut changes = Vec::new();
     for event in events {
-        let single = event_changes(&event.event_id, &event.state, census, Vec::new());
+        let own = event.census.as_ref().unwrap_or(census);
+        let single = event_changes(&event.event_id, &event.state, own, Vec::new());
         blockers.extend(single.blockers);
         let mut change = single.changes.get(0).cloned().unwrap_or_else(|| json!({}));
         change["externalId"] = json!(event.external_id);
@@ -947,7 +989,7 @@ pub fn paired_event_changes(
     }
     let absent: Vec<&PairedEvent> = events
         .iter()
-        .filter(|event| event.state == EventState::Absent)
+        .filter(|event| event.state.is_missing())
         .collect();
     if !absent.is_empty() && absent.len() < events.len() {
         let names = |events: Vec<&PairedEvent>| {
@@ -969,7 +1011,7 @@ pub fn paired_event_changes(
             names(
                 events
                     .iter()
-                    .filter(|event| event.state != EventState::Absent)
+                    .filter(|event| !event.state.is_missing())
                     .collect()
             ),
         ));
@@ -985,12 +1027,94 @@ pub fn paired_event_changes(
 /// find it. More than one census file, or one that is not CSV, is ambiguous
 /// and refused rather than guessed.
 pub fn census_usernames(event_zip: &[u8]) -> Result<std::result::Result<BTreeSet<String>, String>> {
+    census_usernames_where(event_zip, |name| {
+        super::configuration_package::is_census_for(
+            super::configuration_package::PackageMember::Standalone,
+            name,
+            None,
+        )
+    })
+}
+
+/// The usernames of `member`'s own census in the event zip, chosen by the
+/// rule the import applies ([`super::configuration_package::is_census_for`]):
+/// the signed ERT census for the ERT event, the official census otherwise.
+pub fn member_census_usernames(
+    event_zip: &[u8],
+    member: super::configuration_package::PackageMember,
+    declared_ert_census: Option<&str>,
+) -> Result<std::result::Result<BTreeSet<String>, String>> {
+    census_usernames_where(event_zip, |name| {
+        super::configuration_package::is_census_for(member, name, declared_ert_census)
+    })
+}
+
+/// What keeps the ERT roster apart from the official one, before anything is
+/// applied: the declared member is a dedicated `ert_census-` CSV that the
+/// official census rule never matches, it is in the event zip exactly once,
+/// and no username is in both censuses (compared as the import stores them).
+/// Rows and usernames are never named, only counted.
+pub fn ert_roster_problems(event_zip: &[u8], declared_ert_census: &str) -> Result<Vec<String>> {
+    use super::configuration_package::PackageMember;
+    use sequent_core::election_config::companion::{CompanionRole, ERT_CENSUS_MEMBER_STEM};
+    let mut problems = Vec::new();
+    let name = declared_ert_census
+        .rsplit('/')
+        .next()
+        .unwrap_or(declared_ert_census);
+    if !name.starts_with(&format!("{ERT_CENSUS_MEMBER_STEM}-"))
+        || !name.ends_with(".csv")
+        || sequent_core::election_config::package_contract::is_census_member(declared_ert_census)
+    {
+        problems.push(format!(
+            "the ERT census '{declared_ert_census}' is not a dedicated {ERT_CENSUS_MEMBER_STEM}- CSV apart from the official census"
+        ));
+        return Ok(problems);
+    }
     let members = sequent_core::election_config::manifest::read_zip(event_zip, "election event")
         .map_err(|p| anyhow!("{p}"))?;
-    let census: Vec<_> = members
+    let copies = members
         .iter()
-        .filter(|m| sequent_core::election_config::package_contract::is_census_member(&m.name))
-        .collect();
+        .filter(|m| m.name == declared_ert_census)
+        .count();
+    if copies != 1 {
+        problems.push(format!(
+            "the event zip holds the ERT census '{declared_ert_census}' {copies} time(s); exactly one is applied"
+        ));
+        return Ok(problems);
+    }
+    let ert = member_census_usernames(
+        event_zip,
+        PackageMember::Companion(CompanionRole::Rehearsal),
+        Some(declared_ert_census),
+    )?;
+    let official = census_usernames(event_zip)?;
+    match (ert, official) {
+        (Err(problem), _) => problems.push(format!("the ERT census: {problem}")),
+        (_, Err(_)) => {}
+        (Ok(ert), Ok(official)) => {
+            if ert.is_empty() {
+                problems.push("the ERT census has no voters".to_string());
+            }
+            let shared = ert.intersection(&official).count();
+            if shared > 0 {
+                problems.push(format!(
+                    "{shared} username(s) are in both the ERT census and the official census; the ERT roster is synthetic voters only"
+                ));
+            }
+        }
+    }
+    Ok(problems)
+}
+
+/// The usernames of the one census member `select` picks in the event zip.
+fn census_usernames_where(
+    event_zip: &[u8],
+    select: impl Fn(&str) -> bool,
+) -> Result<std::result::Result<BTreeSet<String>, String>> {
+    let members = sequent_core::election_config::manifest::read_zip(event_zip, "election event")
+        .map_err(|p| anyhow!("{p}"))?;
+    let census: Vec<_> = members.iter().filter(|m| select(&m.name)).collect();
     let voters = match census.as_slice() {
         [] => return Ok(Ok(BTreeSet::new())),
         [one] if one.name.ends_with(".csv") => one,
@@ -1026,7 +1150,7 @@ pub fn census_usernames(event_zip: &[u8]) -> Result<std::result::Result<BTreeSet
         if username.trim().is_empty() {
             return Ok(Err(format!("census row {row} has no username")));
         }
-        if !usernames.insert(username.to_lowercase()) {
+        if !usernames.insert(super::import_users::normalize_username(username)) {
             return Ok(Err(format!(
                 "census row {row} repeats an earlier username (compared ignoring case)"
             )));

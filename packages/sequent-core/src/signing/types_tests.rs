@@ -53,6 +53,7 @@ fn the_catalog_has_stable_ids() {
             "approve-voter",
             "authorize-manual-verification",
             "approve-configuration",
+            "change-signing-rules",
             "key-ceremony",
             "tally-key",
         ]
@@ -142,6 +143,13 @@ fn actions_map_to_their_scope_mode_document_and_group() {
             SigningAction::ApproveConfiguration,
             S::Event,
             M::Deferred,
+            D::NoDocument,
+            G::ConfigurationAndKeys,
+        ),
+        (
+            SigningAction::ChangeSigningRules,
+            S::Event,
+            M::Gate,
             D::NoDocument,
             G::ConfigurationAndKeys,
         ),
@@ -536,9 +544,32 @@ fn subjects_serialize_to_the_documented_shapes() {
             application_id: "a".into(),
             applicant_registry_id: "r".into(),
             decision: ApplicationDecision::Approve,
+            rejection_reason: None,
+            rejection_message: None,
         })
         .unwrap(),
         json!({"application_id": "a", "applicant_registry_id": "r", "decision": "approve"})
+    );
+    // A subject signed before rejections were gated still reads.
+    assert_eq!(
+        serde_json::from_value::<ApproveVoterSubject>(
+            json!({"application_id": "a", "applicant_registry_id": "r", "decision": "approve"})
+        )
+        .unwrap()
+        .rejection_reason,
+        None
+    );
+    assert_eq!(
+        serde_json::to_value(ApproveVoterSubject {
+            application_id: "a".into(),
+            applicant_registry_id: "".into(),
+            decision: ApplicationDecision::Reject,
+            rejection_reason: Some("other".into()),
+            rejection_message: Some("m".into()),
+        })
+        .unwrap(),
+        json!({"application_id": "a", "applicant_registry_id": "", "decision": "reject",
+            "rejection_reason": "other", "rejection_message": "m"})
     );
     assert_eq!(
         serde_json::to_value(TransmitResultsSubject::new(

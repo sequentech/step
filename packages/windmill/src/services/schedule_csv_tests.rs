@@ -743,7 +743,7 @@ fn without_a_channels_column_an_event_keeps_its_channels() {
 }
 
 #[test]
-fn event_wide_types_need_all_and_window_types_need_an_election() {
+fn event_wide_types_need_all_and_window_types_may_apply_to_all() {
     let config = association();
     let csv = [
         HEADER,
@@ -759,7 +759,7 @@ fn event_wide_types_need_all_and_window_types_need_an_election() {
     let code = |line: u64| row(&preview, line).error_code;
     assert_eq!(code(2), Some(ScheduleRowError::EventWideOnly));
     assert_eq!(code(3), None);
-    assert_eq!(code(4), Some(ScheduleRowError::ElectionOnly));
+    assert_eq!(code(4), None);
     assert_eq!(code(5), None);
     assert_eq!(code(6), None);
     assert_eq!(code(7), None);

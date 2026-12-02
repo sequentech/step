@@ -361,6 +361,42 @@ const catalanTranslation: TranslationType = {
                 rowValid: "A punt",
                 commit: "Crea el projecte",
             },
+            package: {
+                open: "Des d'un paquet de configuració",
+                title: "Planificar el calendari d'un paquet de configuració",
+                help: "Tria el paquet de configuració signat (.zip). El servidor en comprova la signatura i n'agafa el calendari, la revisió i el resum. Importar una revisió posterior actualitza el mateix projecte: canvien les dates importades i es conserven l'estat, les notes i les tasques afegides per persones. No es desa res fins que importis.",
+                nameHelp: "Només s'usa quan el paquet encara no té projecte.",
+                timezoneHelp: "Només cal si el calendari indica més d'una zona horària.",
+                choose: "Tria el paquet",
+                encrypted: "És un paquet xifrat (.ezip). Tria el ZIP signat.",
+                uploadFailed: "No s'ha pogut pujar el paquet.",
+                useApplied: "Fes servir el paquet aplicat a Configuració",
+                applied: "Aplicat a Configuració el {{date}} (SHA-256 {{sha}}…)",
+                noneApplied:
+                    "Encara no s'ha aplicat cap paquet de configuració a Configuració. Apliqueu-lo primer allà; els paquets xifrats s'hi desbloquegen.",
+                preview: "Previsualitza",
+                stale: "Els valors han canviat. Torna a previsualitzar abans d'importar.",
+                create: "Crea el projecte «{{name}}» a partir de la revisió {{revision}}.",
+                update: "Actualitza el projecte «{{name}}» de la revisió {{from}} a la revisió {{revision}}.",
+                noChanges:
+                    "El projecte ja coincideix amb aquest paquet; importar-lo no canvia res.",
+                counts: "{{create}} noves, {{update}} actualitzades, {{unchanged}} sense canvis, {{delete}} eliminades.",
+                kept_one: "Es conserva {{count}} tasca afegida per persones.",
+                kept_other: "Es conserven {{count}} tasques afegides per persones.",
+                source: "Paquet {{key}} · {{sha}}…",
+                invalid: "El calendari no es pot importar:",
+                line: "Línia {{line}}: {{message}}",
+                table: "Canvis del calendari",
+                when: "Quan",
+                change: "Canvi",
+                commit: "Importa el calendari",
+                changes: {
+                    create: "Nova",
+                    update: "Actualitzada",
+                    unchanged: "Sense canvis",
+                    delete: "Eliminada",
+                },
+            },
             detail: {
                 timezone: "Totes les dates i hores són en {{timezone}}.",
                 export: "Exporta",
@@ -500,6 +536,7 @@ const catalanTranslation: TranslationType = {
         driversLicense: "Permís de conduir",
         loading: "Carregant...",
         loadingDataProvider: "Carregant proveïdor de dades...",
+        loadingTenantLook: "Carregant...",
         tallySheetImport: {
             title: "Importacions d'actes d'escrutini",
             subtitle:
@@ -1401,6 +1438,9 @@ const catalanTranslation: TranslationType = {
             voterEnrollKioskURL: "Kiosk URL d'inscripció de votants",
             showQrCode: "Mostra el codi QR: {{link}}",
             closeQrCode: "Tanca",
+            copyUrl: "Copia l'URL: {{link}}",
+            urlCopied: "URL copiada: {{link}}",
+            urlCopyError: "No s'ha pogut copiar l'URL: {{link}}",
             ballotBoxes: {
                 show: "Mostra les urnes",
                 loadError:
@@ -2557,6 +2597,8 @@ const catalanTranslation: TranslationType = {
                 "sign-authorize-manual-verification":
                     "Signar: autoritzar la verificació manual de la identitat",
                 "sign-approve-configuration": "Signar: aprovar una versió de configuració",
+                "sign-change-signing-rules":
+                    "Signar: canviar la configuració de les accions protegides",
                 "sign-key-ceremony": "Signar: confirmar un fragment de clau",
                 "sign-tally-key": "Signar: aportar un fragment de clau",
                 "application-export": "Exportació d'Aplicacions",
@@ -3920,6 +3962,24 @@ const catalanTranslation: TranslationType = {
             },
             forbidden: {
                 header: "No es pot publicar fins que s'hagi completat la cerimònia de claus.",
+            },
+            designReview: {
+                check: "Comprova el disseny aprovat",
+                checking: "S'està comprovant el disseny",
+                failed: "No s'ha pogut comprovar el disseny.",
+                approvedTitle: "Disseny aprovat",
+                approved:
+                    "Totes les paperetes són el disseny aprovat a la revisió signada {{revision}}.",
+                notApprovedTitle: "No és el disseny aprovat",
+                notApproved:
+                    "Restaureu el disseny aprovat, o feu aprovar i signar el canvi en una nova revisió de la configuració:",
+                unsigned:
+                    "Aquest esdeveniment no es va importar d'una configuració signada, per tant no hi ha cap disseny aprovat amb què comparar.",
+                notForVotingTitle: "No apte per votar",
+                keysPending:
+                    "Aquest esborrany només serveix per revisar el disseny. Encara no té claus electorals oficials: els votants no el poden rebre i no es pot emetre, obrir ni escrutar res fins que es publiqui després de la cerimònia de claus.",
+                notPublished:
+                    "Aquest esborrany no està publicat: els votants no el poden rebre fins que es publiqui.",
             },
             skippedElections: {
                 dismiss: "Descartar",
@@ -5571,13 +5631,13 @@ const catalanTranslation: TranslationType = {
                         "S'inicia a Recompte, Transmissió. Genera el paquet de resultats signat per als seus destins; les signatures completen la seva llista de signatures.",
                 },
                 "approve-voter": {
-                    label: "Aprovar una sol·licitud d’inscripció",
+                    label: "Aprovar o rebutjar una sol·licitud d’inscripció",
                     short: "Aprovació d’inscripció",
                     permissionName: "aprovar una sol·licitud d’inscripció",
                     object: "aprovació d’inscripció",
                     appliesTo: "El $t(signing.terms.post) del votant",
                     description:
-                        "A la pestanya Aprovacions, aprova la sol·licitud i emet les credencials del votant.",
+                        "A la pestanya Aprovacions, aprova la sol·licitud i emet les credencials del votant, o la rebutja i ho comunica al sol·licitant.",
                 },
                 "authorize-manual-verification": {
                     label: "Autoritzar la verificació manual de la identitat",
@@ -5587,6 +5647,15 @@ const catalanTranslation: TranslationType = {
                     appliesTo: "El $t(signing.terms.post) del votant",
                     description:
                         "A la llista de votants, permet emetre un document amb un enllaç de verificació. No aprova cap sol·licitud d’inscripció.",
+                },
+                "change-signing-rules": {
+                    label: "Canviar la configuració de les accions protegides",
+                    short: "Configuració de les accions protegides",
+                    permissionName: "canviar la configuració de les accions protegides",
+                    object: "canvi de configuració",
+                    appliesTo: "L'esdeveniment electoral",
+                    description:
+                        "S'inicia a Signatures > Accions protegides. Aplica una vegada el canvi de regla signat; sempre necessita almenys una signatura.",
                 },
                 "approve-configuration": {
                     label: "Aprovar una versió de configuració",
@@ -5669,6 +5738,14 @@ const catalanTranslation: TranslationType = {
                 cancel: "Cancel·lar",
                 save: "Desar",
                 saved: "S'ha desat la regla de signatura.",
+                signatureNeeded:
+                    "Aquest canvi necessita abans una signatura. Quan estigui signat, aplica'l aquí.",
+                applySigned: "Aplica el canvi signat",
+                notSignedYet: "El canvi encara no està signat. Aplica'l quan ho estigui.",
+                startAgain:
+                    "Aquesta sol·licitud signada ja no pot aplicar el canvi. Desa de nou per iniciar-ne una altra.",
+                refreshed:
+                    "Aquesta regla ha canviat mentrestant. Se'n mostra la configuració actual: reviseu-la i deseu per iniciar un nou canvi signat.",
                 savedShort_one:
                     "S'ha desat la regla de signatura. {{posts}} encara no pot arribar al nombre: afegiu-hi un signant.",
                 savedShort_other:
@@ -5798,6 +5875,17 @@ const catalanTranslation: TranslationType = {
                 exportFileName: "signing-requests.csv",
                 status: "Estat",
                 statusAll: "Totes",
+                view: "Mostra",
+                views: {
+                    active: "Actuals",
+                    archived: "Arxivades",
+                    all: "Totes",
+                },
+                archivedOn: "Arxivada {{time}}",
+                emptyArchived: "No hi ha sol·licituds de signatura arxivades.",
+                archive: "Arxiva",
+                unarchive: "Restaura",
+                archiveError: "No s'ha pogut arxivar ni restaurar la sol·licitud de signatura.",
                 statusCount: "{{status}} · {{count}} de {{total}}",
                 expires: "Caduca {{time}}",
                 lastSignatureBy: "{{name}}, {{time}}",
@@ -6038,6 +6126,8 @@ const catalanTranslation: TranslationType = {
                 submitted_at: "Enviada",
                 reason: "Per què requereix una persona",
                 registry_record: "Registre del cens",
+                rejection_reason: "Motiu del rebuig",
+                rejection_message: "Missatge al sol·licitant",
                 status: "Estat de la sol·licitud d'inscripció",
                 from: "Estat anterior",
             },
@@ -6094,6 +6184,7 @@ const catalanTranslation: TranslationType = {
                 ruleOff: "desactivada",
                 decision: {
                     approve: "Aprovar",
+                    reject: "Rebutjar",
                 },
             },
             results: {
@@ -6135,6 +6226,8 @@ const catalanTranslation: TranslationType = {
             notes: {
                 afterApproval: "Després de l'aprovació",
                 afterApprovalValue: "S'emeten les credencials del votant i se li envien",
+                afterRejection: "Després del rebuig",
+                afterRejectionValue: "Es rebutja la sol·licitud i s'avisa el sol·licitant",
                 custodyProof: "El vostre prova de custòdia",
                 custodyProofChecked:
                     "Comprovat: és el vostre prova de custòdia per a aquesta cerimònia",

@@ -418,11 +418,52 @@ export function toPem(bytes: Uint8Array): string {
 /** The status a request shows, as the signing panel shows it. */
 export const requestStatus = shownRequestStatus
 
-export const filterRequests = <R extends Pick<ISigningRequestListRow, "status" | "expires_at">>(
+/** Which requests the list shows: the current ones (the default), only the
+ * archived ones, or every one. */
+export enum RequestsView {
+    Active = "active",
+    Archived = "archived",
+    All = "all",
+}
+
+/**
+ * The stored statuses a request can no longer move on from. Only these may be
+ * archived (the database checks the same): a waiting request still needs
+ * signatures, and a completed one may still need dispatch.
+ */
+export const ARCHIVABLE_STATUSES: ReadonlySet<SigningRequestStatus> = new Set([
+    SigningRequestStatus.Executed,
+    SigningRequestStatus.Cancelled,
+    SigningRequestStatus.Expired,
+    SigningRequestStatus.Failed,
+])
+
+/** Whether the request may be archived, by its stored status. */
+export const isArchivable = (request: Pick<ISigningRequestListRow, "status">): boolean =>
+    ARCHIVABLE_STATUSES.has(request.status)
+
+/**
+ * Whether the request counts as archived. A row marked archived whose status
+ * is not final never does, so it can't drop out of the current list.
+ */
+export const isArchived = (
+    request: Pick<ISigningRequestListRow, "status" | "archived_at">
+): boolean => Boolean(request.archived_at) && isArchivable(request)
+
+export const filterRequests = <
+    R extends Pick<ISigningRequestListRow, "status" | "expires_at" | "archived_at">,
+>(
     requests: ReadonlyArray<R>,
     status: SigningRequestStatus | null,
-    now: Date
-): R[] => requests.filter((request) => !status || requestStatus(request, now) === status)
+    now: Date,
+    view: RequestsView = RequestsView.Active
+): R[] =>
+    requests.filter(
+        (request) =>
+            (view === RequestsView.All ||
+                isArchived(request) === (view === RequestsView.Archived)) &&
+            (!status || requestStatus(request, now) === status)
+    )
 
 export function lastSignature(
     request: Pick<ISigningRequestListRow, "approvals">
@@ -490,6 +531,8 @@ export enum SigningErrorCode {
     Refused = "signing-refused",
     /** The event is locked down (PR 5 sends it as `invalid`; a distinct code is also read). */
     LockedDown = "locked-down",
+    /** The request takes no more steps of this kind; `closedStatus` is its status. */
+    RequestClosed = "request-closed",
     Other = "other",
 }
 
@@ -502,6 +545,7 @@ const CODES: Record<string, SigningErrorCode> = {
     "signing-refused": SigningErrorCode.Refused,
     "already-signed": SigningErrorCode.Refused,
     "locked-down": SigningErrorCode.LockedDown,
+    "request-closed": SigningErrorCode.RequestClosed,
 }
 
 const STATUSES: Record<number, SigningErrorCode> = {
@@ -519,6 +563,8 @@ export interface ISigningError {
     code: SigningErrorCode
     check: string | null
     reason?: string
+    /** A `request-closed` refusal: the request's status (`waiting`, `expired`...). */
+    closedStatus?: string
     /** A registered-to-other refusal: the account holding the key or holder. */
     holder?: {userId: string; name: string | null}
 }
@@ -529,7 +575,10 @@ export function signingError(error: unknown): ISigningError {
     for (const graphQLError of Array.isArray(errors) ? errors : []) {
         const record = objectOf(graphQLError)
         const extensions = objectOf(record.extensions)
-        const detail = typeof extensions.reason === "string" ? {reason: extensions.reason} : {}
+        const detail = {
+            ...(typeof extensions.reason === "string" ? {reason: extensions.reason} : {}),
+            ...(typeof extensions.status === "string" ? {closedStatus: extensions.status} : {}),
+        }
         const check = typeof extensions.check === "string" ? extensions.check : null
         const holder =
             typeof extensions.user_id === "string"
@@ -570,6 +619,7 @@ export function errorKey(
         case SigningErrorCode.LockedDown:
             return "signing.errors.lockedDown"
         case SigningErrorCode.Conflict:
+        case SigningErrorCode.RequestClosed:
             return "signing.errors.conflict"
         case SigningErrorCode.NotFound:
             return "signing.errors.notFound"

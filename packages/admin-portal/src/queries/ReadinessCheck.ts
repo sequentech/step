@@ -35,6 +35,7 @@ export const GET_READINESS_EVENTS = gql`
             id
             presentation
             external_id
+            labels
             is_archived
         }
     }

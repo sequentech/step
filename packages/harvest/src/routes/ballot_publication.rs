@@ -34,6 +34,9 @@ use windmill::{
         update_publish_ballot, BallotPublicationValidationError,
         PublicationDiff,
     },
+    services::ballot_styles::design_check::{
+        review_publication_designs, DesignReview,
+    },
     services::signing::actions::configuration::{
         cancel_for_new_publication, gate_publication,
     },
@@ -700,6 +703,73 @@ pub async fn get_ballot_publication_changes(
     .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
 
     Ok(Json(diff))
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct CheckBallotPublicationDesignInput {
+    election_event_id: String,
+    ballot_publication_id: String,
+}
+
+/// Review of a generated publication against the event's signed
+/// configuration, before keys or before publishing: whether its ballots are
+/// the approved designs, and whether it has official election keys yet.
+///
+/// Read only, with the read permission and Post scope of the changes view.
+/// It publishes nothing, changes no published flag, emits nothing and starts
+/// no lifecycle or enrollment sync: the transaction is rolled back. A draft
+/// stays undeliverable to voters until the normal Publish, which still
+/// requires verified keys.
+#[instrument(skip(claims, services))]
+#[post("/check-ballot-publication-design", format = "json", data = "<body>")]
+pub async fn check_ballot_publication_design(
+    body: Json<CheckBallotPublicationDesignInput>,
+    claims: JwtClaims,
+    services: &State<HarvestServices>,
+) -> Result<Json<DesignReview>, (Status, String)> {
+    authorize(
+        &claims,
+        true,
+        Some(claims.hasura_claims.tenant_id.clone()),
+        vec![Permissions::PUBLISH_READ],
+    )?;
+    let input = body.into_inner();
+    let tenant_id = claims.hasura_claims.tenant_id.clone();
+
+    let mut hasura_db_client: DbClient = services
+        .databases
+        .hasura()
+        .await
+        .get()
+        .await
+        .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+    let hasura_transaction = hasura_db_client
+        .transaction()
+        .await
+        .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+
+    authorize_publication_permission_labels(
+        &hasura_transaction,
+        &claims,
+        &input.election_event_id,
+        &input.ballot_publication_id,
+    )
+    .await?;
+
+    let review = review_publication_designs(
+        &hasura_transaction,
+        &tenant_id,
+        &input.election_event_id,
+        &input.ballot_publication_id,
+    )
+    .await
+    .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+    hasura_transaction
+        .rollback()
+        .await
+        .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+
+    Ok(Json(review))
 }
 
 #[cfg(test)]

@@ -363,6 +363,42 @@ const tagalogTranslation: TranslationType = {
                 rowValid: "Handa",
                 commit: "Gumawa ng proyekto",
             },
+            package: {
+                open: "Mula sa configuration package",
+                title: "Iplano ang iskedyul ng configuration package",
+                help: "Piliin ang pinirmahang configuration package (.zip). Sinusuri ng server ang pirma nito at kinukuha mula rito ang iskedyul, rebisyon at digest. Ang pag-import ng mas bagong rebisyon ay nag-a-update sa parehong proyekto: nagbabago ang mga na-import na petsa, habang nananatili ang status, mga tala at mga gawaing idinagdag ng mga tao. Walang nase-save hangga't hindi ka nag-i-import.",
+                nameHelp: "Ginagamit lamang kapag wala pang proyekto ang package.",
+                timezoneHelp: "Kailangan lamang kapag higit sa isang timezone ang nasa iskedyul.",
+                choose: "Pumili ng package",
+                encrypted: "Naka-encrypt na package ito (.ezip). Piliin ang pinirmahang ZIP.",
+                uploadFailed: "Hindi ma-upload ang package.",
+                useApplied: "Gamitin ang package na inilapat sa Settings",
+                applied: "Inilapat sa Settings noong {{date}} (SHA-256 {{sha}}…)",
+                noneApplied:
+                    "Wala pang configuration package na inilapat sa Settings. Ilapat muna ito roon; doon ina-unlock ang mga naka-encrypt na package.",
+                preview: "I-preview",
+                stale: "Nagbago ang mga value. Mag-preview muli bago mag-import.",
+                create: "Lilikha ng proyektong “{{name}}” mula sa rebisyon {{revision}}.",
+                update: "Ia-update ang proyektong “{{name}}” mula sa rebisyon {{from}} patungo sa rebisyon {{revision}}.",
+                noChanges:
+                    "Tugma na ang proyekto sa package na ito; walang mababago ang pag-import.",
+                counts: "{{create}} bago, {{update}} na-update, {{unchanged}} walang pagbabago, {{delete}} inalis.",
+                kept_one: "Pinanatili ang {{count}} gawaing idinagdag ng mga tao.",
+                kept_other: "Pinanatili ang {{count}} gawaing idinagdag ng mga tao.",
+                source: "Package {{key}} · {{sha}}…",
+                invalid: "Hindi ma-import ang iskedyul:",
+                line: "Linya {{line}}: {{message}}",
+                table: "Mga pagbabago sa iskedyul",
+                when: "Kailan",
+                change: "Pagbabago",
+                commit: "I-import ang iskedyul",
+                changes: {
+                    create: "Bago",
+                    update: "Na-update",
+                    unchanged: "Walang pagbabago",
+                    delete: "Inalis",
+                },
+            },
             detail: {
                 timezone: "Lahat ng petsa at oras ay nasa {{timezone}}.",
                 export: "I-export",
@@ -504,6 +540,7 @@ const tagalogTranslation: TranslationType = {
         seamanBook: "Libro ng Seaman",
         loading: "Naglo-load...",
         loadingDataProvider: "Naglo-load ng tagapagbigay ng datos...",
+        loadingTenantLook: "Naglo-load...",
         tallySheetImport: {
             title: "Mga import ng tally sheet",
             subtitle:
@@ -1411,6 +1448,9 @@ const tagalogTranslation: TranslationType = {
             voterEnrollKioskURL: "Kiosk URL para sa Pag-enroll ng Botante",
             showQrCode: "Ipakita ang QR code: {{link}}",
             closeQrCode: "Isara",
+            copyUrl: "Kopyahin ang URL: {{link}}",
+            urlCopied: "Nakopya ang URL: {{link}}",
+            urlCopyError: "Hindi makopya ang URL: {{link}}",
             ballotBoxes: {
                 show: "Ipakita ang mga ballot box",
                 loadError:
@@ -2568,6 +2608,8 @@ const tagalogTranslation: TranslationType = {
                     "Pirmahan: pahintulutan ang manwal na pagpapatunay ng pagkakakilanlan",
                 "sign-approve-configuration":
                     "Pirmahan: aprubahan ang isang bersyon ng configuration",
+                "sign-change-signing-rules":
+                    "Lagdaan: baguhin ang mga setting ng mga protektadong aksyon",
                 "sign-key-ceremony": "Pirmahan: kumpirmahin ang isang piraso ng susi",
                 "sign-tally-key": "Pirmahan: iambag ang isang piraso ng susi",
                 "application-export": "Pag-export ng Aplikasyon",
@@ -3937,6 +3979,24 @@ const tagalogTranslation: TranslationType = {
             },
             forbidden: {
                 header: "Hindi mai-publish hanggang sa makumpleto ang Key Ceremony.",
+            },
+            designReview: {
+                check: "Suriin ang inaprubahang disenyo",
+                checking: "Sinusuri ang disenyo",
+                failed: "Hindi masuri ang disenyo.",
+                approvedTitle: "Inaprubahang disenyo",
+                approved:
+                    "Bawat balota ay ang disenyong inaprubahan sa nilagdaang rebisyon {{revision}}.",
+                notApprovedTitle: "Hindi ang inaprubahang disenyo",
+                notApproved:
+                    "Ibalik ang inaprubahang disenyo, o ipaaprubahan at ipalagda ang pagbabago sa bagong rebisyon ng configuration:",
+                unsigned:
+                    "Hindi na-import ang event na ito mula sa nilagdaang configuration, kaya walang inaprubahang disenyong mapaghahambingan.",
+                notForVotingTitle: "Hindi para sa pagboto",
+                keysPending:
+                    "Para lamang sa pagsusuri ng disenyo ang draft na ito. Wala pa itong opisyal na election key: hindi ito matatanggap ng mga botante at walang maiboboto, mabubuksan o mabibilang hangga't hindi ito nailalathala pagkatapos ng key ceremony.",
+                notPublished:
+                    "Hindi pa nailalathala ang draft na ito: hindi ito matatanggap ng mga botante hangga't hindi ito nailalathala.",
             },
             skippedElections: {
                 dismiss: "Isara",
@@ -5656,13 +5716,13 @@ const tagalogTranslation: TranslationType = {
                         "Sinisimulan sa Tally, Transmisyon. Binubuo ang pinirmahang results package para sa mga destinasyon nito; pinupunan ng mga pirma ang listahan ng pirma nito.",
                 },
                 "approve-voter": {
-                    label: "Aprubahan ang aplikasyon sa pagpaparehistro",
+                    label: "Aprubahan o tanggihan ang aplikasyon sa pagpaparehistro",
                     short: "Pag-apruba ng pagpaparehistro",
                     permissionName: "aprubahan ang aplikasyon sa pagpaparehistro",
                     object: "pag-apruba ng pagpaparehistro",
                     appliesTo: "Ang $t(signing.terms.post) ng botante",
                     description:
-                        "Sa tab na Mga Pag-apruba, inaaprubahan nito ang aplikasyon at ibinibigay ang mga kredensyal ng botante.",
+                        "Sa tab na Mga Pag-apruba, inaaprubahan nito ang aplikasyon at ibinibigay ang mga kredensyal ng botante, o tinatanggihan ito at inaabisuhan ang aplikante.",
                 },
                 "authorize-manual-verification": {
                     label: "Pahintulutan ang manwal na pagpapatunay ng pagkakakilanlan",
@@ -5672,6 +5732,15 @@ const tagalogTranslation: TranslationType = {
                     appliesTo: "Ang $t(signing.terms.post) ng botante",
                     description:
                         "Sa listahan ng mga botante, pinapayagan nitong mag-isyu ng dokumentong may link para sa pagpapatunay. Hindi nito inaaprubahan ang aplikasyon sa pagpaparehistro.",
+                },
+                "change-signing-rules": {
+                    label: "Baguhin ang mga setting ng mga protektadong aksyon",
+                    short: "Mga setting ng mga protektadong aksyon",
+                    permissionName: "baguhin ang mga setting ng mga protektadong aksyon",
+                    object: "pagbabago ng setting",
+                    appliesTo: "Ang election event",
+                    description:
+                        "Sinisimulan sa Mga Lagda > Mga protektadong aksyon. Inilalapat nang isang beses ang nilagdaang pagbabago ng tuntunin; palaging nangangailangan ng kahit isang lagda.",
                 },
                 "approve-configuration": {
                     label: "Aprubahan ang isang bersyon ng configuration",
@@ -5757,6 +5826,15 @@ const tagalogTranslation: TranslationType = {
                 cancel: "Kanselahin",
                 save: "I-save",
                 saved: "Na-save ang patakaran sa pagpirma.",
+                signatureNeeded:
+                    "Kailangan munang pirmahan ang pagbabagong ito. Kapag napirmahan na, ilapat ito dito.",
+                applySigned: "Ilapat ang napirmahang pagbabago",
+                notSignedYet:
+                    "Hindi pa napipirmahan ang pagbabago. Ilapat ito kapag napirmahan na.",
+                startAgain:
+                    "Hindi na mailalapat ng napirmahang kahilingang ito ang pagbabago. I-save muli para magsimula ng bago.",
+                refreshed:
+                    "Nabago ang patakarang ito habang naghihintay. Ipinapakita ang kasalukuyang mga setting nito: suriin ang mga ito, pagkatapos ay i-save para magsimula ng bagong napirmahang pagbabago.",
                 savedShort_one:
                     "Na-save ang patakaran sa pagpirma. Hindi pa maaabot ng {{posts}} ang bilang: magdagdag ng pumipirma doon.",
                 savedShort_other:
@@ -5888,6 +5966,17 @@ const tagalogTranslation: TranslationType = {
                 exportFileName: "signing-requests.csv",
                 status: "Katayuan",
                 statusAll: "Lahat",
+                view: "Ipakita",
+                views: {
+                    active: "Kasalukuyan",
+                    archived: "Naka-archive",
+                    all: "Lahat",
+                },
+                archivedOn: "Naka-archive {{time}}",
+                emptyArchived: "Walang naka-archive na kahilingan sa paglagda.",
+                archive: "I-archive",
+                unarchive: "Ibalik",
+                archiveError: "Hindi ma-archive o maibalik ang kahilingan sa paglagda.",
                 statusCount: "{{status}} · {{count}} sa {{total}}",
                 expires: "Mag-e-expire {{time}}",
                 lastSignatureBy: "{{name}}, {{time}}",
@@ -6129,6 +6218,8 @@ const tagalogTranslation: TranslationType = {
                 submitted_at: "Isinumite",
                 reason: "Bakit kailangan ng tao",
                 registry_record: "Record sa registry",
+                rejection_reason: "Dahilan ng pagtanggi",
+                rejection_message: "Mensahe sa aplikante",
                 status: "Katayuan ng aplikasyon",
                 from: "Dating katayuan",
             },
@@ -6185,6 +6276,7 @@ const tagalogTranslation: TranslationType = {
                 ruleOff: "naka-off",
                 decision: {
                     approve: "Aprubahan",
+                    reject: "Tanggihan",
                 },
             },
             results: {
@@ -6227,6 +6319,8 @@ const tagalogTranslation: TranslationType = {
                 afterApproval: "Pagkatapos ng pag-apruba",
                 afterApprovalValue:
                     "Ibinibigay at ipinapadala sa botante ang kanyang mga credential",
+                afterRejection: "Pagkatapos ng pagtanggi",
+                afterRejectionValue: "Tinatanggihan ang aplikasyon at inaabisuhan ang aplikante",
                 custodyProof: "Ang iyong patunay ng pag-iingat",
                 custodyProofChecked:
                     "Nasuri: ito ang iyong patunay ng pag-iingat para sa seremonyang ito",

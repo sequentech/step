@@ -66,6 +66,12 @@ const EMAIL_COL_NAME: &str = "email";
 const EMAIL_VERIFIED_COL_NAME: &str = "email_verified";
 const GROUP_COL_NAME: &str = "group_name";
 const AREA_NAME_COL_NAME: &str = "area_name";
+
+/// A username as the import stores it, and as every census comparison that
+/// predicts the import must read it: lowercased, not trimmed.
+pub fn normalize_username(raw: &str) -> String {
+    raw.to_lowercase()
+}
 const ELECTION_COL_PREFIX: &str = "election__";
 const INTERNAL_USER_ID_COL_NAME: &str = "sequent_internal_user_id";
 const RESERVED_COL_NAMES: [&str; 8] = [
@@ -1056,7 +1062,7 @@ pub async fn import_users_file(
                             validate_vote_weight(trimmed, row_number)?.to_string()
                         }
                     }
-                    column_name if column_name == USERNAME_COL_NAME => data.to_lowercase(),
+                    column_name if column_name == USERNAME_COL_NAME => normalize_username(&data),
                     column_name if column_name == EMAIL_COL_NAME => data.to_lowercase(),
                     column_name if column_name == EMAIL_VERIFIED_COL_NAME => data.to_lowercase(),
                     _ => data.to_string(),

@@ -768,16 +768,16 @@ const dutchTranslation: TranslationType = {
                 },
                 "package": {
                     "companion-of-companion": {
-                        lead: "Begeleider van een eindtest",
-                        text: "Begeleider van een eindtest — Configuratie {{external_id}} heeft de naam van een eindtest en kan dus geen begeleidend evenement declareren.",
+                        lead: "Een eindtest met een begeleidend evenement",
+                        text: "Een eindtest met een begeleidend evenement — {{external_id}} heeft de naam van een eindtest en kan dus geen begeleidend evenement declareren.",
                     },
                     "companion-duplicate-role": {
-                        lead: "Dubbel begeleidend evenement",
-                        text: "Dubbel begeleidend evenement — De configuratie declareert meer dan één begeleidend {{role}}-evenement.",
+                        lead: "Begeleidend evenement dubbel opgegeven",
+                        text: "Begeleidend evenement dubbel opgegeven — de configuratie geeft meer dan één begeleidend {{role}}-evenement op.",
                     },
                     "companion-external-id": {
-                        lead: "Verkeerde begeleider-ID",
-                        text: "Verkeerde begeleider-ID — De ID van het begeleidende evenement moet {{expected}} zijn, en de configuratie zegt {{actual}}.",
+                        lead: "Onjuiste externe ID van begeleidend evenement",
+                        text: "Onjuiste externe ID van begeleidend evenement — het begeleidende evenement moet {{expected}} zijn, en de configuratie zegt {{actual}}.",
                     },
                     "ambiguous-signature-member": {
                         lead: "Onduidelijk ondertekeningsbestand",
@@ -1002,6 +1002,48 @@ const dutchTranslation: TranslationType = {
                     "downgrade-refused": {
                         lead: "Pakket in formaat 1 geweigerd",
                         text: "Pakket in formaat 1 geweigerd — deze tenant importeert alleen pakketten in formaat 2.",
+                    },
+                    "companion-display-name": {
+                        lead: "Naamachtervoegsel onjuist",
+                        text: "Naamachtervoegsel onjuist — de naam van een ERT-evenement eindigt op ERT, die van een eindtest heeft geen achtervoegsel.",
+                    },
+                    "companion-census-missing": {
+                        lead: "ERT-evenement zonder kiezerslijst",
+                        text: "ERT-evenement zonder kiezerslijst — het ERT-evenement heeft een eigen synthetische kiezerslijst in het pakket nodig; het wordt nooit met de officiële kiezers geïmporteerd.",
+                    },
+                    "companion-census-unexpected": {
+                        lead: "Eindtest noemt een kiezerslijst",
+                        text: "Eindtest noemt een kiezerslijst — een eindtestevenement gebruikt de officiële kiezerslijst en kan dus geen eigen lijst noemen.",
+                    },
+                    "companion-census-member": {
+                        lead: "Pad van ERT-kiezerslijst ongeldig",
+                        text: "Pad van ERT-kiezerslijst ongeldig — de ERT-kiezerslijst moet een relatief pad naar een bestand in het pakket zijn.",
+                    },
+                    "companion-census-digest": {
+                        lead: "Hash van ERT-kiezerslijst ongeldig",
+                        text: "Hash van ERT-kiezerslijst ongeldig — de hash van de ERT-kiezerslijst moet uit 64 hexadecimale tekens in kleine letters bestaan.",
+                    },
+                    "companion-census-digest-mismatch": {
+                        lead: "Hash van ERT-kiezerslijst wijkt af",
+                        text: "Hash van ERT-kiezerslijst wijkt af — de ERT-kiezerslijst in het pakket heeft een andere hash dan voor het ERT-evenement is ondertekend.",
+                    },
+                    "companion-census-absent": {
+                        lead: "ERT-kiezerslijst ontbreekt",
+                        text: "ERT-kiezerslijst ontbreekt — de kiezerslijst van het ERT-evenement is geen ondertekend bestand van het pakket.",
+                    },
+                    "companion-census-ambiguous": {
+                        lead: "ERT-kiezerslijst dubbel genoemd",
+                        text: "ERT-kiezerslijst dubbel genoemd — de kiezerslijst van het ERT-evenement komt overeen met meer dan één ondertekend bestand van het pakket.",
+                    },
+                },
+                "ert": {
+                    "roster-missing": {
+                        lead: "Geen synthetische ERT-kiezers",
+                        text: "Geen synthetische ERT-kiezers — het ERT-evenement heeft testkiezers nodig: Voters-rijen met ert = TRUE, area_name en authorized-election-ids. Echte kiezers zijn nooit de lijst ervan.",
+                    },
+                    "roster-without-event": {
+                        lead: "ERT-kiezers zonder ERT-evenement",
+                        text: "ERT-kiezers zonder ERT-evenement — het plan bevat synthetische ERT-kiezers maar declareert geen ERT-evenement; ze worden geweigerd in plaats van met het officiële evenement geïmporteerd.",
                     },
                 },
                 "plan": {

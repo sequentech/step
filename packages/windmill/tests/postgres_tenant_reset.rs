@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 use windmill::postgres::tenant::allow_configuration_signing_change;
+use windmill::postgres::tenant_reset::apply_runs;
 use windmill::postgres::tenant_reset::{
     allow_tenant_reset, capture_new_tenant_rows, capture_rows, capture_tenant_row,
     claim_application, claim_reset, delete_tenant_rows, get_baseline, hold_against_reset,
@@ -672,6 +673,75 @@ async fn kept_rows_go_only_in_their_tenants_reset() {
     assert_eq!(counts.get("monitoring_event"), Some(&1));
 }
 
+/// A tally's provenance refuses DELETE outside the cascade from what it
+/// describes, but goes in its own tenant's reset, which deletes it while
+/// its results event is still there.
+#[tokio::test]
+async fn tally_provenance_goes_only_in_its_tenants_reset() {
+    let pool = schema::pool().await;
+    let mut client = pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let target = tenant(&tx, "target").await;
+    let other = tenant(&tx, "other").await;
+    let event = import(&tx, target).await;
+    let (results, session, post) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    tx.execute(
+        "INSERT INTO sequent_backend.results_event (id, tenant_id, election_event_id) \
+         VALUES ($1, $2, $3)",
+        &[&results, &target, &event],
+    )
+    .await
+    .unwrap();
+    tx.execute(
+        "INSERT INTO sequent_backend.tally_results_provenance \
+         (tenant_id, election_event_id, results_event_id, tally_session_id, election_ids) \
+         VALUES ($1, $2, $3, $4, ARRAY[$5::uuid])",
+        &[&target, &event, &results, &session, &post],
+    )
+    .await
+    .unwrap();
+    let document: Uuid = tx
+        .query_one(
+            "INSERT INTO sequent_backend.document (tenant_id, election_event_id, name) \
+             VALUES ($1, $2, 'results.db') RETURNING id",
+            &[&target, &event],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    tx.execute(
+        "INSERT INTO sequent_backend.tally_document_provenance \
+         (document_id, tenant_id, election_event_id, results_event_id) \
+         VALUES ($1, $2, $3, $4)",
+        &[&document, &target, &event, &results],
+    )
+    .await
+    .unwrap();
+
+    for allowed in [None, Some(other)] {
+        if let Some(tenant) = allowed {
+            allow_tenant_reset(&tx, &tenant.to_string()).await.unwrap();
+        }
+        for table in ["tally_document_provenance", "tally_results_provenance"] {
+            tx.execute("SAVEPOINT s", &[]).await.unwrap();
+            let sql = format!("DELETE FROM sequent_backend.{table} WHERE tenant_id = $1");
+            let deleted = tx.execute(sql.as_str(), &[&target]).await;
+            tx.execute("ROLLBACK TO SAVEPOINT s", &[]).await.unwrap();
+            assert!(
+                deleted.is_err(),
+                "{table} deleted with permission {allowed:?}"
+            );
+        }
+    }
+
+    allow_tenant_reset(&tx, &target.to_string()).await.unwrap();
+    let counts = purge_tenant_rows(&tx, &target.to_string(), None)
+        .await
+        .unwrap();
+    assert_eq!(counts.get("tally_results_provenance"), Some(&1));
+    assert_eq!(counts.get("tally_document_provenance"), Some(&1));
+}
+
 #[tokio::test]
 async fn the_baseline_lock_waits_for_an_event_being_written() {
     let pool = schema::pool().await;
@@ -1098,4 +1168,102 @@ async fn a_super_admin_preview_lists_the_tenants_its_reset_deletes() {
     // Not the super-admin tenant: no other tenant is listed.
     let preview = preview_in(&tx, &admin_id, 0, &casts).await.unwrap();
     assert!(preview.tenants_to_delete.is_empty());
+}
+
+/// A configuration package run of the tenant in `mode`, as the task row
+/// keeps it, stopped with `status`.
+async fn package_run(tx: &Transaction<'_>, tenant: Uuid, mode: &str, status: &str) -> Uuid {
+    let task = Uuid::new_v4();
+    let annotations = json!({
+        "claimed": true,
+        "application": {"mode": mode, "outcome": "failed", "tenantId": tenant.to_string()},
+    });
+    tx.execute(
+        "INSERT INTO sequent_backend.tasks_execution \
+         (id, tenant_id, name, type, execution_status, executed_by_user, annotations) \
+         VALUES ($1, $2, 'Apply configuration package', 'APPLY_CONFIGURATION_PACKAGE', $3, 'admin', $4)",
+        &[&task, &tenant, &status, &annotations],
+    )
+    .await
+    .unwrap();
+    task
+}
+
+/// sequentech/meta#15545: an Apply that stopped part-way writes no package
+/// row, and of a package's official, final-test and ERT events it may have
+/// written only some, or none (their realms are made first, in Keycloak).
+/// That is still something to reset, and the reset leaves none of it.
+#[tokio::test]
+async fn a_reset_removes_what_a_part_way_import_left() {
+    let pool = schema::pool().await;
+    let mut client = pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+
+    let target = tenant(&tx, "part-way").await;
+    let other = tenant(&tx, "part-way-other").await;
+    let id = target.to_string();
+    seed(&tx, target).await;
+    take_baseline(&tx, target).await;
+    let before = snapshot(&tx, target).await;
+
+    // A Preview changes nothing: still nothing to reset.
+    package_run(&tx, target, "preview", "SUCCESS").await;
+    let preview = preview_in(&tx, &id, 0).await.unwrap();
+    assert_eq!(preview.refusals, vec![Refusal::NothingToReset]);
+    assert!(preview.leftovers.is_empty());
+
+    // The Apply stopped after its trustee section, before any event row:
+    // only its realms (in Keycloak) and its task row are left.
+    let run = package_run(&tx, target, "apply", "FAILED").await;
+    tx.execute(
+        "INSERT INTO sequent_backend.trustee (tenant_id, name, public_key) VALUES ($1, 'part-way', 'pk')",
+        &[&target],
+    )
+    .await
+    .unwrap();
+    assert_eq!(apply_runs(&tx, &id).await.unwrap(), vec![run.to_string()]);
+    let preview = preview_in(&tx, &id, 0).await.unwrap();
+    assert_eq!(preview.refusals, vec![], "a part-way import resets");
+    assert!(preview.election_events.is_empty());
+    assert_eq!(preview.leftovers.apply_runs, vec![run.to_string()]);
+
+    // The half-created triple: official 'test' and final-test 'test-tfl'
+    // exist, ERT 'test-ert' is missing.
+    for external_id in ["test", "test-tfl"] {
+        tx.execute(
+            "INSERT INTO sequent_backend.election_event (id, tenant_id, encryption_protocol, external_id) \
+             VALUES ($1, $2, 'RSA', $3)",
+            &[&Uuid::new_v4(), &target, &external_id],
+        )
+        .await
+        .unwrap();
+    }
+    let preview = preview_in(&tx, &id, 0).await.unwrap();
+    assert_eq!(preview.refusals, vec![]);
+    assert_eq!(preview.election_events.len(), 2);
+
+    // Another tenant's part-way import is not this reset's.
+    let other_run = package_run(&tx, other, "apply", "FAILED").await;
+
+    reset(&tx, target, None).await;
+    assert_eq!(snapshot(&tx, target).await, before, "back to the baseline");
+    assert_eq!(
+        count(
+            &tx,
+            "SELECT count(*) FROM sequent_backend.election_event WHERE tenant_id = $1",
+            target
+        )
+        .await,
+        0
+    );
+    assert!(
+        apply_runs(&tx, &id).await.unwrap().is_empty(),
+        "no unfinished run is left"
+    );
+    assert_eq!(
+        apply_runs(&tx, &other.to_string()).await.unwrap(),
+        vec![other_run.to_string()]
+    );
+    let preview = preview_in(&tx, &id, 0).await.unwrap();
+    assert_eq!(preview.refusals, vec![Refusal::NothingToReset]);
 }

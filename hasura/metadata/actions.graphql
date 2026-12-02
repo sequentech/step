@@ -14,6 +14,18 @@ type Mutation {
         operation: String!
         data: jsonb!
     ): PluginsRouteOutput!
+    preview_project_schedule_import(
+        document_id: String
+        applied_task_id: String
+        name: String!
+        timezone: String
+    ): PluginsRouteOutput!
+    import_project_schedule(
+        document_id: String
+        applied_task_id: String
+        name: String!
+        timezone: String
+    ): PluginsRouteOutput!
     request_server_custody(object: jsonb!): jsonb!
     submit_trustee_action_result(result: jsonb!): TrusteeReportOutput!
     register_trustee_keys(registration: jsonb!): TrusteeKeysRegistrationOutput!
@@ -688,6 +700,13 @@ type Mutation {
         ballot_publication_id: uuid!
         limit: Int
     ): GetBallotPublicationChangesOutput
+}
+
+type Mutation {
+    check_ballot_publication_design(
+        election_event_id: uuid!
+        ballot_publication_id: uuid!
+    ): CheckBallotPublicationDesignOutput
 }
 
 type Mutation {
@@ -1817,6 +1836,27 @@ type BallotPublicationStyles {
 type GetBallotPublicationChangesOutput {
     current: BallotPublicationStyles!
     previous: BallotPublicationStyles
+}
+
+type DesignReviewRuntime {
+    enrollment: String
+    locked_down: String
+}
+
+type SignedDesignReview {
+    external_id: String!
+    revision: Int!
+    manifest_sha256: String!
+    approved: Boolean!
+    mismatches: [String!]!
+    restored: DesignReviewRuntime
+}
+
+type CheckBallotPublicationDesignOutput {
+    ballot_publication_id: String!
+    published: Boolean!
+    signed: SignedDesignReview
+    official_keys: Boolean!
 }
 
 type CustodyProofSignatureStatusOutput {
@@ -2952,6 +2992,14 @@ type Mutation {
 }
 
 type Mutation {
+    signingArchive(
+        election_event_id: uuid!
+        request_id: uuid!
+        change: String!
+    ): SigningArchiveOutput!
+}
+
+type Mutation {
     signingExportRequests(
         election_event_id: uuid!
         status: String
@@ -2974,6 +3022,7 @@ type Mutation {
         expires_minutes: Int
         expected_revision: Int!
         roles: SigningRoleChangesInput
+        signing_request_id: uuid
     ): SigningPutRuleOutput!
 }
 
@@ -3019,13 +3068,20 @@ type SigningExportOutput {
 }
 
 type SigningPutRuleOutput {
-    revision: Int!
-    cancelled: [uuid!]!
-    rule: jsonb!
-    short_posts: jsonb!
-    warnings: [String!]!
+    revision: Int
+    cancelled: [uuid!]
+    rule: jsonb
+    short_posts: jsonb
+    warnings: [String!]
     applies: String
     outcome_changes: jsonb
+    signing_request: SigningRequestSummary
+    expected_revision: Int
+}
+
+type SigningArchiveOutput {
+    request_id: uuid!
+    outcome: String!
 }
 
 type SigningEventInfoOutput {
