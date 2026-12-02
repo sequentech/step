@@ -1289,7 +1289,8 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
             NO_MATCHING_VOTER_POLICY,
             "No matching voter",
             "What an enrollment whose identity matches no voter of the census becomes: REJECT"
-                + " rejects it, PENDING_APPROVAL leaves it pending in the election event's"
+                + " (the default, which COMELEC's validation matrix requires) rejects it, with"
+                + " notice; PENDING_APPROVAL leaves it pending in the election event's"
                 + " Approvals, for an election manager to review.",
             ProviderConfigProperty.LIST_TYPE,
             NoMatchingVoterPolicy.REJECT.name());
