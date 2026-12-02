@@ -42,7 +42,8 @@ use windmill::services::signing::actions::configuration::{
 };
 use windmill::services::signing::actions::initialize::{create_report_tally, gate_tally_creation};
 use windmill::services::signing::actions::voter::{
-    approve, cancel_for_rejection, gate_voter_approval, VoterApprover,
+    approve, cancel_for_rejection, gate_voter_approval, gate_voter_decision, VoterApprover,
+    VoterDecision,
 };
 use windmill::services::signing::actions::voting::scheduled_change_needs_signatures;
 use windmill::services::signing::actions::{executors, EffectProgress, EffectRefused};
@@ -1390,6 +1391,7 @@ async fn w_request_post(tx: &Transaction<'_>, id: Uuid) -> Option<Uuid> {
 struct FakeVoters {
     verified: bool,
     confirmed: Mutex<Vec<(String, String, String)>>,
+    rejected: Mutex<Vec<(String, Option<String>, Option<String>, String)>>,
 }
 
 #[async_trait]
@@ -1424,6 +1426,249 @@ impl VoterApprover for FakeVoters {
         ));
         Ok(())
     }
+
+    async fn reject(
+        &self,
+        _tx: &Transaction<'_>,
+        application_id: &str,
+        _tenant_id: &str,
+        _election_event_id: &str,
+        _registry_user_id: &str,
+        _admin_id: &str,
+        rejection_reason: Option<String>,
+        rejection_message: Option<String>,
+        admin_name: &str,
+        _group_names: &[String],
+    ) -> anyhow::Result<()> {
+        self.rejected.lock().unwrap().push((
+            application_id.to_owned(),
+            rejection_reason,
+            rejection_message,
+            admin_name.to_owned(),
+        ));
+        Ok(())
+    }
+}
+
+async fn reject_gate(
+    w: &World,
+    tx: &Transaction<'_>,
+    who: &SigningCaller,
+    application: Uuid,
+) -> SigningResult<GuardOutcome> {
+    gate_voter_decision(
+        tx,
+        tx,
+        who,
+        &w.tenant.to_string(),
+        &w.event.to_string(),
+        &application.to_string(),
+        "",
+        &VoterDecision::Reject {
+            reason: Some("other".into()),
+            message: Some("Not a resident".into()),
+        },
+    )
+    .await
+}
+
+/// Rejecting by hand is the same protected action as approving
+/// (sequentech/meta#15551): same Post, area and threshold; it waits; and the
+/// newer decision replaces the waiting one, either way round.
+#[tokio::test]
+async fn rejecting_a_voter_waits_like_approving_and_replaces_it() {
+    for (label, required) in PRESETS {
+        let w = world(&format!("reject-{label}")).await;
+        let who = caller("ofov", &[Permissions::APPLICATION_WRITE], &[&w.label]);
+        w.rule(
+            SigningAction::ApproveVoter,
+            required,
+            RequesterSigning::NotAllowed,
+            Some(60),
+        )
+        .await;
+        let mut client = w.pool.get().await.unwrap();
+        let tx = client.transaction().await.unwrap();
+        let application = application(&w, &tx).await;
+        let approval = waiting_id(voter_gate(&w, &tx, &who, application, "ramon").await);
+        // A rejection after a waiting approval replaces it.
+        let rejection = waiting_id(reject_gate(&w, &tx, &who, application).await);
+        // The same rejection again answers the waiting one.
+        assert_eq!(
+            waiting_id(reject_gate(&w, &tx, &who, application).await),
+            rejection
+        );
+        let status: String = tx
+            .query_one(
+                "SELECT status FROM sequent_backend.applications WHERE id = $1",
+                &[&application],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(status, "PENDING");
+        // An approval after a waiting rejection replaces it.
+        let again = waiting_id(voter_gate(&w, &tx, &who, application, "ramon").await);
+        tx.commit().await.unwrap();
+
+        let approval = w.request(approval).await;
+        let rejection = w.request(rejection).await;
+        let again = w.request(again).await;
+        assert_eq!(approval.cancel_reason, Some(CancelReason::PayloadChanged));
+        assert_eq!(rejection.cancel_reason, Some(CancelReason::PayloadChanged));
+        assert_eq!(again.cancel_reason, None);
+        assert_eq!(rejection.action, SigningAction::ApproveVoter);
+        assert_eq!(
+            (rejection.election_id, rejection.area_id, rejection.required),
+            (Some(w.post), Some(w.area), i32::from(required))
+        );
+        assert_eq!(rejection.scope_key, approval.scope_key);
+        assert_eq!(
+            rejection.subject,
+            json!({
+                "application_id": application.to_string(),
+                "applicant_registry_id": "",
+                "decision": "reject",
+                "rejection_reason": "other",
+                "rejection_message": "Not a resident",
+                "status": "PENDING",
+                "submitted_at": "2028-03-02",
+                "reason": "Passport renewed after the registry record",
+                "registry_record": "",
+            })
+        );
+        // The approval signs what it always did, and differs from the rejection.
+        assert_eq!(again.subject, approval.subject);
+        assert_eq!(again.subject["decision"], json!("approve"));
+        assert!(again.subject.get("rejection_reason").is_none());
+        assert_ne!(rejection.payload_sha256, approval.payload_sha256);
+    }
+}
+
+#[tokio::test]
+async fn a_signed_rejection_rejects_with_the_signed_reason() {
+    let w = world("rejection-effect").await;
+    let who = caller("ofov", &[Permissions::APPLICATION_WRITE], &[&w.label]);
+    w.rule(
+        SigningAction::ApproveVoter,
+        1,
+        RequesterSigning::NotAllowed,
+        Some(60),
+    )
+    .await;
+    let mut client = w.pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let application = application(&w, &tx).await;
+    let id = waiting_id(reject_gate(&w, &tx, &who, application).await);
+    tx.commit().await.unwrap();
+    let request = w.request(id).await;
+    let fake = || FakeVoters {
+        verified: true,
+        confirmed: Mutex::new(vec![]),
+        rejected: Mutex::new(vec![]),
+    };
+
+    let tx = client.transaction().await.unwrap();
+    let voters = fake();
+    let progress = EffectProgress::default();
+    approve(&tx, &request, &[], &voters, &progress)
+        .await
+        .unwrap();
+    assert!(progress.reached_outside());
+    assert!(voters.confirmed.lock().unwrap().is_empty());
+    assert_eq!(
+        *voters.rejected.lock().unwrap(),
+        vec![(
+            application.to_string(),
+            Some("other".to_owned()),
+            Some("Not a resident".to_owned()),
+            "ofov display".to_owned()
+        )]
+    );
+    let annotations: serde_json::Value = tx
+        .query_one(
+            "SELECT annotations FROM sequent_backend.applications WHERE id = $1",
+            &[&application],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(annotations["signing_request_id"], json!(id));
+    // Decided meanwhile: refused.
+    tx.execute(
+        "UPDATE sequent_backend.applications SET status = 'ACCEPTED' WHERE id = $1",
+        &[&application],
+    )
+    .await
+    .unwrap();
+    let progress = EffectProgress::default();
+    assert_eq!(
+        refused_code(approve(&tx, &request, &[], &fake(), &progress).await),
+        "application-changed"
+    );
+    tx.rollback().await.unwrap();
+}
+
+/// The enrollment matrix's own rejection (no-matching-voter policy REJECT)
+/// is stored at once, with no signing request, whatever the rule says.
+#[tokio::test]
+async fn an_automatic_rejection_needs_no_signatures() {
+    use windmill::services::application::{
+        store_verified_application, ApplicationAnnotations, ApplicationVerificationResult,
+    };
+    use windmill::types::application::{
+        ApplicationRejectReason, ApplicationStatus, ApplicationType,
+    };
+    let w = world("automatic-rejection").await;
+    w.rule(
+        SigningAction::ApproveVoter,
+        2,
+        RequesterSigning::NotAllowed,
+        Some(60),
+    )
+    .await;
+    let mut client = w.pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let annotations: ApplicationAnnotations = serde_json::from_value(json!({})).unwrap();
+    let result = ApplicationVerificationResult {
+        application_id: None,
+        user_id: None,
+        username: String::new(),
+        application_status: ApplicationStatus::REJECTED,
+        application_type: ApplicationType::AUTOMATIC,
+        mismatches: None,
+        fields_match: None,
+        attributes_unset: None,
+        rejection_reason: Some(ApplicationRejectReason::NO_VOTER),
+        rejection_message: None,
+        manual_verify_reason: None,
+    };
+    let id = store_verified_application(
+        &tx,
+        &w.tenant.to_string(),
+        &w.event.to_string(),
+        &Some(w.area),
+        "applicant",
+        &Default::default(),
+        &None,
+        &annotations,
+        &result,
+        &Some(w.label.clone()),
+    )
+    .await
+    .unwrap();
+    let row = tx
+        .query_one(
+            "SELECT status, (SELECT count(*) FROM sequent_backend.signing_request r
+                 WHERE r.tenant_id = a.tenant_id AND r.election_event_id = a.election_event_id)
+             FROM sequent_backend.applications a WHERE id = $1",
+            &[&id],
+        )
+        .await
+        .unwrap();
+    assert_eq!(row.get::<_, String>(0), "REJECTED");
+    assert_eq!(row.get::<_, i64>(1), 0);
+    tx.rollback().await.unwrap();
 }
 
 #[tokio::test]
@@ -1446,6 +1691,7 @@ async fn the_approval_checks_the_application_before_it_confirms_it() {
     let voters = |verified| FakeVoters {
         verified,
         confirmed: Mutex::new(vec![]),
+        rejected: Mutex::new(vec![]),
     };
 
     // Already a verified voter: refused before acting.

@@ -96,7 +96,7 @@ test.describe("a configuration manager", () => {
         await openSignatures(page, portal)
         const enrollment = page.locator('tr[data-action="approve-voter"]')
         const manual = page.locator('tr[data-action="authorize-manual-verification"]')
-        const enrollmentLabel = "Approve an enrollment application"
+        const enrollmentLabel = "Approve or reject an enrollment application"
         const manualLabel = "Authorize manual identity verification"
         await expect(enrollment.getByRole("cell").first()).toHaveText(enrollmentLabel)
         await expect(enrollment.getByRole("cell").nth(3)).toHaveText("2")

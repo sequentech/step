@@ -220,9 +220,24 @@ const NOTES: Partial<Record<SigningAction, Array<[label: string, value: string]>
     ],
 }
 
-/** What the details table adds after the signed rows of `action` (drafts Other staff 1 and 3). */
-export const subjectNotes = (t: TFunction, action: SigningAction): ISubjectNote[] =>
-    (NOTES[action] ?? []).map(([label, value]) => ({
+/** A voter's rejection: the same protected action as its approval, with its own note. */
+const REJECTION_NOTES: Array<[label: string, value: string]> = [
+    ["afterRejection", "afterRejectionValue"],
+]
+
+/**
+ * What the details table adds after the signed rows of `action` (drafts Other
+ * staff 1 and 3); `subject` tells a voter's rejection from its approval.
+ */
+export const subjectNotes = (
+    t: TFunction,
+    action: SigningAction,
+    subject?: Record<string, unknown>
+): ISubjectNote[] =>
+    (action === SigningAction.ApproveVoter && subject?.decision === "reject"
+        ? REJECTION_NOTES
+        : (NOTES[action] ?? [])
+    ).map(([label, value]) => ({
         label: t(`signing.notes.${label}`),
         value: t(`signing.notes.${value}`),
     }))
@@ -241,7 +256,7 @@ export const SigningSubject: React.FC<{
     const {t} = useTranslation()
     const {view, problem} = useSignedView(data)
     const kind = documentKindOf(data.request)
-    const notes = subjectNotes(t, data.request.action)
+    const notes = subjectNotes(t, data.request.action, data.request.subject)
     // A configuration approval shows its lifecycle snapshot in words, not as rows.
     const configuration = data.request.action === SigningAction.ApproveConfiguration
     const rows = (view?.rows ?? []).filter(

@@ -6149,13 +6149,13 @@ const englishTranslation = {
                         "Started in Tally, Transmission. Builds the signed results package for its destinations; the signatures fill its signature list.",
                 },
                 "approve-voter": {
-                    label: "Approve an enrollment application",
+                    label: "Approve or reject an enrollment application",
                     short: "Enrollment approval",
                     permissionName: "approve an enrollment application",
                     object: "enrollment approval",
                     appliesTo: "The voter's $t(signing.terms.post)",
                     description:
-                        "In the Approvals tab, this approves the application and issues the voter’s credentials.",
+                        "In the Approvals tab, this approves the application and issues the voter’s credentials, or rejects it and tells the applicant.",
                 },
                 "authorize-manual-verification": {
                     label: "Authorize manual identity verification",
@@ -6637,6 +6637,8 @@ const englishTranslation = {
                 submitted_at: "Submitted",
                 reason: "Why it needs a person",
                 registry_record: "Registry record",
+                rejection_reason: "Rejection reason",
+                rejection_message: "Message to the applicant",
                 status: "Application status",
                 from: "Status before",
             },
@@ -6693,6 +6695,7 @@ const englishTranslation = {
                 ruleOff: "off",
                 decision: {
                     approve: "Approve",
+                    reject: "Reject",
                 },
             },
             waiting: {
@@ -6713,6 +6716,8 @@ const englishTranslation = {
             notes: {
                 afterApproval: "After approval",
                 afterApprovalValue: "The voter's credentials are issued and sent to them",
+                afterRejection: "After rejection",
+                afterRejectionValue: "The application is rejected and the applicant is told",
                 custodyProof: "Your custody proof",
                 custodyProofChecked: "Checked: it is your custody proof for this ceremony",
                 recordedIn: "Recorded in",

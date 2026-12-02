@@ -5706,13 +5706,13 @@ const tagalogTranslation: TranslationType = {
                         "Sinisimulan sa Tally, Transmisyon. Binubuo ang pinirmahang results package para sa mga destinasyon nito; pinupunan ng mga pirma ang listahan ng pirma nito.",
                 },
                 "approve-voter": {
-                    label: "Aprubahan ang aplikasyon sa pagpaparehistro",
+                    label: "Aprubahan o tanggihan ang aplikasyon sa pagpaparehistro",
                     short: "Pag-apruba ng pagpaparehistro",
                     permissionName: "aprubahan ang aplikasyon sa pagpaparehistro",
                     object: "pag-apruba ng pagpaparehistro",
                     appliesTo: "Ang $t(signing.terms.post) ng botante",
                     description:
-                        "Sa tab na Mga Pag-apruba, inaaprubahan nito ang aplikasyon at ibinibigay ang mga kredensyal ng botante.",
+                        "Sa tab na Mga Pag-apruba, inaaprubahan nito ang aplikasyon at ibinibigay ang mga kredensyal ng botante, o tinatanggihan ito at inaabisuhan ang aplikante.",
                 },
                 "authorize-manual-verification": {
                     label: "Pahintulutan ang manwal na pagpapatunay ng pagkakakilanlan",
@@ -6208,6 +6208,8 @@ const tagalogTranslation: TranslationType = {
                 submitted_at: "Isinumite",
                 reason: "Bakit kailangan ng tao",
                 registry_record: "Record sa registry",
+                rejection_reason: "Dahilan ng pagtanggi",
+                rejection_message: "Mensahe sa aplikante",
                 status: "Katayuan ng aplikasyon",
                 from: "Dating katayuan",
             },
@@ -6264,6 +6266,7 @@ const tagalogTranslation: TranslationType = {
                 ruleOff: "naka-off",
                 decision: {
                     approve: "Aprubahan",
+                    reject: "Tanggihan",
                 },
             },
             results: {
@@ -6306,6 +6309,8 @@ const tagalogTranslation: TranslationType = {
                 afterApproval: "Pagkatapos ng pag-apruba",
                 afterApprovalValue:
                     "Ibinibigay at ipinapadala sa botante ang kanyang mga credential",
+                afterRejection: "Pagkatapos ng pagtanggi",
+                afterRejectionValue: "Tinatanggihan ang aplikasyon at inaabisuhan ang aplikante",
                 custodyProof: "Ang iyong patunay ng pag-iingat",
                 custodyProofChecked:
                     "Nasuri: ito ang iyong patunay ng pag-iingat para sa seremonyang ito",
