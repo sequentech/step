@@ -160,17 +160,16 @@ export const PackageScheduleImport: React.FC<Props> = ({
         >
             <DialogTitle id={titleId}>{t("projects.package.title")}</DialogTitle>
             {/* A long preview scrolls, and while the import runs nothing in it
-                can take focus: the content itself must, to scroll by keyboard. */}
-            <DialogContent tabIndex={0} role="region" aria-labelledby={titleId}>
-                <Stack
-                    spacing={2.5}
-                    sx={{
-                        mt: 1,
-                        // The fields are disabled while a request runs; their
-                        // help is still read, so it keeps the readable colour.
-                        "& .MuiFormHelperText-root.Mui-disabled": {color: "text.secondary"},
-                    }}
-                >
+                can take focus: the content itself must, to scroll by keyboard.
+                The fields are disabled while a request runs, but their help is
+                still read, so it keeps the readable colour. */}
+            <DialogContent
+                tabIndex={0}
+                role="region"
+                aria-labelledby={titleId}
+                sx={{"& .MuiFormHelperText-root.Mui-disabled": {color: "text.secondary"}}}
+            >
+                <Stack spacing={2.5} sx={{mt: 1}}>
                     <Alert severity="info">{t("projects.package.help")}</Alert>
                     {error && <Alert severity="error">{error}</Alert>}
                     <TextField
