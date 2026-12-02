@@ -535,10 +535,11 @@ fn ceremony_completed(ceremony: &KeysCeremony) -> Result<bool> {
 }
 
 /// An election bound to a keys ceremony publishes only styles carrying that
-/// ceremony's key. Once the ceremony has completed, a publication without it
-/// is a stale draft generated before the ceremony (a demo key, no key or
-/// another ceremony's key): refused the same way, but reported as such so it
-/// isn't mistaken for an incomplete ceremony.
+/// ceremony's key. Once the ceremony has completed, a publication whose
+/// ballots don't carry its verified key (a demo key, no key or another
+/// ceremony's key) is refused the same way, but the reason says so, so it
+/// isn't mistaken for an incomplete ceremony. It says nothing about when the
+/// publication was generated.
 fn validate_election_ceremony_binding(
     key: Option<&PublicKeyConfig>,
     ceremony_id: Option<&str>,
@@ -561,7 +562,7 @@ fn validate_election_ceremony_binding(
                     Some(_) => "another ceremony's key",
                 };
                 format!(
-                    "This publication was generated before keys ceremony {ceremony_id} completed; its ballots carry {carried}. Generate a new publication with the ceremony's verified joint public key and publish that one."
+                    "Keys ceremony {ceremony_id} has completed, but this publication's ballots carry {carried}, not that ceremony's verified joint public key. Generate a new publication with that key and publish that one."
                 )
             } else {
                 format!(
@@ -1183,7 +1184,7 @@ mod tests {
     }
 
     #[test]
-    fn a_draft_generated_before_a_completed_ceremony_is_refused_as_stale() {
+    fn a_publication_without_a_completed_ceremonys_key_is_refused_as_such() {
         let ceremony = |execution_status: KeysCeremonyExecutionStatus| -> KeysCeremony {
             serde_json::from_value(serde_json::json!({
                 "id": "ceremony", "tenant_id": "tenant", "election_event_id": "event",
@@ -1210,20 +1211,23 @@ mod tests {
                 .unwrap()
                 .reasons
         };
-        // After the ceremony completed, a draft without its key is stale:
-        // still refused, and it says to generate a new publication.
+        // After the ceremony completed, a publication without its verified
+        // key is still refused. The reason states only which key the ballots
+        // carry, not when the publication was generated.
         let completed = [ceremony(KeysCeremonyExecutionStatus::SUCCESS)];
-        for key in [Some(&demo), None, Some(&other)] {
+        for (key, carried) in [
+            (Some(&demo), "a demo key"),
+            (None, "no key"),
+            (Some(&other), "another ceremony's key"),
+        ] {
             let reasons = reasons(key, &completed);
-            assert_eq!(reasons.len(), 1);
-            assert!(
-                reasons[0].contains("generated before keys ceremony ceremony completed"),
-                "{reasons:?}"
+            assert_eq!(
+                reasons,
+                vec![format!(
+                    "Keys ceremony ceremony has completed, but this publication's ballots carry {carried}, not that ceremony's verified joint public key. Generate a new publication with that key and publish that one."
+                )]
             );
-            assert!(
-                reasons[0].contains("Generate a new publication"),
-                "{reasons:?}"
-            );
+            assert!(!reasons[0].contains("before"), "{reasons:?}");
             assert!(!reasons[0].contains("must complete"), "{reasons:?}");
         }
         // While the ceremony is not complete, the refusal is unchanged.
