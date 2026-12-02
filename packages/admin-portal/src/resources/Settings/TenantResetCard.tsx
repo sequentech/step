@@ -352,7 +352,9 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
 
     const choose = (id: string, chosen: boolean) =>
         setChosenIds((ids) =>
-            chosen ? [...ids.filter((other) => other !== id), id] : ids.filter((other) => other !== id)
+            chosen
+                ? [...ids.filter((other) => other !== id), id]
+                : ids.filter((other) => other !== id)
         )
 
     const send = async () => {
@@ -610,6 +612,7 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
                                             return (
                                                 <Box key={tenant.id}>
                                                     <FormControlLabel
+                                                        data-testid={`tenant-reset-choose-${tenant.slug}`}
                                                         control={
                                                             <Checkbox
                                                                 checked={chosen}
@@ -619,9 +622,6 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
                                                                         e.target.checked
                                                                     )
                                                                 }
-                                                                inputProps={{
-                                                                    "data-testid": `tenant-reset-choose-${tenant.slug}`,
-                                                                }}
                                                             />
                                                         }
                                                         label={t(

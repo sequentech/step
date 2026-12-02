@@ -63,7 +63,12 @@ const PREVIEWS: Record<EResetStory, TenantResetPreview> = {
                 rows: 90,
                 cast_ballots: 0,
                 sealed_ballots: 0,
-                refusals: [{kind: "voting_open", election_event_id: "77777777-7777-4777-8777-777777777777"}],
+                refusals: [
+                    {
+                        kind: "voting_open",
+                        election_event_id: "77777777-7777-4777-8777-777777777777",
+                    },
+                ],
             },
         ],
     }),
