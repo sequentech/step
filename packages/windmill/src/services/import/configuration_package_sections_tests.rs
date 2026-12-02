@@ -1573,3 +1573,47 @@ fn a_paired_preview_counts_the_ert_event_by_its_own_roster() {
     assert_eq!(preview.changes[1]["censusSize"], json!(1));
     assert_eq!(preview.changes[1]["role"], json!("ert"));
 }
+
+type Election = sequent_core::types::hasura::core::Election;
+
+fn labelled_election(id: &str, annotations: Value, label: Option<&str>) -> Election {
+    serde_json::from_value(json!({
+        "id": id, "tenant_id": "tenant", "election_event_id": "event",
+        "annotations": annotations, "permission_label": label,
+    }))
+    .unwrap()
+}
+
+fn twin_of(original: &str, label: Option<&str>) -> Election {
+    labelled_election(
+        &format!("{original}:test"),
+        json!({"test_copy_of": original}),
+        label,
+    )
+}
+
+#[test]
+fn only_the_test_twins_labels_are_checked_against_the_tenant() {
+    // Named like a twin, but not one: never classified by its name.
+    let not_a_twin = json!({"test_copy_of": ""});
+    let elections = [
+        labelled_election("e1", json!({}), Some("BANGKOK")),
+        twin_of("e1", Some("BANGKOK-TEST")),
+        twin_of("e2", Some("BANGKOK-TEST")),
+        twin_of("e3", Some("  ")),
+        twin_of("e4", None),
+        labelled_election("PARIS TEST", not_a_twin, Some("PARIS-TEST")),
+    ];
+    assert_eq!(test_twin_labels(&elections), vec!["BANGKOK-TEST".to_string()]);
+    assert!(test_twin_labels(&[]).is_empty());
+}
+
+#[test]
+fn a_test_twin_label_already_used_elsewhere_in_the_tenant_is_a_blocker() {
+    assert!(test_label_collision_problems(&[]).is_empty());
+    let collision = ("BANGKOK-TEST".to_string(), "event-b".to_string());
+    let problems = test_label_collision_problems(&[collision]);
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].contains("'BANGKOK-TEST'"), "{}", problems[0]);
+    assert!(problems[0].contains("event-b"), "{}", problems[0]);
+}

@@ -1023,6 +1023,35 @@ pub fn paired_event_changes(
     }
 }
 
+/// The permission labels the package's ERT test twins carry, each once.
+pub fn test_twin_labels(elections: &[sequent_core::types::hasura::core::Election]) -> Vec<String> {
+    elections
+        .iter()
+        .filter(|election| crate::services::election_event_status::is_test_copy(election))
+        .filter_map(|election| election.permission_label.as_deref())
+        .filter(|label| !label.trim().is_empty())
+        .map(str::to_string)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+/// A blocker for each label of the package's test twins that an election of
+/// another event, not itself a test twin, already carries in the tenant:
+/// labels are tenant-wide, so the twins would join that election's scope.
+pub fn test_label_collision_problems(collisions: &[(String, String)]) -> Vec<String> {
+    collisions
+        .iter()
+        .map(|(label, event)| {
+            format!(
+                "the permission label '{label}' of this package's ERT test elections is \
+                 already used in event {event} by an election that is not an ERT test \
+                 election; labels are tenant-wide, so relabel that election before applying"
+            )
+        })
+        .collect()
+}
+
 /// The usernames of the event zip's census, read the way the importer would
 /// find it. More than one census file, or one that is not CSV, is ambiguous
 /// and refused rather than guessed.

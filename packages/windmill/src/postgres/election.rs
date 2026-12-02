@@ -1036,3 +1036,45 @@ pub async fn get_display_voting_closes(
         })
         .collect()
 }
+
+/// The `(permission label, event id)` pairs of the elections of `tenant_id`,
+/// outside `own_event_ids`, that already carry one of `labels` and are not ERT
+/// test twins (a non-blank `annotations.test_copy_of`, as
+/// `election_event_status::is_test_copy` reads it). Permission labels are
+/// tenant-wide: an administrator holding a label sees every election that
+/// carries it, so a package's test twins may share a label only with other
+/// test twins.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn get_test_label_collisions(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    labels: &[String],
+    own_event_ids: &[String],
+) -> Result<Vec<(String, String)>> {
+    if labels.is_empty() {
+        return Ok(Vec::new());
+    }
+    let tenant = Uuid::parse_str(tenant_id).context("tenant id")?;
+    let rows = hasura_transaction
+        .query(
+            "SELECT DISTINCT permission_label, election_event_id::text
+             FROM sequent_backend.election
+             WHERE tenant_id = $1
+               AND permission_label = ANY($2)
+               AND NOT (election_event_id::text = ANY($3))
+               AND NOT COALESCE(
+                   jsonb_typeof(annotations -> 'test_copy_of') = 'string'
+                       AND btrim(annotations ->> 'test_copy_of') <> '',
+                   false
+               )
+             ORDER BY 1, 2",
+            &[&tenant, &labels, &own_event_ids],
+        )
+        .await
+        .context("reading the tenant's elections that carry the test twins' labels")?;
+    let mut collisions = Vec::with_capacity(rows.len());
+    for row in rows {
+        collisions.push((row.get(0), row.get(1)));
+    }
+    Ok(collisions)
+}
