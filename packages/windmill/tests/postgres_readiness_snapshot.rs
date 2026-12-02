@@ -2091,8 +2091,9 @@ async fn after_the_ceremony_a_regenerated_post_publication_needs_its_own_publish
     }
 
     // Publishing runs the key checks against the Post's completed ceremony:
-    // only its verified joint key passes; a stale key, another ceremony's
-    // key or a demo key is refused as such, and nothing is published.
+    // only its verified joint key passes them and is written as published,
+    // reaching the electoral log; a stale key, another ceremony's key or a
+    // demo key is refused as such, and nothing is published.
     let ceremony = Uuid::new_v4();
     let other_ceremony = Uuid::new_v4().to_string();
     let cases = [
@@ -2177,22 +2178,28 @@ async fn after_the_ceremony_a_regenerated_post_publication_needs_its_own_publish
                 .map(|refused| refused.reasons.join(" ")),
             Ok(()) => None,
         };
+        let published: Option<chrono::DateTime<chrono::Utc>> = tx
+            .query_one(
+                "SELECT published_at FROM sequent_backend.ballot_publication WHERE id = $1",
+                &[&regenerated],
+            )
+            .await
+            .unwrap()
+            .get(0);
         match refusal {
-            // Past every publication check: whatever follows (the bulletin
-            // board) is not a refusal of its key or design.
-            None => assert_eq!(reasons, None, "{public_key}: {outcome:?}"),
+            // Every check passed and the publication was written: it stops
+            // only at the electoral log, whose bulletin board this synthetic
+            // event deliberately lacks (the transaction is rolled back).
+            None => {
+                let error = outcome.expect_err("the synthetic event has no bulletin board");
+                assert_eq!(error.to_string(), "missing bulletin board", "{error:#}");
+                assert_eq!(reasons, None);
+                assert!(published.is_some(), "{public_key}");
+            }
             Some(expected) => {
                 let reasons = reasons.unwrap_or_else(|| panic!("{public_key}: {outcome:?}"));
                 assert!(reasons.contains(expected), "{public_key}: {reasons}");
                 assert!(reasons.contains(&ceremony.to_string()), "{reasons}");
-                let published: Option<chrono::DateTime<chrono::Utc>> = tx
-                    .query_one(
-                        "SELECT published_at FROM sequent_backend.ballot_publication WHERE id = $1",
-                        &[&regenerated],
-                    )
-                    .await
-                    .unwrap()
-                    .get(0);
                 assert!(published.is_none(), "{public_key}");
             }
         }

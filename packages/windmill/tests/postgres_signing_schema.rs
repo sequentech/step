@@ -1382,8 +1382,7 @@ async fn the_tables_accept_exactly_the_enum_texts() {
         "signing_rule",
         "action",
         &rule.id,
-        SigningAction::iter()
-            .filter(|action| action.rule_action() == *action),
+        SigningAction::iter().filter(|action| action.rule_action() == *action),
         "signing_rule_action_known",
         "",
     )
