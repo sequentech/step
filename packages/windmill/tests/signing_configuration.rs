@@ -307,10 +307,12 @@ fn assert_complete(name: &str, rules: &[SigningRule]) {
     assert_eq!(unique.len(), actions.len(), "{name}: an action twice");
     assert_eq!(
         unique,
+        // Design Publish applies Publish's rule: no row of its own.
         SigningAction::iter()
+            .filter(|action| action.rule_action() == *action)
             .map(|action| action.to_string())
             .collect(),
-        "{name}: every action has a rule"
+        "{name}: every action with a rule of its own has one"
     );
     for rule in rules {
         assert_eq!(rule.validate(), Ok(()), "{name}: {}", rule.action);
