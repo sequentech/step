@@ -330,6 +330,16 @@ async fn extended_initialize(
     Ok(latch)
 }
 
+/// Design Publish has no direct HSM shape (`direct_protocol`): where a
+/// direct path governs the event, refuse it here, before the guard creates a
+/// request that no one could approve, and never fall back to another mode.
+fn direct_shape(action: SigningAction) -> Result<()> {
+    if action == SigningAction::PublishDesign {
+        return Err(Blocked::ScopeUnavailable);
+    }
+    Ok(())
+}
+
 pub(in crate::services::signing) async fn for_target(
     tx: &Transaction<'_>,
     tenant: Uuid,
@@ -342,6 +352,7 @@ pub(in crate::services::signing) async fn for_target(
     let baseline = signing_mode(tx, tenant).await?;
     let action_latch = action_latch(tx, tenant, event).await?;
     if let Some(latch) = action_latch {
+        direct_shape(action)?;
         if baseline != Mode::LegacyP12 {
             return Err(Blocked::ScopeUnavailable);
         }
@@ -367,6 +378,7 @@ pub(in crate::services::signing) async fn for_target(
         }
     }
     if direct_hsm_approval_build() {
+        direct_shape(action)?;
         #[cfg(feature = "comelec-demo-direct-hsm")]
         if baseline == Mode::LegacyP12 {
             if let Some(latch) = crate::services::signing::direct_multi_event::for_target(
@@ -492,6 +504,19 @@ pub async fn require_legacy_request(tx: &Transaction<'_>, row: &SigningRequestRo
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_direct_path_refuses_design_publish_before_any_request_exists() {
+        use strum::IntoEnumIterator;
+        for action in SigningAction::iter() {
+            let expected = if action == SigningAction::PublishDesign {
+                Err(Blocked::ScopeUnavailable)
+            } else {
+                Ok(())
+            };
+            assert_eq!(direct_shape(action), expected, "{action}");
+        }
+    }
 
     #[test]
     fn only_one_exact_post_and_publication_match_and_ambiguous_scopes_never_become_legacy() {

@@ -90,6 +90,14 @@ export function reviewedDirectAction(request: ISigningRequest, review: ISignedVi
 /** Baked into the independently built demo Portal, not a setting or API value. */
 export const directHsmApprovalBuild = () => buildProfile.profile === "comelec-demo-direct-hsm"
 
+/**
+ * Design Publish's write, for a caller with the publish write permission. The
+ * direct HSM build has no route for it (its server refuses the request before
+ * one exists), so there it stays a read-only design review.
+ */
+export const designPublishOffered = (canWritePublish: boolean) =>
+    canWritePublish && !directHsmApprovalBuild()
+
 export const signingExperience = (
     mode: unknown,
     action: string

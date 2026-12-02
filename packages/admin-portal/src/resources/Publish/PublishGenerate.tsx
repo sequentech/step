@@ -18,6 +18,7 @@ import {PublishStatus} from "./EPublishStatus"
 import {usePublishPermissions} from "./usePublishPermissions"
 import PublishExport from "./PublishExport"
 import {DesignReview} from "./DesignReview"
+import {designPublishOffered} from "@/lib/signing/operationalApprovalPolicy"
 import {
     CHECK_BALLOT_PUBLICATION_DESIGN,
     DESIGN_PUBLISH_BALLOT,
@@ -239,7 +240,11 @@ export const PublishGenerate: React.FC<TPublishGenerate> = ({
                         loading={designChecking}
                         failed={designFailed}
                         onCheck={() => void onCheckDesign()}
-                        onDesignPublish={canWritePublish ? () => void onDesignPublish() : undefined}
+                        onDesignPublish={
+                            designPublishOffered(canWritePublish)
+                                ? () => void onDesignPublish()
+                                : undefined
+                        }
                         designPublishing={designPublishing}
                         designPublishResult={designPublishResult}
                         designPublishFailed={designPublishFailed}
