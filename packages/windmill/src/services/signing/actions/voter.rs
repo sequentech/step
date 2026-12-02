@@ -9,8 +9,9 @@
 //! matched to and the decision, and with them what the panel shows: when
 //! the application was submitted, why it needs a person and who the registry
 //! record is. It is scoped to the Post the application's area votes in
-//! (refused as `ambiguous-post` when the area votes in several and the
-//! application's label doesn't say which), one request per application:
+//! (`choose_post`: refused as `ambiguous-post` when the area votes in
+//! several Posts and the application's label doesn't say which; an official
+//! and a TEST election on the area are one Post), one request per application:
 //! matching another registry record replaces the waiting one, and rejecting
 //! the application cancels it (PayloadChanged).
 
@@ -21,11 +22,12 @@ use crate::postgres::signing::{
 };
 use crate::postgres::signing_actions::{
     annotate_application, get_application_for_signing, posts_of_area, registry_user_names,
-    ApplicationForSigning,
+    ApplicationForSigning, AreaElection,
 };
 use crate::services::application::{confirm_application, get_group_names};
 use crate::services::database::{get_keycloak_pool, try_get_keycloak_pool};
 use crate::services::messaging::insights::support_reference;
+use crate::services::post_scope::{post_key, post_label};
 use crate::services::signing::guard::{GuardOutcome, GuardRequest, RequestScope};
 use crate::services::signing::log::StepSubject;
 use crate::services::signing::requests::cancel_request;
@@ -153,27 +155,52 @@ pub fn registry_line(
     }
 }
 
-/// The Post among `posts` (with whether each carries the application's
-/// label) the application votes in.
-pub fn choose_post(posts: &[(Uuid, bool)]) -> SigningResult<Uuid> {
-    match posts {
-        [] => Err(SigningError::bad_input(
+/// The election a request about a voter of an area is scoped to, among the
+/// area's `elections`, given the application's `label` (`None` without one).
+///
+/// The area's elections may be one Post (an official election and its TEST
+/// election, `post_scope`) or several. The label picks the Post when it
+/// names one of them; otherwise the elections must be one Post. The request
+/// is scoped to the Post's election carrying `label`, else the Post's own
+/// label (the official election when the TEST one is `<LABEL>-TEST`), else
+/// the first by id: always the same one, so a request can be checked again.
+/// Every election of the Post is the voter's: the voter's area gives them.
+pub fn choose_post(elections: &[AreaElection], label: Option<&str>) -> SigningResult<Uuid> {
+    if elections.is_empty() {
+        return Err(SigningError::bad_input(
             "The application's area takes part in no Post.",
-        )),
-        [(post, _)] => Ok(*post),
-        several => match several
-            .iter()
-            .filter(|(_, labelled)| *labelled)
-            .collect::<Vec<_>>()
-            .as_slice()
-        {
-            [(post, _)] => Ok(*post),
-            _ => Err(SigningError::invalid(
-                InvalidReason::AmbiguousPost,
-                "The application's area votes in more than one Post and its label doesn't say which.",
-            )),
-        },
+        ));
     }
+    let key = post_key(label);
+    let of_label: Vec<&AreaElection> = elections
+        .iter()
+        .filter(|election| key.is_some() && post_key(election.permission_label.as_deref()) == key)
+        .collect();
+    let post: Vec<&AreaElection> = if of_label.is_empty() {
+        elections.iter().collect()
+    } else {
+        of_label
+    };
+    let label_of_post = post_label(
+        post.iter()
+            .map(|election| election.permission_label.as_deref()),
+    )
+    .map_err(|_| {
+        SigningError::invalid(
+            InvalidReason::AmbiguousPost,
+            "The application's area votes in more than one Post and its label doesn't say which.",
+        )
+    })?;
+    let carrying = |wanted: Option<&str>| {
+        post.iter()
+            .filter(|election| wanted.is_some() && election.permission_label.as_deref() == wanted)
+            .map(|election| election.id)
+            .min()
+    };
+    Ok(carrying(label)
+        .or_else(|| carrying(label_of_post.as_deref()))
+        .or_else(|| post.iter().map(|election| election.id).min())
+        .unwrap_or(elections[0].id))
 }
 
 /// The subject of approving `application` as `registry_user_id`.
@@ -243,18 +270,11 @@ pub async fn gate_voter_approval(
             .ok_or_else(|| SigningError::NotFound("There is no such application.".into()))?;
             let posts = match application.area_id {
                 Some(area_id) => {
-                    posts_of_area(
-                        hasura_transaction,
-                        tenant_id,
-                        election_event_id,
-                        area_id,
-                        application.permission_label.as_deref(),
-                    )
-                    .await?
+                    posts_of_area(hasura_transaction, tenant_id, election_event_id, area_id).await?
                 }
                 None => vec![],
             };
-            let post = choose_post(&posts)?;
+            let post = choose_post(&posts, application.permission_label.as_deref())?;
             let subject = voter_subject(
                 keycloak_transaction,
                 tenant_id,

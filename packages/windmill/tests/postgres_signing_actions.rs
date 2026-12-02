@@ -1375,6 +1375,96 @@ async fn an_area_voting_in_two_posts_needs_the_application_s_label() {
     tx.rollback().await.unwrap();
 }
 
+/// COMELEC pairs each Post's official election with its TEST election on the
+/// same areas, under the official label or `<LABEL>-TEST`: one Post. The
+/// approval is scoped to the official election, the area keeps both, and
+/// another Post's reviewer still can't approve.
+#[tokio::test]
+async fn an_area_with_an_official_and_a_test_election_is_one_post() {
+    for test_label in [None, Some("-TEST")] {
+        let w = world(&format!("official-test{}", test_label.unwrap_or(""))).await;
+        let who = caller("ofov", &[Permissions::APPLICATION_WRITE], &[&w.label]);
+        w.rule(
+            SigningAction::ApproveVoter,
+            1,
+            RequesterSigning::NotAllowed,
+            Some(60),
+        )
+        .await;
+        let mut client = w.pool.get().await.unwrap();
+        let tx = client.transaction().await.unwrap();
+        let application = application(&w, &tx).await;
+        // The TEST election: the same label, or the official one + "-TEST".
+        // Its id sorts first, so the scope is chosen by label, not by id.
+        let test_election = Uuid::from_u128(w.post.as_u128().saturating_sub(1));
+        let label = match test_label {
+            Some(suffix) => format!("{}{suffix}", w.label),
+            None => w.label.clone(),
+        };
+        let contest = Uuid::new_v4();
+        tx.execute(
+            "INSERT INTO sequent_backend.election (id, tenant_id, election_event_id, permission_label)
+             VALUES ($1, $2, $3, $4)",
+            &[&test_election, &w.tenant, &w.event, &label],
+        )
+        .await
+        .unwrap();
+        tx.execute(
+            "INSERT INTO sequent_backend.contest (id, tenant_id, election_event_id, election_id)
+             VALUES ($1, $2, $3, $4)",
+            &[&contest, &w.tenant, &w.event, &test_election],
+        )
+        .await
+        .unwrap();
+        tx.execute(
+            "INSERT INTO sequent_backend.area_contest (id, tenant_id, election_event_id, area_id, contest_id)
+             VALUES ($1, $2, $3, $4, $5)",
+            &[&Uuid::new_v4(), &w.tenant, &w.event, &w.area, &contest],
+        )
+        .await
+        .unwrap();
+        // The voter's area gives both elections.
+        let elections: Vec<Uuid> =
+            windmill::postgres::signing_actions::posts_of_area(&tx, w.tenant, w.event, w.area)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|election| election.id)
+                .collect();
+        assert_eq!(elections, vec![test_election, w.post]);
+
+        // Another Post's reviewer can't approve it.
+        let outsider = caller(
+            "outsider",
+            &[Permissions::APPLICATION_WRITE],
+            &["other-post"],
+        );
+        assert!(matches!(
+            voter_gate(&w, &tx, &outsider, application, "ramon").await,
+            Err(SigningError::Forbidden(_))
+        ));
+
+        let id = waiting_id(voter_gate(&w, &tx, &who, application, "ramon").await);
+        let expected = match test_label {
+            // `<LABEL>-TEST`: the official election carries the label.
+            Some(_) => w.post,
+            // A shared label: the first by id, every time.
+            None => test_election,
+        };
+        assert_eq!(w_request_post(&tx, id).await, Some(expected));
+        // Without its label the application's area is still one Post.
+        tx.execute(
+            "UPDATE sequent_backend.applications SET permission_label = NULL WHERE id = $1",
+            &[&application],
+        )
+        .await
+        .unwrap();
+        let id = waiting_id(voter_gate(&w, &tx, &who, application, "ramon").await);
+        assert_eq!(w_request_post(&tx, id).await, Some(expected));
+        tx.rollback().await.unwrap();
+    }
+}
+
 async fn w_request_post(tx: &Transaction<'_>, id: Uuid) -> Option<Uuid> {
     tx.query_one(
         "SELECT election_id FROM sequent_backend.signing_request WHERE id = $1",
