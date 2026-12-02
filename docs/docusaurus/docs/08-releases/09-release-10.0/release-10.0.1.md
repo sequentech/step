@@ -1,15 +1,17 @@
 ---
-id: release-10.0.1-rc.13
-title: Release 10.0.1-rc.13
+id: release-10.0.1
+title: Release 10.0.1
 ---
 <!--
 SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 SPDX-License-Identifier: AGPL-3.0-only
 -->
 
-# Release 10.0.1-rc.13
+# Release 10.0.1
 
-This is a release candidate, not the final 10.0.1 release. Compared with [v10.0.0](./release-10.0.0.md), it adds an offline ballot-to-tally audit and fixes election-scoped voter lists, tally calculations and electoral-log delivery. The last change since rc.12 makes the election dashboard, voter list, export, bulk selection and participation report use the election's actual authorization key rather than its display alias or just its areas. [Latest voter-scope fix](https://github.com/sequentech/step/pull/4259) · [Full stable-to-RC comparison](https://github.com/sequentech/step/compare/v10.0.0...v10.0.1-rc.13).
+Sequent 10.0.1 adds an offline ballot-to-tally audit and improves how accepted votes reach the electoral log. Election dashboards, voter lists, exports and participation reports now use the election’s authorization key to identify its voters; weighted instant-runoff tallies use the weight of active ballots to calculate a majority. [Election scope](https://github.com/sequentech/step/pull/4259).
+
+These notes cover changes since [v10.0.0](./release-10.0.0.md). [Full source comparison](https://github.com/sequentech/step/compare/v10.0.0...52d3553b7ab6297bd0fc6bce8019f21ab04d0c25).
 
 ## Ballot audit and electoral logs
 

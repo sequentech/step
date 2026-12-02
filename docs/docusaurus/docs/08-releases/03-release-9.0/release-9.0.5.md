@@ -1,15 +1,17 @@
 ---
-id: release-9.0.5-rc.2
-title: Release 9.0.5-rc.2
+id: release-9.0.5
+title: Release 9.0.5
 ---
 <!--
 SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 SPDX-License-Identifier: AGPL-3.0-only
 -->
 
-# Release 9.0.5-rc.2
+# Release 9.0.5
 
-This is a release candidate, not the final 9.0.5 release. Compared with [v9.0.4](./release-9.0.4.md), it corrects voter counts, fixes voting and trustee workflows, and tightens how election records are accessed and verified. The last change since rc.1 lets operators change the log level of one Rust module without increasing logging across the whole service. [Logging change](https://github.com/sequentech/step/pull/4321) · [Full stable-to-RC comparison](https://github.com/sequentech/step/compare/v9.0.4...v9.0.5-rc.2).
+Sequent 9.0.5 corrects voter counts, fixes ballot verification and trustee workflows, and tightens who can access election records. Operators can now adjust one Rust module’s logging without changing the log level for an entire service. [Module logging](https://github.com/sequentech/step/pull/4321).
+
+These notes cover changes since [v9.0.4](./release-9.0.4.md). [Full source comparison](https://github.com/sequentech/step/compare/v9.0.4...7a770e8ee1c16814849f4737bf83f32c3bcec554).
 
 ## Voting and ballot verification
 
