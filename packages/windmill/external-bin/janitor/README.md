@@ -46,6 +46,11 @@ The output files are:
 	`templates/COMELEC/approvalMatrix.json`, which the import saves as version 1 of the
 	election event. `--approval-matrix <path>` uses another matrix, for example
 	`templates/association/approvalMatrix.json`.
+	Enrollment asks one consent: the channel opt-in, whose wording in
+	`templates/COMELEC/keycloak.hbs` carries the privacy disclosure (consent
+	version 2). For a workbook that carries its own `keycloak_event_realm`,
+	`python3 enrollment_consent.py workbook.xlsx` prints the Parameters rows that
+	give it the same. Tests: `python3 -m unittest test_enrollment_consent`.
 - `admins.csv`. CSV to be imported to configure the admin users, including sbei users.
   Each SBEI account gets the `title` attribute of its role from `sbei_titles` in
   `templates/COMELEC/signing.json`.
