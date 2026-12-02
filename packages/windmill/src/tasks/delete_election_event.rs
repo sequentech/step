@@ -75,13 +75,43 @@ pub struct PendingCleanup {
     pub steps: Vec<CleanupStep>,
 }
 
-/// Why a deletion did not finish. Only a cleanup left is tried again: the
-/// event's row is gone, and the task's annotation says what is left.
+/// Why a deletion did not finish.
 #[derive(Debug)]
 enum DeletionFailure {
+    /// Refused or rolled back: the event is as it was.
     NotDeleted(anyhow::Error),
-    CleanupLeft(anyhow::Error),
+    /// The event is gone, or may be: a later run of the task finishes what
+    /// the task's annotation says is left.
+    Unfinished(anyhow::Error),
 }
+
+/// How the task ends after `failure`: its log line, and whether it runs
+/// again (`exhausted` when no retry is left).
+fn outcome(failure: &DeletionFailure, exhausted: bool) -> (String, bool) {
+    match failure {
+        DeletionFailure::NotDeleted(err) => {
+            (format!("Error deleting election event: {err:#}"), false)
+        }
+        DeletionFailure::Unfinished(err) if !exhausted => (
+            format!(
+                "The election event's deletion did not finish; it is tried \
+                 again in {RETRY_MINUTES} minutes: {err:#}"
+            ),
+            true,
+        ),
+        DeletionFailure::Unfinished(err) => (
+            format!(
+                "The election event's deletion did not finish (what is left \
+                 is in this task's annotations): {err:#}"
+            ),
+            false,
+        ),
+    }
+}
+
+/// Minutes between runs of a deletion that did not finish: the task's
+/// `min_retry_delay` and `max_retry_delay`, with 6 retries, an hour in all.
+const RETRY_MINUTES: u32 = 10;
 
 /// Runs the cleanup `pending` lists: the event's files, realm and custom URLs
 /// side by side, then its electoral-log database. Retiring a database can't
@@ -172,13 +202,13 @@ async fn save_pending_cleanup(
     task_id: &Uuid,
     pending: &PendingCleanup,
 ) -> AnyhowResult<()> {
-    if pending.steps.is_empty() {
+    let updated = if pending.steps.is_empty() {
         tx.execute(
             "UPDATE sequent_backend.tasks_execution SET annotations = annotations - $2 \
              WHERE id = $1",
             &[task_id, &PENDING_CLEANUP_ANNOTATION],
         )
-        .await?;
+        .await?
     } else {
         tx.execute(
             "UPDATE sequent_backend.tasks_execution \
@@ -186,7 +216,14 @@ async fn save_pending_cleanup(
              WHERE id = $1",
             &[task_id, &PENDING_CLEANUP_ANNOTATION, &serde_json::to_value(pending)?],
         )
-        .await?;
+        .await?
+    };
+    // Without its task row, a deletion would leave nothing to finish its
+    // cleanup: it rolls back instead.
+    if updated != 1 {
+        return Err(anyhow!(
+            "The task {task_id} to record the election event's cleanup in was not found"
+        ));
     }
     Ok(())
 }
@@ -252,18 +289,13 @@ async fn delete_election_event(
     let task = Uuid::parse_str(&task_id)
         .context("Invalid task id")
         .map_err(DeletionFailure::NotDeleted)?;
-    let left = async {
-        let mut client = hasura_client().await?;
-        let tx = client.transaction().await?;
-        let left = read_pending_cleanup(&tx, &task).await?;
-        tx.commit().await?;
-        AnyhowResult::Ok(left)
-    }
-    .await
-    .map_err(DeletionFailure::NotDeleted)?;
+    // Not knowing whether an earlier run deleted the event is retried.
+    let left = pending_cleanup_of(&task)
+        .await
+        .map_err(DeletionFailure::Unfinished)?;
     let pending = match left {
         Some(pending) => pending,
-        None => delete_event_row(
+        None => match delete_event_row(
             &tenant_id,
             &election_event_id,
             realm,
@@ -272,7 +304,15 @@ async fn delete_election_event(
             &task,
         )
         .await
-        .map_err(DeletionFailure::NotDeleted)?,
+        {
+            Ok(pending) => pending,
+            // A commit whose answer was lost: its record says so.
+            Err(err) => match pending_cleanup_of(&task).await {
+                Ok(Some(pending)) => pending,
+                Ok(None) => return Err(DeletionFailure::NotDeleted(err)),
+                Err(_) => return Err(DeletionFailure::Unfinished(err)),
+            },
+        },
     };
 
     // The event is gone and can't be deleted again, so each step runs
@@ -297,7 +337,16 @@ async fn delete_election_event(
             .chain([("recording what is left", saved)])
             .collect(),
     )
-    .map_err(DeletionFailure::CleanupLeft)
+    .map_err(DeletionFailure::Unfinished)
+}
+
+/// The cleanup an earlier run of the task left, read in its own transaction.
+async fn pending_cleanup_of(task: &Uuid) -> AnyhowResult<Option<PendingCleanup>> {
+    let mut client = hasura_client().await?;
+    let tx = client.transaction().await?;
+    let left = read_pending_cleanup(&tx, task).await?;
+    tx.commit().await?;
+    Ok(left)
 }
 
 /// Deletes the event's row and what is in the database with it, and records
@@ -394,16 +443,17 @@ fn retries_exhausted(retries: u32, max_retries: Option<u32>) -> bool {
     max_retries.is_some_and(|max| retries >= max)
 }
 
-/// A cleanup left after the event's deletion committed is tried again by
-/// running the task again later; each run does only what its annotation
-/// still lists. After the last retry, the task stays failed with it.
+/// A deletion that did not finish is run again every `RETRY_MINUTES` for an
+/// hour (celery waits `max(min(2^retries, max), min)` seconds); each run
+/// does only what the task's annotation still lists. After the last one,
+/// the task stays failed with it.
 #[instrument(skip(task), err)]
 #[wrap_map_err::wrap_map_err(TaskError)]
 #[celery::task(
     bind = true,
-    max_retries = 5,
-    min_retry_delay = 60,
-    max_retry_delay = 3600,
+    max_retries = 6,
+    min_retry_delay = 600,
+    max_retry_delay = 600,
     retry_for_unexpected = true
 )]
 pub async fn delete_election_event_t(
@@ -426,31 +476,16 @@ pub async fn delete_election_event_t(
     .await;
 
     match res {
-        Ok(()) => {
-            update_complete(&task_execution, None).await?;
-        }
-        Err(DeletionFailure::CleanupLeft(err))
-            if !retries_exhausted(task.request().retries, task.max_retries()) =>
-        {
-            let error = format!(
-                "The election event was deleted, but its cleanup did not finish; \
-                 it is tried again later: {err:#}"
-            );
+        Ok(()) => update_complete(&task_execution, None).await?,
+        Err(failure) => {
+            let exhausted = retries_exhausted(task.request().retries, task.max_retries());
+            let (error, again) = outcome(&failure, exhausted);
             update_fail(&task_execution, &error).await?;
-            return Err(Error::String(error));
+            if again {
+                return Err(Error::String(error));
+            }
         }
-        Err(DeletionFailure::CleanupLeft(err)) => {
-            let error = format!(
-                "The election event was deleted, but its cleanup did not finish \
-                 (what is left is in this task's annotations): {err:#}"
-            );
-            update_fail(&task_execution, &error).await?;
-        }
-        Err(DeletionFailure::NotDeleted(err)) => {
-            let error = format!("Error deleting election event: {err:#}");
-            update_fail(&task_execution, &error).await?;
-        }
-    };
+    }
     Ok(())
 }
 
@@ -459,6 +494,8 @@ mod tests {
     use super::*;
 
     const NO_WAIT: [Duration; 2] = [Duration::ZERO; 2];
+    /// The task's `max_retries`.
+    const RETRIES: u32 = 6;
 
     #[tokio::test]
     async fn a_cleanup_step_is_tried_again_after_a_passing_failure() {
@@ -526,11 +563,32 @@ mod tests {
     }
 
     #[test]
-    fn a_cleanup_is_tried_again_until_the_last_retry() {
-        assert!(!retries_exhausted(0, Some(5)));
-        assert!(!retries_exhausted(4, Some(5)));
-        assert!(retries_exhausted(5, Some(5)));
+    fn a_deletion_that_did_not_finish_runs_again_every_ten_minutes_for_an_hour() {
+        let defaults = delete_election_event_t::DEFAULTS;
+        assert_eq!(defaults.max_retries, Some(RETRIES));
+        assert_eq!(defaults.min_retry_delay, Some(RETRY_MINUTES * 60));
+        assert_eq!(defaults.max_retry_delay, Some(RETRY_MINUTES * 60));
+        assert_eq!(defaults.retry_for_unexpected, Some(true));
+        assert!(!retries_exhausted(0, Some(RETRIES)));
+        assert!(!retries_exhausted(RETRIES - 1, Some(RETRIES)));
+        assert!(retries_exhausted(RETRIES, Some(RETRIES)));
         assert!(!retries_exhausted(9, None));
+    }
+
+    #[test]
+    fn only_a_deletion_that_may_have_happened_runs_again() {
+        let refused = DeletionFailure::NotDeleted(anyhow!("voting is open"));
+        let (log, again) = outcome(&refused, false);
+        assert!(!again);
+        assert_eq!(log, "Error deleting election event: voting is open");
+
+        let left = || DeletionFailure::Unfinished(anyhow!("realm: Keycloak down"));
+        let (log, again) = outcome(&left(), false);
+        assert!(again);
+        assert!(log.contains("tried again in 10 minutes"), "{log}");
+        let (log, again) = outcome(&left(), true);
+        assert!(!again);
+        assert!(log.contains("in this task's annotations"), "{log}");
     }
 
     #[test]

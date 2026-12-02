@@ -360,6 +360,17 @@ test("back from Gold as another admin, the reset is dropped unsent and unshown",
     expect(screen.getByTestId("tenant-reset-confirmation")).toHaveValue("")
 })
 
+test("a reset can't go to verify with Gold before the admin's profile is known", () => {
+    mockGold = false
+    mockUserId = ""
+    openDialog()
+    type("tenant-reset-confirmation", "acme")
+    expect(confirmButton()).toBeDisabled()
+    // One saved without an admin is never resumed.
+    savePending({userId: ""})
+    expect(readPendingReset(TENANT)).toBeNull()
+})
+
 test("back from Gold, the reset waits for the admin's profile before it is sent", async () => {
     mockUserId = ""
     savePending()

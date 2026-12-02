@@ -101,6 +101,7 @@ export const readPendingReset = (
             pending.deleteTenants.every((id) => typeof id === "string") &&
             isTypedTenants(pending.typedTenants) &&
             typeof pending.userId === "string" &&
+            pending.userId !== "" &&
             typeof pending.nonce === "string" &&
             pending.nonce !== "" &&
             returned === pending.nonce &&
@@ -397,7 +398,10 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
         blocking.length === 0 &&
         confirmation.trim() === preview.slug &&
         tenantsTyped &&
-        phase === "idle"
+        phase === "idle" &&
+        // A reset waiting for Gold is saved for its admin, known once their
+        // profile loads.
+        (auth.isGoldUser() || !!auth.userId)
 
     const openDialog = () => {
         endResumedReset()

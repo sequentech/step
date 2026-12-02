@@ -193,5 +193,5 @@ made before records were tagged are left.
 
 An election event's files, realm, custom URLs and electoral-log database go once its deletion
 is committed. If any of them can't be removed, the deletion task records what is left and runs
-again a few times, up to an hour apart, doing only that. If it still fails, the task stays
-failed with what is left in its annotations.
+again every 10 minutes for an hour, doing only that. If it still fails, the task stays failed
+with what is left in its annotations.

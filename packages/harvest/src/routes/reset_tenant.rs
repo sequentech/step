@@ -144,6 +144,16 @@ fn may_delete_tenants(claims: &JwtClaims) -> bool {
 /// tenant's reset: nothing of the other tenants, which it keeps.
 fn without_other_tenants(mut preview: Preview) -> Preview {
     preview.other_tenants.clear();
+    // Before any choice, an other tenant's refusal here is one whose rows an
+    // unfinished reset already deleted (its ballots are still to erase):
+    // its reason stays, its name doesn't.
+    preview.refusals = std::mem::take(&mut preview.refusals)
+        .into_iter()
+        .map(|refusal| match refusal {
+            Refusal::OtherTenant { refusal, .. } => *refusal,
+            refusal => refusal,
+        })
+        .collect();
     preview
 }
 
@@ -449,6 +459,32 @@ mod tests {
         assert!(hidden.other_tenants.is_empty());
         // The reset keeps them: nothing more is refused.
         assert_eq!(hidden.refusals, full.refusals);
+
+        // A tenant an unfinished reset deleted the rows of still has
+        // ballots to erase: the reason shows, not the tenant.
+        let ballots = Refusal::Ballots {
+            cast: 3,
+            sealed: 0,
+            overridable: true,
+        };
+        let pending = preview(
+            vec![Refusal::OtherTenant {
+                tenant_id: "a".into(),
+                slug: "alpha".into(),
+                refusal: Box::new(ballots.clone()),
+            }],
+            vec![],
+        );
+        let hidden = without_other_tenants(pending.clone());
+        assert_eq!(hidden.refusals, [ballots.clone()]);
+        // Either way, the ballots stop the reset until the phrase is typed.
+        assert_eq!(blocking_refusals(&hidden.refusals, false), [ballots]);
+        assert!(blocking_refusals(&hidden.refusals, true).is_empty());
+        assert_eq!(
+            blocking_refusals(&pending.refusals, false),
+            pending.refusals
+        );
+        assert!(blocking_refusals(&pending.refusals, true).is_empty());
     }
 
     #[test]
