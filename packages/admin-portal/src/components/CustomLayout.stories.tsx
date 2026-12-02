@@ -84,7 +84,8 @@ export const Populated: Story = {
         await expect(await canvas.findByRole("heading", {name: "Election events"})).toBeVisible()
         await expect(await canvas.findByText("example-council")).toBeVisible()
         await expect(await canvas.findByRole("link", {name: "Council"})).toBeVisible()
-        expect(canvas.getByRole("img", {name: "Logo Image"})).toBeVisible()
+        // The logo fades in once loaded.
+        await waitFor(() => expect(canvas.getByRole("img", {name: "Logo Image"})).toBeVisible())
         // The app bar, the tenant selector and the tenant's look and feel each read the tenant.
         expect(tenantReads()).not.toEqual([])
         expect(tenantReads()).toContainEqual({

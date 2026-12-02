@@ -3,9 +3,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import React, {useState} from "react"
 import type {StoryObj} from "@storybook/react-vite"
-import {expect, within} from "storybook/test"
+import {expect, waitFor, within} from "storybook/test"
 import {Typography} from "@mui/material"
 import {testDataProvider, type DataProvider} from "react-admin"
+import {i18n} from "@sequentech/ui-core"
 import {AdminStoryProvider, TENANT_ID, graphqlBoundary} from "@/__stories__/AdminStoryProvider"
 import type {WidgetMeta} from "@/__stories__/widgetStory"
 import {TenantStyleGate} from "./TenantStyleGate"
@@ -36,6 +37,16 @@ function Fixture({tenantAnswers}: Scenario) {
     )
 }
 
+/**
+ * The gate's own loader: the status region with its label. The story
+ * harness has other status regions, such as the current location.
+ */
+function tenantLoader(canvas: ReturnType<typeof within>) {
+    const label = i18n.t("loadingTenantLook")
+    const regions = canvas.queryAllByRole("status")
+    return regions.find((region) => within(region).queryByText(label) !== null)
+}
+
 const meta = {
     title: "Admin/Components/TenantStyleGate",
     component: TenantStyleGate,
@@ -50,7 +61,7 @@ export const ShowsOnceTheLookApplies: Story = {
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await expect(await canvas.findByRole("heading", {name: "Election events"})).toBeVisible()
-        expect(canvas.queryByRole("status")).toBeNull()
+        expect(tenantLoader(canvas)).toBeUndefined()
     },
 }
 
@@ -60,7 +71,7 @@ export const WaitsForTheTenantLook: Story = {
     parameters: {widgets: ["TenantStyleLoader"]},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
-        await expect(await canvas.findByRole("status")).toBeVisible()
+        await waitFor(() => expect(tenantLoader(canvas)).toBeVisible())
         expect(canvas.queryByRole("heading", {name: "Election events"})).toBeNull()
     },
 }
