@@ -99,8 +99,10 @@ const basqueTranslation: TranslationType = {
                 keeps: "Gordetzen dira: maizterra bera, bere erregistroa, bere sinadura-konfigurazioa eta lehen konfigurazio-paketearen aurretik zituen langileen kontuak eta ezarpenak.",
                 keepsNewTenant:
                     "Gordetzen dira: maizterra bera, bere erregistroa, bere sinadura-konfigurazioa eta lehen konfigurazio-paketearen aurretik sortutako langileen kontuak. Bere ezarpenak, irudia eta saio-hasierako taldeak eta testuak maizter berri batenetara itzultzen dira.",
-                freshLogin: "Hasi saioa berriro zure nortasuna berresteko berrezarri aurretik.",
-                signIn: "Hasi saioa berriro",
+                gold: "Berrezartzeko Gold bidez egiaztatu behar duzu: berretsi zure bigarren faktorearekin (autentifikazio-aplikazioaren kodea edo sarbide-gakoa). Itzultzean, berrezartzea hasiko da oraindik baimenduta badago.",
+                goldIncomplete:
+                    "Gold egiaztapena ez da osatu, beraz ez da ezer berrezarri. Egiaztatu berriro Gold bidez berrezartzeko.",
+                confirmWithGold: "Egiaztatu Gold bidez eta berrezarri",
                 erasePhrase:
                     "Boto-txartelak eman edo zigilatu dira. Horiek ere ezabatzeko, idatzi {{phrase}}",
                 deletesTenants:

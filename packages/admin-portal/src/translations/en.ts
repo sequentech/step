@@ -107,8 +107,10 @@ const englishTranslation = {
                 keeps: "Kept: the tenant itself, its own log, its signing setup and the staff accounts and settings it had before its first configuration package.",
                 keepsNewTenant:
                     "Kept: the tenant itself, its own log, its signing setup and the staff accounts created before its first configuration package. Its settings, branding, sign-in groups and texts go back to those of a new tenant.",
-                freshLogin: "Sign in again to confirm it is you before resetting.",
-                signIn: "Sign in again",
+                gold: "Resetting asks you to verify with Gold: you confirm with your second factor (authenticator code or passkey). Once you are back, the reset starts if it is still allowed.",
+                goldIncomplete:
+                    "The Gold verification did not complete, so nothing was reset. Verify with Gold again to reset.",
+                confirmWithGold: "Verify with Gold and reset",
                 erasePhrase: "Ballots were cast or sealed. To erase them too, type {{phrase}}",
                 deletesTenants:
                     "This is the administration tenant: the reset also deletes every other tenant, with everything in them:",

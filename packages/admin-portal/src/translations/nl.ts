@@ -103,9 +103,10 @@ const dutchTranslation: TranslationType = {
                 keeps: "Bewaard: de tenant zelf, het eigen logboek, de ondertekeningsinstellingen en de medewerkersaccounts en instellingen van vóór het eerste configuratiepakket.",
                 keepsNewTenant:
                     "Bewaard: de tenant zelf, het eigen logboek, de ondertekeningsinstellingen en de medewerkersaccounts die vóór het eerste configuratiepakket zijn aangemaakt. De instellingen, huisstijl en aanmeldgroepen en -teksten worden die van een nieuwe tenant.",
-                freshLogin:
-                    "Meld u opnieuw aan om te bevestigen dat u het bent voordat u terugzet.",
-                signIn: "Opnieuw aanmelden",
+                gold: "Voor het terugzetten is verificatie met Gold nodig: u bevestigt met uw tweede factor (code uit de authenticator-app of passkey). Zodra u terug bent, begint het terugzetten als het nog is toegestaan.",
+                goldIncomplete:
+                    "De Gold-verificatie is niet voltooid, dus er is niets teruggezet. Verifieer opnieuw met Gold om terug te zetten.",
+                confirmWithGold: "Verifiëren met Gold en terugzetten",
                 erasePhrase:
                     "Er zijn stembiljetten uitgebracht of verzegeld. Typ {{phrase}} om ze ook te wissen",
                 deletesTenants:

@@ -1354,6 +1354,16 @@ services:
       WBRAID_B4_URL: http://b4v6:3005
       WBRAID_BOARD_DATABASE_URL: postgres://postgres@postgres-b4v6:5432/b4
       WBRAID_B4_PG_PASSWORD: ${WBRAID_B4_PG_PASSWORD}
+      # b4's message bodies (its S3_BUCKET_NAME, AWS_ENDPOINT_URL and keys),
+      # which a tenant reset deletes with the tenant's boards.
+      WBRAID_B4_S3_BUCKET: wbraid-messages
+      WBRAID_B4_S3_ENDPOINT_URL: ${WBRAID_S3_ENDPOINT_URL}
+      WBRAID_B4_S3_ACCESS_KEY_ID: wbraid-dev
+      WBRAID_B4_S3_SECRET_ACCESS_KEY: wbraid-dev-storage
+      # Custom URLs, which deleting an election event or resetting a tenant
+      # removes (harvest creates them with the same settings).
+      CLOUDFLARE_ZONE: ${CLOUDFLARE_ZONE}
+      CLOUDFLARE_API_KEY: ${CLOUDFLARE_API_KEY}
       DOC_RENDERER_BACKEND: ${DOC_RENDERER_BACKEND}
       BALLOT_VERIFIER_URL: ${BALLOT_VERIFIER_URL}
       ENV_SLUG: ${ENV_SLUG}

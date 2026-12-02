@@ -10,6 +10,10 @@
 // The super-admin tenant's reset also deletes every other tenant, since it
 // is the only one that creates them: the card lists them, and the admin
 // types each one's slug too.
+//
+// A reset needs a Gold sign-in less than a minute old, as publishing does.
+// Without one, the confirmation waits in sessionStorage while the admin
+// verifies with Gold, and the reset is sent as soon as they are back.
 
 import React, {useContext, useEffect, useId, useState} from "react"
 import {useTranslation} from "react-i18next"
@@ -35,6 +39,92 @@ import {GET_PACKAGE_TASK} from "@/queries/ApplyConfigurationPackage"
 
 const ROLE = {headers: {"x-hasura-role": IPermissions.TENANT_RESET}}
 const POLL_INTERVAL_MS = 3000
+
+/** The Settings tab this card is on, so the Gold sign-in comes back to it. */
+export const CONFIGURATION_PACKAGE_TAB_ID = "configuration-package"
+/** Where a confirmed reset waits while the admin verifies with Gold. */
+export const PENDING_RESET_KEY = "tenant-reset-pending"
+/** A confirmation older than this is dropped instead of sent. */
+export const PENDING_RESET_MAX_AGE_MS = 5 * 60 * 1000
+/** The return URL's parameter that ties the Gold sign-in to the reset. */
+export const PENDING_RESET_PARAM = "resetGold"
+
+export interface PendingReset {
+    tenantId: string
+    confirmation: string
+    phrase: string
+    /** The slug typed for each tenant to delete, by tenant ID. */
+    typedTenants: Record<string, string>
+    savedAt: number
+    /** Also in the Gold return URL: only that return resumes the reset. */
+    nonce: string
+}
+
+const isTypedTenants = (value: unknown): value is Record<string, string> =>
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.values(value).every((slug) => typeof slug === "string")
+
+/** The tenant's confirmed reset waiting for Gold, if it is recent and this
+ * page is the return from its own Gold sign-in: one abandoned midway is
+ * never sent by a later, unrelated Gold sign-in. */
+export const readPendingReset = (
+    tenantId: string,
+    now = Date.now(),
+    url = window.location.href
+): PendingReset | null => {
+    let raw: string | null
+    try {
+        raw = window.sessionStorage.getItem(PENDING_RESET_KEY)
+    } catch {
+        return null
+    }
+    if (!raw) return null
+    try {
+        const pending = JSON.parse(raw) as Partial<PendingReset>
+        const age = now - (pending.savedAt ?? Number.NaN)
+        const returned = new URL(url).searchParams.get(PENDING_RESET_PARAM)
+        return pending.tenantId === tenantId &&
+            typeof pending.confirmation === "string" &&
+            typeof pending.phrase === "string" &&
+            isTypedTenants(pending.typedTenants) &&
+            typeof pending.nonce === "string" &&
+            pending.nonce !== "" &&
+            returned === pending.nonce &&
+            age >= 0 &&
+            age <= PENDING_RESET_MAX_AGE_MS
+            ? (pending as PendingReset)
+            : null
+    } catch {
+        return null
+    }
+}
+
+const clearPendingReset = () => {
+    try {
+        window.sessionStorage.removeItem(PENDING_RESET_KEY)
+    } catch {
+        // Nothing waits when storage is unavailable.
+    }
+}
+
+/** This page on the configuration package tab, where Gold comes back to. */
+const goldReturnUrl = (nonce: string): string => {
+    const url = new URL(window.location.href)
+    url.searchParams.delete("tabIndex")
+    url.searchParams.set("tabId", CONFIGURATION_PACKAGE_TAB_ID)
+    url.searchParams.set(PENDING_RESET_PARAM, nonce)
+    return url.toString()
+}
+
+/** Drops the Gold return's parameter, so the address can't resume it again. */
+const forgetGoldReturn = () => {
+    const url = new URL(window.location.href)
+    if (!url.searchParams.has(PENDING_RESET_PARAM)) return
+    url.searchParams.delete(PENDING_RESET_PARAM)
+    window.history.replaceState(window.history.state, "", url.toString())
+}
 
 export type Refusal =
     | {kind: "disabled"}
@@ -69,7 +159,6 @@ export interface TenantResetPreview {
     refusals: Refusal[]
     erase_ballots_phrase: string
     slug: string
-    fresh_login_required: boolean
     /** The other tenants the super-admin tenant's reset deletes. */
     tenants_to_delete?: TenantToDelete[]
 }
@@ -110,11 +199,18 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
     const {t} = useTranslation()
     const auth = useContext(AuthContext)
     const titleId = useId()
-    const [open, setOpen] = useState(false)
-    const [confirmation, setConfirmation] = useState("")
-    const [phrase, setPhrase] = useState("")
+    // A confirmed reset that went to verify with Gold reopens the dialog.
+    const [resumed] = useState(() => readPendingReset(tenantId))
+    const [open, setOpen] = useState(!!resumed)
+    const [confirmation, setConfirmation] = useState(resumed?.confirmation ?? "")
+    const [phrase, setPhrase] = useState(resumed?.phrase ?? "")
     /** The slug typed for each tenant to delete, by tenant ID. */
-    const [typedTenants, setTypedTenants] = useState<Record<string, string>>({})
+    const [typedTenants, setTypedTenants] = useState<Record<string, string>>(
+        resumed?.typedTenants ?? {}
+    )
+    const [gold, setGold] = useState<"none" | "returned" | "incomplete">(
+        resumed ? "returned" : "none"
+    )
     const [phase, setPhase] = useState<Phase>("idle")
     const [taskId, setTaskId] = useState<string | null>(null)
     const [error, setError] = useState<string | null>(null)
@@ -147,6 +243,21 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
     useEffect(() => {
         loadPreview({variables: {tenant_id: tenantId}}).catch(() => undefined)
     }, [tenantId, loadPreview])
+
+    // It is sent once at most, and a reload never sends it again.
+    // Whichever tenant it was for, a waiting reset is read once: one this
+    // card doesn't resume can't become sendable later.
+    useEffect(() => {
+        clearPendingReset()
+        forgetGoldReturn()
+    }, [])
+
+    // Closing the dialog cancels the reset waiting to be sent on the Gold
+    // return, also while the new preview is still loading.
+    const closeDialog = () => {
+        setGold("none")
+        setOpen(false)
+    }
 
     // Errors show through `previewError`.
     const reloadPreview = () => {
@@ -187,7 +298,6 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
     const blocking = preview ? blockingRefusals(preview.refusals, eraseBallots) : []
     const canConfirm =
         !!preview &&
-        !preview.fresh_login_required &&
         blocking.length === 0 &&
         confirmation.trim() === preview.slug &&
         tenantsTyped &&
@@ -198,14 +308,14 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
         setPhrase("")
         setTypedTenants({})
         setError(null)
+        setGold("none")
         setPhase("idle")
         setTaskId(null)
         setOpen(true)
         reloadPreview()
     }
 
-    const submit = async () => {
-        if (!canConfirm) return
+    const send = async () => {
         setPhase("submitting")
         setError(null)
         try {
@@ -236,6 +346,42 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
             ...(preview?.election_events ?? []),
             ...tenantsToDelete.flatMap((tenant) => tenant.election_events),
         ].find((e) => e.id === id)?.name ?? id
+
+    const submit = async () => {
+        if (!canConfirm) return
+        setError(null)
+        if (auth.isGoldUser()) {
+            await send()
+            return
+        }
+        const pending: PendingReset = {
+            tenantId,
+            confirmation: confirmation.trim(),
+            phrase: eraseBallots ? phrase.trim() : "",
+            typedTenants,
+            savedAt: Date.now(),
+            nonce: `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`,
+        }
+        try {
+            window.sessionStorage.setItem(PENDING_RESET_KEY, JSON.stringify(pending))
+            await auth.reauthWithGold(goldReturnUrl(pending.nonce), true)
+        } catch (e) {
+            clearPendingReset()
+            setError(e instanceof Error ? e.message : String(e))
+        }
+    }
+
+    // Back from verifying with Gold: send the reset the admin confirmed, once
+    // the preview read after the sign-in still allows it.
+    useEffect(() => {
+        if (gold !== "returned" || !open || !preview || loading) return
+        if (!auth.isGoldUser()) {
+            setGold("incomplete")
+            return
+        }
+        setGold("none")
+        if (canConfirm) void send()
+    }, [gold, preview, loading])
 
     const refusalText = (r: Refusal): string => {
         switch (r.kind) {
@@ -335,7 +481,7 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
 
             <Dialog
                 open={open}
-                onClose={() => phase !== "submitting" && phase !== "running" && setOpen(false)}
+                onClose={() => phase !== "submitting" && phase !== "running" && closeDialog()}
                 aria-labelledby={titleId}
                 maxWidth="sm"
                 fullWidth
@@ -445,22 +591,16 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
                                     </Box>
                                 </Alert>
                             )}
-                            {preview.fresh_login_required && (
+                            {gold === "incomplete" ? (
                                 <Alert
-                                    severity="info"
-                                    action={
-                                        auth.reauthenticate ? (
-                                            <Button
-                                                color="inherit"
-                                                size="small"
-                                                onClick={() => void auth.reauthenticate?.()}
-                                            >
-                                                {t("configurationPackage.reset.signIn")}
-                                            </Button>
-                                        ) : undefined
-                                    }
+                                    severity="warning"
+                                    data-testid="tenant-reset-gold-incomplete"
                                 >
-                                    {t("configurationPackage.reset.freshLogin")}
+                                    {t("configurationPackage.reset.goldIncomplete")}
+                                </Alert>
+                            ) : (
+                                <Alert severity="info" data-testid="tenant-reset-gold">
+                                    {t("configurationPackage.reset.gold")}
                                 </Alert>
                             )}
                             {ballotRefusal?.overridable && (
@@ -518,7 +658,7 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
                 </DialogContent>
                 <DialogActions>
                     <Button
-                        onClick={() => setOpen(false)}
+                        onClick={closeDialog}
                         disabled={phase === "submitting" || phase === "running"}
                     >
                         {phase === "succeeded" || phase === "failed" || phase === "unknown"
@@ -533,7 +673,9 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
                             onClick={() => void submit()}
                             data-testid="tenant-reset-confirm"
                         >
-                            {t("configurationPackage.reset.confirm")}
+                            {auth.isGoldUser()
+                                ? t("configurationPackage.reset.confirm")
+                                : t("configurationPackage.reset.confirmWithGold")}
                         </Button>
                     )}
                 </DialogActions>

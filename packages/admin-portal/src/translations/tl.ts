@@ -100,8 +100,10 @@ const tagalogTranslation: TranslationType = {
                 keeps: "Pinapanatili: ang tenant mismo, ang sarili nitong log, ang signing setup nito at ang mga staff account at setting na mayroon ito bago ang unang configuration package.",
                 keepsNewTenant:
                     "Pinapanatili: ang tenant mismo, ang sarili nitong log, ang signing setup nito at ang mga staff account na nagawa bago ang unang configuration package. Bumabalik sa mga setting ng bagong tenant ang mga setting, branding, sign-in group at teksto nito.",
-                freshLogin: "Mag-sign in muli para kumpirmahing ikaw ito bago mag-reset.",
-                signIn: "Mag-sign in muli",
+                gold: "Para mag-reset, kailangan mong mag-verify gamit ang Gold: kumpirmahin gamit ang iyong second factor (code ng authenticator app o passkey). Pagbalik mo, magsisimula ang reset kung pinapayagan pa ito.",
+                goldIncomplete:
+                    "Hindi natapos ang Gold verification, kaya walang na-reset. Mag-verify muli gamit ang Gold para mag-reset.",
+                confirmWithGold: "Mag-verify gamit ang Gold at mag-reset",
                 erasePhrase:
                     "May mga balotang naihulog o na-seal. Para burahin din ang mga ito, i-type ang {{phrase}}",
                 deletesTenants:

@@ -4,6 +4,7 @@
 use crate::postgres::election_event::delete_election_event as delete_election_event_postgres;
 use crate::services::audit_log::AuditActor;
 use crate::services::ballot_box_seal::refuse_sealed_event_delete;
+use crate::services::custom_url::delete_election_event_custom_urls;
 use crate::services::tasks_execution::{update_complete, update_fail};
 use crate::tasks::audit_log_outbox::kick_audit_log_outbox;
 use crate::{
@@ -19,21 +20,80 @@ use crate::{
 };
 use anyhow::{anyhow, Result as AnyhowResult};
 use celery::error::TaskError;
-use futures::try_join;
+use futures::join;
 use sequent_core::types::hasura::core::TasksExecution;
+use std::time::Duration;
 use tracing::instrument;
 
+/// The election event's data outside the database: its files, its realm
+/// and its custom URLs. It is removed once the event's deletion is
+/// committed, so that a deletion that rolls back keeps all of it.
 #[instrument(err)]
 async fn delete_election_event_related_data(
     tenant_id: &str,
     election_event_id: &str,
     realm: &str,
 ) -> AnyhowResult<()> {
-    let documents_future = delete_election_event_related_documents(tenant_id, election_event_id);
-    let keycloak_future = delete_keycloak_realm(realm);
-    try_join!(documents_future, keycloak_future)?;
+    let (documents, keycloak, custom_urls) = join!(
+        with_retries(|| delete_election_event_related_documents(tenant_id, election_event_id)),
+        with_retries(|| delete_keycloak_realm(realm)),
+        with_retries(|| async move {
+            delete_election_event_custom_urls(tenant_id, election_event_id)
+                .await
+                .map(|_| ())
+        }),
+    );
+    all_done(vec![
+        ("files", documents),
+        ("realm", keycloak),
+        ("custom URLs", custom_urls),
+    ])
+}
 
-    Ok(())
+/// Waits between attempts of a step after the event's deletion committed:
+/// the event can't be deleted again, so a passing outage of S3, Keycloak or
+/// Cloudflare must not leave its data behind.
+const RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(10)];
+
+/// Runs `step`, again after each of `RETRY_DELAYS` while it fails. Every
+/// step is idempotent.
+async fn with_retries<F, Fut>(step: F) -> AnyhowResult<()>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = AnyhowResult<()>>,
+{
+    retry_after(&RETRY_DELAYS, step).await
+}
+
+/// Runs `step`, again after each of `delays` while it fails.
+async fn retry_after<F, Fut>(delays: &[Duration], mut step: F) -> AnyhowResult<()>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = AnyhowResult<()>>,
+{
+    for delay in delays {
+        match step().await {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                tracing::warn!("Retrying after a failed cleanup step: {error:#}");
+                tokio::time::sleep(*delay).await;
+            }
+        }
+    }
+    step().await
+}
+
+/// Ok when every step succeeded, else one error naming each step that failed.
+fn all_done(steps: Vec<(&str, AnyhowResult<()>)>) -> AnyhowResult<()> {
+    let failures: Vec<String> = steps
+        .into_iter()
+        .filter_map(|(step, result)| result.err().map(|err| format!("{step}: {err:#}")))
+        .collect();
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(anyhow!(failures.join("; ")))
+    }
 }
 
 #[instrument(err)]
@@ -77,7 +137,6 @@ async fn delete_election_event(
                 hasura_transaction,
                 &tenant_id_cloned,
                 &election_event_id_cloned,
-                &realm,
             )
             .await
         })
@@ -85,23 +144,31 @@ async fn delete_election_event(
     .await?;
 
     kick_audit_log_outbox();
+    // The event is gone and can't be deleted again, so each step below runs
+    // whatever happens to the others, and the task reports every failure.
+    let related = delete_election_event_related_data(&tenant_id, &election_event_id, &realm).await;
     // Retiring a database can't be rolled back, so it runs once the event's deletion
     // is committed. The database is kept, closed to connections, until it is erased
     // under the retention policy.
-    retire_election_event_electoral_log(&tenant_id, &election_event_id, retired_at)
-        .await
-        .map_err(|err| anyhow!("Error retiring the election event's electoral-log database: {err}"))
+    let retired = with_retries(|| {
+        retire_election_event_electoral_log(&tenant_id, &election_event_id, retired_at)
+    })
+    .await;
+    all_done(vec![
+        ("non-transactional data", related),
+        ("electoral-log database", retired),
+    ])
 }
 
-/// Deletes the election event in `hasura_transaction`, with its boards and
-/// its other non-transactional data. An event with ballot box seals is
-/// refused first, before anything is deleted (VOTE-FREEZE).
+/// Deletes the election event in `hasura_transaction`, and archives its
+/// boards. An event with ballot box seals is refused first, before anything
+/// is deleted (VOTE-FREEZE). Its files, realm and custom URLs go once the
+/// transaction commits (`delete_election_event_related_data`).
 #[instrument(skip(hasura_transaction), err)]
 pub async fn delete_election_event_in(
     hasura_transaction: &deadpool_postgres::Transaction<'_>,
     tenant_id: &str,
     election_event_id: &str,
-    realm: &str,
 ) -> AnyhowResult<()> {
     // Hold the parent row so a concurrent ceremony cannot add metadata between
     // archival and the explicit child cleanup (foreign keys take KEY SHARE).
@@ -114,11 +181,7 @@ pub async fn delete_election_event_in(
 
     delete_election_event_postgres(hasura_transaction, tenant_id, election_event_id)
         .await
-        .map_err(|err| anyhow!("Error deleting election event from postgres db: {err}"))?; // FIX APPLIED
-
-    delete_election_event_related_data(tenant_id, election_event_id, realm)
-        .await
-        .map_err(|e| anyhow!("Error deleting related non-transactional data: {e}"))?;
+        .map_err(|err| anyhow!("Error deleting election event from postgres db: {err}"))?;
 
     Ok(())
 }
@@ -154,4 +217,52 @@ pub async fn delete_election_event_t(
         }
     };
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NO_WAIT: [Duration; 2] = [Duration::ZERO; 2];
+
+    #[tokio::test]
+    async fn a_cleanup_step_is_tried_again_after_a_passing_failure() {
+        let mut calls = 0;
+        let result = retry_after(&NO_WAIT, || {
+            calls += 1;
+            let attempt = calls;
+            async move {
+                if attempt < 3 {
+                    Err(anyhow!("Cloudflare 503"))
+                } else {
+                    Ok(())
+                }
+            }
+        })
+        .await;
+        assert!(result.is_ok());
+        assert_eq!(calls, 3);
+
+        let mut calls = 0;
+        let result = retry_after(&NO_WAIT, || {
+            calls += 1;
+            async { Err::<(), _>(anyhow!("still down")) }
+        })
+        .await;
+        assert_eq!(result.unwrap_err().to_string(), "still down");
+        assert_eq!(calls, 3);
+    }
+
+    #[test]
+    fn every_failed_step_is_reported_and_none_hides_another() {
+        assert!(all_done(vec![("files", Ok(())), ("realm", Ok(()))]).is_ok());
+        let error = all_done(vec![
+            ("files", Err(anyhow!("S3 down"))),
+            ("realm", Ok(())),
+            ("custom URLs", Err(anyhow!("Cloudflare 503"))),
+        ])
+        .unwrap_err()
+        .to_string();
+        assert_eq!(error, "files: S3 down; custom URLs: Cloudflare 503");
+    }
 }

@@ -114,9 +114,10 @@ const spanishTranslation: TranslationType = {
                 keeps: "Se conserva: el propio inquilino, su registro, su configuración de firma y las cuentas de personal y ajustes que tenía antes de su primer paquete de configuración.",
                 keepsNewTenant:
                     "Se conserva: el propio inquilino, su registro, su configuración de firma y las cuentas de personal creadas antes de su primer paquete de configuración. Sus ajustes, su imagen y sus grupos y textos de inicio de sesión vuelven a los de un inquilino nuevo.",
-                freshLogin:
-                    "Vuelva a iniciar sesión para confirmar su identidad antes de restablecer.",
-                signIn: "Volver a iniciar sesión",
+                gold: "Para restablecer hay que verificar con Gold: confirme con su segundo factor (código de la aplicación de autenticación o llave de acceso). Cuando regrese, el restablecimiento empieza si aún está permitido.",
+                goldIncomplete:
+                    "La verificación con Gold no se completó, así que no se restableció nada. Vuelva a verificar con Gold para restablecer.",
+                confirmWithGold: "Verificar con Gold y restablecer",
                 erasePhrase:
                     "Se emitieron o sellaron papeletas. Para borrarlas también, escriba {{phrase}}",
                 deletesTenants:

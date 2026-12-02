@@ -100,9 +100,10 @@ const catalanTranslation: TranslationType = {
                 keeps: "Es conserva: el mateix llogater, el seu registre, la seva configuració de signatura i els comptes de personal i ajustos que tenia abans del primer paquet de configuració.",
                 keepsNewTenant:
                     "Es conserva: el mateix llogater, el seu registre, la seva configuració de signatura i els comptes de personal creats abans del primer paquet de configuració. Els seus ajustos, la seva imatge i els grups i textos d'inici de sessió tornen als d'un llogater nou.",
-                freshLogin:
-                    "Torneu a iniciar la sessió per confirmar la vostra identitat abans de restablir.",
-                signIn: "Tornar a iniciar la sessió",
+                gold: "Per restablir cal verificar amb Gold: confirmeu amb el segon factor (codi de l'aplicació d'autenticació o clau d'accés). Quan torneu, el restabliment comença si encara està permès.",
+                goldIncomplete:
+                    "La verificació amb Gold no s'ha completat, de manera que no s'ha restablert res. Torneu a verificar amb Gold per restablir.",
+                confirmWithGold: "Verificar amb Gold i restablir",
                 erasePhrase:
                     "S'han emès o segellat paperetes. Per esborrar-les també, escriviu {{phrase}}",
                 deletesTenants:

@@ -104,9 +104,10 @@ const frenchTranslation: TranslationType = {
                 keeps: "Conservés : le locataire lui-même, son journal, sa configuration de signature et les comptes du personnel et paramètres qu’il avait avant son premier paquet de configuration.",
                 keepsNewTenant:
                     "Conservés : le locataire lui-même, son journal, sa configuration de signature et les comptes du personnel créés avant son premier paquet de configuration. Ses paramètres, son apparence, ses groupes et textes de connexion reviennent à ceux d’un nouveau locataire.",
-                freshLogin:
-                    "Reconnectez-vous pour confirmer votre identité avant de réinitialiser.",
-                signIn: "Se reconnecter",
+                gold: "La réinitialisation demande une vérification Gold : vous confirmez avec votre second facteur (code de l’application d’authentification ou clé d’accès). À votre retour, la réinitialisation démarre si elle est toujours autorisée.",
+                goldIncomplete:
+                    "La vérification Gold n’a pas abouti, rien n’a donc été réinitialisé. Vérifiez à nouveau avec Gold pour réinitialiser.",
+                confirmWithGold: "Vérifier avec Gold et réinitialiser",
                 erasePhrase:
                     "Des bulletins ont été déposés ou scellés. Pour les effacer aussi, saisissez {{phrase}}",
                 deletesTenants:

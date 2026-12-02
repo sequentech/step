@@ -17,13 +17,15 @@
 //!    annotations, since the next step deletes the rows that name it;
 //! 2. purge and restore: the tenant's rows are deleted and the baseline's
 //!    rows put back, in one transaction;
-//! 3. external cleanup: electoral-log databases, protocol boards, stored
-//!    files and election event realms; then the tenant realm is put back;
+//! 3. external cleanup: electoral-log databases, protocol boards and their
+//!    message bodies, stored files, custom URLs in Cloudflare and election
+//!    event realms; then the tenant realm is put back;
 //! 4. finish: the audit entry, and the tenant is ACTIVE again.
 //!
 //! A reset that fails leaves the tenant RESETTING. It is never rolled back:
 //! running it again (every step is idempotent) finishes it.
 
+pub mod board_bodies;
 pub mod realm;
 
 use crate::postgres::tenant_reset::{
@@ -34,6 +36,7 @@ use crate::postgres::tenant_reset::{
     try_application_lock, Baseline, LifecycleState, TableCounts,
 };
 use crate::services::audit_log::{stage, AdminAction, AuditActor, AuditObject};
+use crate::services::custom_url::{delete_tenant_custom_urls, CustomUrlCleanup};
 use crate::services::database::get_hasura_pool;
 use crate::services::delete_election_event::{
     delete_election_event_related_documents, delete_keycloak_realm,
@@ -260,6 +263,12 @@ pub struct ResetSummary {
     pub election_events: usize,
     pub electoral_log_databases_dropped: usize,
     pub boards_deleted: usize,
+    /// Message bodies deleted from b4's bucket.
+    #[serde(default)]
+    pub board_bodies_deleted: usize,
+    /// The election events' custom URLs removed from Cloudflare.
+    #[serde(default)]
+    pub custom_urls: CustomUrlCleanup,
     pub realms_deleted: Vec<String>,
     pub realm: RealmRestoreSummary,
     /// What the reset could not clean, for the admin to know.
@@ -325,10 +334,23 @@ async fn cast_ballots(tenant_id: &str) -> Result<u64> {
 /// holds the admins of every other tenant.
 pub fn is_super_admin_tenant(tenant_id: &str) -> bool {
     let tenant = Uuid::parse_str(tenant_id).ok();
+    super_admin_tenant().is_some_and(|id| Some(id) == tenant)
+}
+
+/// The deployment's super-admin tenant (`SUPER_ADMIN_TENANT_ID`).
+fn super_admin_tenant() -> Option<Uuid> {
     std::env::var("SUPER_ADMIN_TENANT_ID")
         .ok()
         .and_then(|id| Uuid::parse_str(&id).ok())
-        .is_some_and(|id| Some(id) == tenant)
+}
+
+/// The logs a reset of `tenant_id` is recorded in: the tenant's own, and the
+/// super-admin tenant's, where the deployment's operators see every reset.
+pub fn reset_log_tenants(tenant_id: &str, super_admin: Option<Uuid>) -> Result<Vec<Uuid>> {
+    let tenant = Uuid::parse_str(tenant_id).context("Invalid tenant id")?;
+    let mut tenants = vec![tenant];
+    tenants.extend(super_admin.filter(|id| *id != tenant));
+    Ok(tenants)
 }
 
 /// Waits until no vote of the tenant can still be on its way into a
@@ -877,7 +899,7 @@ async fn annotate_task(tx: &Transaction<'_>, task: &Uuid, key: &str, value: Valu
 }
 
 /// Deletes protocol boards and their messages from the board database. The
-/// message bodies kept in the board service's own bucket are not reached.
+/// bodies of large messages, in b4's bucket, go next (`board_bodies`).
 async fn delete_boards(names: &BTreeSet<String>) -> Result<usize> {
     if names.is_empty() {
         return Ok(0);
@@ -905,6 +927,35 @@ async fn delete_boards(names: &BTreeSet<String>) -> Result<usize> {
         .rows_affected();
     tx.commit().await?;
     Ok(deleted as usize)
+}
+
+/// Deletes the message bodies of `boards` from b4's bucket: after the boards'
+/// rows, so b4 never serves a message without its body (the manifest keeps
+/// the names for a retry). Without b4's bucket settings they stay, and
+/// `not_cleaned` says so, naming `deleted_tenant` for another tenant's
+/// boards. Read only when there are boards: a tenant without any never
+/// needs b4's bucket, however its settings are.
+async fn delete_bodies(
+    boards: &BTreeSet<String>,
+    deleted_tenant: Option<&str>,
+    not_cleaned: &mut Vec<String>,
+) -> Result<usize> {
+    if boards.is_empty() {
+        return Ok(0);
+    }
+    match board_bodies::BodyStoreSettings::from_env()? {
+        Some(store) => board_bodies::delete_board_bodies(&store, boards).await,
+        None => {
+            let whose = deleted_tenant
+                .map(|slug| format!(" of the deleted tenant {slug}"))
+                .unwrap_or_default();
+            not_cleaned.push(format!(
+                "protocol board message bodies{whose} in the board service's bucket ({} is not set)",
+                board_bodies::BUCKET_ENV
+            ));
+            Ok(0)
+        }
+    }
 }
 
 /// Drops the tenant's electoral-log event databases, live and retired. The
@@ -1164,12 +1215,17 @@ pub async fn run_reset(
             existed
         };
         delete_tenant_external_data(&deleted.tenant_id, &deleted.manifest).await?;
-        if !deleted.manifest.board_names.is_empty() {
-            summary.not_cleaned.push(format!(
-                "protocol board message bodies of the deleted tenant {} in the board service's bucket",
-                deleted.slug
-            ));
-        }
+        summary.board_bodies_deleted += delete_bodies(
+            &deleted.manifest.board_names,
+            Some(&deleted.slug),
+            &mut summary.not_cleaned,
+        )
+        .await?;
+        let urls =
+            delete_tenant_custom_urls(&deleted.tenant_id, &deleted.manifest.election_event_ids)
+                .await?;
+        summary.custom_urls.dns_records_deleted += urls.dns_records_deleted;
+        summary.custom_urls.page_rules_deleted += urls.page_rules_deleted;
         // An earlier attempt's deletion, finished here, is not this run's.
         if existed {
             summary.tenants_deleted.push(deleted.slug.clone());
@@ -1203,12 +1259,12 @@ pub async fn run_reset(
     // 3. External cleanup.
     summary.electoral_log_databases_dropped = drop_electoral_logs(tenant_id, &manifest).await?;
     summary.boards_deleted = delete_boards(&manifest.board_names).await?;
-    if !manifest.board_names.is_empty() {
-        summary
-            .not_cleaned
-            .push("protocol board message bodies in the board service's bucket".into());
-    }
+    summary.board_bodies_deleted +=
+        delete_bodies(&manifest.board_names, None, &mut summary.not_cleaned).await?;
     delete_files(tenant_id, &manifest).await?;
+    let urls = delete_tenant_custom_urls(tenant_id, &manifest.election_event_ids).await?;
+    summary.custom_urls.dns_records_deleted += urls.dns_records_deleted;
+    summary.custom_urls.page_rules_deleted += urls.page_rules_deleted;
     let keycloak = KeycloakAdminClient::pub_new().await?;
     let mut realms: BTreeSet<String> = event_realms(&keycloak, tenant_id)
         .await?
@@ -1243,25 +1299,30 @@ pub async fn run_reset(
     let tx = client.transaction().await?;
     // The tenant is still RESETTING: the audit entry needs the reset's leave.
     allow_tenant_reset(&tx, tenant_id).await?;
-    let change = task_audit::change(
-        actor,
-        task_audit::target(tenant_id, None)?,
-        AuditObject::new(task_audit::TENANT, tenant_id, None),
-        AdminAction::Reset,
-    )
-    .with_extra(json!({
+    let extra = json!({
         "task_id": task.id,
         "election_events": manifest.election_event_ids,
         "rows_deleted": summary.rows_deleted,
         "rows_restored": summary.rows_restored,
         "realms_deleted": summary.realms_deleted,
         "users_deleted": summary.realm.users_deleted,
+        "board_bodies_deleted": summary.board_bodies_deleted,
+        "custom_urls": summary.custom_urls,
         "erase_ballots": options.erase_ballots,
         "cast_ballots": cast,
         "tenants_deleted": summary.tenants_deleted,
         "returned_to": if recorded { "baseline" } else { "new_tenant" },
-    }));
-    stage(&tx, &change).await?;
+    });
+    for log_tenant in reset_log_tenants(tenant_id, super_admin_tenant())? {
+        let change = task_audit::change(
+            actor.clone(),
+            task_audit::target(&log_tenant.to_string(), None)?,
+            AuditObject::new(task_audit::TENANT, tenant_id, None),
+            AdminAction::Reset,
+        )
+        .with_extra(extra.clone());
+        stage(&tx, &change).await?;
+    }
     annotate_task(
         &tx,
         &task_id,
@@ -1418,6 +1479,37 @@ mod tests {
         let options: ResetOptions =
             serde_json::from_value(json!({"erase_ballots": false})).unwrap();
         assert!(options.delete_tenants.is_empty());
+    }
+
+    #[test]
+    fn a_summary_written_before_bodies_and_custom_urls_still_reads() {
+        let summary: ResetSummary = serde_json::from_value(json!({
+            "rows_deleted": {}, "rows_restored": {}, "election_events": 1,
+            "electoral_log_databases_dropped": 1, "boards_deleted": 2,
+            "realms_deleted": [], "realm": RealmRestoreSummary::default(),
+            "not_cleaned": ["protocol board message bodies in the board service's bucket"],
+        }))
+        .unwrap();
+        assert_eq!(summary.board_bodies_deleted, 0);
+        assert_eq!(summary.custom_urls, CustomUrlCleanup::default());
+    }
+
+    #[test]
+    fn a_reset_is_recorded_in_its_tenants_log_and_the_super_admins() {
+        let tenant = "4f1c6b38-9f5e-4a59-8d3b-2a7f0c1e5d61";
+        let super_admin = Uuid::parse_str("b7e2d915-3c4a-4e8f-9a61-5d0f2c8b7e43").unwrap();
+        let tenant_uuid = Uuid::parse_str(tenant).unwrap();
+        assert_eq!(
+            reset_log_tenants(tenant, Some(super_admin)).unwrap(),
+            [tenant_uuid, super_admin]
+        );
+        // The super-admin tenant's own reset is recorded once.
+        assert_eq!(
+            reset_log_tenants(&super_admin.to_string(), Some(super_admin)).unwrap(),
+            [super_admin]
+        );
+        assert_eq!(reset_log_tenants(tenant, None).unwrap(), [tenant_uuid]);
+        assert!(reset_log_tenants("not-a-tenant", None).is_err());
     }
 
     #[test]

@@ -100,9 +100,10 @@ const galegoTranslation: TranslationType = {
                 keeps: "Consérvase: o propio inquilino, o seu rexistro, a súa configuración de sinatura e as contas de persoal e axustes que tiña antes do seu primeiro paquete de configuración.",
                 keepsNewTenant:
                     "Consérvase: o propio inquilino, o seu rexistro, a súa configuración de sinatura e as contas de persoal creadas antes do seu primeiro paquete de configuración. Os seus axustes, a súa imaxe e os grupos e textos de inicio de sesión volven aos dun inquilino novo.",
-                freshLogin:
-                    "Inicia sesión de novo para confirmar a túa identidade antes de restablecer.",
-                signIn: "Iniciar sesión de novo",
+                gold: "Para restablecer hai que verificar con Gold: confirmas co teu segundo factor (código da aplicación de autenticación ou chave de acceso). Cando volvas, o restablecemento comeza se aínda está permitido.",
+                goldIncomplete:
+                    "A verificación con Gold non se completou, así que non se restableceu nada. Verifica de novo con Gold para restablecer.",
+                confirmWithGold: "Verificar con Gold e restablecer",
                 erasePhrase:
                     "Emitíronse ou seláronse papeletas. Para borralas tamén, escribe {{phrase}}",
                 deletesTenants:

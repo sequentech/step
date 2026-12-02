@@ -89,7 +89,8 @@ It deletes:
 It keeps:
 
 - the tenant itself, with its name and slug;
-- the tenant log, which gets an entry for the reset;
+- the tenant log, which gets an entry for the reset (the administration tenant's log gets one
+  too, so the deployment's operators see every reset);
 - the signing setup provisioned by the operator of the deployment;
 - your own account and access.
 
@@ -115,9 +116,13 @@ Its first package upload after the reset records its state, as for a new tenant.
 
 1. Select **Reset tenant…**. The dialog shows how many election events and stored records
    would be deleted, and any reason the reset can't run now.
-2. If your last sign-in is more than 5 minutes old, select **Sign in again** and reopen the
-   dialog.
-3. Type the tenant's slug to confirm, and select **Reset tenant**.
+2. Type the tenant's slug to confirm.
+3. Select **Verify with Gold and reset**. A reset needs a Gold step-up made in the Admin Portal
+   less than a minute ago, as publishing does: you confirm with your second factor (the code
+   from your authenticator app, or your passkey). Back on this page, the reset starts if it is
+   still allowed: if, say, voting opened meanwhile, the dialog shows why it can't run. Closing
+   the dialog cancels it. An account without a second factor can't get Gold, so it can't reset. If you signed in with Gold within the last minute, the button
+   reads **Reset tenant** and starts the reset straight away.
 4. Keep the window open to follow the reset. When it finishes, the page says the package and
    its roster can be imported again.
 
@@ -165,3 +170,17 @@ harvest and windmill:
 |---|---|---|
 | `TENANT_RESET_ENABLED` | on | Set to `false` to turn resets off. While they are off, the pre-import state is not recorded either, so a tenant that gets its first package then resets to a new tenant's state later. |
 | `TENANT_RESET_ALLOW_BALLOTS` | off | Set to `true` to let a reset erase cast or sealed ballots after the administrator types `ERASE BALLOTS`. |
+
+The bulletin board (b4) keeps the bodies of large messages in S3, under `<board>/messages/`.
+A reset deletes those of the tenant's boards when windmill is told where they are, with the
+values b4 itself uses:
+
+| Windmill variable | b4 variable | When unset |
+|---|---|---|
+| `WBRAID_B4_S3_BUCKET` | `S3_BUCKET_NAME` | The bodies are left in the bucket, and the reset's summary says so. |
+| `WBRAID_B4_S3_ENDPOINT_URL` | `AWS_ENDPOINT_URL` | AWS's own S3 endpoint. |
+| `WBRAID_B4_S3_ACCESS_KEY_ID`, `WBRAID_B4_S3_SECRET_ACCESS_KEY` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Windmill's own AWS credentials, which must be allowed to list and delete those keys. |
+
+Custom URLs (Cloudflare DNS records and page rules) are created by harvest and removed by
+windmill, when an election event is deleted or a tenant is reset. Set `CLOUDFLARE_ZONE` and
+`CLOUDFLARE_API_KEY` on windmill too, with harvest's values; without them, nothing is removed.

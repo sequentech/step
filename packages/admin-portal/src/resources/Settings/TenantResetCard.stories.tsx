@@ -3,11 +3,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import React from "react"
 import type {StoryObj} from "@storybook/react-vite"
-import {expect, userEvent, waitFor, within} from "storybook/test"
+import {expect, fn, userEvent, waitFor, within} from "storybook/test"
 import {AdminStoryProvider, graphqlBoundary, TENANT_ID} from "@/__stories__/AdminStoryProvider"
 import type {WidgetMeta} from "@/__stories__/widgetStory"
 import {IPermissions} from "@/types/keycloak"
-import {TenantResetCard, type TenantResetPreview} from "./TenantResetCard"
+import {PENDING_RESET_KEY, TenantResetCard, type TenantResetPreview} from "./TenantResetCard"
 
 enum EResetStory {
     READY = "READY",
@@ -18,6 +18,9 @@ enum EResetStory {
 
 interface Scenario {
     preview: EResetStory
+    /** The admin signed in with Gold less than a minute ago. */
+    gold: boolean
+    reauthWithGold: (url: string, forceFresh?: boolean) => Promise<void>
 }
 
 const preview = (over: Partial<TenantResetPreview> = {}): TenantResetPreview => ({
@@ -32,7 +35,6 @@ const preview = (over: Partial<TenantResetPreview> = {}): TenantResetPreview => 
     refusals: [],
     erase_ballots_phrase: "ERASE BALLOTS",
     slug: "acme",
-    fresh_login_required: false,
     ...over,
 })
 
@@ -60,8 +62,11 @@ const PREVIEWS: Record<EResetStory, TenantResetPreview> = {
 const meta = {
     title: "Admin/Settings/TenantResetCard",
     component: TenantResetCard,
-    args: {preview: EResetStory.READY},
-    argTypes: {preview: {control: "inline-radio", options: Object.values(EResetStory)}},
+    args: {preview: EResetStory.READY, gold: true, reauthWithGold: fn(async () => {})},
+    argTypes: {
+        preview: {control: "inline-radio", options: Object.values(EResetStory)},
+        reauthWithGold: {table: {disable: true}},
+    },
     render: (args) => (
         <AdminStoryProvider
             boundary={graphqlBoundary({
@@ -70,6 +75,7 @@ const meta = {
                 }),
             })}
             roles={[IPermissions.TENANT_RESET]}
+            auth={{isGoldUser: () => args.gold, reauthWithGold: args.reauthWithGold}}
         >
             <TenantResetCard tenantId={TENANT_ID} />
         </AdminStoryProvider>
@@ -97,6 +103,26 @@ export const Ready: Story = {
         await expect(confirm).toBeDisabled()
         await userEvent.type(dialog.getByRole("textbox", {name: "Type acme to confirm"}), "acme")
         await expect(confirm).toBeEnabled()
+    },
+}
+
+export const VerifyWithGold: Story = {
+    parameters: {widgets: ["TenantResetCardFor"]},
+    args: {gold: false},
+    play: async ({canvasElement, args}) => {
+        const dialog = await openDialog(canvasElement, "Reset tenant…")
+        await expect(
+            await dialog.findByText(/Resetting asks you to verify with Gold/)
+        ).toBeInTheDocument()
+        await userEvent.type(dialog.getByRole("textbox", {name: "Type acme to confirm"}), "acme")
+        await userEvent.click(dialog.getByRole("button", {name: "Verify with Gold and reset"}))
+        await waitFor(() => expect(args.reauthWithGold).toHaveBeenCalledOnce())
+        await expect(args.reauthWithGold).toHaveBeenCalledWith(
+            expect.stringContaining("tabId=configuration-package"),
+            true
+        )
+        // The confirmation waits for the Gold return; no later story may find it.
+        window.sessionStorage.removeItem(PENDING_RESET_KEY)
     },
 }
 
