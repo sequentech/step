@@ -1327,6 +1327,25 @@ async fn the_event_info_names_its_zone_and_titles_to_who_may_read_them() {
     }
 }
 
+/// The admin who signs settings changes, holding the settings gate's sign
+/// permission in the realm, as the gate's rule needs a signer to be required.
+async fn gate_signer(tx: &Transaction<'_>, id: &str) {
+    user(tx, id, "r1", true).await;
+    let sign = settings_gate::GATE.sign_permission().to_string();
+    run(
+        tx,
+        "INSERT INTO keycloak_role VALUES ('gate-role', $1, 'r1')",
+        &[&sign],
+    )
+    .await;
+    run(
+        tx,
+        "INSERT INTO user_role_mapping VALUES ('gate-role', $1)",
+        &[id],
+    )
+    .await;
+}
+
 /// Applies `input` with the settings-change request `request_id` in a
 /// transaction of its own, committed only when it saves.
 async fn apply_signed(
@@ -1342,6 +1361,7 @@ async fn apply_signed(
     let mut keycloak = w.pool.get().await.unwrap();
     let ktx = keycloak.transaction().await.unwrap();
     directory(&ktx, &realm(w.tenant), post, other).await;
+    gate_signer(&ktx, "admin").await;
     let saved = save_signed_rule(&htx, &ktx, who, w.tenant, w.event, input, request_id).await?;
     htx.commit().await.unwrap();
     Ok(saved.outcome.revision)

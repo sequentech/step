@@ -16,7 +16,7 @@ import {WizardStyles} from "./styles/WizardStyles"
 import {TallyStyles} from "./styles/TallyStyles"
 import {MiruServers} from "./MiruServers"
 import {directHsmApprovalBuild} from "@/lib/signing/operationalApprovalPolicy"
-import {MiruSignatures} from "./MiruSignatures"
+import {MiruSignatures, resolveAreaSbeiRoster} from "./MiruSignatures"
 import {theme, DropFile, Dialog} from "@sequentech/ui-essentials"
 import {Logs} from "./Logs"
 import {MiruPackageDownload} from "./MiruPackageDownload"
@@ -122,7 +122,7 @@ export const MiruExportWizard: React.FC<IMiruExportWizardProps> = () => {
     const aliasRenderer = useAliasRenderer()
     const [addWidget, setWidgetTaskId, updateWidgetFail] = useWidgetStore()
 
-    const {data: areaData} = useGetOne<Sequent_Backend_Area>(
+    const {data: areaData, error: areaError} = useGetOne<Sequent_Backend_Area>(
         "sequent_backend_area",
         {id: selectedTallySessionData?.area_id || electionEventId},
         {enabled: !!selectedTallySessionData?.area_id}
@@ -463,23 +463,19 @@ export const MiruExportWizard: React.FC<IMiruExportWizardProps> = () => {
         [selectedTallySessionData?.area_id, tallyData?.sequent_backend_area]
     )
 
-    // The SBEIs of the area sign the package.
-    const areaSbeiAnnotation: string | undefined =
-        areaData?.annotations?.["miru:area-trustee-users"] ??
-        area?.annotations?.["miru:area-trustee-users"]
-    const areaSbeiCount = useMemo((): number | null => {
-        if (!areaSbeiAnnotation) {
-            return null
-        }
-        try {
-            const sbeis: unknown = JSON.parse(areaSbeiAnnotation)
-            return Array.isArray(sbeis) ? sbeis.length : null
-        } catch {
-            return null
-        }
-    }, [areaSbeiAnnotation])
+    // The SBEIs of the area sign the package: only the live area of the selected
+    // package lists them, never the tally's snapshot of it, nor data cached from
+    // before the area failed to load.
+    const areaSbeiRoster = useMemo(
+        () => resolveAreaSbeiRoster(selectedTallySessionData?.area_id, areaError ? null : areaData),
+        [selectedTallySessionData?.area_id, areaData, areaError]
+    )
+    const areaSbeiCount: number | null = areaSbeiRoster?.length ?? null
 
-    const erFileSha256 = latestDocument(selectedTallySessionData?.documents)?.sha256?.eml
+    // The signatures table and the ER file's SHA-256 read the same, newest document.
+    const currentDocument = latestDocument(selectedTallySessionData?.documents)
+    const latestSignatures = currentDocument?.signatures ?? []
+    const erFileSha256 = currentDocument?.sha256?.eml
 
     const election = useMemo(
         () =>
@@ -910,14 +906,7 @@ export const MiruExportWizard: React.FC<IMiruExportWizardProps> = () => {
                     <WizardStyles.AccordionSubTitle>
                         {t("tally.transmissionPackage.signatures.description")}
                     </WizardStyles.AccordionSubTitle>
-                    <MiruSignatures
-                        signatures={
-                            selectedTallySessionData?.documents[
-                                selectedTallySessionData?.documents.length - 1
-                            ].signatures ?? []
-                        }
-                        area={area}
-                    />
+                    <MiruSignatures signatures={latestSignatures} roster={areaSbeiRoster} />
                 </WizardStyles.AccordionDetails>
             </Accordion>
             <Accordion
