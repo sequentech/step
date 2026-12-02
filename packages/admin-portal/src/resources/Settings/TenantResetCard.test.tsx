@@ -23,6 +23,9 @@ const mockRefetchTask = jest.fn()
 const mockReauthWithGold = jest.fn()
 let mockAuthorized = true
 let mockGold = true
+const ADMIN = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+// "" until the profile loads.
+let mockUserId = ADMIN
 let mockPreview: TenantResetPreview
 type Task = {id: string; execution_status: string; annotations: unknown; logs: unknown}
 // null: nothing read yet; []: the task can't be found.
@@ -70,6 +73,9 @@ jest.mock("@/providers/AuthContextProvider", () => ({
     AuthContext: require("react").createContext({
         isAuthorized: () => mockAuthorized,
         isGoldUser: () => mockGold,
+        get userId() {
+            return mockUserId
+        },
         reauthWithGold: (url: string, forceFresh?: boolean) => mockReauthWithGold(url, forceFresh),
     }),
 }))
@@ -78,6 +84,7 @@ beforeEach(() => {
     jest.clearAllMocks()
     mockAuthorized = true
     mockGold = true
+    mockUserId = ADMIN
     window.sessionStorage.clear()
     window.history.replaceState(null, "", "/")
     mockReauthWithGold.mockResolvedValue(undefined)
@@ -175,6 +182,7 @@ const savePending = (over: Record<string, unknown> = {}, returned = true) => {
             phrase: "",
             deleteTenants: [],
             typedTenants: {},
+            userId: ADMIN,
             savedAt: Date.now(),
             ...over,
             nonce,
@@ -202,7 +210,12 @@ test("without fresh Gold, a confirmed reset waits while the admin verifies with 
     const [url, forceFresh] = mockReauthWithGold.mock.calls[0]
     expect(forceFresh).toBe(true)
     expect(new URL(url).searchParams.get("tabId")).toBe("configuration-package")
-    expect(pending()).toMatchObject({tenantId: TENANT, confirmation: "acme", phrase: ""})
+    expect(pending()).toMatchObject({
+        tenantId: TENANT,
+        confirmation: "acme",
+        phrase: "",
+        userId: ADMIN,
+    })
     // The return URL carries the reset's own code.
     expect(new URL(url).searchParams.get(PENDING_RESET_PARAM)).toBe(pending().nonce)
     expect(mockReset).not.toHaveBeenCalled()
@@ -323,6 +336,39 @@ test("in StrictMode, as the portal runs in development, a card built again sends
     await act(async () => undefined)
     expect(screen.getByText("configurationPackage.reset.running")).toBeInTheDocument()
     expect(mockReset).toHaveBeenCalledTimes(1)
+})
+
+test("cancelling once the reset waits for Gold drops it, even if the redirect goes on", async () => {
+    mockGold = false
+    openDialog()
+    type("tenant-reset-confirmation", "acme")
+    fireEvent.click(confirmButton())
+    await waitFor(() => expect(mockReauthWithGold).toHaveBeenCalledTimes(1))
+    expect(pending()).not.toBeNull()
+    fireEvent.click(screen.getByRole("button", {name: "configurationPackage.reset.cancel"}))
+    expect(pending()).toBeNull()
+})
+
+test("back from Gold as another admin, the reset is dropped unsent and unshown", async () => {
+    savePending({userId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"})
+    render(<TenantResetCard tenantId={TENANT} />)
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument())
+    expect(mockReset).not.toHaveBeenCalled()
+    expect(new URL(window.location.href).searchParams.has(PENDING_RESET_PARAM)).toBe(false)
+    // Opened again, nothing of the other admin's reset is there.
+    fireEvent.click(screen.getByRole("button", {name: "configurationPackage.reset.open"}))
+    expect(screen.getByTestId("tenant-reset-confirmation")).toHaveValue("")
+})
+
+test("back from Gold, the reset waits for the admin's profile before it is sent", async () => {
+    mockUserId = ""
+    savePending()
+    const {rerender} = render(<TenantResetCard tenantId={TENANT} />)
+    await act(async () => undefined)
+    expect(mockReset).not.toHaveBeenCalled()
+    mockUserId = ADMIN
+    rerender(<TenantResetCard tenantId={TENANT} />)
+    await waitFor(() => expect(mockReset).toHaveBeenCalledTimes(1))
 })
 
 test("cancelling while the preview reloads after Gold sends nothing", async () => {
@@ -639,4 +685,19 @@ test("back from Gold, a refused reset keeps what was typed until the dialog clos
     render(<TenantResetCard tenantId={TENANT} />)
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
     expect(mockReset).not.toHaveBeenCalled()
+})
+
+test("a tenant whose ballots can't be counted says so, and stops the reset only when ticked", () => {
+    mockPreview = preview({other_tenants: [{...alpha, refusals: [{kind: "ballots_unknown"}]}]})
+    openDialog()
+    type("tenant-reset-confirmation", "acme")
+    expect(confirmButton()).toBeEnabled()
+    choose("alpha")
+    type("tenant-reset-delete-alpha", "alpha")
+    expect(screen.getByTestId("tenant-reset-refusals")).toHaveTextContent(
+        "configurationPackage.reset.refusal.other_tenant"
+    )
+    // Not an erase phrase: it isn't known what it would erase.
+    expect(screen.queryByTestId("tenant-reset-phrase")).not.toBeInTheDocument()
+    expect(confirmButton()).toBeDisabled()
 })

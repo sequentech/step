@@ -132,6 +132,8 @@ const catalanTranslation: TranslationType = {
                         "S'han emès ({{cast}}) o segellat ({{sealed}}) paperetes. Aquest desplegament no permet esborrar-les.",
                     ballots_overridable:
                         "S'han emès ({{cast}}) o segellat ({{sealed}}) paperetes. Escriviu la frase de sota per esborrar-les també.",
+                    ballots_unknown:
+                        "Ara no se'n poden comptar les paperetes, així que no se sap què esborraria eliminar-lo. Torneu-ho a provar més tard.",
                 },
             },
         },

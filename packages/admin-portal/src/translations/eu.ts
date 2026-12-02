@@ -131,6 +131,8 @@ const basqueTranslation: TranslationType = {
                         "Boto-txartelak eman ({{cast}}) edo zigilatu ({{sealed}}) dira. Hedapen honek ez du horiek ezabatzea onartzen.",
                     ballots_overridable:
                         "Boto-txartelak eman ({{cast}}) edo zigilatu ({{sealed}}) dira. Idatzi beheko esaldia horiek ere ezabatzeko.",
+                    ballots_unknown:
+                        "Orain ezin dira bere boto-txartelak zenbatu, eta ez dakigu ezabatzeak zer ezabatuko lukeen. Saiatu berriro geroago.",
                 },
             },
         },

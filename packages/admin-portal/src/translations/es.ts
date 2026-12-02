@@ -146,6 +146,8 @@ const spanishTranslation: TranslationType = {
                         "Se emitieron ({{cast}}) o sellaron ({{sealed}}) papeletas. Este despliegue no permite borrarlas.",
                     ballots_overridable:
                         "Se emitieron ({{cast}}) o sellaron ({{sealed}}) papeletas. Escriba la frase de abajo para borrarlas también.",
+                    ballots_unknown:
+                        "Ahora no se pueden contar sus papeletas, así que no se sabe qué borraría eliminarlo. Inténtelo más tarde.",
                 },
             },
             sectionResults: "Resultados por sección",

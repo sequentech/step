@@ -132,6 +132,8 @@ const galegoTranslation: TranslationType = {
                         "Emitíronse ({{cast}}) ou seláronse ({{sealed}}) papeletas. Este despregamento non permite borralas.",
                     ballots_overridable:
                         "Emitíronse ({{cast}}) ou seláronse ({{sealed}}) papeletas. Escribe a frase de abaixo para borralas tamén.",
+                    ballots_unknown:
+                        "Agora non se poden contar as súas papeletas, así que non se sabe que borraría eliminalo. Téntao máis tarde.",
                 },
             },
         },

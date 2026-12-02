@@ -83,15 +83,23 @@ fn internal(error: impl std::fmt::Display) -> RouteError {
 /// - The sign-in time must be in the token: without it
 ///   `has_gold_permission` measures from the token's issue time, which a
 ///   refreshed token always has fresh.
+/// - A sign-in time ahead of this server's clock by more than
+///   `MAX_AUTH_TIME_SKEW_SECONDS` is refused: it would stay fresh longer
+///   than a minute.
 fn is_fresh_gold_portal_sign_in(
     claims: &JwtClaims,
     tenant_id: &str,
     now: DateTime<Local>,
 ) -> bool {
-    claims.auth_time.is_some()
-        && is_tenant_portal_token(claims, tenant_id)
+    claims.auth_time.is_some_and(|auth_time| {
+        auth_time <= now.timestamp() + MAX_AUTH_TIME_SKEW_SECONDS
+    }) && is_tenant_portal_token(claims, tenant_id)
         && has_gold_permission_at(claims, now)
 }
+
+/// How far ahead of this server's clock a sign-in time may be, as for the
+/// trustee keys' step-up.
+const MAX_AUTH_TIME_SKEW_SECONDS: i64 = 30;
 
 /// The admin resets their own tenant only.
 fn own_tenant(
@@ -378,6 +386,12 @@ mod tests {
             blocking_refusals(&[Refusal::Disabled], true),
             [Refusal::Disabled]
         );
+        // Ballots that can't be counted aren't erased on the phrase: it
+        // isn't known what it would erase.
+        assert_eq!(
+            blocking_refusals(&[Refusal::BallotsUnknown], true),
+            [Refusal::BallotsUnknown]
+        );
     }
 
     fn other(id: &str, slug: &str) -> OtherTenant {
@@ -634,6 +648,16 @@ mod tests {
     fn a_gold_sign_in_older_than_a_minute_does_not_reset() {
         assert!(!passes(&gold_portal_admin(), 60));
         assert!(!passes(&gold_portal_admin(), 301));
+    }
+
+    #[test]
+    fn a_gold_sign_in_ahead_of_the_clock_resets_only_within_the_skew() {
+        assert!(passes(&gold_portal_admin(), -MAX_AUTH_TIME_SKEW_SECONDS));
+        assert!(!passes(
+            &gold_portal_admin(),
+            -MAX_AUTH_TIME_SKEW_SECONDS - 1
+        ));
+        assert!(!passes(&gold_portal_admin(), -3600));
     }
 
     #[test]

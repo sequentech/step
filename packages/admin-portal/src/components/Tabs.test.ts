@@ -88,3 +88,18 @@ describe("a tab linked by tabId", () => {
         expect(screen.queryByText("Late panel")).toBeNull()
     })
 })
+
+it("opens a late linked tab even when the address's tabIndex is not a tab yet", () => {
+    window.history.replaceState(null, "", "/?tabId=late&tabIndex=2")
+    const late = {
+        id: "late",
+        label: "Late tab",
+        component: () => React.createElement("div", null, "Late panel"),
+    }
+    const onSelectedTabChange = jest.fn()
+    const {rerender} = render(React.createElement(Tabs, {elements: [], onSelectedTabChange}))
+    rerender(React.createElement(Tabs, {elements: [elements[0], late], onSelectedTabChange}))
+    expect(screen.getByText("Late panel")).toBeTruthy()
+    expect(onSelectedTabChange).toHaveBeenLastCalledWith(1)
+    window.history.replaceState(null, "", "/")
+})

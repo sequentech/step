@@ -5,8 +5,10 @@ use crate::postgres::election_event::delete_election_event as delete_election_ev
 use crate::services::audit_log::AuditActor;
 use crate::services::ballot_box_seal::refuse_sealed_event_delete;
 use crate::services::custom_url::delete_election_event_custom_urls;
+use crate::services::database::get_hasura_pool;
 use crate::services::tasks_execution::{update_complete, update_fail};
 use crate::tasks::audit_log_outbox::kick_audit_log_outbox;
+use crate::types::error::Error;
 use crate::{
     services::{
         delete_election_event::{
@@ -18,36 +20,175 @@ use crate::{
     },
     types::error::Result,
 };
-use anyhow::{anyhow, Result as AnyhowResult};
+use anyhow::{anyhow, Context, Result as AnyhowResult};
 use celery::error::TaskError;
+use celery::task::Task;
+use deadpool_postgres::Transaction;
 use futures::join;
 use sequent_core::types::hasura::core::TasksExecution;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::time::Duration;
 use tracing::instrument;
+use uuid::Uuid;
 
-/// The election event's data outside the database: its files, its realm
-/// and its custom URLs. It is removed once the event's deletion is
-/// committed, so that a deletion that rolls back keeps all of it.
-#[instrument(err)]
-async fn delete_election_event_related_data(
+/// What the deletion of an election event still has to do once its row is
+/// gone, in its task's annotations. It is written in the transaction that
+/// deletes the row, so it is there exactly when the event can't be found
+/// any more, and a later run of the task finishes it.
+pub const PENDING_CLEANUP_ANNOTATION: &str = "pending_cleanup";
+
+/// A step of the cleanup after the event's deletion committed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CleanupStep {
+    Files,
+    Realm,
+    CustomUrls,
+    ElectoralLog,
+}
+
+impl CleanupStep {
+    pub const ALL: [CleanupStep; 4] = [
+        CleanupStep::Files,
+        CleanupStep::Realm,
+        CleanupStep::CustomUrls,
+        CleanupStep::ElectoralLog,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            CleanupStep::Files => "files",
+            CleanupStep::Realm => "realm",
+            CleanupStep::CustomUrls => "custom URLs",
+            CleanupStep::ElectoralLog => "electoral-log database",
+        }
+    }
+}
+
+/// The cleanup a deleted event still needs, and what it needs to do it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingCleanup {
+    pub realm: String,
+    /// Names the retired log database.
+    pub retired_at: u64,
+    pub steps: Vec<CleanupStep>,
+}
+
+/// Why a deletion did not finish. Only a cleanup left is tried again: the
+/// event's row is gone, and the task's annotation says what is left.
+#[derive(Debug)]
+enum DeletionFailure {
+    NotDeleted(anyhow::Error),
+    CleanupLeft(anyhow::Error),
+}
+
+/// Runs the cleanup `pending` lists: the event's files, realm and custom URLs
+/// side by side, then its electoral-log database. Retiring a database can't
+/// be rolled back, so it runs once the event's deletion is committed; the
+/// database is kept, closed to connections, until it is erased under the
+/// retention policy. Returns each step with how it ended.
+async fn run_cleanup(
     tenant_id: &str,
     election_event_id: &str,
-    realm: &str,
-) -> AnyhowResult<()> {
+    pending: &PendingCleanup,
+) -> Vec<(CleanupStep, AnyhowResult<()>)> {
+    let wanted = |step| pending.steps.contains(&step);
+    let realm = pending.realm.as_str();
     let (documents, keycloak, custom_urls) = join!(
-        with_retries(|| delete_election_event_related_documents(tenant_id, election_event_id)),
-        with_retries(|| delete_keycloak_realm(realm)),
-        with_retries(|| async move {
+        run_if(wanted(CleanupStep::Files), || {
+            delete_election_event_related_documents(tenant_id, election_event_id)
+        }),
+        run_if(wanted(CleanupStep::Realm), || delete_keycloak_realm(realm)),
+        run_if(wanted(CleanupStep::CustomUrls), || async move {
             delete_election_event_custom_urls(tenant_id, election_event_id)
                 .await
                 .map(|_| ())
         }),
     );
-    all_done(vec![
-        ("files", documents),
-        ("realm", keycloak),
-        ("custom URLs", custom_urls),
-    ])
+    let retired = run_if(wanted(CleanupStep::ElectoralLog), || {
+        retire_election_event_electoral_log(tenant_id, election_event_id, pending.retired_at)
+    })
+    .await;
+    vec![
+        (CleanupStep::Files, documents),
+        (CleanupStep::Realm, keycloak),
+        (CleanupStep::CustomUrls, custom_urls),
+        (CleanupStep::ElectoralLog, retired),
+    ]
+}
+
+/// `step` with retries when `wanted`, else nothing to do.
+async fn run_if<F, Fut>(wanted: bool, step: F) -> AnyhowResult<()>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = AnyhowResult<()>>,
+{
+    if wanted {
+        with_retries(step).await
+    } else {
+        Ok(())
+    }
+}
+
+/// The steps that failed, which the cleanup still has to do.
+fn steps_left(results: &[(CleanupStep, AnyhowResult<()>)]) -> Vec<CleanupStep> {
+    results
+        .iter()
+        .filter(|(_, result)| result.is_err())
+        .map(|(step, _)| *step)
+        .collect()
+}
+
+async fn hasura_client() -> AnyhowResult<deadpool_postgres::Object> {
+    get_hasura_pool()
+        .await
+        .get()
+        .await
+        .map_err(|err| anyhow!("Error getting hasura client: {err}"))
+}
+
+/// The cleanup an earlier run of the task left, if it deleted the event.
+async fn read_pending_cleanup(
+    tx: &Transaction<'_>,
+    task_id: &Uuid,
+) -> AnyhowResult<Option<PendingCleanup>> {
+    let value: Option<Value> = tx
+        .query_opt(
+            "SELECT annotations -> $2 FROM sequent_backend.tasks_execution WHERE id = $1",
+            &[task_id, &PENDING_CLEANUP_ANNOTATION],
+        )
+        .await?
+        .and_then(|row| row.get(0));
+    value
+        .map(serde_json::from_value)
+        .transpose()
+        .context("Unreadable cleanup left by the election event's deletion")
+}
+
+/// Saves what the cleanup still has to do, or clears it when nothing is left.
+async fn save_pending_cleanup(
+    tx: &Transaction<'_>,
+    task_id: &Uuid,
+    pending: &PendingCleanup,
+) -> AnyhowResult<()> {
+    if pending.steps.is_empty() {
+        tx.execute(
+            "UPDATE sequent_backend.tasks_execution SET annotations = annotations - $2 \
+             WHERE id = $1",
+            &[task_id, &PENDING_CLEANUP_ANNOTATION],
+        )
+        .await?;
+    } else {
+        tx.execute(
+            "UPDATE sequent_backend.tasks_execution \
+             SET annotations = coalesce(annotations, '{}'::jsonb) || jsonb_build_object($2::text, $3::jsonb) \
+             WHERE id = $1",
+            &[task_id, &PENDING_CLEANUP_ANNOTATION, &serde_json::to_value(pending)?],
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 /// Waits between attempts of a step after the event's deletion committed:
@@ -96,7 +237,10 @@ fn all_done(steps: Vec<(&str, AnyhowResult<()>)>) -> AnyhowResult<()> {
     }
 }
 
-#[instrument(err)]
+/// Deletes the election event, then what it has outside the database. A
+/// run that finds the cleanup an earlier run of the same task left (the
+/// event is already gone) only finishes that cleanup.
+#[instrument(err(Debug))]
 async fn delete_election_event(
     tenant_id: String,
     election_event_id: String,
@@ -104,12 +248,82 @@ async fn delete_election_event(
     permission_labels: Vec<String>,
     deleted_by: Option<AuditActor>,
     task_id: String,
-) -> AnyhowResult<()> {
-    let tenant_id_cloned = tenant_id.clone();
-    let election_event_id_cloned = election_event_id.clone();
+) -> Result<(), DeletionFailure> {
+    let task = Uuid::parse_str(&task_id)
+        .context("Invalid task id")
+        .map_err(DeletionFailure::NotDeleted)?;
+    let left = async {
+        let mut client = hasura_client().await?;
+        let tx = client.transaction().await?;
+        let left = read_pending_cleanup(&tx, &task).await?;
+        tx.commit().await?;
+        AnyhowResult::Ok(left)
+    }
+    .await
+    .map_err(DeletionFailure::NotDeleted)?;
+    let pending = match left {
+        Some(pending) => pending,
+        None => delete_event_row(
+            &tenant_id,
+            &election_event_id,
+            realm,
+            permission_labels,
+            deleted_by,
+            &task,
+        )
+        .await
+        .map_err(DeletionFailure::NotDeleted)?,
+    };
+
+    // The event is gone and can't be deleted again, so each step runs
+    // whatever happens to the others, and the task reports every failure.
+    let results = run_cleanup(&tenant_id, &election_event_id, &pending).await;
+    let left = PendingCleanup {
+        steps: steps_left(&results),
+        ..pending
+    };
+    let saved = async {
+        let mut client = hasura_client().await?;
+        let tx = client.transaction().await?;
+        save_pending_cleanup(&tx, &task, &left).await?;
+        tx.commit().await?;
+        AnyhowResult::Ok(())
+    }
+    .await;
+    all_done(
+        results
+            .into_iter()
+            .map(|(step, result)| (step.name(), result))
+            .chain([("recording what is left", saved)])
+            .collect(),
+    )
+    .map_err(DeletionFailure::CleanupLeft)
+}
+
+/// Deletes the event's row and what is in the database with it, and records
+/// in the task the cleanup that follows, in one transaction.
+async fn delete_event_row(
+    tenant_id: &str,
+    election_event_id: &str,
+    realm: String,
+    permission_labels: Vec<String>,
+    deleted_by: Option<AuditActor>,
+    task: &Uuid,
+) -> AnyhowResult<PendingCleanup> {
+    let tenant_id_cloned = tenant_id.to_string();
+    let election_event_id_cloned = election_event_id.to_string();
+    let task_id = task.to_string();
+    let task = *task;
     // Names the retired log database, in the tenant log's entry and on the server.
     let retired_at = electoral_log::timestamp();
+    let pending = PendingCleanup {
+        realm,
+        retired_at,
+        steps: CleanupStep::ALL.to_vec(),
+    };
+    let recorded = pending.clone();
     provide_hasura_transaction(|hasura_transaction| {
+        let recorded = recorded.clone();
         Box::pin(async move {
             if let Some(refusal) = find_election_event_deletion_refusal(
                 hasura_transaction,
@@ -138,32 +352,21 @@ async fn delete_election_event(
                 &tenant_id_cloned,
                 &election_event_id_cloned,
             )
-            .await
+            .await?;
+            save_pending_cleanup(hasura_transaction, &task, &recorded).await?;
+            Ok(())
         })
     })
     .await?;
 
     kick_audit_log_outbox();
-    // The event is gone and can't be deleted again, so each step below runs
-    // whatever happens to the others, and the task reports every failure.
-    let related = delete_election_event_related_data(&tenant_id, &election_event_id, &realm).await;
-    // Retiring a database can't be rolled back, so it runs once the event's deletion
-    // is committed. The database is kept, closed to connections, until it is erased
-    // under the retention policy.
-    let retired = with_retries(|| {
-        retire_election_event_electoral_log(&tenant_id, &election_event_id, retired_at)
-    })
-    .await;
-    all_done(vec![
-        ("non-transactional data", related),
-        ("electoral-log database", retired),
-    ])
+    Ok(pending)
 }
 
 /// Deletes the election event in `hasura_transaction`, and archives its
 /// boards. An event with ballot box seals is refused first, before anything
 /// is deleted (VOTE-FREEZE). Its files, realm and custom URLs go once the
-/// transaction commits (`delete_election_event_related_data`).
+/// transaction commits (`run_cleanup`).
 #[instrument(skip(hasura_transaction), err)]
 pub async fn delete_election_event_in(
     hasura_transaction: &deadpool_postgres::Transaction<'_>,
@@ -186,10 +389,25 @@ pub async fn delete_election_event_in(
     Ok(())
 }
 
-#[instrument(err)]
+/// Whether the task has no retry left.
+fn retries_exhausted(retries: u32, max_retries: Option<u32>) -> bool {
+    max_retries.is_some_and(|max| retries >= max)
+}
+
+/// A cleanup left after the event's deletion committed is tried again by
+/// running the task again later; each run does only what its annotation
+/// still lists. After the last retry, the task stays failed with it.
+#[instrument(skip(task), err)]
 #[wrap_map_err::wrap_map_err(TaskError)]
-#[celery::task]
+#[celery::task(
+    bind = true,
+    max_retries = 5,
+    min_retry_delay = 60,
+    max_retry_delay = 3600,
+    retry_for_unexpected = true
+)]
 pub async fn delete_election_event_t(
+    task: &Self,
     tenant_id: String,
     election_event_id: String,
     realm: String,
@@ -207,12 +425,29 @@ pub async fn delete_election_event_t(
     )
     .await;
 
-    let _ = match res {
-        Ok(_) => {
+    match res {
+        Ok(()) => {
             update_complete(&task_execution, None).await?;
         }
-        Err(err) => {
-            let error = format!("Error deleting election event: {err}");
+        Err(DeletionFailure::CleanupLeft(err))
+            if !retries_exhausted(task.request().retries, task.max_retries()) =>
+        {
+            let error = format!(
+                "The election event was deleted, but its cleanup did not finish; \
+                 it is tried again later: {err:#}"
+            );
+            update_fail(&task_execution, &error).await?;
+            return Err(Error::String(error));
+        }
+        Err(DeletionFailure::CleanupLeft(err)) => {
+            let error = format!(
+                "The election event was deleted, but its cleanup did not finish \
+                 (what is left is in this task's annotations): {err:#}"
+            );
+            update_fail(&task_execution, &error).await?;
+        }
+        Err(DeletionFailure::NotDeleted(err)) => {
+            let error = format!("Error deleting election event: {err:#}");
             update_fail(&task_execution, &error).await?;
         }
     };
@@ -251,6 +486,51 @@ mod tests {
         .await;
         assert_eq!(result.unwrap_err().to_string(), "still down");
         assert_eq!(calls, 3);
+    }
+
+    #[test]
+    fn the_cleanup_left_is_what_failed_and_reads_back() {
+        let results = vec![
+            (CleanupStep::Files, Ok(())),
+            (CleanupStep::Realm, Err(anyhow!("Keycloak down"))),
+            (CleanupStep::CustomUrls, Err(anyhow!("Cloudflare 503"))),
+            (CleanupStep::ElectoralLog, Ok(())),
+        ];
+        assert_eq!(
+            steps_left(&results),
+            [CleanupStep::Realm, CleanupStep::CustomUrls]
+        );
+        let pending = PendingCleanup {
+            realm: "event-realm".to_string(),
+            retired_at: 1_800_000_000_000,
+            steps: steps_left(&results),
+        };
+        let value = serde_json::to_value(&pending).unwrap();
+        assert_eq!(value["steps"], serde_json::json!(["realm", "custom_urls"]));
+        assert_eq!(
+            serde_json::from_value::<PendingCleanup>(value).unwrap(),
+            pending
+        );
+    }
+
+    #[tokio::test]
+    async fn a_step_not_left_is_not_run_again() {
+        let mut calls = 0;
+        let result = run_if(false, || {
+            calls += 1;
+            async { Err::<(), _>(anyhow!("must not run")) }
+        })
+        .await;
+        assert!(result.is_ok());
+        assert_eq!(calls, 0);
+    }
+
+    #[test]
+    fn a_cleanup_is_tried_again_until_the_last_retry() {
+        assert!(!retries_exhausted(0, Some(5)));
+        assert!(!retries_exhausted(4, Some(5)));
+        assert!(retries_exhausted(5, Some(5)));
+        assert!(!retries_exhausted(9, None));
     }
 
     #[test]

@@ -136,6 +136,8 @@ const frenchTranslation: TranslationType = {
                         "Des bulletins ont été déposés ({{cast}}) ou scellés ({{sealed}}). Ce déploiement ne permet pas de les effacer.",
                     ballots_overridable:
                         "Des bulletins ont été déposés ({{cast}}) ou scellés ({{sealed}}). Saisissez la phrase ci-dessous pour les effacer aussi.",
+                    ballots_unknown:
+                        "Ses bulletins ne peuvent pas être comptés pour le moment : on ne sait donc pas ce que sa suppression effacerait. Réessayez plus tard.",
                 },
             },
         },

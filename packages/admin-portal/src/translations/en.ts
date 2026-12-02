@@ -138,6 +138,8 @@ const englishTranslation = {
                         "Ballots were cast ({{cast}}) or sealed ({{sealed}}). This deployment doesn't allow erasing them.",
                     ballots_overridable:
                         "Ballots were cast ({{cast}}) or sealed ({{sealed}}). Type the phrase below to erase them too.",
+                    ballots_unknown:
+                        "Its ballots can't be counted now, so it isn't known what deleting it would erase. Try again later.",
                 },
             },
             sectionResults: "Section results",

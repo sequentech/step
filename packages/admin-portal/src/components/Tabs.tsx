@@ -49,12 +49,6 @@ export const Tabs: React.FC<{
     // A linked tab that appears only once permissions load is still opened,
     // unless the user picked another tab meanwhile.
     const followedLink = React.useRef(!linkedTabId || linkedTab >= 0)
-    React.useEffect(() => {
-        if (followedLink.current || linkedTab < 0) return
-        followedLink.current = true
-        setInternalSelectedTab(linkedTab)
-        onSelectedTabChange?.(linkedTab)
-    }, [linkedTab, onSelectedTabChange])
     const requestedTab = selectedTab ?? internalSelectedTab
     const validSelection =
         Number.isInteger(requestedTab) && requestedTab >= 0 && requestedTab < elements.length
@@ -68,12 +62,18 @@ export const Tabs: React.FC<{
         onSelectedTabChange?.(newValue)
     }
 
+    // One choice per render: the linked tab once it appears, else the first
+    // tab when the selection is not one of the tabs.
     React.useEffect(() => {
-        if (elements.length > 0 && !validSelection) {
+        if (!followedLink.current && linkedTab >= 0) {
+            followedLink.current = true
+            setInternalSelectedTab(linkedTab)
+            onSelectedTabChange?.(linkedTab)
+        } else if (elements.length > 0 && !validSelection) {
             setInternalSelectedTab(0)
             onSelectedTabChange?.(0)
         }
-    }, [validSelection, elements.length, onSelectedTabChange])
+    }, [linkedTab, validSelection, elements.length, onSelectedTabChange])
 
     const SelectedComponent = selectedElement?.component
 

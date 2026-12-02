@@ -162,6 +162,7 @@ The dialog lists every reason that applies:
 | Voting is open in an election event. | Close voting first. |
 | An election event is locked down. | A locked-down event can't be reset. |
 | Ballots were cast or sealed. | By default, a tenant with ballots can't be reset. A deployment can allow it; the dialog then asks you to type `ERASE BALLOTS` to erase them too. The count includes the ballots kept from election events deleted earlier, whose electoral-log copies the reset also erases. |
+| Its ballots can't be counted now. | A tenant you ticked to delete has election-event databases that can't be read now, so it isn't known what deleting it would erase. Typing `ERASE BALLOTS` doesn't lift it. Untick the tenant to keep it, or try again later. The same applies to a tenant an unfinished reset already deleted, whose ballots running the reset again erases. |
 | You would lose a role, or a sign-in setting stops the reset. | The reset keeps your account and the roles your groups give you today. It refuses if restoring the recorded groups would take one of them away, or if the realm's sign-in settings would not let it restore the recorded accounts. |
 
 ### Deployment settings
@@ -185,5 +186,12 @@ values b4 itself uses:
 | `WBRAID_B4_S3_ACCESS_KEY_ID`, `WBRAID_B4_S3_SECRET_ACCESS_KEY` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Windmill's own AWS credentials, which must be allowed to list and delete those keys. |
 
 Custom URLs (Cloudflare DNS records and page rules) are created by harvest and removed by
-windmill, when an election event is deleted or a tenant is reset. Set `CLOUDFLARE_ZONE` and
-`CLOUDFLARE_API_KEY` on windmill too, with harvest's values; without them, nothing is removed.
+windmill, when an election event is deleted or a tenant is reset. Set `CLOUDFLARE_ZONE`,
+`CLOUDFLARE_API_KEY` and `CUSTOM_URLS_IP_DNS_CONTENT` on windmill too, with harvest's values.
+Without the first two, nothing is removed; without the address, the records of custom URLs
+made before records were tagged are left.
+
+An election event's files, realm, custom URLs and electoral-log database go once its deletion
+is committed. If any of them can't be removed, the deletion task records what is left and runs
+again a few times, up to an hour apart, doing only that. If it still fails, the task stays
+failed with what is left in its annotations.

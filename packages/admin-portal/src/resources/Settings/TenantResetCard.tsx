@@ -62,6 +62,8 @@ export interface PendingReset {
     deleteTenants: string[]
     /** The slug typed for each tenant to delete, by tenant ID. */
     typedTenants: Record<string, string>
+    /** The admin who confirmed it: only they send it. */
+    userId: string
     savedAt: number
     /** Also in the Gold return URL: only that return resumes the reset. */
     nonce: string
@@ -98,6 +100,7 @@ export const readPendingReset = (
             Array.isArray(pending.deleteTenants) &&
             pending.deleteTenants.every((id) => typeof id === "string") &&
             isTypedTenants(pending.typedTenants) &&
+            typeof pending.userId === "string" &&
             typeof pending.nonce === "string" &&
             pending.nonce !== "" &&
             returned === pending.nonce &&
@@ -186,6 +189,7 @@ export type Refusal =
     | {kind: "voting_open"; election_event_id: string}
     | {kind: "locked_down"; election_event_id: string}
     | {kind: "ballots"; cast: number; sealed: number; overridable: boolean}
+    | {kind: "ballots_unknown"}
 
 /** Another tenant, which the super-admin tenant's reset deletes only when
  * the admin chooses it. */
@@ -337,10 +341,12 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
     }, [])
 
     // Closing the dialog cancels the reset waiting to be sent on the Gold
-    // return, also while the new preview is still loading.
+    // return, also while the new preview is still loading, and one saved
+    // just before the Gold redirect.
     const closeDialog = () => {
         setGold("none")
         setOpen(false)
+        clearPendingReset()
         endResumedReset()
     }
 
@@ -482,6 +488,7 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
             phrase: eraseBallots ? phrase.trim() : "",
             deleteTenants: tenantsToDelete.map((tenant) => tenant.id),
             typedTenants,
+            userId: auth.userId,
             savedAt: Date.now(),
             nonce: `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`,
         }
@@ -494,12 +501,32 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
         }
     }
 
-    // Back from verifying with Gold: send the reset the admin confirmed, once
-    // the preview read after the sign-in still allows it. Otherwise the
-    // dialog stays open with what they typed, and says why.
+    // A reset back from Gold is only for the admin who confirmed it: another
+    // one signing in on this tab never sends it, nor sees what was typed.
+    const otherAdmin = !!resume && !!auth.userId && auth.userId !== resume.pending.userId
+    // Until then, the resumed dialog stays closed.
+    const awaitingOwner = !!resume && resume === resumedReset && (!auth.userId || otherAdmin)
     useEffect(() => {
-        if (gold !== "returned" || !open || !preview || loading) return
-        if (resume?.state !== "waiting") {
+        if (!otherAdmin) return
+        setGold("none")
+        setOpen(false)
+        setConfirmation("")
+        setPhrase("")
+        setChosenIds([])
+        setTypedTenants({})
+        setPhase("idle")
+        setTaskId(null)
+        setError(null)
+        endResumedReset()
+    }, [otherAdmin])
+
+    // Back from verifying with Gold: send the reset the admin confirmed, once
+    // the preview read after the sign-in still allows it, and it is known
+    // to be theirs. Otherwise the dialog stays open with what they typed,
+    // and says why.
+    useEffect(() => {
+        if (gold !== "returned" || !open || !preview || loading || !auth.userId) return
+        if (resume?.state !== "waiting" || otherAdmin) {
             setGold("none")
             return
         }
@@ -514,7 +541,7 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
         } else {
             resume.state = "refused"
         }
-    }, [gold, preview, loading])
+    }, [gold, preview, loading, auth.userId])
 
     const refusalText = (r: Refusal): string => {
         switch (r.kind) {
@@ -607,7 +634,7 @@ const TenantResetCardFor: React.FC<{tenantId: string; onReset?: () => void}> = (
             </Box>
 
             <Dialog
-                open={open}
+                open={open && !awaitingOwner}
                 onClose={() => phase !== "submitting" && phase !== "running" && closeDialog()}
                 aria-labelledby={titleId}
                 maxWidth="sm"

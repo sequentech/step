@@ -426,6 +426,37 @@ fn find_owned_dns_record<'a>(
         })
 }
 
+/// Every record of this election event and kind, for its cleanup: those
+/// tagged for it (two `set_custom_url` calls at once can each create one),
+/// and the untagged custom URL records any of its page rules redirects from
+/// (`page_rule_hosts`). Once those rules are deleted, an untagged record
+/// can't be found again.
+fn find_owned_dns_records<'a>(
+    records: &'a [DnsRecord],
+    comment: &str,
+    page_rule_hosts: &[&str],
+    dns_content: &str,
+) -> Vec<&'a DnsRecord> {
+    let mut found: Vec<&DnsRecord> = vec![];
+    let tagged = records
+        .iter()
+        .filter(|record| record.comment.as_deref() == Some(comment));
+    let untagged = records.iter().filter(|record| {
+        page_rule_hosts
+            .iter()
+            .any(|host| record.name.eq_ignore_ascii_case(host))
+            && record.comment.as_deref().unwrap_or_default().is_empty()
+            && record.record_type == DNS_RECORD_TYPE_A
+            && record.content == dns_content
+    });
+    for record in tagged.chain(untagged) {
+        if !found.iter().any(|seen| seen.id == record.id) {
+            found.push(record);
+        }
+    }
+    found
+}
+
 /// Whether `dns_prefix` is the first label of the host of one of the platform
 /// URLs.
 fn is_platform_host_prefix(dns_prefix: &DnsLabel, platform_urls: &[&str]) -> bool {
@@ -735,13 +766,16 @@ fn tenant_custom_urls<'a>(
                 .iter()
                 .filter(|rule| forwards_to(rule, &redirect_to))
                 .collect();
-            let record = find_owned_dns_record(
+            let hosts: Vec<&str> = matching
+                .iter()
+                .filter_map(|rule| page_rule_host(rule))
+                .collect();
+            for record in find_owned_dns_records(
                 records,
                 &custom_url_dns_comment(tenant_id, event, kind),
-                matching.first().and_then(|rule| page_rule_host(rule)),
+                &hosts,
                 dns_content,
-            );
-            if let Some(record) = record {
+            ) {
                 if !found_records.iter().any(|found| found.id == record.id) {
                     found_records.push(record);
                 }
@@ -1222,6 +1256,43 @@ mod tests {
         records.sort();
         rules.sort();
         (records, rules)
+    }
+
+    /// CodeRabbit on step#4563: two `set_custom_url` calls at once can each
+    /// tag a record, and old untagged records can sit behind any of a URL's
+    /// duplicate rules. The cleanup finds all of them, each once, and not an
+    /// untagged record with another address.
+    #[test]
+    fn a_cleanup_finds_every_record_of_a_custom_url() {
+        let redirect = redirect_for(CustomUrlKind::Login, TENANT_ID, ELECTION_EVENT_ID);
+        let records = vec![
+            tagged_dns_record("tagged-1", "vote.example.com", TENANT_ID, ELECTION_EVENT_ID),
+            tagged_dns_record("tagged-2", "vote.example.com", TENANT_ID, ELECTION_EVENT_ID),
+            dns_record("legacy-1", "old-vote.example.com"),
+            dns_record("legacy-2", "older-vote.example.com"),
+            DnsRecord {
+                content: "198.51.100.7".to_string(),
+                ..dns_record("elsewhere", "elsewhere.example.com")
+            },
+        ];
+        let rules = vec![
+            page_rule("r-1", "https://vote.example.com", &redirect),
+            page_rule("r-2", "https://old-vote.example.com", &redirect),
+            page_rule("r-3", "https://older-vote.example.com", &redirect),
+            page_rule("r-4", "https://elsewhere.example.com", &redirect),
+        ];
+        assert_eq!(
+            cleanup_ids(&[ELECTION_EVENT_ID], &records, &rules),
+            (
+                vec![
+                    "legacy-1".into(),
+                    "legacy-2".into(),
+                    "tagged-1".into(),
+                    "tagged-2".into()
+                ],
+                vec!["r-1".into(), "r-2".into(), "r-3".into(), "r-4".into()],
+            )
+        );
     }
 
     #[test]

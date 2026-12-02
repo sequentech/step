@@ -132,6 +132,8 @@ const tagalogTranslation: TranslationType = {
                         "May mga balotang naihulog ({{cast}}) o na-seal ({{sealed}}). Hindi pinapayagan ng deployment na ito na burahin ang mga ito.",
                     ballots_overridable:
                         "May mga balotang naihulog ({{cast}}) o na-seal ({{sealed}}). I-type ang parirala sa ibaba para burahin din ang mga ito.",
+                    ballots_unknown:
+                        "Hindi mabilang ngayon ang mga balota nito, kaya hindi alam kung ano ang mabubura kapag binura ito. Subukan muli mamaya.",
                 },
             },
         },
