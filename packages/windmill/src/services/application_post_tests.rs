@@ -6,6 +6,10 @@ use super::*;
 
 const EVENT: &str = "event";
 
+fn ids(election_ids: &[&str]) -> BTreeSet<String> {
+    election_ids.iter().map(|id| id.to_string()).collect()
+}
+
 fn area(
     area_id: &str,
     name: &str,
@@ -62,7 +66,7 @@ fn the_post_option_names_the_post_whatever_area_the_voter_is_in() {
     let areas = posts();
     assert_eq!(
         application_post(Some("Canberra PE"), Some("vanuatu"), &areas),
-        ApplicationPost::PostOption("canberra-post".to_string())
+        ApplicationPost::PostOption(ids(&["canberra-post"]))
     );
     assert_eq!(
         label(Some("Canberra PE"), Some("vanuatu"), &areas).as_deref(),
@@ -88,7 +92,7 @@ fn the_post_option_decides_over_the_area() {
     let areas = posts();
     assert_eq!(
         application_post(Some("Bangkok PE"), Some("vanuatu"), &areas),
-        ApplicationPost::PostOption("bangkok-post".to_string())
+        ApplicationPost::PostOption(ids(&["bangkok-post"]))
     );
 }
 
@@ -97,7 +101,7 @@ fn without_a_post_option_the_area_decides() {
     let areas = posts();
     assert_eq!(
         application_post(None, Some("vanuatu"), &areas),
-        ApplicationPost::Area("canberra-post".to_string())
+        ApplicationPost::Area(ids(&["canberra-post"]))
     );
     assert_eq!(
         label(Some("  "), Some("thailand"), &areas).as_deref(),
@@ -110,7 +114,7 @@ fn an_option_of_no_post_falls_back_to_the_area() {
     let areas = posts();
     assert_eq!(
         application_post(Some("Lima PE"), Some("vanuatu"), &areas),
-        ApplicationPost::Area("canberra-post".to_string())
+        ApplicationPost::Area(ids(&["canberra-post"]))
     );
 }
 
@@ -126,7 +130,7 @@ fn an_option_of_several_posts_falls_back_to_the_area() {
     ));
     assert_eq!(
         application_post(Some("Canberra PE"), Some("thailand"), &areas),
-        ApplicationPost::Area("bangkok-post".to_string())
+        ApplicationPost::Area(ids(&["bangkok-post"]))
     );
     assert_eq!(
         application_post(Some("Canberra PE"), None, &areas),
@@ -177,7 +181,7 @@ fn a_post_without_a_permission_label_gives_none() {
     ];
     assert_eq!(
         application_post(Some("Rome PE"), None, &areas),
-        ApplicationPost::PostOption("rome-post".to_string())
+        ApplicationPost::PostOption(ids(&["rome-post"]))
     );
     assert_eq!(label(Some("Rome PE"), None, &areas), None);
     assert_eq!(label(None, Some("b"), &areas), None);
@@ -193,5 +197,69 @@ fn an_area_without_a_description_only_counts_for_the_area_fallback() {
     assert_eq!(
         label(Some("Rome PE"), Some("a"), &areas).as_deref(),
         Some("rome")
+    );
+}
+
+/// COMELEC: each Post's official election and its TEST election on the same
+/// areas, the TEST one labelled `test_label`.
+fn posts_with_test_elections(test_label: impl Fn(&str) -> Option<String>) -> Vec<PostLabelArea> {
+    let mut areas = posts();
+    for official in posts() {
+        let label = official.permission_label.clone().unwrap();
+        areas.push(PostLabelArea {
+            election_id: format!("{}-test", official.election_id),
+            permission_label: test_label(&label),
+            ..official
+        });
+    }
+    areas
+}
+
+#[test]
+fn an_official_and_a_test_election_are_one_post_with_the_official_label() {
+    for test_label in [
+        (|label: &str| Some(label.to_string())) as fn(&str) -> Option<String>,
+        |label| Some(format!("{label}-TEST")),
+        |_| None,
+    ] {
+        let areas = posts_with_test_elections(test_label);
+        assert_eq!(
+            application_post(Some("Canberra PE"), None, &areas),
+            ApplicationPost::PostOption(ids(&["canberra-post", "canberra-post-test"]))
+        );
+        assert_eq!(
+            application_post(None, Some("vanuatu"), &areas),
+            ApplicationPost::Area(ids(&["canberra-post", "canberra-post-test"]))
+        );
+        assert_eq!(
+            label(Some("Canberra PE"), Some("australia"), &areas).as_deref(),
+            Some("canberra")
+        );
+        assert_eq!(
+            label(None, Some("thailand"), &areas).as_deref(),
+            Some("bangkok")
+        );
+    }
+}
+
+#[test]
+fn a_test_election_never_joins_another_post() {
+    // Vanuatu's TEST election is labelled as Bangkok's: two Posts.
+    let mut areas = posts_with_test_elections(|label| Some(format!("{label}-TEST")));
+    for area in areas.iter_mut() {
+        if area.area_id == "vanuatu" && area.election_id.ends_with("-test") {
+            area.election_id = "stray-test".to_string();
+            area.permission_label = Some("bangkok-TEST".to_string());
+        }
+    }
+    assert_eq!(
+        application_post(None, Some("vanuatu"), &areas),
+        ApplicationPost::NoPost
+    );
+    assert_eq!(label(None, Some("vanuatu"), &areas), None);
+    // Australia's own elections are still one Post.
+    assert_eq!(
+        label(None, Some("australia"), &areas).as_deref(),
+        Some("canberra")
     );
 }

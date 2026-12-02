@@ -74,6 +74,7 @@ pub mod password;
 pub mod pdf_encryption;
 pub mod pg_lock;
 pub mod plugins_manager;
+pub mod post_scope;
 pub mod probe;
 pub mod protocol_board;
 pub mod providers;
