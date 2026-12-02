@@ -13,16 +13,41 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
     typeof value === "object" && value !== null && !Array.isArray(value)
 
 /**
- * A record's display name with the suffix its labels carry: the ERT event's
- * "ERT", written at import from its signed companion declaration. Read from
- * `labels.display_name_suffix` only, never guessed from a name.
+ * The suffix a record's labels give its display name in `language`: the
+ * localized suffix written at import for a companion event (FTL, ERT) in
+ * `labels.display_name_suffix_i18n`, in the interface language, else in
+ * English; otherwise the ERT event's signed `labels.display_name_suffix`.
+ * Read from the labels only, never guessed from a name.
  */
-export const withDisplaySuffix = (name: string, item: Record<string, unknown>): string => {
-    const labels = item.labels
-    const suffix = isPlainObject(labels) ? labels.display_name_suffix : undefined
-    return typeof suffix === "string" && suffix.trim() !== "" && name !== MISSING_ALIAS
-        ? `${name} ${suffix.trim()}`
-        : name
+const displaySuffixOf = (labels: unknown, language?: string): string | undefined => {
+    if (!isPlainObject(labels)) return undefined
+    const text = (value: unknown) =>
+        typeof value === "string" && value.trim() !== "" ? value.trim() : undefined
+    const localized = labels.display_name_suffix_i18n
+    if (isPlainObject(localized)) {
+        const base = language?.split(/[-_]/)[0]
+        const found =
+            (language ? text(localized[language]) : undefined) ??
+            (base ? text(localized[base]) : undefined) ??
+            text(localized.en)
+        if (found) return found
+    }
+    return text(labels.display_name_suffix)
+}
+
+/**
+ * A record's display name with the suffix its labels carry (see
+ * `displaySuffixOf`): "COMELEC 2028 (Final Test)", "COMELEC 2028 (ERT)".
+ * A name that already ends with the suffix is left as it is.
+ */
+export const withDisplaySuffix = (
+    name: string,
+    item: Record<string, unknown>,
+    language?: string
+): string => {
+    const suffix = displaySuffixOf(item.labels, language)
+    if (!suffix || name === MISSING_ALIAS) return name
+    return name.trimEnd().endsWith(suffix) ? name : `${name} ${suffix}`
 }
 
 export function useAliasRenderer() {
@@ -51,7 +76,7 @@ export function useAliasRenderer() {
             if (item == null) return MISSING_ALIAS
 
             if (isPlainObject(item)) {
-                return withDisplaySuffix(t(item), item)
+                return withDisplaySuffix(t(item), item, i18n.language)
             }
 
             const s = String(item).trim()

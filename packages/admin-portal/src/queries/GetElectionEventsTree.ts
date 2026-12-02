@@ -11,6 +11,7 @@ export const FETCH_ELECTION_EVENTS_TREE = gql`
         ) {
             id
             presentation
+            labels
             is_archived
         }
     }

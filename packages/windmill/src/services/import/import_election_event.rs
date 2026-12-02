@@ -1739,6 +1739,34 @@ pub fn labeled_with_display_suffix(labels: Option<Value>, suffix: &str) -> Value
 /// The event label the Admin Portal appends to the event's name.
 pub const DISPLAY_NAME_SUFFIX_LABEL: &str = "display_name_suffix";
 
+/// The event label holding, per interface language, the suffix the Admin
+/// Portal appends to a companion event's alias.
+pub const LOCALIZED_DISPLAY_NAME_SUFFIX_LABEL: &str = "display_name_suffix_i18n";
+
+/// The event's labels with `display_name_suffix_i18n` set to `suffixes`,
+/// keeping every other label. Setting the same suffixes again gives the same
+/// labels, so a repeated import never changes them. Labels that are not an
+/// object are replaced.
+pub fn labeled_with_localized_display_suffixes(
+    labels: Option<Value>,
+    suffixes: &std::collections::BTreeMap<String, String>,
+) -> Value {
+    let mut labels = match labels {
+        Some(Value::Object(map)) => map,
+        _ => serde_json::Map::new(),
+    };
+    labels.insert(
+        LOCALIZED_DISPLAY_NAME_SUFFIX_LABEL.to_string(),
+        Value::Object(
+            suffixes
+                .iter()
+                .map(|(language, suffix)| (language.clone(), Value::String(suffix.clone())))
+                .collect(),
+        ),
+    );
+    Value::Object(labels)
+}
+
 #[instrument(err, skip_all)]
 pub async fn process_election_event_file(
     hasura_transaction: &Transaction<'_>,
@@ -1752,6 +1780,7 @@ pub async fn process_election_event_file(
     package_messaging: Option<&super::configuration_package_messaging::PackageMessaging>,
     stored_external_id: Option<String>,
     display_name_suffix: Option<String>,
+    localized_display_suffixes: std::collections::BTreeMap<String, String>,
 ) -> Result<(
     ImportElectionEventSchema,
     HashMap<String, String>,
@@ -1788,6 +1817,14 @@ pub async fn process_election_event_file(
             data.election_event.labels = Some(labeled_with_display_suffix(
                 data.election_event.labels.take(),
                 &suffix,
+            ));
+        }
+        // And its localized suffixes (FTL and ERT, en and tl), derived from
+        // its role, in the labels for the same reason.
+        if !localized_display_suffixes.is_empty() {
+            data.election_event.labels = Some(labeled_with_localized_display_suffixes(
+                data.election_event.labels.take(),
+                &localized_display_suffixes,
             ));
         }
     }
@@ -2776,6 +2813,11 @@ pub async fn process_document(
     let display_name_suffix = package.as_deref().and_then(|verified| {
         configuration_package::display_name_suffix(member, &verified.manifest)
     });
+    let localized_display_suffixes = if package.is_some() {
+        configuration_package::localized_display_name_suffixes(member)
+    } else {
+        Default::default()
+    };
     let file_sha256 = crate::services::task_audit::file_sha256(temp_file_path.as_file_mut())?;
     let declared_sha256 =
         configuration_package::typed_checksum(object.sha256.clone(), package.as_ref());
@@ -2840,6 +2882,7 @@ pub async fn process_document(
         package_messaging,
         stored_external_id,
         display_name_suffix,
+        localized_display_suffixes,
     )
     .await
     .map_err(|err| {
