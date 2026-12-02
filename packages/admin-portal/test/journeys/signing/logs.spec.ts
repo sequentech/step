@@ -286,7 +286,8 @@ test("Election Event > Logs filters by any statement kind under Add filter", asy
     })
 
     // The approval's option, named with the kind the list prints, filters by that raw kind.
-    await page.getByRole("combobox", {name: "Statement kind", exact: true}).click()
+    // Once a kind is chosen, the combobox is also named by its value.
+    await page.getByRole("combobox", {name: /^Statement kind/}).click()
     const signed = {name: "Approval signed (SigningRequestSigned)", exact: true}
     await page.getByRole("option", signed).click()
     await expect(rows).toHaveCount(4)
