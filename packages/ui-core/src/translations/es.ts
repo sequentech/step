@@ -1071,9 +1071,17 @@ const spanishTranslation: TranslationType = {
                         lead: "Sin copias",
                         text: "Sin copias — el informe {{report}} está configurado para no imprimir ninguna copia. Indique al menos una.",
                     },
+                    "template-type-mismatch": {
+                        lead: "Plantilla de otro tipo",
+                        text: "Plantilla de otro tipo — el informe {{report}} usa la plantilla «{{template}}», que es una plantilla de tipo {{template_type}}.",
+                    },
                     "unknown-election": {
                         lead: "Elección desconocida",
                         text: "Elección desconocida — el informe {{report}} trata de la elección «{{election}}», que este plan no tiene.",
+                    },
+                    "unknown-template": {
+                        lead: "Plantilla desconocida",
+                        text: "Plantilla desconocida — el informe {{report}} usa la plantilla «{{template}}», que la hoja Templates del libro no tiene.",
                     },
                     "unsupported-format": {
                         lead: "Formato no disponible",
