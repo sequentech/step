@@ -195,21 +195,13 @@ fn blank(value: &str) -> bool {
 /// (OVCS: `Asia/Manila`).
 pub const LOGS_TIMEZONE_SETTING: &str = "logs_timezone";
 
-/// Whether `value` reads as an IANA zone name (`UTC`, `Asia/Manila`,
-/// `America/Argentina/Buenos_Aires`, `Etc/GMT+8`). The browser resolves the
-/// name; this only refuses what cannot be one, such as `GMT+08:00` or `Manila`.
+/// Whether `value` names a zone in the IANA tz database (`UTC`, `Asia/Manila`,
+/// `America/Argentina/Buenos_Aires`, `Etc/GMT+8`, links such as `Japan`), as
+/// the tenant log export resolves it (`chrono_tz`, exact case). Anything
+/// else, such as `GMT+08:00`, `Manila` or `Asia/Nowhere`, would silently fall
+/// back to UTC there.
 fn is_zone_name(value: &str) -> bool {
-    let segment = |part: &str| {
-        !part.is_empty()
-            && part.chars().all(|c| {
-                c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+')
-            })
-    };
-    let parts: Vec<&str> = value.split('/').collect();
-    value.len() <= 64
-        && parts.iter().all(|part| segment(part))
-        && parts[0].starts_with(|c: char| c.is_ascii_uppercase())
-        && (parts.len() > 1 || matches!(value, "UTC" | "GMT" | "Etc/UTC"))
+    value == value.trim() && value.parse::<chrono_tz::Tz>().is_ok()
 }
 
 /// A problem with the tenant log time zone the tenant settings carry, if any.

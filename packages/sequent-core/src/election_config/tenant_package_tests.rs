@@ -608,6 +608,11 @@ fn a_tenant_log_time_zone_is_an_iana_zone_name() {
         "America/Argentina/Buenos_Aires",
         "Etc/GMT+8",
         "America/Port-au-Prince",
+        // Bare IANA zones and links that are not region/city shaped.
+        "Japan",
+        "Singapore",
+        "EST5EDT",
+        "Asia/Calcutta",
     ] {
         assert!(read(&with_logs_timezone(good.into())).is_ok(), "{good}");
     }
@@ -617,6 +622,10 @@ fn a_tenant_log_time_zone_is_an_iana_zone_name() {
         json!("Manila"),
         json!("asia/manila"),
         json!("Asia//Manila"),
+        // Region/city shaped, but not in the tz database.
+        json!("Asia/Nowhere"),
+        json!("Fake/City"),
+        json!(" Asia/Manila"),
         json!(""),
         json!(8),
         json!(null),
