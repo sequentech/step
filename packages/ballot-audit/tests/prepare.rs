@@ -1414,7 +1414,8 @@ fn identical_ballot_selected_for_two_voters_fails_before_writing() {
     f.board[1] = Message::ballots_msg(
         &f.configuration,
         10,
-        &Ballots::new(vec![ballots.ciphertexts.0[0].clone(); 2]),
+        // The tally counts a ciphertext several voters share once.
+        &Ballots::new(vec![ballots.ciphertexts.0[0].clone()]),
         trustees,
         PublicKeyHash([7; 64]),
         &f.pm,
