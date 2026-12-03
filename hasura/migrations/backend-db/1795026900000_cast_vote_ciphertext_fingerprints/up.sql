@@ -6,14 +6,16 @@
 -- behind a long transaction.
 SET LOCAL lock_timeout = '5s';
 
--- One fingerprint per contest ciphertext of the ballot. Rows cast before this
+-- One fingerprint per contest ciphertext of the ballot: the SHA-512 of its
+-- strand-serialized gr, base64 without padding. Rows cast before this
 -- column existed, or inserted without it, keep it NULL and the trigger below
 -- doesn't see them; the tally still counts a repeated ciphertext once per area
 -- and contest.
 ALTER TABLE sequent_backend.cast_vote
   ADD COLUMN IF NOT EXISTS ciphertext_fingerprints text[];
 
--- Built here, the index keeps the table locked against reads and casts until
+-- Built here, the index builds while the ALTER TABLE above holds its ACCESS
+-- EXCLUSIVE lock, which keeps the table locked against reads and casts until
 -- the migration commits. On populated deployments, prebuild it with
 -- scripts/postgres/cast_vote_ciphertext_fingerprints_index.sql; IF NOT EXISTS
 -- then reuses it.
