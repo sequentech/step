@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-import React, {useContext, useState} from "react"
+import React, {useContext, useEffect, useState} from "react"
 import {
     Alert,
     Autocomplete,
@@ -29,7 +29,12 @@ import {AuthContext} from "@/providers/AuthContextProvider"
 import {useTenantStore} from "@/providers/TenantContextProvider"
 import {useAliasRenderer} from "@/hooks/useAliasRenderer"
 import {IPermissions} from "@/types/keycloak"
-import {GET_READINESS_EVENTS, READINESS_CHECK, READINESS_REHEARSAL} from "@/queries/ReadinessCheck"
+import {
+    GET_READINESS_EVENTS,
+    READINESS_CHECK,
+    READINESS_PREFLIGHT,
+    READINESS_REHEARSAL,
+} from "@/queries/ReadinessCheck"
 import type {
     GetReadinessEventsQuery,
     GetReadinessEventsQueryVariables,
@@ -43,6 +48,12 @@ import {
     type IReadinessReport,
 } from "@/services/readinessReport"
 import {findingText} from "@/services/readinessFindings"
+import {
+    missingLabels,
+    preflightGaps,
+    readinessFailure,
+    type IUnreachableElection,
+} from "@/services/readinessPreflight"
 import {
     comparisonRoles,
     READINESS_COMPARISONS,
@@ -126,6 +137,13 @@ export function ReadinessDialog({
         {readiness_check: unknown},
         ReadinessCheckMutationVariables & {comparison: RehearsalComparison}
     >(READINESS_REHEARSAL)
+    const [preflight] = useMutation<
+        {readiness_check: unknown},
+        ReadinessCheckMutationVariables & {preflight: boolean}
+    >(READINESS_PREFLIGHT)
+    // The elections the check would refuse; null while unknown (a failed
+    // pre-flight never blocks the check, which refuses on its own).
+    const [gaps, setGaps] = useState<IUnreachableElection[] | null>(null)
     const [currentRole, selectedRole] = comparisonRoles(comparison)
     const clearResult = () => {
         setReport(null)
@@ -152,9 +170,48 @@ export function ReadinessDialog({
         )
     const preselected = comparison === "production" ? finalTestOf(event, options) : null
     const tested = chosen === undefined ? preselected : chosen
+    const testedId = tested?.id ?? null
+
+    useEffect(() => {
+        setGaps(null)
+        if (!testedId || testedId === event.id) return
+        let current = true
+        preflight({
+            variables: {official_event_id: event.id, tested_event_id: testedId, preflight: true},
+            context: {headers: {"x-hasura-role": IPermissions.READINESS_CHECK}},
+        })
+            .then((response) => {
+                if (current) setGaps(preflightGaps(response?.data?.readiness_check))
+            })
+            .catch(() => {
+                /* Unknown: the check itself still refuses. */
+            })
+        return () => {
+            current = false
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [event.id, testedId])
+    const blocked = !!gaps?.length
+
+    /** A refusal before any write never suggests evidence was recorded. */
+    const fail = (errors: unknown) => {
+        const failure = readinessFailure(errors)
+        if (failure.kind === "labels") {
+            const labels = failure.labels.length ? failure.labels : gaps ? missingLabels(gaps) : []
+            setFailure(
+                labels.length
+                    ? t("readiness.labels.refused", {labels: labels.join(", ")})
+                    : t("readiness.labels.refusedUnnamed")
+            )
+            setFailureDetail(null)
+            return
+        }
+        setFailure(t(failure.kind === "refused" ? "readiness.refused" : "readiness.error"))
+        setFailureDetail(serverMessage(errors))
+    }
 
     const run = async () => {
-        if (!tested || tested.id === event.id || pending || loading || error) return
+        if (!tested || tested.id === event.id || pending || loading || error || blocked) return
         setPending(true)
         clearResult()
         try {
@@ -175,8 +232,7 @@ export function ReadinessDialog({
                     tested.id
                 )
                 if (response.errors?.length || !result) {
-                    setFailure(t("readiness.error"))
-                    setFailureDetail(serverMessage(response.errors))
+                    fail(response.errors)
                     return
                 }
                 setRehearsal(result)
@@ -188,15 +244,13 @@ export function ReadinessDialog({
             })
             const result = readinessReport(response.data?.readiness_check, event.id, tested.id)
             if (response.errors?.length || !result) {
-                setFailure(t("readiness.error"))
-                setFailureDetail(serverMessage(response.errors))
+                fail(response.errors)
                 return
             }
             setReport(result)
             if (result.passed) refresh()
         } catch (error) {
-            setFailure(t("readiness.error"))
-            setFailureDetail(serverMessage((error as {graphQLErrors?: unknown})?.graphQLErrors))
+            fail((error as {graphQLErrors?: unknown})?.graphQLErrors)
         } finally {
             setPending(false)
         }
@@ -303,6 +357,49 @@ export function ReadinessDialog({
                             action={<Button onClick={retryEvents}>{t("readiness.retry")}</Button>}
                         >
                             {t("readiness.eventsError")}
+                        </Alert>
+                    )}
+                    {blocked && gaps && (
+                        <Alert severity="warning" role="alert">
+                            <Typography>
+                                {t("readiness.labels.preflight", {
+                                    labels: missingLabels(gaps).join(", "),
+                                })}
+                            </Typography>
+                            <Box
+                                component="ul"
+                                aria-label={t("readiness.labels.list")}
+                                sx={{m: 0, pl: 2, overflowWrap: "anywhere"}}
+                            >
+                                {gaps.map((gap) => (
+                                    <Typography
+                                        component="li"
+                                        variant="body2"
+                                        key={`${gap.event}:${gap.election_id}`}
+                                    >
+                                        {t("readiness.labels.election", {
+                                            election:
+                                                (gap.presentation
+                                                    ? alias({presentation: gap.presentation})
+                                                    : "") ||
+                                                gap.external_id ||
+                                                gap.election_id,
+                                            event:
+                                                gap.event === "official"
+                                                    ? alias(event)
+                                                    : tested
+                                                      ? alias(tested)
+                                                      : gap.event_id,
+                                            label: gap.permission_label,
+                                        })}
+                                    </Typography>
+                                ))}
+                            </Box>
+                            <Typography variant="body2">
+                                {t("readiness.labels.fix", {
+                                    labels: missingLabels(gaps).join(", "),
+                                })}
+                            </Typography>
                         </Alert>
                     )}
                     {failure && (
@@ -468,7 +565,7 @@ export function ReadinessDialog({
                 )}
                 <Button
                     variant="contained"
-                    disabled={!tested || pending || loading || !!error}
+                    disabled={!tested || pending || loading || !!error || blocked}
                     onClick={run}
                 >
                     {t(pending ? "readiness.running" : "readiness.run")}

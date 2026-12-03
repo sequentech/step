@@ -669,6 +669,18 @@ const englishTranslation = {
             run: "Run check",
             running: "Checking readiness…",
             error: "The check could not be completed. Check Logs before retrying; the response may have been lost after evidence was recorded.",
+            refused: "The server refused the check before recording anything.",
+            labels: {
+                preflight:
+                    "You don’t hold permission labels for: {{labels}}. The check would be refused, so it can’t run yet.",
+                list: "Elections you can’t reach",
+                election: "{{election}} ({{event}}): label {{label}}",
+                fix: "Ask a user manager to grant {{labels}} to this admin (Users, Permission labels), then sign out and back in.",
+                refused:
+                    "You don’t hold permission labels for: {{labels}}. The check was refused before anything was recorded.",
+                refusedUnnamed:
+                    "You don’t hold permission labels for every election of both events. The check was refused before anything was recorded.",
+            },
             downloadError: "Could not download the report. Try again.",
             success:
                 "Readiness verified. Signed evidence was recorded in the official event’s Logs.",

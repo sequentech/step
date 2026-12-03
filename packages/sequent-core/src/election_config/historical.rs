@@ -1180,6 +1180,9 @@ const PASSED_THROUGH: &[&str] = &[
     "milestones",
     "messages",
     "notes",
+    // The tenant's message templates (meta#15596): the build reads them the
+    // same from a converted workbook as from any other (meta#15610).
+    super::sheet::SHEET_MESSAGE_TEMPLATES,
     super::signing_sheet::SHEET_SIGNING_RULES,
     super::signing_sheet::SHEET_SIGNING_CHECKS,
     super::signing_sheet::SHEET_APPROVAL_MATRIX,

@@ -535,6 +535,18 @@ const spanishTranslation: TranslationType = {
             run: "Ejecutar verificación",
             running: "Verificando preparación…",
             error: "No se pudo completar la verificación. Revise el historial antes de reintentar; la respuesta puede haberse perdido tras registrar la evidencia.",
+            refused: "El servidor rechazó la verificación antes de registrar nada.",
+            labels: {
+                preflight:
+                    "No tiene las etiquetas de permiso: {{labels}}. La verificación sería rechazada, así que aún no puede ejecutarse.",
+                list: "Elecciones a las que no tiene acceso",
+                election: "{{election}} ({{event}}): etiqueta {{label}}",
+                fix: "Pida a un gestor de usuarios que conceda {{labels}} a este administrador (Usuarios, Etiquetas de permiso) y vuelva a iniciar sesión.",
+                refused:
+                    "No tiene las etiquetas de permiso: {{labels}}. La verificación se rechazó antes de registrar nada.",
+                refusedUnnamed:
+                    "No tiene las etiquetas de permiso de todas las elecciones de ambos eventos. La verificación se rechazó antes de registrar nada.",
+            },
             downloadError: "No se pudo descargar el informe. Inténtelo de nuevo.",
             success:
                 "Preparación verificada. Se registró evidencia firmada en el historial del evento oficial.",

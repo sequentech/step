@@ -12,7 +12,7 @@ use sequent_core::types::hasura::core::Document;
 use sequent_core::types::permissions::{Permissions, VoterPermissions};
 use std::collections::HashSet;
 use std::env;
-use tracing::{error, info, instrument};
+use tracing::{error, info, instrument, warn};
 use windmill::postgres::document::{
     get_document_post_scope, DocumentPostScope,
 };
@@ -125,6 +125,15 @@ pub async fn authorize_document_elections(
     if election_ids.iter().all(|id| permitted.contains(id)) {
         Ok(())
     } else {
+        warn_label_refusal(
+            claims,
+            event_id,
+            Some(&election_ids),
+            &format!(
+                "document {} {ELECTION_OUTSIDE_PERMISSION_LABELS}",
+                document.id
+            ),
+        );
         Err((
             Status::Forbidden,
             ELECTION_OUTSIDE_PERMISSION_LABELS.to_string(),
@@ -132,19 +141,102 @@ pub async fn authorize_document_elections(
     }
 }
 
-fn ensure_elections_permitted(
+/// The elections the caller's permission labels do not reach: the one rule
+/// every permission-label refusal and the readiness pre-flight apply.
+pub fn elections_outside_permission_labels<'a>(
+    permission_labels: &PermissionLabels,
+    elections: &'a [ElectionPermissionLabel],
+) -> Vec<&'a ElectionPermissionLabel> {
+    elections
+        .iter()
+        .filter(|election| {
+            !permission_labels.allows(election.permission_label.as_deref())
+        })
+        .collect()
+}
+
+/// The 403 for elections outside the caller's permission labels. The message
+/// starts with [`ELECTION_OUTSIDE_PERMISSION_LABELS`] and names each
+/// unreachable election with its label, so an admin can see which election
+/// (or which label) to fix.
+fn elections_outside_labels(
+    unreachable: &[&ElectionPermissionLabel],
+) -> (Status, String) {
+    let elections: Vec<String> = unreachable
+        .iter()
+        .map(|election| {
+            format!(
+                "{} (label {:?})",
+                election.election_id,
+                election.permission_label.as_deref().unwrap_or_default()
+            )
+        })
+        .collect();
+    let message = if elections.is_empty() {
+        ELECTION_OUTSIDE_PERMISSION_LABELS.to_string()
+    } else {
+        format!(
+            "{ELECTION_OUTSIDE_PERMISSION_LABELS}: {}",
+            elections.join(", ")
+        )
+    };
+    (Status::Forbidden, message)
+}
+
+/// Logs a permission-label refusal once, at warn level, with what it was
+/// about. Never the token: only the ids, the refusal and the caller's labels.
+pub(crate) fn warn_label_refusal(
+    claims: &JwtClaims,
+    election_event_id: &str,
+    requested_election_ids: Option<&[String]>,
+    reason: &str,
+) {
+    let held_labels = decode_permission_labels(claims);
+    warn!(
+        tenant_id = %claims.hasura_claims.tenant_id,
+        user_id = %claims.hasura_claims.user_id,
+        election_event_id,
+        requested_election_ids = ?requested_election_ids,
+        held_labels = ?held_labels,
+        roles = claims.hasura_claims.allowed_roles.len(),
+        "Permission labels refused the request: {reason}"
+    );
+}
+
+/// The elections of the event (every one of them) that the caller's
+/// permission labels do not reach. Empty exactly when
+/// [`authorize_election_permission_labels`] with `None` allows the event.
+pub async fn event_elections_outside_permission_labels(
+    hasura_transaction: &Transaction<'_>,
+    claims: &JwtClaims,
+    election_event_id: &str,
+) -> Result<Vec<ElectionPermissionLabel>, (Status, String)> {
+    let elections = event_elections_permission_labels(
+        hasura_transaction,
+        &claims.hasura_claims.tenant_id,
+        election_event_id,
+        None,
+    )
+    .await?;
+    Ok(elections_outside_permission_labels(
+        &PermissionLabels::from_claims(claims),
+        &elections,
+    )
+    .into_iter()
+    .cloned()
+    .collect())
+}
+
+pub(crate) fn ensure_elections_permitted(
     permission_labels: &PermissionLabels,
     elections: &[ElectionPermissionLabel],
 ) -> Result<(), (Status, String)> {
-    if elections.iter().all(|election| {
-        permission_labels.allows(election.permission_label.as_deref())
-    }) {
+    let unreachable =
+        elections_outside_permission_labels(permission_labels, elections);
+    if unreachable.is_empty() {
         Ok(())
     } else {
-        Err((
-            Status::Forbidden,
-            ELECTION_OUTSIDE_PERMISSION_LABELS.to_string(),
-        ))
+        Err(elections_outside_labels(&unreachable))
     }
 }
 
@@ -198,6 +290,72 @@ pub async fn authorize_election_permission_labels(
         &PermissionLabels::from_claims(claims),
         &elections,
     )
+    .inspect_err(|(_, reason)| {
+        warn_label_refusal(claims, election_event_id, election_ids, reason)
+    })
+}
+
+/// Like [`authorize_election_permission_labels`] for the given elections,
+/// which must also all be elections of the event: an id that is not a UUID
+/// or not an election of the event is a 400, never an empty check.
+#[instrument(skip(hasura_transaction, claims))]
+pub async fn authorize_event_election_permission_labels(
+    hasura_transaction: &Transaction<'_>,
+    claims: &JwtClaims,
+    election_event_id: &str,
+    election_ids: &[String],
+) -> Result<(), (Status, String)> {
+    if let Some(id) = election_ids.iter().find(|id| {
+        sequent_core::services::uuid_validation::parse_uuid_v4(id).is_err()
+    }) {
+        return Err((
+            Status::BadRequest,
+            format!("Invalid election ID {id:?}"),
+        ));
+    }
+    let elections = event_elections_permission_labels(
+        hasura_transaction,
+        &claims.hasura_claims.tenant_id,
+        election_event_id,
+        Some(election_ids),
+    )
+    .await?;
+    ensure_elections_of_event(election_ids, &elections)?;
+    ensure_elections_permitted(
+        &PermissionLabels::from_claims(claims),
+        &elections,
+    )
+    .inspect_err(|(_, reason)| {
+        warn_label_refusal(
+            claims,
+            election_event_id,
+            Some(election_ids),
+            reason,
+        )
+    })
+}
+
+/// Refuses requested elections that the event's lookup did not return.
+fn ensure_elections_of_event(
+    requested: &[String],
+    found: &[ElectionPermissionLabel],
+) -> Result<(), (Status, String)> {
+    let missing: Vec<&str> = requested
+        .iter()
+        .filter(|id| !found.iter().any(|election| &election.election_id == *id))
+        .map(String::as_str)
+        .collect();
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err((
+            Status::BadRequest,
+            format!(
+                "Not an election of the election event: {}",
+                missing.join(", ")
+            ),
+        ))
+    }
 }
 
 /// Enabled only by the standalone demo media's shared runner profile.
@@ -257,6 +415,7 @@ pub async fn authorize_shared_custody_ceremony_creation(
         &PermissionLabels::from_claims(claims),
         &elections,
     )
+    .inspect_err(|(_, reason)| warn_label_refusal(claims, event, None, reason))
 }
 
 fn member_belongs_to_custody_post(
@@ -625,6 +784,33 @@ mod permission_label_tests {
     }
 
     #[test]
+    fn the_preflight_lists_exactly_what_the_refusal_refuses() {
+        let elections = event();
+        for held in [r#"{}"#, r#"{"north"}"#, r#"{"north","south"}"#] {
+            let held = labels(held);
+            let outside =
+                elections_outside_permission_labels(&held, &elections);
+            assert_eq!(
+                outside.is_empty(),
+                ensure_elections_permitted(&held, &elections).is_ok()
+            );
+            // An unlabelled election is open to every admin.
+            assert!(outside.iter().all(|e| e.permission_label.is_some()));
+        }
+        let outside = elections_outside_permission_labels(
+            &labels(r#"{"north"}"#),
+            &elections,
+        );
+        assert_eq!(
+            outside
+                .iter()
+                .map(|e| e.election_id.as_str())
+                .collect::<Vec<_>>(),
+            ["south-1"]
+        );
+    }
+
+    #[test]
     fn refuses_any_election_outside_the_permission_labels() {
         let north = labels(r#"{"north"}"#);
         assert_eq!(ensure_elections_permitted(&north, &event()[..2]), Ok(()));
@@ -633,13 +819,68 @@ mod permission_label_tests {
                 ensure_elections_permitted(&north, elections),
                 Err((
                     Status::Forbidden,
-                    ELECTION_OUTSIDE_PERMISSION_LABELS.to_string()
+                    format!(
+                        "{ELECTION_OUTSIDE_PERMISSION_LABELS}: south-1 (label \"south\")"
+                    )
                 ))
             );
         }
         assert!(
             ensure_elections_permitted(&labels("{}"), &event()[1..2]).is_err()
         );
+    }
+
+    /// meta#15614: an election-scoped check by a caller holding only that
+    /// election's label passes, though other elections of the event have
+    /// labels the caller lacks.
+    #[test]
+    fn one_election_needs_only_its_own_label() {
+        let elections = event();
+        let chosen = &elections[1..2];
+        assert_eq!(
+            ensure_elections_of_event(&["north-1".to_string()], chosen),
+            Ok(())
+        );
+        assert_eq!(
+            ensure_elections_permitted(&labels(r#"{"north"}"#), chosen),
+            Ok(())
+        );
+        assert!(ensure_elections_permitted(
+            &labels(r#"{"north"}"#),
+            &elections
+        )
+        .is_err());
+    }
+
+    /// meta#15614: the 403 names every unreachable election and its label.
+    #[test]
+    fn the_refusal_names_each_unreachable_election_and_label() {
+        let mut elections = event();
+        elections.push(election("south-2", Some("south-TEST")));
+        let (status, message) =
+            ensure_elections_permitted(&labels(r#"{"north"}"#), &elections)
+                .unwrap_err();
+        assert_eq!(status, Status::Forbidden);
+        assert!(message.starts_with(ELECTION_OUTSIDE_PERMISSION_LABELS));
+        assert!(message.contains(r#"south-1 (label "south")"#), "{message}");
+        assert!(
+            message.contains(r#"south-2 (label "south-TEST")"#),
+            "{message}"
+        );
+        assert!(!message.contains("north-1"), "{message}");
+        assert!(!message.contains("open"), "{message}");
+    }
+
+    #[test]
+    fn an_election_of_another_event_is_refused() {
+        let (status, message) = ensure_elections_of_event(
+            &["north-1".to_string(), "elsewhere".to_string()],
+            &event()[1..2],
+        )
+        .unwrap_err();
+        assert_eq!(status, Status::BadRequest);
+        assert!(message.contains("elsewhere"), "{message}");
+        assert!(!message.contains("north-1"), "{message}");
     }
 
     #[test]

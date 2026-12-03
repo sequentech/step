@@ -132,8 +132,8 @@ export {ConfirmationLayout} from "./ballot/ConfirmationLayout"
 export type {IConfirmationLayoutProps} from "./ballot/ConfirmationLayout"
 export {StartLayout} from "./ballot/StartLayout"
 export type {IStartLayoutProps} from "./ballot/StartLayout"
-export {ReviewLayout} from "./ballot/ReviewLayout"
-export type {IReviewLayoutProps} from "./ballot/ReviewLayout"
+export {ReviewLayout, ReviewContests} from "./ballot/ReviewLayout"
+export type {IReviewLayoutProps, IReviewContestsProps} from "./ballot/ReviewLayout"
 // The voter's breadcrumb. The portal's `Stepper` is a shim over this that answers
 // `withElectionList` from its store; the wizard's Ballot Preview draws it directly.
 export {BallotSteps} from "./ballot/BallotSteps"

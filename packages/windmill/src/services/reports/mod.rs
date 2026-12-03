@@ -14,6 +14,7 @@ pub mod ov_who_voted;
 pub mod participation;
 pub mod pdf_copies;
 pub mod report_variables;
+pub mod tally_report_data;
 pub mod template_renderer;
 pub mod template_time;
 pub mod transmission_report;

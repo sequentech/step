@@ -124,6 +124,7 @@ type Mutation {
         official_event_id: String!
         tested_event_id: String!
         comparison: ReadinessComparison
+        preflight: Boolean
     ): jsonb!
 }
 

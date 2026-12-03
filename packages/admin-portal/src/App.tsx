@@ -142,6 +142,9 @@ const App: React.FC<AppProps> = () => {
                 layout={CustomLayout}
                 theme={fullAdminTheme as any}
                 i18nProvider={adminI18nProvider}
+                // No call home: the telemetry image is cross-origin, so the
+                // portal's COEP blocks it and logs an error (meta#15612).
+                disableTelemetry
             >
                 <CustomRoutes>
                     {/* Default route - redirect to election events */}

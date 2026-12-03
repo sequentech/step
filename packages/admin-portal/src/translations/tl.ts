@@ -139,6 +139,18 @@ const tagalogTranslation: TranslationType = {
             run: "Patakbuhin ang pagsusuri",
             running: "Sinusuri ang kahandaan…",
             error: "Hindi makumpleto ang pagsusuri. Suriin ang mga log bago ulitin; maaaring nawala ang tugon matapos maitala ang ebidensiya.",
+            refused: "Tinanggihan ng server ang pagsusuri bago may maitala.",
+            labels: {
+                preflight:
+                    "Wala kang permission label para sa: {{labels}}. Tatanggihan ang pagsusuri, kaya hindi pa ito maaaring patakbuhin.",
+                list: "Mga halalang hindi mo maabot",
+                election: "{{election}} ({{event}}): label {{label}}",
+                fix: "Hilingin sa isang user manager na ibigay ang {{labels}} sa admin na ito (Users, Permission labels), saka mag-sign out at mag-sign in muli.",
+                refused:
+                    "Wala kang permission label para sa: {{labels}}. Tinanggihan ang pagsusuri bago may maitala.",
+                refusedUnnamed:
+                    "Wala kang permission label para sa bawat halalan ng dalawang event. Tinanggihan ang pagsusuri bago may maitala.",
+            },
             downloadError: "Hindi ma-download ang ulat. Subukan muli.",
             success:
                 "Napatunayan ang kahandaan. Naitala ang nilagdaang ebidensiya sa mga log ng opisyal na kaganapan.",
