@@ -473,6 +473,41 @@ impl PostgresStore {
         rows.iter().map(|row| Ok(row.try_get(0)?)).collect()
     }
 
+    /// The Ballot IDs of the ballots an election's tally counts (each voter's
+    /// latest valid ballot the sequencer has appended), as their receipts
+    /// show them: the receipt's Ballot ID when the ballot was cast with a
+    /// signed receipt, else the stored one. Ordered by Ballot ID, which
+    /// follows from a hash: never by voter, time or channel, and no voter is
+    /// read out.
+    pub async fn counted_receipt_ballot_ids(
+        &self,
+        election_event_id: &str,
+        election_id: &str,
+    ) -> Result<Vec<String>> {
+        let rows = self
+            .client()
+            .await?
+            .query(
+                "SELECT COALESCE(r.ballot_id, counted.ballot_id) AS receipt_id \
+                 FROM (SELECT DISTINCT ON (b.voter_id) b.election_event_id, b.ballot_id \
+                       FROM ballot_box_ballot b \
+                       WHERE b.election_event_id = $1::text::uuid \
+                         AND b.election_id = $2::text::uuid AND b.status = $3 \
+                         AND NOT EXISTS (SELECT 1 FROM ballot_box_pending p \
+                                         WHERE p.election_event_id = b.election_event_id \
+                                           AND p.seq = b.seq) \
+                       ORDER BY b.voter_id, b.seq DESC) counted \
+                 LEFT JOIN ballot_box_received r \
+                   ON r.election_event_id = counted.election_event_id \
+                  AND r.ballot_hash = counted.ballot_id AND r.status = 'cast' \
+                 ORDER BY receipt_id",
+                &[&election_event_id, &election_id, &VALID],
+            )
+            .await
+            .context("Error reading the Ballot IDs of the counted ballots")?;
+        rows.iter().map(|row| Ok(row.try_get(0)?)).collect()
+    }
+
     /// Valid ballots of an event, or of one of its elections, and their voters;
     /// those cast in one area when `area_id` names it.
     pub async fn participation(
