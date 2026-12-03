@@ -123,11 +123,6 @@ pub struct ReceiptMatch {
     pub ballot_id: String,
     /// All matching input positions; identical ciphertexts are not uniquely attributable.
     pub locations: Vec<Location>,
-    /// The selected vote whose ciphertext the tally counted instead of this
-    /// one's: they share `gr` but differ otherwise, so this one's ciphertext
-    /// is not on the board and `locations` are the counted one's.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub counted_as: Option<String>,
 }
 /// Why a stored cast vote row was or was not selected for the tally input.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -172,8 +167,6 @@ pub enum ReceiptLookup {
         ballot_id: String,
         cast_vote_id: String,
         locations: Vec<Location>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        counted_as: Option<String>,
     },
     Excluded {
         ballot_id: String,
@@ -235,7 +228,7 @@ pub struct AuditReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lookup: Option<ReceiptLookup>,
     /// Distinct selected cast votes carrying the same receipt: one encrypted
-    /// ballot accepted under several voters. The tally counts it once.
+    /// ballot accepted under several voters and counted once for each.
     pub duplicate_selected_receipts: Vec<DuplicateReceipt>,
     pub privacy_warnings: Vec<PrivacyWarning>,
     /// Selected votes without a signed CastVote record. They do not change
@@ -423,13 +416,7 @@ pub fn digest(bytes: &[u8]) -> Result<String> {
     Ok(hex::encode(strand::hash::hash_to_array(bytes)?))
 }
 
-/// A stored ballot's receipt hash, its scope contest ciphertext, and that
-/// ciphertext's identity in the tally: its `gr`, which Windmill fingerprints to
-/// count a ciphertext that several ballots hold once. All serialized.
-fn projection(
-    content: &str,
-    contest_id: Option<&str>,
-) -> Result<(strand::hash::Hash, Vec<u8>, Vec<u8>)> {
+fn projection(content: &str, contest_id: Option<&str>) -> Result<(strand::hash::Hash, Vec<u8>)> {
     let (receipt, ciphertext): (strand::hash::Hash, Ciphertext<RistrettoCtx>) =
         if let Some(id) = contest_id {
             let ballot: HashableBallot =
@@ -461,17 +448,7 @@ fn projection(
             );
             (hash_multi_ballot_sha512(&ballot)?, contests.ciphertext)
         };
-    Ok((
-        receipt,
-        ciphertext.strand_serialize()?,
-        ciphertext.gr.strand_serialize()?,
-    ))
-}
-
-/// The identity the tally deduplicates a stored ballot's scope contest
-/// ciphertext by: its serialized `gr`.
-pub fn ciphertext_identity(content: &str, contest_id: Option<&str>) -> Result<Vec<u8>> {
-    Ok(projection(content, contest_id)?.2)
+    Ok((receipt, ciphertext.strand_serialize()?))
 }
 
 fn contributions(scope: &Scope, multiplicity: u64) -> Result<Vec<(u32, u64)>> {
@@ -633,10 +610,6 @@ pub fn audit_with_selection(
     let mut selected_ids = BTreeSet::new();
     let mut votes_by_receipt: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     let mut expected: BTreeMap<(u32, Vec<u8>), u64> = BTreeMap::new();
-    // The tally enters a ciphertext that several ballots hold once, by its
-    // `gr`: the first holder's ciphertext in voter order, with the smallest
-    // multiplicity among them.
-    let mut multiplicities: BTreeMap<Vec<u8>, (&str, &str, Vec<u8>, u64)> = BTreeMap::new();
     let mut projected = Vec::new();
     let mut votes_to_audit = Vec::new();
     let mut computed_batches = BTreeSet::new();
@@ -665,35 +638,26 @@ pub fn audit_with_selection(
             "full content digest mismatch for {}",
             row.cast_vote_id
         );
-        let (full_receipt_hash, ciphertext, identity) =
-            projection(&row.content, scope.contest_id.as_deref())
-                .with_context(|| format!("invalid cast vote {}", row.cast_vote_id))?;
+        let (full_receipt_hash, ciphertext) = projection(&row.content, scope.contest_id.as_deref())
+            .with_context(|| format!("invalid cast vote {}", row.cast_vote_id))?;
         ensure!(
             hex::encode(&full_receipt_hash[..32]) == row.ballot_id,
             "receipt hash mismatch for {}",
             row.cast_vote_id
         );
         ensure!(!row.voter_id.is_empty(), "missing cast vote voter ID");
-        contributions(scope, selected.multiplicity)?;
-        let holder = multiplicities.entry(identity.clone()).or_insert((
-            row.voter_id.as_str(),
-            row.cast_vote_id.as_str(),
-            ciphertext.clone(),
-            selected.multiplicity,
-        ));
-        if row.voter_id.as_str() < holder.0 {
-            holder.0 = row.voter_id.as_str();
-            holder.1 = row.cast_vote_id.as_str();
-            holder.2 = ciphertext.clone();
+        for (batch, count) in contributions(scope, selected.multiplicity)? {
+            computed_batches.insert(batch);
+            let total = expected.entry((batch, ciphertext.clone())).or_default();
+            *total = total.checked_add(count).context("multiplicity overflow")?;
         }
-        holder.3 = holder.3.min(selected.multiplicity);
         let Some(log_sha512) = &selected.electoral_log_message_sha512 else {
             votes_to_audit.push(VoteToAudit {
                 cast_vote_id: row.cast_vote_id.clone(),
                 ballot_id: row.ballot_id.clone(),
                 reason: VoteToAuditReason::NoSignedCastVoteRecord,
             });
-            projected.push((row, ciphertext, identity));
+            projected.push((row, ciphertext));
             continue;
         };
         ensure!(
@@ -737,7 +701,7 @@ pub fn audit_with_selection(
             channel == row.voting_channel,
             "electoral-log voting channel mismatch"
         );
-        projected.push((row, ciphertext, identity));
+        projected.push((row, ciphertext));
     }
     ensure!(
         used_logs.len() == logs_by_hash.len(),
@@ -747,23 +711,6 @@ pub fn audit_with_selection(
         selected_ids.len() == rows_by_id.len(),
         "export contains unselected cast vote rows"
     );
-    // The vote and ciphertext the tally counts for each `gr`, for receipts.
-    let counted: BTreeMap<Vec<u8>, (String, Vec<u8>)> = multiplicities
-        .iter()
-        .map(|(identity, (_, cast_vote_id, ciphertext, _))| {
-            (
-                identity.clone(),
-                (cast_vote_id.to_string(), ciphertext.clone()),
-            )
-        })
-        .collect();
-    for (_, _, ciphertext, multiplicity) in multiplicities.into_values() {
-        for (batch, count) in contributions(scope, multiplicity)? {
-            computed_batches.insert(batch);
-            let total = expected.entry((batch, ciphertext.clone())).or_default();
-            *total = total.checked_add(count).context("multiplicity overflow")?;
-        }
-    }
     if computed_batches.is_empty() {
         computed_batches.insert(scope.base_batch);
     }
@@ -841,21 +788,17 @@ pub fn audit_with_selection(
         MultiplicityPolicy::Unweighted | MultiplicityPolicy::Delegated => Vec::new(),
     };
     let mut matches = Vec::new();
-    for (row, ciphertext, identity) in projected {
+    for (row, ciphertext) in projected {
         if ballot_id.is_some_and(|id| id != row.ballot_id) {
             continue;
         }
-        let (counted_id, counted_ciphertext) = counted
-            .get(&identity)
-            .context("missing counted ciphertext")?;
         matches.push(ReceiptMatch {
             cast_vote_id: row.cast_vote_id.clone(),
             ballot_id: row.ballot_id.clone(),
             locations: locations
-                .get(counted_ciphertext)
+                .get(&ciphertext)
                 .context("missing ciphertext locations")?
                 .clone(),
-            counted_as: (*counted_ciphertext != ciphertext).then(|| counted_id.clone()),
         });
     }
     let lookup = ballot_id.map(|id| match matches.as_slice() {
@@ -863,7 +806,6 @@ pub fn audit_with_selection(
             ballot_id: id.to_owned(),
             cast_vote_id: single.cast_vote_id.clone(),
             locations: single.locations.clone(),
-            counted_as: single.counted_as.clone(),
         },
         [] => match selection {
             Some(selection) => {
@@ -912,7 +854,7 @@ pub fn audit_with_selection(
         checked_electoral_log_messages: used_logs.len(),
         legacy_online_channel_inferences, receipts: matches, lookup, duplicate_selected_receipts, privacy_warnings,
         votes_to_audit,
-        assurance: "Signed electoral-log voter/event/election/full ballot hashes match every selected cast vote except the listed votes to audit, which have no signed CastVote record: their acceptance must be audited by hand. Channels match signed values except reported legacy ONLINE inferences. Exact pre-shuffle input multiset (a ciphertext several selected votes hold counted once, at their smallest multiplicity, as the tally counts it) and receipt hashes match the pinned selected-set manifest. Full content bytes match its separate digest anchors. The manifest and configuration pins must come from outside the bundle: anchors.json inside it only restates the bundle's own digests, so it cannot protect content fields omitted from the receipt hash against a regenerated bundle. This selected-scope result does not reconcile every historical CastVote log to Hasura or detect accepted casts missing from both supplied history and tally inputs. ImmuDB append-only history, snapshot/selection provenance and mixnet/counting proofs must be verified separately." })
+        assurance: "Signed electoral-log voter/event/election/full ballot hashes match every selected cast vote except the listed votes to audit, which have no signed CastVote record: their acceptance must be audited by hand. Channels match signed values except reported legacy ONLINE inferences. Exact pre-shuffle input multiset and receipt hashes match the pinned selected-set manifest. Full content bytes match its separate digest anchors. The manifest and configuration pins must come from outside the bundle: anchors.json inside it only restates the bundle's own digests, so it cannot protect content fields omitted from the receipt hash against a regenerated bundle. This selected-scope result does not reconcile every historical CastVote log to Hasura or detect accepted casts missing from both supplied history and tally inputs. ImmuDB append-only history, snapshot/selection provenance and mixnet/counting proofs must be verified separately." })
 }
 
 pub fn decode_message(value: &str) -> Result<Vec<u8>> {

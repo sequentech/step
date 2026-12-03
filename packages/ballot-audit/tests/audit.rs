@@ -214,25 +214,13 @@ impl Fixture {
             .ciphertext
     }
     fn rebuild_batches(&mut self) {
-        // As the tally does: a ciphertext several votes hold, by its `gr`,
-        // enters once, at its first position, with the smallest multiplicity
-        // among them.
-        let mut inputs: Vec<(strand::elgamal::Ciphertext<RistrettoCtx>, u64)> = Vec::new();
+        let mut batches: BTreeMap<u32, Vec<_>> = BTreeMap::new();
         for (index, selected) in self.manifest.selected.iter().enumerate() {
             let ciphertext = self.ciphertext(index);
-            match inputs.iter_mut().find(|(kept, _)| kept.gr == ciphertext.gr) {
-                Some((_, multiplicity)) => {
-                    *multiplicity = (*multiplicity).min(selected.multiplicity)
-                }
-                None => inputs.push((ciphertext, selected.multiplicity)),
-            }
-        }
-        let mut batches: BTreeMap<u32, Vec<_>> = BTreeMap::new();
-        for (ciphertext, multiplicity) in inputs {
             let base = self.manifest.scope.base_batch;
             match self.manifest.scope.policy {
                 MultiplicityPolicy::Weighted => {
-                    for bit in (0..17).filter(|bit| multiplicity & (1 << bit) != 0) {
+                    for bit in (0..17).filter(|bit| selected.multiplicity & (1 << bit) != 0) {
                         batches
                             .entry(base + bit)
                             .or_default()
@@ -242,7 +230,7 @@ impl Fixture {
                 MultiplicityPolicy::Delegated => batches
                     .entry(base)
                     .or_default()
-                    .extend(vec![ciphertext; multiplicity as usize]),
+                    .extend(vec![ciphertext; selected.multiplicity as usize]),
                 MultiplicityPolicy::Unweighted => batches.entry(base).or_default().push(ciphertext),
             }
         }
@@ -609,7 +597,7 @@ fn identical_ballot_across_voters_is_reported_as_duplicate_receipt() {
         report.duplicate_selected_receipts[0].cast_vote_ids,
         vec!["cast-1", "cast-2"]
     );
-    assert_eq!(report.receipts[0].locations.len(), 1);
+    assert_eq!(report.receipts[0].locations.len(), 2);
     assert_eq!(report.status(), ExitStatus::VerificationFailed);
     let report = f.lookup(Some(&receipt), None).unwrap();
     assert!(matches!(
@@ -620,7 +608,7 @@ fn identical_ballot_across_voters_is_reported_as_duplicate_receipt() {
     assert_eq!(report.status(), ExitStatus::VerificationFailed);
 }
 #[test]
-fn identical_ciphertext_under_distinct_receipts_is_one_input() {
+fn identical_ciphertext_under_distinct_receipts_lists_every_position() {
     let mut f = Fixture::new(MultiplicityPolicy::Unweighted, 1);
     let mut v: serde_json::Value = serde_json::from_str(&f.rows[0].content).unwrap();
     v["issue_date"] = "another-issue-date".into();
@@ -630,65 +618,8 @@ fn identical_ciphertext_under_distinct_receipts_is_one_input() {
     assert!(report.duplicate_selected_receipts.is_empty());
     assert_eq!(report.status(), ExitStatus::Success);
     for receipt in &report.receipts {
-        assert_eq!(receipt.locations.len(), 1);
+        assert_eq!(receipt.locations.len(), 2);
     }
-}
-#[test]
-fn repeated_ciphertext_is_one_input_at_the_smallest_multiplicity() {
-    let mut f = Fixture::new(MultiplicityPolicy::Delegated, 3);
-    let mut v: serde_json::Value = serde_json::from_str(&f.rows[0].content).unwrap();
-    v["issue_date"] = "another-issue-date".into();
-    f.add_vote("second-voter", serde_json::to_string(&v).unwrap(), 1);
-    let report = f.run().unwrap();
-    assert_eq!(report.status(), ExitStatus::Success);
-    for receipt in &report.receipts {
-        assert_eq!(receipt.locations.len(), 1);
-    }
-    // A board that counts the copy for each of its voters does not match.
-    f.messages[0] = f.sign_batch(10, vec![f.ciphertext(0); 4]);
-    assert!(f
-        .run()
-        .unwrap_err()
-        .to_string()
-        .contains("multiset mismatch"));
-}
-#[test]
-fn a_variant_sharing_gr_points_its_receipt_at_the_counted_ciphertext() {
-    // Same `gr`, another `mhr`: the tally counts the first holder's ciphertext
-    // only, so the variant's own ciphertext is not on the board.
-    let mut f = Fixture::new(MultiplicityPolicy::Unweighted, 1);
-    let mut ballot: HashableBallot = serde_json::from_str(&f.rows[0].content).unwrap();
-    let mut contests = ballot.deserialize_contests::<RistrettoCtx>().unwrap();
-    contests[0].ciphertext.mhr = encrypted_ballot()
-        .deserialize_contests::<RistrettoCtx>()
-        .unwrap()[0]
-        .ciphertext
-        .mhr
-        .clone();
-    ballot.contests = HashableBallot::serialize_contests(&contests).unwrap();
-    let receipt = f.add_vote(
-        "zz-variant-voter",
-        serde_json::to_string(&ballot).unwrap(),
-        1,
-    );
-    let report = f.run().unwrap();
-    assert_eq!(report.status(), ExitStatus::Success);
-    let find = |ballot_id: &str| {
-        report
-            .receipts
-            .iter()
-            .find(|receipt| receipt.ballot_id == ballot_id)
-            .unwrap()
-    };
-    let original = find(&f.rows[0].ballot_id);
-    let variant = find(&receipt);
-    assert_eq!(original.counted_as, None);
-    assert_eq!(variant.counted_as.as_deref(), Some("cast-1"));
-    assert_eq!(variant.locations.len(), 1);
-    assert_eq!(
-        (variant.locations[0].batch, variant.locations[0].index),
-        (original.locations[0].batch, original.locations[0].index)
-    );
 }
 #[test]
 fn multi_voter_selection_maps_each_receipt() {

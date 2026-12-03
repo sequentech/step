@@ -688,8 +688,8 @@ manifest and configuration pins must come from outside the bundle, and that
 selected-scope results do not reconcile every historical log to Hasura.
 
 `duplicate_selected_receipts` lists receipts carried by several distinct
-selected cast votes: one encrypted ballot accepted for more than one voter. The
-tally counts it once. Any entry makes the exit status `1`, though the report is
+selected cast votes: one encrypted ballot accepted for more than one voter and
+counted for each. Any entry makes the exit status `1`, though the report is
 still printed. `prepare-ballot-audit` already fails with `1` on such a selection
 and writes no bundle, so this list is non-empty only for a bundle prepared
 another way.

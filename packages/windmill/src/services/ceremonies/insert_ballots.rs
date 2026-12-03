@@ -6,7 +6,7 @@ use crate::postgres::cast_vote::count_unresolved_cast_votes;
 use crate::postgres::election::get_elections;
 use crate::postgres::election_event::get_election_event_by_id;
 use crate::postgres::trustee::get_trustees_by_name;
-use crate::services::cast_votes::{ciphertext_fingerprint, find_area_ballots, CastVote};
+use crate::services::cast_votes::{find_area_ballots, CastVote};
 use crate::services::celery_app::get_worker_threads;
 use crate::services::ceremonies::auditable_ballots::{
     remove_auditable_upload, save_auditable_ballots, write_ballot,
@@ -14,15 +14,13 @@ use crate::services::ceremonies::auditable_ballots::{
 use crate::services::database::{get_hasura_pool, get_keycloak_pool, PgConfig};
 use crate::services::election::get_election_event_elections;
 use crate::services::join::merge_join_csv;
-use crate::services::join::{add_channel_count, MultiplicitySource};
+use crate::services::join::MultiplicitySource;
 use crate::services::protocol_manager::*;
 use crate::services::public_keys::deserialize_public_key;
 use crate::services::users::{
     list_keycloak_enabled_users_by_area_id_and_authorized_elections, VoterMultiplicityColumn,
 };
-use crate::services::weight_batches::{
-    reconcile_batch, repeats_more_than, weight_batch_offsets, BatchReconciliation,
-};
+use crate::services::weight_batches::{reconcile_batch, weight_batch_offsets, BatchReconciliation};
 use anyhow::{anyhow, Context, Result};
 use b3::messages::artifact::Ballots;
 use b3::messages::message::Message;
@@ -51,14 +49,11 @@ use sequent_core::types::hasura::core::{TallySessionContest, TallySessionContest
 use sequent_core::types::keycloak::{
     MAX_TOTAL_VOTE_WEIGHT, MIN_WEIGHT_BATCH_ANONYMITY, VOTE_WEIGHT_BATCHES,
 };
-use sequent_core::types::participation::{ParticipationChannel, VotesByChannel};
 use serde_json::json;
-use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::io::{BufWriter, Write};
 use strand::backend::ristretto::RistrettoCtx;
 use strand::elgamal::Ciphertext;
-use strand::hash::Hash;
 use strand::serialization::StrandDeserialize;
 use strand::signature::StrandSignaturePk;
 use tempfile::NamedTempFile;
@@ -321,33 +316,6 @@ pub async fn insert_ballots_messages(
                     audit_writer.flush()?;
                     drop(audit_writer);
 
-                    let ballot_count = merge_result.ballot_contents.len();
-                    let ContestCiphertexts {
-                        ciphertexts: contest_ciphertexts,
-                        repeated_by_channel,
-                    } = contest_ciphertexts(
-                        merge_result.ballot_contents,
-                        &contest_encryption_policy_clone,
-                        &contest_id.unwrap_or_default(),
-                    )?;
-                    // The channel totals must add up to the ballots the tally
-                    // counts, or Velvet refuses the area.
-                    let votes_by_channel = counted_votes_by_channel(
-                        merge_result.casted_ballots_by_channel,
-                        &repeated_by_channel,
-                    )?;
-                    let repeated_ciphertexts = ballot_count - contest_ciphertexts.len();
-                    if repeated_ciphertexts > 0 {
-                        event!(
-                            Level::WARN,
-                            "{repeated_ciphertexts} ballot(s) for election {}, contest {}, area {} \
-                             repeat a ciphertext of another ballot; each ciphertext is counted once",
-                            tally_session_contest.election_id,
-                            tally_session_contest.contest_id.clone().unwrap_or_default(),
-                            tally_session_contest.area_id,
-                        );
-                    }
-
                     // Checked before anything is posted, so a run that would
                     // be refused does not leave batches on an append-only
                     // board. Only weighting can inflate this beyond the ballot
@@ -355,7 +323,8 @@ pub async fn insert_ballots_messages(
                     // not using it. Weighting no longer grows the mix batch --
                     // it grows the plaintexts the tally expands after mixing --
                     // so this bounds that expansion rather than the shuffle.
-                    let total_weight: u64 = contest_ciphertexts
+                    let total_weight: u64 = merge_result
+                        .ballot_contents
                         .iter()
                         .map(|(_, multiplicity)| *multiplicity)
                         .sum();
@@ -401,7 +370,7 @@ pub async fn insert_ballots_messages(
                     // because the annotations record it whether or not this run
                     // is the one that posts them.
                     let weight_bit_mask: Option<u32> = if is_voter_weighted {
-                        let union = contest_ciphertexts.iter().try_fold(
+                        let union = merge_result.ballot_contents.iter().try_fold(
                             0u64,
                             |acc, (_, weight)| -> Result<u64> {
                                 // Same refusal the split makes, so the mask can
@@ -445,7 +414,33 @@ pub async fn insert_ballots_messages(
                         // fills only the first.
                         let mut batches: Vec<Vec<Ciphertext<RistrettoCtx>>> =
                             vec![Vec::new(); VOTE_WEIGHT_BATCHES as usize];
-                        for (ciphertext, multiplicity) in contest_ciphertexts {
+                        for (ballot_str, multiplicity) in merge_result.ballot_contents {
+                            let ciphertext: Ciphertext<RistrettoCtx> =
+                                if ContestEncryptionPolicy::MULTIPLE_CONTESTS
+                                    == contest_encryption_policy_clone
+                                {
+                                    let hashable_multi_ballot: HashableMultiBallot =
+                                        deserialize_str(&ballot_str)?;
+
+                                    let hashable_multi_ballot_contests = hashable_multi_ballot
+                                        .deserialize_contests()
+                                        .map_err(|err| anyhow!("{:?}", err))?;
+                                    Some(hashable_multi_ballot_contests.ciphertext)
+                                } else {
+                                    let hashable_ballot: HashableBallot =
+                                        deserialize_str(&ballot_str)?;
+                                    let contests = hashable_ballot
+                                        .deserialize_contests()
+                                        .map_err(|err| anyhow!("{:?}", err))?;
+                                    contests
+                                        .iter()
+                                        .find(|contest| {
+                                            contest.contest_id
+                                                == contest_id.clone().unwrap_or_default()
+                                        })
+                                        .map(|contest| contest.ciphertext.clone())
+                                }
+                                .ok_or(anyhow!("Could not get ciphertext"))?;
                             if is_voter_weighted {
                                 // The ciphertext appears once in the batch for
                                 // each bit the weight sets, and the tally
@@ -516,39 +511,16 @@ pub async fn insert_ballots_messages(
                                     tally_session_contest.area_id,
                                 ));
                             }
-                            let posted_count = posted.as_ref().map_or(0, |posted| posted.len()); // always Some here
-                            // The channel totals recorded below count what this
-                            // run built, and Velvet refuses an area whose totals
-                            // do not add up to the ballots it decrypts. A batch
-                            // posted with another count leaves this session no
-                            // totals to record, and one that repeats a
-                            // ciphertext more often than this run counts it --
-                            // posted before a ciphertext several voters cast was
-                            // counted once -- counts the copies whatever its
-                            // size. A new session posts its own batches.
-                            if posted_count != built.len()
-                                || repeats_more_than(posted.as_deref().unwrap_or_default(), built)?
-                            {
-                                return Err(anyhow!(
-                                    "Election {} area {} already has {posted_count} ballots on \
-                                     the board in batch {} that this run's {} do not match: a \
-                                     different number, or a ciphertext repeated more often than \
-                                     this run counts it. The board is append-only, so this tally \
-                                     session cannot finish; start a new tally session",
-                                    tally_session_contest.election_id,
-                                    tally_session_contest.area_id,
-                                    base_batch + bit as BatchNumber,
-                                    built.len(),
-                                ));
-                            }
                             event!(
                                 Level::WARN,
                                 "Batch {} for election {} area {} is already on the board with \
-                                 {posted_count} ballots that differ from the ones this run built, \
-                                 and will be counted as it is",
+                                 {} ballots and will be counted as it is, but this run built \
+                                 {}. The census recorded now will differ from what is tallied",
                                 base_batch + bit as BatchNumber,
                                 tally_session_contest.election_id,
                                 tally_session_contest.area_id,
+                                posted.as_ref().map_or(0, |posted| posted.len()), // always Some here
+                                built.len(),
                             );
                         }
 
@@ -633,7 +605,7 @@ pub async fn insert_ballots_messages(
                         ballots_without_voter: merge_result.ballots_without_voter,
                         auditable_ballots_document_id: auditable_ballots_document_id.clone(),
                         casted_ballots: merge_result.casted_ballots,
-                        votes_by_channel: Some(votes_by_channel),
+                        votes_by_channel: Some(merge_result.casted_ballots_by_channel),
                         weight_bit_mask,
                     };
 
@@ -692,113 +664,6 @@ pub async fn insert_ballots_messages(
     Ok(tally_session_contests_updated)
 }
 
-/// The tallied contest's ciphertexts of an area, each held once.
-#[derive(Debug, PartialEq)]
-struct ContestCiphertexts {
-    /// `(ciphertext, multiplicity)`, in the order of the first ballot holding
-    /// each ciphertext.
-    ciphertexts: Vec<(Ciphertext<RistrettoCtx>, u64)>,
-    /// What the repeats no longer add to the batch, by the channel of the
-    /// ballot they came from.
-    repeated_by_channel: VotesByChannel,
-}
-
-/// Reads the ciphertext each ballot holds for the tallied contest, paired with
-/// the ballot's multiplicity. A ciphertext held by more than one ballot is kept
-/// once, at its first position, with the smallest multiplicity among those
-/// ballots, so repeating it neither counts it again nor adds weight to it.
-fn contest_ciphertexts(
-    ballot_contents: Vec<(String, u64, Option<ParticipationChannel>)>,
-    contest_encryption_policy: &ContestEncryptionPolicy,
-    contest_id: &str,
-) -> Result<ContestCiphertexts> {
-    let mut ciphertexts: Vec<(Ciphertext<RistrettoCtx>, u64)> = Vec::new();
-    let mut channels: Vec<Option<ParticipationChannel>> = Vec::new();
-    let mut positions: HashMap<Hash, usize> = HashMap::new();
-    let mut repeated_by_channel = VotesByChannel::new();
-    for (ballot_str, multiplicity, channel) in ballot_contents {
-        let ciphertext: Ciphertext<RistrettoCtx> =
-            if ContestEncryptionPolicy::MULTIPLE_CONTESTS == *contest_encryption_policy {
-                let hashable_multi_ballot: HashableMultiBallot = deserialize_str(&ballot_str)?;
-
-                let hashable_multi_ballot_contests = hashable_multi_ballot
-                    .deserialize_contests()
-                    .map_err(|err| anyhow!("{:?}", err))?;
-                Some(hashable_multi_ballot_contests.ciphertext)
-            } else {
-                let hashable_ballot: HashableBallot = deserialize_str(&ballot_str)?;
-                let contests = hashable_ballot
-                    .deserialize_contests()
-                    .map_err(|err| anyhow!("{:?}", err))?;
-                contests
-                    .iter()
-                    .find(|contest| contest.contest_id == contest_id)
-                    .map(|contest| contest.ciphertext.clone())
-            }
-            .ok_or_else(|| {
-                anyhow!(
-                    "Could not get the ciphertext of contest {contest_id} from a ballot \
-                     ({contest_encryption_policy:?})"
-                )
-            })?;
-        let fingerprint = ciphertext_fingerprint(&ciphertext)
-            .map_err(|err| anyhow!("Could not fingerprint ciphertext: {err:?}"))?;
-        match positions.entry(fingerprint) {
-            Entry::Occupied(position) => {
-                let position = *position.get();
-                let (Some((_, kept)), Some(kept_channel)) =
-                    (ciphertexts.get_mut(position), channels.get(position))
-                else {
-                    return Err(anyhow!("Lost the position of a repeated ciphertext"));
-                };
-                // The kept ballot drops to the smallest multiplicity, and the
-                // repeat adds nothing.
-                let reduction = kept.saturating_sub(multiplicity);
-                if reduction > 0 {
-                    *kept -= reduction;
-                    add_channel_count(&mut repeated_by_channel, kept_channel.as_ref(), reduction)?;
-                }
-                add_channel_count(&mut repeated_by_channel, channel.as_ref(), multiplicity)?;
-            }
-            Entry::Vacant(position) => {
-                position.insert(ciphertexts.len());
-                ciphertexts.push((ciphertext, multiplicity));
-                channels.push(channel);
-            }
-        }
-    }
-    Ok(ContestCiphertexts {
-        ciphertexts,
-        repeated_by_channel,
-    })
-}
-
-/// The channel totals of the ballots the tally counts: those cast, less what
-/// repeated ciphertexts no longer add. A channel left with nothing is dropped.
-fn counted_votes_by_channel(
-    mut cast: VotesByChannel,
-    repeated: &VotesByChannel,
-) -> Result<VotesByChannel> {
-    for (channel, repeated_count) in repeated {
-        let total = cast.get_mut(channel).ok_or_else(|| {
-            anyhow!(
-                "Repeated ciphertexts of channel {} that has no ballots",
-                channel.as_str()
-            )
-        })?;
-        *total = total.checked_sub(*repeated_count).ok_or_else(|| {
-            anyhow!(
-                "Repeated ciphertexts exceed the ballots of channel {}",
-                channel.as_str()
-            )
-        })?;
-        if *total == 0 {
-            cast.remove(channel);
-        }
-    }
-    Ok(cast)
-}
-
 #[instrument(skip_all, err)]
 pub async fn get_elections_end_dates(
     hasura_transaction: &Transaction<'_>,
@@ -834,208 +699,4 @@ pub async fn get_elections_end_dates(
         .collect::<Result<HashMap<_, _>>>()
         .map_err(|err| anyhow!("Error parsing election dates {:?}", err))?;
     Ok(elections_dates)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use sequent_core::ballot::{HashableBallotContest, VotingStatusChannel, TYPES_VERSION};
-    use sequent_core::encrypt::DEFAULT_PLAINTEXT_LABEL;
-    use strand::context::Ctx;
-    use strand::elgamal::{PrivateKey, PublicKey};
-
-    const CONTEST_ID: &str = "contest";
-
-    fn encrypted_contest(contest_id: &str) -> HashableBallotContest<RistrettoCtx> {
-        let ctx = RistrettoCtx;
-        let mut rng = ctx.get_rng();
-        let secret_key = PrivateKey::gen(&ctx);
-        let public_key = PublicKey::from_element(secret_key.pk_element(), &ctx);
-        let (ciphertext, proof, _) = public_key
-            .encrypt_and_pok(&ctx.rnd(&mut rng), &DEFAULT_PLAINTEXT_LABEL)
-            .unwrap();
-        HashableBallotContest {
-            contest_id: contest_id.to_string(),
-            ciphertext,
-            proof,
-        }
-    }
-
-    fn ballot(issue_date: &str, contests: Vec<HashableBallotContest<RistrettoCtx>>) -> String {
-        serde_json::to_string(&HashableBallot {
-            version: TYPES_VERSION,
-            issue_date: issue_date.to_string(),
-            contests: HashableBallot::serialize_contests(&contests).unwrap(),
-            config: "style".to_string(),
-            ballot_style_hash: "style-hash".to_string(),
-        })
-        .unwrap()
-    }
-
-    fn online() -> ParticipationChannel {
-        VotingStatusChannel::ONLINE.into()
-    }
-
-    fn kiosk() -> ParticipationChannel {
-        VotingStatusChannel::KIOSK.into()
-    }
-
-    #[test]
-    fn ciphertext_cast_by_several_voters_enters_the_batch_once() {
-        let original = encrypted_contest(CONTEST_ID);
-        let other = encrypted_contest(CONTEST_ID);
-        let ballots = vec![
-            (
-                ballot("2026-01-01", vec![original.clone()]),
-                3,
-                Some(online()),
-            ),
-            (
-                ballot("2026-01-02", vec![original.clone(), encrypted_contest("x")]),
-                1,
-                Some(kiosk()),
-            ),
-            (ballot("2026-01-03", vec![other.clone()]), 2, Some(online())),
-        ];
-
-        let result = contest_ciphertexts(
-            ballots,
-            &ContestEncryptionPolicy::SINGLE_CONTEST,
-            CONTEST_ID,
-        )
-        .unwrap();
-
-        assert_eq!(
-            result.ciphertexts,
-            vec![(original.ciphertext, 1), (other.ciphertext, 2)]
-        );
-        // The first ballot keeps 1 of its 3, and the repeat adds nothing.
-        assert_eq!(
-            result.repeated_by_channel,
-            VotesByChannel::from([(online(), 2), (kiosk(), 1)])
-        );
-    }
-
-    #[test]
-    fn distinct_ciphertexts_keep_their_order_and_multiplicity() {
-        let contests: Vec<_> = (0..3).map(|_| encrypted_contest(CONTEST_ID)).collect();
-        let ballots = contests
-            .iter()
-            .zip([1, 4, 2])
-            .map(|(contest, multiplicity)| {
-                (
-                    ballot("2026-01-01", vec![contest.clone()]),
-                    multiplicity,
-                    Some(online()),
-                )
-            })
-            .collect();
-
-        let result = contest_ciphertexts(
-            ballots,
-            &ContestEncryptionPolicy::SINGLE_CONTEST,
-            CONTEST_ID,
-        )
-        .unwrap();
-
-        assert_eq!(
-            result,
-            ContestCiphertexts {
-                ciphertexts: contests
-                    .into_iter()
-                    .zip([1, 4, 2])
-                    .map(|(contest, multiplicity)| (contest.ciphertext, multiplicity))
-                    .collect(),
-                repeated_by_channel: VotesByChannel::new(),
-            }
-        );
-    }
-
-    /// Velvet refuses an area whose channel totals differ from its counted
-    /// and auditable ballots, so a repeat must leave the totals too.
-    #[test]
-    fn repeated_ciphertext_leaves_the_channel_totals() {
-        let original = encrypted_contest(CONTEST_ID);
-        let mut ballots_file = NamedTempFile::new().unwrap();
-        {
-            let mut writer = WriterBuilder::new()
-                .has_headers(false)
-                .from_writer(&mut ballots_file);
-            for (voter, content) in [
-                ("voter-a", ballot("2026-01-01", vec![original.clone()])),
-                ("voter-b", ballot("2026-01-02", vec![original.clone()])),
-                (
-                    "voter-z",
-                    ballot("2026-01-03", vec![encrypted_contest(CONTEST_ID)]),
-                ),
-            ] {
-                writer
-                    .write_record([voter, content.as_str(), "ONLINE"])
-                    .unwrap();
-            }
-            writer.flush().unwrap();
-        }
-        let mut voters_file = NamedTempFile::new().unwrap();
-        write!(voters_file, "voter-a\nvoter-b\n").unwrap();
-        voters_file.flush().unwrap();
-
-        let merge_result = merge_join_csv(
-            &ballots_file.reopen().unwrap(),
-            &voters_file.reopen().unwrap(),
-            0,
-            0,
-            1,
-            Some(2),
-            None,
-            None,
-            None,
-            |_| Ok(()),
-        )
-        .unwrap();
-        let result = contest_ciphertexts(
-            merge_result.ballot_contents,
-            &ContestEncryptionPolicy::SINGLE_CONTEST,
-            CONTEST_ID,
-        )
-        .unwrap();
-        let votes_by_channel = counted_votes_by_channel(
-            merge_result.casted_ballots_by_channel,
-            &result.repeated_by_channel,
-        )
-        .unwrap();
-
-        let counted: u64 = result
-            .ciphertexts
-            .iter()
-            .map(|(_, multiplicity)| *multiplicity)
-            .sum();
-        assert_eq!(counted, 1);
-        assert_eq!(merge_result.ballots_without_voter, 1);
-        assert_eq!(votes_by_channel, VotesByChannel::from([(online(), 2)]));
-    }
-
-    #[test]
-    fn channel_left_with_nothing_is_dropped() {
-        let counted = counted_votes_by_channel(
-            VotesByChannel::from([(online(), 3), (kiosk(), 1)]),
-            &VotesByChannel::from([(kiosk(), 1)]),
-        )
-        .unwrap();
-
-        assert_eq!(counted, VotesByChannel::from([(online(), 3)]));
-    }
-
-    #[test]
-    fn repeats_beyond_the_cast_ballots_are_an_error() {
-        assert!(counted_votes_by_channel(
-            VotesByChannel::from([(online(), 1)]),
-            &VotesByChannel::from([(online(), 2)]),
-        )
-        .is_err());
-        assert!(counted_votes_by_channel(
-            VotesByChannel::from([(online(), 1)]),
-            &VotesByChannel::from([(kiosk(), 1)]),
-        )
-        .is_err());
-    }
 }

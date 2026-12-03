@@ -4,9 +4,9 @@
 use anyhow::{bail, ensure, Context, Result};
 use b3::messages::{artifact::Configuration, message::Message, statement::Statement};
 use ballot_audit::{
-    audit, ciphertext_identity, decode_message, digest, incomplete, index_history, invalid_input,
-    validate_sha512_pin, AuditReport, CastVote, CastVoteKey, ExitStatus, HistoryRow, Manifest,
-    MultiplicityPolicy, Scope, SelectedVote, SelectionReason,
+    audit, decode_message, digest, incomplete, index_history, invalid_input, validate_sha512_pin,
+    AuditReport, CastVote, CastVoteKey, ExitStatus, HistoryRow, Manifest, MultiplicityPolicy,
+    Scope, SelectedVote, SelectionReason,
 };
 use base64::{engine::general_purpose::STANDARD_NO_PAD, Engine};
 use chrono::{DateTime, FixedOffset};
@@ -339,42 +339,12 @@ fn stage_channel(row: &RawCastVote) -> Option<String> {
     }
 }
 
-/// The multiplicity the tally counts for each selected row, by row ID. A
-/// ciphertext that several selected rows hold, by the identity
-/// `ciphertext_identity` gives, is counted once: under the first of them in
-/// voter order, which is `selected`'s, with the smallest multiplicity among
-/// them. The others count nothing.
-fn counted_multiplicities<'a>(
-    selected: &[SelectedRaw<'a>],
-    identities: &[Vec<u8>],
-) -> Result<BTreeMap<&'a str, u64>> {
-    ensure!(
-        identities.len() == selected.len(),
-        "one ciphertext identity per selected cast vote"
-    );
-    let mut first: BTreeMap<&[u8], (&str, u64)> = BTreeMap::new();
-    let mut counted = BTreeMap::new();
-    for (selected, identity) in selected.iter().zip(identities) {
-        let id = selected.row.id.as_str();
-        if let Some((_, kept)) = first.get_mut(identity.as_slice()) {
-            *kept = (*kept).min(selected.multiplicity);
-            counted.insert(id, 0);
-        } else {
-            first.insert(identity, (id, selected.multiplicity));
-        }
-    }
-    counted.extend(first.into_values());
-    Ok(counted)
-}
-
 fn account_selection(
     scope: &Scope,
     rows: &[RawCastVote],
     eligibility: &FrozenEligibility,
     selected: &[SelectedRaw<'_>],
-    identities: &[Vec<u8>],
 ) -> Result<(SelectionAccounting, Vec<RowDecision>)> {
-    let counted = counted_multiplicities(selected, identities)?;
     let eligible: BTreeMap<_, _> = eligibility
         .voters
         .iter()
@@ -434,12 +404,7 @@ fn account_selection(
                     } else {
                         1
                     },
-                    // What the channel totals count: a repeated ciphertext
-                    // once, as the tally does. The cast count still counts
-                    // every voter who cast.
-                    *counted
-                        .get(row.id.as_str())
-                        .context("selected row lacks a counted multiplicity")?,
+                    multiplicity,
                 )
             }
             SelectionReason::OutsideScope | SelectionReason::SupersededRevote => (0, 0),
@@ -506,19 +471,16 @@ fn account_selection(
                 .context("unselected eligibility multiplicity overflow")?;
         }
     }
-    let selected_input_positions = counted
-        .values()
-        .filter(|multiplicity| **multiplicity > 0)
-        .try_fold(0u64, |total, multiplicity| {
-            let count = match scope.policy {
-                MultiplicityPolicy::Unweighted => 1,
-                MultiplicityPolicy::Delegated => *multiplicity,
-                MultiplicityPolicy::Weighted => u64::from(multiplicity.count_ones()),
-            };
-            total
-                .checked_add(count)
-                .context("selected input position count overflow")
-        })?;
+    let selected_input_positions = selected.iter().try_fold(0u64, |total, selected| {
+        let count = match scope.policy {
+            MultiplicityPolicy::Unweighted => 1,
+            MultiplicityPolicy::Delegated => selected.multiplicity,
+            MultiplicityPolicy::Weighted => u64::from(selected.multiplicity.count_ones()),
+        };
+        total
+            .checked_add(count)
+            .context("selected input position count overflow")
+    })?;
     let stage_cast_count = rows_by_reason.values().try_fold(0u64, |total, count| {
         total
             .checked_add(count.stage_cast_count)
@@ -944,16 +906,8 @@ fn prepare_bundle(
     history: Option<&BTreeMap<CastVoteKey, Vec<String>>>,
 ) -> Result<PreparedBundle> {
     let selected = select_rows(&saved.scope, scope_sha512, raw_rows, eligibility)?;
-    let identities = selected
-        .iter()
-        .map(|selected| {
-            let content = selected.row.content.as_deref().unwrap_or_default();
-            ciphertext_identity(content, saved.scope.contest_id.as_deref())
-                .with_context(|| format!("invalid selected cast vote {}", selected.row.id))
-        })
-        .collect::<Result<Vec<_>>>()?;
     let (selection_accounting, row_decisions) =
-        account_selection(&saved.scope, raw_rows, eligibility, &selected, &identities)?;
+        account_selection(&saved.scope, raw_rows, eligibility, &selected)?;
     let tally_annotations = match mapping {
         Some(mapping) => {
             check_tally_annotations(&saved, mapping, eligibility, &selection_accounting)?
@@ -1331,13 +1285,6 @@ mod tests {
         select_rows(&scope(), "scope-pin", rows, &eligible())
     }
 
-    /// A different ciphertext for every selected row.
-    fn distinct(selected: &[SelectedRaw<'_>]) -> Vec<Vec<u8>> {
-        (0..selected.len())
-            .map(|index| index.to_be_bytes().to_vec())
-            .collect()
-    }
-
     #[test]
     fn latest_valid_precedes_newer_discarded() {
         let rows = vec![
@@ -1495,14 +1442,8 @@ mod tests {
             ],
         };
         let selected = select_rows(&scoped, "scope-pin", &rows, &eligibility).unwrap();
-        let (accounting, decisions) = account_selection(
-            &scoped,
-            &rows,
-            &eligibility,
-            &selected,
-            &distinct(&selected),
-        )
-        .unwrap();
+        let (accounting, decisions) =
+            account_selection(&scoped, &rows, &eligibility, &selected).unwrap();
         assert_eq!(accounting.stage_exclusions.total, 2);
         assert_eq!(accounting.stage_exclusions.discarded, 1);
         assert_eq!(accounting.stage_exclusions.no_eligible_voter, 1);
@@ -1551,14 +1492,7 @@ mod tests {
         eligibility.voters[0].multiplicity = 5;
         let rows = vec![row(1, "voter", CastVoteStatus::Valid, None)];
         let selected = select_rows(&scoped, "scope-pin", &rows, &eligibility).unwrap();
-        let (accounting, _) = account_selection(
-            &scoped,
-            &rows,
-            &eligibility,
-            &selected,
-            &distinct(&selected),
-        )
-        .unwrap();
+        let (accounting, _) = account_selection(&scoped, &rows, &eligibility, &selected).unwrap();
         assert_eq!(accounting.selected_input_positions, 2);
         assert_eq!(
             accounting.rows_by_reason[&SelectionReason::Selected].stage_cast_count,
@@ -1568,69 +1502,6 @@ mod tests {
             accounting.rows_by_reason[&SelectionReason::Selected].stage_channel_participation_count,
             5
         );
-    }
-
-    #[test]
-    fn a_repeated_ciphertext_counts_once_in_the_channel_totals() {
-        // Windmill counts it under its first holder in voter order, with the
-        // smallest multiplicity among its holders; the cast count still counts
-        // every voter.
-        let mut scoped = scope();
-        scoped.policy = MultiplicityPolicy::Delegated;
-        let mut kiosk = row(2, "second-voter", CastVoteStatus::Valid, None);
-        kiosk.annotations = serde_json::json!({"voting_channel":"KIOSK"});
-        let rows = vec![row(1, "first-voter", CastVoteStatus::Valid, None), kiosk];
-        let eligibility = FrozenEligibility {
-            format_version: 1,
-            scope_sha512: "scope-pin".into(),
-            voters: vec![
-                EligibleVoter {
-                    voter_id: "first-voter".into(),
-                    multiplicity: 3,
-                },
-                EligibleVoter {
-                    voter_id: "second-voter".into(),
-                    multiplicity: 1,
-                },
-            ],
-        };
-        let selected = select_rows(&scoped, "scope-pin", &rows, &eligibility).unwrap();
-        let shared = vec![b"gr".to_vec(); 2];
-        let (accounting, decisions) =
-            account_selection(&scoped, &rows, &eligibility, &selected, &shared).unwrap();
-        assert_eq!(
-            accounting.stage_votes_by_channel,
-            Some(VotesByChannel::from([(
-                ParticipationChannel::from("ONLINE".to_owned()),
-                1
-            )]))
-        );
-        assert_eq!(accounting.stage_cast_count, 4);
-        assert_eq!(accounting.selected_input_positions, 1);
-        assert_eq!(
-            decisions
-                .iter()
-                .map(|decision| decision.stage_channel_participation_count)
-                .collect::<Vec<_>>(),
-            vec![1, 0]
-        );
-
-        let (accounting, _) = account_selection(
-            &scoped,
-            &rows,
-            &eligibility,
-            &selected,
-            &distinct(&selected),
-        )
-        .unwrap();
-        assert_eq!(
-            accounting.stage_votes_by_channel,
-            Some(VotesByChannel::from([
-                (ParticipationChannel::from("ONLINE".to_owned()), 3),
-                (ParticipationChannel::from("KIOSK".to_owned()), 1),
-            ]))
-        );
-        assert_eq!(accounting.selected_input_positions, 4);
     }
 
     #[test]

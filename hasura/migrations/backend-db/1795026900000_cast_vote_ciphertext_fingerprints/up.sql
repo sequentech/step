@@ -9,8 +9,7 @@ SET LOCAL lock_timeout = '5s';
 -- One fingerprint per contest ciphertext of the ballot: the SHA-512 of its
 -- strand-serialized gr, base64 without padding. Rows cast before this
 -- column existed, or inserted without it, keep it NULL and the trigger below
--- doesn't see them; the tally still counts a repeated ciphertext once per area
--- and contest.
+-- doesn't see them: a copy of one of them is accepted and counted, as before.
 ALTER TABLE sequent_backend.cast_vote
   ADD COLUMN IF NOT EXISTS ciphertext_fingerprints text[];
 
