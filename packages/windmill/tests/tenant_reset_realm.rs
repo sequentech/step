@@ -16,7 +16,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use windmill::services::tenant_reset::realm::{
-    capture_realm, check_caller, event_realms, orphan_event_realms, restore_realm, RealmBaseline,
+    capture_realm, check_caller, event_realms, orphan_event_realms, restore_realm, BaselineGroup,
+    RealmBaseline, RealmTarget,
 };
 use windmill::tasks::migrate_realm_permissions::TEMPLATE_GROUP_GRANTS;
 
@@ -757,9 +758,15 @@ async fn a_restore_puts_the_realm_back_and_keeps_the_admin() {
     check_caller(&client, REALM, &baseline, &admin)
         .await
         .unwrap();
-    let summary = restore_realm(&client, REALM, Some(&baseline), &admin, None)
-        .await
-        .unwrap();
+    let summary = restore_realm(
+        &client,
+        REALM,
+        RealmTarget::Recorded(&baseline),
+        &admin,
+        None,
+    )
+    .await
+    .unwrap();
 
     assert_eq!(summary.users_deleted, vec!["bob".to_string()]);
     assert_eq!(summary.users_recreated, vec!["carol".to_string()]);
@@ -804,9 +811,15 @@ async fn a_restore_puts_the_realm_back_and_keeps_the_admin() {
     assert_eq!(light.realm_roles, wanted);
 
     // Restoring again changes nothing.
-    let again = restore_realm(&client, REALM, Some(&baseline), &admin, None)
-        .await
-        .unwrap();
+    let again = restore_realm(
+        &client,
+        REALM,
+        RealmTarget::Recorded(&baseline),
+        &admin,
+        None,
+    )
+    .await
+    .unwrap();
     assert!(again.users_deleted.is_empty() && again.users_recreated.is_empty());
     assert!(again.groups_deleted.is_empty() && again.groups_created.is_empty());
     assert_eq!(capture_realm(&client, REALM).await.unwrap(), after);
@@ -820,14 +833,93 @@ async fn without_a_record_a_restore_deletes_only_newer_users() {
     let keycloak = FakeKeycloak::start(realm);
     let admin = keycloak.realm().user_id("admin");
 
-    let summary = restore_realm(&keycloak.client(), REALM, None, &admin, Some(since))
-        .await
-        .unwrap();
+    let summary = restore_realm(
+        &keycloak.client(),
+        REALM,
+        RealmTarget::Unknown,
+        &admin,
+        Some(since),
+    )
+    .await
+    .unwrap();
 
     assert_eq!(summary.users_deleted, vec!["bob".to_string()]);
     assert_eq!(summary.sessions_ended, 2);
     assert!(summary.groups_deleted.is_empty());
     assert_eq!(keycloak.realm().users.len(), 4);
+}
+
+/// A tenant with no baseline gets a new tenant's groups and texts; of its
+/// users, only those created after the first import go, and the others keep
+/// their fields.
+#[tokio::test]
+async fn without_a_record_a_restore_gives_a_new_tenants_groups_and_texts() {
+    let mut realm = installed();
+    let since = realm.clock + 1;
+    imported(&mut realm);
+    let keycloak = FakeKeycloak::start(realm);
+    let client = keycloak.client();
+    let admin = keycloak.realm().user_id("admin");
+    let alice = keycloak.realm().user_id("alice");
+    let new_tenant = RealmBaseline {
+        display_name: Some("acme".into()),
+        display_name_html: None,
+        localization: BTreeMap::from([(
+            "en".to_string(),
+            BTreeMap::from([("welcome".to_string(), "Welcome".to_string())]),
+        )]),
+        groups: ["/admin", "/admin-light"]
+            .iter()
+            .map(|path| BaselineGroup {
+                path: path.to_string(),
+                realm_roles: vec!["voter".into()],
+                client_roles: Some(BTreeMap::new()),
+            })
+            .collect(),
+        users: vec![],
+    };
+    let user = |b: &RealmBaseline, id: &str| b.users.iter().find(|u| u.id == id).cloned();
+    let before = capture_realm(&client, REALM).await.unwrap();
+
+    check_caller(&client, REALM, &new_tenant, &admin)
+        .await
+        .unwrap();
+    let summary = restore_realm(
+        &client,
+        REALM,
+        RealmTarget::New(&new_tenant),
+        &admin,
+        Some(since),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(summary.users_deleted, vec!["bob".to_string()]);
+    assert!(summary.users_recreated.is_empty());
+    assert_eq!(summary.users_restored, 0);
+    assert_eq!(
+        summary.groups_deleted.iter().collect::<BTreeSet<_>>(),
+        BTreeSet::from([&"/imported".to_string(), &"/trustee".to_string()])
+    );
+    let after = capture_realm(&client, REALM).await.unwrap();
+    assert_eq!(after.display_name.as_deref(), Some("acme"));
+    assert_eq!(after.localization, new_tenant.localization);
+    assert_eq!(
+        after
+            .groups
+            .iter()
+            .map(|g| g.path.as_str())
+            .collect::<Vec<_>>(),
+        ["/admin", "/admin-light"]
+    );
+    // Alice keeps what she had but the groups that went.
+    let (was, is) = (
+        user(&before, &alice).unwrap(),
+        user(&after, &alice).unwrap(),
+    );
+    assert_eq!(is.fields, was.fields);
+    assert_eq!(is.realm_roles, was.realm_roles);
+    assert!(is.groups.is_empty());
 }
 
 #[tokio::test]
@@ -847,9 +939,15 @@ async fn a_recorded_user_that_cannot_be_recreated_fails_the_restore() {
             .insert("username".into(), json!("carol"));
     }
 
-    let error = restore_realm(&client, REALM, Some(&baseline), &admin, None)
-        .await
-        .unwrap_err();
+    let error = restore_realm(
+        &client,
+        REALM,
+        RealmTarget::Recorded(&baseline),
+        &admin,
+        None,
+    )
+    .await
+    .unwrap_err();
     assert!(
         error
             .to_string()

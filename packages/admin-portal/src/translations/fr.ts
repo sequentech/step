@@ -83,8 +83,8 @@ const frenchTranslation: TranslationType = {
                     "La réinitialisation ramène ce locataire à son état d’avant le premier paquet de configuration : ses événements électoraux, électeurs, paramètres importés, comptes du personnel et les fichiers qu’ils utilisent sont supprimés, afin de pouvoir importer à nouveau le paquet et sa liste de signataires. Le journal propre du locataire et la trace de cette réinitialisation sont conservés.",
                 unfinished:
                     "Une réinitialisation de ce locataire ne s’est pas terminée. Le locataire n’accepte aucune modification tant qu’elle n’est pas terminée : relancez-la pour la terminer.",
-                noBaselineHint:
-                    "La réinitialisation est disponible pour les locataires qui n’avaient aucun événement électoral lors du téléversement de leur premier paquet de configuration, après l’introduction de cette fonction.",
+                noBaseline:
+                    "L’état antérieur à l’import de ce locataire n’a pas été enregistré : son premier paquet de configuration a été importé avant l’existence des réinitialisations, ou il avait déjà un événement électoral à ce moment-là. Une réinitialisation le ramène à l’état d’un locataire nouvellement créé.",
                 open: "Réinitialiser le locataire…",
                 finish: "Terminer la réinitialisation…",
                 dialogTitle: "Réinitialiser le locataire",
@@ -102,11 +102,22 @@ const frenchTranslation: TranslationType = {
                 willDelete:
                     "Cela supprime {{events}} événement(s) électoral(aux) et {{rows}} enregistrement(s), avec leurs électeurs, bulletins, journaux, fichiers et domaines de connexion. C’est irréversible.",
                 keeps: "Conservés : le locataire lui-même, son journal, sa configuration de signature et les comptes du personnel et paramètres qu’il avait avant son premier paquet de configuration.",
-                freshLogin:
-                    "Reconnectez-vous pour confirmer votre identité avant de réinitialiser.",
-                signIn: "Se reconnecter",
+                keepsNewTenant:
+                    "Conservés : le locataire lui-même, son journal, sa configuration de signature et les comptes du personnel créés avant son premier paquet de configuration. Ses paramètres, son apparence, ses groupes et textes de connexion reviennent à ceux d’un nouveau locataire.",
+                gold: "La réinitialisation demande une vérification Gold : vous confirmez avec votre second facteur (code de l’application d’authentification ou clé d’accès). À votre retour, la réinitialisation démarre si elle est toujours autorisée.",
+                goldIncomplete:
+                    "La vérification Gold n’a pas abouti, rien n’a donc été réinitialisé. Vérifiez à nouveau avec Gold pour réinitialiser.",
+                confirmWithGold: "Vérifier avec Gold et réinitialiser",
                 erasePhrase:
                     "Des bulletins ont été déposés ou scellés. Pour les effacer aussi, saisissez {{phrase}}",
+                otherTenants:
+                    "Ceci est le locataire d’administration. Les autres locataires sont conservés tels quels et continuent de fonctionner. Pour en supprimer certains avec cette réinitialisation, avec tout leur contenu, cochez-les :",
+                deleteTenant:
+                    "Supprimer {{slug}} : {{events}} événement(s) électoral(aux), {{rows}} enregistrement(s) stocké(s)",
+                tenantRefusals: "Ne peut pas être supprimé maintenant : {{reasons}}",
+                deletesTenants:
+                    "La réinitialisation supprime aussi {{count}} locataire(s), avec tout leur contenu. C’est irréversible.",
+                deleteTenantLabel: "Saisissez {{slug}} pour supprimer ce locataire",
                 confirmLabel: "Saisissez {{slug}} pour confirmer",
                 confirm: "Réinitialiser le locataire",
                 cancel: "Annuler",
@@ -114,10 +125,9 @@ const frenchTranslation: TranslationType = {
                 noTask: "Le serveur n’a pas renvoyé la tâche de réinitialisation.",
                 refusal: {
                     disabled: "Les réinitialisations sont désactivées dans ce déploiement.",
-                    super_admin_tenant:
-                        "Le locataire d’administration ne peut pas être réinitialisé tant que d’autres locataires existent.",
-                    no_baseline:
-                        "L’état antérieur à l’import de ce locataire n’a pas été enregistré : son premier paquet de configuration a été importé avant l’existence des réinitialisations, ou il avait déjà un événement électoral à ce moment-là.",
+                    other_tenant: "Locataire {{tenant}} : {{reason}}",
+                    operator_provisioned:
+                        "L’opérateur du déploiement l’a configuré ({{tables}}), il ne peut donc pas être supprimé.",
                     nothing_to_reset: "Rien n’a encore été importé dans ce locataire.",
                     task_running: "Attendez la fin de la tâche en cours : {{name}}.",
                     voting_open: "Le vote est ouvert dans {{event}}. Fermez-le d’abord.",
@@ -126,6 +136,8 @@ const frenchTranslation: TranslationType = {
                         "Des bulletins ont été déposés ({{cast}}) ou scellés ({{sealed}}). Ce déploiement ne permet pas de les effacer.",
                     ballots_overridable:
                         "Des bulletins ont été déposés ({{cast}}) ou scellés ({{sealed}}). Saisissez la phrase ci-dessous pour les effacer aussi.",
+                    ballots_unknown:
+                        "Ses bulletins ne peuvent pas être comptés pour le moment : on ne sait donc pas ce que sa suppression effacerait. Réessayez plus tard.",
                 },
             },
         },
