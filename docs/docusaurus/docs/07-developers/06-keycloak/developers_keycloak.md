@@ -423,6 +423,19 @@ regressions. The source-only configuration regression runs with
 `python3 scripts/test_tenant_bootstrap_configuration.py` against an isolated tree
 with synthetic accounts and credentials.
 
+## Manual verification links
+
+Windmill requests manual verification QR links from Keycloak over
+`KEYCLOAK_URL` and accepts only links on its `KEYCLOAK_PUBLIC_URL` (or
+`KEYCLOAK_URL` when unset), including any `/auth` prefix. Keycloak builds the
+link and the token issuer from its frontend URL (`KC_HOSTNAME` or the realm
+frontend URL). When Keycloak's hostname is dynamic and Windmill reaches it on
+an internal URL, set the optional Keycloak server environment variable
+`MANUAL_VERIFICATION_KEYCLOAK_PUBLIC_URL` to the same value as Windmill's
+`KEYCLOAK_PUBLIC_URL`. It is used only for these links and must be an HTTP(S)
+base URL without credentials, query or fragment; an invalid value makes
+issuance fail.
+
 ## Harvest request authentication
 
 Harvest verifies bearer-token signatures, expiry and issuer before trusting

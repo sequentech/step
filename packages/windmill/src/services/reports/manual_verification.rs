@@ -276,8 +276,9 @@ fn manual_verification_login_url(
 /// frontend (`KEYCLOAK_PUBLIC_URL`), falling back to `KEYCLOAK_URL` only for
 /// single-origin deployments that leave it unset. Path prefixes such as
 /// `/auth` on offline hosts are kept. Keycloak builds the issued link from its
-/// own frontend (`KC_HOSTNAME`, or the realm `frontendUrl` attribute), so that
-/// must name the same origin and prefix, or issuance fails closed.
+/// own frontend (`KC_HOSTNAME`, or the realm `frontendUrl` attribute) or, when
+/// set, its `MANUAL_VERIFICATION_KEYCLOAK_PUBLIC_URL`, so that must name the
+/// same origin and prefix, or issuance fails closed.
 fn manual_verification_action_token_url(
     keycloak_internal: &str,
     keycloak_public: Option<&str>,

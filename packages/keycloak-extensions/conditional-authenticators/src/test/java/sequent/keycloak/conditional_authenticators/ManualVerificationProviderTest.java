@@ -161,6 +161,84 @@ class ManualVerificationProviderTest {
   }
 
   @Test
+  void configuredPublicUrlBindsTokenAndLinkWhenIssuerIsReachedInternally() {
+    // Synthetic split topology: the caller reaches Keycloak on an internal
+    // URL and Keycloak's hostname is dynamic, so its frontend is internal.
+    KeycloakUriInfo internal = mock(KeycloakUriInfo.class);
+    when(context.getUri()).thenReturn(internal);
+    when(internal.getBaseUri()).thenReturn(URI.create("http://keycloak.internal:8080/"));
+    when(internal.getBaseUriBuilder())
+        .thenAnswer(
+            unused -> jakarta.ws.rs.core.UriBuilder.fromUri("http://keycloak.internal:8080/"));
+    org.keycloak.models.UserModel voter = mock(org.keycloak.models.UserModel.class);
+    org.keycloak.models.TokenManager tokens = mock(org.keycloak.models.TokenManager.class);
+    when(users.getUserById(realm, "voter")).thenReturn(voter);
+    when(voter.getId()).thenReturn("voter");
+    when(client.getClientId()).thenReturn("voting-portal");
+    when(session.tokens()).thenReturn(tokens);
+    when(tokens.encode(any())).thenReturn("signed-action-token");
+
+    var response =
+        authorized(true, (t, b) -> true, " https://id.example/auth ")
+            .generateLink("voter", "https://vote.example/login", null, null);
+
+    assertEquals(200, response.getStatus());
+    var captured = org.mockito.ArgumentCaptor.forClass(ManualVerificationToken.class);
+    verify(tokens).encode(captured.capture());
+    assertEquals("https://id.example/auth/realms/" + EVENT_REALM, captured.getValue().getIssuer());
+    @SuppressWarnings("unchecked")
+    var link = ((java.util.Map<String, String>) response.getEntity()).get("link");
+    assertEquals(
+        "https://id.example/auth/realms/"
+            + EVENT_REALM
+            + "/login-actions/action-token?key=signed-action-token",
+        link);
+  }
+
+  @Test
+  void blankPublicUrlKeepsKeycloakFrontend() {
+    assertEquals(
+        404,
+        authorized(true, (t, b) -> true, "  ")
+            .generateLink("missing", null, null, null)
+            .getStatus());
+  }
+
+  @Test
+  void publicUrlIsNormalizedToABaseUri() {
+    assertEquals(
+        URI.create("https://id.example/auth/"),
+        ManualVerificationProvider.publicBaseUri("https://id.example/auth/"));
+    assertEquals(
+        URI.create("https://id.example/"),
+        ManualVerificationProvider.publicBaseUri("https://id.example"));
+  }
+
+  @Test
+  void invalidPublicUrlFailsClosedBeforeLookupOrMint() {
+    for (String invalid :
+        Set.of(
+            "id.example/auth",
+            "/auth",
+            "ftp://id.example/",
+            "https://user:secret@id.example/",
+            "https://id.example/?next=x",
+            "https://id.example/#x",
+            "https://id.example/auth/../admin",
+            "https:///auth",
+            "https://id.example/a b")) {
+      assertThrows(
+          InternalServerErrorException.class,
+          () ->
+              authorized(true, (t, b) -> true, invalid)
+                  .generateLink("voter", "https://vote.example/login", null, null),
+          invalid);
+    }
+    verifyNoInteractions(users);
+    verify(session, never()).tokens();
+  }
+
+  @Test
   void manageUsersAloneCannotMintWhenAuthorityRequiresSignatures() {
     org.keycloak.models.UserModel voter = mock(org.keycloak.models.UserModel.class);
     when(users.getUserById(realm, "voter")).thenReturn(voter);
@@ -177,7 +255,12 @@ class ManualVerificationProviderTest {
 
   private ManualVerificationProvider authorized(
       boolean canManage, ManualVerificationAuthority.Check authority) {
-    return new ManualVerificationProvider(session, authority) {
+    return authorized(canManage, authority, null);
+  }
+
+  private ManualVerificationProvider authorized(
+      boolean canManage, ManualVerificationAuthority.Check authority, String publicUrl) {
+    return new ManualVerificationProvider(session, authority, publicUrl) {
       @Override
       public void setup() {
         permissions = mock(AdminPermissionEvaluator.class);
