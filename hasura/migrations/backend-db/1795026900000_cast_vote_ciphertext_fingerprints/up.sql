@@ -6,8 +6,22 @@
 ALTER TABLE sequent_backend.cast_vote
   ADD COLUMN IF NOT EXISTS ciphertext_fingerprints text[];
 
+-- Built here, the index keeps the table locked against reads and casts until
+-- the migration commits. On populated deployments, prebuild it with
+-- scripts/postgres/cast_vote_ciphertext_fingerprints_index.sql; IF NOT EXISTS
+-- then reuses it.
 CREATE INDEX IF NOT EXISTS cast_vote_ciphertext_fingerprints_idx
 ON sequent_backend.cast_vote USING gin (ciphertext_fingerprints);
+
+-- An interrupted concurrent build leaves an unusable index under the same name.
+DO $$
+BEGIN
+  IF NOT (SELECT indisvalid FROM pg_index
+          WHERE indexrelid = 'sequent_backend.cast_vote_ciphertext_fingerprints_idx'::regclass) THEN
+    RAISE EXCEPTION 'cast_vote_ciphertext_fingerprints_idx is invalid; drop it concurrently and rebuild before retrying';
+  END IF;
+END;
+$$;
 
 -- A ciphertext belongs to the voter who cast it first in the election event.
 CREATE OR REPLACE FUNCTION check_ciphertext_not_cast_by_other_voter()
