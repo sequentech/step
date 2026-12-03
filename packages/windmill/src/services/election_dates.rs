@@ -499,8 +499,7 @@ pub async fn save_schedule(
                     .await?;
                     let other_times: Vec<_> =
                         others.iter().filter_map(pending_lockdown_time).collect();
-                    if let Some(refusal) =
-                        lockdown_order_refusal(event_processor, at, &other_times)
+                    if let Some(refusal) = lockdown_order_refusal(event_processor, at, &other_times)
                     {
                         return Err(invalid(refusal));
                     }
