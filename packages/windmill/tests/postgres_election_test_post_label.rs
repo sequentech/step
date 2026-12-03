@@ -10,6 +10,7 @@ mod schema;
 
 use deadpool_postgres::Transaction;
 use serde_json::{json, Value};
+use tokio_postgres::error::SqlState;
 use tokio_postgres::types::ToSql;
 use uuid::Uuid;
 
@@ -45,12 +46,7 @@ async fn post_with_twin(tx: &Transaction<'_>, twin_label: &str) -> Uuid {
     let twin = Uuid::new_v4();
     let elections: [(Uuid, &str, &str, Value); 2] = [
         (official, "BKK", "BANGKOK", json!({})),
-        (
-            twin,
-            "BKK-TEST",
-            twin_label,
-            json!({"test_copy_of": official.to_string()}),
-        ),
+        (twin, "BKK-TEST", twin_label, json!({"test_copy_of": official.to_string()})),
     ];
     for (election, external_id, label, annotations) in elections {
         execute(
@@ -86,9 +82,7 @@ async fn a_twin_with_its_posts_label_passes_the_check() {
     let mut client = schema::pool().await.get().await.unwrap();
     let tx = client.transaction().await.unwrap();
     post_with_twin(&tx, "BANGKOK").await;
-    tx.batch_execute("SET CONSTRAINTS ALL IMMEDIATE")
-        .await
-        .unwrap();
+    tx.batch_execute("SET CONSTRAINTS ALL IMMEDIATE").await.unwrap();
     tx.rollback().await.unwrap();
 }
 
@@ -102,15 +96,8 @@ async fn a_twin_with_a_separate_test_label_is_refused_by_external_id() {
         .await
         .unwrap_err();
     let db = error.as_db_error().expect("a database error");
-    assert_eq!(
-        db.code(),
-        &tokio_postgres::error::SqlState::CHECK_VIOLATION,
-        "{db:?}"
-    );
-    assert!(
-        db.message()
-            .starts_with("the TEST election 'BKK-TEST' carries permission label 'BANGKOK-TEST', but its Post's label is 'BANGKOK'"),
-        "{}",
-        db.message()
-    );
+    assert_eq!(db.code(), &SqlState::CHECK_VIOLATION, "{db:?}");
+    let expected = "the TEST election 'BKK-TEST' carries permission label 'BANGKOK-TEST', \
+                    but its Post's label is 'BANGKOK'";
+    assert!(db.message().starts_with(expected), "{}", db.message());
 }
