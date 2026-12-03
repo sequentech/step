@@ -222,20 +222,10 @@ HTTP status, code and outcome. Request bodies, URLs and voters are not logged.
 ## Writing a plugin
 
 A plugin is a component of the `notifier-plugin` world in
-`packages/notifier/wit/notifier.wit`. It exports five functions:
-
-| Export | Called | Returns |
-|---|---|---|
-| `name` | When the plugin is loaded. | The name bindings refer to. |
-| `notification-key(event, config)` | For every event of a bound election event. | A key to notify, or nothing. |
-| `build-request(notification-id, event, config)` | For every attempt. | Method, URL, headers, body and timeout. |
-| `classify-response(response)` | After every answered attempt. | `delivered`, `retry` or `failed`. |
-| `build-reconciliation(notifications, config)` | By `notifier reconcile`. | The document's bytes. |
-
-It imports one function, `jws-sign(payload, typ)`, which returns a compact JWS
-of a JSON object signed with the binding's active key. The notifier sets `alg`
-and `kid`. A plugin has no network, file, environment or database access, and
-a call that runs longer than five seconds is interrupted.
+`packages/notifier/wit/notifier.wit`. It decides which events produce a
+notification, builds each request and reads each answer; the notifier signs
+for it. [Writing a notifier plugin](./16-writing-a-notifier-plugin.md) builds one
+step by step.
 
 `packages/plugins/notifier-example` is a complete plugin: it notifies once
 per voter, when `all_ballots_cast` is true. Build it with
