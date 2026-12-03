@@ -18,5 +18,6 @@ pub mod metrics;
 pub mod plugin;
 pub mod reconcile;
 pub mod registry;
+pub mod secrets;
 pub mod store;
 pub mod wasm;

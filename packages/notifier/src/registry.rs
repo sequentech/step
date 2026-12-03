@@ -7,6 +7,7 @@
 use crate::config::NotifierConfig;
 use crate::keys::KeyRing;
 use crate::plugin::NotifierPlugin;
+use crate::secrets::SecretStore;
 use anyhow::{anyhow, Result};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -31,7 +32,11 @@ impl Registry {
     /// Joins the configuration with the loaded plugins. A binding that names
     /// a plugin that is not loaded is an error: its events would be consumed
     /// and produce nothing.
-    pub fn new(config: &NotifierConfig, plugins: Vec<Arc<dyn NotifierPlugin>>) -> Result<Self> {
+    pub async fn new(
+        config: &NotifierConfig,
+        plugins: Vec<Arc<dyn NotifierPlugin>>,
+        secrets: &SecretStore,
+    ) -> Result<Self> {
         let mut registry = Self::default();
         for binding in &config.bindings {
             let plugin = plugins
@@ -43,7 +48,7 @@ impl Registry {
                 Bound {
                     plugin: plugin.clone(),
                     config: binding.config.to_string(),
-                    keys: Arc::new(KeyRing::load(&binding.keys)?),
+                    keys: Arc::new(KeyRing::load(&binding.keys, secrets).await?),
                     retry_window: Duration::from_secs(binding.retry_window_secs),
                 },
             );

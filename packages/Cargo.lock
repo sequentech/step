@@ -6094,6 +6094,7 @@ dependencies = [
  "uuid",
  "wasmtime",
  "wasmtime-wasi",
+ "windmill",
 ]
 
 [[package]]

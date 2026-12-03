@@ -93,6 +93,10 @@ impl Store {
         Ok(Self::new(pool))
     }
 
+    pub fn pool(&self) -> Pool {
+        self.pool.clone()
+    }
+
     async fn client(&self) -> Result<Client> {
         self.pool.get().await.context("Error getting DB pool")
     }

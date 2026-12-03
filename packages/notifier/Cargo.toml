@@ -32,4 +32,5 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 wasmtime = "44.0.3"
+windmill = { path = "../windmill" }
 wasmtime-wasi = "44.0.3"

@@ -141,8 +141,8 @@ Windmill's plugin manager reads, so a deployment can keep its plugins private.
 
 ### Keys
 
-Private keys are PKCS#8 PEM files, `RS256` (RSA) or `ES256` (P-256). They stay
-in the notifier. A plugin asks the notifier to sign and never sees a key.
+Private keys are PKCS#8 in PEM, `RS256` (RSA) or `ES256` (P-256). They stay in
+the notifier. A plugin asks the notifier to sign and never sees a key.
 
 The newest key whose `active_from` has passed signs. To rotate, add the new
 key with a future `active_from`, hand its public key to the receiving side,
@@ -152,6 +152,46 @@ its `kid` and SHA-256 fingerprint:
 ```bash
 notifier --config bindings.json keys
 ```
+
+A key has exactly one source:
+
+| Field | The private key is |
+|---|---|
+| `private_key_file` | A file, for example one mounted from a Kubernetes secret. |
+| `private_key_secret` | A secret of the platform: a row of `sequent_backend.secret`, encrypted with the master secret. |
+
+For keys in the platform's secrets the notifier needs the same secrets backend
+settings as Windmill and Harvest (`SECRETS_BACKEND` and its variables, such as
+`MASTER_SECRET`, `AWS_SM_KEY_PREFIX` or `VAULT_SERVER_URL`), and `keys` needs
+`NOTIFIER_DATABASE_URL`.
+
+`generate-key` creates a key, stores it in the platform's secrets and prints
+its entry for the bindings file with its public key. The private key is never
+printed or written to disk, and an existing key is never replaced:
+
+```bash
+notifier --config bindings.json generate-key \
+  --tenant-id 90505c8a-23a9-4cdf-a26b-4e19f6a097d5 \
+  --election-event-id 5b0c5f0e-3d0c-4d5e-9d5c-0d8a3c1f2b6a \
+  --plugin notifier-example --kid 2026-02 --alg ES256 \
+  --active-from 2026-02-01T00:00:00Z
+```
+
+```json
+{
+  "kid": "2026-02",
+  "alg": "ES256",
+  "active_from": "2026-02-01T00:00:00Z",
+  "private_key_secret": {
+    "tenant_id": "90505c8a-23a9-4cdf-a26b-4e19f6a097d5",
+    "election_event_id": "5b0c5f0e-3d0c-4d5e-9d5c-0d8a3c1f2b6a",
+    "key": "notifier_signing_key-<tenant>-<election event>-notifier-example-2026-02"
+  }
+}
+```
+
+RSA keys are generated with 3,072 bits. Keys are read when the notifier
+starts, so restart it after changing the bindings file.
 
 ### Reconciliation
 
@@ -218,6 +258,9 @@ CAST_VOTE_TEST_DATABASE_URL=… ELECTORAL_LOG_TEST_AMQP_URL=… cargo test -p wi
 # Notifier: queue to mock endpoint (PostgreSQL, RabbitMQ)
 NOTIFIER_TEST_DATABASE_URL=… NOTIFIER_TEST_AMQP_URL=… cargo test -p notifier \
   --test integration -- --include-ignored --test-threads=1
+
+# Notifier: signing keys in the platform's secrets (PostgreSQL)
+NOTIFIER_TEST_DATABASE_URL=… cargo test -p notifier --test secrets -- --include-ignored
 
 # Notifier: the WASM host with the example plugin's component
 NOTIFIER_TEST_PLUGIN_WASM=…/notifier_example.wasm cargo test -p notifier \

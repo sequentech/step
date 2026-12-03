@@ -3,13 +3,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use anyhow::{Context, Result};
+use aws_lc_rs::rsa::KeySize;
+use chrono::{DateTime, Utc};
 use clap::{Parser, Subcommand};
 use notifier::config::NotifierConfig;
 use notifier::delivery::{http_client, Deliverer};
-use notifier::keys::KeyRing;
+use notifier::keys::{generate_private_key, KeyAlgorithm, KeyRing, SecretRef};
 use notifier::metrics::Metrics;
 use notifier::plugin::NotifierPlugin;
 use notifier::registry::Registry;
+use notifier::secrets::SecretStore;
 use notifier::store::Store;
 use notifier::{consumer, metrics, reconcile, wasm};
 use std::net::SocketAddr;
@@ -58,7 +61,31 @@ enum Command {
         concurrency: usize,
     },
     /// Print the public key of every configured signing key, as JSON.
-    Keys,
+    Keys {
+        /// Needed only when a key is kept in the platform's secrets.
+        #[arg(long, env = "NOTIFIER_DATABASE_URL", hide_env_values = true)]
+        database_url: Option<String>,
+    },
+    /// Generate a signing key, store it in the platform's secrets and print
+    /// its entry for the configuration file and its public key, as JSON.
+    GenerateKey {
+        #[arg(long, env = "NOTIFIER_DATABASE_URL", hide_env_values = true)]
+        database_url: String,
+        #[arg(long)]
+        tenant_id: Uuid,
+        #[arg(long)]
+        election_event_id: Uuid,
+        /// The plugin the key is for.
+        #[arg(long)]
+        plugin: String,
+        #[arg(long)]
+        kid: String,
+        #[arg(long)]
+        alg: KeyAlgorithm,
+        /// When the key starts signing.
+        #[arg(long)]
+        active_from: DateTime<Utc>,
+    },
     /// Write a plugin's reconciliation document for an election event.
     Reconcile {
         #[command(flatten)]
@@ -72,21 +99,27 @@ enum Command {
     },
 }
 
-fn load(config: &NotifierConfig, plugins: &Plugins) -> Result<(Arc<Registry>, Store)> {
+async fn load(config: &NotifierConfig, plugins: &Plugins) -> Result<(Arc<Registry>, Store)> {
     let engine = wasm::engine()?;
     let loaded = wasm::load_directory(&engine, &plugins.plugins_dir)?
         .into_iter()
         .map(|plugin| Arc::new(plugin) as Arc<dyn NotifierPlugin>)
         .collect();
+    let store = Store::connect(&plugins.database_url)?;
+    let secrets = SecretStore::new(store.pool());
     Ok((
-        Arc::new(Registry::new(config, loaded)?),
-        Store::connect(&plugins.database_url)?,
+        Arc::new(Registry::new(config, loaded, &secrets).await?),
+        store,
     ))
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    tracing_subscriber::fmt().json().init();
+    // Logs go to standard error: `keys` and `generate-key` print JSON.
+    tracing_subscriber::fmt()
+        .json()
+        .with_writer(std::io::stderr)
+        .init();
     let cli = Cli::parse();
     let config = NotifierConfig::read(&cli.config)?;
     match cli.command {
@@ -98,7 +131,7 @@ async fn main() -> Result<()> {
             prefetch,
             concurrency,
         } => {
-            let (registry, store) = load(&config, &plugins)?;
+            let (registry, store) = load(&config, &plugins).await?;
             let metrics = Arc::new(Metrics::default());
             let wake = Arc::new(Notify::new());
             let deliverer = Deliverer {
@@ -118,16 +151,50 @@ async fn main() -> Result<()> {
                 result = metrics::serve(metrics_addr, metrics, store) => result,
             }
         }
-        Command::Keys => {
+        Command::Keys { database_url } => {
+            let secrets = match database_url {
+                Some(url) => SecretStore::new(Store::connect(&url)?.pool()),
+                None => SecretStore::unavailable(),
+            };
             let mut bindings = Vec::new();
             for binding in &config.bindings {
                 bindings.push(serde_json::json!({
                     "plugin": binding.plugin,
                     "election_event_ids": binding.election_event_ids,
-                    "keys": KeyRing::load(&binding.keys)?.public_keys(),
+                    "keys": KeyRing::load(&binding.keys, &secrets).await?.public_keys(),
                 }));
             }
             println!("{}", serde_json::to_string_pretty(&bindings)?);
+            Ok(())
+        }
+        Command::GenerateKey {
+            database_url,
+            tenant_id,
+            election_event_id,
+            plugin,
+            kid,
+            alg,
+            active_from,
+        } => {
+            let private_key = generate_private_key(alg, KeySize::Rsa3072)?;
+            let mut ring = KeyRing::default();
+            ring.add(&kid, alg, active_from, &private_key)?;
+            let secret = SecretRef::for_key(tenant_id, election_event_id, &plugin, &kid);
+            SecretStore::new(Store::connect(&database_url)?.pool())
+                .save(&secret, &private_key)
+                .await?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "key": {
+                        "kid": kid,
+                        "alg": alg,
+                        "active_from": active_from,
+                        "private_key_secret": secret,
+                    },
+                    "public_key": ring.public_keys(),
+                }))?
+            );
             Ok(())
         }
         Command::Reconcile {
@@ -136,7 +203,7 @@ async fn main() -> Result<()> {
             election_event_id,
             output,
         } => {
-            let (registry, store) = load(&config, &plugins)?;
+            let (registry, store) = load(&config, &plugins).await?;
             let document =
                 reconcile::reconcile(&store, &registry, &plugin, &election_event_id).await?;
             std::fs::write(&output, document)
