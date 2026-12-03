@@ -6760,10 +6760,22 @@ fn a_flagged_row_may_carry_a_generated_identity_with_its_posts_embassy() {
 fn a_flagged_rows_identity_is_refused_rather_than_guessed() {
     let refusals: Vec<(Row, &str)> = vec![
         // dateOfBirth is a real date written strictly YYYY-MM-DD.
-        (ert_row(0, vec![("dateOfBirth", json!("2000-1-01"))]), "dateOfBirth"),
-        (ert_row(0, vec![("dateOfBirth", json!("2000-02-30"))]), "dateOfBirth"),
-        (ert_row(0, vec![("dateOfBirth", json!("01/02/2000"))]), "dateOfBirth"),
-        (ert_row(0, vec![("dateOfBirth", json!("20000102"))]), "dateOfBirth"),
+        (
+            ert_row(0, vec![("dateOfBirth", json!("2000-1-01"))]),
+            "dateOfBirth",
+        ),
+        (
+            ert_row(0, vec![("dateOfBirth", json!("2000-02-30"))]),
+            "dateOfBirth",
+        ),
+        (
+            ert_row(0, vec![("dateOfBirth", json!("01/02/2000"))]),
+            "dateOfBirth",
+        ),
+        (
+            ert_row(0, vec![("dateOfBirth", json!("20000102"))]),
+            "dateOfBirth",
+        ),
         (
             ert_row(
                 0,
@@ -6775,13 +6787,22 @@ fn a_flagged_rows_identity_is_refused_rather_than_guessed() {
             ert_row(0, vec![("dateOfBirth", json!("+2000-01-02"))]),
             "dateOfBirth",
         ),
-        (ert_row(0, vec![("dateOfBirth", json!(36527))]), "dateOfBirth"),
+        (
+            ert_row(0, vec![("dateOfBirth", json!(36527))]),
+            "dateOfBirth",
+        ),
         // Names are text.
         (ert_row(0, vec![("first_name", json!(7))]), "first_name"),
         (ert_row(0, vec![("last_name", json!(true))]), "last_name"),
-        (ert_row(0, vec![("middleName", json!("Test\u{7}"))]), "middleName"),
+        (
+            ert_row(0, vec![("middleName", json!("Test\u{7}"))]),
+            "middleName",
+        ),
         // The embassy and the ID card are never stated by the row.
-        (ert_row(0, vec![("embassy", json!("Bangkok PE"))]), "embassy"),
+        (
+            ert_row(0, vec![("embassy", json!("Bangkok PE"))]),
+            "embassy",
+        ),
         (ert_row(0, vec![("country", json!("Thailand"))]), "country"),
         (
             ert_row(
@@ -6816,7 +6837,11 @@ fn a_flagged_rows_identity_is_refused_rather_than_guessed() {
     let refused =
         ert_voter_rows(Some(&sheet), &official_voters(), &ert_areas())
             .unwrap_err();
-    assert!(refused.message.contains("configured Post"), "{}", refused.message);
+    assert!(
+        refused.message.contains("configured Post"),
+        "{}",
+        refused.message
+    );
     // Without an identity, an area with no Post is accepted as before.
     let sheet = rows_sheet("Voters", vec![ert_row(0, vec![])]);
     ert_voter_rows(Some(&sheet), &official_voters(), &ert_areas()).unwrap();
@@ -6848,9 +6873,11 @@ fn an_official_row_may_not_state_an_identity_but_may_leave_it_blank() {
             refused.at.as_ref().and_then(|at| at.column.as_deref()),
             Some(column)
         );
-        assert!(ert_voter_rows(Some(&sheet), &official_voters(), &ert_areas())
-            .unwrap()
-            .is_empty());
+        assert!(
+            ert_voter_rows(Some(&sheet), &official_voters(), &ert_areas())
+                .unwrap()
+                .is_empty()
+        );
     }
     // The identity headers are accepted; blank cells under them change nothing.
     let sheet = rows_sheet(
@@ -6905,6 +6932,16 @@ fn an_official_row_may_not_state_an_identity_but_may_leave_it_blank() {
 /// present, eight synthetic ERT accounts of `area` eligible for `twin`, only
 /// the first two with a (generated) identity.
 fn release_shaped_ert_overlay(area: &str, twin: &str) -> Vec<u8> {
+    release_shaped_ert_overlay_with(area, twin, fictional_identity)
+}
+
+/// [`release_shaped_ert_overlay`], the first two accounts' identities from
+/// `identity_of`.
+fn release_shaped_ert_overlay_with(
+    area: &str,
+    twin: &str,
+    identity_of: fn(usize) -> Vec<(&'static str, Value)>,
+) -> Vec<u8> {
     let headers: Vec<String> = [
         "username",
         "email",
@@ -6923,7 +6960,7 @@ fn release_shaped_ert_overlay(area: &str, twin: &str) -> Vec<u8> {
     .collect();
     let rows = (0..8)
         .map(|n| {
-            let identity = if n < 2 { fictional_identity(n) } else { vec![] };
+            let identity = if n < 2 { identity_of(n) } else { vec![] };
             ert_row(
                 n,
                 [
@@ -6950,8 +6987,12 @@ fn release_shaped_ert_overlay(area: &str, twin: &str) -> Vec<u8> {
 
 fn read_csv(bytes: &[u8]) -> (Vec<String>, Vec<BTreeMap<String, String>>) {
     let mut reader = csv::Reader::from_reader(bytes);
-    let headers: Vec<String> =
-        reader.headers().unwrap().iter().map(str::to_string).collect();
+    let headers: Vec<String> = reader
+        .headers()
+        .unwrap()
+        .iter()
+        .map(str::to_string)
+        .collect();
     let rows = reader
         .records()
         .map(|record| {
@@ -7065,9 +7106,13 @@ fn a_release_shaped_ert_roster_keeps_its_generated_identities_in_the_ert_census_
     let (_, official_rows) = read_csv(&census.bytes);
     assert_eq!(official_rows.len(), sheet_rows(&official, "voters").len());
     let text = String::from_utf8(census.bytes.clone()).unwrap();
-    for needle in
-        ["ert-th-", "Testfirst", "Testmiddle", "Testlast", "2000-01-01"]
-    {
+    for needle in [
+        "ert-th-",
+        "Testfirst",
+        "Testmiddle",
+        "Testlast",
+        "2000-01-01",
+    ] {
         assert!(!text.contains(needle), "{needle} in the official census");
     }
 }
@@ -7107,12 +7152,83 @@ fn blank_identity_headers_leave_the_ert_census_as_it_was() {
             ],
         )],
     );
-    voters.headers.extend(
-        ERT_IDENTITY_COLUMNS.iter().map(|header| header.to_string()),
-    );
+    voters
+        .headers
+        .extend(ERT_IDENTITY_COLUMNS.iter().map(|header| header.to_string()));
     sheets.push(voters);
     let headed = write_xlsx(&Workbook::new(sheets).unwrap()).unwrap();
     assert_eq!(census(&headed[..]), census(&plain[..]));
+}
+
+/// A generated identity with its optional middle name left explicitly blank.
+fn fictional_identity_without_middle_name(
+    n: usize,
+) -> Vec<(&'static str, Value)> {
+    let mut identity = fictional_identity(n);
+    identity.retain(|(column, _)| *column != "middleName");
+    identity.push(("middleName", json!("")));
+    identity
+}
+
+/// Two furnished identities that both leave the optional middle name blank
+/// still give the ERT census its `middleName` column (blank), the column the
+/// enrollment lookup reads; the other accounts stay identity-less and the
+/// official census is untouched.
+#[test]
+fn furnished_ert_identities_keep_a_blank_middle_name_column() {
+    let (sql, xlsx) = overseas_voter_fixture("", "");
+    let official = adapt(&sql, &xlsx, &preserving()).unwrap().workbook;
+    let (_, election, area) = ert_overlay(&sql, json!("twin"));
+    let twin = format!("{election}:test");
+    let workbook = release_shaped_ert_overlay_with(
+        &area,
+        &twin,
+        fictional_identity_without_middle_name,
+    );
+    let paired = adapt(&sql, &workbook, &comelec_default_decisions())
+        .unwrap()
+        .workbook;
+    assert_eq!(
+        sheet_rows(&paired, "voters")
+            .iter()
+            .map(|row| row.cells.clone())
+            .collect::<Vec<_>>(),
+        sheet_rows(&official, "voters")
+            .iter()
+            .map(|row| row.cells.clone())
+            .collect::<Vec<_>>()
+    );
+    let ert = build(
+        &paired,
+        &TemplateSet::builtin().unwrap(),
+        &BuildOptions::default(),
+        &Sources::default(),
+    )
+    .unwrap()
+    .ert_voters
+    .unwrap();
+    let at = |column: &str| {
+        let index = ert.columns.iter().position(|c| c == column);
+        assert!(index.is_some(), "{column}: {:?}", ert.columns);
+        index.unwrap()
+    };
+    let middle = at("middleName");
+    let first = at("first_name");
+    let birth = at("dateOfBirth");
+    let embassy = at("embassy");
+    assert_eq!(ert.rows.len(), 8);
+    for (n, row) in ert.rows.iter().enumerate() {
+        assert_eq!(row[middle], "", "{n}");
+        if n < 2 {
+            assert_eq!(row[first], format!("Testfirst{n}"));
+            assert_eq!(row[birth], format!("2000-01-{:02}", n + 1));
+            assert!(!row[embassy].is_empty(), "{n}");
+        } else {
+            for index in [first, birth, embassy] {
+                assert_eq!(row[index], "", "{n}");
+            }
+        }
+    }
 }
 
 fn with_twins() -> HistoricalOptions {

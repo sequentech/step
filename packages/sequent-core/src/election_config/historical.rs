@@ -1585,7 +1585,11 @@ pub(crate) const ERT_AREA_COLUMN: &str = "area_name";
 /// person's; an official voter's identity comes from SQL alone, so only an
 /// `ert = TRUE` row may state one. `dateOfBirth` is strictly `YYYY-MM-DD`.
 pub(crate) const ERT_IDENTITY_COLUMNS: &[&str] =
-    &["first_name", "middleName", "last_name", "dateOfBirth"];
+    &["first_name", ERT_OPTIONAL_IDENTITY_COLUMN, "last_name", "dateOfBirth"];
+/// The one identity column a furnished ERT identity may leave blank. It is
+/// still emitted (blank) for such a row, so the ERT census keeps the column
+/// the enrollment lookup reads.
+pub(crate) const ERT_OPTIONAL_IDENTITY_COLUMN: &str = "middleName";
 /// Account columns a synthetic ERT row may carry, besides the optional
 /// [`ERT_IDENTITY_COLUMNS`]. No ID card and no location: the embassy is the
 /// configured Post's, never stated by the row.
@@ -1852,6 +1856,9 @@ fn ert_voter_rows(
                     "a synthetic ERT voter with an identity needs its area's configured Post (the area description) for its embassy",
                 ));
             }
+            // The middle name is optional, but the enrollment lookup reads its
+            // column: a furnished identity states it, blank when not given.
+            set(&mut voter, ERT_OPTIONAL_IDENTITY_COLUMN, json!(""));
             for (column, value) in identity {
                 set(&mut voter, column, value);
             }
@@ -1929,7 +1936,9 @@ fn apply_voter_rows(
         // The identity columns exist for synthetic ERT rows only: an
         // official row may leave them blank, never state one.
         if let Some(column) = ERT_IDENTITY_COLUMNS.iter().find(|column| {
-            given.get(column).is_some_and(|value| !value_is_blank(value))
+            given
+                .get(column)
+                .is_some_and(|value| !value_is_blank(value))
         }) {
             let origin = given.origin(Some(*column));
             return Err(Problem::error(
