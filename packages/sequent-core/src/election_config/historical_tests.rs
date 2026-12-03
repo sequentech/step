@@ -4496,10 +4496,9 @@ fn historical_voter_overlay_preserves_accounts_through_direct_wizard_and_saved_d
         assert_eq!(value("v-0000", "email"), "synthetic@example.test");
         assert_eq!(value("v-0000", "enabled"), "false");
         assert_eq!(value("v-0000", "email_verified"), "false");
-        assert_eq!(
-            value("v-0000", "authorized-election-ids"),
-            "center:P01:context:e1"
-        );
+        // An official voter is never assigned an election: the area, one
+        // Post, decides (meta#15602).
+        assert_eq!(value("v-0000", "authorized-election-ids"), "");
         assert_eq!(value("v-0000", "first_name"), "First0");
         assert_eq!(value("v-0000", "area_name"), "KINGDOM OF THAILAND");
         assert_eq!(value("v-0001", "email"), "");
@@ -7650,23 +7649,26 @@ fn a_historical_events_presentation_opens_in_the_wizard_and_survives_its_build()
     );
 }
 
-/// meta#15602: an official voter restricted to its Post's official election
-/// keeps that Post's TEST election too, since its area holds both; a voter
-/// without a restriction stays unrestricted, and the ERT voter is unchanged.
+/// meta#15602: an official voter is never assigned an election; its area,
+/// which holds its Post's official election and the TEST twin, decides. The
+/// ERT voter keeps its explicit test elections.
 #[test]
-fn an_official_voters_restriction_keeps_the_test_twin_of_each_election() {
+fn an_official_voter_of_a_one_post_area_has_no_election_restriction() {
     let (sql, _) = overseas_voter_fixture("", "");
     let (_, election, area) = ert_overlay(&sql, json!("twin"));
     let twin = format!("{election}:test");
-    let xlsx = voter_overlay(vec![
+    let official = |n| {
         row(
             "Voters",
-            1,
+            n,
             vec![
                 ("username", json!("v-0000")),
                 ("authorized-election-ids", json!([election.clone()])),
             ],
-        ),
+        )
+    };
+    let xlsx = voter_overlay(vec![
+        official(1),
         ert_row(
             2,
             vec![
@@ -7675,37 +7677,123 @@ fn an_official_voters_restriction_keeps_the_test_twin_of_each_election() {
             ],
         ),
     ]);
-    let paired = adapt(&sql, &xlsx, &with_twins()).unwrap().workbook;
-    let voter = |rows: &[Row], username: &str| {
+    let adapted = adapt(&sql, &xlsx, &with_twins()).unwrap();
+    let paired = adapted.workbook;
+    let restriction = |rows: &[Row], username: &str| {
         rows.iter()
             .find(|row| row.text("username") == Some(username))
             .unwrap()
             .get("authorized-election-ids")
             .cloned()
     };
-    let official = sheet_rows(&paired, "voters");
+    let voters = sheet_rows(&paired, "voters");
+    assert_eq!(restriction(voters, "v-0000"), None);
+    assert_eq!(restriction(voters, "v-0001"), None);
+    assert_eq!(adapted.summary.multi_post_restricted_voters, 0);
+    // Both elections of the Post are in the voter's area.
+    let area_id = voters
+        .iter()
+        .find(|row| row.text("username") == Some("v-0000"))
+        .unwrap()
+        .text("area.external_id")
+        .unwrap()
+        .to_string();
+    let in_area: BTreeSet<String> = sheet_rows(&paired, "areacontests")
+        .iter()
+        .filter(|link| link.text("area.external_id") == Some(&area_id))
+        .filter_map(|link| {
+            let contest = link.text("contest.external_id")?;
+            sheet_rows(&paired, "contests")
+                .iter()
+                .find(|row| row.text("external_id") == Some(contest))?
+                .text("election.external_id")
+                .map(str::to_string)
+        })
+        .collect();
+    assert!(in_area.contains(&election) && in_area.contains(&twin));
     assert_eq!(
-        voter(official, "v-0000"),
-        Some(json!([election.clone(), twin.clone()]))
+        restriction(sheet_rows(&paired, "ertvoters"), "ert-th-002"),
+        Some(json!([twin]))
     );
-    assert_eq!(voter(official, "v-0001"), None);
-    assert_eq!(
-        voter(sheet_rows(&paired, "ertvoters"), "ert-th-002"),
-        Some(json!([twin.clone()]))
-    );
+}
 
-    // Without twins the restriction is carried exactly as written.
-    let plain_xlsx = voter_overlay(vec![row(
-        "Voters",
-        1,
-        vec![
-            ("username", json!("v-0000")),
-            ("authorized-election-ids", json!([election.clone()])),
-        ],
-    )]);
-    let plain = adapt(&sql, &plain_xlsx, &preserving()).unwrap().workbook;
-    assert_eq!(
-        voter(sheet_rows(&plain, "voters"), "v-0000"),
-        Some(json!([election]))
+#[test]
+fn an_official_voter_of_a_multi_post_area_keeps_its_restriction() {
+    let mut voters = vec![
+        row(
+            "Voters",
+            1,
+            vec![
+                ("username", json!("a")),
+                ("area.external_id", json!("north")),
+                ("authorized-election-ids", json!(["e1"])),
+            ],
+        ),
+        row(
+            "Voters",
+            2,
+            vec![
+                ("username", json!("b")),
+                ("area.external_id", json!("south")),
+                ("authorized-election-ids", json!(["e1"])),
+            ],
+        ),
+    ];
+    let election = |id: &str, label: &str| {
+        (
+            id.to_string(),
+            row(
+                "Elections",
+                0,
+                vec![("external_id", json!(id)), ("permission_label", json!(label))],
+            ),
+        )
+    };
+    let elections: BTreeMap<String, Row> = [
+        election("e1", "ROME"),
+        election("e1:test", "ROME-TEST"),
+        election("e2", "PARIS"),
+    ]
+    .into_iter()
+    .collect();
+    let contest = |id: &str, election: &str| {
+        (
+            id.to_string(),
+            row(
+                "Contests",
+                0,
+                vec![
+                    ("external_id", json!(id)),
+                    ("election.external_id", json!(election)),
+                ],
+            ),
+        )
+    };
+    let contests: BTreeMap<String, Row> =
+        [contest("c1", "e1"), contest("c1:test", "e1:test"), contest("c2", "e2")]
+            .into_iter()
+            .collect();
+    let link = |area: &str, contest: &str| {
+        ((area.to_string(), contest.to_string()), row("AreaContests", 0, vec![]))
+    };
+    // North holds two Posts; south holds ROME and its TEST twin only.
+    let links: BTreeMap<(String, String), Row> = [
+        link("north", "c1"),
+        link("north", "c2"),
+        link("south", "c1"),
+        link("south", "c1:test"),
+    ]
+    .into_iter()
+    .collect();
+    let mut summary = Summary::default();
+    area_voter_restrictions(
+        &mut voters,
+        &elections,
+        &contests,
+        &links,
+        &mut summary,
     );
+    assert_eq!(voters[0].get("authorized-election-ids"), Some(&json!(["e1"])));
+    assert_eq!(voters[1].get("authorized-election-ids"), None);
+    assert_eq!(summary.multi_post_restricted_voters, 1);
 }
