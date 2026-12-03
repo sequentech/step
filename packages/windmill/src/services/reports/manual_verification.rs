@@ -404,7 +404,10 @@ mod tests {
             "https://voting.example.test/?x=1",
             "javascript:alert(1)",
         ] {
-            assert!(manual_verification_login_url(bad, "t", "e").is_err(), "{bad}");
+            assert!(
+                manual_verification_login_url(bad, "t", "e").is_err(),
+                "{bad}"
+            );
         }
     }
 
@@ -466,7 +469,10 @@ mod tests {
 
     #[test]
     fn issued_link_is_rebuilt_on_the_expected_route() {
-        for public in ["https://login.example.test", "http://192.168.10.2:8090/auth/"] {
+        for public in [
+            "https://login.example.test",
+            "http://192.168.10.2:8090/auth/",
+        ] {
             let expected = public_route(public).unwrap();
             let link = format!("{expected}?key={TOKEN}");
             assert_eq!(
@@ -531,7 +537,10 @@ mod tests {
         let template = include_str!(
             "../../../../../.devcontainer/minio/public-assets/manual_verification_user.hbs"
         );
-        for public in ["https://login.example.test", "http://192.168.10.2:8090/auth/"] {
+        for public in [
+            "https://login.example.test",
+            "http://192.168.10.2:8090/auth/",
+        ] {
             let expected = public_route(public).unwrap();
             let link = checked_manual_verification_link(
                 &format!("{expected}?key={TOKEN}+%2F%3D%3D"),
