@@ -1696,12 +1696,14 @@ fn is_voting_transition(kind: &str) -> bool {
 }
 
 /// What the carried sheet may hold: an election's voting transitions, the
-/// action that allows an initialization report, and enrollment's opening and
-/// close. Step closes enrollment for the whole event only.
-const CARRIED_ACTIONS: [EventProcessors; 5] = [
+/// actions that allow an initialization report and the voting period's end,
+/// and enrollment's opening and close. Step closes enrollment for the whole
+/// event only.
+const CARRIED_ACTIONS: [EventProcessors; 6] = [
     EventProcessors::START_VOTING_PERIOD,
     EventProcessors::END_VOTING_PERIOD,
     EventProcessors::ALLOW_INIT_REPORT,
+    EventProcessors::ALLOW_VOTING_PERIOD_END,
     EventProcessors::START_ENROLLMENT_PERIOD,
     EventProcessors::END_ENROLLMENT_PERIOD,
 ];

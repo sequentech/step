@@ -3036,17 +3036,30 @@ fn map(
     let dates = dates()?;
     let mut schedules = Vec::new();
     for (i, original) in workbook.rows("scheduledevents").iter().enumerate() {
-        let alias = text(original, "election_alias")?;
-        let election = output_elections
-            .values()
-            .find(|r| r.text("alias") == Some(&alias))
-            .ok_or_else(|| {
-                Problem::error(
-                    Code::DanglingReference,
-                    original.origin(Some("election_alias")).to_string(),
-                    "schedule alias has no configured election",
-                )
-            })?;
+        // A row naming no election is the whole event's, as on the platform's
+        // own sheet: the enrollment close (END_ENROLLMENT_PERIOD) can only be
+        // that, because Step closes enrollment for every election at once.
+        let alias = original
+            .text("election_alias")
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_string();
+        let election = if alias.is_empty() {
+            None
+        } else {
+            Some(
+                output_elections
+                    .values()
+                    .find(|r| r.text("alias") == Some(&alias))
+                    .ok_or_else(|| {
+                        Problem::error(
+                            Code::DanglingReference,
+                            original.origin(Some("election_alias")).to_string(),
+                            "schedule alias has no configured election",
+                        )
+                    })?,
+            )
+        };
         let date = dates.get(&original.number).ok_or_else(|| {
             Problem::error(
                 Code::MissingField,
@@ -3054,18 +3067,16 @@ fn map(
                 "schedule date is absent",
             )
         })?;
-        schedules.push(row(
-            "ScheduledEvents",
-            i,
-            vec![
-                (
-                    "election.external_id",
-                    json!(text(election, "external_id")?),
-                ),
-                ("event_type", json!(text(original, "type")?)),
-                ("scheduled_datetime", json!(date)),
-            ],
-        ));
+        let mut cells = Vec::with_capacity(3);
+        if let Some(election) = election {
+            cells.push((
+                "election.external_id",
+                json!(text(election, "external_id")?),
+            ));
+        }
+        cells.push(("event_type", json!(text(original, "type")?)));
+        cells.push(("scheduled_datetime", json!(date)));
+        schedules.push(row("ScheduledEvents", i, cells));
     }
     let mut voter_rows = match (options.census, options.voter_area_join) {
         (CensusPolicy::PreserveSourceVoters, Some(join)) => {

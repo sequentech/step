@@ -43,42 +43,6 @@ fn document(options: &[&str], areas: Value) -> Value {
 }
 
 #[test]
-fn a_schedule_opening_enrollment_without_closing_it_blocks() {
-    let problem = enrollment_period_problem(
-        "export_scheduled_events-e1.csv",
-        &schedule(&["post-1,START_ENROLLMENT_PERIOD,2027-01-01T08:00,Asia/Manila"]),
-    )
-    .expect("a missing end of enrollment blocks");
-    assert!(problem.contains("export_scheduled_events-e1.csv"));
-    assert!(problem.contains("END_ENROLLMENT_PERIOD"));
-    assert!(problem.contains("Annex A 3.6.3.1.4"));
-}
-
-#[test]
-fn a_schedule_with_both_enrollment_dates_or_neither_passes() {
-    let both = schedule(&[
-        "post-1,START_ENROLLMENT_PERIOD,2027-01-01T08:00,Asia/Manila",
-        ",END_ENROLLMENT_PERIOD,2027-02-01T17:00,Asia/Manila",
-    ]);
-    assert_eq!(enrollment_period_problem("s.csv", &both), None);
-    let neither = schedule(&["post-1,START_VOTING_PERIOD,2027-03-01T08:00,Asia/Manila"]);
-    assert_eq!(enrollment_period_problem("s.csv", &neither), None);
-    assert_eq!(enrollment_period_problem("s.csv", HEADER.as_bytes()), None);
-    // A file the schedule import can't read is that import's to report.
-    assert_eq!(
-        enrollment_period_problem("s.csv", b"no,such,columns\n"),
-        None
-    );
-}
-
-#[test]
-fn event_types_are_read_with_spaces_and_a_byte_order_mark() {
-    let csv = "\u{feff}election_alias, event_type ,local_date_time\n\
-               x, START_ENROLLMENT_PERIOD ,2027-01-01T08:00\n";
-    assert!(enrollment_period_problem("s.csv", csv.as_bytes()).is_some());
-}
-
-#[test]
 fn a_post_option_matching_no_area_is_warned_about() {
     let doc = document(
         &["Tokyo PE", "Dubai PCG"],
@@ -135,8 +99,8 @@ fn the_event_archive_is_checked_member_by_member() {
         ("export_voters-e1.csv", b"username\nada\n"),
     ]);
     let checks = event_package_checks(&zip).unwrap();
-    assert_eq!(checks.blockers.len(), 1);
-    assert!(checks.blockers[0].contains("END_ENROLLMENT_PERIOD"));
+    // Enrollment may open without a close (meta#15588): no blocker.
+    assert!(checks.blockers.is_empty(), "{:?}", checks.blockers);
     assert_eq!(checks.warnings.len(), 1);
     assert!(checks.warnings[0].contains("'Nowhere'"));
 
@@ -144,6 +108,9 @@ fn the_event_archive_is_checked_member_by_member() {
         "export_scheduled_events-e1.csv",
         &schedule(&[
             ",START_ENROLLMENT_PERIOD,2027-01-01T08:00,Asia/Manila",
+            // The close may even come after voting closes.
+            ",START_VOTING_PERIOD,2027-01-10T08:00,Asia/Manila",
+            ",END_VOTING_PERIOD,2027-01-20T08:00,Asia/Manila",
             ",END_ENROLLMENT_PERIOD,2027-02-01T08:00,Asia/Manila",
         ]),
     )]);

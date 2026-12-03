@@ -2685,6 +2685,53 @@ fn check_trustees(plan: &Blueprint, report: &mut Report) {
     // it once: the trustees section's own hint, and the reference page.
 }
 
+/// Whether every election both opens and ends on schedule, from the
+/// event-wide window or the carried ScheduledEvents rows (its own or an
+/// event-wide one). A voting period that is never stopped automatically but
+/// has ALLOW_VOTING_PERIOD_END scheduled counts as ending on schedule
+/// (Meta #15588): it is the platform's way to let the period end.
+fn every_window_is_scheduled(plan: &Blueprint) -> bool {
+    use crate::types::scheduled_event::EventProcessors;
+    let rows: Vec<(String, String)> = plan
+        .platform
+        .iter()
+        .filter(|sheet| sheet.key == "scheduledevents")
+        .flat_map(|sheet| sheet.rows.iter())
+        .map(|row| {
+            (
+                row.text("election.external_id")
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string(),
+                row.text("event_type")
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string(),
+            )
+        })
+        .collect();
+    let has = |election: &str, kinds: &[EventProcessors]| {
+        rows.iter().any(|(scope, kind)| {
+            (scope.is_empty() || scope == election)
+                && kinds.iter().any(|each| each.to_string() == *kind)
+        })
+    };
+    !plan.elections.is_empty()
+        && plan.elections.iter().all(|election| {
+            let id = election.external_id.as_str();
+            (plan.schedule.voting_opens.is_some()
+                || has(id, &[EventProcessors::START_VOTING_PERIOD]))
+                && (plan.schedule.voting_closes.is_some()
+                    || has(
+                        id,
+                        &[
+                            EventProcessors::END_VOTING_PERIOD,
+                            EventProcessors::ALLOW_VOTING_PERIOD_END,
+                        ],
+                    ))
+        })
+}
+
 fn check_schedule(plan: &Blueprint, report: &mut Report) {
     let schedule = &plan.schedule;
 
@@ -2720,13 +2767,14 @@ fn check_schedule(plan: &Blueprint, report: &mut Report) {
     }
 
     match (&schedule.voting_opens, &schedule.voting_closes) {
-        (None, _) | (_, None) => report.push(Problem::warning(
+        (None, _) | (_, None) if !every_window_is_scheduled(plan) => report.push(Problem::warning(
             Code::MissingSchedule,
             "schedule",
             "the voting window is incomplete, so the period will have to be opened \
              or closed by hand in the Admin Portal",
         )
 .id("schedule.window-incomplete")),
+        (None, _) | (_, None) => {}
         (Some(opens), Some(closes)) => {
             // By instant, not by text. Two moments in different zones sort by
             // their strings in whatever order the digits happen to fall.

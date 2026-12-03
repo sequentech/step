@@ -6,8 +6,9 @@
 //! itself doesn't make, run by the Election event section's preview. Pure:
 //! they read the archive only, never the target.
 //!
-//! - A schedule that opens enrollment must also close it: Annex A
-//!   3.6.3.1.4 requires both dates. A blocker.
+//! - A schedule may open enrollment without closing it: enrollment then
+//!   stays open, and its close may come even after voting closes
+//!   (meta#15588). Not reported.
 //! - Every enrollment Post option must name an area of its event, the way
 //!   enrollment finds the applicant's area. A Post (area) with several
 //!   elections, an official one and a TEST one, is valid and not reported.
@@ -15,12 +16,9 @@
 
 use anyhow::{anyhow, Result};
 use sequent_core::election_config::manifest::read_zip;
-use sequent_core::types::scheduled_event::EventProcessors;
 use serde_json::Value;
-use std::str::FromStr;
 
 use crate::services::enrollment_windows::POST_ATTRIBUTE;
-use crate::services::schedule_csv::COLUMN_EVENT_TYPE;
 use crate::types::documents::EDocuments;
 
 /// What the preview says about the event archive.
@@ -32,19 +30,13 @@ pub struct EventPackageChecks {
     pub warnings: Vec<String>,
 }
 
-/// Runs every check on the event archive's scheduled-events files and event
-/// documents.
+/// Runs every check on the event archive's event documents.
 pub fn event_package_checks(event_zip: &[u8]) -> Result<EventPackageChecks> {
     let members = read_zip(event_zip, "election event").map_err(|p| anyhow!("{p}"))?;
     let mut checks = EventPackageChecks::default();
-    let schedule_prefix = EDocuments::SCHEDULED_EVENTS.to_file_name();
     let event_prefix = EDocuments::ELECTION_EVENT.to_file_name();
     for member in &members {
-        if member.name.contains(schedule_prefix) && member.name.ends_with(".csv") {
-            checks
-                .blockers
-                .extend(enrollment_period_problem(&member.name, &member.bytes));
-        } else if member.name.contains(event_prefix) && member.name.ends_with(".json") {
+        if member.name.contains(event_prefix) && member.name.ends_with(".json") {
             // An unreadable document is the importer's validation's to report.
             if let Ok(document) = serde_json::from_slice::<Value>(&member.bytes) {
                 checks.warnings.extend(post_option_problems(&document));
@@ -52,47 +44,6 @@ pub fn event_package_checks(event_zip: &[u8]) -> Result<EventPackageChecks> {
         }
     }
     Ok(checks)
-}
-
-/// The event types a scheduled-events CSV lists. A file the schedule import
-/// can't read is that import's to report: it gives no types here.
-fn scheduled_event_types(csv_bytes: &[u8]) -> Vec<EventProcessors> {
-    let mut reader = csv::ReaderBuilder::new()
-        .has_headers(true)
-        .flexible(true)
-        .from_reader(csv_bytes);
-    let Ok(header) = reader.headers() else {
-        return vec![];
-    };
-    let Some(column) = header
-        .iter()
-        .position(|name| name.trim_start_matches('\u{feff}').trim() == COLUMN_EVENT_TYPE)
-    else {
-        return vec![];
-    };
-    reader
-        .records()
-        .filter_map(|record| record.ok())
-        .filter_map(|record| {
-            record
-                .get(column)
-                .and_then(|cell| EventProcessors::from_str(cell.trim()).ok())
-        })
-        .collect()
-}
-
-/// A blocker when the schedule opens enrollment but never closes it.
-pub fn enrollment_period_problem(file_name: &str, csv_bytes: &[u8]) -> Option<String> {
-    let types = scheduled_event_types(csv_bytes);
-    let opens = types.contains(&EventProcessors::START_ENROLLMENT_PERIOD);
-    let closes = types.contains(&EventProcessors::END_ENROLLMENT_PERIOD);
-    (opens && !closes).then(|| {
-        format!(
-            "{file_name} schedules START_ENROLLMENT_PERIOD but no END_ENROLLMENT_PERIOD: \
-             Annex A 3.6.3.1.4 requires both enrollment dates; add the end of enrollment to \
-             the workbook's scheduled events and export the package again"
-        )
-    })
 }
 
 /// The options of the event realm's `embassy` user-profile attribute.

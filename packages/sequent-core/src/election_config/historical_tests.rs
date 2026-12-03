@@ -6281,7 +6281,9 @@ fn opened_with_schedule(
 }
 
 /// An election's enrollment opening in the supplemental workbook survives the
-/// historical door: converted, opened as a plan and compiled.
+/// historical door: converted, opened as a plan and compiled. The close is a
+/// row naming no election, which is the whole event's (Meta #15588): Step
+/// closes enrollment for every election at once.
 #[test]
 fn an_enrollment_opening_survives_the_historical_plan_route() {
     use crate::election_config::architect;
@@ -6295,7 +6297,15 @@ fn an_enrollment_opening_survives_the_historical_plan_route() {
             ("date", json!("2026-11-29T12:00:00+08:00")),
         ],
     );
-    let read = opened_with_schedule(vec![opening])
+    let closing = row(
+        "ScheduledEvents",
+        1,
+        vec![
+            ("type", json!("END_ENROLLMENT_PERIOD")),
+            ("date", json!("2026-12-20T17:00:00+08:00")),
+        ],
+    );
+    let read = opened_with_schedule(vec![opening, closing])
         .expect("the converted workbook opens in the wizard");
     let mut plan =
         architect::read_plan_value(serde_json::to_value(&read.plan).unwrap())
@@ -6318,31 +6328,86 @@ fn an_enrollment_opening_survives_the_historical_plan_route() {
     })
     .unwrap_or_else(|report| panic!("the plan compiles:\n{report}"));
     let rows = &compiled.bundle.scheduled_events.rows;
-    assert_eq!(rows.len(), 1);
+    assert_eq!(rows.len(), 2);
     let election_id = compiled.bundle.export["elections"][0]["id"].clone();
+    let of_kind = |kind: &str| {
+        rows.iter()
+            .find(|row| {
+                row[8] == crate::election_config::JsonField::string(kind)
+            })
+            .unwrap_or_else(|| panic!("{kind} is scheduled"))
+    };
+    let opens = of_kind("START_ENROLLMENT_PERIOD");
     assert_eq!(
-        rows[0][8],
-        crate::election_config::JsonField::string("START_ENROLLMENT_PERIOD")
-    );
-    assert_eq!(
-        rows[0][9],
+        opens[9],
         crate::election_config::JsonField::Value(json!({
             "cron": null,
             "scheduled_date": "2026-11-29T12:00:00+08:00",
         }))
     );
     assert_eq!(
-        rows[0][10],
+        opens[10],
         crate::election_config::JsonField::Value(
             json!({"election_id": election_id})
         )
     );
+    let closes = of_kind("END_ENROLLMENT_PERIOD");
+    assert_eq!(
+        closes[9],
+        crate::election_config::JsonField::Value(json!({
+            "cron": null,
+            "scheduled_date": "2026-12-20T17:00:00+08:00",
+        }))
+    );
+    assert_ne!(
+        closes[10],
+        crate::election_config::JsonField::Value(
+            json!({"election_id": election_id})
+        ),
+        "the close is the event's, not one election's"
+    );
 }
 
-/// Every supplemental-workbook row names an election, and the platform closes
-/// enrollment for the whole event, so an election's END_ENROLLMENT_PERIOD is
-/// refused when the converted workbook is opened rather than imported as a
-/// close for every election.
+/// An enrollment that opens and never closes is allowed (meta#15588): no
+/// warning when the converted workbook opens, no error when it is validated.
+#[test]
+fn an_enrollment_opening_without_a_close_is_allowed_on_the_historical_route() {
+    let opening = row(
+        "ScheduledEvents",
+        0,
+        vec![
+            ("election_alias", json!("e1")),
+            ("type", json!("START_ENROLLMENT_PERIOD")),
+            ("date", json!("2026-11-29T12:00:00+08:00")),
+        ],
+    );
+    let read = opened_with_schedule(vec![opening])
+        .expect("the converted workbook opens in the wizard");
+    assert!(
+        !read
+            .report
+            .problems
+            .iter()
+            .any(|problem| problem.message.contains("ENROLLMENT")),
+        "{}",
+        read.report
+    );
+    let checked = crate::election_config::architect::validate_plan(
+        &read.plan,
+        &read.sources,
+    );
+    assert!(
+        !checked
+            .errors()
+            .any(|problem| problem.message.contains("ENROLLMENT")),
+        "{checked}"
+    );
+}
+
+/// A supplemental-workbook row with an alias is that election's, and the
+/// platform closes enrollment for the whole event, so an election's
+/// END_ENROLLMENT_PERIOD is refused when the converted workbook is opened
+/// rather than imported as a close for every election.
 #[test]
 fn an_elections_enrollment_close_is_refused_on_the_historical_plan_route() {
     let close = row(

@@ -8287,6 +8287,93 @@ fn an_elections_enrollment_close_is_refused_after_a_plan_edit_too() {
         .any(|p| p.message.contains("names no election")));
 }
 
+// -- voting that opens on schedule and is allowed to end (Meta #15588) --------
+
+/// The window opens for the whole event and nothing stops it automatically:
+/// every election has an ALLOW_VOTING_PERIOD_END dated in the past instead.
+fn opens_and_allowed_to_end(
+    posts: &[&'static str],
+) -> (Blueprint, Vec<(&'static str, &'static str, &'static str)>) {
+    let mut plan = four_posts();
+    plan.schedule.voting_opens = sound().schedule.voting_opens;
+    let rows = posts
+        .iter()
+        .map(|post| (*post, "ALLOW_VOTING_PERIOD_END", INIT_REPORT_AT))
+        .collect();
+    (plan, rows)
+}
+
+fn window_warnings(report: &Report) -> Vec<String> {
+    report
+        .problems
+        .iter()
+        .filter(|p| {
+            p.message.contains("window is incomplete")
+                || p.message.contains("voting period will not")
+        })
+        .map(|p| p.message.clone())
+        .collect()
+}
+
+#[test]
+fn a_start_and_allow_voting_period_end_for_every_election_is_a_complete_window()
+{
+    let (plan, rows) = opens_and_allowed_to_end(&INIT_REPORT_POSTS);
+    let read = super::super::plan_from_workbook::plan_from_workbook(
+        &with_scheduled(&plan, &rows),
+    )
+    .unwrap_or_else(|report| panic!("the workbook opens:\n{report}"));
+    assert!(
+        !read
+            .report
+            .problems
+            .iter()
+            .any(|p| p.message.contains("ALLOW_VOTING_PERIOD_END")),
+        "ALLOW_VOTING_PERIOD_END is kept, not dropped: {}",
+        read.report
+    );
+    assert_eq!(window_warnings(&checked(&read.plan)), Vec::<String>::new());
+
+    let (_, compiled) = opened_and_compiled(&with_scheduled(&plan, &rows));
+    assert_eq!(window_warnings(&compiled.report), Vec::<String>::new());
+    let allowed: Vec<_> = scheduled_rows(&compiled)
+        .into_iter()
+        .filter(|(kind, ..)| kind == "ALLOW_VOTING_PERIOD_END")
+        .map(|(_, election, when)| (election, when))
+        .collect();
+    assert_eq!(allowed.len(), INIT_REPORT_POSTS.len(), "{allowed:?}");
+    for post in INIT_REPORT_POSTS {
+        assert!(
+            allowed.contains(&(post.to_string(), INIT_REPORT_AT.to_string()))
+        );
+    }
+}
+
+#[test]
+fn an_event_wide_allow_voting_period_end_completes_every_elections_window() {
+    let (plan, _) = opens_and_allowed_to_end(&[]);
+    let rows = [("", "ALLOW_VOTING_PERIOD_END", INIT_REPORT_AT)];
+    let (plan, compiled) = opened_and_compiled(&with_scheduled(&plan, &rows));
+    assert_eq!(window_warnings(&checked(&plan)), Vec::<String>::new());
+    assert_eq!(window_warnings(&compiled.report), Vec::<String>::new());
+}
+
+#[test]
+fn an_election_without_a_close_or_allow_voting_period_end_still_warns() {
+    let (plan, rows) = opens_and_allowed_to_end(&INIT_REPORT_POSTS[1..]);
+    let (plan, compiled) = opened_and_compiled(&with_scheduled(&plan, &rows));
+    assert!(!window_warnings(&checked(&plan)).is_empty());
+    let built = window_warnings(&compiled.report);
+    assert!(
+        built.iter().any(|w| w.contains(INIT_REPORT_POSTS[0])),
+        "{built:?}"
+    );
+    assert!(
+        !built.iter().any(|w| w.contains(INIT_REPORT_POSTS[1])),
+        "{built:?}"
+    );
+}
+
 /// The ERT roster policy both ways: an ERT event needs its synthetic test
 /// voters, and test voters need an ERT event.
 #[test]
