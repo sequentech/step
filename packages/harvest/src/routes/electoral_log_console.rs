@@ -15,7 +15,7 @@ use crate::services::dependencies::HarvestServices;
 use crate::types::error_response::{ErrorCode, ErrorResponse, JsonError};
 use electoral_log::adapters::console::{
     run_read_only_query, ConsoleFilters, ConsoleTable, Page, PageOrder,
-    PageRequest, PersonalData, QueryResult,
+    PageRequest, PersonalData, QueryResult, Rows,
 };
 use electoral_log::adapters::postgres::PostgresStore;
 use rocket::{http::Status, serde::json::Json, State};
@@ -484,8 +484,40 @@ pub struct ConsolePageInput {
 #[derive(Debug, Serialize)]
 pub struct ConsolePageOutput {
     #[serde(flatten)]
-    page: Page,
+    rows: Rows,
+    next: Option<String>,
+    /// Rows of the table for the whole event, ignoring the filters: only for
+    /// a page that reads the whole event. A page of one election leaves it
+    /// out, since it counts the other elections' rows too (meta#15631).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    estimated_rows: Option<i64>,
+    personal_columns: Vec<String>,
     personal_data: PersonalData,
+}
+
+impl ConsolePageOutput {
+    /// The page as the request may see it: personal columns hidden without
+    /// the permission, and no event-wide count for a page of one election.
+    fn new(
+        mut page: Page,
+        personal_data: PersonalData,
+        reads: Reads<'_>,
+    ) -> Self {
+        if personal_data == PersonalData::Hidden {
+            page.hide_personal_data();
+        }
+        let estimated_rows = match reads {
+            Reads::Election(_) => None,
+            Reads::Event | Reads::Database => Some(page.estimated_rows),
+        };
+        ConsolePageOutput {
+            rows: page.rows,
+            next: page.next,
+            estimated_rows,
+            personal_columns: page.personal_columns,
+            personal_data,
+        }
+    }
 }
 
 /// A page of the records of an election event's electoral log, or of its ballot
@@ -507,16 +539,17 @@ pub async fn electoral_log_console_page(
     let (table, order) = table_and_order(&input.table, input.order.as_deref())?;
     let filters = input.filters.unwrap_or_default();
     check_filters(table, &filters)?;
+    let reads = Reads::election_or_event(filters.election_id.as_deref());
     let board = event_board(
         services,
         &claims,
         &tenant_id,
         &input.election_event_id,
-        Reads::election_or_event(filters.election_id.as_deref()),
+        reads,
     )
     .await?;
     let store = event_store(&input.election_event_id).await?;
-    let mut page = store
+    let page = store
         .console_page(&PageRequest {
             table,
             board: &board,
@@ -528,14 +561,8 @@ pub async fn electoral_log_console_page(
         })
         .await
         .map_err(internal_error)?;
-    let personal_data = personal_data(&claims);
-    if personal_data == PersonalData::Hidden {
-        page.hide_personal_data();
-    }
-    Ok(Json(ConsolePageOutput {
-        page,
-        personal_data,
-    }))
+    let output = ConsolePageOutput::new(page, personal_data(&claims), reads);
+    Ok(Json(output))
 }
 
 #[derive(Debug, Deserialize)]
@@ -716,6 +743,7 @@ mod tests {
         configure_super_admin_tenant,
         SUPER_ADMIN_TENANT_ID as SUPER_ADMIN_TENANT,
     };
+    use electoral_log::adapters::console::HIDDEN_VALUE;
 
     #[test]
     fn queries_must_have_text_within_the_limit() {
@@ -910,6 +938,50 @@ mod tests {
         assert_eq!(elections, ["a", "b"]);
         assert!(tenants[0].events[1].is_archived);
         assert!(tenants[1].events.is_empty());
+    }
+
+    fn page_of(election_id: &str) -> Page {
+        let row = vec![json!(election_id), json!("voter@example.com")];
+        Page {
+            rows: Rows {
+                columns: vec!["election_id".into(), "username".into()],
+                rows: vec![row],
+            },
+            next: Some("cursor".into()),
+            estimated_rows: 2,
+            personal_columns: vec!["username".into()],
+        }
+    }
+
+    /// The count before filters takes in every election of the event, so a
+    /// page of one election leaves it out, whichever election (meta#15631).
+    #[test]
+    fn pages_of_one_election_leave_out_the_event_wide_count() {
+        for election in ["north", "south"] {
+            let output = serde_json::to_value(ConsolePageOutput::new(
+                page_of(election),
+                PersonalData::Hidden,
+                Reads::Election(election),
+            ))
+            .unwrap();
+            assert_eq!(output.get("estimated_rows"), None, "{output}");
+            let hidden = json!([[election, HIDDEN_VALUE]]);
+            assert_eq!(output["rows"], hidden);
+            assert_eq!(output["next"], "cursor");
+            assert_eq!(output["personal_columns"], json!(["username"]));
+            assert_eq!(output["personal_data"], "hidden");
+        }
+        let output = serde_json::to_value(ConsolePageOutput::new(
+            page_of("north"),
+            PersonalData::Shown,
+            Reads::Event,
+        ))
+        .unwrap();
+        assert_eq!(output["estimated_rows"], 2, "{output}");
+        let shown = json!([["north", "voter@example.com"]]);
+        assert_eq!(output["rows"], shown);
+        assert_eq!(output["next"], "cursor");
+        assert_eq!(output["personal_data"], "shown");
     }
 
     #[test]

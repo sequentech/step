@@ -153,7 +153,9 @@ export interface ConsoleRows {
 export interface ConsolePage extends ConsoleRows {
     // Cursor of the next page, or null at the end.
     next: string | null
-    estimated_rows: number
+    // Rows of the table for the whole event before filters; absent on a page
+    // of one election, as it would count the other elections' rows too.
+    estimated_rows?: number
     personal_columns: string[]
     personal_data: PersonalData
 }

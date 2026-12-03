@@ -192,6 +192,7 @@ fn the_console_answers_admins_whose_labels_allow_every_election() {
         let (status, body) = page(&client, &both, event, "ballots").await;
         assert_eq!(status, Status::Ok, "{body}");
         assert_eq!(row_count(&body), 2, "{body}");
+        assert!(body["estimated_rows"].is_i64(), "{body}");
         let (status, body) = page(&client, &both, event, "records").await;
         assert_eq!(status, Status::Ok, "{body}");
         assert_eq!(row_count(&body), 1, "{body}");
@@ -228,6 +229,9 @@ fn the_console_answers_admins_whose_labels_allow_the_chosen_election() {
             let (status, body) =
                 election_page(&client, &north_admin, event, table, north).await;
             assert_eq!(status, Status::Ok, "{table}: {body}");
+            // The count before filters takes in the southern election too.
+            let estimate = body.get("estimated_rows");
+            assert_eq!(estimate, None, "{table}: {body}");
             if let Some(rows) = rows {
                 assert_eq!(row_count(&body), rows, "{table}: {body}");
             }
@@ -241,6 +245,20 @@ fn the_console_answers_admins_whose_labels_allow_the_chosen_election() {
                 election_page(&client, &north_admin, event, table, south).await;
             assert_refused(status, &body);
         }
+        // Likewise for the other election and an admin of it alone.
+        let south_admin =
+            reader(&event.tenant_id).permission_labels(&["south"]);
+        let (status, body) = election_page(
+            &client,
+            &south_admin,
+            event,
+            "ballots",
+            south,
+        )
+        .await;
+        assert_eq!(status, Status::Ok, "{body}");
+        assert_eq!(row_count(&body), 1, "{body}");
+        assert_eq!(body.get("estimated_rows"), None, "{body}");
         let (status, body) =
             election_record(&client, &north_admin, &fixture, north).await;
         assert_eq!(status, Status::Ok, "{body}");

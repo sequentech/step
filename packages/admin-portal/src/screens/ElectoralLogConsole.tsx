@@ -580,7 +580,7 @@ const TablesTab: React.FC<{superAdmin: boolean}> = ({superAdmin}) => {
                 <Alert severity="warning">{t("electoralLogConsole.filters.invalid")}</Alert>
             )}
             {error && <Alert severity="error">{error}</Alert>}
-            {page && (
+            {page && page.estimated_rows != null && (
                 <Typography variant="body2" color="text.secondary">
                     {t("electoralLogConsole.estimatedRows", {
                         rows: page.estimated_rows.toLocaleString(),
