@@ -5043,6 +5043,34 @@ const englishTranslation = {
                 },
             },
             review: {
+                policyTag: "Sent to a person by this event's policy",
+                registryNow: "Registry now",
+                alreadyEnrolledBy: "Already enrolled · {{source}}",
+                sameWithoutMiddle: "Same (middle name not on passport)",
+                passportFirstName: "The passport has no middle name, so it's compared on the first name alone: {{enrollment}} = {{registry}} (middle name {{middle}} not checked).",
+                postWithArea: "{{post}} (area {{area}})",
+                recorded: {
+                    title: "At enrollment ({{date}})",
+                    help: "What the approval rules saw when they decided. The registry may have changed since.",
+                    decided: "Rules decided",
+                },
+                registryChanged: {
+                    title: "The registry changed after this enrollment was decided",
+                    NOW_MATCHES: "{{voter}} now has every compared detail of this enrollment.",
+                    NO_LONGER_MATCHES: "{{voter}} no longer has every compared detail of this enrollment.",
+                    NO_LONGER_MATCHES_unknown: "No registry voter has every compared detail of this enrollment any more.",
+                    ENROLLED_CHANGED: "Whether {{voter}} is already enrolled changed since the rules decided.",
+                    nowEnrolled: "They are already enrolled now.",
+                    editedBy: "Last edited by {{user}} on {{date}}.",
+                    someone: "an administrator",
+                    openLog: "Show voter edits in Logs",
+                    recheck: "The decision above used the registry as it was then; approving or rejecting now uses the registry as it is.",
+                },
+                enrolledBy: {
+                    attributes_one: "{{attributes}} set",
+                    attributes_other: "{{attributes}} set",
+                    application: "approved enrollment of {{date}}",
+                },
                 loadError: "The enrollment could not be loaded.",
                 applied: "Applied {{date}}",
                 waiting: "Waiting {{time}}",
@@ -5052,6 +5080,8 @@ const englishTranslation = {
                 ruleLast: "Last rule of matrix version {{version}}",
                 seeRule: "See the rule",
                 why: {
+                    policyNoVoter: "The rules rejected this (no matching voter). This event's policy sends such enrollments to a person.",
+                    policyRejected: "The rules rejected this ({{reason}}). This event's policy sends it to a person instead.",
                     typedByHand:
                         "The voter typed their details by hand instead of scanning an ID. Enrollments like this are never approved automatically: an officer confirms who they are first.",
                     differs_one:
@@ -5064,8 +5094,7 @@ const englishTranslation = {
                         "{{count}} details don't match the registry: the {{fields}}. The approval rules ask a person to check this enrollment.",
                     difference:
                         "the {{field}} is “{{enrollment}}” on the enrollment and “{{registry}}” in the registry",
-                    noVoter:
-                        "No voter in the registry has these details. The approval rules ask a person to check this enrollment.",
+                    noVoter: "No voter in the registry had these details when this enrollment was decided.",
                     severalVoters:
                         "More than one voter in the registry fits this enrollment. A person chooses the right one.",
                     pending: "The approval rules ask a person to check this enrollment.",
@@ -5173,6 +5202,13 @@ const englishTranslation = {
                 error: "Error exporting applications",
             },
             matrix: {
+                noVoterPolicy: {
+                    title: "When no voter in the registry matches",
+                    REJECT: "The enrollment is rejected automatically.",
+                    PENDING_APPROVAL: "The enrollment waits in Approvals for a person to decide, even though the rules reject it.",
+                    unknown: "No enrollment has reported this event's policy yet. The enrollment flow's settings decide it.",
+                    source: "As reported by the latest enrollment, {{date}}.",
+                },
                 button: "Approval matrix",
                 title: "Approval matrix",
                 back: "Approvals",
@@ -5222,6 +5258,9 @@ const englishTranslation = {
                 },
                 test: "Try an example",
                 example: {
+                    asRecorded: "as recorded at enrollment",
+                    asEdited: "in your example",
+                    policyOverride: "The rules rejected it; this event's policy sends enrollments with no matching voter to a person.",
                     stateSample: "Sample enrollment",
                     sampleText:
                         "A verified voter in the registry, not enrolled yet, whose compared details are all the same.",

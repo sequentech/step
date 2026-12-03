@@ -394,6 +394,10 @@ export const ApprovalMatrixTest: React.FC<ApprovalMatrixTestProps> = ({
                 {isStatus(status) && status !== value.decision && (
                     <> {t(`${KEY}.statusNow`, {status: t(`approvalsScreen.status.${status}`)})}</>
                 )}
+                {status === IApplicationsStatus.PENDING &&
+                    value.decision === IApplicationsStatus.REJECTED && (
+                        <> {t(`${KEY}.policyOverride`)}</>
+                    )}
             </Box>
         )
     }
@@ -451,7 +455,14 @@ export const ApprovalMatrixTest: React.FC<ApprovalMatrixTestProps> = ({
             <dt>{voterFoundLabel}</dt>
             <dd>{yesNo(applied.voter_found)}</dd>
             <dt>{alreadyEnrolledLabel}</dt>
-            <dd>{yesNo(applied.voter_found && applied.already_enrolled)}</dd>
+            <dd>
+                {yesNo(applied.voter_found && applied.already_enrolled)}
+                {panel === EPanelState.RECORDED
+                    ? ` · ${t(`${KEY}.asRecorded`)}`
+                    : panel === EPanelState.CHANGED || panel === EPanelState.CHANGED_FROM_SAMPLE
+                      ? ` · ${t(`${KEY}.asEdited`)}`
+                      : ""}
+            </dd>
             <dt>{validIdLabel}</dt>
             <dd>{idText(applied.valid_id)}</dd>
             {applied.voter_found &&

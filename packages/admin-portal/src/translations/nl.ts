@@ -4553,6 +4553,34 @@ const dutchTranslation: TranslationType = {
                 },
             },
             review: {
+                policyTag: "Door het beleid van dit evenement naar een persoon gestuurd",
+                registryNow: "Register nu",
+                alreadyEnrolledBy: "Al ingeschreven · {{source}}",
+                sameWithoutMiddle: "Gelijk (geen tweede voornaam op paspoort)",
+                passportFirstName: "Het paspoort heeft geen tweede voornaam, dus alleen de voornaam wordt vergeleken: {{enrollment}} = {{registry}} (tweede voornaam {{middle}} niet gecontroleerd).",
+                postWithArea: "{{post}} (gebied {{area}})",
+                recorded: {
+                    title: "Bij inschrijving ({{date}})",
+                    help: "Wat de goedkeuringsregels zagen toen ze beslisten. Het register kan sindsdien zijn gewijzigd.",
+                    decided: "De regels besloten",
+                },
+                registryChanged: {
+                    title: "Het register is gewijzigd nadat over deze inschrijving werd beslist",
+                    NOW_MATCHES: "{{voter}} heeft nu alle vergeleken gegevens van deze inschrijving.",
+                    NO_LONGER_MATCHES: "{{voter}} heeft niet meer alle vergeleken gegevens van deze inschrijving.",
+                    NO_LONGER_MATCHES_unknown: "Geen kiezer in het register heeft nog alle vergeleken gegevens van deze inschrijving.",
+                    ENROLLED_CHANGED: "Of {{voter}} al ingeschreven is, is gewijzigd sinds de regels beslisten.",
+                    nowEnrolled: "Deze kiezer is nu al ingeschreven.",
+                    editedBy: "Laatst bewerkt door {{user}} op {{date}}.",
+                    someone: "een beheerder",
+                    openLog: "Kiezerbewerkingen tonen in Logboeken",
+                    recheck: "De beslissing hierboven gebruikte het register zoals het toen was; nu goedkeuren of afwijzen gebruikt het register zoals het is.",
+                },
+                enrolledBy: {
+                    attributes_one: "{{attributes}} ingesteld",
+                    attributes_other: "{{attributes}} ingesteld",
+                    application: "goedgekeurde inschrijving van {{date}}",
+                },
                 loadError: "De inschrijving kon niet worden geladen.",
                 applied: "Aangevraagd op {{date}}",
                 waiting: "Wacht al {{time}}",
@@ -4562,6 +4590,8 @@ const dutchTranslation: TranslationType = {
                 ruleLast: "Laatste regel van matrixversie {{version}}",
                 seeRule: "De regel bekijken",
                 why: {
+                    policyNoVoter: "De regels hebben dit afgewezen (geen overeenkomende kiezer). Het beleid van dit evenement stuurt zulke inschrijvingen naar een persoon.",
+                    policyRejected: "De regels hebben dit afgewezen ({{reason}}). Het beleid van dit evenement stuurt het naar een persoon.",
                     typedByHand:
                         "De kiezer heeft zijn gegevens met de hand getypt in plaats van een identiteitsbewijs te scannen. Zulke inschrijvingen worden nooit automatisch goedgekeurd: een ambtenaar bevestigt eerst wie de kiezer is.",
                     differs_one:
@@ -4574,8 +4604,7 @@ const dutchTranslation: TranslationType = {
                         "{{count}} gegevens komen niet overeen met het register: {{fields}}. De goedkeuringsregels vragen een persoon om deze inschrijving te controleren.",
                     difference:
                         "bij {{field}} staat “{{enrollment}}” op de inschrijving en “{{registry}}” in het register",
-                    noVoter:
-                        "Geen kiezer in het register heeft deze gegevens. De goedkeuringsregels vragen een persoon om deze inschrijving te controleren.",
+                    noVoter: "Geen kiezer in het register had deze gegevens toen over deze inschrijving werd beslist.",
                     severalVoters:
                         "Meer dan één kiezer in het register past bij deze inschrijving. Een persoon kiest de juiste.",
                     pending:
@@ -4689,6 +4718,13 @@ const dutchTranslation: TranslationType = {
                 error: "Fout bij het exporteren van aanvragen",
             },
             matrix: {
+                noVoterPolicy: {
+                    title: "Als geen kiezer in het register overeenkomt",
+                    REJECT: "De inschrijving wordt automatisch afgewezen.",
+                    PENDING_APPROVAL: "De inschrijving wacht in Goedkeuringen tot een persoon beslist, ook als de regels haar afwijzen.",
+                    unknown: "Nog geen inschrijving heeft het beleid van dit evenement gemeld. De instellingen van de inschrijvingsflow bepalen het.",
+                    source: "Volgens de laatste inschrijving, {{date}}.",
+                },
                 button: "Goedkeuringsmatrix",
                 title: "Goedkeuringsmatrix",
                 back: "Goedkeuringen",
@@ -4740,6 +4776,9 @@ const dutchTranslation: TranslationType = {
                 },
                 test: "Een voorbeeld proberen",
                 example: {
+                    asRecorded: "zoals vastgelegd bij inschrijving",
+                    asEdited: "in je voorbeeld",
+                    policyOverride: "De regels wezen het af; het beleid van dit evenement stuurt inschrijvingen zonder overeenkomende kiezer naar een persoon.",
                     stateSample: "Voorbeeldinschrijving",
                     sampleText:
                         "Een geverifieerde kiezer uit het register, nog niet ingeschreven, bij wie alle vergeleken gegevens gelijk zijn.",

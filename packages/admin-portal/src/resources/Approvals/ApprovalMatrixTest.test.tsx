@@ -354,6 +354,30 @@ describe("opened from an enrollment", () => {
             "Several registry voters fit. Its status is now Approved."
         )
     })
+
+    it("says that the event's policy sent a rejected enrollment to a person", () => {
+        setUp({
+            application: carol({
+                rule: null,
+                decision: "REJECTED",
+                reason: "no-matching-voter",
+                inputs: {
+                    identity: "VERIFIED",
+                    voter_found: false,
+                    already_enrolled: false,
+                    valid_id: null,
+                    fields: {},
+                },
+                candidates: 0,
+            }),
+        })
+        const line = screen.getByText(/^Last rule of version 1 · Reject\./)
+        expect(line.parentElement).toHaveTextContent(
+            "Its status is now Needs review. The rules rejected it; this event's policy sends " +
+                "enrollments with no matching voter to a person."
+        )
+        expect(summary()["Already enrolled"]).toBe("No · as recorded at enrollment")
+    })
 })
 
 describe("the simulation", () => {

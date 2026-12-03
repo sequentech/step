@@ -8,6 +8,7 @@
 import {IApplicationsStatus} from "@/types/applications"
 import {EFieldMatch, EIdentityMethod, FieldLabel, Translate, readConditions} from "./approvalMatrix"
 import type {IRuleConditions} from "./approvalMatrix"
+import type {ILogRow} from "@/components/logs/LogEntryDialog"
 
 const KEY = "approvalsScreen"
 
@@ -47,6 +48,8 @@ export interface IRegistryVoter {
     last_name?: string | null
     email?: string | null
     attributes?: Record<string, string[] | string | null | undefined> | null
+    /** The voter's area, which the Voters list shows. */
+    area?: {name?: string | null} | null
 }
 
 /** What the rules saw of the enrollment, as stored with the application. */
@@ -497,3 +500,161 @@ export function differenceText(
         registry: detail.registry || "—",
     })
 }
+
+/** What the enrollment flow does with an enrollment whose identity matches no registry voter. */
+export enum ENoMatchingVoterPolicy {
+    REJECT = "REJECT",
+    PENDING_APPROVAL = "PENDING_APPROVAL",
+}
+
+const NO_MATCHING_VOTER_POLICY = "no-matching-voter-policy"
+
+/** The event's no-matching-voter policy the enrollment flow sent with an application; empty when it sent none. */
+export function noMatchingVoterPolicy(application: IApplication): ENoMatchingVoterPolicy | null {
+    const value = annotations(application)[NO_MATCHING_VOTER_POLICY]
+    return value === ENoMatchingVoterPolicy.REJECT ||
+        value === ENoMatchingVoterPolicy.PENDING_APPROVAL
+        ? value
+        : null
+}
+
+/** What the approval rules decided when the enrollment was sent, which its status may not be. */
+export interface IRecordedOutcome {
+    decision: IApplicationsStatus | null
+    /** The rejection reason the rules gave, such as `no-matching-voter`. */
+    reason: string | null
+    policy: ENoMatchingVoterPolicy | null
+}
+
+const STATUSES: string[] = Object.values(IApplicationsStatus)
+
+/** The decision the rules recorded for an application; empty when it has none. */
+export function recordedOutcome(application: IApplication): IRecordedOutcome | null {
+    const record = annotations(application).decision
+    if (!isRecord(record) || typeof record.matrix_version !== "number") {
+        return null
+    }
+    return {
+        decision: STATUSES.includes(String(record.decision))
+            ? (record.decision as IApplicationsStatus)
+            : null,
+        reason: typeof record.reason === "string" ? record.reason : null,
+        policy: noMatchingVoterPolicy(application),
+    }
+}
+
+/**
+ * Whether the enrollment waits for a person although the rules rejected it: the event's
+ * no-matching-voter policy sends such enrollments to Approvals.
+ */
+export function sentToPersonByPolicy(application: IApplication): boolean {
+    const outcome = recordedOutcome(application)
+    return (
+        String(application.status ?? "").toUpperCase() === IApplicationsStatus.PENDING &&
+        outcome?.decision === IApplicationsStatus.REJECTED
+    )
+}
+
+/**
+ * The registry voter's middle name a passport's given names were compared without: the
+ * passport gives no middle name, so the detail is the same on the first name alone. Empty
+ * when the detail wasn't compared that way.
+ */
+export function middleNameNotChecked(
+    application: IApplication,
+    voter: IRegistryVoter,
+    detail: IComparedDetail
+): string {
+    const data = applicantData(application)
+    const middle = voterValue(voter, MIDDLE_NAME)
+    return detail.same &&
+        detail.fields.length === 2 &&
+        detail.fields[0] === FIRST_NAME &&
+        mayOmitMiddleName(data) &&
+        middle &&
+        !sameValue(detail.enrollment, detail.registry) &&
+        sameValue(detail.enrollment, voterValue(voter, FIRST_NAME))
+        ? middle
+        : ""
+}
+
+/** "The passport has no middle name, so it's compared on the first name alone: …". */
+export function firstNameOnlyText(
+    detail: IComparedDetail,
+    voter: IRegistryVoter,
+    middleName: string,
+    t: Translate
+): string {
+    return t(`${KEY}.review.passportFirstName`, {
+        enrollment: detail.enrollment,
+        registry: voterValue(voter, FIRST_NAME),
+        middle: middleName,
+    })
+}
+
+/** The attributes, among those enrolling sets, that a voter already has: why they count as enrolled. */
+export const enrolledAttributes = (voter: IRegistryVoter, unsetAttributes: string[]): string[] =>
+    unsetAttributes.filter((attribute) => voterValue(voter, attribute) !== "")
+
+/** How the registry now differs from what the rules saw when they decided. */
+export enum ERegistryChange {
+    /** A voter now has every compared detail of the enrollment. */
+    NOW_MATCHES = "NOW_MATCHES",
+    /** The voter whose details all matched no longer does. */
+    NO_LONGER_MATCHES = "NO_LONGER_MATCHES",
+    /** The matching voter's enrollment changed: enrolled since, or no longer. */
+    ENROLLED_CHANGED = "ENROLLED_CHANGED",
+}
+
+export interface IRegistryChange {
+    change: ERegistryChange
+    /** The registry voter that changed, when it can be told. */
+    voter: IRegistryVoter | null
+}
+
+/**
+ * How the registry voters found now disagree with the comparison recorded when the
+ * enrollment was decided; empty when they agree or there is no record.
+ */
+export function registryChange(
+    decision: IDecisionDetails | null,
+    candidates: ICandidate[]
+): IRegistryChange | null {
+    if (!decision) {
+        return null
+    }
+    const full = candidates.filter(
+        (candidate) =>
+            candidate.details.length > 0 && candidate.matching === candidate.details.length
+    )
+    if (!decision.voterFound) {
+        return full.length > 0 ? {change: ERegistryChange.NOW_MATCHES, voter: full[0].voter} : null
+    }
+    const recordedDiffering = differingFields(decision)
+    if (recordedDiffering.length > 0) {
+        const now = full.find((candidate) => !candidate.alreadyEnrolled) ?? full[0]
+        return now ? {change: ERegistryChange.NOW_MATCHES, voter: now.voter} : null
+    }
+    if (Object.keys(decision.fields).length > 0 && full.length === 0) {
+        return {change: ERegistryChange.NO_LONGER_MATCHES, voter: candidates[0]?.voter ?? null}
+    }
+    if (full.length === 1 && full[0].alreadyEnrolled !== decision.alreadyEnrolled) {
+        return {change: ERegistryChange.ENROLLED_CHANGED, voter: full[0].voter}
+    }
+    return null
+}
+
+/** The latest audit log entry that edited the registry voter `voterId`, if any. */
+/** Matches the identity provider's administration events, "UPDATE USER users/<id>". */
+export const voterEdit = (rows: ILogRow[], voterId: string): ILogRow | null =>
+    rows
+        .filter(
+            (row) =>
+                (row.message ?? "").includes(`users/${voterId}`) &&
+                (row.message ?? "").includes("UPDATE")
+        )
+        .sort(
+            (a, b) =>
+                (b.statement_timestamp ?? b.created ?? 0) -
+                (a.statement_timestamp ?? a.created ?? 0)
+        )[0] ?? null

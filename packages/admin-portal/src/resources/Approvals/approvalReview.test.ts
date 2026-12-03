@@ -7,8 +7,18 @@ import en from "@/translations/en"
 import {IApplicationsStatus} from "@/types/applications"
 import {EFieldMatch, EIdentityMethod, Translate, humanizeField} from "./approvalMatrix"
 import {
+    ENoMatchingVoterPolicy,
+    ERegistryChange,
     IApplication,
     IRegistryVoter,
+    enrolledAttributes,
+    firstNameOnlyText,
+    middleNameNotChecked,
+    noMatchingVoterPolicy,
+    recordedOutcome,
+    registryChange,
+    sentToPersonByPolicy,
+    voterEdit,
     applicantData,
     applicantName,
     candidateFilters,
@@ -519,5 +529,158 @@ describe("registry lookups", () => {
             {first_name: {IsLike: "Juan Dela"}, last_name: {IsLike: "Cruz"}},
             {first_name: {IsLike: "Juan"}, last_name: {IsLike: "Dela Cruz"}},
         ])
+    })
+})
+
+/** The reference case: no voter matched, the rules rejected it and the event's policy kept it. */
+const noVoterApplication = (overrides: Partial<IApplication> = {}): IApplication =>
+    application({
+        annotations: {
+            "search-attributes": "firstName,middleName,lastName,dateOfBirth,embassy",
+            "unset-attributes": "email",
+            "no-matching-voter-policy": "PENDING_APPROVAL",
+            "decision": {
+                matrix_version: 1,
+                rule: null,
+                decision: "REJECTED",
+                reason: "no-matching-voter",
+                inputs: {identity: "VERIFIED", voter_found: false, already_enrolled: false},
+                candidates: 0,
+                accepted_candidates: 0,
+            },
+        },
+        ...overrides,
+    })
+
+describe("the recorded outcome", () => {
+    it("reads what the rules decided and the event's policy", () => {
+        expect(recordedOutcome(noVoterApplication())).toEqual({
+            decision: IApplicationsStatus.REJECTED,
+            reason: "no-matching-voter",
+            policy: ENoMatchingVoterPolicy.PENDING_APPROVAL,
+        })
+        expect(noMatchingVoterPolicy(application())).toBeNull()
+        expect(recordedOutcome({annotations: {}})).toBeNull()
+    })
+
+    it("knows that the policy, not the rules, sent a rejected enrollment to a person", () => {
+        expect(sentToPersonByPolicy(noVoterApplication())).toBe(true)
+        // Rejected, as the rules decided.
+        expect(sentToPersonByPolicy(noVoterApplication({status: "REJECTED"}))).toBe(false)
+        // The rules asked for a person themselves.
+        expect(sentToPersonByPolicy(application())).toBe(false)
+    })
+
+    it("states the real reason in the banner, not that the rules ask a person", () => {
+        expect(t("approvalsScreen.review.why.policyNoVoter")).toBe(
+            "The rules rejected this (no matching voter). This event's policy sends such " +
+                "enrollments to a person."
+        )
+        expect(t("approvalsScreen.review.why.noVoter")).not.toMatch(/ask a person/)
+    })
+})
+
+describe("the registry now against the recorded comparison", () => {
+    const passport = noVoterApplication({
+        applicant_data: {
+            "firstName": "ANA MARIA",
+            "lastName": "REYES",
+            "dateOfBirth": "1990-01-01",
+            "embassy": "Bangkok PCG",
+            "sequent.read-only.id-card-type": "philippinePassport",
+        },
+    })
+    const edited = voter({
+        id: "ert-bangkok-01",
+        username: "ert-bangkok-01",
+        first_name: "Ana Maria",
+        last_name: "Reyes",
+        email: "ana@example.com",
+        attributes: {
+            dateOfBirth: ["1990-01-01"],
+            embassy: ["Bangkok PCG"],
+            middleName: ["Santos"],
+        },
+    })
+
+    it("tells that a voter matches now although none did when the rules decided", () => {
+        const decision = decisionDetails(passport)
+        const candidates = rankCandidates(passport, [edited], FIELDS, ["email"])
+        expect(candidates[0].matching).toBe(candidates[0].details.length)
+        expect(registryChange(decision, candidates)).toEqual({
+            change: ERegistryChange.NOW_MATCHES,
+            voter: edited,
+        })
+        expect(t("approvalsScreen.review.registryChanged.title")).toBe(
+            "The registry changed after this enrollment was decided"
+        )
+        // Nothing changed when the registry still has no matching voter.
+        const far = voter({id: "voter-9", first_name: "Pedro"})
+        expect(
+            registryChange(decision, rankCandidates(passport, [far], FIELDS, ["email"]))
+        ).toBeNull()
+    })
+
+    it("tells that the voter whose details all matched no longer does", () => {
+        const matched = application({
+            annotations: {
+                decision: decision(
+                    {firstName: "MATCHES", lastName: "MATCHES"},
+                    {},
+                    {already_enrolled: false}
+                ),
+            },
+        })
+        const differing = voter({first_name: "Pedro"})
+        expect(
+            registryChange(
+                decisionDetails(matched),
+                rankCandidates(matched, [differing], ["firstName", "lastName"], [])
+            )?.change
+        ).toBe(ERegistryChange.NO_LONGER_MATCHES)
+    })
+
+    it("names why a voter is already enrolled", () => {
+        expect(enrolledAttributes(edited, ["email", "phone"])).toEqual(["email"])
+        expect(enrolledAttributes(voter(), ["email"])).toEqual([])
+    })
+
+    it("says a passport's given names were compared without the middle name", () => {
+        const [names] = compareWithVoter(passport, edited, ["firstName", "middleName"])
+        expect(names.same).toBe(true)
+        expect(middleNameNotChecked(passport, edited, names)).toBe("Santos")
+        expect(firstNameOnlyText(names, edited, "Santos", t)).toBe(
+            "The passport has no middle name, so it's compared on the first name alone: " +
+                "ANA MARIA = Ana Maria (middle name Santos not checked)."
+        )
+        expect(t("approvalsScreen.review.sameWithoutMiddle")).toBe(
+            "Same (middle name not on passport)"
+        )
+        // Names that are the same with the middle name need no explanation.
+        const together = voter({first_name: "Ana", attributes: {middleName: ["Maria"]}})
+        const [joint] = compareWithVoter(passport, together, ["firstName", "middleName"])
+        expect(middleNameNotChecked(passport, together, joint)).toBe("")
+        // Nor do other documents.
+        const license = application({
+            applicant_data: {
+                "firstName": "ANA MARIA",
+                "sequent.read-only.id-card-type": "driversLicense",
+            },
+        })
+        const [licensed] = compareWithVoter(license, edited, ["firstName", "middleName"])
+        expect(middleNameNotChecked(license, edited, licensed)).toBe("")
+    })
+})
+
+describe("voterEdit", () => {
+    it("finds the latest edit of the voter in the audit log", () => {
+        const rows = [
+            {id: 1, statement_timestamp: 10, message: "Keycloak: UPDATE USER users/voter-1"},
+            {id: 2, statement_timestamp: 30, message: "Keycloak: UPDATE USER users/voter-1"},
+            {id: 3, statement_timestamp: 40, message: "Keycloak: UPDATE USER users/voter-2"},
+            {id: 4, statement_timestamp: 50, message: "Keycloak: CREATE USER users/voter-1"},
+        ]
+        expect(voterEdit(rows, "voter-1")?.id).toBe(2)
+        expect(voterEdit(rows, "voter-3")).toBeNull()
     })
 })

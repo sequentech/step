@@ -4527,6 +4527,34 @@ const basqueTranslation: TranslationType = {
                 },
             },
             review: {
+                policyTag: "Gertaera honen politikak pertsona bati bidalia",
+                registryNow: "Erregistroa orain",
+                alreadyEnrolledBy: "Dagoeneko izena emanda · {{source}}",
+                sameWithoutMiddle: "Berdina (pasaporteak ez du bigarren izenik)",
+                passportFirstName: "Pasaporteak ez du bigarren izenik, beraz izenarekin bakarrik alderatzen da: {{enrollment}} = {{registry}} ({{middle}} bigarren izena ez da egiaztatzen).",
+                postWithArea: "{{post}} ({{area}} eremua)",
+                recorded: {
+                    title: "Izena ematean ({{date}})",
+                    help: "Onarpen-arauek erabakitzean ikusi zutena. Erregistroa aldatu egin daiteke ordutik.",
+                    decided: "Arauek erabaki zuten",
+                },
+                registryChanged: {
+                    title: "Erregistroa aldatu egin zen izen-emate hau erabaki ondoren",
+                    NOW_MATCHES: "{{voter}} bozkatzaileak izen-emate honen alderatutako datu guztiak ditu orain.",
+                    NO_LONGER_MATCHES: "{{voter}} bozkatzaileak ez ditu jada izen-emate honen alderatutako datu guztiak.",
+                    NO_LONGER_MATCHES_unknown: "Erregistroko bozkatzaile batek ere ez ditu jada izen-emate honen alderatutako datu guztiak.",
+                    ENROLLED_CHANGED: "{{voter}} dagoeneko izena emanda dagoen ala ez aldatu egin da arauek erabaki zutenetik.",
+                    nowEnrolled: "Orain dagoeneko izena emanda dago.",
+                    editedBy: "Azken edizioa: {{user}}, {{date}}.",
+                    someone: "administratzaile bat",
+                    openLog: "Erakutsi bozkatzaileen edizioak Erregistroetan",
+                    recheck: "Goiko erabakiak orduko erregistroa erabili zuen; orain onartzeak edo baztertzeak gaur egungo erregistroa erabiltzen du.",
+                },
+                enrolledBy: {
+                    attributes_one: "{{attributes}} ezarrita",
+                    attributes_other: "{{attributes}} ezarrita",
+                    application: "{{date}}(e)ko izen-emate onartua",
+                },
                 loadError: "Ezin izan da izen-ematea kargatu.",
                 applied: "Eskaera-data: {{date}}",
                 waiting: "Zain: {{time}}",
@@ -4536,6 +4564,8 @@ const basqueTranslation: TranslationType = {
                 ruleLast: "Matrizearen {{version}}. bertsioko azken araua",
                 seeRule: "Ikusi araua",
                 why: {
+                    policyNoVoter: "Arauek baztertu zuten (ez dago bat datorren bozkatzailerik). Gertaera honen politikak horrelako izen-emateak pertsona bati bidaltzen dizkio.",
+                    policyRejected: "Arauek baztertu zuten ({{reason}}). Gertaera honen politikak pertsona bati bidaltzen dio.",
                     typedByHand:
                         "Bozkatzaileak bere datuak eskuz idatzi ditu, identifikazio agiri bat eskaneatu beharrean. Horrelako izen-emateak ez dira inoiz automatikoki onartzen: lehenik funtzionario batek berresten du nor den.",
                     differs_one:
@@ -4548,8 +4578,7 @@ const basqueTranslation: TranslationType = {
                         "{{count}} datu ez datoz bat erregistroarekin: {{fields}}. Onarpen-arauek pertsona batek izen-emate hau egiaztatzea eskatzen dute.",
                     difference:
                         "{{field}}: izen-ematean “{{enrollment}}” dago eta erregistroan “{{registry}}”",
-                    noVoter:
-                        "Erregistroko bozkatzaile batek ere ez ditu datu hauek. Onarpen-arauek pertsona batek izen-emate hau egiaztatzea eskatzen dute.",
+                    noVoter: "Erregistroko bozkatzaile batek ere ez zituen datu hauek izen-emate hau erabaki zenean.",
                     severalVoters:
                         "Erregistroko bozkatzaile bat baino gehiago dator bat izen-emate honekin. Pertsona batek aukeratzen du zuzena.",
                     pending:
@@ -4662,6 +4691,13 @@ const basqueTranslation: TranslationType = {
                 error: "Errorea eskaerak esportatzean",
             },
             matrix: {
+                noVoterPolicy: {
+                    title: "Erregistroko bozkatzaile batek ere bat ez datorrenean",
+                    REJECT: "Izen-ematea automatikoki baztertzen da.",
+                    PENDING_APPROVAL: "Izen-emateak Onarpenetan itxaroten du pertsona batek erabaki arte, arauek baztertu arren.",
+                    unknown: "Izen-emate batek ere ez du oraindik gertaera honen politika adierazi. Izen-emate fluxuaren ezarpenek erabakitzen dute.",
+                    source: "Azken izen-emateak adierazi bezala, {{date}}.",
+                },
                 button: "Onarpen matrizea",
                 title: "Onarpen matrizea",
                 back: "Onarpenak",
@@ -4711,6 +4747,9 @@ const basqueTranslation: TranslationType = {
                 },
                 test: "Probatu adibide bat",
                 example: {
+                    asRecorded: "izena ematean erregistratu bezala",
+                    asEdited: "zure adibidean",
+                    policyOverride: "Arauek baztertu zuten; gertaera honen politikak bat datorren bozkatzailerik gabeko izen-emateak pertsona bati bidaltzen dizkio.",
                     stateSample: "Izen-emate eredua",
                     sampleText:
                         "Erregistroko bozkatzaile egiaztatua, oraindik izena eman gabea, alderatutako datu guztiak berdinak dituena.",
