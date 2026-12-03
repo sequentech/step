@@ -1468,6 +1468,52 @@ mod tests {
         assert_eq!(patch.patch["loginTheme"], json!("sequent-ui-voting"));
     }
 
+    /// Every shipped realm source with a census lookup rejects an enrollment
+    /// that matches no voter (COMELEC Annex B row 3, meta#15626). A deployment
+    /// may still choose `PENDING_APPROVAL` on purpose, but no source shipped
+    /// here defaults to it. Embedded, so a moved file fails the build.
+    #[test]
+    fn every_shipped_realm_source_rejects_an_unmatched_enrollment() {
+        const KEY: &str = "\"no-matching-voter-policy\"";
+        let sources = [
+            (
+                "janitor COMELEC keycloak.hbs",
+                include_str!(
+                    "../../../windmill/external-bin/janitor/templates/COMELEC/keycloak.hbs"
+                ),
+            ),
+            (
+                "default_profile.json",
+                include_str!("presets/default_profile.json"),
+            ),
+            (
+                "step-cli scanovate-enrollment election-event.json",
+                include_str!(
+                    "../../../step-cli/data/scanovate-enrollment/election-event.json"
+                ),
+            ),
+        ];
+        for (name, text) in sources {
+            let policies: Vec<&str> = text
+                .match_indices(KEY)
+                .map(|(at, _)| {
+                    text[at + KEY.len()..]
+                        .trim_start()
+                        .trim_start_matches(':')
+                        .trim_start()
+                        .trim_start_matches('"')
+                        .split('"')
+                        .next()
+                        .unwrap_or_default()
+                })
+                .collect();
+            assert!(!policies.is_empty(), "{name} sets no policy");
+            for policy in policies {
+                assert_eq!(policy, "REJECT", "{name}");
+            }
+        }
+    }
+
     #[test]
     fn the_biometric_otp_settings_can_be_set() {
         let patch = biometric(&[
