@@ -20,7 +20,9 @@ use crate::services::public_keys::deserialize_public_key;
 use crate::services::users::{
     list_keycloak_enabled_users_by_area_id_and_authorized_elections, VoterMultiplicityColumn,
 };
-use crate::services::weight_batches::{reconcile_batch, weight_batch_offsets, BatchReconciliation};
+use crate::services::weight_batches::{
+    reconcile_batch, repeats_more_than, weight_batch_offsets, BatchReconciliation,
+};
 use anyhow::{anyhow, Context, Result};
 use b3::messages::artifact::Ballots;
 use b3::messages::message::Message;
@@ -518,17 +520,21 @@ pub async fn insert_ballots_messages(
                             // The channel totals recorded below count what this
                             // run built, and Velvet refuses an area whose totals
                             // do not add up to the ballots it decrypts. A batch
-                            // posted with another count -- such as one posted
-                            // before a ciphertext several voters cast was
-                            // counted once -- leaves this session no totals to
-                            // record. A new session posts its own batches.
-                            if posted_count != built.len() {
+                            // posted with another count leaves this session no
+                            // totals to record, and one that repeats a
+                            // ciphertext more often than this run counts it --
+                            // posted before a ciphertext several voters cast was
+                            // counted once -- counts the copies whatever its
+                            // size. A new session posts its own batches.
+                            if posted_count != built.len()
+                                || repeats_more_than(posted.as_deref().unwrap_or_default(), built)?
+                            {
                                 return Err(anyhow!(
                                     "Election {} area {} already has {posted_count} ballots on \
-                                     the board in batch {}, but this run counts {}. The board is \
-                                     append-only and the tally needs channel totals that match \
-                                     the ballots on it, so this tally session cannot finish; \
-                                     start a new tally session",
+                                     the board in batch {} that this run's {} do not match: a \
+                                     different number, or a ciphertext repeated more often than \
+                                     this run counts it. The board is append-only, so this tally \
+                                     session cannot finish; start a new tally session",
                                     tally_session_contest.election_id,
                                     tally_session_contest.area_id,
                                     base_batch + bit as BatchNumber,
@@ -773,14 +779,14 @@ fn counted_votes_by_channel(
     mut cast: VotesByChannel,
     repeated: &VotesByChannel,
 ) -> Result<VotesByChannel> {
-    for (channel, repeated) in repeated {
+    for (channel, repeated_count) in repeated {
         let total = cast.get_mut(channel).ok_or_else(|| {
             anyhow!(
                 "Repeated ciphertexts of channel {} that has no ballots",
                 channel.as_str()
             )
         })?;
-        *total = total.checked_sub(*repeated).ok_or_else(|| {
+        *total = total.checked_sub(*repeated_count).ok_or_else(|| {
             anyhow!(
                 "Repeated ciphertexts exceed the ballots of channel {}",
                 channel.as_str()
