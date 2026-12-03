@@ -354,10 +354,9 @@ fn ensure_election_uuids(
     match election_ids.iter().find(|id| {
         sequent_core::services::uuid_validation::parse_uuid_v4(id).is_err()
     }) {
-        Some(id) => Err((
-            Status::BadRequest,
-            format!("Invalid election ID {id:?}"),
-        )),
+        Some(id) => {
+            Err((Status::BadRequest, format!("Invalid election ID {id:?}")))
+        }
         None => Ok(()),
     }
 }
