@@ -85,55 +85,15 @@ pub struct AuditableBallot {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct MergeJoinResult {
-    /// `(ballot content, multiplicity, channel)`. The content is stored once
-    /// with its multiplicity rather than repeated, so memory stays proportional
-    /// to the number of distinct ballots. Callers expand after parsing, where
-    /// the repeated value is a small ciphertext instead of the ballot payload.
-    /// The channel is the one the ballot counts towards in
-    /// `casted_ballots_by_channel`, when the input has a channel column.
-    pub ballot_contents: Vec<(String, u64, Option<ParticipationChannel>)>,
+    /// `(ballot content, multiplicity)`. The content is stored once with its
+    /// multiplicity rather than repeated, so memory stays proportional to the
+    /// number of distinct ballots. Callers expand after parsing, where the
+    /// repeated value is a small ciphertext instead of the ballot payload.
+    pub ballot_contents: Vec<(String, u64)>,
     pub eligible_voters: u64,
     pub ballots_without_voter: u64,
     pub casted_ballots: u64,
     pub casted_ballots_by_channel: VotesByChannel,
-}
-
-fn ballot_channel(
-    ballot: &StringRecord,
-    channel_index: Option<usize>,
-) -> Result<Option<ParticipationChannel>> {
-    let Some(channel_index) = channel_index else {
-        return Ok(None);
-    };
-    let channel = ballot
-        .get(channel_index)
-        .filter(|channel| !channel.is_empty())
-        .ok_or_else(|| anyhow!("Ballot channel column {channel_index} is missing or empty"))?;
-    Ok(Some(ParticipationChannel::from(channel)))
-}
-
-/// Adds `count` to `channel`'s total; nothing when the ballot has no channel.
-pub(crate) fn add_channel_count(
-    counts: &mut VotesByChannel,
-    channel: Option<&ParticipationChannel>,
-    count: u64,
-) -> Result<()> {
-    let Some(channel) = channel else {
-        return Ok(());
-    };
-    // Looked up by reference first, so a channel is cloned only when it is
-    // first counted rather than once per ballot.
-    match counts.get_mut(channel) {
-        Some(total) => {
-            *total = total
-                .checked_add(count)
-                .ok_or_else(|| anyhow!("Ballot channel {} count overflow", channel.as_str()))?;
-        }
-        None => {
-            counts.insert(channel.clone(), count);
-        }
-    }
-    Ok(())
 }
 
 fn count_ballot_channel(
@@ -142,11 +102,20 @@ fn count_ballot_channel(
     channel_index: Option<usize>,
     count: u64,
 ) -> Result<()> {
-    add_channel_count(
-        counts,
-        ballot_channel(ballot, channel_index)?.as_ref(),
-        count,
-    )
+    let Some(channel_index) = channel_index else {
+        return Ok(());
+    };
+    let channel = ballot
+        .get(channel_index)
+        .filter(|channel| !channel.is_empty())
+        .ok_or_else(|| anyhow!("Ballot channel column {channel_index} is missing or empty"))?;
+    let total = counts
+        .entry(ParticipationChannel::from(channel))
+        .or_default();
+    *total = total
+        .checked_add(count)
+        .ok_or_else(|| anyhow!("Ballot channel {channel} count overflow"))?;
+    Ok(())
 }
 
 #[instrument(skip_all, err)]
@@ -304,14 +273,15 @@ pub fn merge_join_csv(
 
                 // Store the ballot once with its multiplicity; it is expanded
                 // by the caller after parsing.
-                let channel = ballot_channel(ballot, ballots_channel_index)?;
+                result.push((ballot_content.to_string(), multiplicity));
+
                 casted_ballots += cast_count;
-                add_channel_count(
+                count_ballot_channel(
                     &mut casted_ballots_by_channel,
-                    channel.as_ref(),
+                    ballot,
+                    ballots_channel_index,
                     multiplicity,
                 )?;
-                result.push((ballot_content.to_string(), multiplicity, channel));
 
                 // Advance both iterators.
                 ballots_record = ballots_iterator.next();
@@ -353,7 +323,7 @@ pub fn merge_join_csv(
 
     let ballots_to_be_tallied: u64 = result
         .iter()
-        .try_fold(0u64, |total, (_, multiplicity, _)| {
+        .try_fold(0u64, |total, (_, multiplicity)| {
             total.checked_add(*multiplicity)
         })
         .ok_or_else(|| anyhow!("Weighted ballot total overflow"))?;
@@ -394,12 +364,10 @@ mod tests {
     /// Expands `(content, multiplicity)` pairs into the flat vector the merge
     /// used to return, so the pre-existing assertions still describe the
     /// ballots that reach the mix batch.
-    fn expand(contents: Vec<(String, u64, Option<ParticipationChannel>)>) -> Vec<String> {
+    fn expand(contents: Vec<(String, u64)>) -> Vec<String> {
         contents
             .into_iter()
-            .flat_map(|(content, multiplicity, _)| {
-                std::iter::repeat_n(content, multiplicity as usize)
-            })
+            .flat_map(|(content, multiplicity)| std::iter::repeat_n(content, multiplicity as usize))
             .collect()
     }
 
@@ -475,14 +443,7 @@ mod tests {
                 assert!(result.ballot_contents.is_empty());
                 assert_eq!(result.eligible_voters, 0);
             } else {
-                assert_eq!(
-                    result.ballot_contents,
-                    vec![(
-                        "enabled".to_string(),
-                        1,
-                        Some(VotingStatusChannel::KIOSK.into())
-                    )]
-                );
+                assert_eq!(result.ballot_contents, vec![("enabled".to_string(), 1)]);
                 assert_eq!(
                     auditable_ballots
                         .iter()
@@ -1020,10 +981,7 @@ mod tests {
 
         assert_eq!(
             result.ballot_contents,
-            vec![
-                ("content_A".to_string(), 3, None),
-                ("content_B".to_string(), 1, None)
-            ]
+            vec![("content_A".to_string(), 3), ("content_B".to_string(), 1)]
         );
         assert_eq!(result.casted_ballots, 2);
         assert_eq!(result.eligible_voters, 3);
@@ -1064,10 +1022,7 @@ mod tests {
     #[test]
     fn test_padded_vote_weight_is_accepted() -> Result<()> {
         let result = run_merge_join_weights_test("user_A,content_A", "user_A, 3 ", None)?;
-        assert_eq!(
-            result.ballot_contents,
-            vec![("content_A".to_string(), 3, None)]
-        );
+        assert_eq!(result.ballot_contents, vec![("content_A".to_string(), 3)]);
         Ok(())
     }
 
@@ -1080,13 +1035,12 @@ mod tests {
 
         let result = run_merge_join_weights_test(ballots, voters, Some(2))?;
 
-        let online = ParticipationChannel::from(VotingStatusChannel::ONLINE);
         assert_eq!(
             result.ballot_contents,
             vec![
-                ("content_A".to_string(), 150_000, Some(online.clone())),
-                ("content_B".to_string(), 1_000_000, Some(online.clone())),
-                ("content_C".to_string(), 4_294_967_295, Some(online)),
+                ("content_A".to_string(), 150_000),
+                ("content_B".to_string(), 1_000_000),
+                ("content_C".to_string(), 4_294_967_295),
             ]
         );
         assert_eq!(
