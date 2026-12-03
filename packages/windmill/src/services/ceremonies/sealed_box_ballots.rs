@@ -26,7 +26,7 @@ use crate::services::election_event_board::get_election_event_board;
 use crate::services::electoral_log_board::{
     get_board_signer, get_event_databases, get_event_store,
 };
-use crate::services::join::MergeJoinResult;
+use crate::services::join::{add_channel_count, MergeJoinResult};
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
 use electoral_log::adapters::ballot_box_seal::{BallotBoxId, SealOutcome, StoredSeal};
@@ -830,17 +830,17 @@ fn count_manifest(
                     WeightedVotingPolicy::VOTERS_WEIGHTED_VOTING => 1,
                     _ => entry.weight,
                 };
-                *casted_ballots_by_channel
-                    .entry(channel.clone())
-                    .or_default() += entry.weight;
+                add_channel_count(&mut casted_ballots_by_channel, Some(&channel), entry.weight)?;
                 ballot_contents.push((content, entry.weight, Some(channel)));
             }
             SealDisposition::NotEligible => {
                 ballots_without_voter += 1;
                 casted_ballots += 1;
-                *casted_ballots_by_channel
-                    .entry(ParticipationChannel::from(entry.channel.as_str()))
-                    .or_default() += 1;
+                add_channel_count(
+                    &mut casted_ballots_by_channel,
+                    Some(&ParticipationChannel::from(entry.channel.as_str())),
+                    1,
+                )?;
             }
             SealDisposition::Replaced | SealDisposition::Discarded => {}
         }

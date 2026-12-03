@@ -214,26 +214,20 @@ const VOTER_STATE: &str = "SELECT area_id::text, votes, last_ballot_id FROM ball
 /// when the content holds no readable ciphertexts, as test fixtures store: the
 /// cast path parses and verifies a ballot's ciphertexts before it accepts it.
 pub fn ciphertext_fingerprints(content: &str) -> Option<Vec<Vec<u8>>> {
-    let contests = serde_json::from_str::<serde_json::Value>(content)
-        .ok()?
-        .get("contests")?
-        .clone();
-    let entries: Vec<String> = match contests {
-        serde_json::Value::String(entry) => vec![entry],
+    let ballot = serde_json::from_str::<serde_json::Value>(content).ok()?;
+    let fingerprint = |entry: &serde_json::Value| {
+        <BallotCiphertext>::parse(entry.as_str()?)
+            .ok()
+            .map(|entry| entry.fingerprint().to_vec())
+    };
+    let mut fingerprints = match ballot.get("contests")? {
+        entry @ serde_json::Value::String(_) => vec![fingerprint(entry)?],
         serde_json::Value::Array(entries) => entries
-            .into_iter()
-            .map(|entry| entry.as_str().map(str::to_owned))
-            .collect::<Option<_>>()?,
+            .iter()
+            .map(fingerprint)
+            .collect::<Option<Vec<_>>>()?,
         _ => return None,
     };
-    let mut fingerprints = entries
-        .iter()
-        .map(|entry| {
-            <BallotCiphertext>::parse(entry)
-                .ok()
-                .map(|entry| entry.fingerprint().to_vec())
-        })
-        .collect::<Option<Vec<_>>>()?;
     fingerprints.sort_unstable();
     fingerprints.dedup();
     (!fingerprints.is_empty()).then_some(fingerprints)

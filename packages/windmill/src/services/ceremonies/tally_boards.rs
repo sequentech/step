@@ -581,14 +581,14 @@ fn counted_votes_by_channel(
     mut cast: VotesByChannel,
     repeated: &VotesByChannel,
 ) -> Result<VotesByChannel> {
-    for (channel, repeated) in repeated {
+    for (channel, repeated_count) in repeated {
         let total = cast.get_mut(channel).ok_or_else(|| {
             anyhow!(
                 "Repeated ciphertexts of channel {} that has no ballots",
                 channel.as_str()
             )
         })?;
-        *total = total.checked_sub(*repeated).ok_or_else(|| {
+        *total = total.checked_sub(*repeated_count).ok_or_else(|| {
             anyhow!(
                 "Repeated ciphertexts exceed the ballots of channel {}",
                 channel.as_str()
