@@ -1074,9 +1074,17 @@ const frenchTranslation: TranslationType = {
                         lead: "Aucun exemplaire",
                         text: "Aucun exemplaire — le rapport {{report}} est configuré pour n'imprimer aucun exemplaire. Indiquez-en au moins un.",
                     },
+                    "template-type-mismatch": {
+                        lead: "Modèle d'un autre type",
+                        text: "Modèle d'un autre type — le rapport {{report}} utilise le modèle '{{template}}', qui est un modèle de type {{template_type}}.",
+                    },
                     "unknown-election": {
                         lead: "Élection inconnue",
                         text: "Élection inconnue — le rapport {{report}} porte sur l'élection '{{election}}', que ce plan ne contient pas.",
+                    },
+                    "unknown-template": {
+                        lead: "Modèle inconnu",
+                        text: "Modèle inconnu — le rapport {{report}} utilise le modèle '{{template}}', que la feuille Templates du classeur ne contient pas.",
                     },
                     "unsupported-format": {
                         lead: "Format non disponible",

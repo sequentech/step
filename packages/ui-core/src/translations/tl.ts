@@ -1073,9 +1073,17 @@ const tagalogTranslation: TranslationType = {
                         lead: "Walang kopya",
                         text: "Walang kopya — nakatakdang walang kopyang i-print ang report na {{report}}. Magtakda ng kahit isa.",
                     },
+                    "template-type-mismatch": {
+                        lead: "Template na ibang uri",
+                        text: "Template na ibang uri — ginagamit ng report na {{report}} ang template na '{{template}}', na isang template na {{template_type}}.",
+                    },
                     "unknown-election": {
                         lead: "Hindi kilalang halalan",
                         text: "Hindi kilalang halalan — tungkol sa halalang '{{election}}' ang report na {{report}}, na wala sa plan na ito.",
+                    },
+                    "unknown-template": {
+                        lead: "Hindi kilalang template",
+                        text: "Hindi kilalang template — ginagamit ng report na {{report}} ang template na '{{template}}', na wala sa Templates sheet ng workbook.",
                     },
                     "unsupported-format": {
                         lead: "Hindi available ang format",
