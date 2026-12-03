@@ -1069,9 +1069,17 @@ const dutchTranslation: TranslationType = {
                         lead: "Geen exemplaren",
                         text: "Geen exemplaren — het rapport {{report}} is ingesteld om geen exemplaren af te drukken. Stel er minstens één in.",
                     },
+                    "template-type-mismatch": {
+                        lead: "Sjabloon van een ander type",
+                        text: "Sjabloon van een ander type — het rapport {{report}} gebruikt sjabloon '{{template}}', dat een sjabloon van type {{template_type}} is.",
+                    },
                     "unknown-election": {
                         lead: "Onbekende verkiezing",
                         text: "Onbekende verkiezing — het rapport {{report}} gaat over verkiezing '{{election}}', die dit plan niet heeft.",
+                    },
+                    "unknown-template": {
+                        lead: "Onbekend sjabloon",
+                        text: "Onbekend sjabloon — het rapport {{report}} gebruikt sjabloon '{{template}}', dat het tabblad Templates van de werkmap niet heeft.",
                     },
                     "unsupported-format": {
                         lead: "Formaat niet beschikbaar",
