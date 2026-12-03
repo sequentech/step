@@ -523,7 +523,7 @@ pub async fn try_insert_cast_vote(
 /// Checks a ballot that encrypts each contest on its own: it carries exactly the
 /// contests of one of the `published_styles` and the proofs of knowledge hold.
 /// Returns the voter pseudonym hash and the ballot hash.
-#[instrument(skip(published_styles), err)]
+#[instrument(skip(content, published_styles), err)]
 pub fn deserialize_and_check_ballot(
     content: &str,
     voter_id: &str,
@@ -637,7 +637,8 @@ pub async fn get_ballot_signature(
         hasura_transaction,
         election_event,
         signing_key,
-        voter_signing_key
+        voter_signing_key,
+        ciphertext_fingerprints
     ),
     err
 )]
@@ -707,20 +708,7 @@ pub async fn insert_cast_vote_and_commit<'a>(
         ciphertext_fingerprints,
     );
 
-    let cast_vote = insert.await.map_err(|e| {
-        let err_str = e.to_string();
-        if err_str.contains(
-            CastVoteError::InsertFailedExceedsAllowedRevotes
-                .to_string()
-                .as_str(),
-        ) {
-            CastVoteError::InsertFailedExceedsAllowedRevotes
-        } else if err_str.contains(CastVoteError::CiphertextAlreadyCast.to_string().as_str()) {
-            CastVoteError::CiphertextAlreadyCast
-        } else {
-            CastVoteError::InsertFailed(err_str)
-        }
-    })?;
+    let cast_vote = insert.await.map_err(map_insert_error)?;
 
     hasura_transaction
         .commit()
@@ -728,6 +716,24 @@ pub async fn insert_cast_vote_and_commit<'a>(
         .map_err(|e| CastVoteError::CommitFailed(e.to_string()))?;
 
     Ok(cast_vote)
+}
+
+/// Maps the refusals the cast_vote triggers raise to their errors. The
+/// trigger's message is on the database error: a `tokio_postgres::Error` only
+/// prints "db error".
+fn map_insert_error(error: anyhow::Error) -> CastVoteError {
+    let message = error
+        .downcast_ref::<tokio_postgres::Error>()
+        .and_then(|error| error.as_db_error())
+        .filter(|error| error.code() == &tokio_postgres::error::SqlState::RAISE_EXCEPTION)
+        .map(|error| error.message());
+    match message {
+        Some("insert_failed_exceeds_allowed_revotes") => {
+            CastVoteError::InsertFailedExceedsAllowedRevotes
+        }
+        Some("ciphertext_already_cast") => CastVoteError::CiphertextAlreadyCast,
+        _ => CastVoteError::InsertFailed(format!("{error:#}")),
+    }
 }
 
 fn encoded_ciphertext_fingerprint(

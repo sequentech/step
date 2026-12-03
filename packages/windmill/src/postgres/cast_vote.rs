@@ -12,7 +12,15 @@ use tokio_postgres::row::Row;
 use tracing::instrument;
 use uuid::Uuid;
 
-#[instrument(skip(hasura_transaction, content, cast_ballot_signature), err)]
+#[instrument(
+    skip(
+        hasura_transaction,
+        content,
+        cast_ballot_signature,
+        ciphertext_fingerprints
+    ),
+    err
+)]
 pub async fn insert_cast_vote(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &Uuid,
@@ -87,7 +95,7 @@ pub async fn insert_cast_vote(
             ],
         )
         .await
-        .map_err(|err| anyhow!("Error inserting cast vote: {}", err))?;
+        .map_err(|err| anyhow::Error::new(err).context("Error inserting cast vote"))?;
 
     let cast_votes: Vec<CastVote> = rows
         .into_iter()
