@@ -1167,14 +1167,16 @@ fn historical_annotations(
     }
     Ok(())
 }
-/// A template editor preview tab (meta#15637): `SampleData`, or
-/// `SampleData-<suffix>` such as `SampleData-ballot-marked`, matched the way
-/// the editor names them (trimmed, any case). It holds preview values only, so
-/// the conversion neither refuses nor imports it; any other unknown tab,
-/// including a near miss like `SampleDatas`, is still refused.
+/// A template editor preview tab (meta#15637): `SampleData`, its compact
+/// ballot alias `SampleDataBallot` (Beyond #1536), or `SampleData-<suffix>`
+/// such as `SampleData-ballot-marked`, matched the way the editor names them
+/// (trimmed, any case). It holds preview values only, so the conversion
+/// neither refuses nor imports it; any other unknown tab, including a near
+/// miss like `SampleDatas` or another `SampleData<word>`, is still refused.
 fn is_template_sample_tab(name: &str) -> bool {
     let name = name.trim().to_lowercase();
     name == "sampledata"
+        || name == "sampledataballot"
         || name
             .strip_prefix("sampledata-")
             .is_some_and(|suffix| !suffix.trim().is_empty())

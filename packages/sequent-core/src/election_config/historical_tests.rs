@@ -8413,13 +8413,21 @@ fn with_extra_tabs(xlsx: &[u8], tabs: &[&str]) -> Vec<u8> {
 #[test]
 fn template_sample_data_tabs_are_ignored_not_imported() {
     let (sql, xlsx) = fixture();
-    let tabs = ["SampleData", "SampleData-ballot-marked", "sampledata-Senate"];
-    let xlsx = with_extra_tabs(&xlsx, &tabs);
-    let adapted = adapt(&sql, &xlsx, &reviewed()).unwrap();
+    let tabs = [
+        "SampleData",
+        "SampleDataBallot",
+        "SampleData-ballot-marked",
+        "sampledata-Senate",
+    ];
+    let plain = with_extra_tabs(&xlsx, &[]);
+    let with_tabs = with_extra_tabs(&xlsx, &tabs);
+    let baseline = adapt(&sql, &plain, &reviewed()).unwrap();
+    let adapted = adapt(&sql, &with_tabs, &reviewed()).unwrap();
     for sheet in adapted.workbook.sheets() {
         assert!(!sheet.key.starts_with("sampledata"), "{}", sheet.name);
     }
     assert!(!format!("{:?}", adapted.workbook).contains("synthetic-preview"));
+    assert_eq!(adapted.workbook, baseline.workbook);
 }
 #[test]
 fn unknown_or_misspelled_tabs_are_still_refused() {
@@ -8427,7 +8435,8 @@ fn unknown_or_misspelled_tabs_are_still_refused() {
     for tab in [
         "Notes2",
         "SampleDatas",
-        "SampleDataBallot",
+        "SampleDataBallots",
+        "SampleDataVoter",
         "SampleData-",
         "Sample-Data",
         "Samples",
@@ -8449,11 +8458,22 @@ fn template_sample_tab_names_match_the_editor_plain_and_suffixed_forms() {
         "SampleData",
         "sampledata",
         " SampleData ",
+        "SampleDataBallot",
+        "SAMPLEDATABALLOT",
+        " sampledataballot ",
         "SampleData-ballot-marked",
     ] {
         assert!(is_template_sample_tab(name), "{name}");
     }
-    for name in ["SampleData-", "SampleData- ", "SampleDatas", "Sample Data"] {
+    for name in [
+        "SampleData-",
+        "SampleData- ",
+        "SampleDatas",
+        "Sample Data",
+        "SampleDataBallots",
+        "SampleDataVoter",
+        "SampleData Ballot",
+    ] {
         assert!(!is_template_sample_tab(name), "{name}");
     }
 }
