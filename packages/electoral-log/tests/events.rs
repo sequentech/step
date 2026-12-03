@@ -1206,3 +1206,94 @@ async fn event_privacy_retention_visits_active_and_every_retired_copy() -> Resul
     }
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires ELECTORAL_LOG_PG_* with a role that may create databases"]
+async fn a_deleted_tenants_log_database_is_dropped() -> Result<()> {
+    let databases = databases()?;
+    let (tenant, other_tenant) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+    // Nothing to drop yet.
+    databases.drop_tenant(&tenant).await?;
+    databases.create_tenant(&tenant).await?;
+    databases.create_tenant(&other_tenant).await?;
+    let database = databases.tenant(&tenant).await?.unwrap().database_name;
+    databases.tenant_store(&tenant).await?;
+
+    databases.drop_tenant(&tenant).await?;
+    assert!(databases.tenant(&tenant).await?.is_none());
+    let catalog = databases.catalog().client().await?;
+    let exists: bool = catalog
+        .query_one(
+            "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)",
+            &[&database],
+        )
+        .await?
+        .get(0);
+    assert!(!exists, "{database} is still there");
+    // Another tenant's log is untouched, and dropping again is a no-op.
+    assert!(databases.tenant(&other_tenant).await?.is_some());
+    databases.drop_tenant(&tenant).await?;
+    databases.drop_tenant(&other_tenant).await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires ELECTORAL_LOG_PG_* with a role that may create databases"]
+async fn a_tenants_retired_databases_count_their_ballots() -> Result<()> {
+    use electoral_log::adapters::ballot_box::{AcceptBallot, AcceptOutcome, BallotStatus};
+
+    let databases = databases()?;
+    let (tenant, other) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+    assert_eq!(databases.retired_ballots(&tenant).await?, 0);
+    for (owner, ballots) in [(&tenant, 2), (&tenant, 0), (&other, 1)] {
+        let event = Uuid::new_v4().to_string();
+        let store = databases.create_event(owner, &event).await?;
+        store.create_ballot_box(&event).await?;
+        let (election, area) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
+        for _ in 0..ballots {
+            let (voter, ballot) = (
+                Uuid::new_v4().to_string(),
+                Uuid::new_v4().simple().to_string(),
+            );
+            let outcome = store
+                .accept_ballot(&AcceptBallot {
+                    election_event_id: &event,
+                    election_id: &election,
+                    area_id: &area,
+                    voter_id: &voter,
+                    ballot_id: &ballot,
+                    format: "test",
+                    content: "ciphertext",
+                    voter_signature: None,
+                    pseudonym_hash: &[1; 64],
+                    ballot_hash: &[2; 64],
+                    voting_channel: "ONLINE",
+                    status: BallotStatus::Valid,
+                    voter_ip: None,
+                    voter_country: None,
+                    username: None,
+                    allowed_votes: 1,
+                })
+                .await?;
+            assert!(
+                matches!(outcome, AcceptOutcome::Accepted { .. }),
+                "{outcome:?}"
+            );
+        }
+        databases
+            .retire_event(owner, &event, 1_791_000_030)
+            .await?
+            .unwrap();
+    }
+    // Only the tenant's own retired copies count.
+    assert_eq!(databases.retired_ballots(&tenant).await?, 2);
+    assert_eq!(databases.retired_ballots(&other).await?, 1);
+
+    for owner in [&tenant, &other] {
+        for retired in databases.retired_events(owner).await? {
+            databases.drop_retired(&retired).await?;
+        }
+    }
+    assert_eq!(databases.retired_ballots(&tenant).await?, 0);
+    Ok(())
+}

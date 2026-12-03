@@ -21,6 +21,26 @@ SPDX-License-Identifier: AGPL-3.0-only
   <p>Copy {{sanitize_html execution_annotations.copy_number}} of {{sanitize_html execution_annotations.copy_total}}</p>
   {{/if}}
 </div>
+{{#if log_integrity}}
+<div style="margin: 16px 0; padding: 8px; border: 1px solid black;">
+  <h3 style="margin: 0 0 8px 0;">Log integrity check (hash chain)</h3>
+  <p>Result: <strong>{{#if log_integrity.passed}}PASSED{{else}}FAILED{{/if}}</strong></p>
+  {{#if log_integrity.error}}
+  <p>The check could not run: {{sanitize_html log_integrity.error}}</p>
+  {{else}}
+  <p>Log: {{sanitize_html log_integrity.board}}</p>
+  <p>Entries checked: {{log_integrity.entries}}; signed checkpoints: {{log_integrity.published_checkpoints}}; findings: {{log_integrity.findings_count}}</p>
+  <p>Root hash: {{sanitize_html log_integrity.root}}</p>
+  {{#if log_integrity.findings}}
+  <ul>
+    {{#each log_integrity.findings}}
+    <li>{{sanitize_html this}}</li>
+    {{/each}}
+  </ul>
+  {{/if}}
+  {{/if}}
+</div>
+{{/if}}
 <div>
   <!-- TABLE section -->
   <tr>
@@ -45,7 +65,7 @@ SPDX-License-Identifier: AGPL-3.0-only
                   border: 1px solid black;
                 "
               >
-                <strong>User ID</strong>
+                <strong>User ID / Username</strong>
               </td>
               <td
                 style="
@@ -132,6 +152,7 @@ SPDX-License-Identifier: AGPL-3.0-only
                 "
               >
                 {{user_id}}
+                {{#if username}}<br />{{username}}{{/if}}
               </td>
               <td
                 style="
