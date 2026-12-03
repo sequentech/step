@@ -1278,6 +1278,12 @@ it("never flashes a legacy trust or document choice while receiver status is unk
 })
 
 const mockElectionRefresh = jest.fn()
+/**
+ * The import listener refreshes the operator's token before it refetches
+ * (meta#15594), so the refresh lands after pending promises settle. Let them
+ * settle before asserting either way.
+ */
+const settleImportRefresh = () => act(() => new Promise<void>((done) => setTimeout(done, 0)))
 function ScreenWithElectionRefresh() {
     useConfigurationPackageElectionRefresh(mockElectionRefresh)
     return <SettingsConfigurationPackage />
@@ -1301,16 +1307,20 @@ it("refreshes elections only once for the successful matching Apply, not upload,
     ]) {
         mockTask = row
         ui.rerender(<ScreenWithElectionRefresh />)
+        await settleImportRefresh()
         expect(mockElectionRefresh).not.toHaveBeenCalled()
     }
     mockTask = task("task-a", "SUCCESS", record("applied"))
     ui.rerender(<ScreenWithElectionRefresh />)
+    await settleImportRefresh()
     expect(mockElectionRefresh).toHaveBeenCalledTimes(1)
     mockTask = task("task-a", "SUCCESS", record("applied"))
     ui.rerender(<ScreenWithElectionRefresh />)
+    await settleImportRefresh()
     expect(mockElectionRefresh).toHaveBeenCalledTimes(1)
     ui.unmount()
     render(<ScreenWithElectionRefresh />)
+    await settleImportRefresh()
     expect(mockElectionRefresh).toHaveBeenCalledTimes(1)
 })
 
@@ -1329,6 +1339,7 @@ it("does not refresh another tenant or actor, or replay another operator's recal
         tenantId: "t1",
         actor: "operator-a",
     })
+    await settleImportRefresh()
     expect(mockElectionRefresh).not.toHaveBeenCalled()
     mockTenant = "t1"
     mockActor = "operator-b"
@@ -1337,9 +1348,11 @@ it("does not refresh another tenant or actor, or replay another operator's recal
         tenantId: "t1",
         actor: "operator-a",
     })
+    await settleImportRefresh()
     expect(mockElectionRefresh).not.toHaveBeenCalled()
     mockActor = "operator-a"
     ui.rerender(<ScreenWithElectionRefresh />)
+    await settleImportRefresh()
     expect(mockElectionRefresh).toHaveBeenCalledTimes(1)
 })
 
