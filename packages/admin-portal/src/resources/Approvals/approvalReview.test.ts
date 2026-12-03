@@ -543,7 +543,8 @@ const noVoterApplication = (overrides: Partial<IApplication> = {}): IApplication
                 matrix_version: 1,
                 rule: null,
                 decision: "REJECTED",
-                reason: "no-matching-voter",
+                // As Windmill serializes ApplicationRejectReason::NO_VOTER.
+                reason: "NO_VOTER",
                 inputs: {identity: "VERIFIED", voter_found: false, already_enrolled: false},
                 candidates: 0,
                 accepted_candidates: 0,
@@ -556,7 +557,7 @@ describe("the recorded outcome", () => {
     it("reads what the rules decided and the event's policy", () => {
         expect(recordedOutcome(noVoterApplication())).toEqual({
             decision: IApplicationsStatus.REJECTED,
-            reason: "no-matching-voter",
+            reason: "NO_VOTER",
             policy: ENoMatchingVoterPolicy.PENDING_APPROVAL,
         })
         expect(noMatchingVoterPolicy(application())).toBeNull()
@@ -569,6 +570,29 @@ describe("the recorded outcome", () => {
         expect(sentToPersonByPolicy(noVoterApplication({status: "REJECTED"}))).toBe(false)
         // The rules asked for a person themselves.
         expect(sentToPersonByPolicy(application())).toBe(false)
+    })
+
+    it("claims no policy override without the reason and the policy Windmill requires", () => {
+        const withRecord = (reason: unknown, policy: unknown): IApplication => {
+            const base = noVoterApplication()
+            const notes = base.annotations as Record<string, Record<string, unknown>>
+            return {
+                ...base,
+                annotations: {
+                    ...notes,
+                    "no-matching-voter-policy": policy,
+                    "decision": {...notes.decision, reason},
+                },
+            }
+        }
+        expect(sentToPersonByPolicy(withRecord("NO_VOTER", "PENDING_APPROVAL"))).toBe(true)
+        // Pending although rejected for another reason: not the policy's doing.
+        const otherReason = withRecord("IDENTITY_NOT_VERIFIED", "PENDING_APPROVAL")
+        expect(sentToPersonByPolicy(otherReason)).toBe(false)
+        expect(sentToPersonByPolicy(withRecord(null, "PENDING_APPROVAL"))).toBe(false)
+        // No stored policy, or a policy that rejects.
+        expect(sentToPersonByPolicy(withRecord("NO_VOTER", undefined))).toBe(false)
+        expect(sentToPersonByPolicy(withRecord("NO_VOTER", "REJECT"))).toBe(false)
     })
 
     it("states the real reason in the banner, not that the rules ask a person", () => {
@@ -632,12 +656,14 @@ describe("the registry now against the recorded comparison", () => {
             },
         })
         const differing = voter({first_name: "Pedro"})
+        // The closest voter now is not named as the one that matched: the record
+        // doesn't say which voter that was.
         expect(
             registryChange(
                 decisionDetails(matched),
                 rankCandidates(matched, [differing], ["firstName", "lastName"], [])
-            )?.change
-        ).toBe(ERegistryChange.NO_LONGER_MATCHES)
+            )
+        ).toEqual({change: ERegistryChange.NO_LONGER_MATCHES, voter: null})
     })
 
     it("names why a voter is already enrolled", () => {
@@ -673,14 +699,45 @@ describe("the registry now against the recorded comparison", () => {
 })
 
 describe("voterEdit", () => {
-    it("finds the latest edit of the voter in the audit log", () => {
+    // Decided at 20 seconds after the epoch.
+    const DECIDED = new Date(20 * 1000).toISOString()
+    const update = (id: number, seconds: number, voterId = "voter-1", username = "admin") => ({
+        id,
+        statement_timestamp: seconds,
+        message: `Keycloak: UPDATE USER users/${voterId}`,
+        username,
+    })
+
+    it("finds the latest edit of the voter by a named user after the decision", () => {
         const rows = [
-            {id: 1, statement_timestamp: 10, message: "Keycloak: UPDATE USER users/voter-1"},
-            {id: 2, statement_timestamp: 30, message: "Keycloak: UPDATE USER users/voter-1"},
-            {id: 3, statement_timestamp: 40, message: "Keycloak: UPDATE USER users/voter-2"},
-            {id: 4, statement_timestamp: 50, message: "Keycloak: CREATE USER users/voter-1"},
+            update(1, 25),
+            update(2, 30),
+            update(3, 40, "voter-2"),
+            {...update(4, 50), message: "Keycloak: CREATE USER users/voter-1"},
         ]
-        expect(voterEdit(rows, "voter-1")?.id).toBe(2)
-        expect(voterEdit(rows, "voter-3")).toBeNull()
+        expect(voterEdit(rows, "voter-1", DECIDED)?.id).toBe(2)
+        expect(voterEdit(rows, "voter-3", DECIDED)).toBeNull()
+    })
+
+    it("names no editor when nothing proves who changed the voter", () => {
+        // Edited before the rules decided: not the change shown.
+        expect(voterEdit([update(1, 10), update(2, 20)], "voter-1", DECIDED)).toBeNull()
+        // No user on the event.
+        expect(voterEdit([update(1, 30, "voter-1", "")], "voter-1", DECIDED)).toBeNull()
+        // Another voter whose id starts the same, or a sub-resource of the voter.
+        expect(voterEdit([update(1, 30, "voter-10")], "voter-1", DECIDED)).toBeNull()
+        expect(
+            voterEdit(
+                [{...update(1, 30), message: "Keycloak: UPDATE USER users/voter-1/groups/g"}],
+                "voter-1",
+                DECIDED
+            )
+        ).toBeNull()
+        // No time on the event, or no decision time.
+        expect(
+            voterEdit([{...update(1, 30), statement_timestamp: null}], "voter-1", DECIDED)
+        ).toBeNull()
+        expect(voterEdit([update(1, 30)], "voter-1", null)).toBeNull()
+        expect(voterEdit([update(1, 30)], "", DECIDED)).toBeNull()
     })
 })

@@ -6,7 +6,14 @@
 // application: who applied, what happened to it and how it compares with a
 // voter of the registry.
 import {IApplicationsStatus} from "@/types/applications"
-import {EFieldMatch, EIdentityMethod, FieldLabel, Translate, readConditions} from "./approvalMatrix"
+import {
+    EFieldMatch,
+    EIdentityMethod,
+    EMatrixReason,
+    FieldLabel,
+    Translate,
+    readConditions,
+} from "./approvalMatrix"
 import type {IRuleConditions} from "./approvalMatrix"
 import type {ILogRow} from "@/components/logs/LogEntryDialog"
 
@@ -544,14 +551,18 @@ export function recordedOutcome(application: IApplication): IRecordedOutcome | n
 }
 
 /**
- * Whether the enrollment waits for a person although the rules rejected it: the event's
- * no-matching-voter policy sends such enrollments to Approvals.
+ * Whether the enrollment waits for a person because the event's no-matching-voter policy
+ * overrode the rules, as Windmill does: only a recorded rejection with the `NO_VOTER`
+ * reason under a stored `PENDING_APPROVAL` policy. No other pending rejection is claimed
+ * as the policy's doing.
  */
 export function sentToPersonByPolicy(application: IApplication): boolean {
     const outcome = recordedOutcome(application)
     return (
         String(application.status ?? "").toUpperCase() === IApplicationsStatus.PENDING &&
-        outcome?.decision === IApplicationsStatus.REJECTED
+        outcome?.decision === IApplicationsStatus.REJECTED &&
+        outcome.reason === EMatrixReason.NO_VOTER &&
+        outcome.policy === ENoMatchingVoterPolicy.PENDING_APPROVAL
     )
 }
 
@@ -600,7 +611,10 @@ export const enrolledAttributes = (voter: IRegistryVoter, unsetAttributes: strin
 export enum ERegistryChange {
     /** A voter now has every compared detail of the enrollment. */
     NOW_MATCHES = "NOW_MATCHES",
-    /** The voter whose details all matched no longer does. */
+    /**
+     * The voter whose details all matched no longer does. The record doesn't say which
+     * voter that was, so this change never names one.
+     */
     NO_LONGER_MATCHES = "NO_LONGER_MATCHES",
     /** The matching voter's enrollment changed: enrolled since, or no longer. */
     ENROLLED_CHANGED = "ENROLLED_CHANGED",
@@ -636,7 +650,8 @@ export function registryChange(
         return now ? {change: ERegistryChange.NOW_MATCHES, voter: now.voter} : null
     }
     if (Object.keys(decision.fields).length > 0 && full.length === 0) {
-        return {change: ERegistryChange.NO_LONGER_MATCHES, voter: candidates[0]?.voter ?? null}
+        // The closest voter now isn't necessarily the one that matched then.
+        return {change: ERegistryChange.NO_LONGER_MATCHES, voter: null}
     }
     if (full.length === 1 && full[0].alreadyEnrolled !== decision.alreadyEnrolled) {
         return {change: ERegistryChange.ENROLLED_CHANGED, voter: full[0].voter}
@@ -644,17 +659,38 @@ export function registryChange(
     return null
 }
 
-/** The latest audit log entry that edited the registry voter `voterId`, if any. */
-/** Matches the identity provider's administration events, "UPDATE USER users/<id>". */
-export const voterEdit = (rows: ILogRow[], voterId: string): ILogRow | null =>
-    rows
-        .filter(
-            (row) =>
-                (row.message ?? "").includes(`users/${voterId}`) &&
-                (row.message ?? "").includes("UPDATE")
-        )
-        .sort(
-            (a, b) =>
-                (b.statement_timestamp ?? b.created ?? 0) -
-                (a.statement_timestamp ?? a.created ?? 0)
-        )[0] ?? null
+const eventSeconds = (row: ILogRow): number | null => {
+    const seconds = row.statement_timestamp ?? row.created
+    return typeof seconds === "number" && Number.isFinite(seconds) ? seconds : null
+}
+
+/**
+ * The audit event that proves who edited the registry voter `voterId` after the rules
+ * decided at `decidedAt`: the latest identity provider event that is exactly
+ * "Keycloak: UPDATE USER users/<voterId>", by a named user, timed after the decision.
+ * Empty when nothing proves it, so the change is shown without naming anyone.
+ */
+export const voterEdit = (
+    rows: ILogRow[],
+    voterId: string,
+    decidedAt: string | null | undefined
+): ILogRow | null => {
+    const decided = decidedAt ? new Date(decidedAt).getTime() / 1000 : NaN
+    if (!voterId || Number.isNaN(decided)) {
+        return null
+    }
+    const message = `Keycloak: UPDATE USER users/${voterId}`
+    return (
+        rows
+            .filter((row) => {
+                const seconds = eventSeconds(row)
+                return (
+                    (row.message ?? "").trim() === message &&
+                    text(row.username) !== "" &&
+                    seconds !== null &&
+                    seconds > decided
+                )
+            })
+            .sort((a, b) => (eventSeconds(b) ?? 0) - (eventSeconds(a) ?? 0))[0] ?? null
+    )
+}

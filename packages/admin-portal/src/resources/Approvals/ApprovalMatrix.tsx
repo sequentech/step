@@ -38,7 +38,12 @@ import {
     useExampleEvaluation,
 } from "./ApprovalMatrixTest"
 import {EMatrixEntry, recordedDecision, sampleEnrollment} from "./approvalExample"
-import {IApplication, applicantName, noMatchingVoterPolicy} from "./approvalReview"
+import {
+    IApplication,
+    applicantName,
+    noMatchingVoterPolicy,
+    sentToPersonByPolicy,
+} from "./approvalReview"
 import {contentAfter, scrollFrame} from "./matrixLayout"
 import {convertToCamelCase} from "./UtilsApprovals"
 import {
@@ -503,6 +508,7 @@ export const ApprovalMatrix: React.FC<ApprovalMatrixProps> = ({
                                 name: applicantName(source.application),
                                 status: source.application.status,
                                 recorded,
+                                policyOverride: sentToPersonByPolicy(source.application),
                                 onBack: source.onBack,
                             }
                         }

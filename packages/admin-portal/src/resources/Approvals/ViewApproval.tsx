@@ -428,7 +428,8 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
         },
         {enabled: canReadLogs && !!changedVoterId}
     )
-    const edit = changedVoterId ? voterEdit(editLog ?? [], changedVoterId) : null
+    // The rules decided when the enrollment was sent; only a later, exact edit names who.
+    const edit = changedVoterId ? voterEdit(editLog ?? [], changedVoterId, task?.created_at) : null
     // The approved enrollments of the voters found: one makes a voter enrolled.
     const candidateIds = candidates.map((candidate) => candidate.voter.id ?? "").filter((id) => id)
     const {data: acceptedApplications} = useGetList<Sequent_Backend_Applications>(
@@ -582,12 +583,9 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
             return t("approvalsScreen.review.why.unknown")
         }
         // The rules rejected it; the event's policy sent it to a person instead.
+        // Only a recorded NO_VOTER rejection under a stored PENDING_APPROVAL policy.
         if (policyOverride) {
-            return outcome?.reason === RejectReason.NO_VOTER
-                ? t("approvalsScreen.review.why.policyNoVoter")
-                : t("approvalsScreen.review.why.policyRejected", {
-                      reason: String(t(rejectionReasonKey(outcome?.reason))).toLowerCase(),
-                  })
+            return t("approvalsScreen.review.why.policyNoVoter")
         }
         if (typedByHand) {
             return t("approvalsScreen.review.why.typedByHand")
@@ -1118,11 +1116,7 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
                                                 {t(
                                                     "approvalsScreen.review.registryChanged.editedBy",
                                                     {
-                                                        user:
-                                                            edit.username ||
-                                                            t(
-                                                                "approvalsScreen.review.registryChanged.someone"
-                                                            ),
+                                                        user: edit.username,
                                                         date: formatDate(
                                                             new Date(
                                                                 editSeconds * 1000
