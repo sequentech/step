@@ -29,6 +29,7 @@ jest.mock("../providers/SettingsContextProvider", () => ({
 }))
 jest.mock("@sequentech/ui-core", () => ({
     sortContestList: (contests: unknown[]) => contests,
+    isMatchingBallotId: (ballot: {ballotId: string}, typed: string) => ballot.ballotId === typed,
     isAcclaimedContest: () => false,
     EDeclineToVotePolicy: {ENABLED: "enabled"},
     EBlankBallotsPolicy: {ENABLED: "enabled"},
@@ -58,6 +59,7 @@ afterEach(cleanup)
 const renderConfirmation = (description = "") => {
     const ballot = {
         ballot_hash: "test-ballot-id",
+        ballot_id: "test-ballot-id",
         election_config: {description, contests: []},
         decoded_questions: [],
     } as unknown as IConfirmationBallot

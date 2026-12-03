@@ -30,6 +30,8 @@ import {
 
 export interface IConfirmationBallot {
     ballot_hash: string
+    /** The Ballot ID the Voting Portal showed: the short one under signed receipts. */
+    ballot_id: string
     election_config: IBallotStyle
     decoded_questions: Array<IDecodedVoteContest>
 }

@@ -26,7 +26,7 @@ const spanishTranslation: TranslationType = {
                 title: "Información: Su ID de papeleta",
                 ok: "OK",
                 content:
-                    "Por favor ingrese el ID de la papeleta proporcionado en el Portal de Votación.",
+                    "Por favor ingrese el ID de la papeleta que le mostró el Portal de Votación, ocho caracteres como QR9T-1M51. Las mayúsculas, minúsculas y el guion no importan.",
             },
             startButton: "Seleccione fichero",
             dragDropOption: "O arrastre el fichero aquí",
