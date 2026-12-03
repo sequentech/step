@@ -1584,8 +1584,12 @@ pub(crate) const ERT_AREA_COLUMN: &str = "area_name";
 /// approval matrix compares. Each is generated test data, never a registry
 /// person's; an official voter's identity comes from SQL alone, so only an
 /// `ert = TRUE` row may state one. `dateOfBirth` is strictly `YYYY-MM-DD`.
-pub(crate) const ERT_IDENTITY_COLUMNS: &[&str] =
-    &["first_name", ERT_OPTIONAL_IDENTITY_COLUMN, "last_name", "dateOfBirth"];
+pub(crate) const ERT_IDENTITY_COLUMNS: &[&str] = &[
+    "first_name",
+    ERT_OPTIONAL_IDENTITY_COLUMN,
+    "last_name",
+    "dateOfBirth",
+];
 /// The one identity column a furnished ERT identity may leave blank. It is
 /// still emitted (blank) for such a row, so the ERT census keeps the column
 /// the enrollment lookup reads.
