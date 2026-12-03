@@ -1163,10 +1163,6 @@ const tagalogTranslation: TranslationType = {
                         lead: "Kailangan ang katugmang receiver",
                         text: "Kailangan ang katugmang receiver — hindi maipapatupad ng receiver na ito ang ‘{{action}}’. Nananatili ang patakaran sa workbook at plano. Para gumawa ng delivery, gumamit ng Architect at receiver na sumusuporta sa pagpirma para sa manual na beripikasyon.",
                     },
-                    "workbook-needs-current-architect": {
-                        lead: "Kailangan ng bagong Architect ang workbook",
-                        text: "Kailangan ng bagong Architect ang workbook — itinatago ng workbook ang signing policy na ito sa mga sheet na binabalewala ng mas lumang Architect. Buksan muli mula sa blueprint.json o sa delivery zip para mapanatili ito.",
-                    },
                 },
                 "threshold": {
                     "above-trustees": {

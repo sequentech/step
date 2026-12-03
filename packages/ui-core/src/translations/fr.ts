@@ -1164,10 +1164,6 @@ const frenchTranslation: TranslationType = {
                         lead: "Un récepteur compatible est requis",
                         text: "Un récepteur compatible est requis — ce récepteur ne peut pas appliquer « {{action}} ». La règle reste dans le classeur et le plan. Pour générer une livraison, utilisez un Architect et un récepteur qui prennent en charge la signature de la vérification manuelle.",
                     },
-                    "workbook-needs-current-architect": {
-                        lead: "Classeur pour un Architect récent",
-                        text: "Classeur pour un Architect récent — le classeur garde cette politique de signature dans des feuilles qu'un Architect plus ancien ignore. Rouvrez-le depuis blueprint.json ou le zip de livraison pour la conserver.",
-                    },
                 },
                 "threshold": {
                     "above-trustees": {

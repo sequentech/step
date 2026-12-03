@@ -7362,13 +7362,12 @@ fn trust_configuration_an_opened_archive_had_is_reported_on_every_validation() {
 }
 
 #[test]
-fn a_signing_bearing_plan_warns_that_its_workbook_needs_a_current_architect() {
+fn a_signing_bearing_plan_is_not_warned_about_older_architects() {
+    // Which Architect will reopen the workbook later is not something the
+    // plan can be wrong about, so the review never warns about it.
     let plan = opened(&native_export_with_signing());
+    assert!(!plan.signing.is_policy_empty());
     let report = validate_plan(&plan, &Sources::default());
-    assert!(report.problems.iter().any(|p| {
-        p.id.as_deref() == Some("signing.workbook-needs-current-architect")
-    }));
-    let report = validate_plan(&sound(), &Sources::default());
     assert!(!report.problems.iter().any(|p| {
         p.id.as_deref() == Some("signing.workbook-needs-current-architect")
     }));
