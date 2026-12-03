@@ -4,6 +4,7 @@
 import {
     EExportLogsFormat,
     EExportLogsScope,
+    exportFailureMessage,
     exportLogsScopes,
     exportScopeReady,
     eventExportVariables,
@@ -138,5 +139,32 @@ describe("an election event's export", () => {
                 RANGE
             )
         ).toEqual({electionEventId: EVENT, format: "SQL", scope, ...sent, ...RANGE})
+    })
+})
+
+describe("exportFailureMessage", () => {
+    const refusal = 'Election outside the user\'s permission labels: 9a8b (label "south-TEST")'
+
+    it("reads the server's reason from returned GraphQL errors", () => {
+        expect(exportFailureMessage([{message: refusal}])).toBe(refusal)
+        expect(exportFailureMessage([{message: "a"}, {message: " b "}])).toBe("a; b")
+    })
+
+    it("reads the server's reason from a thrown Apollo error", () => {
+        expect(
+            exportFailureMessage({
+                message: "Response not successful",
+                graphQLErrors: [{message: refusal}],
+            })
+        ).toBe(refusal)
+        expect(exportFailureMessage({message: "Failed to fetch", graphQLErrors: []})).toBe(
+            "Failed to fetch"
+        )
+    })
+
+    it("is undefined when there is no message", () => {
+        expect(exportFailureMessage(undefined)).toBeUndefined()
+        expect(exportFailureMessage([{}])).toBeUndefined()
+        expect(exportFailureMessage({message: "  "})).toBeUndefined()
     })
 })
