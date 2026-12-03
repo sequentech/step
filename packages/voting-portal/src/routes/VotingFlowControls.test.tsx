@@ -133,6 +133,9 @@ jest.mock("../providers/SettingsContextProvider", () => ({
             get DISABLE_AUTH() {
                 return mockDisableAuth
             },
+            get HARVEST_URL() {
+                return mockHarvestUrl
+            },
         },
     }),
 }))
@@ -183,6 +186,7 @@ const mockReauthWithGold = jest.fn()
 const mockInsertCastVote = jest.fn()
 let mockIsGoldUser = false
 let mockDisableAuth = true
+let mockHarvestUrl: string | undefined
 let mockDecodedBallot: BallotSelection | null = null
 let mockDecodedContests: Array<IDecodedVoteContest> = []
 let mockElectionQueryData:
@@ -300,6 +304,7 @@ beforeEach(() => {
     mockReauthWithGold.mockResolvedValue(undefined)
     mockIsGoldUser = false
     mockDisableAuth = true
+    mockHarvestUrl = undefined
     mockDecodedBallot = null
     mockDecodedContests = []
     mockIsKiosk = false
@@ -449,6 +454,65 @@ describe("Confirmation ballot locator links", () => {
                 )
                 expect(mockLogout).not.toHaveBeenCalled()
             }
+        }
+    })
+})
+
+describe("Confirmation public ballot locator links", () => {
+    const enablePublicLookup = () => {
+        mockHarvestUrl = "http://harvest.example"
+        mockState.electionEvent = {
+            "event-1": {
+                id: "event-1",
+                presentation: {public_ballot_lookup_policy: "enabled"},
+            } as RootState["electionEvent"][string],
+        }
+    }
+
+    it.each([true, false])(
+        "points the receipt link, QR and receipt to the public page: kiosk=%s",
+        async (kiosk) => {
+            setUpState({storedConfirmation: true})
+            mockState.confirmationScreenData["election-1"] = {ballotId: BALLOT_ID, isDemo: false}
+            enablePublicLookup()
+            mockIsKiosk = kiosk
+            mockInsertCastVote.mockResolvedValue({
+                data: {create_ballot_receipt: {id: "receipt-1"}},
+            })
+            const {router} = renderRoute(<ConfirmationScreen />, "confirmation")
+
+            const publicUrl = `${window.location.origin}${ELECTION_PATH}/public-ballot-locator#${BALLOT_ID}`
+            for (const link of screen.getAllByTestId("ballot-id")) {
+                expect(link).toHaveAttribute("href", publicUrl)
+            }
+            await userEvent
+                .setup()
+                .click(screen.getByRole("button", {name: "confirmationScreen.printButton"}))
+            expect(mockInsertCastVote).toHaveBeenCalledWith({
+                variables: expect.objectContaining({ballot_tracker_url: publicUrl}),
+            })
+            if (kiosk) {
+                // In the kiosk the voter stays in the logged-in session.
+                await userEvent.setup().click(screen.getAllByTestId("ballot-id")[0])
+                expect(router.state.location.pathname + router.state.location.search).toBe(
+                    `${ELECTION_PATH}/ballot-locator/${BALLOT_ID}?kiosk`
+                )
+            }
+        }
+    )
+
+    it("keeps the logged-in locator without HARVEST_URL", () => {
+        setUpState({storedConfirmation: true})
+        mockState.confirmationScreenData["election-1"] = {ballotId: BALLOT_ID, isDemo: false}
+        enablePublicLookup()
+        mockHarvestUrl = undefined
+        renderRoute(<ConfirmationScreen />, "confirmation")
+
+        for (const link of screen.getAllByTestId("ballot-id")) {
+            expect(link).toHaveAttribute(
+                "href",
+                `${window.location.origin}${ELECTION_PATH}/ballot-locator/${BALLOT_ID}`
+            )
         }
     })
 })

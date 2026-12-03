@@ -11,6 +11,9 @@ use reqwest::Url;
 // percent-encoded.
 const SCRIPT_LITERAL_URL_BYTES: &[u8] = b"-._~:/%[]?";
 
+/// The voting portal's page for the public check, which needs no login.
+const PUBLIC_BALLOT_LOCATOR_SEGMENT: &str = "public-ballot-locator";
+
 pub(super) struct BallotTrackerPath<'a> {
     pub tenant_id: &'a str,
     pub election_event_id: &'a str,
@@ -70,8 +73,43 @@ pub(super) fn build_ballot_tracker_url(
         url.set_query(Some("kiosk"));
     }
 
+    script_literal_safe(url.as_str())
+}
+
+/// Builds the receipt's link to the public check of an election event that
+/// allows it. Anyone can open it without logging in, so it has no kiosk
+/// variant. The Ballot ID goes in the fragment, which browsers do not send,
+/// so it stays out of the access logs.
+pub(super) fn build_public_ballot_tracker_url(
+    portal_base: &str,
+    path: BallotTrackerPath<'_>,
+) -> Result<String> {
+    if path.ballot_id.is_empty() || !path.ballot_id.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(anyhow!("The ballot id must be hexadecimal"));
+    }
+    let mut url = portal_base_url(portal_base, "VOTING_PORTAL_URL")?;
+    url.path_segments_mut()
+        .map_err(|_| anyhow!("Voting portal URL must support hierarchical paths"))?
+        .pop_if_empty()
+        .extend([
+            "tenant",
+            path.tenant_id,
+            "event",
+            path.election_event_id,
+            "election",
+            path.election_id,
+            PUBLIC_BALLOT_LOCATOR_SEGMENT,
+        ]);
+    Ok(format!(
+        "{}#{}",
+        script_literal_safe(url.as_str())?,
+        path.ballot_id.to_ascii_lowercase()
+    ))
+}
+
+fn script_literal_safe(url: &str) -> Result<String> {
     let mut safe_url = String::new();
-    for byte in url.as_str().bytes() {
+    for byte in url.bytes() {
         if byte.is_ascii_alphanumeric() || SCRIPT_LITERAL_URL_BYTES.contains(&byte) {
             safe_url.push(char::from(byte));
         } else {
@@ -191,6 +229,39 @@ mod tests {
             .unwrap();
         assert!(rendered.contains(&format!("text: \"{url}\"")));
         assert_eq!(rendered.matches("<script>").count(), 1);
+    }
+
+    fn public_tracker(base: &str, ballot_id: &str) -> Result<String> {
+        build_public_ballot_tracker_url(
+            base,
+            BallotTrackerPath {
+                tenant_id: "tenant-id",
+                election_event_id: "event-id",
+                election_id: "election-id",
+                ballot_id,
+            },
+        )
+    }
+
+    #[test]
+    fn public_tracker_keeps_the_ballot_id_in_the_fragment() {
+        for base in ["https://voting.example", "https://voting.example/"] {
+            assert_eq!(
+                public_tracker(base, "0123456789ABCDEF").unwrap(),
+                "https://voting.example/tenant/tenant-id/event/event-id/election/election-id/public-ballot-locator#0123456789abcdef"
+            );
+        }
+    }
+
+    #[test]
+    fn public_tracker_rejects_anything_but_a_hexadecimal_ballot_id() {
+        for ballot_id in ["", "0123?kiosk", "</script>", "01 23", "0123#45"] {
+            assert!(
+                public_tracker("https://voting.example", ballot_id).is_err(),
+                "accepted {ballot_id}"
+            );
+        }
+        assert!(public_tracker("javascript:alert(1)", "0123").is_err());
     }
 
     #[test]

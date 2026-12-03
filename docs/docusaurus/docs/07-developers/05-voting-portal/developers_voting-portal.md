@@ -3,6 +3,27 @@ id: developers_voting_portal
 title: Developing the Voting Portal
 ---
 
+## Public ballot lookup
+
+The page at
+`/tenant/<tenant>/event/<event>/election/<election>/public-ballot-locator#<ballot-id>`
+checks a Ballot ID without a login. It calls harvest's
+`POST /api/public/locate-ballot` at the `HARVEST_URL` set in the Voting Portal's
+`global-settings.json` (for example `https://harvest.example.com`). The Ballot ID
+stays in the URL fragment, so it is never sent in a request path or query.
+
+The page and the receipt links to it are used only when the event's **Public
+ballot lookup** policy is enabled and `HARVEST_URL` is set. Without
+`HARVEST_URL`, the page says the check is not available and receipts keep
+linking to the Ballot Locator that needs a login.
+
+The page reads the policy from the event's `election_event_config.json` in the
+public bucket, which is rewritten only when a ballot publication is generated.
+Harvest reads the policy from the database on every request, so a disabled
+policy answers `not-found` at once, while enabling it reaches the page only
+after the next publication. The printed receipt, rendered by windmill, follows
+the same rule and links to the same public URL.
+
 ## Dedicated kiosk URLs
 
 An environment can expose kiosk voting through separate voting portal and

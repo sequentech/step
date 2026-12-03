@@ -550,6 +550,23 @@ const catalanTranslation: TranslationType = {
                 cleared: "S'han esborrat les seleccions de {{contest}}.",
             },
         },
+        publicBallotLocator: {
+            title: "Comproveu que la vostra papereta és a l'urna",
+            description:
+                "Introduïu l'ID de papereta que apareix al vostre justificant per comprovar que la vostra papereta està registrada a l'urna. No cal que inicieu la sessió.",
+            note: "Aquesta comprovació només indica si la papereta està registrada. No mostra res sobre el seu contingut.",
+            placeholder: "ID de papereta de 64 caràcters",
+            check: "Comprova",
+            checking: "S'està comprovant…",
+            invalidBallotId:
+                "Un ID de papereta té 64 caràcters: xifres del 0 al 9 i lletres de la a a la f. Comproveu que l'heu copiat sencer.",
+            found: "La vostra papereta està registrada a l'urna. ID de papereta: {{ballotId}}",
+            notFound: "No hi ha cap papereta amb l'ID {{ballotId}} registrada a l'urna.",
+            notFoundReasons:
+                "Comproveu que l'ID de papereta està ben escrit. Tingueu en compte també que una papereta auditada no és mai a l'urna: auditar una papereta l'anul·la en lloc d'emetre-la, de manera que només es pot trobar l'ID de la papereta que vau emetre després.",
+            error: "Ara mateix no s'ha pogut comprovar la vostra papereta. Torneu-ho a provar més tard.",
+            unavailable: "Aquesta comprovació no està disponible per a aquesta elecció.",
+        },
         ballotLocator: {
             title: "Trobeu la vostra papereta",
             titleResult: "Resultats de la cerca de la vostra papereta",
