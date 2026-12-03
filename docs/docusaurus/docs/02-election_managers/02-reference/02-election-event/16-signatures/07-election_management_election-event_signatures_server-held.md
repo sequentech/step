@@ -48,7 +48,7 @@ request opens, and shows the matching dialog.
    to read it (the browser checks it against that SHA-256 first), then tick **I have
    checked the** document.
 2. Select **Sign**. You are taken to the sign-in page. Sign in with your second factor:
-   the code from your authenticator app, or your passkey.
+   your security key (YubiKey).
 3. You return to the same request and the signature is made at once. **Signed** shows the
    time, "With your server-held signing key" and how many signatures are in. Select
    **Done**.

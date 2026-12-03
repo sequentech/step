@@ -136,8 +136,8 @@ ceremony's key action, and completes these steps:
 2. Save two copies in separate safe places. Check **First copy saved** and
    **Second copy saved**, then choose **Confirm Saved Copies and Continue**.
 3. At **Confirm Trustee Custody**, upload one of the copies.
-4. When the portal takes you to sign in again, use your second factor: the code
-   from your authenticator app, or your passkey. The portal
+4. When the portal takes you to sign in again, use your second factor, your
+   security key (YubiKey). The portal
    keeps the file meanwhile: it brings you back to this step and continues the
    upload, so you don't choose the file again. If signing in takes more than ten
    minutes, upload the file again.
