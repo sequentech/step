@@ -177,7 +177,7 @@ export const OneDetailDiffers: Story = {
         expect(listFilters("user")[0]).toEqual({
             tenant_id: TENANT_ID,
             election_event_id: EVENT_ID,
-            election_id: undefined,
+            enabled: true,
             first_name: {IsLike: "Alice"},
             last_name: {IsLike: "Example"},
             attributes: {dateOfBirth: "1990-05-17", embassy: "Madrid"},
@@ -539,7 +539,7 @@ export const SearchTheRegistry: Story = {
         ).toEqual([
             expect.stringMatching(/^AEAlice Example.*3 of 4 details match$/),
             expect.stringMatching(/^AEAlicia Example/),
-            expect.stringMatching(/^RERobert Example.*Already enrolled$/),
+            expect.stringMatching(/^RERobert Example.*Already enrolled · .+$/),
             expect.stringMatching(/^None of these is the voter/),
         ])
         // A voter who is already enrolled can't be chosen.
@@ -548,7 +548,7 @@ export const SearchTheRegistry: Story = {
             ["first_name", "last_name", "email"].map((column) => ({
                 tenant_id: TENANT_ID,
                 election_event_id: EVENT_ID,
-                election_id: undefined,
+                enabled: true,
                 [column]: {IsLike: "example"},
             }))
         )

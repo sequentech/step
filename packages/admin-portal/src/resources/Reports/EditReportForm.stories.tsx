@@ -234,7 +234,9 @@ export const EditAReport: Story = {
         const canvas = within(canvasElement)
         await waitFor(() => expect(canvas.getByText("Edit Report")).toBeVisible())
         await waitFor(() =>
-            expect(canvas.getByRole("combobox", {name: "Type"})).toHaveValue("Statistical Report (Participation)")
+            expect(canvas.getByRole("combobox", {name: "Type"})).toHaveValue(
+                "Statistical Report (Participation)"
+            )
         )
         await expect(await canvas.findByText("observer@example.org")).toBeVisible()
         await expect(canvas.getByText("north")).toBeVisible()
