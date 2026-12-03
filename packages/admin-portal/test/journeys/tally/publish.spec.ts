@@ -50,6 +50,13 @@ function generatedPublication(portal: AdminPortal) {
         elections: [],
         elections_aggregate: {aggregate: {count: 0}, nodes: []},
     })
+    // An event-wide Start or Stop lists the event's elections (Seal at close): none here.
+    portal.graphql.on("sequent_backend_election", () => ({
+        data: {
+            sequent_backend_election: [],
+            sequent_backend_election_aggregate: {aggregate: {count: 0}},
+        },
+    }))
     const publication = {
         id: PUBLICATION_ID,
         tenant_id: TENANT_ID,

@@ -21,13 +21,16 @@ use colored::Colorize;
 use sequent_core::election_config::render::ENTITY_TEMPLATES;
 use sequent_core::election_config::sources::Sources;
 use sequent_core::election_config::xlsx::read_xlsx;
+use sequent_core::election_config::xlsx_password::{unlock_workbook, UnlockError};
 use sequent_core::election_config::{
     archive, build, presets, validate, BuildOptions, Bundle, ImportElectionEventSchema, Problem,
     Severity, TemplateSet, ValidationReport,
 };
 use sequent_core::types::ceremonies::CeremoniesPolicy;
+use std::borrow::Cow;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use zeroize::Zeroizing;
 
 /// Build an importable election event from an `.xlsx` workbook
 #[derive(Args)]
@@ -38,6 +41,14 @@ pub struct BuildElectionEvent {
     /// `Elections` sheet, whose elections and areas come from the SQL.
     #[arg(short = 'w', long, value_name = "WORKBOOK")]
     workbook: PathBuf,
+
+    /// File holding the password of a workbook saved with one
+    ///
+    /// A file rather than an argument, which would show in the process list
+    /// and the shell history. One trailing newline is not part of the
+    /// password.
+    #[arg(long, value_name = "FILE")]
+    workbook_password_file: Option<PathBuf>,
 
     /// Historical data-only SQL, legacy or post-qualification schema
     #[arg(long, value_name = "SQL", requires = "historical_decisions")]
@@ -106,6 +117,24 @@ pub struct BuildElectionEvent {
 }
 
 impl BuildElectionEvent {
+    /// The password in `--workbook-password-file`, without the newline an
+    /// editor or `echo` leaves at the end.
+    fn workbook_password(&self) -> Result<Option<Zeroizing<String>>> {
+        let Some(path) = &self.workbook_password_file else {
+            return Ok(None);
+        };
+        let mut password = Zeroizing::new(
+            fs::read_to_string(path)
+                .with_context(|| format!("could not read {}", path.display()))?,
+        );
+        let len = password
+            .strip_suffix('\n')
+            .map(|line| line.strip_suffix('\r').unwrap_or(line).len())
+            .unwrap_or(password.len());
+        password.truncate(len);
+        Ok(Some(password))
+    }
+
     pub fn run(&self) {
         match self.build() {
             Ok(()) => (),
@@ -131,6 +160,26 @@ impl BuildElectionEvent {
 
         let bytes = fs::read(&self.workbook)
             .with_context(|| format!("could not read {}", self.workbook.display()))?;
+        let password = self.workbook_password()?;
+        let bytes = match unlock_workbook(&bytes, password.as_ref().map(|p| p.as_str())) {
+            Ok(bytes) => bytes,
+            Err(UnlockError::PasswordRequired) => {
+                return Err(anyhow!(
+                    "{} is encrypted with a password: pass a file holding it with \
+                     --workbook-password-file",
+                    self.workbook.display()
+                ));
+            }
+            Err(error) => return Err(problem_error(error.problem())),
+        };
+        if password.is_some() && matches!(bytes, Cow::Borrowed(_)) {
+            eprintln!(
+                "{} {} is not encrypted; --workbook-password-file is not needed",
+                "warning:".yellow().bold(),
+                self.workbook.display()
+            );
+        }
+        drop(password);
         let workbook = if let Some(sql_path) = &self.historical_sql {
             use sequent_core::election_config::historical::{adapt, HistoricalOptions};
             let sql = fs::read(sql_path).context("could not read historical SQL")?;
@@ -565,6 +614,7 @@ mod tests {
                 historical_sql: None,
                 historical_decisions: None,
                 workbook: path,
+                workbook_password_file: None,
                 out: root.path().join("out"),
                 tenant_id: Some(TENANT.to_string()),
                 base_export: None,
@@ -631,6 +681,38 @@ mod tests {
         for name in &names {
             assert!(fixture.directory().join(name).is_file(), "{name}");
         }
+    }
+
+    const ENCRYPTED: &[u8] = include_bytes!(
+        "../../../sequent-core/src/election_config/xlsx_password_fixtures/agile.xlsx"
+    );
+
+    #[test]
+    fn an_encrypted_workbook_asks_for_its_password_file() {
+        let fixture = Fixture::new(ENCRYPTED);
+        assert!(fixture.error().contains("--workbook-password-file"));
+        assert!(!fixture.directory().exists());
+    }
+
+    #[test]
+    fn an_encrypted_workbook_builds_with_its_password_file() {
+        let mut fixture = Fixture::new(ENCRYPTED);
+        // Made up for the fixture, with the newline an editor leaves.
+        let password = fixture.file("password.txt", "fixture-Contraseña\r\n".as_bytes());
+        fixture.command.workbook_password_file = Some(password);
+
+        fixture.command.build().unwrap();
+
+        assert!(fixture.directory().join("event.zip").is_file());
+    }
+
+    #[test]
+    fn a_wrong_password_file_writes_nothing() {
+        let mut fixture = Fixture::new(ENCRYPTED);
+        fixture.command.workbook_password_file = Some(fixture.file("password.txt", b"not it\n"));
+
+        assert!(fixture.error().contains("does not open this workbook"));
+        assert!(!fixture.directory().exists());
     }
 
     #[test]

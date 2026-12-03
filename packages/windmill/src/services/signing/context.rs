@@ -254,6 +254,9 @@ pub enum InvalidReason {
     /// The event runs its key ceremonies automatically: no trustee takes a
     /// key step there to sign.
     AutomatedCeremonies,
+    /// A server-held key signs only right after its member's `gold-mfa`
+    /// step-up sign-in: sign in again.
+    FreshLogin,
 }
 
 impl SigningError {
@@ -303,16 +306,19 @@ impl From<tokio_postgres::Error> for SigningError {
 /// its own translated label (`signing.actions.<id>`).
 pub fn action_title(action: SigningAction) -> &'static str {
     match action {
+        SigningAction::ChangeSigningRules => "Change the protected actions settings",
         SigningAction::InitializeVoting => "Initialize voting",
         SigningAction::OpenVoting => "Open voting",
         SigningAction::CloseVoting => "Close voting",
         SigningAction::GenerateElectionReturns => "Generate election returns",
         SigningAction::GenerateReports => "Generate reports",
         SigningAction::TransmitResults => "Transmit results",
-        SigningAction::ApproveVoter => "Approve voter",
+        SigningAction::ApproveVoter => "Approve or reject an enrollment application",
+        SigningAction::AuthorizeManualVerification => "Authorize manual identity verification",
         SigningAction::ApproveConfiguration => "Approve configuration",
         SigningAction::ConfirmCustodyProof => "Confirm custody proof",
         SigningAction::ContributeCustodyProof => "Contribute custody proof",
+        SigningAction::PublishDesign => "Publish the approved design (not for voting)",
     }
 }
 

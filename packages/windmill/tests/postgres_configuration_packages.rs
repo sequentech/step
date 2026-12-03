@@ -8,6 +8,8 @@
 //! certificates come from the signing tests' OpenSSL PKI: an RSA and an EC
 //! approver, and an EC package signing key.
 
+#[path = "support/browser_admission_fixture.rs"]
+mod browser_admission_fixture;
 #[path = "support/schema.rs"]
 mod schema;
 #[path = "support/signing_pki.rs"]
@@ -36,6 +38,9 @@ use windmill::postgres::configuration_packages;
 use windmill::postgres::document::get_event_or_tenant_document_names;
 use windmill::postgres::reports::ReportType;
 use windmill::services::import::configuration_package::{admit_document, record};
+use windmill::services::import::configuration_package_schedule::{
+    verified_schedule, PackageSchedule, PackageScheduleError,
+};
 use windmill::services::import::rejection::problems_of;
 use windmill::services::reports::report_variables::{
     configuration_stamp, configuration_stamp_without_template,
@@ -100,6 +105,7 @@ fn approval(
         algorithm,
         certificate_chain: chain(who),
         signature: STANDARD.encode(who.sign(payload.as_bytes())),
+        signer_id: None,
     }
 }
 
@@ -119,10 +125,47 @@ fn package_signed_by(
     key: &Issued,
     revocation_lists: Vec<String>,
 ) -> Vec<u8> {
+    package_signed_with_design_algorithm(
+        revision,
+        reports,
+        key,
+        revocation_lists,
+        Default::default(),
+    )
+}
+
+fn package_signed_with_design_algorithm(
+    revision: u64,
+    reports: Vec<ReportSetting>,
+    key: &Issued,
+    revocation_lists: Vec<String>,
+    ballot_design_digest_algorithm: sequent_core::election_config::design::DesignDigestAlgorithm,
+) -> Vec<u8> {
+    package_of_members(
+        revision,
+        reports,
+        key,
+        revocation_lists,
+        ballot_design_digest_algorithm,
+        &members(),
+    )
+}
+
+/// A package signed with `key` that carries `members`.
+fn package_of_members(
+    revision: u64,
+    reports: Vec<ReportSetting>,
+    key: &Issued,
+    revocation_lists: Vec<String>,
+    ballot_design_digest_algorithm: sequent_core::election_config::design::DesignDigestAlgorithm,
+    members: &[Artifact],
+) -> Vec<u8> {
     let content = Content {
-        files: file_entries(&members()).unwrap(),
+        files: file_entries(members).unwrap(),
+        ballot_design_digest_algorithm,
         ballot_designs: Vec::new(),
         reports,
+        companion_events: Vec::new(),
     };
     let mut manifest = Manifest {
         format: ManifestFormat::V1,
@@ -142,6 +185,7 @@ fn package_signed_by(
             producer: BTreeMap::new(),
         },
         revocation_lists,
+        signing: None,
     };
     let pki = Pki::get();
     manifest.approvals = vec![
@@ -161,7 +205,7 @@ fn package_signed_by(
     let bytes = manifest.to_bytes().unwrap();
     package(
         "ov-2028.zip",
-        &members(),
+        members,
         &bytes,
         &key.sign(&bytes),
         &chain(key),
@@ -178,6 +222,10 @@ fn file_of(bytes: &[u8]) -> NamedTempFile {
 
 async fn tenant(tx: &Transaction<'_>, policy: &str) -> String {
     let id = Uuid::new_v4();
+    // Only the setter's transaction may write configuration_signing.
+    windmill::postgres::tenant::allow_configuration_signing_change(tx, &id.to_string())
+        .await
+        .unwrap();
     let root = Pki::get().root.pem();
     tx.execute(
         "INSERT INTO sequent_backend.tenant (id, slug, settings) VALUES ($1, $2, $3)",
@@ -482,8 +530,11 @@ async fn an_import_waits_for_the_tenants_import_in_progress() {
     assert_eq!(ids(&refused), vec!["package.rollback"]);
 }
 
+/// An unsigned import takes the tenant's import lock too: it can't read the
+/// signing policy while another import, or a change of the policy, is under
+/// way, so it is judged by the policy in force once it runs.
 #[tokio::test]
-async fn an_unsigned_import_does_not_wait_for_a_package_import() {
+async fn an_unsigned_import_waits_for_the_import_before_it_and_reads_the_policy_after_it() {
     let pool = schema::pool().await;
     let mut setup = pool.get().await.unwrap();
     let setup_tx = setup.transaction().await.unwrap();
@@ -491,23 +542,80 @@ async fn an_unsigned_import_does_not_wait_for_a_package_import() {
     setup_tx.commit().await.unwrap();
 
     let mut first = pool.get().await.unwrap();
-    let mut second = pool.get().await.unwrap();
     let first_tx = first.transaction().await.unwrap();
     admit_document(&first_tx, &tenant, file_of(&signed_package(1)))
         .await
         .unwrap();
 
-    let second_tx = second.transaction().await.unwrap();
-    let plain = zip(&members()).unwrap();
-    let (_, package) = tokio::time::timeout(
-        Duration::from_secs(5),
-        admit_document(&second_tx, &tenant, file_of(&plain)),
-    )
-    .await
-    .expect("an unsigned import reads nothing the lock protects")
-    .unwrap();
+    // Under the optional policy an unsigned file would import; it waits.
+    let mut second = pool.get().await.unwrap();
+    let waiting_tenant = tenant.clone();
+    let waiting = tokio::spawn(async move {
+        let tx = second.transaction().await.unwrap();
+        let plain = zip(&members()).unwrap();
+        admit_document(&tx, &waiting_tenant, file_of(&plain))
+            .await
+            .map(|(_, package)| package.is_some())
+            .map_err(|error| ids(&error))
+    });
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert!(!waiting.is_finished(), "the unsigned import did not wait");
+
+    // Meanwhile the tenant's policy becomes required, through the setter's
+    // own write, in the transaction that holds the lock.
+    let required = json!({
+        "policy": "required",
+        "package_roots": Pki::get().root.pem(),
+        "staff_roots": Pki::get().root.pem(),
+        "required_approvals": 2,
+    });
+    windmill::postgres::tenant::write_configuration_signing(&first_tx, &tenant, &required)
+        .await
+        .unwrap();
+    first_tx.commit().await.unwrap();
+
+    let outcome = tokio::time::timeout(Duration::from_secs(10), waiting)
+        .await
+        .expect("the unsigned import ran once the lock was free")
+        .unwrap();
+    assert_eq!(outcome, Err(vec!["package.unsigned".to_string()]));
+}
+
+/// While an unsigned import runs, the tenant's policy can't change.
+#[tokio::test]
+async fn the_policy_does_not_change_under_a_running_unsigned_import() {
+    use sequent_core::election_config::package_verify::{
+        ConfigurationSigning, ConfigurationSigningPolicy,
+    };
+    use windmill::services::configuration_signing::{save, SaveOutcome};
+    let pool = schema::pool().await;
+    let mut setup = pool.get().await.unwrap();
+    let setup_tx = setup.transaction().await.unwrap();
+    let tenant = tenant(&setup_tx, "optional").await;
+    setup_tx.commit().await.unwrap();
+
+    let mut importer = pool.get().await.unwrap();
+    let import_tx = importer.transaction().await.unwrap();
+    let (_, package) = admit_document(&import_tx, &tenant, file_of(&zip(&members()).unwrap()))
+        .await
+        .unwrap();
     assert!(package.is_none());
-    first_tx.rollback().await.unwrap();
+
+    let mut admin = pool.get().await.unwrap();
+    let admin_tx = admin.transaction().await.unwrap();
+    let strict = ConfigurationSigning {
+        policy: ConfigurationSigningPolicy::Required,
+        package_roots: Pki::get().root.pem(),
+        staff_roots: Pki::get().root.pem(),
+        required_approvals: 2,
+        ..ConfigurationSigning::default()
+    };
+    let outcome = save(&admin_tx, &tenant, &strict, chrono::Utc::now())
+        .await
+        .unwrap();
+    assert!(matches!(outcome, SaveOutcome::Busy), "{outcome:?}");
+    drop(admin_tx);
+    import_tx.rollback().await.unwrap();
 }
 
 async fn event(tx: &Transaction<'_>, tenant: &str) -> String {
@@ -537,6 +645,252 @@ async fn document(tx: &Transaction<'_>, tenant: &str, event: Option<&str>, name:
     .await
     .unwrap();
     id.to_string()
+}
+
+#[tokio::test]
+async fn private_configuration_staging_is_withheld_without_affecting_ordinary_documents() {
+    use windmill::postgres::document::get_document;
+    use windmill::services::documents::{get_document_url, ordinary_document_url_allowed};
+
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let tenant_id = tenant(&tx, "optional").await;
+    let other_tenant = tenant(&tx, "optional").await;
+    let staged = document(&tx, &tenant_id, None, "delivery.zip").await;
+    let ordinary = document(&tx, &tenant_id, None, "delivery.zip").await;
+    tx.execute(
+        "INSERT INTO sequent_backend.configuration_package_staging (tenant_id, document_id)
+         VALUES ($1, $2)",
+        &[
+            &Uuid::parse_str(&tenant_id).unwrap(),
+            &Uuid::parse_str(&staged).unwrap(),
+        ],
+    )
+    .await
+    .unwrap();
+
+    let ordinary = get_document(&tx, &tenant_id, None, &ordinary)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(ordinary_document_url_allowed(&tx, &tenant_id, &ordinary)
+        .await
+        .unwrap());
+    // No S3 client is contacted for the protected row.
+    assert!(get_document_url(&tx, &tenant_id, None, &staged)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(get_document_url(&tx, &other_tenant, None, &staged)
+        .await
+        .unwrap()
+        .is_none());
+}
+
+async fn staged_row(tx: &Transaction<'_>, tenant: &str, uploaded_by: Option<&str>) -> Uuid {
+    let document = Uuid::parse_str(&document(tx, tenant, None, "delivery.zip").await).unwrap();
+    tx.execute(
+        "INSERT INTO sequent_backend.configuration_package_staging (tenant_id, document_id, uploaded_by)
+         VALUES ($1, $2, $3)",
+        &[&Uuid::parse_str(tenant).unwrap(), &document, &uploaded_by],
+    )
+    .await
+    .unwrap();
+    document
+}
+
+#[tokio::test]
+async fn sealed_staging_keys_are_owner_bound_consumed_on_publish_and_never_downgrade() {
+    use windmill::services::documents::publish_unwrapped_pointer;
+    use windmill::services::import::configuration_package_credentials::{
+        lock_staging, lock_staging_sealed, stage_unwrap_key, sweep_expired_unwrap_keys,
+    };
+
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let tenant_id = tenant(&tx, "optional").await;
+    let tenant = Uuid::parse_str(&tenant_id).unwrap();
+    let now = chrono::DateTime::from_timestamp(1_720_000_000, 0).unwrap();
+    let expires_at = now + chrono::Duration::minutes(60);
+    let legacy = staged_row(&tx, &tenant_id, Some("owner")).await;
+    let owned = staged_row(&tx, &tenant_id, Some("owner")).await;
+    let abandoned = staged_row(&tx, &tenant_id, Some("owner")).await;
+    let dummy_ciphertext = b"unreadable encrypted recipient fixture";
+    assert!(
+        stage_unwrap_key(&tx, &tenant, &owned, "other", dummy_ciphertext, expires_at)
+            .await
+            .is_err()
+    );
+    for staged in [owned, abandoned] {
+        stage_unwrap_key(&tx, &tenant, &staged, "owner", dummy_ciphertext, expires_at)
+            .await
+            .unwrap();
+    }
+    assert!(lock_staging(&tx, &tenant, &legacy, "owner").await.is_ok());
+    assert!(lock_staging_sealed(&tx, &tenant, &legacy, "owner", now)
+        .await
+        .is_err());
+    assert!(lock_staging(&tx, &tenant, &owned, "owner").await.is_err());
+    let pending = tx.query_one(
+        "SELECT uploaded_by, unwrap_owner FROM sequent_backend.configuration_package_staging WHERE document_id = $1",
+        &[&owned],
+    ).await.unwrap();
+    // A pre-upgrade direct route sees no matching uploader either.
+    assert_eq!(pending.get::<_, Option<String>>(0), None);
+    assert_eq!(pending.get::<_, String>(1), "owner");
+    assert!(lock_staging_sealed(&tx, &tenant, &owned, "other", now)
+        .await
+        .is_err());
+    assert!(
+        lock_staging_sealed(&tx, &Uuid::new_v4(), &owned, "owner", now)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        lock_staging_sealed(&tx, &tenant, &owned, "owner", now)
+            .await
+            .unwrap(),
+        (dummy_ciphertext.to_vec(), expires_at)
+    );
+    // A wrong password must not lose the active key; the shared unwrap
+    // workflow only changes state when publication succeeds.
+    assert!(lock_staging_sealed(&tx, &tenant, &owned, "owner", now)
+        .await
+        .is_ok());
+
+    let sibling = Uuid::new_v4();
+    publish_unwrapped_pointer(&tx, tenant, owned, sibling, expires_at)
+        .await
+        .unwrap();
+    let on_disk = tx.query_one(
+        "SELECT unwrapped_id, unwrap_key_ciphertext, uploaded_by FROM sequent_backend.configuration_package_staging WHERE document_id = $1",
+        &[&owned],
+    ).await.unwrap();
+    assert_eq!(on_disk.get::<_, Option<Uuid>>(0), Some(sibling));
+    assert_eq!(on_disk.get::<_, Option<Vec<u8>>>(1), None);
+    assert_eq!(on_disk.get::<_, String>(2), "owner");
+    assert!(lock_staging_sealed(&tx, &tenant, &owned, "owner", now)
+        .await
+        .is_err());
+
+    assert_eq!(sweep_expired_unwrap_keys(&tx, now, 100).await.unwrap(), 0);
+    assert!(
+        lock_staging_sealed(&tx, &tenant, &abandoned, "owner", expires_at)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        sweep_expired_unwrap_keys(&tx, expires_at, 100)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        sweep_expired_unwrap_keys(&tx, expires_at, 100)
+            .await
+            .unwrap(),
+        0
+    );
+    // Expired and swept is still sealed-only, not an invitation to downgrade.
+    assert!(lock_staging(&tx, &tenant, &abandoned, "owner")
+        .await
+        .is_err());
+}
+
+#[tokio::test]
+async fn server_unwrap_is_bound_to_the_uploader_publishes_once_and_expires() {
+    use windmill::services::documents::publish_unwrapped_pointer;
+    use windmill::services::import::configuration_package_credentials::{
+        lock_staging, sweep_expired, ALREADY_STAGED, NOT_STAGING, NOT_UPLOADER,
+    };
+
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let tenant_id = tenant(&tx, "optional").await;
+    let tenant = Uuid::parse_str(&tenant_id).unwrap();
+    let other_tenant = Uuid::parse_str(&self::tenant(&tx, "optional").await).unwrap();
+    let staged = staged_row(&tx, &tenant_id, Some("subject-a")).await;
+    let legacy = staged_row(&tx, &tenant_id, None).await;
+    let refused = |error: anyhow::Error| error.to_string();
+
+    // Actor binding: only the recorded uploader, never another admin or tenant.
+    lock_staging(&tx, &tenant, &staged, "subject-a")
+        .await
+        .unwrap();
+    assert_eq!(
+        refused(
+            lock_staging(&tx, &tenant, &staged, "subject-b")
+                .await
+                .unwrap_err()
+        ),
+        NOT_UPLOADER
+    );
+    assert_eq!(
+        refused(
+            lock_staging(&tx, &other_tenant, &staged, "subject-a")
+                .await
+                .unwrap_err()
+        ),
+        NOT_STAGING
+    );
+    // Rows staged before uploaders were recorded stay browser-only (V1).
+    assert_eq!(
+        refused(
+            lock_staging(&tx, &tenant, &legacy, "subject-a")
+                .await
+                .unwrap_err()
+        ),
+        NOT_UPLOADER
+    );
+
+    // The sibling pointer publishes once; never for an uploader-less row.
+    let now = chrono::Utc::now();
+    let later = now + chrono::Duration::hours(12);
+    let sibling = Uuid::new_v4();
+    publish_unwrapped_pointer(&tx, tenant, staged, sibling, later)
+        .await
+        .unwrap();
+    assert!(
+        publish_unwrapped_pointer(&tx, tenant, staged, Uuid::new_v4(), later)
+            .await
+            .is_err()
+    );
+    assert!(
+        publish_unwrapped_pointer(&tx, tenant, legacy, Uuid::new_v4(), later)
+            .await
+            .is_err()
+    );
+    assert!(
+        publish_unwrapped_pointer(&tx, other_tenant, staged, Uuid::new_v4(), later)
+            .await
+            .is_err()
+    );
+    // Once unwrapped, even the uploader can't unwrap again.
+    assert_eq!(
+        refused(
+            lock_staging(&tx, &tenant, &staged, "subject-a")
+                .await
+                .unwrap_err()
+        ),
+        ALREADY_STAGED
+    );
+
+    // TTL cleanup: nothing before expiry; this tenant's entry at expiry.
+    assert_eq!(sweep_expired(&tx, &tenant, now).await.unwrap(), 0);
+    assert_eq!(sweep_expired(&tx, &other_tenant, later).await.unwrap(), 0);
+    assert_eq!(sweep_expired(&tx, &tenant, later).await.unwrap(), 1);
+    let row = tx
+        .query_one(
+            "SELECT unwrapped_id, credentials_expires_at
+             FROM sequent_backend.configuration_package_staging WHERE document_id = $1",
+            &[&staged],
+        )
+        .await
+        .unwrap();
+    // The signed ZIP stays published; only the credentials expired.
+    assert_eq!(row.get::<_, Option<Uuid>>(0), Some(sibling));
+    assert_eq!(row.get::<_, Option<chrono::DateTime<chrono::Utc>>>(1), None);
+    assert_eq!(sweep_expired(&tx, &tenant, later).await.unwrap(), 0);
 }
 
 #[tokio::test]
@@ -694,5 +1048,745 @@ async fn an_event_without_a_package_has_no_stamp() {
         .await
         .unwrap()
         .is_none());
+    tx.rollback().await.unwrap();
+}
+
+/// Paired producer/receiver contract, using the exact bytes downloaded from
+/// Architect's synthetic WebAuthn route test. Run alone against a disposable
+/// migrated database with the independently provisioned WINDMILL_WEBAUTHN_*
+/// policy environment and ARCHITECT_SYNTHETIC_PACKAGE_FIXTURE_DIR.
+/// No package member supplies trust, and no test changes process-wide policy.
+#[tokio::test]
+#[ignore = "requires the paired synthetic producer fixture and isolated database"]
+async fn browser_producer_package_uses_real_admission_and_persisted_chain() {
+    use sequent_core::election_config::package_verify::VerificationScheme;
+    use windmill::services::browser_package_policy::{BrowserPolicy, SWITCH_VALUE};
+    let directory = std::path::PathBuf::from(
+        std::env::var_os("ARCHITECT_SYNTHETIC_PACKAGE_FIXTURE_DIR")
+            .expect("synthetic fixture directory"),
+    );
+    let policy: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(directory.join("policy.json")).unwrap()).unwrap();
+    let tenant = policy["tenant"].as_str().unwrap();
+    let tenant_uuid = Uuid::parse_str(tenant).unwrap();
+    assert_eq!(tenant_uuid.hyphenated().to_string(), tenant);
+    assert_eq!(
+        std::env::var("WINDMILL_WEBAUTHN_PACKAGES_PREVIEW").unwrap(),
+        SWITCH_VALUE
+    );
+    assert!(matches!(
+        BrowserPolicy::load(tenant),
+        BrowserPolicy::BrowserOnly(_)
+    ));
+    let first = std::fs::read(directory.join("package.zip")).unwrap();
+    let second = std::fs::read(directory.join("package-r2.zip")).unwrap();
+    let expected = std::fs::read(directory.join("expected-importable.zip")).unwrap();
+    let pool = schema::pool().await;
+    let mut client = pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    tx.execute(
+        "INSERT INTO sequent_backend.tenant (id, slug) VALUES ($1, $2)",
+        &[&tenant_uuid, &format!("synthetic-browser-{tenant}")],
+    )
+    .await
+    .unwrap();
+
+    // Unknown predecessor, unsigned downgrade and certificate downgrade fail
+    // before importing any document, even with no tenant signing setting.
+    let error = admit_document(&tx, tenant, file_of(&second))
+        .await
+        .unwrap_err();
+    assert!(ids(&error).contains(&"package.webauthn-not-next".into()));
+    assert!(admit_document(&tx, tenant, file_of(b"legacy unsigned"))
+        .await
+        .is_err());
+    assert!(admit_document(&tx, tenant, file_of(&signed_package(1)))
+        .await
+        .is_err());
+
+    // UUID aliases are the same policy and the same tenant lock.
+    let alias = tenant_uuid.simple().to_string().to_uppercase();
+    let (file, admitted) = admit_document(&tx, &alias, file_of(&first)).await.unwrap();
+    let admitted = admitted.unwrap();
+    assert!(matches!(
+        admitted.scheme,
+        VerificationScheme::Browser { .. }
+    ));
+    assert_eq!(
+        admitted.manifest_sha256,
+        policy["manifest_sha256"].as_str().unwrap()
+    );
+    assert_eq!(std::fs::read(file.path()).unwrap(), expected);
+    record(&tx, tenant, &Uuid::new_v4().to_string(), &admitted)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    // Fresh transaction: history is persisted, not just an in-memory result.
+    let tx = client.transaction().await.unwrap();
+    let replay = admit_document(&tx, tenant, file_of(&first))
+        .await
+        .unwrap_err();
+    assert!(ids(&replay).contains(&"package.already-imported".into()));
+    let (_, admitted_second) = admit_document(&tx, tenant, file_of(&second)).await.unwrap();
+    let admitted_second = admitted_second.unwrap();
+    let previous = admitted_second
+        .manifest
+        .configuration
+        .previous
+        .as_ref()
+        .unwrap();
+    assert_eq!(previous.revision, 1);
+    assert_eq!(previous.manifest_sha256, admitted.manifest_sha256);
+    record(&tx, tenant, &Uuid::new_v4().to_string(), &admitted_second)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let tx = client.transaction().await.unwrap();
+    assert!(admit_document(&tx, tenant, file_of(&first)).await.is_err());
+    let replay = admit_document(&tx, tenant, file_of(&second))
+        .await
+        .unwrap_err();
+    assert!(ids(&replay).contains(&"package.already-imported".into()));
+    tx.rollback().await.unwrap();
+}
+
+/// Run the real section readmission against an owned migrated database. The
+/// child has an independent policy environment and cannot inherit site trust.
+#[tokio::test]
+async fn managed_section_readmits_its_sealed_package_but_stops_after_replay_or_rotation() {
+    const CHILD: &str = "STEP_RECEIVER_READMISSION_FIXTURE";
+    const ACTOR: &str = "synthetic-independent-operator";
+    let host = std::env::var("HASURA_DB__HOST").expect("disposable test PostgreSQL host");
+    assert!(matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1"));
+    assert_eq!(std::env::var("HASURA_DB__USER").unwrap(), "test");
+    if let Some(directory) = std::env::var_os(CHILD) {
+        use sequent_core::election_config::package_contract::Section;
+        use sequent_core::election_config::package_verify::VerificationScheme;
+        use std::sync::{atomic::AtomicBool, Arc};
+        use windmill::services::{
+            browser_package_policy::BrowserPolicy,
+            database::get_hasura_pool,
+            import::{
+                configuration_package_apply::PackageTarget,
+                configuration_package_target::{derived_event_id, ApplyContext, PlatformTarget},
+            },
+            managed_webauthn_roster,
+        };
+
+        let dir = std::path::PathBuf::from(directory);
+        let expected_db = std::fs::read_to_string(dir.join("database")).unwrap();
+        assert!(expected_db.starts_with("windmill_schema_"));
+        assert_eq!(std::env::var("HASURA_DB__DBNAME").unwrap(), expected_db);
+        let tenant = std::fs::read_to_string(dir.join("tenant")).unwrap();
+        let roster = std::fs::read_to_string(dir.join("roster.json")).unwrap();
+        let bytes = std::fs::read(dir.join("package.zip")).unwrap();
+        let config = managed_webauthn_roster::config(&tenant).unwrap().unwrap();
+        let pool = get_hasura_pool().await;
+        let mut client = pool.get().await.unwrap();
+        let tx = client.transaction().await.unwrap();
+        let refused = admit_document(&tx, &tenant, file_of(&bytes))
+            .await
+            .unwrap_err();
+        assert!(ids(&refused).contains(&"package.webauthn-policy-unusable".into()));
+        tx.rollback().await.unwrap();
+
+        let tx = client.transaction().await.unwrap();
+        assert!(configuration_packages::try_lock_package_work(&tx, &tenant)
+            .await
+            .unwrap());
+        let active = managed_webauthn_roster::install(
+            &tx,
+            &config,
+            &config.candidate(roster.as_bytes()).unwrap(),
+            0,
+            ACTOR,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let tx = client.transaction().await.unwrap();
+        let unsealed = zip(&members()).unwrap();
+        let refused = admit_document(&tx, &tenant, file_of(&unsealed))
+            .await
+            .unwrap_err();
+        assert!(ids(&refused).contains(&"package.webauthn-required".into()));
+        let (_, verified) = admit_document(&tx, &tenant, file_of(&bytes)).await.unwrap();
+        let verified = verified.unwrap();
+        assert!(matches!(
+            verified.scheme,
+            VerificationScheme::Browser { .. }
+        ));
+        let policy = BrowserPolicy::load_with_db(&tx, &tenant).await;
+        let binding = policy.managed_binding().cloned().unwrap();
+        assert_eq!(binding.generation, active.generation);
+        tx.rollback().await.unwrap();
+
+        let package_sha256 = sha256_hex(&bytes);
+        let event_id = derived_event_id(&tenant, &package_sha256);
+        let target = PlatformTarget {
+            context: ApplyContext {
+                tenant_id: tenant.clone(),
+                executed_by: ACTOR.into(),
+                audit_actor: None,
+                event_import: serde_json::from_value(json!({
+                    "tenant_id": tenant, "document_id": Uuid::new_v4().to_string(),
+                }))
+                .unwrap(),
+                package_sha256,
+                signed_package: Some(bytes),
+                protected_document_id: None,
+                managed_roster_binding: Some(binding),
+                managed_preview_operator_binding: None,
+                package_groups: Default::default(),
+                package_trustees: Default::default(),
+                demo_login: None,
+                package_messaging: None,
+                verified: Some(Arc::new(*verified)),
+            },
+            event_imported_by_this_run: AtomicBool::new(false),
+        };
+        let section = [Artifact {
+            name: "tenant-configuration.json".into(),
+            bytes: b"{}".to_vec(),
+        }];
+        let admission_lock = target.hold_imports().await.unwrap();
+        let preview = target
+            .preview(Section::TenantConfiguration, &section)
+            .await
+            .unwrap();
+        assert!(preview.blockers.is_empty(), "{:?}", preview.blockers);
+        drop(admission_lock);
+
+        let tx = client.transaction().await.unwrap();
+        configuration_packages::lock_imports(&tx, &tenant)
+            .await
+            .unwrap();
+        record(
+            &tx,
+            &tenant,
+            &event_id,
+            target.context.verified.as_deref().unwrap(),
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let admission_lock = target.hold_imports().await.unwrap();
+        let blocked = target
+            .preview(Section::TenantConfiguration, &section)
+            .await
+            .unwrap();
+        assert!(blocked
+            .blockers
+            .iter()
+            .any(|b| b.contains("may not be replayed")));
+        // Only this run's verified successful event import may converge.
+        target
+            .event_imported_by_this_run
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let converged = target
+            .preview(Section::TenantConfiguration, &section)
+            .await
+            .unwrap();
+        assert!(converged.blockers.is_empty(), "{:?}", converged.blockers);
+        drop(admission_lock);
+
+        let tx = client.transaction().await.unwrap();
+        // The previous hold closes its connection asynchronously. Retry
+        // briefly instead of racing PostgreSQL's release of that test lock.
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if configuration_packages::try_lock_package_work(&tx, &tenant)
+                    .await
+                    .unwrap()
+                {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("the previous test hold released its lock");
+        // Same officials with a new independently approved byte-exact roster.
+        let rotated = config.candidate(format!("{roster}\n").as_bytes()).unwrap();
+        assert!(
+            managed_webauthn_roster::install(&tx, &config, &rotated, active.generation, ACTOR)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        tx.commit().await.unwrap();
+
+        let _admission_lock = target.hold_imports().await.unwrap();
+        let blocked = target
+            .preview(Section::TenantConfiguration, &section)
+            .await
+            .unwrap();
+        assert!(blocked
+            .blockers
+            .iter()
+            .any(|b| b.contains("roster changed")));
+        return;
+    }
+
+    let mut client = schema::pool().await.get().await.unwrap();
+    let database: String = client
+        .query_one("SELECT current_database()", &[])
+        .await
+        .unwrap()
+        .get(0);
+    assert!(database.starts_with("windmill_schema_"));
+    let tenant = Uuid::new_v4();
+    let tx = client.transaction().await.unwrap();
+    tx.execute(
+        "INSERT INTO sequent_backend.tenant (id, slug) VALUES ($1, $2)",
+        &[&tenant, &format!("synthetic-managed-{tenant}")],
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let directory = tempfile::tempdir().unwrap();
+    let fixture = browser_admission_fixture::fixture(&tenant.to_string());
+    std::fs::write(directory.path().join("database"), &database).unwrap();
+    std::fs::write(directory.path().join("tenant"), tenant.to_string()).unwrap();
+    std::fs::write(directory.path().join("roster.json"), fixture.roster).unwrap();
+    std::fs::write(directory.path().join("package.zip"), fixture.package).unwrap();
+    let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
+    command
+        .kill_on_drop(true)
+        .env_clear()
+        .args([
+            "--exact",
+            "managed_section_readmits_its_sealed_package_but_stops_after_replay_or_rotation",
+            "--nocapture",
+        ])
+        .env(CHILD, directory.path())
+        .env("HASURA_DB__DBNAME", database)
+        .env("WINDMILL_WEBAUTHN_PACKAGES", "portal-managed")
+        .env("WINDMILL_WEBAUTHN_PACKAGES_TENANT_ID", tenant.to_string())
+        .env(
+            "WINDMILL_WEBAUTHN_PACKAGES_EXPECTED_RP_ID",
+            browser_admission_fixture::RP,
+        )
+        .env(
+            "WINDMILL_WEBAUTHN_PACKAGES_EXPECTED_ORIGIN",
+            browser_admission_fixture::ORIGIN,
+        );
+    for key in [
+        "HASURA_DB__HOST",
+        "HASURA_DB__PORT",
+        "HASURA_DB__USER",
+        "HASURA_DB__PASSWORD",
+        "KEYCLOAK_DB__HOST",
+        "KEYCLOAK_DB__PORT",
+        "KEYCLOAK_DB__USER",
+        "KEYCLOAK_DB__PASSWORD",
+        "KEYCLOAK_DB__DBNAME",
+        "LOW_SQL_LIMIT",
+        "DEFAULT_SQL_LIMIT",
+        "DEFAULT_SQL_BATCH_SIZE",
+        "LLVM_PROFILE_FILE",
+        "LD_LIBRARY_PATH",
+    ] {
+        if let Some(value) = std::env::var_os(key) {
+            command.env(key, value);
+        }
+    }
+    let output = tokio::time::timeout(Duration::from_secs(30), command.output())
+        .await
+        .expect("isolated section readmission timed out")
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success()
+            && stdout.contains("running 1 test")
+            && stdout.contains("test result: ok. 1 passed; 0 failed;"),
+        "isolated readmission did not run exactly one successful test:\n{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[tokio::test]
+async fn v2_design_algorithm_survives_verified_import_provenance() {
+    use sequent_core::election_config::design::DesignDigestAlgorithm;
+
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let tenant = tenant(&tx, "required").await;
+    let event = Uuid::new_v4().to_string();
+    let bytes = package_signed_with_design_algorithm(
+        1,
+        Vec::new(),
+        signing_key(),
+        Vec::new(),
+        DesignDigestAlgorithm::V2,
+    );
+    let (file, admitted) = admit_document(&tx, &tenant, file_of(&bytes)).await.unwrap();
+    assert_eq!(std::fs::read(file.path()).unwrap(), members()[0].bytes);
+    let admitted = admitted.unwrap();
+    assert_eq!(
+        admitted.manifest.content.ballot_design_digest_algorithm,
+        DesignDigestAlgorithm::V2
+    );
+    record(&tx, &tenant, &event, &admitted).await.unwrap();
+    let (stored, hash) = configuration_packages::manifest_of_event(&tx, &tenant, &event)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored, admitted.manifest);
+    assert_eq!(hash, admitted.manifest_sha256);
+    tx.rollback().await.unwrap();
+}
+
+/// A signed package whose event archive carries `schedule` as its
+/// scheduled-events member, as Architect writes it.
+fn scheduled_package(revision: u64, schedule: &str) -> Vec<u8> {
+    let event = zip(&[
+        Artifact {
+            name: "export_election_event-1.json".to_string(),
+            bytes: b"{\"elections\": []}\n".to_vec(),
+        },
+        Artifact {
+            name: "export_scheduled_events-1.csv".to_string(),
+            bytes: schedule.as_bytes().to_vec(),
+        },
+    ])
+    .unwrap();
+    package_of_members(
+        revision,
+        Vec::new(),
+        signing_key(),
+        Vec::new(),
+        Default::default(),
+        &[
+            Artifact {
+                name: "official_election_setup.zip".to_string(),
+                bytes: event,
+            },
+            Artifact {
+                name: "blueprint.json".to_string(),
+                bytes: b"{\"version\":4}".to_vec(),
+            },
+        ],
+    )
+}
+
+fn refused(result: Result<PackageSchedule, PackageScheduleError>) -> String {
+    match result {
+        Err(PackageScheduleError::Refused(message)) => message,
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+/// A package application's task row, as the apply task leaves it.
+async fn application(
+    tx: &Transaction<'_>,
+    tenant: &str,
+    status: &str,
+    at: &str,
+    annotations: serde_json::Value,
+) -> String {
+    let at: chrono::DateTime<chrono::Utc> = at.parse().unwrap();
+    let id: Uuid = tx
+        .query_one(
+            "INSERT INTO sequent_backend.tasks_execution
+                 (tenant_id, name, type, execution_status, executed_by_user, annotations, created_at)
+             VALUES ($1, 'apply', 'APPLY_CONFIGURATION_PACKAGE', $2, 'admin', $3, $4)
+             RETURNING id",
+            &[&Uuid::parse_str(tenant).unwrap(), &status, &annotations, &at],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    id.to_string()
+}
+
+/// What a run recorded: the package's digest, the document and the outcome.
+fn applied(document: &str, digest: char, outcome: &str) -> serde_json::Value {
+    json!({
+        "packageSha256": digest.to_string().repeat(64),
+        "documentId": document,
+        "application": {"outcome": outcome},
+    })
+}
+
+/// A plan binds a document to the package a successful Settings application
+/// read from it, the newest one; previews, failures, other documents and
+/// other tenants don't bind it (meta#15513).
+#[tokio::test]
+async fn a_plan_binds_a_document_to_the_package_settings_applied_from_it() {
+    use windmill::services::import::configuration_package_schedule::applied_digest;
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let other = tenant(&tx, "required").await;
+    let owner = tenant(&tx, "required").await;
+    let document = Uuid::new_v4().to_string();
+
+    // Nothing applied yet: the document is verified as an upload. A failed
+    // run and a preview don't bind it either.
+    let found = applied_digest(&tx, &owner, &document).await.unwrap();
+    assert_eq!(found, None);
+    for (status, at, digest, outcome) in [
+        ("FAILED", "2028-01-01T00:00:00Z", 'a', "failed"),
+        ("SUCCESS", "2028-01-02T00:00:00Z", 'b', "previewed"),
+    ] {
+        let annotations = applied(&document, digest, outcome);
+        application(&tx, &owner, status, at, annotations).await;
+    }
+    let found = applied_digest(&tx, &owner, &document).await.unwrap();
+    assert_eq!(found, None);
+
+    // The newest successful application of the document binds it.
+    for (at, digest) in [("2028-01-03T00:00:00Z", 'c'), ("2028-01-04T00:00:00Z", 'd')] {
+        let annotations = applied(&document, digest, "applied");
+        application(&tx, &owner, "SUCCESS", at, annotations).await;
+    }
+    let found = applied_digest(&tx, &owner, &document).await.unwrap();
+    assert_eq!(found, Some("d".repeat(64)));
+
+    // Not another document, nor the same document id in another tenant.
+    let elsewhere = Uuid::new_v4().to_string();
+    let found = applied_digest(&tx, &owner, &elsewhere).await.unwrap();
+    assert_eq!(found, None);
+    let found = applied_digest(&tx, &other, &document).await.unwrap();
+    assert_eq!(found, None);
+    tx.rollback().await.unwrap();
+}
+
+/// The applied-package mode names a receipt, never a document: the server
+/// takes the document and the package digest from the tenant's own successful
+/// Apply, however many runs came after it, and refuses any other task
+/// (meta#15513).
+#[tokio::test]
+async fn an_applied_receipt_resolves_its_own_document_and_digest() {
+    use windmill::services::import::configuration_package_schedule::{
+        applied_package_schedule, applied_receipt, AppliedReceipt,
+    };
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let other = tenant(&tx, "required").await;
+    let owner = tenant(&tx, "required").await;
+    let document = Uuid::new_v4().to_string();
+    let at = "2028-01-03T00:00:00Z";
+    let annotations = applied(&document, 'c', "applied");
+    let receipt = application(&tx, &owner, "SUCCESS", at, annotations).await;
+    // More than ten newer runs, failed or previews, as Settings' history shows.
+    for day in 4..16 {
+        let at = format!("2028-01-{day:02}T00:00:00Z");
+        let failed = applied(&Uuid::new_v4().to_string(), 'f', "failed");
+        application(&tx, &owner, "FAILED", &at, failed).await;
+    }
+    let found = applied_receipt(&tx, &owner, &receipt).await.unwrap();
+    let expected = AppliedReceipt {
+        document_id: document.clone(),
+        package_sha256: "c".repeat(64),
+    };
+    assert_eq!(found, Some(expected));
+
+    // Receipts that don't bind: a failed run, a preview, another tenant's
+    // receipt, an unknown or malformed id.
+    let at = "2028-02-01T00:00:00Z";
+    let failed = applied(&document, 'a', "failed");
+    let failed = application(&tx, &owner, "FAILED", at, failed).await;
+    let preview = applied(&document, 'b', "previewed");
+    let preview = application(&tx, &owner, "SUCCESS", at, preview).await;
+    let foreign = applied(&document, 'e', "applied");
+    let foreign = application(&tx, &other, "SUCCESS", at, foreign).await;
+    for (tenant_id, task) in [
+        (&owner, failed),
+        (&owner, preview),
+        (&owner, foreign.clone()),
+        (&other, receipt.clone()),
+        (&owner, Uuid::new_v4().to_string()),
+        (&owner, "not-a-task".to_string()),
+    ] {
+        let found = applied_receipt(&tx, tenant_id, &task).await.unwrap();
+        assert_eq!(found, None, "{task}");
+        let outcome = applied_package_schedule(&tx, tenant_id, &task).await;
+        assert!(
+            matches!(outcome, Err(PackageScheduleError::Refused(_))),
+            "{task}: {outcome:?}"
+        );
+    }
+    // The receipt's own tenant reads it.
+    let found = applied_receipt(&tx, &other, &foreign).await.unwrap();
+    assert_eq!(found.unwrap().package_sha256, "e".repeat(64));
+    tx.rollback().await.unwrap();
+}
+
+/// An ordinary upload never reaches a package staged in Settings: the
+/// protected staging object is planned only through the receipt of its
+/// successful application, and is refused before it is read (meta#15513).
+#[tokio::test]
+async fn an_upload_request_cannot_name_a_package_staged_in_settings() {
+    use windmill::services::import::configuration_package_schedule::{
+        package_schedule, staged_in_settings,
+    };
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let other = tenant(&tx, "required").await;
+    let owner = tenant(&tx, "required").await;
+    let staged = Uuid::new_v4();
+    let owner_id = Uuid::parse_str(&owner).unwrap();
+    tx.execute(
+        "INSERT INTO sequent_backend.document (id, tenant_id, name)
+         VALUES ($1, $2, 'delivery.ezip')",
+        &[&staged, &owner_id],
+    )
+    .await
+    .unwrap();
+    tx.execute(
+        "INSERT INTO sequent_backend.configuration_package_staging
+             (tenant_id, document_id)
+         VALUES ($1, $2)",
+        &[&owner_id, &staged],
+    )
+    .await
+    .unwrap();
+    let staged = staged.to_string();
+
+    assert!(staged_in_settings(&tx, &owner, &staged).await.unwrap());
+    let outcome = package_schedule(&tx, &owner, &staged).await;
+    assert!(refused(outcome).contains("uploaded in Settings"));
+    // The same id is no staging object of another tenant.
+    assert!(!staged_in_settings(&tx, &other, &staged).await.unwrap());
+    tx.rollback().await.unwrap();
+}
+
+/// The plan's schedule comes from the signed bytes the tenant trusts, within
+/// its import chain. An encrypted delivery staged in Settings is read as its
+/// server-unwrapped signed ZIP once published, and refused before.
+#[tokio::test]
+async fn a_planned_schedule_is_bound_to_verified_bytes_and_the_tenant_chain() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let tenant = tenant(&tx, "required").await;
+    let header = "id,tenant_id,election_event_id,created_at,stopped_at,archived_at,labels,annotations,event_processor,cron_config,event_payload,task_id\n";
+    let schedule = format!(
+        "{header}\"\"\"e1\"\"\",null,null,null,null,null,null,null,\"\"\"START_VOTING_PERIOD\"\"\",\"{{\"\"cron\"\":null,\"\"scheduled_date\"\":\"\"2028-04-10T08:00:00+08:00\"\"}}\",null,null\n"
+    );
+    let second = scheduled_package(2, &schedule);
+
+    // The handoff: what the reader returns for a staged delivery.
+    let storage = Uuid::new_v4();
+    let unwrapped = Uuid::new_v4();
+    let tenant_uuid = Uuid::parse_str(&tenant).unwrap();
+    assert_eq!(
+        windmill::services::documents::staged_object_key(tenant_uuid, storage, Some(unwrapped)),
+        windmill::services::documents::unwrapped_configuration_package_key(
+            tenant_uuid,
+            storage,
+            unwrapped
+        ),
+    );
+    // Before the server unwraps it, the reader returns the encrypted
+    // original, which is refused; afterwards, the signed ZIP it holds.
+    let encrypted = sequent_core::election_config::encrypted_delivery::encrypt_signed_delivery(
+        &second,
+        "correct horse battery staple",
+    )
+    .unwrap();
+    assert!(refused(verified_schedule(&tx, &tenant, &encrypted).await).contains(".ezip"));
+    let read = verified_schedule(&tx, &tenant, &second).await.unwrap();
+    assert_eq!(read.external_id, "ov-2028");
+    assert_eq!(read.revision, 2);
+    assert_eq!(read.schedule, schedule);
+    assert_eq!(read.manifest_sha256.len(), 64);
+
+    // The established unlock paths for an encrypted delivery (meta#15513),
+    // with synthetic data only. An ordinary .ezip is unlocked in the browser
+    // by this same function (sequent-core's WASM build), which uploads only
+    // the signed ZIP: it plans exactly as the signed delivery does, and a
+    // wrong password unlocks nothing.
+    use sequent_core::election_config::encrypted_delivery::{
+        decrypt_signed_delivery, encrypt_signed_delivery_with_credentials,
+    };
+    use sequent_core::election_config::messaging_credentials::{
+        CredentialSidecar, SidecarEntry, SidecarFormat,
+    };
+    use windmill::services::import::configuration_package_credentials::unwrap_delivery;
+    let password = "correct horse battery staple";
+    let unlocked = decrypt_signed_delivery(&encrypted, password).unwrap();
+    assert_eq!(unlocked, second);
+    assert_eq!(
+        verified_schedule(&tx, &tenant, &unlocked).await.unwrap(),
+        read
+    );
+    let wrong = decrypt_signed_delivery(&encrypted, "not the password");
+    assert!(wrong.is_err());
+    // An .ezip that carries messaging credentials is unwrapped by the server,
+    // which keeps the signed ZIP the staged document then reads as. The
+    // envelope itself is refused; the unwrapped ZIP plans as the delivery.
+    let sidecar = CredentialSidecar {
+        format: SidecarFormat::V1,
+        tenant_id: tenant_uuid.to_string(),
+        accounts: vec![SidecarEntry {
+            reference: "email".into(),
+            nonce: "07".repeat(32),
+            aws_access_key_id: "AKIASYNTHETICEXAMPLE".into(),
+            aws_secret_access_key: "SyntheticSecretValueForTestsOnly00000000".into(),
+            infobip_api_key: None,
+        }],
+    };
+    let credentials = sidecar.to_bytes().unwrap();
+    let wire = encrypt_signed_delivery_with_credentials(&second, &credentials, password);
+    let wire = wire.unwrap();
+    assert!(refused(verified_schedule(&tx, &tenant, &wire).await).contains(".ezip"));
+    let unwrapped = unwrap_delivery(&tenant_uuid, &wire, password).unwrap();
+    assert_eq!(unwrapped.signed_zip, second);
+    let planned = verified_schedule(&tx, &tenant, &unwrapped.signed_zip)
+        .await
+        .unwrap();
+    assert_eq!(planned, read);
+
+    // Reading is not importing: nothing is recorded.
+    assert!(configuration_packages::last_import(&tx, &tenant, "ov-2028")
+        .await
+        .unwrap()
+        .is_none());
+
+    // Once revision 2 is imported, it can be planned again, a later revision
+    // may follow it, and an older one is refused as an import refuses it.
+    let (_, verified) = admit_document(&tx, &tenant, file_of(&second))
+        .await
+        .unwrap();
+    let event = Uuid::new_v4().to_string();
+    record(&tx, &tenant, &event, &verified.unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        verified_schedule(&tx, &tenant, &second)
+            .await
+            .unwrap()
+            .manifest_sha256,
+        read.manifest_sha256
+    );
+    assert_eq!(
+        verified_schedule(&tx, &tenant, &scheduled_package(3, &schedule))
+            .await
+            .unwrap()
+            .revision,
+        3
+    );
+    assert!(matches!(
+        verified_schedule(&tx, &tenant, &scheduled_package(1, &schedule)).await,
+        Err(PackageScheduleError::Refused(_))
+    ));
+
+    // A delivery without a signature is refused even though it is a ZIP.
+    let unsigned = zip(&[Artifact {
+        name: "official_election_setup.zip".to_string(),
+        bytes: b"PK".to_vec(),
+    }])
+    .unwrap();
+    assert!(matches!(
+        verified_schedule(&tx, &tenant, &unsigned).await,
+        Err(PackageScheduleError::Refused(_))
+    ));
     tx.rollback().await.unwrap();
 }

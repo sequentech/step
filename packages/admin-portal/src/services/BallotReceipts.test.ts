@@ -1,18 +1,24 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-import {EReceiptsPolicy, EVotingStatus} from "@sequentech/ui-core"
+import {EReceiptsPolicy, EVoterSigningPolicy, EVotingStatus} from "@sequentech/ui-core"
 import {
     areReceiptsSignedByBallotBox,
     hasVotingStarted,
     parseChecksAvailableUntil,
     receiptsHelperTextKey,
+    voterSigningPolicyForReceipts,
 } from "./BallotReceipts"
 
 // The portal's jest resolves only ui-core's voting channels; these are the
 // wire values of the enums in ui-core.
 jest.mock("@sequentech/ui-core", () => ({
     EReceiptsPolicy: {DISABLED: "disabled", SIGNED_BY_BALLOT_BOX: "signed-by-ballot-box"},
+    EVoterSigningPolicy: {
+        NO_SIGNATURE: "no-signature",
+        WITH_SIGNATURE: "with-signature",
+        WITH_CREDENTIAL: "with-credential",
+    },
     EVotingStatus: {NOT_STARTED: "NOT_STARTED", OPEN: "OPEN", PAUSED: "PAUSED", CLOSED: "CLOSED"},
 }))
 
@@ -88,5 +94,23 @@ describe("parseChecksAvailableUntil", () => {
         expect(parseChecksAvailableUntil(null)).toBeNull()
         expect(parseChecksAvailableUntil(undefined)).toBeNull()
         expect(parseChecksAvailableUntil("not a date")).toBeNull()
+    })
+})
+
+describe("voterSigningPolicyForReceipts", () => {
+    it("has voters sign in events where they did not", () => {
+        expect(voterSigningPolicyForReceipts()).toBe(EVoterSigningPolicy.WITH_SIGNATURE)
+        expect(voterSigningPolicyForReceipts(EVoterSigningPolicy.NO_SIGNATURE)).toBe(
+            EVoterSigningPolicy.WITH_SIGNATURE
+        )
+    })
+
+    it("keeps the signing policy of events where voters sign", () => {
+        expect(voterSigningPolicyForReceipts(EVoterSigningPolicy.WITH_SIGNATURE)).toBe(
+            EVoterSigningPolicy.WITH_SIGNATURE
+        )
+        expect(voterSigningPolicyForReceipts(EVoterSigningPolicy.WITH_CREDENTIAL)).toBe(
+            EVoterSigningPolicy.WITH_CREDENTIAL
+        )
     })
 })

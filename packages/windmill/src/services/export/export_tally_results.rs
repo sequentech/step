@@ -2,6 +2,9 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::postgres::document::get_document;
+use crate::postgres::tally_provenance::{
+    record_derived_tally_document_provenance, TallyDocumentProvenance, TallyFileKind,
+};
 use crate::postgres::tally_session_execution::get_last_tally_session_execution;
 use crate::postgres::tally_session_execution::update_tally_session_execution_documents;
 use crate::services::documents::get_document_as_temp_file;
@@ -15,7 +18,7 @@ use sequent_core::temp_path::generate_temp_file;
 use sequent_core::temp_path::get_file_size;
 use sequent_core::types::ceremonies::TallySessionDocuments;
 use std::path::Path;
-use tracing::instrument;
+use tracing::{instrument, warn};
 
 const EXCEL_STRING_LIMIT: usize = 32767;
 
@@ -24,6 +27,7 @@ pub async fn export_tally_results_to_xlsx(
     hasura_transaction: &Transaction<'_>,
     tenant_id: String,
     election_event_id: String,
+    tally_session_id: String,
     tally_session_execution_id: String,
     results_event_id: String,
     tally_session_documents: TallySessionDocuments,
@@ -31,7 +35,7 @@ pub async fn export_tally_results_to_xlsx(
 ) -> Result<()> {
     let sqlite_document_id = tally_session_documents
         .sqlite
-        .as_ref()
+        .clone()
         .ok_or(anyhow!("No SQLite document found"))?;
 
     let sqlite_document = get_document(
@@ -86,13 +90,29 @@ pub async fn export_tally_results_to_xlsx(
         xlsx_file_size,
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         &tenant_id,
-        Some(election_event_id),
+        Some(election_event_id.clone()),
         &format!("{}.xlsx", xlsx_file_name),
-        Some(document_id),
+        Some(document_id.clone()),
         false,
     )
     .await
     .map_err(|e| anyhow!("Failed to upload XLSX document: {}", e))?;
+
+    // The XLSX is a file of the SQLite's results event, as the tally worker
+    // recorded it for this tally session.
+    let provenance = record_derived_tally_document_provenance(
+        hasura_transaction,
+        &tenant_id,
+        &election_event_id,
+        &document_id,
+        &sqlite_document_id,
+        &tally_session_id,
+        TallyFileKind::Xlsx,
+    )
+    .await?;
+    if provenance == TallyDocumentProvenance::Legacy {
+        warn!("SQLite {sqlite_document_id} has no provenance: its XLSX is not recorded");
+    }
 
     Ok(())
 }

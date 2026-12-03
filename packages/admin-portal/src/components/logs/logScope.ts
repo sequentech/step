@@ -28,6 +28,102 @@ export const TENANT_LOG_STATEMENT_KINDS = [
     "AdminPublicKey",
 ] as const
 
+/**
+ * Every statement kind an election event's log can hold: the variants of the
+ * backend's `StatementType`, in its order. Kinds removed from it years ago
+ * are left out: nothing reads them any more.
+ */
+export const EVENT_LOG_STATEMENT_KINDS = [
+    "Unknown",
+    "CastVote",
+    "CastVoteError",
+    "ElectionPublish",
+    "ElectionVotingPeriodOpen",
+    "ElectionVotingPeriodClose",
+    "ElectionVotingPeriodPause",
+    "ElectionEventVotingPeriodOpen",
+    "ElectionEventVotingPeriodClose",
+    "ElectionEventVotingPeriodPause",
+    "KeyGeneration",
+    "KeyInsertionStart",
+    "KeyInsertionCeremony",
+    "TallyOpen",
+    "TallyClose",
+    "TallyResumedWithResolution",
+    "TallyPausedPendingResolution",
+    "TallyTieResolved",
+    "TallyTieResolutionUpdated",
+    "SendTemplate",
+    "SendCommunications",
+    "KeycloakUserEvent",
+    "VoterPublicKey",
+    "AdminPublicKey",
+    "CertificateAuthEvent",
+    "PhoneBlacklistUpdated",
+    "ResultsPublicationAction",
+    "ExternalApiRequest",
+    "ExternalReconciliation",
+    "BallotPublicationFailure",
+    "ElectoralLogCheckpoint",
+    "ElectoralLogContinuation",
+    "MonitoringConfigChanged",
+    "SigningRequestCreated",
+    "SigningCertificateOpenFailed",
+    "SigningRequestSigned",
+    "SigningSignatureRefused",
+    "SigningCertificateRegistered",
+    "SigningHandover",
+    "SigningRequestCancelled",
+    "SigningRequestExpired",
+    "SigningRequestCompleted",
+    "SigningActionExecuted",
+    "SigningRuleChanged",
+    "SigningPermissionChanged",
+    "SigningIssuerChanged",
+    "SigningChecksChanged",
+    "SigningCertificateRevoked",
+    "SigningRequestsExported",
+    "LifecycleWindowChanged",
+    "ScheduleRecomputeApplied",
+    "ScheduleImported",
+    "ScheduledOutcomeChanged",
+    "ElectionInitialized",
+    "LockdownChanged",
+    "ConfigurationPackageImported",
+    "ReportGenerated",
+    "ApprovalMatrixUpdated",
+    "BallotBoxSealed",
+    "BallotBoxSealFailed",
+    "TallyBallotBoxVerified",
+    "TallyBallotBoxRejected",
+    "TenantLogOpened",
+    "TenantAdminAction",
+    "AdminChange",
+    "KeycloakAdminEvent",
+    "LogsExported",
+    "LogWriterStarted",
+    "LogWriterStopped",
+    "TransmissionFileDownloaded",
+    "VotersImported",
+    "ReadinessVerified",
+    "BallotReceived",
+    "BallotAudited",
+    "PseudonymResolved",
+    "ForensicRead",
+    "CastVoteSealKeyPublished",
+    "BallotDatabaseSealed",
+] as const
+
+/**
+ * The event log's kinds whose name in the Statement kind filter also shows
+ * the kind as the list prints it, so the entry is found by either.
+ */
+export const STATEMENT_KINDS_NAMED_WITH_THEIR_KIND: readonly string[] = ["SigningRequestSigned"]
+
+/** A kind's option in the Statement kind filter: its translated `name`, and the kind if above. */
+export const statementKindOptionName = (kind: string, name: string): string =>
+    STATEMENT_KINDS_NAMED_WITH_THEIR_KIND.includes(kind) ? `${name} (${kind})` : name
+
 export const LOG_EVENT_TYPES = ["USER", "SYSTEM"] as const
 export const LOG_TYPES = ["INFO", "ERROR"] as const
 

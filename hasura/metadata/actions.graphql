@@ -14,8 +14,21 @@ type Mutation {
         operation: String!
         data: jsonb!
     ): PluginsRouteOutput!
+    preview_project_schedule_import(
+        document_id: String
+        applied_task_id: String
+        name: String!
+        timezone: String
+    ): PluginsRouteOutput!
+    import_project_schedule(
+        document_id: String
+        applied_task_id: String
+        name: String!
+        timezone: String
+    ): PluginsRouteOutput!
     request_server_custody(object: jsonb!): jsonb!
     submit_trustee_action_result(result: jsonb!): TrusteeReportOutput!
+    register_trustee_keys(registration: jsonb!): TrusteeKeysRegistrationOutput!
 }
 
 type Query {
@@ -36,8 +49,47 @@ type TrusteeBoardsOutput {
     boards: [TrusteeBoard!]!
 }
 
+type Query {
+    get_tally_public_verification_boards(
+        election_event_id: String!
+        tally_session_id: String!
+    ): TallyVerificationBoardsOutput!
+}
+
+type TallyVerificationBoard {
+    dkg_board: String!
+    tally_board: String!
+    batch: Int!
+    election_presentation: jsonb
+    contest_presentation: jsonb
+    area_name: String
+    configuration_message: String!
+    ballots_message: String!
+}
+
+type TallyVerificationBoardsOutput {
+    boards: [TallyVerificationBoard!]!
+}
+
+type Query {
+    get_tally_public_verification_transcript(
+        election_event_id: String!
+        tally_session_id: String!
+        tally_board: String!
+    ): TallyVerificationTranscript!
+}
+
+type TallyVerificationTranscript {
+    dkg_messages: [String!]!
+    tally_messages: [String!]!
+}
+
 type TrusteeReportOutput {
     accepted: Boolean!
+}
+
+type TrusteeKeysRegistrationOutput {
+    status: String!
 }
 
 type Query {
@@ -71,6 +123,7 @@ type Mutation {
     readiness_check(
         official_event_id: String!
         tested_event_id: String!
+        comparison: ReadinessComparison
     ): jsonb!
 }
 
@@ -294,6 +347,18 @@ type Mutation {
 
 type Mutation {
     delete_tenant(tenant_id: String!): DeleteTenant
+}
+
+type Query {
+    tenant_reset_preview(tenant_id: String!): jsonb!
+}
+
+type Mutation {
+    reset_tenant(
+        tenant_id: String!
+        confirmation: String!
+        erase_ballots_confirmation: String
+    ): jsonb!
 }
 
 type Mutation {
@@ -636,6 +701,13 @@ type Mutation {
 }
 
 type Mutation {
+    check_ballot_publication_design(
+        election_event_id: uuid!
+        ballot_publication_id: uuid!
+    ): CheckBallotPublicationDesignOutput
+}
+
+type Mutation {
     get_manual_verification_pdf(
         body: GetManualVerificationInput!
     ): GetManualVerificationOutput
@@ -669,6 +741,8 @@ type Mutation {
         is_public: Boolean!
         is_local: Boolean
         election_event_id: String
+        configuration_package: Boolean
+        configuration_package_v2: Boolean
     ): GetUploadUrlOutput
 }
 
@@ -747,12 +821,29 @@ type Mutation {
 }
 
 type Mutation {
+    set_configuration_signing(
+        tenant_id: String!
+        configuration_signing: jsonb!
+    ): SetConfigurationSigningOutput
+}
+
+type Mutation {
     apply_configuration_package(
+        encrypted_payload_sha256: String
+        keep_messaging_providers: [String!]
+        preview_task_id: uuid
         tenant_id: String!
         document_id: String!
         mode: String!
         requirements: jsonb
     ): ApplyConfigurationPackageOutput
+}
+
+type Mutation {
+    unwrap_configuration_package(
+        document_id: String!
+        sealed_transfer: String!
+    ): UnwrapConfigurationPackageOutput!
 }
 
 type Mutation {
@@ -797,6 +888,13 @@ type Mutation {
         ballot_id: String!
         content: String!
     ): ReceiveBallotOutput
+}
+
+type Mutation {
+    issue_voter_credential(
+        election_id: uuid!
+        voter_signing_pk: String!
+    ): IssueVoterCredentialOutput
 }
 
 type Mutation {
@@ -882,6 +980,13 @@ type Mutation {
         election_event_id: uuid!
         ballot_publication_id: uuid!
     ): PublishBallotOutput
+}
+
+type Mutation {
+    design_publish_ballot(
+        election_event_id: uuid!
+        ballot_publication_id: uuid!
+    ): DesignPublishBallotOutput
 }
 
 type Mutation {
@@ -1077,6 +1182,17 @@ enum ReportEncryptionPolicy {
     configured_password
 }
 
+"""
+Absent or production is the strict check that alone can sign ReadinessVerified.
+The rehearsal modes are read-only comparisons and never write.
+"""
+enum ReadinessComparison {
+    production
+    rehearsal_ert_stl
+    rehearsal_official_ert
+    rehearsal_official_stl
+}
+
 enum OrderDirection {
     asc
     desc
@@ -1147,6 +1263,7 @@ input CreateElectionEventInput {
     annotations: jsonb
     tenant_id: String!
     name: String!
+    external_id: String
     description: String
     presentation: jsonb
     bulletin_board_reference: jsonb
@@ -1297,6 +1414,8 @@ input CreatePermissionInput {
 }
 
 input GetManualVerificationInput {
+    recover_request_id: String
+    initiation_id: String
     tenant_id: String!
     election_event_id: String!
     voter_id: String!
@@ -1417,6 +1536,7 @@ input CountUsersInput {
 }
 
 type GetManualVerificationOutput {
+    signing_request: jsonb
     document_id: String
     status: String
 }
@@ -1632,9 +1752,18 @@ type KeycloakRole {
     client_roles: jsonb
 }
 
+type ConfigurationPackageUnwrapRecipient {
+    kty: String!
+    crv: String!
+    kid: String!
+    x: String!
+    y: String!
+}
+
 type GetUploadUrlOutput {
     url: String!
     document_id: String!
+    unwrap_recipient: ConfigurationPackageUnwrapRecipient
 }
 
 type DeleteUserOutput {
@@ -1683,6 +1812,13 @@ type PublishBallotOutput {
     signing_request: SigningRequestSummary
 }
 
+type DesignPublishBallotOutput {
+    ballot_publication_id: uuid!
+    design_published: Boolean!
+    for_voting: Boolean!
+    signing_request: SigningRequestSummary
+}
+
 type GenerateBallotPublicationOutput {
     ballot_publication_id: uuid!
     task_execution: tasks_execution_type!
@@ -1714,6 +1850,27 @@ type GetBallotPublicationChangesOutput {
     previous: BallotPublicationStyles
 }
 
+type DesignReviewRuntime {
+    enrollment: String
+    locked_down: String
+}
+
+type SignedDesignReview {
+    external_id: String!
+    revision: Int!
+    manifest_sha256: String!
+    approved: Boolean!
+    mismatches: [String!]!
+    restored: DesignReviewRuntime
+}
+
+type CheckBallotPublicationDesignOutput {
+    ballot_publication_id: String!
+    published: Boolean!
+    signed: SignedDesignReview
+    official_keys: Boolean!
+}
+
 type CustodyProofSignatureStatusOutput {
     signature_needed: Boolean!
     signed: Boolean!
@@ -1738,6 +1895,10 @@ type InsertCastVoteOutput {
     voter_id_string: String
     election_event_id: uuid!
     ballot_id: String
+}
+
+type IssueVoterCredentialOutput {
+    voter_credential: jsonb!
 }
 
 type ReceiveBallotOutput {
@@ -2125,8 +2286,88 @@ type SetVoterAuthenticationOutput {
     message: String
 }
 
+type Query {
+    get_architect_approval_policy(
+        tenant_id: String!
+    ): ArchitectApprovalPolicyOutput
+}
+
+type Mutation {
+    set_architect_approval_policy(
+        tenant_id: String!
+        required_approvals: Int
+        generation: String!
+    ): ArchitectApprovalPolicyOutput
+}
+
+type ArchitectApprovalPolicyOutput {
+    required_approvals: Int
+    generation: String!
+}
+
+type Query {
+    get_architect_signer_roster_status(
+        tenant_id: uuid!
+    ): ArchitectSignerRosterStatus
+    preview_architect_signer_roster(
+        tenant_id: uuid!
+        roster_json: String!
+        expected_sha256: String!
+    ): ArchitectSignerRosterPreview
+}
+
+type Mutation {
+    activate_architect_signer_roster(
+        tenant_id: uuid!
+        roster_json: String!
+        expected_sha256: String!
+        generation: String!
+    ): ArchitectSignerRosterStatus
+}
+
+enum ArchitectSignerRosterMode {
+    not_enabled
+    site_pinned
+    portal_managed
+    unavailable
+}
+
+type ArchitectSignerRosterStatus {
+    mode: ArchitectSignerRosterMode!
+    generation: String!
+    active_sha256: String
+    required_approvals: Int!
+    can_manage: Boolean!
+}
+
+type ArchitectSignerRosterPreview {
+    generation: String!
+    candidate_sha256: String!
+    approver_count: Int!
+    final_signer_count: Int!
+    rp_id: String!
+    origins: [String!]!
+}
+
+type SetConfigurationSigningOutput {
+    saved: Boolean!
+    check: jsonb!
+}
+
 type ApplyConfigurationPackageOutput {
     task_execution: tasks_execution_type!
+}
+
+enum ConfigurationPackageUnwrapFailure {
+    decrypt
+    mismatch
+    refused
+    unavailable
+}
+
+type UnwrapConfigurationPackageOutput {
+    sha256: String
+    failure: ConfigurationPackageUnwrapFailure
 }
 
 type ImportTenantOutput {
@@ -2685,6 +2926,18 @@ type Mutation {
     ): SigningCertificateIdOutput!
 }
 
+type Mutation {
+    signingDisableMemberKey(
+        user_id: String!
+        reason: String!
+    ): SigningDisableMemberKeyOutput!
+}
+
+type SigningDisableMemberKeyOutput {
+    member_key_id: uuid!
+    cancelled_request_ids: [uuid!]!
+}
+
 type SigningCheckCertificateOutput {
     checks: jsonb!
     certificate: jsonb
@@ -2727,6 +2980,14 @@ type Mutation {
 }
 
 type Mutation {
+    signingApproveServerHeld(request_id: uuid!): SigningApproveOutput!
+}
+
+type Query {
+    signingServerHeldSigning: SigningServerHeldSigningOutput!
+}
+
+type Mutation {
     signingOpenFailure(
         request_id: uuid!
         file_name: String!
@@ -2740,6 +3001,14 @@ type Mutation {
 
 type Mutation {
     signingCancel(request_id: uuid!, reason: String): SigningRequestIdOutput!
+}
+
+type Mutation {
+    signingArchive(
+        election_event_id: uuid!
+        request_id: uuid!
+        change: String!
+    ): SigningArchiveOutput!
 }
 
 type Mutation {
@@ -2765,6 +3034,7 @@ type Mutation {
         expires_minutes: Int
         expected_revision: Int!
         roles: SigningRoleChangesInput
+        signing_request_id: uuid
     ): SigningPutRuleOutput!
 }
 
@@ -2798,6 +3068,10 @@ type SigningRequestIdOutput {
     request_id: uuid!
 }
 
+type SigningServerHeldSigningOutput {
+    availability: String!
+}
+
 type SigningExportOutput {
     document_id: String!
     sha256: String!
@@ -2806,13 +3080,20 @@ type SigningExportOutput {
 }
 
 type SigningPutRuleOutput {
-    revision: Int!
-    cancelled: [uuid!]!
-    rule: jsonb!
-    short_posts: jsonb!
-    warnings: [String!]!
+    revision: Int
+    cancelled: [uuid!]
+    rule: jsonb
+    short_posts: jsonb
+    warnings: [String!]
     applies: String
     outcome_changes: jsonb
+    signing_request: SigningRequestSummary
+    expected_revision: Int
+}
+
+type SigningArchiveOutput {
+    request_id: uuid!
+    outcome: String!
 }
 
 type SigningEventInfoOutput {
@@ -3004,6 +3285,7 @@ type Mutation {
         provider_approval: String
         is_default: Boolean
         credentials: jsonb
+        credentials_check: String
     ): MessagingAccountOutput
 }
 
@@ -3140,6 +3422,9 @@ type MessagingAccountChangeImpactOutput {
 
 type MessagingCallbackStatusOutput {
     accounts: [MessagingAccountCallbackStatus!]!
+    fake_provider_available: Boolean!
+    provider_policy: String!
+    simulated_channels: [String!]
 }
 
 type MessagingFakeProviderMessagesOutput {

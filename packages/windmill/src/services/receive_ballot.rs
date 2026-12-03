@@ -10,6 +10,7 @@
 use crate::postgres::area::get_area_by_id;
 use crate::postgres::ballot_style::get_published_ballot_eml;
 use crate::postgres::election_event::get_election_event_by_id;
+use crate::services::ballot_box::BallotFormat;
 use crate::services::ballot_box_key::{get_ballot_box_signing_key, published_key};
 use crate::services::database::get_hasura_pool;
 use crate::services::electoral_log_board::get_event_store;
@@ -17,6 +18,7 @@ use crate::services::insert_cast_vote::{
     ballot_tracker_context, check_status, deserialize_and_check_ballot,
     deserialize_and_check_multi_ballot, CastVoteError, InsertCastVoteInput,
 };
+use crate::services::voter_credentials::{check_cast_credential, BallotCredentialScope};
 use chrono::{DateTime, TimeZone, Utc};
 use dashmap::DashMap;
 use deadpool_postgres::{Client as DbClient, Transaction};
@@ -212,6 +214,7 @@ async fn check_ballot_style(
 }
 
 /// Shared by receive and cast, including casting without signed receipts.
+/// Answers with the published ballot style the ballot was made with.
 #[instrument(skip_all)]
 pub(crate) async fn check_published_ballot(
     transaction: &Transaction<'_>,
@@ -220,7 +223,7 @@ pub(crate) async fn check_published_ballot(
     area_id: &str,
     input: &InsertCastVoteInput,
     policy: ContestEncryptionPolicy,
-) -> Result<(), CastVoteError> {
+) -> Result<BallotStyle, CastVoteError> {
     let envelope: BallotEnvelope = deserialize_str(&input.content)
         .map_err(|error| CastVoteError::DeserializeBallotFailed(error.to_string()))?;
     let tenant = parse_uuid_field(tenant_id, "tenant_id")?;
@@ -252,7 +255,8 @@ pub(crate) async fn check_published_ballot(
         }
     };
     sequent_core::encrypt::verify_ballot_ciphertexts(&entries, &style, policy)
-        .map_err(|error| CastVoteError::PokValidationFailed(error.to_string()))
+        .map_err(|error| CastVoteError::PokValidationFailed(error.to_string()))?;
+    Ok(style)
 }
 
 fn parse_uuid_field(value: &str, field: &str) -> Result<Uuid, CastVoteError> {
@@ -405,21 +409,21 @@ pub async fn try_receive_ballot_with_network(
         &input.election_id.to_string(),
     )
     .await?;
-    if is_multi_contest {
+    let (_, cast_vote_hash, _) = if is_multi_contest {
         deserialize_and_check_multi_ballot(
             &input,
             voter_id,
             &ballot_tracker_policy,
             &published_ballot_styles,
-        )?;
+        )?
     } else {
         deserialize_and_check_ballot(
             &input,
             voter_id,
             &ballot_tracker_policy,
             &published_ballot_styles,
-        )?;
-    }
+        )?
+    };
     let envelope: BallotEnvelope = deserialize_str(&input.content)
         .map_err(|e| CastVoteError::DeserializeBallotFailed(e.to_string()))?;
     let (voter_signing_pk, voter_ballot_signature) = voter_signature(&envelope)?;
@@ -435,7 +439,7 @@ pub async fn try_receive_ballot_with_network(
         ballot_hash: &input.ballot_id,
     };
 
-    check_published_ballot(
+    let ballot_style = check_published_ballot(
         &hasura_transaction,
         tenant_id,
         &election_event.id,
@@ -474,6 +478,12 @@ pub async fn try_receive_ballot_with_network(
                 "The election event has no ballot box key; publish its ballots".to_string(),
             )
         })?;
+    // An event that requires sealed cast votes stores the received ballot
+    // sealed to its HSM key too.
+    let seal_key =
+        crate::services::cast_vote_seal::cast_key(&hasura_transaction, tenant_id, &election_event)
+            .await
+            .map_err(|error| CastVoteError::BallotSealFailed(format!("{error:#}")))?;
     hasura_transaction
         .commit()
         .await
@@ -491,6 +501,21 @@ pub async fn try_receive_ballot_with_network(
             .map_err(|_| {
                 CastVoteError::CheckStatusFailed("Voter privacy registration is not ready".into())
             })?;
+    check_cast_credential(
+        &presentation
+            .voter_signing_policy
+            .clone()
+            .unwrap_or_default(),
+        voting_channel,
+        ballot_style.voter_credential_issuer.as_ref(),
+        &BallotCredentialScope {
+            tenant_id,
+            election_event_id: &election_event.id,
+            ballot_identity: &storage_identity,
+            now: Utc::now().timestamp(),
+        },
+        &input.content,
+    )?;
     crate::services::electoral_log_board::get_event_databases()
         .await
         .map_err(|_| CastVoteError::InsertFailed("Ballot registration unavailable".into()))?
@@ -507,6 +532,31 @@ pub async fn try_receive_ballot_with_network(
         })?,
         is_multi_contest,
     )?;
+    let stored_content = match &seal_key {
+        None => stored_content,
+        Some(key) => {
+            let format = if is_multi_contest {
+                BallotFormat::HashableMultiBallot
+            } else {
+                BallotFormat::HashableBallot
+            };
+            crate::services::cast_vote_seal::seal_ballot(
+                key,
+                crate::services::cast_vote_seal::RowScope {
+                    tenant_id,
+                    election_event_id: &election_event.id,
+                    election_id: &election_id,
+                    area_id,
+                },
+                &format.to_string(),
+                &input.ballot_id,
+                &cast_vote_hash.0.clone().to_inner(),
+                &stored_content,
+            )
+            .and_then(|envelope| envelope.to_content())
+            .map_err(|error| CastVoteError::BallotSealFailed(format!("{error:#}")))?
+        }
+    };
     let network = if presentation.ballot_identity
         == Some(sequent_core::types::vote_privacy::BallotIdentity::Pseudonym)
         && presentation.network_data_policy

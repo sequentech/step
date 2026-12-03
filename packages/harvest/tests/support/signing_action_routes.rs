@@ -536,6 +536,69 @@ async fn approving_a_voter_answers_its_signing_request() {
     assert_eq!(subject["application_id"], json!(application));
     assert_eq!(subject["applicant_registry_id"], json!(registry));
     assert_eq!(subject["registry_record"], json!("ramon"));
+    // The actual Approvals route binds the resolved Post AND its application area,
+    // not the Post-only scope of Voters -> manual identity verification.
+    let bound: bool = rows::query(
+        &services.hasura,
+        "SELECT r.tenant_id=a.tenant_id AND r.election_event_id=a.election_event_id
+             AND r.area_id IS NOT NULL AND r.area_id=a.area_id AND r.election_id=$3
+             AND r.canonical_payload::jsonb->>'area_id'=a.area_id::text
+             AND r.canonical_payload::jsonb->>'election_id'=r.election_id::text
+         FROM sequent_backend.signing_request r, sequent_backend.applications a
+         WHERE r.id=$1 AND a.id=$2",
+        &[&Uuid::parse_str(id.as_str().unwrap()).unwrap(),
+          &Uuid::parse_str(&application).unwrap(), &Uuid::parse_str(&election).unwrap()],
+    ).await.remove(0).get(0);
+    assert!(bound);
+    let application_status: String = rows::query(
+        &services.hasura,
+        "SELECT status FROM sequent_backend.applications WHERE id = $1",
+        &[&Uuid::parse_str(&application).unwrap()],
+    )
+    .await
+    .remove(0)
+    .get(0);
+    assert_eq!(application_status, "PENDING");
+}
+
+/// Rejecting by hand is the same protected action as approving
+/// (sequentech/meta#15551): it answers its signing request and the
+/// application stays pending until the signatures are in.
+#[rocket::async_test]
+async fn rejecting_a_voter_answers_its_signing_request() {
+    let services = Services::on_test_database().await;
+    let client = services.client().await;
+    let event = rows::event(&services.hasura).await;
+    let election = post_of(&services.hasura, &event, "approvals").await;
+    rule(&services.hasura, &event, SigningAction::ApproveVoter, 2).await;
+    let (application, _registry) =
+        application_of(&services.hasura, &event, &election).await;
+    let ofov = Claims::new(&event.tenant_id, "ofov")
+        .username("ofov")
+        .roles([Permissions::APPLICATION_WRITE])
+        .permission_labels(&["approvals"]);
+    let rejection = json!({
+        "tenant_id": event.tenant_id,
+        "election_event_id": event.election_event_id,
+        "id": application,
+        "user_id": "",
+        "rejection_reason": "insufficient-information",
+    });
+    let (status, answer) = json(
+        post(&client, "/change-application-status", &ofov, &rejection).await,
+    )
+    .await;
+    assert_eq!(status, Status::Ok, "{answer}");
+    assert_eq!(answer["message"], Value::Null);
+    let id = answer["signing_request"]["id"].clone();
+    let (action, state, subject, _) = request(&services.hasura, &id).await;
+    assert_eq!(action, "approve-voter");
+    assert_eq!(state, "waiting");
+    assert_eq!(subject["decision"], json!("reject"));
+    assert_eq!(
+        subject["rejection_reason"],
+        json!("insufficient-information")
+    );
     let application_status: String = rows::query(
         &services.hasura,
         "SELECT status FROM sequent_backend.applications WHERE id = $1",

@@ -19,6 +19,9 @@ use ring::signature::{EcdsaKeyPair, ECDSA_P256_SHA256_ASN1_SIGNING};
 
 use super::*;
 use crate::election_config::archive::zip;
+use crate::election_config::companion::{
+    companion_events, CompanionEvent, CompanionEventsPolicy, CompanionRole,
+};
 use crate::election_config::design::BallotDesign;
 use crate::election_config::manifest::{
     approval_payload, file_entries, package, ConfigurationRevision, Content,
@@ -197,6 +200,7 @@ fn members() -> Vec<Artifact> {
 fn unsigned_manifest(revision: u64) -> Manifest {
     let content = Content {
         files: file_entries(&members()).unwrap(),
+        ballot_design_digest_algorithm: Default::default(),
         ballot_designs: vec![BallotDesign {
             area: "North".to_string(),
             election: "officers".to_string(),
@@ -210,6 +214,7 @@ fn unsigned_manifest(revision: u64) -> Manifest {
             template: None,
             template_sha256: None,
         }],
+        companion_events: Vec::new(),
     };
     Manifest {
         format: ManifestFormat::V1,
@@ -229,6 +234,7 @@ fn unsigned_manifest(revision: u64) -> Manifest {
             producer: BTreeMap::new(),
         },
         revocation_lists: Vec::new(),
+        signing: None,
     }
 }
 
@@ -246,6 +252,7 @@ fn approve(manifest: &mut Manifest, signer: &Signer, name: &str) {
         algorithm: SignatureAlgorithm::EcdsaP256Sha256,
         certificate_chain: signer.chain_pem.clone(),
         signature: STANDARD.encode(sign(&signer.key, payload.as_bytes())),
+        signer_id: None,
     });
 }
 
@@ -785,7 +792,9 @@ fn a_content_digest_that_does_not_match_the_content_is_refused() {
 fn a_manifest_in_an_unknown_format_is_refused_as_such() {
     let world = world();
     let mut value = serde_json::to_value(approved(&world, 8)).unwrap();
-    value["format"] = serde_json::json!("sequent.configuration-manifest/2");
+    // Format 2 exists now: an unknown one is a format this version never
+    // heard of.
+    value["format"] = serde_json::json!("sequent.configuration-manifest/3");
     let manifest = serde_json::to_vec(&value).unwrap();
     let bytes = package(
         "p.zip",
@@ -910,6 +919,7 @@ fn settings(
         package_roots: world.root.pem(),
         staff_roots: world.staff_root.pem(),
         required_approvals: 2,
+        ..ConfigurationSigning::default()
     }
 }
 
@@ -1522,4 +1532,459 @@ fn the_signature_members_are_named_as_the_manifest_module_names_them() {
         (MANIFEST_MEMBER, SIGNATURE_MEMBER, CHAIN_MEMBER),
         ("manifest.json", "manifest.sig", "manifest.chain.pem")
     );
+}
+
+// Checking a tenant's configuration signing setting before it is saved: what
+// an administrator types becomes the tenant's trust, so a setting that would
+// trust nothing, or trust something that cannot sign, is refused up front.
+
+fn checked(settings: &ConfigurationSigning, now: &str) -> TrustCheck {
+    settings.check(at(now))
+}
+
+/// Every problem's id, warnings included.
+fn check_ids(check: &TrustCheck) -> Vec<String> {
+    check
+        .report
+        .problems
+        .iter()
+        .filter_map(|problem| problem.id.clone())
+        .collect()
+}
+
+#[test]
+fn a_complete_required_setting_passes_and_names_its_roots() {
+    let world = world();
+    let check = checked(
+        &settings(&world, ConfigurationSigningPolicy::Required),
+        "2026-11-13T00:00:00Z",
+    );
+    assert!(check.report.is_empty(), "{:?}", check.report);
+    let names: Vec<(&str, &str)> = check
+        .anchors
+        .iter()
+        .map(|anchor| (anchor.setting.as_str(), anchor.subject.as_str()))
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            ("package_roots", "CN=Organization Root"),
+            ("staff_roots", "CN=Staff Root"),
+        ]
+    );
+    assert_eq!(check.anchors[0].not_after, "2040-01-01T00:00:00Z");
+    assert_eq!(check.anchors[0].fingerprint_sha256.len(), 64);
+}
+
+#[test]
+fn requiring_signatures_without_package_roots_is_refused() {
+    let world = world();
+    let mut setting = settings(&world, ConfigurationSigningPolicy::Required);
+    setting.package_roots = "  \n".to_string();
+    let check = checked(&setting, "2026-11-13T00:00:00Z");
+    assert_eq!(
+        check_ids(&check),
+        vec!["configuration-signing.no-package-roots"]
+    );
+    assert!(check.report.has_errors());
+
+    // The optional policy may leave them out: signed packages then fail,
+    // unsigned files import as before.
+    setting.policy = ConfigurationSigningPolicy::Optional;
+    setting.required_approvals = 0;
+    setting.staff_roots = String::new();
+    assert!(checked(&setting, "2026-11-13T00:00:00Z").report.is_empty());
+}
+
+#[test]
+fn approvals_without_staff_roots_are_refused() {
+    let world = world();
+    let mut setting = settings(&world, ConfigurationSigningPolicy::Required);
+    setting.staff_roots = String::new();
+    let check = checked(&setting, "2026-11-13T00:00:00Z");
+    assert_eq!(
+        check_ids(&check),
+        vec!["configuration-signing.no-staff-roots"]
+    );
+}
+
+#[test]
+fn more_approvals_than_the_limit_are_refused() {
+    let world = world();
+    let mut setting = settings(&world, ConfigurationSigningPolicy::Required);
+    setting.required_approvals = MAX_REQUIRED_APPROVALS;
+    assert!(checked(&setting, "2026-11-13T00:00:00Z").report.is_empty());
+    setting.required_approvals = MAX_REQUIRED_APPROVALS + 1;
+    let check = checked(&setting, "2026-11-13T00:00:00Z");
+    assert_eq!(
+        check_ids(&check),
+        vec!["configuration-signing.too-many-approvals"]
+    );
+}
+
+#[test]
+fn requiring_signatures_with_no_approvals_is_allowed_with_a_warning() {
+    let world = world();
+    let mut setting = settings(&world, ConfigurationSigningPolicy::Required);
+    setting.required_approvals = 0;
+    let check = checked(&setting, "2026-11-13T00:00:00Z");
+    assert_eq!(
+        check_ids(&check),
+        vec!["configuration-signing.no-approvals"]
+    );
+    assert!(!check.report.has_errors());
+}
+
+#[test]
+fn an_expired_or_not_yet_valid_root_is_refused() {
+    let world = world();
+    let setting = settings(&world, ConfigurationSigningPolicy::Required);
+    let late = checked(&setting, "2041-01-01T00:00:00Z");
+    assert_eq!(
+        check_ids(&late),
+        vec![
+            "configuration-signing.root-expired",
+            "configuration-signing.root-expired"
+        ]
+    );
+    let early = checked(&setting, "2019-01-01T00:00:00Z");
+    assert_eq!(
+        check_ids(&early),
+        vec![
+            "configuration-signing.root-not-yet-valid",
+            "configuration-signing.root-not-yet-valid"
+        ]
+    );
+    assert_eq!(late.report.errors().next().unwrap().path, "package_roots");
+}
+
+#[test]
+fn a_root_that_is_not_a_certificate_authority_is_refused() {
+    let world = world();
+    let mut setting = settings(&world, ConfigurationSigningPolicy::Required);
+    // A person's certificate pasted where the issuer's belongs.
+    setting.staff_roots = world.officer.certificate_pem.clone();
+    let check = checked(&setting, "2026-11-13T00:00:00Z");
+    assert_eq!(check_ids(&check), vec!["configuration-signing.not-a-ca"]);
+    assert_eq!(check.report.errors().next().unwrap().path, "staff_roots");
+}
+
+#[test]
+fn roots_that_cannot_be_read_are_refused_by_setting() {
+    let world = world();
+    let mut setting = settings(&world, ConfigurationSigningPolicy::Required);
+    setting.package_roots =
+        "-----BEGIN CERTIFICATE-----\n!!!\n-----END CERTIFICATE-----\n"
+            .to_string();
+    let check = checked(&setting, "2026-11-13T00:00:00Z");
+    assert_eq!(check_ids(&check), vec!["package.unreadable-trust"]);
+    assert_eq!(check.report.errors().next().unwrap().path, "package_roots");
+}
+
+#[test]
+fn a_checked_setting_admits_what_it_trusts_and_nothing_else() {
+    // The setting that passes the check is the one admission uses: a
+    // package from its roots is admitted, one from another tenant's roots
+    // is not.
+    let (ours_world, other) = (world(), world());
+    let setting = settings(&ours_world, ConfigurationSigningPolicy::Required);
+    assert!(checked(&setting, "2026-11-13T00:00:00Z").report.is_empty());
+    let ours = signed(&approved(&ours_world, 3), &ours_world.key, &members());
+    assert!(matches!(
+        admit(&ours, Some(&setting), Vec::new()),
+        Ok(Admission::Verified(_))
+    ));
+    let theirs = signed(&approved(&other, 3), &other.key, &members());
+    let report = admit(&theirs, Some(&setting), Vec::new()).unwrap_err();
+    assert!(ids(&report).contains(&"package.untrusted-signer".to_string()));
+}
+
+#[test]
+fn a_root_setting_with_a_private_key_in_it_is_refused() {
+    let world = world();
+    let mut setting = settings(&world, ConfigurationSigningPolicy::Required);
+    // A synthetic key pasted together with the root, as an export with
+    // its key would be.
+    let key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).unwrap();
+    setting.package_roots =
+        format!("{}{}", world.root.pem(), key.serialize_pem());
+    let check = checked(&setting, "2026-11-13T00:00:00Z");
+    assert_eq!(
+        check_ids(&check),
+        vec!["configuration-signing.not-only-certificates"]
+    );
+    assert!(check.report.problems[0].message.contains("PRIVATE KEY"));
+    assert!(setting.canonical().is_err());
+
+    // Text around the certificates, and an unclosed block, are refused too.
+    setting.package_roots = format!("note: our root\n{}", world.root.pem());
+    assert_eq!(
+        check_ids(&checked(&setting, "2026-11-13T00:00:00Z")),
+        vec!["configuration-signing.not-only-certificates"]
+    );
+    setting.package_roots = "-----BEGIN CERTIFICATE-----\nMIIB\n".to_string();
+    assert_eq!(
+        check_ids(&checked(&setting, "2026-11-13T00:00:00Z")),
+        vec!["configuration-signing.not-only-certificates"]
+    );
+}
+
+#[test]
+fn the_stored_roots_are_the_certificates_alone() {
+    let world = world();
+    let mut setting = settings(&world, ConfigurationSigningPolicy::Required);
+    setting.package_roots =
+        format!("\n\n  {}  \n{}\n", world.root.pem(), world.staff_root.pem());
+    setting.staff_roots = String::new();
+    setting.required_approvals = 0;
+    let canonical = setting.canonical().unwrap();
+    // Both certificates, the indented one included, in order, nothing else.
+    let mut expected = certificates_from_pem(&world.root.pem()).unwrap();
+    expected.extend(certificates_from_pem(&world.staff_root.pem()).unwrap());
+    assert_eq!(
+        certificates_from_pem(&canonical.package_roots).unwrap(),
+        expected
+    );
+    // The check counts what is stored: two roots, both named.
+    let check = checked(&setting, "2026-11-13T00:00:00Z");
+    assert_eq!(check.anchors.len(), 2);
+    assert!(canonical
+        .package_roots
+        .starts_with("-----BEGIN CERTIFICATE-----\n"));
+    assert!(canonical
+        .package_roots
+        .ends_with("-----END CERTIFICATE-----\n"));
+    assert_eq!(canonical.package_roots.matches("BEGIN").count(), 2);
+    assert!(canonical.package_roots.lines().all(|line| line.len() <= 64));
+    assert_eq!(canonical.staff_roots, "");
+    assert_eq!(canonical.policy, setting.policy);
+    assert_eq!(canonical.required_approvals, 0);
+}
+
+#[path = "package_verify_v2_tests.rs"]
+mod v2;
+
+#[test]
+fn v2_still_authenticates_the_raw_messaging_bytes_and_algorithm() {
+    use super::super::design::DesignDigestAlgorithm;
+
+    let world = world();
+    let with_messaging = |sender: &str| {
+        let mut delivery = members();
+        delivery[0].bytes = zip(&[
+            Artifact {
+                name: "export_election_event-1.json".to_string(),
+                bytes: serde_json::to_vec(&serde_json::json!({"messaging_config": {"sender": sender}})).unwrap(),
+            },
+            Artifact {
+                name: "export_areas-1.csv".to_string(),
+                bytes: b"id,name\n".to_vec(),
+            },
+        ])
+        .unwrap();
+        delivery
+    };
+    let original = with_messaging("x");
+    let mut manifest = unsigned_manifest(8);
+    manifest.content.files = file_entries(&original).unwrap();
+    manifest.content.ballot_design_digest_algorithm = DesignDigestAlgorithm::V2;
+    manifest.content_sha256 = manifest.content.sha256().unwrap();
+    approve(&mut manifest, &world.manager, "Configuration Manager");
+    approve(&mut manifest, &world.officer, "Security Officer");
+
+    let verified = verify_package(
+        &signed(&manifest, &world.key, &original),
+        &trust(&world),
+    )
+    .unwrap();
+    assert_eq!(
+        verified.manifest.content.ballot_design_digest_algorithm,
+        DesignDigestAlgorithm::V2
+    );
+    assert!(refused(
+        &signed(&manifest, &world.key, &with_messaging("y")),
+        &trust(&world)
+    )
+    .iter()
+    .any(|id| id == "package.file-changed"));
+
+    // Even a final signer cannot downgrade the algorithm after the approvals.
+    manifest.content.ballot_design_digest_algorithm = DesignDigestAlgorithm::V1;
+    manifest.content_sha256 = manifest.content.sha256().unwrap();
+    assert!(!refused(
+        &signed(&manifest, &world.key, &original),
+        &trust(&world)
+    )
+    .is_empty());
+}
+
+fn approved_with_companions(
+    world: &World,
+    companions: Vec<CompanionEvent>,
+) -> Manifest {
+    let mut manifest = unsigned_manifest(8);
+    manifest.content.companion_events = companions;
+    manifest.content_sha256 = manifest.content.sha256().unwrap();
+    approve(&mut manifest, &world.manager, "Configuration Manager");
+    approve(&mut manifest, &world.officer, "Security Officer");
+    manifest
+}
+
+fn final_test_of(external_id: &str) -> Vec<CompanionEvent> {
+    companion_events(CompanionEventsPolicy::FinalTest, external_id)
+}
+
+#[test]
+fn a_package_declaring_its_final_test_verifies_and_keeps_it() {
+    let world = world();
+    let manifest = approved_with_companions(&world, final_test_of("ov-2028"));
+    assert_ne!(manifest.content_sha256, approved(&world, 8).content_sha256);
+    let bytes = signed(&manifest, &world.key, &members());
+
+    let verified = verify_package(&bytes, &trust(&world)).unwrap();
+    assert_eq!(verified.manifest, manifest);
+    assert_eq!(
+        verified.manifest.content.companion_events,
+        vec![CompanionEvent {
+            role: CompanionRole::FinalTest,
+            external_id: "ov-2028-tfl".to_string(),
+            display_name_suffix: None,
+            census: None,
+        }]
+    );
+}
+
+/// What a receiver that predates the field does: it reads the content
+/// without the companions, recomputes another digest and refuses.
+#[test]
+fn a_receiver_that_drops_the_companions_refuses_the_package() {
+    let world = world();
+    let manifest = approved_with_companions(&world, final_test_of("ov-2028"));
+    let mut value = serde_json::to_value(&manifest.content).unwrap();
+    let removed = value.as_object_mut().unwrap().remove("companion_events");
+    assert!(removed.is_some());
+    let dropped: Content = serde_json::from_value(value).unwrap();
+    assert_ne!(dropped.sha256().unwrap(), manifest.content_sha256);
+
+    let mut stripped = manifest.clone();
+    stripped.content.companion_events.clear();
+    let bytes = signed(&stripped, &world.key, &members());
+    assert_eq!(
+        refused(&bytes, &trust(&world)),
+        vec!["package.content-digest"]
+    );
+}
+
+#[test]
+fn companions_changed_after_signing_no_longer_match_the_signature() {
+    let world = world();
+    let manifest = approved_with_companions(&world, final_test_of("ov-2028"));
+    let signature = sign(&world.key.key, &manifest.to_bytes().unwrap());
+    let other = vec![CompanionEvent {
+        role: CompanionRole::FinalTest,
+        external_id: "ov-2029-tfl".to_string(),
+        display_name_suffix: None,
+        census: None,
+    }];
+    for companions in [Vec::new(), other] {
+        let mut tampered = manifest.clone();
+        tampered.content.companion_events = companions;
+        tampered.content_sha256 = tampered.content.sha256().unwrap();
+        let bytes = package(
+            "p.zip",
+            &members(),
+            &tampered.to_bytes().unwrap(),
+            &signature,
+            &world.key.chain_pem,
+        )
+        .unwrap()
+        .bytes;
+        assert_eq!(
+            refused(&bytes, &trust(&world)),
+            vec!["package.bad-signature"]
+        );
+    }
+}
+
+#[test]
+fn companions_added_after_the_approvals_are_not_approved() {
+    let world = world();
+    let mut manifest = approved(&world, 8);
+    manifest.content.companion_events = final_test_of("ov-2028");
+    manifest.content_sha256 = manifest.content.sha256().unwrap();
+    let bytes = signed(&manifest, &world.key, &members());
+    let errors = refused(&bytes, &trust(&world));
+    assert!(errors.contains(&"package.too-few-approvals".to_string()));
+}
+
+#[test]
+fn a_signed_companion_with_another_external_id_is_refused() {
+    let world = world();
+    for wrong in ["ov-2028-ftl", "ov-2028", "ov-2029-tfl"] {
+        let manifest = approved_with_companions(
+            &world,
+            vec![CompanionEvent {
+                role: CompanionRole::FinalTest,
+                external_id: wrong.to_string(),
+                display_name_suffix: None,
+                census: None,
+            }],
+        );
+        let bytes = signed(&manifest, &world.key, &members());
+        assert_eq!(
+            refused(&bytes, &trust(&world)),
+            vec!["package.companion-external-id"]
+        );
+    }
+}
+
+#[test]
+fn a_signed_package_with_two_final_tests_is_refused() {
+    let world = world();
+    let mut twice = final_test_of("ov-2028");
+    twice.extend(final_test_of("ov-2028"));
+    let manifest = approved_with_companions(&world, twice);
+    let bytes = signed(&manifest, &world.key, &members());
+    assert_eq!(
+        refused(&bytes, &trust(&world)),
+        vec!["package.companion-duplicate-role"]
+    );
+}
+
+#[test]
+fn a_final_test_configuration_declaring_a_companion_is_refused() {
+    let world = world();
+    let mut manifest = unsigned_manifest(8);
+    manifest.configuration.external_id = "ov-2028-tfl".to_string();
+    manifest.content.companion_events = final_test_of("ov-2028-tfl");
+    manifest.content_sha256 = manifest.content.sha256().unwrap();
+    approve(&mut manifest, &world.manager, "Configuration Manager");
+    approve(&mut manifest, &world.officer, "Security Officer");
+    let bytes = signed(&manifest, &world.key, &members());
+    assert_eq!(
+        refused(&bytes, &trust(&world)),
+        vec!["package.companion-of-companion"]
+    );
+}
+
+#[test]
+fn an_unknown_companion_role_is_refused_when_the_manifest_is_read() {
+    let world = world();
+    let manifest = approved_with_companions(&world, final_test_of("ov-2028"));
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&manifest.to_bytes().unwrap()).unwrap();
+    value["content"]["companion_events"][0]["role"] =
+        serde_json::json!("rehearsal");
+    let mut bytes = serde_json::to_vec_pretty(&value).unwrap();
+    bytes.push(b'\n');
+    let forged = package(
+        "p.zip",
+        &members(),
+        &bytes,
+        &sign(&world.key.key, &bytes),
+        &world.key.chain_pem,
+    )
+    .unwrap()
+    .bytes;
+    assert!(verify_package(&forged, &trust(&world)).is_err());
 }

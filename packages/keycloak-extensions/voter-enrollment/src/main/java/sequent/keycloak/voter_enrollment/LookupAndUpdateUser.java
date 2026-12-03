@@ -67,6 +67,7 @@ import org.keycloak.representations.userprofile.config.UPAttribute;
 import org.keycloak.services.resources.LoginActionsService;
 import org.keycloak.sessions.AuthenticationSessionModel;
 import org.keycloak.theme.Theme;
+import sequent.keycloak.authenticator.EnrollmentDocumentPolicy;
 import sequent.keycloak.authenticator.MessageOTPAuthenticator;
 import sequent.keycloak.authenticator.Utils.MessageCourier;
 import sequent.keycloak.authenticator.credential.MessageOTPCredentialModel;
@@ -156,7 +157,10 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
     NO_VOTER,
     ALREADY_APPROVED,
     IDENTITY_NOT_VERIFIED,
+    DETAILS_DIFFER,
     EMAIL_IN_USE,
+    PHONE_IN_USE,
+    PASSPORT_IN_USE,
     OTHER,
     NO_REASON_GIVEN;
 
@@ -174,7 +178,10 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
 
     // Rejections that aren't about the applicant's data, so there are no mismatches to show
     public boolean hidesMismatches() {
-      return this == ALREADY_APPROVED || this == EMAIL_IN_USE;
+      return this == ALREADY_APPROVED
+          || this == EMAIL_IN_USE
+          || this == PHONE_IN_USE
+          || this == PASSPORT_IN_USE;
     }
   }
 
@@ -262,7 +269,7 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
                   EnrollmentWindows.dateTimeZoneMessageKey(
                       context.getRealm(), context.getSession().getContext().resolveLocale(null)))
               .createForm(template);
-      context.challenge(form);
+      context.challenge(EnrollmentDocumentPolicy.forRegistrationRoute(context, form));
 
       return;
     }
@@ -356,10 +363,12 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
         context.attempted();
         context.failureChallenge(
             AuthenticationFlowError.INTERNAL_ERROR,
-            context
-                .form()
-                .setError(Utils.ERROR_GENERATING_APPROVAL, sessionId)
-                .createErrorPage(Response.Status.INTERNAL_SERVER_ERROR));
+            EnrollmentDocumentPolicy.forRegistrationRoute(
+                context,
+                context
+                    .form()
+                    .setError(Utils.ERROR_GENERATING_APPROVAL, sessionId)
+                    .createErrorPage(Response.Status.INTERNAL_SERVER_ERROR)));
         return;
       }
 
@@ -487,7 +496,7 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
                           context.getRealm(),
                           context.getSession().getContext().resolveLocale(null)))
                   .createForm("registration-manual-finish.ftl");
-          context.challenge(form);
+          context.challenge(EnrollmentDocumentPolicy.forRegistrationRoute(context, form));
           context.getEvent().success();
 
           sendManualCommunication(
@@ -517,7 +526,7 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
                   .setAttribute("rejectReason", rejectionReason)
                   .createForm("registration-rejected-finish.ftl");
 
-          context.challenge(form);
+          context.challenge(EnrollmentDocumentPolicy.forRegistrationRoute(context, form));
           context
               .getEvent()
               .error(
@@ -540,10 +549,12 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
         error.printStackTrace();
         context.failureChallenge(
             AuthenticationFlowError.INTERNAL_ERROR,
-            context
-                .form()
-                .setError(Utils.ERROR_MESSAGE_NOT_SENT, sessionId)
-                .createErrorPage(Response.Status.INTERNAL_SERVER_ERROR));
+            EnrollmentDocumentPolicy.forRegistrationRoute(
+                context,
+                context
+                    .form()
+                    .setError(Utils.ERROR_MESSAGE_NOT_SENT, sessionId)
+                    .createErrorPage(Response.Status.INTERNAL_SERVER_ERROR)));
         return;
       }
     }
@@ -568,10 +579,12 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
       context.attempted();
       context.failureChallenge(
           AuthenticationFlowError.INTERNAL_ERROR,
-          context
-              .form()
-              .setError(Utils.ERROR_USER_ATTRIBUTES_NOT_UNSET_ERROR, sessionId)
-              .createErrorPage(Response.Status.INTERNAL_SERVER_ERROR));
+          EnrollmentDocumentPolicy.forRegistrationRoute(
+              context,
+              context
+                  .form()
+                  .setError(Utils.ERROR_USER_ATTRIBUTES_NOT_UNSET_ERROR, sessionId)
+                  .createErrorPage(Response.Status.INTERNAL_SERVER_ERROR)));
       return;
     }
 
@@ -700,10 +713,12 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
           log.errorv("there was an error {0}", error);
           context.failureChallenge(
               AuthenticationFlowError.INTERNAL_ERROR,
-              context
-                  .form()
-                  .setError(Utils.ERROR_MESSAGE_NOT_SENT, sessionId)
-                  .createErrorPage(Response.Status.INTERNAL_SERVER_ERROR));
+              EnrollmentDocumentPolicy.forRegistrationRoute(
+                  context,
+                  context
+                      .form()
+                      .setError(Utils.ERROR_MESSAGE_NOT_SENT, sessionId)
+                      .createErrorPage(Response.Status.INTERNAL_SERVER_ERROR)));
           return;
         }
       }
@@ -717,7 +732,7 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
       // Clear the user and show the finish form.
       context.clearUser();
       Response form = context.form().createForm("registration-finish.ftl");
-      context.challenge(form);
+      context.challenge(EnrollmentDocumentPolicy.forRegistrationRoute(context, form));
     }
   }
 
@@ -978,14 +993,16 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
       // still asks again, and never shows a result windmill hasn't recorded.
       context.failureChallenge(
           AuthenticationFlowError.INTERNAL_ERROR,
-          context
-              .form()
-              .setError(
-                  outcome == LateRejectionOutcome.REFUSED
-                      ? Utils.ERROR_EMAIL_IN_USE_NOT_RECORDED
-                      : Utils.ERROR_GENERATING_APPROVAL,
-                  sessionId)
-              .createErrorPage(Response.Status.INTERNAL_SERVER_ERROR));
+          EnrollmentDocumentPolicy.forRegistrationRoute(
+              context,
+              context
+                  .form()
+                  .setError(
+                      outcome == LateRejectionOutcome.REFUSED
+                          ? Utils.ERROR_EMAIL_IN_USE_NOT_RECORDED
+                          : Utils.ERROR_GENERATING_APPROVAL,
+                      sessionId)
+                  .createErrorPage(Response.Status.INTERNAL_SERVER_ERROR)));
       return;
     }
 
@@ -996,10 +1013,12 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
     authSession.removeAuthNote(EMAIL_IN_USE_REJECTION_NOTE);
 
     context.challenge(
-        context
-            .form()
-            .setAttribute("rejectReason", reason)
-            .createForm("registration-rejected-finish.ftl"));
+        EnrollmentDocumentPolicy.forRegistrationRoute(
+            context,
+            context
+                .form()
+                .setAttribute("rejectReason", reason)
+                .createForm("registration-rejected-finish.ftl")));
     context.getEvent().error(reason);
 
     try {
@@ -1018,10 +1037,12 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
       log.errorv("rejectEmailInUse(): the rejection was not sent: {0}", error);
       context.failureChallenge(
           AuthenticationFlowError.INTERNAL_ERROR,
-          context
-              .form()
-              .setError(Utils.ERROR_MESSAGE_NOT_SENT, sessionId)
-              .createErrorPage(Response.Status.INTERNAL_SERVER_ERROR));
+          EnrollmentDocumentPolicy.forRegistrationRoute(
+              context,
+              context
+                  .form()
+                  .setError(Utils.ERROR_MESSAGE_NOT_SENT, sessionId)
+                  .createErrorPage(Response.Status.INTERNAL_SERVER_ERROR)));
     }
   }
 
@@ -1268,8 +1289,8 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
             NO_MATCHING_VOTER_POLICY,
             "No matching voter",
             "What an enrollment whose identity matches no voter of the census becomes: REJECT"
-                + " rejects it, PENDING_APPROVAL leaves it pending in the election event's"
-                + " Approvals, for an election manager to review.",
+                + " (the default) rejects it, with notice; PENDING_APPROVAL leaves it pending in"
+                + " the election event's Approvals, for an election manager to review.",
             ProviderConfigProperty.LIST_TYPE,
             NoMatchingVoterPolicy.REJECT.name());
     noMatchingVoterPolicy.setOptions(

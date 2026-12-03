@@ -6,10 +6,8 @@
 //!
 //! `MESSAGING_FAKE_PROVIDER_ROUTES=ENABLED` mounts these routes under
 //! `/fake-provider`; that is all the variable does, and nothing else reads
-//! it. Senders reach them only because the deployment's provider endpoint
-//! variables (`MESSAGING_META_GRAPH_URL`, `MESSAGING_INFOBIP_URL`,
-//! `MESSAGING_AWS_ENDPOINT_URL`) point here, as they would point at any
-//! provider. The routes are internal, like the rest of harvest.
+//! it. Set `MESSAGING_FAKE_PROVIDER_URL` to Harvest's fake provider base
+//! to use the internal routes as the deployment's simulator.
 //!
 //! - They answer the providers' send and check requests with the
 //!   providers' normal success shapes. Every message is accepted.
@@ -40,6 +38,7 @@ use rocket::{Build, Rocket, State};
 use sequent_core::services::jwt::JwtClaims;
 use sequent_core::types::messaging::{
     AccountSender, CredentialName, MessageChannel, MessagingProvider,
+    ProviderEndpoint,
 };
 use sequent_core::types::permissions::Permissions;
 use serde::{Deserialize, Serialize};
@@ -56,16 +55,37 @@ use windmill::postgres::messaging::{
     list_messaging_accounts, MessagingAccount,
 };
 use windmill::postgres::tenant::get_tenant_ids;
-use windmill::services::messaging::accounts::{
-    runtime_account, CALLBACK_NOT_CONFIGURED,
-};
+use windmill::services::messaging::accounts::CALLBACK_NOT_CONFIGURED;
+use windmill::services::messaging::dispatch::Dispatcher;
 use windmill::services::messaging::keys::{tenant_key, TenantKey};
+use windmill::services::messaging::webhooks::simulated_callback_credential;
 use windmill::services::vault::decrypt_with_master_secret;
 
 /// Mounts the routes when `ENABLED`.
 pub const FAKE_PROVIDER_ROUTES_ENV: &str = "MESSAGING_FAKE_PROVIDER_ROUTES";
 /// Where the routes are mounted.
 pub const BASE: &str = "/fake-provider";
+
+pub(crate) fn warn_if_unmounted(
+    routes: FakeProviderRoutes,
+    configured_url: Option<&str>,
+) {
+    if routes == FakeProviderRoutes::DISABLED
+        && configured_url
+            .and_then(|url| reqwest::Url::parse(url).ok())
+            .is_some_and(|url| {
+                url.path().trim_end_matches('/') == BASE
+                    && url.host_str().is_some_and(|host| {
+                        matches!(
+                            host,
+                            "harvest" | "localhost" | "127.0.0.1" | "[::1]"
+                        ) || host.starts_with("harvest.step-apps.svc.")
+                    })
+            })
+    {
+        warn!("The fake provider points to Harvest, but MESSAGING_FAKE_PROVIDER_ROUTES is disabled");
+    }
+}
 /// How many messages the list keeps per tenant; older ones are dropped. A
 /// bulk send in one tenant never pushes another tenant's messages out.
 pub const CAPACITY: usize = 1000;
@@ -185,8 +205,10 @@ pub fn mount(
                     meta_lookup,
                     get_started,
                     infobip_send,
-                    infobip_balance,
+                    infobip_viber_templates,
                     infobip_logs,
+                    infobip_whatsapp_send,
+                    infobip_whatsapp_templates,
                     aws_post,
                     aws_get,
                     list_messages,
@@ -687,35 +709,28 @@ impl AwsRequest {
     }
 }
 
-/// Of `senders`, those `request` was signed for with their stored secret
+/// Of `senders`, those `request` was signed for with their simulator secret
 /// access key; none is [`Refused::SIGNATURE`].
 async fn signed_by(
-    databases: &Arc<dyn DatabasePools>,
     senders: Senders,
     request: &AwsRequest,
     body: &[u8],
 ) -> Result<Senders, Refused> {
+    let endpoints = &Dispatcher::global()
+        .await
+        .map_err(|_| Refused::ACCOUNTS_UNREADABLE)?
+        .endpoints;
     let mut signed = vec![];
     for account in senders.0 {
-        match account_credential(
-            databases,
-            &account,
-            &[CredentialName::AWS_SECRET_ACCESS_KEY],
-        )
-        .await
+        if let Some(credentials) = endpoints
+            .simulated_credentials(&account.id.to_string(), &account.sender)
+            .map_err(|_| Refused::ACCOUNTS_UNREADABLE)?
         {
-            Ok(secrets) => {
-                if secrets
-                    .first()
-                    .and_then(Option::as_deref)
-                    .is_some_and(|secret| request.signed_with(body, secret))
-                {
-                    signed.push(account);
-                }
-            }
-            Err(error) => {
-                error!("fake provider: credentials unreadable: {error:#}");
-                return Err(Refused::ACCOUNTS_UNREADABLE);
+            if credentials
+                .get(&CredentialName::AWS_SECRET_ACCESS_KEY)
+                .is_some_and(|secret| request.signed_with(body, secret))
+            {
+                signed.push(account);
             }
         }
     }
@@ -751,7 +766,7 @@ fn same_secret(stored: &str, presented: &str) -> bool {
 }
 
 /// Of the accounts whose sender `matches`, in every tenant, those whose
-/// `credential` is `presented`.
+/// simulator `credential` is `presented`.
 async fn credentialed(
     databases: &Arc<dyn DatabasePools>,
     credential: CredentialName,
@@ -762,27 +777,20 @@ async fn credentialed(
     if candidates.is_empty() {
         return Ok(vec![]);
     }
-    let pool = databases.hasura().await;
-    let mut client = pool.get().await?;
-    let tx = client.transaction().await?;
+    let endpoints = &Dispatcher::global().await?.endpoints;
     let mut found = vec![];
     for account in candidates {
-        match runtime_account(&tx, &account).await {
-            Ok(runtime) => {
-                if runtime
-                    .credential(credential)
-                    .is_ok_and(|stored| same_secret(stored, presented))
-                {
-                    found.push(account);
-                }
+        if let Some(credentials) = endpoints
+            .simulated_credentials(&account.id.to_string(), &account.sender)?
+        {
+            if credentials
+                .get(&credential)
+                .is_some_and(|value| same_secret(value, presented))
+            {
+                found.push(account);
             }
-            Err(error) => warn!(
-                account = %account.id,
-                "fake provider: credentials unreadable: {error:#}"
-            ),
         }
     }
-    tx.rollback().await?;
     Ok(found)
 }
 
@@ -821,21 +829,15 @@ async fn authenticated(
     }
 }
 
-/// The account's decrypted credentials, as the backend reads them.
-async fn account_credential(
-    databases: &Arc<dyn DatabasePools>,
+async fn callback_credentials(
     account: &MessagingAccount,
     names: &[CredentialName],
 ) -> anyhow::Result<Vec<Option<String>>> {
-    let pool = databases.hasura().await;
-    let mut client = pool.get().await?;
-    let tx = client.transaction().await?;
-    let runtime = runtime_account(&tx, account).await?;
-    tx.rollback().await?;
-    Ok(names
+    let endpoints = &Dispatcher::global().await?.endpoints;
+    names
         .iter()
-        .map(|name| runtime.credential(*name).ok().map(str::to_string))
-        .collect())
+        .map(|name| simulated_callback_credential(account, endpoints, *name))
+        .collect()
 }
 
 // Reports
@@ -945,8 +947,10 @@ pub fn messenger_get_started(
     .to_string()
 }
 
-/// Infobip's delivery report for a Viber message.
+/// Infobip's delivery report for a message on `channel` (`VIBER`,
+/// `WHATSAPP`).
 pub fn infobip_delivered(
+    channel: MessageChannel,
     message_id: &str,
     recipient: &str,
     now: DateTime<Utc>,
@@ -975,7 +979,7 @@ pub fn infobip_delivered(
             "description": "No Error",
             "permanent": false,
         },
-        "channel": "VIBER",
+        "channel": channel.to_string(),
     }]})
     .to_string()
 }
@@ -1016,13 +1020,11 @@ async fn post_to_component(
     }
 }
 
-/// Builds and posts the report about `subject`, with the account's own
-/// secret: Meta-signed, or with the Infobip subscription's Basic auth. A
-/// missing secret leaves the report unsigned, so the backend's refusal
+/// Builds and posts the report with a generated signature or Basic auth.
+/// An unconfigured subscription leaves the report unsigned so the refusal
 /// shows in the list.
 async fn report(
     provider: &FakeProvider,
-    databases: &Arc<dyn DatabasePools>,
     component_url: &str,
     account: &MessagingAccount,
     subject: &Subject,
@@ -1057,7 +1059,25 @@ async fn report(
                 CredentialName::REPORT_USERNAME,
                 CredentialName::REPORT_PASSWORD,
             ],
-            infobip_delivered(&subject.id, &subject.recipient, now),
+            infobip_delivered(
+                MessageChannel::VIBER,
+                &subject.id,
+                &subject.recipient,
+                now,
+            ),
+        ),
+        AccountSender::WHATSAPP_INFOBIP { .. } => (
+            CallbackProvider::INFOBIP,
+            vec![
+                CredentialName::REPORT_USERNAME,
+                CredentialName::REPORT_PASSWORD,
+            ],
+            infobip_delivered(
+                MessageChannel::WHATSAPP,
+                &subject.id,
+                &subject.recipient,
+                now,
+            ),
         ),
         _ => {
             return FakeReport::of(
@@ -1066,7 +1086,7 @@ async fn report(
             )
         }
     };
-    let secrets = match account_credential(databases, account, &names).await {
+    let secrets = match callback_credentials(account, &names).await {
         Ok(secrets) => secrets,
         Err(error) => {
             error!(account = %account.id, "fake provider: credentials unreadable: {error:#}");
@@ -1083,7 +1103,10 @@ async fn report(
                 .into_iter()
                 .collect()
         }
-        (CallbackProvider::VIBER, [Some(username), Some(password)]) => {
+        (
+            CallbackProvider::VIBER | CallbackProvider::INFOBIP,
+            [Some(username), Some(password)],
+        ) => {
             vec![("authorization", basic(username, password))]
         }
         _ => vec![],
@@ -1126,6 +1149,7 @@ fn accept(
         MessagingProvider::WHATSAPP_CLOUD_API
             | MessagingProvider::MESSENGER_SEND_API
             | MessagingProvider::VIBER_INFOBIP
+            | MessagingProvider::WHATSAPP_INFOBIP
     );
     let component_url = services.messaging_webhooks_url.clone();
     let mut accounts = accounts;
@@ -1181,11 +1205,9 @@ fn accept(
     );
     if let Some((account, url)) = target {
         let provider = provider.clone();
-        let databases = services.databases.clone();
         tokio::spawn(async move {
             tokio::time::sleep(provider.inner.report_delay).await;
-            let result =
-                report(&provider, &databases, &url, &account, &subject).await;
+            let result = report(&provider, &url, &account, &subject).await;
             info!(
                 %id,
                 state = ?result.state,
@@ -1774,8 +1796,22 @@ async fn get_started(
     let tenant_id = authorize_tenant(&claims)?;
     let (page, reference) = parse_messenger_link(&body.link)
         .map_err(|reason| refusal(Status::BadRequest, reason))?;
+    let endpoints = &Dispatcher::global()
+        .await
+        .map_err(|_| {
+            refusal(Status::ServiceUnavailable, ACCOUNTS_UNREADABLE_REASON)
+        })?
+        .endpoints;
     let accounts =
         matching_accounts(&services.databases, Some(tenant_id), |sender| {
+            if endpoints.fake_provider.is_none()
+                || !matches!(
+                    endpoints.endpoint_for(sender),
+                    Ok(ProviderEndpoint::FAKE_PROVIDER)
+                )
+            {
+                return false;
+            }
             match sender {
                 AccountSender::MESSENGER_SEND_API {
                     page_id,
@@ -1812,18 +1848,11 @@ async fn get_started(
             CALLBACK_NOT_CONFIGURED,
         ));
     };
-    let secret = account_credential(
-        &services.databases,
-        account,
-        &[CredentialName::APP_SECRET],
-    )
-    .await
+    let secret = simulated_callback_credential(account, endpoints, CredentialName::APP_SECRET)
     .map_err(|error| {
         error!(account = %account.id, "fake provider: credentials unreadable: {error:#}");
         refusal(Status::InternalServerError, ACCOUNTS_UNREADABLE_REASON)
-    })?
-    .pop()
-    .flatten();
+    })?;
     let recipient = saved_messenger_recipient(&services.databases, account, &reference)
         .await
         .map_err(|error| {
@@ -2005,17 +2034,141 @@ async fn infobip_send(
     )
 }
 
-/// The Infobip account check. It needs an `App` key, as Infobip's does;
-/// any key is valid (the check also runs on a key not stored yet).
-#[get("/infobip/account/1/balance")]
-fn infobip_balance(
+/// Infobip WhatsApp template sends: one message each, with the message ID
+/// the request names (Step sets it), else a new one. Taken only when every
+/// message's `from` number is used by an account with the request's `App`
+/// key. A code is read from the copy-code button.
+#[post("/infobip/whatsapp/1/message/template", data = "<data>")]
+async fn infobip_whatsapp_send(
+    data: Data<'_>,
+    authorization: ProviderAuthorization,
+    services: &State<HarvestServices>,
+    provider: &State<FakeProvider>,
+) -> (Status, Json<Value>) {
+    let Some(key) = authorization.infobip_key() else {
+        return infobip_refused(Refused::CREDENTIAL);
+    };
+    let body: Value = match read_body(data).await {
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(body) => body,
+            Err(_) => {
+                return infobip_invalid(Status::BadRequest, "Invalid JSON")
+            }
+        },
+        Err(status) => return infobip_invalid(status, "Unreadable body"),
+    };
+    let messages: Vec<&Value> =
+        body["messages"].as_array().into_iter().flatten().collect();
+    // Every sender is checked before any message is taken.
+    let mut senders = vec![];
+    for message in &messages {
+        let wanted = text(&message["from"]).unwrap_or_default();
+        match authenticated(
+            &services.databases,
+            CredentialName::API_KEY,
+            Some(key),
+            |account| {
+                matches!(account, AccountSender::WHATSAPP_INFOBIP {
+                    sender_number, ..
+                } if sender_number.trim().trim_start_matches('+') == wanted)
+            },
+        )
+        .await
+        {
+            Ok(accounts) => senders.push((wanted, accounts)),
+            Err(refused) => return infobip_refused(refused),
+        }
+    }
+    let mut answered = vec![];
+    for (message, (sender, accounts)) in messages.into_iter().zip(senders) {
+        let content = &message["content"];
+        let data = &content["templateData"];
+        let mut fake = FakeContent {
+            template_name: text(&content["templateName"]),
+            template_language: text(&content["language"]),
+            // The copy-code button is the URL one; quick replies carry
+            // their payload.
+            code: data["buttons"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|button| button["type"] == "URL")
+                .find_map(|button| text(&button["parameter"])),
+            ..Default::default()
+        };
+        for value in data["body"]["placeholders"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            fake.parameters.push(FakeParameter {
+                name: None,
+                value: text(value).unwrap_or_else(|| value.to_string()),
+            });
+        }
+        let to = text(&message["to"]).unwrap_or_default();
+        let id = text(&message["messageId"]).unwrap_or_else(|| new_id("fake-"));
+        accept(
+            provider,
+            services,
+            MessageChannel::WHATSAPP,
+            MessagingProvider::WHATSAPP_INFOBIP,
+            sender,
+            Subject {
+                id: id.clone(),
+                recipient: to.clone(),
+            },
+            fake,
+            accounts,
+        );
+        answered.push(json!({
+            "to": to,
+            "messageCount": 1,
+            "messageId": id,
+            "status": {
+                "groupId": 1,
+                "groupName": "PENDING",
+                "id": 7,
+                "name": "PENDING_ENROUTE",
+                "description": "Message sent to next instance",
+            },
+        }));
+    }
+    (Status::Ok, Json(json!({"messages": answered})))
+}
+
+/// The WhatsApp templates of a sender: [`fake_templates`], approved. It
+/// needs an `App` key; any key is valid, as for the balance.
+#[get("/infobip/whatsapp/2/senders/<_sender>/templates")]
+fn infobip_whatsapp_templates(
+    _sender: &str,
     authorization: ProviderAuthorization,
 ) -> (Status, Json<Value>) {
     match authorization.infobip_key() {
-        Some(_) => (
-            Status::Ok,
-            Json(json!({"balance": 1000.0, "currency": "EUR"})),
-        ),
+        Some(_) => (Status::Ok, Json(json!({"templates": fake_templates()}))),
+        None => infobip_refused(Refused::CREDENTIAL),
+    }
+}
+
+/// Infobip's answer to a request it can't read.
+fn infobip_invalid(status: Status, text: &str) -> (Status, Json<Value>) {
+    (
+        status,
+        Json(json!({"requestError": {"serviceException": {
+            "messageId": "BAD_REQUEST", "text": text,
+        }}})),
+    )
+}
+
+/// The Viber sender check. It needs an `App` key, as Infobip's does;
+/// any key is valid (the check also runs on a key not stored yet).
+#[get("/infobip/viber/1/senders/<_sender>/templates")]
+fn infobip_viber_templates(
+    _sender: &str,
+    authorization: ProviderAuthorization,
+) -> (Status, Json<Value>) {
+    match authorization.infobip_key() {
+        Some(_) => (Status::Ok, Json(json!({"templates": []}))),
         None => infobip_refused(Refused::CREDENTIAL),
     }
 }
@@ -2241,6 +2394,10 @@ async fn sns(
                         (sender_id.is_some() && *account_sender == sender_id)
                             || (origination.is_some()
                                 && *origination_number == origination)
+                            || (sender_id.is_none()
+                                && origination.is_none()
+                                && account_sender.is_none()
+                                && origination_number.is_none())
                     }
                     _ => false,
                 },
@@ -2251,7 +2408,7 @@ async fn sns(
                 Err(refused) => return sns_refused(refused),
             };
             let accounts =
-                match signed_by(&services.databases, accounts, aws, body).await
+                match signed_by(accounts, aws, body).await
                 {
                     Ok(senders) => senders,
                     Err(refused) => return sns_refused(refused),
@@ -2317,11 +2474,10 @@ async fn ses_send(
         Ok(senders) => senders,
         Err(refused) => return ses_refused(refused),
     };
-    let accounts =
-        match signed_by(&services.databases, accounts, aws, raw).await {
-            Ok(senders) => senders,
-            Err(refused) => return ses_refused(refused),
-        };
+    let accounts = match signed_by(accounts, aws, raw).await {
+        Ok(senders) => senders,
+        Err(refused) => return ses_refused(refused),
+    };
     let id = new_id("fake-ses-");
     let recipients: Vec<String> = body["Destination"]["ToAddresses"]
         .as_array()

@@ -25,6 +25,7 @@ use deadpool_postgres::Client as DbClient;
 use messaging::attempts::{next_retry_at, reported_too_late};
 use messaging::destination::Destination;
 use messaging::providers::infobip::{verify_report_authorization, ReportCredentials};
+use messaging::providers::Endpoints;
 use messaging::webhooks::sns::{
     is_sns_url, is_trusted_certificate_url, ses_events, CertificateCache, SnsEnvelope,
 };
@@ -71,6 +72,19 @@ async fn credential(
     Ok(runtime.credential(name).ok().map(str::to_string))
 }
 
+/// Simulator callbacks exercise the configured subscription without reading its
+/// saved secret. Credential records indicate whether a subscription is set up.
+pub fn simulated_callback_credential(
+    account: &MessagingAccount,
+    endpoints: &Endpoints,
+    name: CredentialName,
+) -> Result<Option<String>> {
+    if !account.credentials.contains_key(&name) {
+        return Ok(None);
+    }
+    endpoints.simulated_callback_credential(&account.id.to_string(), &account.sender, name)
+}
+
 const META_PROVIDERS: &[MessagingProvider] = &[
     MessagingProvider::WHATSAPP_CLOUD_API,
     MessagingProvider::MESSENGER_SEND_API,
@@ -104,7 +118,8 @@ pub async fn meta_events(
     signature: Option<&str>,
     body: &[u8],
 ) -> Result<WebhookOutcome> {
-    let (outcome, codes) = meta_callback(client, webhook_key, signature, body).await?;
+    let (outcome, codes) =
+        meta_callback(client, &dispatcher.endpoints, webhook_key, signature, body).await?;
     send_codes(client, dispatcher, codes).await;
     Ok(outcome)
 }
@@ -116,6 +131,7 @@ pub async fn meta_events(
 #[instrument(skip_all, err)]
 pub async fn meta_callback(
     client: &mut DbClient,
+    endpoints: &Endpoints,
     webhook_key: &str,
     signature: Option<&str>,
     body: &[u8],
@@ -123,11 +139,13 @@ pub async fn meta_callback(
     let Some(account) = account_for_key(client, webhook_key, META_PROVIDERS).await? else {
         return Ok((WebhookOutcome::NotFound, vec![]));
     };
-    let Some(secret) = credential(client, &account, CredentialName::APP_SECRET).await? else {
-        return Ok((WebhookOutcome::Unauthorized, vec![]));
-    };
-    if !meta::verify_signature(&secret, signature, body) {
-        return Ok((WebhookOutcome::Unauthorized, vec![]));
+    let simulated = simulated_callback_credential(&account, endpoints, CredentialName::APP_SECRET)?;
+    if !simulated.is_some_and(|secret| meta::verify_signature(&secret, signature, body)) {
+        // A live provider may still report a previously sent message during simulation.
+        let secret = credential(client, &account, CredentialName::APP_SECRET).await?;
+        if !secret.is_some_and(|secret| meta::verify_signature(&secret, signature, body)) {
+            return Ok((WebhookOutcome::Unauthorized, vec![]));
+        }
     }
     // A verified body that isn't this account's, or isn't JSON, can't
     // become usable by retrying it: taken and ignored, with its reason.
@@ -147,42 +165,59 @@ pub async fn meta_callback(
     Ok((WebhookOutcome::Accepted, codes))
 }
 
-/// Logged when an authenticated Viber report can't be read: it is answered
-/// as taken and dropped, never retried for ever (R7-24).
-pub const REPORT_UNREADABLE: &str = "Viber report ignored: it can't be read";
+/// Logged when an authenticated Infobip report can't be read: it is
+/// answered as taken and dropped, never retried for ever (R7-24).
+pub const REPORT_UNREADABLE: &str = "Infobip report ignored: it can't be read";
 
-/// Infobip Viber delivery reports. They come only through the account's
-/// Infobip subscription, whose Basic auth (`authorization`, forwarded by the
-/// webhook component) must be the account's report credentials, compared in
-/// constant time. A report without it, with another one, or for an account
-/// whose report credentials were never generated is refused unread.
+/// Infobip delivery reports for an account of `provider` (Viber or
+/// WhatsApp). They come only through the account's Infobip subscription,
+/// whose Basic auth (`authorization`, forwarded by the webhook component)
+/// must be the account's report credentials, compared in constant time. A
+/// report without it, with another one, or for an account whose report
+/// credentials were never generated is refused unread.
 #[instrument(skip_all, err)]
-pub async fn viber_events(
+pub async fn infobip_events(
     client: &mut DbClient,
     dispatcher: &Dispatcher,
+    provider: MessagingProvider,
     webhook_key: &str,
     authorization: Option<&str>,
     body: &[u8],
 ) -> Result<WebhookOutcome> {
-    let Some(account) =
-        account_for_key(client, webhook_key, &[MessagingProvider::VIBER_INFOBIP]).await?
-    else {
+    let Some(account) = account_for_key(client, webhook_key, &[provider]).await? else {
         return Ok(WebhookOutcome::NotFound);
     };
-    let expected = match (
-        credential(client, &account, CredentialName::REPORT_USERNAME).await?,
-        credential(client, &account, CredentialName::REPORT_PASSWORD).await?,
+    let simulated = match (
+        simulated_callback_credential(
+            &account,
+            &dispatcher.endpoints,
+            CredentialName::REPORT_USERNAME,
+        )?,
+        simulated_callback_credential(
+            &account,
+            &dispatcher.endpoints,
+            CredentialName::REPORT_PASSWORD,
+        )?,
     ) {
         (Some(username), Some(password)) => Some(ReportCredentials { username, password }),
         _ => None,
     };
-    if let Err(refusal) = verify_report_authorization(authorization, expected.as_ref()) {
-        warn!(
-            "Viber report for account {} refused: {}",
-            account.id,
-            refusal.reason()
-        );
-        return Ok(WebhookOutcome::Unauthorized);
+    if verify_report_authorization(authorization, simulated.as_ref()).is_err() {
+        let expected = match (
+            credential(client, &account, CredentialName::REPORT_USERNAME).await?,
+            credential(client, &account, CredentialName::REPORT_PASSWORD).await?,
+        ) {
+            (Some(username), Some(password)) => Some(ReportCredentials { username, password }),
+            _ => None,
+        };
+        if let Err(refusal) = verify_report_authorization(authorization, expected.as_ref()) {
+            warn!(
+                "Infobip report for account {} refused: {}",
+                account.id,
+                refusal.reason()
+            );
+            return Ok(WebhookOutcome::Unauthorized);
+        }
     }
     // An authenticated report that can't be read can't become readable by
     // retrying it: taken and dropped, with its reason (R7-24, as for Meta).

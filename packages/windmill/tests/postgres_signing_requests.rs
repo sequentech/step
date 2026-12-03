@@ -5,6 +5,8 @@
 //! changes), the signing panel, cancelling, handing over, certificate files
 //! that didn't open and the export of an event's requests.
 
+#[path = "support/member_keys.rs"]
+mod member_keys;
 #[path = "support/schema.rs"]
 mod schema;
 #[path = "support/signing.rs"]
@@ -227,6 +229,86 @@ async fn keycloak_directory(tx: &Transaction<'_>, realm: &str, label: &str) {
     ))
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn the_panel_shows_who_signed_with_their_server_held_key() {
+    let w = world("madrid-pe").await;
+    w.rule(ACTION, 3, RequesterSigning::Allowed, None).await;
+    let services = services_taking_documents(
+        FakeVerifier::knowing(&[]),
+        vec![Arc::new(FakeExecutor::new(
+            ACTION,
+            FakeBehaviour::Succeed(json!({})),
+        ))],
+    );
+    let keys = member_keys::FakeKeys::default();
+    let maria = w.signer("maria", ACTION);
+    // The document the services hold is the one the request names.
+    let request = summary(
+        w.guard_request(&maria, &returns(&w, "document", None), at(0))
+            .await
+            .unwrap(),
+    );
+    member_keys::sign_server_held(
+        &w,
+        &services,
+        &keys,
+        &maria,
+        request.id,
+        member_keys::signed_in(10, at(1)),
+        at(1),
+    )
+    .await
+    .unwrap();
+    let key = w.approvals(request.id).await[0].member_key_id;
+    assert!(key.is_some());
+
+    let mut hasura = w.pool.get().await.unwrap();
+    let htx = hasura.transaction().await.unwrap();
+    let mut keycloak = w.pool.get().await.unwrap();
+    let ktx = keycloak.transaction().await.unwrap();
+    keycloak_directory(&ktx, &format!("tenant-{}", w.tenant), "madrid-pe").await;
+    let jose = w.signer("jose", ACTION);
+    let panel = get_panel(&htx, &ktx, &NoDocumentSigner, &jose, w.tenant, request.id)
+        .await
+        .unwrap();
+    // Who, their status, their key, and their certificate's subject and CN.
+    type Signer<'a> = (
+        &'a str,
+        SignerStatus,
+        Option<Uuid>,
+        Option<&'a str>,
+        Option<&'a str>,
+    );
+    let signers: Vec<Signer> = panel
+        .signers
+        .iter()
+        .map(|s| {
+            (
+                s.username.as_str(),
+                s.status,
+                s.member_key_id,
+                s.certificate_subject.as_deref(),
+                s.certificate_cn.as_deref(),
+            )
+        })
+        .collect();
+    // Maria's key signed the document with the certificate it was issued.
+    assert_eq!(
+        signers,
+        [
+            ("ana", SignerStatus::NotSigned, None, None, None),
+            ("jose", SignerStatus::NotSigned, None, None, None),
+            (
+                "maria",
+                SignerStatus::Signed,
+                key,
+                Some("CN=maria display, serialNumber=maria"),
+                Some("maria display")
+            ),
+        ]
+    );
 }
 
 #[tokio::test]

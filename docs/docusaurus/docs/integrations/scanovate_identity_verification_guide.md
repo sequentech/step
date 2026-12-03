@@ -78,8 +78,12 @@ sequenceDiagram
 4. With `holding-photo` `REQUIRED`, the page then opens the camera itself: the
    voter holds their document open next to their face and keeps still. The
    page compares small grayscale samples of successive frames, counts down the
-   `video-seconds` holding time while the image stays still, starts again when
-   it moves, and takes the photo by itself; there is no shutter button. The
+   `video-seconds` holding time while the image stays still, and takes the
+   photo by itself; there is no shutter button. The shake of a hand holding
+   the device, a voter's sway in front of a tablet on a stand, and the camera
+   adjusting its exposure count as still. Once the image has been still for
+   half a second, a shorter movement only pauses the count, and a longer one
+   starts it again. The
    voter checks the photo or has it taken again, and the page uploads it as a JPEG to
    `/realms/<realm>/identity-verification/capture/holding` with the page's
    one-time token in the `X-Capture-Token` header.
@@ -126,6 +130,12 @@ Some design decisions to be aware of:
   4 and shares the card, progress bar and header of the identity verification
   pages; so do the pages that end an enrollment (enrolled, manual verification
   required, disapproved, already validated), with every step done.
+- **Outlines for the photo holding the document.** Over the camera, a faint
+  oval shows where the face goes and, next to it, the outline of the document
+  at the size of a real one held next to that face: a passport's photo page,
+  or a card for the document types that are cards (`driversLicense`,
+  `philSysID`, `iBP`). They are drawn over the camera only, so neither the
+  photo nor the samples of the stillness check include them.
 - **The camera steps share one layout.** The document scan, the face check
   and the photo holding the document each cover the whole window, so the
   camera is what the voter sees from the start of a step and the layout
@@ -136,9 +146,13 @@ Some design decisions to be aware of:
   offers **Try again**, **Start over** and **Back**. A small mark over a corner
   of the camera (`.auth-fullscreen-brand`: the logo and the portal's name)
   says whose page it is; a realm restyles it with its login CSS
-  (`loginCustomCss`), as it does the header, and on narrow windows sets
-  `--auth-fullscreen-brand-height` to the height of its mark so that the
-  page's own messages stay above it.
+  (`loginCustomCss`), as it does the header. The mark is as wide as what the
+  realm puts in it, short of the close button, and the page measures it as
+  drawn: the camera switch sits under it, the step's title and instructions
+  below it on a translucent panel (beside it on a phone held sideways), and
+  the page's own messages above it when it is at the bottom. A realm no longer needs to say how tall its mark is
+  (`--auth-fullscreen-brand-height` is only used until the page has measured
+  it).
 - **Buttons stay in view.** The buttons that move the voter on (Register on
   the enrollment form, Start, Submit on the code page, Confirm and enroll, Try
   again) and the submit button of every FreeMarker form stay at the bottom of
@@ -204,7 +218,7 @@ Starting the step over, a retry, a failed check, a service error or reaching
 `user-status` attribute) gets no `identity-method`.
 
 The capture page receives a `scanovate` attribute with `documentType`,
-`attemptsLeft`, `maxAttempts`, `ocr` and `liveness`, each with the `url` of
+`attemptsLeft`, `maxAttempts`, `documentCamera` (`rear` or `front`), `ocr` and `liveness`, each with the `url` of
 the page to embed, one-time token and case id included, and, with
 `holding-photo` `REQUIRED`, `holding` with the `url` and `token` of the
 upload and the holding time in `seconds`. The error page receives `attemptsLeft`, and the confirmation
@@ -230,6 +244,7 @@ steps that collect the document type, and configure it:
 | `face-match-min-similarity` | JSON keyed by document type, with a `default` key for any other type, of the minimum similarity (0 to 1) of the voter's live face with the portrait OCR read from the document. The service's own threshold (`0.67`) applies if higher. | `{"default": 0.67}` |
 | `page-languages` | Comma separated languages that both OCR and Liveness Plus have a locale file for (`locales/default/<language>.json`), e.g. `en,tl`. A voter whose language is listed gets Scanovate's pages in it (`translation_language`); any other voter gets the services' default language. Only list languages both services have: a page asked for a language without a locale file can't start. | none: the services' default language |
 | `holding-photo` | `REQUIRED`: after the face check, the voter takes a photo of themselves holding the document, which must match their live face with the same minimum similarity. `NONE`: no such photo. | `REQUIRED` |
+| `document-camera` | The camera the document scan starts with on a phone or tablet. `REAR`: the one facing away from the voter, which Scanovate's page opens by itself, for voters scanning with their own phone. `FRONT`: the one facing the voter, for a tablet on a stand. The voter can change it on the page, and the device then keeps that choice. On-premise pages served from the portal's own host only. | `REAR` |
 | `video-seconds` | Holding time: seconds the image must stay still before the holding photo is taken. A positive whole number. | `5` |
 | `doc-id-type` | Auth note with the document type, used to pick the settings and rules. | `sequent.read-only.id-card-type` |
 | `user-status` | Auth note set to `VERIFIED` on success. | `sequent.read-only.id-card-number-validated` |
@@ -447,7 +462,9 @@ becomes:
 | `REJECT` (default) | Rejected automatically (`no-matching-voter`). |
 | `PENDING_APPROVAL` | Pending in the election event's **Approvals**, with the same reason, for an election manager to review. The voter sees that their enrollment needs a manual verification. |
 
-The COMELEC template and the sample election event use `PENDING_APPROVAL`.
+The COMELEC template and the sample election event use `REJECT`: COMELEC's
+validation matrix (Annex B) disapproves such an applicant automatically, with
+notice, and keeps manual review for applicants the system can't validate.
 Approving a pending enrollment links it to a voter of the census, so a voter
 missing from it is added to the census first.
 
@@ -556,6 +573,20 @@ unmasked source rather than using another row to repair a masked source.
 Scanovate must have its own authenticator configuration, not one shared with
 another provider. Its settings are kept byte-for-byte when structural platform
 identifiers are rewritten during build and import.
+
+Keycloak's export hides, as `**********`, the secret and also **every setting
+the exporting server's authenticator doesn't declare**: one a newer version
+added (`page-languages` on a server that predates it) or one an earlier
+version read and a later one dropped (`ocr-url`, `capture-sides`,
+`max-image-bytes`). Such a setting had no effect on the exporting server, and
+its value isn't in the file. An import leaves these settings out, so the
+importing server's defaults apply, and warns with the configuration's alias
+and the settings' names (*Scanovate settings left out*); installed as text
+they would stop the authenticator (*Scanovate configuration invalid:
+component=capture*, for a masked `page-languages`). A masked `liveness-secret`
+is still refused. An event imported on another installation still needs that
+installation's own `liveness-url` and `liveness-secret`: the file carries the
+exporting server's.
 
 **The workbook, saved plan and derived import files contain credentials.** The
 whole realm can also contain other credentials already present in the source;

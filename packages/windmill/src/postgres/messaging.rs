@@ -119,28 +119,34 @@ pub fn account_endpoint(sender: &AccountSender) -> Option<&str> {
             .as_deref()
             .map(str::trim)
             .filter(|url| !url.is_empty()),
-        AccountSender::VIBER_INFOBIP { base_url, .. } => Some(base_url.trim()),
+        AccountSender::VIBER_INFOBIP { base_url, .. }
+        | AccountSender::WHATSAPP_INFOBIP { base_url, .. } => Some(base_url.trim()),
         AccountSender::SMTP { server_url, .. } => Some(server_url.trim()),
         _ => None,
     }
 }
 
-/// Whether moving an account from `current` to `next` sends its stored
-/// credentials somewhere new without them being entered again. Every
-/// credential the provider needs to send must be among `reentered`.
+/// Whether the address used with the account's saved credentials changed.
+pub fn endpoint_changed(current: &AccountSender, next: &AccountSender) -> bool {
+    account_endpoint(current).map(|url| url.trim_end_matches('/'))
+        != account_endpoint(next).map(|url| url.trim_end_matches('/'))
+}
+
+/// Whether the account moves to a new destination without the credentials
+/// it needs there.
 pub fn endpoint_change_refusal(
     current: &AccountSender,
     next: &AccountSender,
     reentered: &BTreeSet<CredentialName>,
 ) -> Option<&'static str> {
-    let changed = account_endpoint(current).map(|url| url.trim_end_matches('/'))
-        != account_endpoint(next).map(|url| url.trim_end_matches('/'));
-    let all_reentered = next
-        .provider()
+    if !endpoint_changed(current, next) {
+        return None;
+    }
+    next.provider()
         .required_credentials()
         .iter()
-        .all(|name| reentered.contains(name));
-    (changed && !all_reentered).then_some(ENDPOINT_CREDENTIALS_REASON)
+        .any(|name| !reentered.contains(name))
+        .then_some(ENDPOINT_CREDENTIALS_REASON)
 }
 
 /// Whether moving an account from `current` to `next` changes who it
@@ -157,7 +163,7 @@ pub const IDENTITY_CHANGED_REASON: &str =
     "The account's sending identity changed: it is checked again";
 
 impl AccountSettings {
-    fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         let provider = self.sender.provider();
         if provider.support() == ProviderSupport::UNSUPPORTED {
             return Err(anyhow!(MessageReason::UNSUPPORTED_PROVIDER.as_str()));
@@ -206,8 +212,17 @@ pub async fn insert_messaging_account(
     settings: &AccountSettings,
     webhook_key: &str,
 ) -> Result<MessagingAccount> {
+    insert_messaging_account_with_id(tx, tenant_id, Uuid::new_v4(), settings, webhook_key).await
+}
+
+pub(crate) async fn insert_messaging_account_with_id(
+    tx: &Transaction<'_>,
+    tenant_id: &Uuid,
+    id: Uuid,
+    settings: &AccountSettings,
+    webhook_key: &str,
+) -> Result<MessagingAccount> {
     settings.validate()?;
-    let id = Uuid::new_v4();
     if settings.is_default {
         clear_other_defaults(tx, tenant_id, settings.channel, &id).await?;
     }
@@ -315,18 +330,14 @@ pub async fn update_messaging_account_reentering(
             ],
         )
         .await?;
-    // Page-scoped IDs verified on an unfinished link must never be paired
-    // with the replacement Page. The account lock is always taken before
-    // link locks (also by creation, binding and confirmation).
-    if current
-        .sender
-        .messenger_page()
-        .map(|page| page.page_id.trim().to_owned())
-        != settings
-            .sender
+    // Unfinished links belong to the Page and provider that started them.
+    // Creation, binding and confirmation also lock the account first.
+    let messenger_route = |sender: &AccountSender| {
+        sender
             .messenger_page()
-            .map(|page| page.page_id.trim().to_owned())
-    {
+            .map(|page| (page.page_id.trim().to_owned(), sender.provider_endpoint()))
+    };
+    if messenger_route(&current.sender) != messenger_route(&settings.sender) {
         tx.execute(
             "UPDATE sequent_backend.messenger_link
              SET state = 'EXPIRED', encrypted_payload = NULL, updated_at = now()

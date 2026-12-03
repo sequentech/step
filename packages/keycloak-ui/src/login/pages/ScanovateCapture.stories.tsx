@@ -5,6 +5,7 @@ import {expect, userEvent, waitFor, within} from "storybook/test"
 import type {DeepPartial} from "keycloakify/tools/DeepPartial"
 import {createKcPageStory} from "../KcPageStory"
 import type {KcContext} from "../KcContext"
+import {CameraChoice} from "../scanovate/camera"
 import {ScanovateErrorCode} from "../scanovate/types"
 
 const {KcPageStory} = createKcPageStory({pageId: "scanovate-capture.ftl"})
@@ -36,6 +37,9 @@ function fakeScanovatePage(service: string): string {
 ${FAKE_ERRORS.map((code) => `<button type="button" data-code="${code}">Fail ${code}</button>`).join("\n")}
 <script>
     const session = "fake-${service}-session"
+    // Like Scanovate's pages, this one lays itself out on a resize of its window.
+    window.layouts = 0
+    window.addEventListener("resize", () => { window.layouts += 1 })
     for (const message of ["js-load-success", "css-load-success", "iframe-loaded", "ui-loaded"]) {
         window.parent.postMessage(message, "*")
     }
@@ -124,7 +128,8 @@ async function scanovateFrame(canvasElement: HTMLElement, url: string) {
     await waitFor(
         () => {
             frame = canvasElement.querySelector<HTMLIFrameElement>(".scanovate-frame iframe")
-            expect(frame?.getAttribute("src")).toBe(url)
+            // The page it shows: one frame goes from the document scan to the face check.
+            expect(frame?.contentWindow?.location.href).toBe(url)
             expect(frame?.contentDocument?.querySelector("button")).not.toBeNull()
         },
         {timeout: 5000}
@@ -138,6 +143,42 @@ async function press(canvasElement: HTMLElement, url: string, name: string) {
     const button = within(frame.contentDocument!.body).getByRole("button", {name})
     button.click()
     return frame
+}
+
+/**
+ * The switch is in the window, with nothing over it: neither the camera page
+ * nor the mark of whose page it is.
+ */
+async function expectSwitchInReach(button: HTMLElement) {
+    await waitFor(() => {
+        const box = button.getBoundingClientRect()
+        expect(box.width).toBeGreaterThanOrEqual(44)
+        expect(box.height).toBeGreaterThanOrEqual(44)
+        expect(box.left).toBeGreaterThanOrEqual(0)
+        expect(box.top).toBeGreaterThanOrEqual(0)
+        expect(box.right).toBeLessThanOrEqual(window.innerWidth)
+        expect(box.bottom).toBeLessThanOrEqual(window.innerHeight)
+        const onTop = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+        expect(button.contains(onTop)).toBe(true)
+    })
+}
+
+/** The window of a device held one way: a turn gives it the other shape. */
+function held(width: number, height: number) {
+    const name = `held-${width}x${height}`
+    return {
+        globals: {viewport: {value: name, isRotated: false}},
+        parameters: {
+            viewport: {
+                options: {
+                    [name]: {
+                        name: `${width} × ${height}`,
+                        styles: {width: `${width}px`, height: `${height}px`},
+                    },
+                },
+            },
+        },
+    }
 }
 
 async function heading(canvasElement: HTMLElement, name: string) {
@@ -182,6 +223,132 @@ export const DocumentStep: Story = {
         await expect(frame).toHaveAttribute("allow", "camera *; microphone *")
         await expect(frame).toHaveAccessibleName("ID scan")
         await waitFor(() => expect(frame.ownerDocument.activeElement).toBe(frame))
+    },
+}
+
+/**
+ * A device with two cameras offers the other one for the document scan:
+ * Scanovate's page opens the rear camera by itself, which is the wrong side
+ * on a tablet standing in front of the voter. The choice opens Scanovate's
+ * page again, told which camera to open, and stays on the device.
+ */
+export const DocumentStepOtherCamera: Story = {
+    beforeEach: () => {
+        const CHOICE = "sequent.scanovate.documentCamera"
+        window.localStorage.removeItem(CHOICE)
+        const devices = navigator.mediaDevices
+        const listed = devices.enumerateDevices
+        devices.enumerateDevices = async () =>
+            [{kind: "videoinput"}, {kind: "audioinput"}, {kind: "videoinput"}] as MediaDeviceInfo[]
+        return () => {
+            devices.enumerateDevices = listed
+            window.localStorage.removeItem(CHOICE)
+        }
+    },
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        const opensCamera = (frame: HTMLIFrameElement) =>
+            String(frame.contentWindow!.navigator.mediaDevices.getUserMedia)
+        const rear = await scanovateFrame(canvasElement, FAKE_OCR)
+        const toFront = await canvas.findByRole("button", {name: "Use the front camera"})
+        // The rear camera is the page's own choice: its camera access is untouched.
+        await expect(opensCamera(rear)).toContain("[native code]")
+
+        const rearPage = rear.contentDocument
+        await userEvent.click(toFront)
+        await expect(await canvas.findByRole("button", {name: "Use the rear camera"})).toBeVisible()
+        // The page opens again in the same frame: Safari keeps the voter's
+        // answer about the camera for the frame, and a new frame asks again.
+        await waitFor(() => expect(rear.contentDocument).not.toBe(rearPage))
+        const front = await scanovateFrame(canvasElement, FAKE_OCR)
+        await expect(front).toBe(rear)
+        await waitFor(() => expect(opensCamera(front)).not.toContain("[native code]"))
+        // The switch is the one of the photo holding the ID, in the same place.
+        await expect(toFront).toHaveClass("scanovate-camera-switch")
+        await expect(window.localStorage.getItem("sequent.scanovate.documentCamera")).toBe("front")
+
+        const frontPage = front.contentDocument
+        await userEvent.click(canvas.getByRole("button", {name: "Use the rear camera"}))
+        await canvas.findByRole("button", {name: "Use the front camera"})
+        await waitFor(() => expect(front.contentDocument).not.toBe(frontPage))
+        const rearAgain = await scanovateFrame(canvasElement, FAKE_OCR)
+        await expect(rearAgain).toBe(rear)
+        await expect(opensCamera(rearAgain)).toContain("[native code]")
+        await expect(window.localStorage.getItem("sequent.scanovate.documentCamera")).toBe("rear")
+    },
+}
+
+/**
+ * Safari shows every camera only to the frame that was allowed one, which is
+ * Scanovate's page: the page itself is shown a single camera, and still
+ * offers the other one.
+ */
+export const DocumentStepCamerasOfTheFrame: Story = {
+    beforeEach: () => {
+        const devices = navigator.mediaDevices
+        const listed = devices.enumerateDevices
+        devices.enumerateDevices = async () => [{kind: "videoinput"}] as MediaDeviceInfo[]
+        return () => {
+            devices.enumerateDevices = listed
+        }
+    },
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        const frame = await scanovateFrame(canvasElement, FAKE_OCR)
+        await expect(canvas.queryByRole("button", {name: "Use the front camera"})).toBeNull()
+        frame.contentWindow!.navigator.mediaDevices.enumerateDevices = async () =>
+            [{kind: "videoinput"}, {kind: "videoinput"}] as MediaDeviceInfo[]
+        await expect(
+            await canvas.findByRole("button", {name: "Use the front camera"}, {timeout: 5000})
+        ).toBeVisible()
+    },
+}
+
+/**
+ * The switch stays in reach however the device is held: a turn changes the
+ * window's shape, and with it where the mark of whose page it is goes, and
+ * the switch is never under it nor out of the window.
+ */
+function documentSwitchHeld(width: number, height: number): Story {
+    return {
+        ...held(width, height),
+        beforeEach: DocumentStepOtherCamera.beforeEach,
+        play: async ({canvasElement}) => {
+            await expect([window.innerWidth, window.innerHeight]).toEqual([width, height])
+            await scanovateFrame(canvasElement, FAKE_OCR)
+            await expectSwitchInReach(
+                await within(canvasElement).findByRole("button", {name: "Use the front camera"})
+            )
+        },
+    }
+}
+export const DocumentStepSwitchTabletLandscape = documentSwitchHeld(1180, 820)
+export const DocumentStepSwitchTabletPortrait = documentSwitchHeld(820, 1180)
+export const DocumentStepSwitchPhoneLandscape = documentSwitchHeld(844, 390)
+export const DocumentStepSwitchPhonePortrait = documentSwitchHeld(390, 844)
+
+/**
+ * Scanovate's document page fits its camera to the window right after a
+ * resize, before a turned tablet's camera has its new shape: it is asked to
+ * lay itself out again once the turn has settled. The face check's page is
+ * left to itself.
+ */
+export const DocumentStepLaidOutAfterTurn: Story = {
+    play: async ({canvasElement}) => {
+        const layouts = (frame: HTMLIFrameElement) =>
+            (frame.contentWindow as Window & {layouts: number}).layouts
+        const scan = await scanovateFrame(canvasElement, FAKE_OCR)
+        // The window may have been given its size just now: count from here.
+        const before = layouts(scan)
+        window.dispatchEvent(new Event("orientationchange"))
+        await waitFor(() => expect(layouts(scan)).toBe(before + 2), {timeout: 3000})
+
+        await press(canvasElement, FAKE_OCR, "Finish")
+        const face = await scanovateFrame(canvasElement, FAKE_LIVENESS)
+        const faceBefore = layouts(face)
+        window.dispatchEvent(new Event("orientationchange"))
+        await new Promise((resolve) => setTimeout(resolve, 1300))
+        await expect(layouts(face)).toBe(faceBefore)
     },
 }
 
@@ -252,6 +419,31 @@ export const FaceStep: Story = {
         await expect(frame).toHaveAccessibleName("Face check")
         await expectFillsWindow(canvasElement, ".scanovate-window")
         await expectFillsWindow(canvasElement, ".scanovate-window iframe")
+    },
+}
+
+/**
+ * The face check opens in the frame of the document scan. Safari remembers
+ * that the voter allowed the camera for the frame that asked: a new frame
+ * for each step asks the voter again at each step.
+ */
+export const FaceStepInTheSameFrame: Story = {
+    play: async ({canvasElement}) => {
+        const scan = await scanovateFrame(canvasElement, FAKE_OCR)
+        const entries = window.history.length
+        const finish = within(scan.contentDocument!.body).getByRole("button", {name: "Finish"})
+        // A page that says twice that it finished moves one step on, not two.
+        finish.click()
+        finish.click()
+        const face = await scanovateFrame(canvasElement, FAKE_LIVENESS)
+        await expect(face).toBe(scan)
+        await expect(await heading(canvasElement, "Check your face")).toBeInTheDocument()
+        // The browser's Back still leaves the page: the frame added no step to go back to.
+        await expect(window.history.length).toBe(entries)
+        // The face check's own camera access is as the browser gives it.
+        await expect(String(face.contentWindow!.navigator.mediaDevices.getUserMedia)).toContain(
+            "[native code]"
+        )
     },
 }
 
@@ -375,34 +567,116 @@ const HOLDING = {
 const withHolding = {scanovate: {holding: HOLDING}}
 
 /**
- * A front camera that films a test card, still unless `moving`, and the
- * uploads the page makes.
+ * Cameras that film a test card, still unless `moving`, and the uploads the
+ * page makes. Each camera paints its own background, so a photo tells which
+ * camera took it; like a phone, a second camera won't open while one is live.
+ * `capabilities` lists each camera's side, as Chrome does; without it only
+ * the open camera tells its side, as iOS Safari does.
  */
+type FakeCamera = {
+    deviceId: string
+    facing?: "user" | "environment"
+    color: string
+    fails?: boolean
+    // How long it takes to open, as a phone's camera can.
+    delayMs?: number
+}
+const FRONT_CAMERA: FakeCamera = {deviceId: "front", facing: "user", color: "#0d796a"}
+const BACK_CAMERA: FakeCamera = {deviceId: "back", facing: "environment", color: "#1f3a93"}
 type Uploads = {url: string; init: RequestInit}[]
 const uploads: Uploads = []
-function fakeCameraAndUploads(status = 200, camera = true, moving = false) {
+// Every camera stream the page opened, to check none is left on.
+const openedStreams: MediaStream[] = []
+// Whether the voter moves: a test that switches cameras keeps moving, so that
+// no photo is taken before it holds still.
+const motion = {moving: false}
+// The cameras plugged in, which a test can change.
+const rig: {cameras: FakeCamera[]} = {cameras: []}
+function fakeCameraAndUploads(
+    status = 200,
+    camera = true,
+    moving = false,
+    cameras: FakeCamera[] = [FRONT_CAMERA],
+    capabilities = true
+) {
+    // Each story starts as a device where no camera was chosen for the holding photo.
+    localStorage.removeItem(CameraChoice.Holding)
     uploads.length = 0
+    openedStreams.length = 0
+    motion.moving = moving
+    rig.cameras = [...cameras]
     const devices = navigator.mediaDevices
     const realGetUserMedia = devices.getUserMedia
+    const realEnumerateDevices = devices.enumerateDevices
     const realFetch = window.fetch
-    const canvas = document.createElement("canvas")
-    canvas.width = 640
-    canvas.height = 480
-    const paint = canvas.getContext("2d")!
-    let tick = 0
-    // Repainted all the time, as a camera delivers frames; only `moving` changes them.
-    const timer = setInterval(() => {
-        tick++
-        const x = moving ? (tick * 97) % 460 : 380
-        paint.fillStyle = "#0d796a"
-        paint.fillRect(0, 0, canvas.width, canvas.height)
-        paint.fillStyle = "#ffffff"
-        paint.fillRect(x, 160, 180, 240)
-    }, 50)
-    devices.getUserMedia = async () => {
-        if (!camera) throw new DOMException("Permission denied", "NotAllowedError")
-        return canvas.captureStream(20)
+    const timers: ReturnType<typeof setInterval>[] = []
+    const live = () =>
+        openedStreams.filter((stream) =>
+            stream.getTracks().some((track) => track.readyState === "live")
+        )
+    const film = (filmed: FakeCamera) => {
+        const canvas = document.createElement("canvas")
+        canvas.width = 640
+        canvas.height = 480
+        const paint = canvas.getContext("2d")!
+        let tick = 0
+        // Repainted all the time, as a camera delivers frames; only `moving` changes them.
+        timers.push(
+            setInterval(() => {
+                tick++
+                const x = motion.moving ? (tick * 97) % 460 : 380
+                paint.fillStyle = filmed.color
+                paint.fillRect(0, 0, canvas.width, canvas.height)
+                paint.fillStyle = "#ffffff"
+                paint.fillRect(x, 160, 180, 240)
+            }, 50)
+        )
+        const stream = canvas.captureStream(20)
+        const [track] = stream.getVideoTracks()
+        const settings = track.getSettings()
+        track.getSettings = () => ({
+            ...settings,
+            deviceId: filmed.deviceId,
+            ...(filmed.facing === undefined ? {} : {facingMode: filmed.facing}),
+        })
+        return stream
     }
+    devices.getUserMedia = async (constraints) => {
+        if (!camera) throw new DOMException("Permission denied", "NotAllowedError")
+        if (live().length > 0) {
+            throw new DOMException("Could not start video source", "NotReadableError")
+        }
+        const video = (constraints?.video ?? {}) as MediaTrackConstraints
+        const id = (video.deviceId as ConstrainDOMStringParameters | undefined)?.exact
+        const facing = video.facingMode as ConstrainDOMStringParameters | undefined
+        const side = facing?.exact ?? facing?.ideal
+        const chosen =
+            id !== undefined
+                ? rig.cameras.find((c) => c.deviceId === id)
+                : (rig.cameras.find((c) => c.facing === side) ??
+                  (facing?.exact === undefined ? rig.cameras[0] : undefined))
+        if (chosen === undefined) throw new DOMException("No camera", "OverconstrainedError")
+        if (chosen.fails) throw new DOMException("Could not start", "NotReadableError")
+        if (chosen.delayMs !== undefined) {
+            await new Promise((resolve) => setTimeout(resolve, chosen.delayMs))
+        }
+        const stream = film(chosen)
+        openedStreams.push(stream)
+        return stream
+    }
+    devices.enumerateDevices = async () =>
+        rig.cameras.map(
+            (c) =>
+                ({
+                    kind: "videoinput",
+                    deviceId: c.deviceId,
+                    groupId: "",
+                    label: "",
+                    ...(capabilities && c.facing !== undefined
+                        ? {getCapabilities: () => ({facingMode: [c.facing]})}
+                        : {}),
+                }) as unknown as MediaDeviceInfo
+        )
     window.fetch = async (input, init) => {
         const url = typeof input === "string" ? input : input.toString()
         if (url === HOLDING.url) {
@@ -413,11 +687,55 @@ function fakeCameraAndUploads(status = 200, camera = true, moving = false) {
     }
     const cleanSubmissions = keepSubmissions()
     return () => {
-        clearInterval(timer)
+        for (const timer of timers) clearInterval(timer)
+        for (const stream of openedStreams) stream.getTracks().forEach((track) => track.stop())
         devices.getUserMedia = realGetUserMedia
+        devices.enumerateDevices = realEnumerateDevices
         window.fetch = realFetch
         cleanSubmissions()
     }
+}
+
+/** How many camera streams are still on: never more than the one shown. */
+function liveCameras() {
+    return openedStreams.filter((stream) =>
+        stream.getTracks().some((track) => track.readyState === "live")
+    ).length
+}
+
+/**
+ * Whether the live camera shows as a mirror, by the transforms on the video
+ * and on every box around it, whichever rule sets them.
+ */
+function shownMirrored(canvasElement: HTMLElement): boolean {
+    let flipped = false
+    let element = canvasElement.querySelector(".scanovate-window video")
+    while (element !== null && element !== canvasElement) {
+        const transform = getComputedStyle(element).transform
+        if (transform !== "none" && new DOMMatrixReadOnly(transform).a < 0) flipped = !flipped
+        element = element.parentElement
+    }
+    return flipped
+}
+
+/** The background colour of a photo, which tells the camera that took it. */
+async function photoColor(blob: Blob): Promise<string> {
+    const bitmap = await createImageBitmap(blob)
+    const canvas = document.createElement("canvas")
+    canvas.width = bitmap.width
+    canvas.height = bitmap.height
+    const context = canvas.getContext("2d")!
+    context.drawImage(bitmap, 0, 0)
+    const [r, g, b] = context.getImageData(10, 10, 1, 1).data
+    return [r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")
+}
+
+/** Whether a colour read back from a JPEG is close to the one painted. */
+function near(actual: string, expected: string) {
+    const channels = (hex: string) =>
+        [0, 2, 4].map((i) => parseInt(hex.replace("#", "").slice(i, i + 2), 16))
+    const a = channels(actual)
+    return channels(expected).every((v, i) => Math.abs(v - a[i]) <= 12)
 }
 
 async function throughScanovate(canvasElement: HTMLElement) {
@@ -575,6 +893,139 @@ export const HoldingTokenExpired: Story = {
     },
 }
 
+const withPassport = {scanovate: {holding: HOLDING, documentType: "philippinePassport"}}
+
+/** The outlines of where the face and the document go, once the camera shows. */
+async function holdingGuide(canvasElement: HTMLElement) {
+    let guide: SVGSVGElement | null = null
+    await waitFor(
+        () => {
+            guide = canvasElement.querySelector<SVGSVGElement>(".scanovate-holding-guide")
+            expect(guide).not.toBeNull()
+        },
+        {timeout: 5000}
+    )
+    return guide as unknown as SVGSVGElement
+}
+
+function outline(guide: SVGSVGElement, part: "face" | "document") {
+    const shape = guide.querySelector(`.scanovate-holding-guide-${part}`)
+    if (shape === null) throw new Error(`No ${part} outline`)
+    return shape.getBoundingClientRect()
+}
+
+/** The colours of a photo shown over the whole window, at points of the window. */
+async function photoColorsAt(blob: Blob, shown: DOMRect, points: [number, number][]) {
+    const bitmap = await createImageBitmap(blob)
+    const canvas = document.createElement("canvas")
+    canvas.width = bitmap.width
+    canvas.height = bitmap.height
+    const context = canvas.getContext("2d")!
+    context.drawImage(bitmap, 0, 0)
+    const scale = Math.min(shown.width / bitmap.width, shown.height / bitmap.height)
+    const left = shown.left + (shown.width - bitmap.width * scale) / 2
+    const top = shown.top + (shown.height - bitmap.height * scale) / 2
+    return points.flatMap(([x, y]) => {
+        const photoX = Math.round((x - left) / scale)
+        const photoY = Math.round((y - top) / scale)
+        // The point, and the same point of the photo seen in a mirror.
+        return [photoX, bitmap.width - 1 - photoX].map((column) => {
+            const [r, g, b] = context.getImageData(column, photoY, 1, 1).data
+            return [r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")
+        })
+    })
+}
+
+/**
+ * Over the camera, an oval shows where the face goes and, next to it, the
+ * outline of the passport's photo page, about as big as a passport held next
+ * to that face. They stay with either camera, go while the photo is checked,
+ * and are not in the photo that is sent: it is the camera's picture alone.
+ */
+export const HoldingGuide: Story = {
+    ...held(744, 1133),
+    args: {kcContext: withPassport},
+    beforeEach: () => fakeCameraAndUploads(200, true, true, [FRONT_CAMERA, BACK_CAMERA]),
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await throughScanovate(canvasElement)
+        const guide = await holdingGuide(canvasElement)
+        await expect(guide).toHaveAttribute("aria-hidden", "true")
+        await expect(guide.querySelector(".scanovate-holding-guide-document")).toHaveAttribute(
+            "data-shape",
+            "passportPage"
+        )
+        const face = outline(guide, "face")
+        const passport = outline(guide, "document")
+        await expect(passport.left).toBeGreaterThan(face.right)
+        await expect(passport.width / face.width).toBeCloseTo(125 / 150, 1)
+        await expect(passport.height / face.height).toBeCloseTo(88 / 200, 1)
+
+        await userEvent.click(await canvas.findByRole("button", {name: "Switch camera"}))
+        await waitFor(() =>
+            expect(canvasElement.querySelector(".scanovate-window video")).not.toHaveClass(
+                "mirrored"
+            )
+        )
+        // Placed on the screen, not on the picture: the same with the rear camera.
+        const place = ({left, top, width, height}: DOMRect) => [left, top, width, height]
+        await expect(place(outline(await holdingGuide(canvasElement), "face"))).toEqual(place(face))
+
+        motion.moving = false
+        const shown = (await autoPhoto(canvasElement)).getBoundingClientRect()
+        await expect(canvasElement.querySelector(".scanovate-holding-guide")).toBeNull()
+        await userEvent.click(canvas.getByRole("button", {name: "Use this photo"}))
+        await waitFor(() => expect(uploads).toHaveLength(1))
+        const middle = (box: DOMRect) => box.top + box.height / 2
+        const colors = await photoColorsAt(uploads[0].init.body as Blob, shown, [
+            [face.left + 1, middle(face)],
+            [passport.right - 1, middle(passport)],
+        ])
+        for (const color of colors) await expect(near(color, BACK_CAMERA.color)).toBe(true)
+    },
+}
+
+/**
+ * The outlines keep clear of the title, the status, the buttons and the mark
+ * of whose page it is, however the device is held.
+ */
+function holdingGuideHeld(width: number, height: number): Story {
+    return {
+        ...held(width, height),
+        args: {kcContext: withPassport},
+        beforeEach: () => fakeCameraAndUploads(200, true, true, [FRONT_CAMERA, BACK_CAMERA]),
+        play: async ({canvasElement}) => {
+            await expect([window.innerWidth, window.innerHeight]).toEqual([width, height])
+            await throughScanovate(canvasElement)
+            await within(canvasElement).findByRole("button", {name: "Switch camera"})
+            const guide = await holdingGuide(canvasElement)
+            for (const part of ["face", "document"] as const) {
+                const shape = outline(guide, part)
+                await expect(shape.left).toBeGreaterThanOrEqual(0)
+                await expect(shape.top).toBeGreaterThanOrEqual(0)
+                await expect(shape.right).toBeLessThanOrEqual(width)
+                await expect(shape.bottom).toBeLessThanOrEqual(height)
+                for (const selector of [
+                    ".scanovate-window-heading",
+                    ".scanovate-holding-status",
+                    ".scanovate-holding-close",
+                    ".scanovate-camera-switch",
+                    ".auth-fullscreen-brand",
+                ]) {
+                    await expect(
+                        overlaps(shape, box(canvasElement, selector)),
+                        `${part} outline clear of ${selector}`
+                    ).toBe(false)
+                }
+            }
+        },
+    }
+}
+export const HoldingGuideTabletPortrait = holdingGuideHeld(744, 1133)
+export const HoldingGuideTabletLandscape = holdingGuideHeld(1133, 744)
+export const HoldingGuidePhonePortrait = holdingGuideHeld(412, 915)
+export const HoldingGuidePhoneLandscape = holdingGuideHeld(915, 412)
+
 /** Without the camera, the voter gets the camera help. */
 export const HoldingWithoutCamera: Story = {
     args: {kcContext: withHolding},
@@ -585,5 +1036,518 @@ export const HoldingWithoutCamera: Story = {
         await press(canvasElement, FAKE_LIVENESS, "Finish")
         await expect(await heading(canvasElement, "We couldn’t use your camera")).toBeVisible()
         await expect(uploads).toHaveLength(0)
+    },
+}
+
+/** One camera: no switch that leads nowhere. */
+export const HoldingSingleCamera: Story = {
+    args: {kcContext: withHolding},
+    beforeEach: () => fakeCameraAndUploads(),
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await throughScanovate(canvasElement)
+        await expect(await canvas.findByText(/^Hold still: \d$/, {}, {timeout: 5000})).toBeVisible()
+        await expect(canvas.queryByRole("button", {name: "Switch camera"})).toBeNull()
+        await expect(shownMirrored(canvasElement)).toBe(true)
+    },
+}
+
+/**
+ * Styles that undo any transform of the video itself, as a realm's own styles
+ * could, and as Safari on an iPad showed the front camera: the front camera
+ * still shows as a mirror, and the rear one as it sees.
+ */
+export const HoldingMirrorWithRealmStyles: Story = {
+    args: {kcContext: withHolding},
+    beforeEach: () => {
+        const restore = fakeCameraAndUploads(200, true, true, [FRONT_CAMERA, BACK_CAMERA])
+        const style = document.createElement("style")
+        style.textContent = `.sequent-auth .scanovate-holding video {
+                object-fit: contain;
+                visibility: visible;
+                transform: none !important;
+            }`
+        document.head.append(style)
+        return () => {
+            style.remove()
+            restore()
+        }
+    },
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await throughScanovate(canvasElement)
+        await expect(await canvas.findByRole("button", {name: "Switch camera"})).toBeVisible()
+        await waitFor(() => expect(shownMirrored(canvasElement)).toBe(true))
+        await userEvent.click(canvas.getByRole("button", {name: "Switch camera"}))
+        await waitFor(() => expect(shownMirrored(canvasElement)).toBe(false))
+    },
+}
+
+/**
+ * A phone or tablet: the front camera first, as a mirror; the switch turns to
+ * the rear camera, shown as it sees, and back, with one camera on at a time,
+ * and the photo comes from the camera chosen. Done twice: with the cameras'
+ * sides listed (Chrome) and only the open camera's (iOS Safari).
+ */
+function holdingSwitchesBothWays(capabilities: boolean): Story {
+    return {
+        args: {kcContext: withHolding},
+        beforeEach: () =>
+            fakeCameraAndUploads(200, true, true, [FRONT_CAMERA, BACK_CAMERA], capabilities),
+        play: async ({canvasElement}) => {
+            const canvas = within(canvasElement)
+            await throughScanovate(canvasElement)
+            const switchButton = await canvas.findByRole("button", {name: "Switch camera"})
+            await expect(shownMirrored(canvasElement)).toBe(true)
+            // The switch of the document scan, in the same place.
+            await expect(switchButton).toHaveClass("scanovate-camera-switch")
+            await expectSwitchInReach(switchButton)
+
+            await userEvent.click(switchButton)
+            await waitFor(() => expect(shownMirrored(canvasElement)).toBe(false))
+            await expect(liveCameras()).toBe(1)
+            // The step is the same, with nothing lost: still the holding photo.
+            await expect(await heading(canvasElement, "Take a photo holding your ID")).toBeVisible()
+
+            await userEvent.click(canvas.getByRole("button", {name: "Switch camera"}))
+            await waitFor(() => expect(shownMirrored(canvasElement)).toBe(true))
+            await expect(liveCameras()).toBe(1)
+
+            await userEvent.click(canvas.getByRole("button", {name: "Switch camera"}))
+            await waitFor(() => expect(shownMirrored(canvasElement)).toBe(false))
+            // The camera chosen is kept for the next voter on this device.
+            await expect(localStorage.getItem(CameraChoice.Holding)).toBe("rear")
+            motion.moving = false
+            await expect(await autoPhoto(canvasElement)).toBeVisible()
+            // No switch while the voter checks the photo.
+            await expect(canvas.queryByRole("button", {name: "Switch camera"})).toBeNull()
+            await userEvent.click(canvas.getByRole("button", {name: "Use this photo"}))
+            await waitFor(() => expect(submissions).toHaveLength(1))
+            const color = await photoColor(uploads[0].init.body as Blob)
+            await expect(near(color, BACK_CAMERA.color)).toBe(true)
+        },
+    }
+}
+export const HoldingSwitchesCamera: Story = holdingSwitchesBothWays(true)
+
+/**
+ * A tablet whose operator turned to the rear camera for an earlier voter: the
+ * holding photo opens it at once, shown as it sees, and the switch still
+ * leads back to the front camera.
+ */
+export const HoldingStartsWithTheCameraLastChosen: Story = {
+    args: {kcContext: withHolding},
+    beforeEach: () => {
+        const restore = fakeCameraAndUploads(200, true, true, [FRONT_CAMERA, BACK_CAMERA])
+        localStorage.setItem(CameraChoice.Holding, "rear")
+        return () => {
+            localStorage.removeItem(CameraChoice.Holding)
+            restore()
+        }
+    },
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await throughScanovate(canvasElement)
+        const switchButton = await canvas.findByRole("button", {name: "Switch camera"})
+        await expect(shownMirrored(canvasElement)).toBe(false)
+        await expect(liveCameras()).toBe(1)
+
+        await userEvent.click(switchButton)
+        await waitFor(() => expect(shownMirrored(canvasElement)).toBe(true))
+        await expect(localStorage.getItem(CameraChoice.Holding)).toBe("front")
+    },
+}
+export const HoldingSwitchesCameraWithoutListedSides: Story = holdingSwitchesBothWays(false)
+
+/** The photo holding the ID keeps its switch in reach too, however the device is held. */
+function holdingSwitchHeld(width: number, height: number): Story {
+    return {
+        ...held(width, height),
+        args: {kcContext: withHolding},
+        beforeEach: () => fakeCameraAndUploads(200, true, true, [FRONT_CAMERA, BACK_CAMERA]),
+        play: async ({canvasElement}) => {
+            await expect([window.innerWidth, window.innerHeight]).toEqual([width, height])
+            await throughScanovate(canvasElement)
+            await expectSwitchInReach(
+                await within(canvasElement).findByRole("button", {name: "Switch camera"})
+            )
+        },
+    }
+}
+export const HoldingSwitchTabletLandscape = holdingSwitchHeld(1180, 820)
+export const HoldingSwitchTabletPortrait = holdingSwitchHeld(820, 1180)
+export const HoldingSwitchPhoneLandscape = holdingSwitchHeld(844, 390)
+export const HoldingSwitchPhonePortrait = holdingSwitchHeld(390, 844)
+
+/** A computer with an external webcam: the switch goes round its cameras. */
+export const HoldingSwitchesWebcam: Story = {
+    args: {kcContext: withHolding},
+    beforeEach: () =>
+        fakeCameraAndUploads(200, true, true, [
+            {deviceId: "built-in", color: "#0d796a"},
+            {deviceId: "usb", color: "#8a2be2"},
+        ]),
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await throughScanovate(canvasElement)
+        await userEvent.click(await canvas.findByRole("button", {name: "Switch camera"}))
+        await waitFor(() => expect(openedStreams).toHaveLength(2))
+        motion.moving = false
+        await expect(await autoPhoto(canvasElement)).toBeVisible()
+        // A webcam tells no side: it shows as a mirror, like the built-in one.
+        await expect(shownMirrored(canvasElement)).toBe(true)
+        await expect(liveCameras()).toBe(1)
+        await userEvent.click(canvas.getByRole("button", {name: "Use this photo"}))
+        await waitFor(() => expect(submissions).toHaveLength(1))
+        await expect(near(await photoColor(uploads[0].init.body as Blob), "#8a2be2")).toBe(true)
+    },
+}
+
+/** A camera that won't open: the voter is told, and carries on with the one they had. */
+export const HoldingSwitchFails: Story = {
+    args: {kcContext: withHolding},
+    beforeEach: () =>
+        fakeCameraAndUploads(200, true, true, [FRONT_CAMERA, {...BACK_CAMERA, fails: true}]),
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await throughScanovate(canvasElement)
+        await userEvent.click(await canvas.findByRole("button", {name: "Switch camera"}))
+        await expect(await canvas.findByRole("alert", {}, {timeout: 5000})).toHaveTextContent(
+            "The other camera couldn’t be opened. You can carry on with this one."
+        )
+        await expect(shownMirrored(canvasElement)).toBe(true)
+        await expect(liveCameras()).toBe(1)
+        motion.moving = false
+        await expect(await autoPhoto(canvasElement)).toBeVisible()
+        await userEvent.click(canvas.getByRole("button", {name: "Use this photo"}))
+        await waitFor(() => expect(submissions).toHaveLength(1))
+        await expect(near(await photoColor(uploads[0].init.body as Blob), FRONT_CAMERA.color)).toBe(
+            true
+        )
+    },
+}
+
+/** Leaving the step turns the camera off. */
+export const HoldingClosedStopsCamera: Story = {
+    args: {kcContext: withHolding},
+    beforeEach: () => fakeCameraAndUploads(200, true, true, [FRONT_CAMERA, BACK_CAMERA]),
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await throughScanovate(canvasElement)
+        await userEvent.click(await canvas.findByRole("button", {name: "Switch camera"}))
+        await waitFor(() => expect(openedStreams).toHaveLength(2))
+        await userEvent.click(canvas.getByRole("button", {name: "Close"}))
+        await expect(await heading(canvasElement, "The scan was closed")).toBeVisible()
+        await waitFor(() => expect(liveCameras()).toBe(0))
+    },
+}
+
+/**
+ * A camera slow to open: the voter is told the camera is switching, the last
+ * frame of the one left isn't shown, as if the camera had frozen, and no
+ * photo is taken of it.
+ */
+export const HoldingSlowSwitch: Story = {
+    args: {kcContext: withHolding},
+    beforeEach: () =>
+        fakeCameraAndUploads(200, true, true, [FRONT_CAMERA, {...BACK_CAMERA, delayMs: 2500}]),
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await throughScanovate(canvasElement)
+        await userEvent.click(await canvas.findByRole("button", {name: "Switch camera"}))
+        motion.moving = false
+        await expect(await canvas.findByText("Switching camera…")).toBeVisible()
+        await expect(canvasElement.querySelector(".scanovate-window video")).not.toBeVisible()
+        await expect(canvas.getByRole("button", {name: "Switch camera"})).toBeDisabled()
+        await new Promise((resolve) => setTimeout(resolve, 2000))
+        await expect(canvas.queryByRole("img", {name: "Your photo holding your ID"})).toBeNull()
+        await expect(await autoPhoto(canvasElement)).toBeVisible()
+        await userEvent.click(canvas.getByRole("button", {name: "Use this photo"}))
+        await waitFor(() => expect(submissions).toHaveLength(1))
+        await expect(near(await photoColor(uploads[0].init.body as Blob), BACK_CAMERA.color)).toBe(
+            true
+        )
+    },
+}
+
+/** The box of an element on the page. */
+function box(canvasElement: HTMLElement, selector: string) {
+    const element = canvasElement.ownerDocument.querySelector(selector)
+    if (element === null) throw new Error(`No ${selector}`)
+    return element.getBoundingClientRect()
+}
+
+function overlaps(a: DOMRect, b: DOMRect) {
+    return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+}
+
+/** The story in a window of that width, as a tablet or a computer would show it. */
+function atWidth(width: number) {
+    return {
+        globals: {viewport: {value: `width-${width}`, isRotated: false}},
+        parameters: {
+            viewport: {
+                options: {
+                    [`width-${width}`]: {
+                        name: `${width}px`,
+                        styles: {width: `${width}px`, height: "800px"},
+                    },
+                },
+            },
+        },
+    }
+}
+
+/**
+ * Windows wider than 720 px (tablets, computers, phones held sideways) show
+ * the mark in the top left corner, over the camera: the switch sits under it,
+ * where it can be seen. Narrow windows show the mark at the bottom.
+ */
+function holdingSwitchClearOfMark(width: number): Story {
+    return {
+        ...atWidth(width),
+        args: {kcContext: withHolding},
+        beforeEach: () => {
+            expect(window.innerWidth, "Actual browser viewport width").toBe(width)
+            return fakeCameraAndUploads(200, true, true, [FRONT_CAMERA, BACK_CAMERA])
+        },
+        play: async ({canvasElement}) => {
+            const canvas = within(canvasElement)
+            await throughScanovate(canvasElement)
+            const switchButton = await canvas.findByRole("button", {name: "Switch camera"})
+            const mark = box(canvasElement, ".auth-fullscreen-brand")
+            await expect(overlaps(switchButton.getBoundingClientRect(), mark)).toBe(false)
+            await expect(
+                overlaps(
+                    switchButton.getBoundingClientRect(),
+                    box(canvasElement, ".scanovate-window-heading")
+                )
+            ).toBe(false)
+            await userEvent.click(switchButton)
+            await waitFor(() => expect(shownMirrored(canvasElement)).toBe(false))
+        },
+    }
+}
+export const HoldingSwitchClearOfMarkTablet: Story = holdingSwitchClearOfMark(800)
+export const HoldingSwitchClearOfMarkComputer: Story = holdingSwitchClearOfMark(1280)
+export const HoldingSwitchClearOfMarkPhone: Story = holdingSwitchClearOfMark(390)
+
+// A realm's mark over the camera steps, drawn by its login CSS: a seal and
+// three lines that never wrap, much taller and wider than the theme's own,
+// and smaller on narrow windows.
+const REALM_MARK_CSS = `
+.sequent-auth .auth-fullscreen-brand { display: grid; grid-template-columns: auto auto; align-items: center; column-gap: 12px; row-gap: 0; padding: 10px 16px 10px 10px; border-radius: 12px; background: rgba(10, 36, 99, 0.94); }
+.sequent-auth .auth-fullscreen-brand img { display: none; }
+.sequent-auth .auth-fullscreen-brand::before { content: ""; grid-row: 1 / span 3; width: 52px; height: 52px; border-radius: 50%; background: #ffffff; }
+.sequent-auth .auth-fullscreen-brand-context { display: contents; font-size: 0; }
+.sequent-auth .auth-fullscreen-brand-context::before { content: "REPUBLIC OF THE SAMPLE ISLES"; grid-column: 2; grid-row: 1; color: #c9d4f2; font: 700 10px/1.5 Roboto, Arial, sans-serif; letter-spacing: 1.8px; white-space: nowrap; }
+.sequent-auth .auth-fullscreen-brand-context::after { content: "Commission on Elections"; grid-column: 2; grid-row: 2; color: #ffffff; font: 700 17px/1.3 Georgia, "Times New Roman", serif; white-space: nowrap; }
+.sequent-auth .auth-fullscreen-brand::after { content: "Office for Overseas Voting"; grid-column: 2; grid-row: 3; color: #c9d4f2; font: 400 12px/1.5 Roboto, Arial, sans-serif; white-space: nowrap; }
+@media (max-width: 720px) {
+  .sequent-auth { --auth-fullscreen-brand-height: 76px; }
+  .sequent-auth .auth-fullscreen-brand { column-gap: 8px; padding: 6px 12px 6px 6px; }
+  .sequent-auth .auth-fullscreen-brand::before { width: 36px; height: 36px; }
+  .sequent-auth .auth-fullscreen-brand-context::before { font-size: 8px; letter-spacing: 1.2px; }
+  .sequent-auth .auth-fullscreen-brand-context::after { font-size: 13px; }
+  .sequent-auth .auth-fullscreen-brand::after { font-size: 10px; }
+}
+`
+const withRealmMark = {sequent: {loginCustomCss: REALM_MARK_CSS}}
+
+/**
+ * Everything the mark holds is drawn inside it, and all of it in the window.
+ * It is no taller than the realm's three lines: the theme's own text, which
+ * the realm hides, takes no row of the realm's grid.
+ */
+async function expectMarkHoldsItsContent(canvasElement: HTMLElement) {
+    const mark = canvasElement.ownerDocument.querySelector(".auth-fullscreen-brand")!
+    await waitFor(() => {
+        expect(mark.scrollWidth).toBeLessThanOrEqual(mark.clientWidth + 1)
+        expect(mark.scrollHeight).toBeLessThanOrEqual(mark.clientHeight + 1)
+        const outline = mark.getBoundingClientRect()
+        expect(outline.left).toBeGreaterThanOrEqual(0)
+        expect(outline.right).toBeLessThanOrEqual(window.innerWidth)
+        const rows = getComputedStyle(mark).gridTemplateRows.split(" ").map(parseFloat)
+        expect(rows.slice(3).filter((row) => row > 0)).toEqual([])
+    })
+}
+
+/** The colour behind a box's text: seen through, but there. */
+async function expectBackdrop(element: Element) {
+    const alpha = (colour: string) => {
+        const parts = colour.match(/[\d.]+/g)?.map(Number) ?? []
+        return parts.length === 4 ? parts[3] : parts.length === 3 ? 1 : 0
+    }
+    const backdrop = alpha(getComputedStyle(element).backgroundColor)
+    await expect(backdrop).toBeGreaterThanOrEqual(0.5)
+    await expect(backdrop).toBeLessThan(1)
+}
+
+/**
+ * A realm's tall mark, however the device is held: it holds its text, and
+ * the switch, the title and the close button stay clear of it and of each
+ * other, with a backdrop behind the title. The outlines of where the face and
+ * the ID go keep clear of all of them, and of the status.
+ */
+function holdingRealmMarkHeld(width: number, height: number): Story {
+    return {
+        ...held(width, height),
+        args: {kcContext: {...withHolding, ...withRealmMark}},
+        beforeEach: () => fakeCameraAndUploads(200, true, true, [FRONT_CAMERA, BACK_CAMERA]),
+        play: async ({canvasElement}) => {
+            await expect([window.innerWidth, window.innerHeight]).toEqual([width, height])
+            await throughScanovate(canvasElement)
+            const switchButton = await within(canvasElement).findByRole("button", {
+                name: "Switch camera",
+            })
+            await expectSwitchInReach(switchButton)
+            await expectMarkHoldsItsContent(canvasElement)
+            const title = box(canvasElement, ".scanovate-window-heading")
+            const close = box(canvasElement, ".scanovate-holding-close")
+            const mark = box(canvasElement, ".auth-fullscreen-brand")
+            const switchBox = switchButton.getBoundingClientRect()
+            await expect(overlaps(switchBox, mark)).toBe(false)
+            await expect(overlaps(switchBox, title)).toBe(false)
+            await expect(overlaps(switchBox, close)).toBe(false)
+            await expect(overlaps(title, mark)).toBe(false)
+            await expect(overlaps(title, close)).toBe(false)
+            await expect(overlaps(mark, close)).toBe(false)
+            await expect(title.left).toBeGreaterThanOrEqual(0)
+            await expect(title.right).toBeLessThanOrEqual(width)
+            await expectBackdrop(canvasElement.querySelector(".scanovate-window-heading")!)
+            const guide = await holdingGuide(canvasElement)
+            const status = box(canvasElement, ".scanovate-holding-status")
+            for (const part of ["face", "document"] as const) {
+                const shape = outline(guide, part)
+                for (const [name, other] of Object.entries({title, status, close, mark})) {
+                    await expect(
+                        overlaps(shape, other),
+                        `${part} outline clear of the ${name}`
+                    ).toBe(false)
+                }
+                await expect(
+                    overlaps(shape, switchBox),
+                    `${part} outline clear of the switch`
+                ).toBe(false)
+            }
+        },
+    }
+}
+export const HoldingRealmMarkIpadMiniPortrait = holdingRealmMarkHeld(744, 1133)
+export const HoldingRealmMarkIpadMiniLandscape = holdingRealmMarkHeld(1133, 744)
+export const HoldingRealmMarkPhonePortrait = holdingRealmMarkHeld(412, 915)
+export const HoldingRealmMarkPhoneLandscape = holdingRealmMarkHeld(915, 412)
+export const HoldingRealmMarkTabletPortrait = holdingRealmMarkHeld(739, 1184)
+export const HoldingRealmMarkTabletLandscape = holdingRealmMarkHeld(1184, 739)
+
+/** The document scan's switch stays clear of a realm's tall mark too. */
+function documentRealmMarkHeld(width: number, height: number): Story {
+    return {
+        ...held(width, height),
+        args: {kcContext: withRealmMark},
+        beforeEach: DocumentStepOtherCamera.beforeEach,
+        play: async ({canvasElement}) => {
+            await expect([window.innerWidth, window.innerHeight]).toEqual([width, height])
+            await scanovateFrame(canvasElement, FAKE_OCR)
+            const switchButton = await within(canvasElement).findByRole("button", {
+                name: "Use the front camera",
+            })
+            await expectSwitchInReach(switchButton)
+            await expectMarkHoldsItsContent(canvasElement)
+            await expect(
+                overlaps(
+                    switchButton.getBoundingClientRect(),
+                    box(canvasElement, ".auth-fullscreen-brand")
+                )
+            ).toBe(false)
+        },
+    }
+}
+export const DocumentRealmMarkIpadMiniPortrait = documentRealmMarkHeld(744, 1133)
+export const DocumentRealmMarkIpadMiniLandscape = documentRealmMarkHeld(1133, 744)
+export const DocumentRealmMarkTabletPortrait = documentRealmMarkHeld(739, 1184)
+
+/**
+ * The front camera is taken by another app, or doesn't answer: the page opens
+ * the rear one instead of leaving the voter without a camera, and the voter
+ * can switch back once the front one is free.
+ */
+export const HoldingFrontCameraBusy: Story = {
+    args: {kcContext: withHolding},
+    beforeEach: () =>
+        fakeCameraAndUploads(200, true, true, [{...FRONT_CAMERA, fails: true}, BACK_CAMERA]),
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await throughScanovate(canvasElement)
+        await expect(await canvas.findByRole("button", {name: "Switch camera"})).toBeVisible()
+        await expect(shownMirrored(canvasElement)).toBe(false)
+        await expect(liveCameras()).toBe(1)
+        motion.moving = false
+        await expect(await autoPhoto(canvasElement)).toBeVisible()
+        await userEvent.click(canvas.getByRole("button", {name: "Use this photo"}))
+        await waitFor(() => expect(submissions).toHaveLength(1))
+        await expect(near(await photoColor(uploads[0].init.body as Blob), BACK_CAMERA.color)).toBe(
+            true
+        )
+    },
+}
+
+/** Plugs a camera in or out, as the browser tells the page. */
+function plug(cameras: FakeCamera[]) {
+    rig.cameras = cameras
+    navigator.mediaDevices.dispatchEvent(new Event("devicechange"))
+}
+
+/**
+ * The webcam in use is unplugged: the page goes back to the camera that is
+ * left, without leaving the step, and there is nothing to switch to any more.
+ */
+export const HoldingWebcamUnplugged: Story = {
+    args: {kcContext: withHolding},
+    beforeEach: () =>
+        fakeCameraAndUploads(200, true, true, [
+            {deviceId: "built-in", color: "#0d796a"},
+            {deviceId: "usb", color: "#8a2be2"},
+        ]),
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await throughScanovate(canvasElement)
+        await userEvent.click(await canvas.findByRole("button", {name: "Switch camera"}))
+        await waitFor(() => expect(openedStreams).toHaveLength(2))
+        const [usbTrack] = openedStreams[1].getVideoTracks()
+        plug([{deviceId: "built-in", color: "#0d796a"}])
+        usbTrack.stop()
+        usbTrack.dispatchEvent(new Event("ended"))
+        await waitFor(() => expect(openedStreams).toHaveLength(3))
+        await waitFor(() =>
+            expect(canvas.queryByRole("button", {name: "Switch camera"})).toBeNull()
+        )
+        await expect(await heading(canvasElement, "Take a photo holding your ID")).toBeVisible()
+        await expect(liveCameras()).toBe(1)
+        motion.moving = false
+        await expect(await autoPhoto(canvasElement)).toBeVisible()
+        await userEvent.click(canvas.getByRole("button", {name: "Use this photo"}))
+        await waitFor(() => expect(submissions).toHaveLength(1))
+        await expect(near(await photoColor(uploads[0].init.body as Blob), "#0d796a")).toBe(true)
+    },
+}
+
+/** A webcam plugged in during the step brings the switch. */
+export const HoldingWebcamPluggedIn: Story = {
+    args: {kcContext: withHolding},
+    beforeEach: () =>
+        fakeCameraAndUploads(200, true, true, [{deviceId: "built-in", color: "#0d796a"}]),
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await throughScanovate(canvasElement)
+        await expect(await canvas.findByRole("progressbar", {name: "Holding still"})).toBeVisible()
+        await expect(canvas.queryByRole("button", {name: "Switch camera"})).toBeNull()
+        plug([
+            {deviceId: "built-in", color: "#0d796a"},
+            {deviceId: "usb", color: "#8a2be2"},
+        ])
+        await userEvent.click(await canvas.findByRole("button", {name: "Switch camera"}))
+        await waitFor(() => expect(openedStreams).toHaveLength(2))
+        await expect(liveCameras()).toBe(1)
     },
 }

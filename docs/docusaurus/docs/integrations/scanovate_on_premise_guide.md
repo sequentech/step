@@ -713,6 +713,68 @@ preview on desktop whatever
 preview as the camera sees it made it look flipped on laptops
 (v11.0.0-rc.15). `scripts/dev/test_scanovate_ocr_page.py` checks that the dev
 container doesn't replace it.
+
+#### Which camera scans the document
+
+On a phone or tablet Scanovate's document page opens the **rear** camera: it
+looks for a rear camera with autofocus and requires that side, and no setting
+of its configuration chooses another (`kiosk_mode` only turns the requirement
+into a preference). That suits a voter holding their own phone over a
+passport, and not a tablet on a stand that faces the voter.
+
+The capture step therefore offers the other camera itself. When the device
+lists more than one camera, the document step shows the switch button of the
+photo holding the document, in the same corner (top left) and named **Use the
+front camera** (*Use the rear camera* once the front one is chosen); it stays
+there however the device is held (see
+[Choosing the camera](#choosing-the-camera)). The choice opens Scanovate's page again, since that page opens its
+camera once, and is kept in the browser's storage for the site
+(`sequent.scanovate.documentCamera`), so a tablet set to its front camera
+stays so for every voter after that. The face check opens the camera
+Scanovate's page chooses, and the photo holding the document has its own
+switch (see [Choosing the camera](#choosing-the-camera)).
+
+A realm whose voters enroll at such a tablet starts with the front camera
+instead: the authenticator's `document-camera` setting, `REAR` by default and
+`FRONT` for this. It decides only where a device starts: a choice made on the
+device, and kept in its storage, wins over it, so a tablet whose front camera
+turns out too soft for documents can still be set to its rear one. A laptop
+or desktop is not affected, as Scanovate's page asks for no side there.
+
+How it is done, and its limits:
+
+- Scanovate's page is embedded from the login page's own origin
+  (`liveness-url` under the same host as Keycloak), which lets the login page
+  reach its window. It changes what that page asks the browser for when it
+  opens the camera (`keycloak-ui`, `login/scanovate/camera.ts`): a request
+  that names a side gets the front one, as a preference, and no longer
+  requires the rear camera the page picked. For the front camera it also
+  shows that camera as a mirror, and zooms an ultra wide one in (see below).
+  Nothing else of Scanovate's page is copied or changed. **With Scanovate's
+  pages on another origin the browser allows none of it, and the choice isn't
+  offered.**
+- It follows what `version_3.9.0_bec7df8_295` asks the browser for, and how
+  it shows the camera: the video in a box of its own (`div.video-container`,
+  which has no transform), with the canvas of the photo and the frame of the
+  document beside it. A later version of the page that opens its camera
+  differently would leave the choice without effect (the rear camera opens),
+  not break the scan. Check it on a tablet with each new OCR image.
+- Each change of camera opens the page again, in the same frame, which starts
+  a new Scanovate session with the same token, of which a token allows a few.
+- On a phone or tablet Scanovate's page shows its camera unmirrored (`mobile`
+  in `sequent_video.json`). The front camera the login page chose is shown as
+  a mirror, as a selfie camera is: only what is shown, whose frames, sent to
+  the service, stay as the camera gives them. The rear camera shows what it
+  sees. The mirror is on the box the video is in, from the first frame: a
+  transform of the video itself, which Safari on an iPad drops once the camera
+  plays, is set aside, the page's own `mirror_view` with it, and the box's
+  other parts, such as the frame the document goes in, are turned back where
+  they were. Scanovate's page only gets attributes and a style of the login
+  page's: nothing is added to it or moved in it. A video with no box of its
+  own is mirrored itself.
+- A front camera usually has a lower resolution and a fixed focus. Scanovate
+  advises a rear camera for documents: expect more failed scans, and don't
+  relax the document checks to make up for it.
 ### Document Liveness
 
 Environment variables, as in Scanovate's onboarding guide:
@@ -777,6 +839,121 @@ over** is offered, which posts `action=retry` for new tokens without using up
 an attempt. None of these messages carries a verdict: Keycloak only reads the
 results the services post to it.
 
+### Choosing the camera
+
+Each step's camera is opened by whichever page owns the step:
+
+| Step | Opened by | Camera | Switch |
+| --- | --- | --- | --- |
+| Scan your ID | OCR's own page (in the iframe) | The rear camera on phones and tablets, or the front one once chosen on the device | **Use the front camera** / **Use the rear camera**: see [Which camera scans the document](#which-camera-scans-the-document) |
+| Check your face | Liveness Plus's own page (in the iframe) | Scanovate's choice | None: see below |
+| Photo holding the ID | Our capture page (`scanovate/HoldingCamera.tsx`) | The front camera first (`HOLDING_CAMERA` in `scanovate/cameraSession.ts`) | Yes, whenever the browser gives more than one camera |
+
+The document scan and the holding photo show the same switch button, in the
+same place: top left, across from the close button, and under the Sequent mark
+where that corner shows it (windows wider than 720 px). It is placed in the
+window, over the camera, and keeps its place when the device is turned.
+
+On the holding photo, the switch appears only when the browser lists more than one camera the page can
+open, whatever the device or browser, without looking at the user agent: a
+phone or tablet in Chrome or Safari, or a computer with an external webcam.
+With a single camera, or before the voter allows the camera, there's no
+button. A camera that tells its side (all phones and tablets) turns to the
+other side, so the browser picks that side's main camera; cameras that tell
+none (most webcams) are taken in turn. Only one camera is on at a time: each
+switch stops the camera it leaves before opening the next, which phones
+need. While it switches, the page says so instead of showing the stopped
+camera's last frame. Switching keeps the step and everything done before it,
+and starts the holding time again with the new image. If the other camera
+won't open, the page says so and opens the one the voter had; if none opens,
+it shows the camera problem, whose **Try again** opens the step again.
+
+An allowed camera has 10 seconds to open (`OPEN_TIMEOUT_MS`); one that answers
+later is turned off. While the browser asks the voter for the camera there is
+no limit: the time starts once it is allowed, where the browser tells (the
+Permissions API). If the side asked for doesn't answer in time, its main
+camera isn't asked again by id. If the step's first camera doesn't open
+(taken by another app, or not answering), the page opens another one, the
+other side first, rather than leaving the voter without a camera; the switch
+then lets them go back. The front camera,
+and a webcam, show as a mirror; the rear camera shows what it sees. The photo
+itself is never mirrored. The side is what the browser tells of the open
+camera: its settings, then its capabilities, then its name ("Front Camera",
+"camera2 1, facing front"). The mirror is on the box around the video, not on
+the video itself, which Safari on an iPad mini showed unmirrored.
+
+An ultra wide front camera, as an iPad with Center Stage has, opens in Safari
+at its whole field, where the voter at a stand is small. Where the browser
+names the camera so ("Front Ultra Wide Camera") and lets the page zoom it, it
+is zoomed in to 2× (`NORMAL_FIELD_ZOOM`), about the field of a phone's front
+camera, for the photo holding the document and for the document scan alike:
+the preview and the photo show the same. Any other camera keeps its field.
+
+The face check's camera is zoomed in the same way. Liveness Plus opens it by
+itself, and how it does is left as it is (see below): the login page finds
+the camera in the video the page shows, inside the page's own elements too
+where they are open (open shadow roots), and asks it for the zoom once
+(`keepFrameField`). Where it can't find the video, the face check keeps the
+whole field, as before.
+
+The OCR and Liveness Plus pages are Scanovate's, served from their images, and
+open the camera themselves inside the iframe. Their configuration
+(`video_config`, `ui_theme`, texts, URL parameters) has no setting to choose
+or switch the camera, and their pages show no switch; `allow="camera"` on the
+iframe only lets the page use a camera, it doesn't choose one. The document
+step's choice works by changing, from the same origin, what OCR's page asks
+the browser for (see the section linked above): it isn't a Scanovate setting.
+
+The face check has no choice, and gets none that way. Liveness Plus runs
+injection attack detection (IAD), which checks that its frames come from a
+real camera and not a tampered browser: changing that page's camera request
+from outside is the kind of tampering it exists to catch, and could make
+genuine voters fail or weaken the check. A camera choice for the face check
+has to come from Scanovate, as a supported setting (a `video_config` key or a
+page URL parameter for the side or the device) or a switch in their page,
+that keeps IAD's checks as they are. Until then, a tablet that opens its rear
+camera for the face check can't be corrected from our page. Only the zoom of
+the camera it opened is set, as any page may set it for a camera it shows.
+
+#### The document page after the device is turned
+
+OCR's page fits its camera, and the frame that shows where to put the
+document, to its window when the camera starts and again 50 ms after each
+resize of the window. A tablet that is turned changes the window first, and
+its camera gives the image the other way round a moment later: the page can
+be left with a layout made of the old sizes, the camera as a small column in
+the middle of a wide window or wider than a narrow one.
+
+The login page therefore asks OCR's page to lay itself out again, by sending
+its window the `resize` event the browser sends, 300 ms and 1 s after the
+login page's window changes size or orientation, and 100 ms after the
+camera's image changes shape (`scanovate/layout.ts`). Nothing of OCR's page
+is changed, and it needs the page to be served from the login page's origin.
+The face check's page is not sent anything.
+
+#### How often the browser asks for the camera
+
+Chrome remembers the voter's answer for the site: it asks once. Safari (iPhone
+and iPad) remembers it for the frame that asked, so three steps that each
+open the camera from a place of their own make it ask three times. Two things
+are done about it, and one is a setting of the device:
+
+- The face check opens in the frame of the document scan, in place of the
+  page that finished (no step is added to the browser's Back), when both
+  pages are served from the login page's own origin, as this deployment does.
+  The photo holding the document is opened by the login page itself, which is
+  another frame: Safari asks once more there. A retry after a problem opens a
+  new frame. The camera switch of the document scan opens the page again in
+  the same frame, so Safari doesn't ask again for it.
+- Safari asks again after the page is loaded again, whatever the frame.
+- Safari lists all the cameras only to the frame that was allowed one, so the
+  login page counts the cameras in Scanovate's frame too before it offers the
+  switch of the document scan.
+- A tablet set up for enrollment can stop Safari from asking at all: in
+  **Settings → Apps → Safari → Camera**, choose **Allow** (or, for this site
+  only, the page menu in the address bar → **Website Settings → Camera →
+  Allow**).
+
 ### Token verification and callbacks
 
 Both services call Keycloak, server to server, with the secret in the query
@@ -838,15 +1015,20 @@ screenshots and the frames. See
 rules read: the same fields as before, such as `/document_number`,
 `/first_name_english`, `/issuing_country_code` and `/date_of_birth`.
 
-The passport reader returns the names of the MRZ: `last_name_english` is the
-primary identifier and `first_name_english` every given name, the middle name
-included (`JUAN<CARLOS<SANTOS` gives `JUAN CARLOS SANTOS`). There is no middle
-name field. Store `first_name_english` in `firstName` and no `middleName`: the
-registry lookup then compares the passport's given names with the voter's first
-and middle name joined (see
-[Approvals](../02-election_managers/02-reference/02-election-event/14-election_management_election-event_approvals.md#what-we-compare)),
-so a voter with a middle name in the registry is matched, and one whose middle
-name differs isn't.
+The passport reader returns the names of the MRZ, and nothing of the visual
+zone: `last_name_english` is the primary identifier and `first_name_english`
+the given names (`JUAN<CARLOS` gives `JUAN CARLOS`). There is no middle name
+field, and the service can't extract one: a Philippine passport prints the
+middle name (the mother's maiden surname) only in the visual zone, while other
+issuers write every given name in the MRZ (`JUAN<CARLOS<SANTOS`). Store
+`first_name_english` in `firstName` and no `middleName`: the registry lookup
+then compares the passport's given names with the voter's first name, alone or
+joined with the middle name (see
+[Approvals](../02-election_managers/02-reference/02-election-event/14-election_management_election-event_approvals.md#what-we-compare)).
+A voter with a middle name in the registry is matched by either form, and given
+names with another middle name aren't. The middle name itself isn't checked
+when the passport leaves it out: registry voters who differ only in it both
+match, and the enrollment goes to manual review.
 
 The service reads the MRZ in the OCR-B typeface. With the `passport` type,
 `template_matching_valid` and `document_in_frame_valid` are always `true`: they

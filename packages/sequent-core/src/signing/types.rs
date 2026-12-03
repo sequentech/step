@@ -38,13 +38,26 @@ signing_enum! {
         GenerateReports,
         TransmitResults,
         ApproveVoter,
+        AuthorizeManualVerification,
         ApproveConfiguration,
+        /// Changing the Protected actions settings themselves: a rule, and
+        /// who can sign it (sequentech/meta#15516). Always needs at least
+        /// one signature; see [`super::settings_gate`].
+        ChangeSigningRules,
         #[serde(rename = "key-ceremony")]
         #[strum(serialize = "key-ceremony")]
         ConfirmCustodyProof,
         #[serde(rename = "tally-key")]
         #[strum(serialize = "tally-key")]
         ContributeCustodyProof,
+        /// Design Publish: approves a generated publication's ballots as the
+        /// signed design, before the keys ceremony, not for voting. Signed
+        /// by those who sign Publish (`sign-approve-configuration`) under
+        /// Publish's rule ([`SigningAction::rule_action`]), but as its own
+        /// action over its own subject, so its signatures never authorize a
+        /// Publish. Last, so a permission names `approve-configuration`
+        /// first.
+        PublishDesign,
     }
 }
 
@@ -107,8 +120,14 @@ impl SigningAction {
                 Permissions::SIGN_TRANSMIT_RESULTS
             }
             SigningAction::ApproveVoter => Permissions::SIGN_APPROVE_VOTER,
+            SigningAction::AuthorizeManualVerification => {
+                Permissions::SIGN_AUTHORIZE_MANUAL_VERIFICATION
+            }
             SigningAction::ApproveConfiguration => {
                 Permissions::SIGN_APPROVE_CONFIGURATION
+            }
+            SigningAction::ChangeSigningRules => {
+                Permissions::SIGN_CHANGE_SIGNING_RULES
             }
             SigningAction::ConfirmCustodyProof => {
                 Permissions::SIGN_KEY_CEREMONY
@@ -116,29 +135,48 @@ impl SigningAction {
             SigningAction::ContributeCustodyProof => {
                 Permissions::SIGN_TALLY_KEY
             }
+            // The same signers as Publish.
+            SigningAction::PublishDesign => {
+                Permissions::SIGN_APPROVE_CONFIGURATION
+            }
+        }
+    }
+
+    /// The action whose rule (requirement, signatures, requester signing,
+    /// expiry) this one applies. Only Design Publish has another's: it
+    /// applies Publish's, and has no rule of its own.
+    pub fn rule_action(&self) -> SigningAction {
+        match self {
+            SigningAction::PublishDesign => SigningAction::ApproveConfiguration,
+            other => *other,
         }
     }
 
     pub fn scope(&self) -> SigningScope {
         match self {
+            SigningAction::ChangeSigningRules => SigningScope::Event,
             SigningAction::OpenVoting
             | SigningAction::CloseVoting
             | SigningAction::GenerateReports
-            | SigningAction::ApproveVoter => SigningScope::Post,
+            | SigningAction::ApproveVoter
+            | SigningAction::AuthorizeManualVerification => SigningScope::Post,
             // A Post's initialization may go country by country
             // (initialization scope POST_AND_COUNTRY): such a request
             // carries the country, a whole-Post one doesn't.
             SigningAction::InitializeVoting
             | SigningAction::GenerateElectionReturns
             | SigningAction::TransmitResults => SigningScope::PostAndCountry,
-            SigningAction::ApproveConfiguration => SigningScope::Event,
+            SigningAction::ApproveConfiguration
+            | SigningAction::PublishDesign => SigningScope::Event,
             SigningAction::ConfirmCustodyProof
             | SigningAction::ContributeCustodyProof => SigningScope::Trustee,
         }
     }
 
+    /// `Gate` for the trustee steps and for the settings gate, whose
+    /// route applies the signed change itself, in its own transaction.
     pub fn mode(&self) -> ExecutionMode {
-        if self.is_trustee() {
+        if self.is_trustee() || *self == SigningAction::ChangeSigningRules {
             ExecutionMode::Gate
         } else {
             ExecutionMode::Deferred
@@ -161,6 +199,9 @@ impl SigningAction {
 
     pub fn group(&self) -> SigningActionGroup {
         match self {
+            SigningAction::ChangeSigningRules => {
+                SigningActionGroup::ConfigurationAndKeys
+            }
             SigningAction::InitializeVoting
             | SigningAction::OpenVoting
             | SigningAction::CloseVoting => SigningActionGroup::Voting,
@@ -169,8 +210,12 @@ impl SigningAction {
             | SigningAction::TransmitResults => {
                 SigningActionGroup::ResultsAndReports
             }
-            SigningAction::ApproveVoter => SigningActionGroup::Enrollment,
+            SigningAction::ApproveVoter
+            | SigningAction::AuthorizeManualVerification => {
+                SigningActionGroup::Enrollment
+            }
             SigningAction::ApproveConfiguration
+            | SigningAction::PublishDesign
             | SigningAction::ConfirmCustodyProof
             | SigningAction::ContributeCustodyProof => {
                 SigningActionGroup::ConfigurationAndKeys
@@ -260,6 +305,16 @@ signing_enum! {
 }
 
 signing_enum! {
+    /// Whether a member's server-held key signs (`signing_member_key.status`).
+    /// A disabled key signs nothing more, and the waiting requests that count
+    /// its signatures end.
+    pub enum MemberKeyStatus {
+        Active,
+        Disabled,
+    }
+}
+
+signing_enum! {
     /// How a staff certificate was registered (`staff_certificate.registration`).
     pub enum StaffCertificateRegistration {
         FirstUse,
@@ -286,6 +341,13 @@ signing_enum! {
         #[serde(rename = "ecdsa-p256-sha256")]
         #[strum(serialize = "ecdsa-p256-sha256")]
         EcdsaP256Sha256,
+        /// RSASSA-PSS exactly as format-2 configuration packages use it:
+        /// SHA-256, MGF1 with SHA-256, a 32-byte salt, a 2048–4096-bit key.
+        /// Only configuration-package approvals use it; the platform's own
+        /// signing tables accept the two above (their CHECK refuses this).
+        #[serde(rename = "rsa-pss-sha256")]
+        #[strum(serialize = "rsa-pss-sha256")]
+        RsaPssSha256,
     }
 }
 
@@ -357,8 +419,8 @@ pub struct CertificateCheckResult {
 /// [`SigningRule::requester_signing_effective`], which apply the trustee
 /// override.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SigningRule {
-    pub action: SigningAction,
+pub struct SigningRule<Action = SigningAction> {
+    pub action: Action,
     pub requirement: SigningRequirement,
     /// How many different people must sign, as configured.
     pub signatures: u16,
@@ -409,12 +471,25 @@ pub const MAX_SIGNATURES: u16 = 100;
 pub const MAX_EXPIRES_MINUTES: u32 = 525_600;
 
 impl SigningRule {
+    /// The rule of an action nobody configured. Design Publish is always
+    /// read through [`SigningAction::rule_action`], so it gets Publish's.
     pub fn default_for(action: SigningAction) -> Self {
+        // The settings gate is on until someone signs a stronger rule: one
+        // signature, which its requester may give.
+        let gate = action == SigningAction::ChangeSigningRules;
         SigningRule {
             action,
-            requirement: SigningRequirement::NotRequired,
+            requirement: if gate {
+                SigningRequirement::Required
+            } else {
+                SigningRequirement::NotRequired
+            },
             signatures: 1,
-            requester_signing: RequesterSigning::NotAllowed,
+            requester_signing: if gate {
+                RequesterSigning::Allowed
+            } else {
+                RequesterSigning::NotAllowed
+            },
             expires_minutes: Some(DEFAULT_EXPIRES_MINUTES),
             revision: 0,
         }
@@ -591,8 +666,13 @@ impl TransmitResultsSubject {
 }
 
 signing_enum! {
+    /// What a person decides about an enrollment application. Both
+    /// decisions are the one protected action [`SigningAction::ApproveVoter`]
+    /// (its id is kept for the requests and signatures already made), with
+    /// the same Post, signers and threshold.
     pub enum ApplicationDecision {
         Approve,
+        Reject,
     }
 }
 
@@ -601,6 +681,14 @@ pub struct ApproveVoterSubject {
     pub application_id: String,
     pub applicant_registry_id: String,
     pub decision: ApplicationDecision,
+    /// Why the application is rejected; only a rejection carries it, so an
+    /// approval's subject reads as it always did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rejection_reason: Option<String>,
+    /// The rejection's message to the applicant; only a rejection carries
+    /// it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rejection_message: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

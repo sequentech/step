@@ -26,13 +26,15 @@ const eventPath = `/tenant/${IDS.tenant}/event/${IDS.event}`
 const ballotId = "5c".repeat(32)
 // Changes the first character only, as the journeys do.
 const otherBallotId = `0${ballotId.slice(1)}`
-const mismatchError = "Does’t match the decoded ballot ID"
+const mismatchError = "Doesn’t match the decoded Ballot ID"
+const shortBallotId = "QR9T-1M51"
 
 const verified = (
     style: IBallotStyle = ballotStyle(),
     decoded: IDecodedVoteContest[] = firstCandidateChosen(style)
 ): IConfirmationBallot => ({
     ballot_hash: ballotId,
+    ballot_id: ballotId,
     election_config: style,
     decoded_questions: decoded,
 })
@@ -86,7 +88,7 @@ describe("comparing ballot IDs", () => {
         expect(screen.getAllByText(ballotId)).toHaveLength(2)
         expect(screen.queryByText(mismatchError)).not.toBeInTheDocument()
         expect(selectionsHeading()).toBeVisible()
-        expect(screen.getByText("Council representative")).toBeVisible()
+        expect(screen.getAllByText("Council representative")[0]).toBeVisible()
         expect(screen.getByText("Alice Example", {exact: true})).toBeVisible()
         expect(screen.queryByText("Bob Example", {exact: true})).not.toBeInTheDocument()
     })
@@ -102,6 +104,46 @@ describe("comparing ballot IDs", () => {
     })
 })
 
+describe("comparing short ballot IDs", () => {
+    const signed = (): IConfirmationBallot => ({...verified(), ballot_id: shortBallotId})
+
+    it("shows the short Ballot ID as the decoded one, never the long hash", () => {
+        renderConfirmation(signed(), shortBallotId)
+
+        expect(screen.getAllByText(shortBallotId)).toHaveLength(2)
+        expect(screen.queryByText(ballotId)).not.toBeInTheDocument()
+        expect(screen.queryByText(mismatchError)).not.toBeInTheDocument()
+        expect(selectionsHeading()).toBeVisible()
+    })
+
+    it.each(["qr9t1m51", " QR9T 1M51 ", "qr9t-lm5l"])(
+        "matches the short Ballot ID however it is typed: %p",
+        (typed) => {
+            renderConfirmation(signed(), typed)
+
+            expect(screen.queryByText(mismatchError)).not.toBeInTheDocument()
+            expect(selectionsHeading()).toBeVisible()
+        }
+    )
+
+    it("still matches the long ballot hash that earlier releases showed", () => {
+        renderConfirmation(signed(), ballotId)
+
+        expect(screen.queryByText(mismatchError)).not.toBeInTheDocument()
+        expect(selectionsHeading()).toBeVisible()
+    })
+
+    it.each(["QR9T-1M52", otherBallotId, "QR9T"])(
+        "flags %p, which is not this ballot's",
+        (typed) => {
+            renderConfirmation(signed(), typed)
+
+            expect(screen.getByText(mismatchError)).toBeVisible()
+            expect(selectionsHeading()).not.toBeInTheDocument()
+        }
+    )
+})
+
 describe("decoded selections", () => {
     it("lists every contest of a multi-contest ballot in the published contest order", () => {
         const style = ballotStyle(true)
@@ -109,8 +151,8 @@ describe("decoded selections", () => {
 
         const alice = screen.getByText("Alice Example", {exact: true})
         const charlie = screen.getByText("Charlie Example", {exact: true})
-        expect(screen.getByText("Council representative")).toBeVisible()
-        expect(screen.getByText("School representative")).toBeVisible()
+        expect(screen.getAllByText("Council representative")[0]).toBeVisible()
+        expect(screen.getAllByText("School representative")[0]).toBeVisible()
         expect(alice.compareDocumentPosition(charlie) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
             Node.DOCUMENT_POSITION_FOLLOWING
         )
@@ -134,7 +176,7 @@ describe("decoded selections", () => {
         renderConfirmation(verified(style, firstCandidateChosen(ballotStyle())), ballotId)
 
         expect(screen.getByText("Alice Example", {exact: true})).toBeVisible()
-        expect(screen.getByText("Board of trustees")).toBeVisible()
+        expect(screen.getAllByText("Board of trustees")[0]).toBeVisible()
         expect(screen.getByRole("alert")).toHaveTextContent(
             "This contest was decided by acclamation."
         )
@@ -165,7 +207,8 @@ describe("decoded selections", () => {
     // is an ordinary blank vote (docs: 07-decline-to-vote, 09-blank-ballots).
     it.each([
         {...blank, encryption: MULTIPLE_CONTESTS, label: "Blank ballot"},
-        {...declined, encryption: MULTIPLE_CONTESTS, label: "Declined to vote"},
+        // The review screen's wording, which the verifier now draws with.
+        {...declined, encryption: MULTIPLE_CONTESTS, label: "Decline to vote"},
         {...blank, encryption: SINGLE_CONTEST, label: "Blank Vote"},
         {...declined, encryption: SINGLE_CONTEST, label: "Blank Vote"},
     ])(
@@ -214,8 +257,8 @@ describe("leaving the confirmation step", () => {
 it("explains both ballot IDs and the selections in help dialogs", async () => {
     renderConfirmation(verified(), ballotId)
     for (const [label, title] of [
-        ["Decoded Ballot Id", "Information: Decoded Ballot Id"],
-        ["The Ballot Id you provided", "Information: The Ballot Id you provided"],
+        ["Decoded Ballot ID", "Information: Decoded Ballot ID"],
+        ["The Ballot ID you provided", "Information: The Ballot ID you provided"],
         ["Verify your ballot selections", "Information: Verify your ballot selections"],
     ]) {
         // Each help button sits at the end of the row it explains.

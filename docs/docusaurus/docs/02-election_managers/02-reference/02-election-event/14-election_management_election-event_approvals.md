@@ -41,13 +41,14 @@ Each row shows:
 
 | Column | What it shows |
 |---|---|
-| Voter | The name and email on the enrollment |
+| Voter | The name and email on the enrollment, and the support reference the voter was given |
 | What happened | Which details differ from the registry, or that the voter typed their details by hand; for a decided enrollment, who decided it |
 | Post | The area of the enrollment, or the Post the voter named |
 | When | How long the enrollment has been waiting, and the day it was sent |
 | Status | Needs review, Approved or Rejected |
 
-- **Search** finds enrollments by any text the voter gave: name, email or ID number.
+- **Search** finds enrollments by any text the voter gave (name, email or ID number) or by the
+  support reference the voter was given.
 - **Status** switches between the enrollments that need review and those already approved or
   rejected. **Add filter** filters by verification, IDs or any voter attribute.
 - **Columns** shows more columns (verification, verified by, IDs and every voter attribute) and
@@ -79,12 +80,19 @@ The review has three steps:
    data, no matching voter, already approved, or other with your own message) and shows the message
    the voter will get. Neither can be undone.
 
-An approved enrollment opens with how it was decided and its details. A rejected enrollment can
+An approved enrollment opens with how it was decided and its details, and names the voter it
+enrolled: select the voter to open the **Voters** tab filtered to them. A rejected enrollment can
 still be approved with the same steps.
+
+The page shows the enrollment's support reference, the code the voter is given when their
+enrollment needs review. Each step of an enrollment's approval (the request, its signatures, the
+completed approval and its result) is in the election event's **Logs** with the enrollment's ID and
+support reference, and in the voter's **User's Logs**.
 
 The registry comparison on this page ignores capital letters, accents and hyphens in the same way
 the rules do, and compares first and middle name together for a driver's license, a seafarer's
-book and a passport read by the scanner.
+book and a passport read by the scanner. A passport that doesn't give the middle name is matched
+by the first name alone.
 
 ## Approval matrix
 
@@ -97,9 +105,13 @@ The voter details that are compared with the registry voter, for example first n
 last name, date of birth and embassy. Names ignore capital letters, accents and hyphens. For a
 driver's license and a seafarer's book, first and middle name are compared together: the first name
 carries the result and the middle name has none of its own. So are those of a passport read by the
-scanner: its machine-readable zone has a single field for the given names, the middle name included,
-and they are compared with the registry voter's first and middle name joined. A passport enrollment
-with a middle name of its own, typed apart, compares the two apart.
+scanner, which reads the single given names field of its machine-readable zone. A Philippine
+passport prints the middle name only above that zone, so the scanner doesn't read it; other
+passports write every given name there. The given names of a passport therefore match the registry
+voter's first name, alone or joined with the middle name: `JUAN CARLOS` and `JUAN CARLOS SANTOS`
+both match the voter Juan Carlos, middle name Santos, and `JUAN CARLOS REYES` doesn't. Two registry
+voters who differ only in the middle name both match such a passport, and the enrollment goes to a
+person. A passport enrollment with a middle name of its own, typed apart, compares the two apart.
 
 Select a detail to stop or start comparing it, and **Compare another detail** to add any other
 voter attribute. Conditions on a detail that is no longer compared are removed from the rules.
@@ -130,7 +142,11 @@ A rule decides one of:
 | Reject | Rejected | Required |
 
 What the voter is told is one of: No matching voter, Already approved, Missing data, Identity not
-verified and Other. The rule editor shows the message the voter sees for each.
+verified, Details differ and Other. The rule editor shows the message the voter sees for each.
+Details differ is only for rules that send the enrollment to a person, and is meant for a voter
+found with some details that differ: the voter is told that an election officer will review the
+enrollment, and the last enrollment page and the pending email and SMS list the details that
+differ.
 
 An enrollment the rules approve is still rejected, as Email used by another voter, when another
 voter of the election event already has its email: each email can belong to one voter only. The
@@ -283,10 +299,12 @@ version 1 of the new election event. Earlier versions are not exported.
 ## Enrollments that match no voter
 
 An enrollment that matches **no voter of the registry** is decided by the approval matrix like any
-other, and its built-in rules reject it. An election event's realm can send it to review instead,
-whatever the matrix decides, with the `no-matching-voter-policy` setting of its census lookup
-(`lookup-and-update-user`) set to `PENDING_APPROVAL`: it then waits in the queue with the reason
-*no matching voter*. The COMELEC template does this. See
+other, and its built-in rules reject it. The `no-matching-voter-policy` setting of the census
+lookup (`lookup-and-update-user`) is `REJECT` by default: the rejection stands and the applicant
+gets the rejection notice. The COMELEC template keeps `REJECT`, because COMELEC's validation matrix
+(Annex B) requires such an applicant to be disapproved automatically, with notice. A deployment that
+wants these enrollments reviewed sets it to `PENDING_APPROVAL`: they then wait in the queue with the
+reason *no matching voter*. See
 [Scanovate Identity Verification](../../../integrations/scanovate_identity_verification_guide.md#after-the-identity-verification).
 
 A voter who isn't in the registry yet has to be added to it before the enrollment can be approved;

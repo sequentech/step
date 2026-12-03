@@ -5,19 +5,22 @@
 import {
     COMPLETE_DELIVERY,
     PACKAGE_PERMISSIONS,
+    PACKAGE_SECTIONS,
     changeLines,
+    hasPortableReplacement,
     isFinished,
     lastLogLine,
     mayApply,
     mayApplyPackages,
     readApplication,
+    readRefusedPreview,
     recalledSubmission,
     rememberSubmission,
     safeText,
     sectionsToChange,
     shaMatches,
 } from "./configurationPackage"
-import {record} from "./configurationPackage.fixture"
+import {record, refusedPreview} from "./configurationPackage.fixture"
 
 describe("reading the platform's application record", () => {
     it("is null until the task has one", () => {
@@ -67,6 +70,39 @@ describe("reading the platform's application record", () => {
             submissions: ["task-earlier"],
         })
         expect(refused.sections[1].earlierApplied).toBe(false)
+    })
+})
+
+describe("reading a refused preview for display only", () => {
+    const followed = {taskId: "task-a", mode: "preview"} as const
+    const refused = {
+        id: followed.taskId,
+        execution_status: "FAILED",
+        annotations: refusedPreview(["Unknown role"], {missingTrustees: true, missingCensus: true}),
+    }
+    it("reads blockers with missing sections and census from the current FAILED/refused preview", () => {
+        expect(readRefusedPreview(refused, followed)).toEqual({
+            blockers: ["tenant-configuration: Unknown role"],
+            missingSections: ["trustees"],
+            censusMissing: true,
+        })
+    })
+    it("does not invent a reason for an underspecified refusal", () => {
+        expect(readRefusedPreview({...refused, annotations: refusedPreview([])}, followed)).toEqual(
+            {blockers: [], missingSections: [], censusMissing: false}
+        )
+    })
+    it.each([
+        ["a different row", {id: "other"}],
+        ["an unfinished row", {execution_status: "IN_PROGRESS"}],
+        ["a contradictory success row", {execution_status: "SUCCESS"}],
+        ["a refused apply", {annotations: record("refused")}],
+        ["an unsettled outcome", {annotations: record("unknown")}],
+    ])("does not classify %s as a refused preview", (_, update) => {
+        expect(readRefusedPreview({...refused, ...update}, followed)).toBeNull()
+    })
+    it("does not classify an apply submission as a refused preview", () => {
+        expect(readRefusedPreview(refused, {...followed, mode: "apply"})).toBeNull()
     })
 })
 
@@ -134,7 +170,8 @@ describe("records as the platform serializes them", () => {
     it("reads every outcome", () => {
         for (const name of ["applied", "previewed", "refused", "failed", "unknown", "submitting"]) {
             expect(read(name).outcome).toBe(name === "submitting" ? "running" : name)
-            expect(read(name).sections).toHaveLength(6)
+            expect(read(name).sections).toHaveLength(8)
+            expect(states(name)).toContainEqual(["messaging-accounts", "not-included", undefined])
         }
     })
 
@@ -146,15 +183,25 @@ describe("records as the platform serializes them", () => {
                 "role-permissions",
                 "admin-accounts",
                 "trustees",
+                "message-templates",
+                "messaging-accounts",
                 "election-event",
-            ].map((section) => [section, "applied", expect.stringMatching(/^task-/)])
+            ].map((section) =>
+                section === "messaging-accounts"
+                    ? [section, "not-included", undefined]
+                    : [section, "applied", expect.stringMatching(/^task-/)]
+            )
         )
         expect(read("applied").sections[0].submissions).toEqual(["task-TenantConfiguration"])
     })
 
     it("takes the task_id inside a failed, unknown or submitting status", () => {
         expect(states("failed")[3]).toEqual(["admin-accounts", "failed", "task-AdminAccounts"])
-        expect(states("unknown")[5]).toEqual(["election-event", "unknown", "task-ElectionEvent"])
+        expect(states("unknown")).toContainEqual([
+            "election-event",
+            "unknown",
+            "task-ElectionEvent",
+        ])
         expect(read("submitting").sections.find((s) => s.state === "submitting")?.taskId).toBe(
             "task-TenantConfiguration"
         )
@@ -163,7 +210,11 @@ describe("records as the platform serializes them", () => {
     it("reads a refusal's blocker and keeps a previewed run applicable", () => {
         expect(read("refused").blockers).toEqual(["role-permissions: unknown role"])
         expect(read("previewed").blockers).toEqual([])
-        expect(read("previewed").sections.every((s) => s.preview?.needsApply)).toBe(true)
+        expect(
+            read("previewed")
+                .sections.filter((s) => s.section !== "messaging-accounts")
+                .every((s) => s.preview?.needsApply)
+        ).toBe(true)
     })
 
     it("reads nested members with their container and disposition", () => {
@@ -269,6 +320,17 @@ describe("proposed changes", () => {
         expect(changeLines([{electionEventId: "e1", action: "import", censusSize: 80}])).toEqual([
             "e1 · import · census: 80",
         ])
+        expect(
+            changeLines([
+                {electionEventId: "e1", action: "import", externalId: "ov-2028", role: "official"},
+                {
+                    electionEventId: "e2",
+                    action: "import",
+                    externalId: "ov-2028-tfl",
+                    role: "final-test",
+                },
+            ])
+        ).toEqual(["e1 / ov-2028 · import", "e2 / ov-2028-tfl · import"])
         expect(changeLines({files: ["tenant_platform-t1.json"]})).toEqual([
             "files: tenant_platform-t1.json",
         ])
@@ -295,5 +357,55 @@ describe("platform text", () => {
         expect(safeText(`bad secret ${"Ab9".repeat(20)} here`)).toBe("bad secret [redacted] here")
         expect(safeText("x ".repeat(400)).length).toBeLessThanOrEqual(301)
         expect(safeText("import failed")).toBe("import failed")
+    })
+})
+
+describe("portable messaging preview", () => {
+    it("recognizes the messaging section without requiring it for legacy deliveries", () => {
+        expect(PACKAGE_SECTIONS).toContain("messaging-accounts")
+        expect(COMPLETE_DELIVERY.sections).not.toContain("messaging-accounts")
+    })
+
+    it("shows portable account actions and omits unrelated payload fields", () => {
+        expect(
+            changeLines([
+                {
+                    reference: "package:ses",
+                    action: "create",
+                    channel: "EMAIL",
+                    provider: "AWS_SES",
+                    secret: "not-for-display",
+                },
+                {reference: "package:sns", action: "reuse", channel: "SMS", provider: "AWS_SNS"},
+            ])
+        ).toEqual(["package:ses · create · EMAIL · AWS_SES", "package:sns · reuse · SMS · AWS_SNS"])
+    })
+
+    it("shows a typed portable replacement and never displays account IDs or keys", () => {
+        const change = {
+            reference: "package:sns",
+            action: "replace",
+            channel: "SMS",
+            provider: "AWS_SNS",
+            accountId: "private-id",
+            secret: "not-for-display",
+        }
+        expect(hasPortableReplacement([change])).toBe(true)
+        expect(hasPortableReplacement([{...change, action: "reuse"}])).toBe(false)
+        expect(hasPortableReplacement([{...change, reference: "not-a-portable-ref"}])).toBe(false)
+        expect(changeLines([change], "Localized replacement")).toEqual([
+            "package:sns · Localized replacement · SMS · AWS_SNS",
+        ])
+    })
+
+    it("distinguishes a linked account from an enabled OTP or notice", () => {
+        expect(
+            changeLines({
+                pendingMessaging: [
+                    {channel: "EMAIL", purposes: ["OTP", "NOTICE", "INTERNAL"]},
+                    {channel: "SMS", purposes: []},
+                ],
+            })
+        ).toEqual(["EMAIL: OTP, NOTICE disabled pending provider verification"])
     })
 })

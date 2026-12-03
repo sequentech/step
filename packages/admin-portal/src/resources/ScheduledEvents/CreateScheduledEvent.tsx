@@ -101,6 +101,7 @@ interface CreateEventProps {
     setIsOpenDrawer: (state: boolean) => void
     isEditEvent?: boolean
     selectedEventId?: string
+    fixedProcessor?: EventProcessors.END_LOCKDOWN_PERIOD
     getElectionName: (scheduledEvent: Sequent_Backend_Scheduled_Event) => string
 }
 
@@ -147,15 +148,6 @@ export const targetsElection = (eventProcessor: EventProcessors): boolean => {
             return false
     }
 }
-
-/** Whether a scheduled event of this type must target one election (otherwise it may be event-wide). */
-export const requiresElection = (eventProcessor: EventProcessors): boolean =>
-    targetsElection(eventProcessor) &&
-    ![
-        EventProcessors.START_VOTING_PERIOD,
-        EventProcessors.END_VOTING_PERIOD,
-        EventProcessors.START_ENROLLMENT_PERIOD,
-    ].includes(eventProcessor)
 
 /** Opening and closing voting: the transitions with a predicted outcome (design §5c). */
 export const isVotingTransition = (eventProcessor: string | null | undefined): boolean =>
@@ -208,6 +200,7 @@ const CreateEvent: FC<CreateEventProps> = ({
     setIsOpenDrawer,
     isEditEvent,
     selectedEventId,
+    fixedProcessor,
     getElectionName,
 }) => {
     const {t} = useTranslation()
@@ -268,7 +261,7 @@ const CreateEvent: FC<CreateEventProps> = ({
         isEditEvent
             ? ((selectedEvent?.event_processor as EventProcessors | null) ??
                   EventProcessors.START_VOTING_PERIOD)
-            : EventProcessors.START_VOTING_PERIOD
+            : (fixedProcessor ?? EventProcessors.START_VOTING_PERIOD)
     )
     useEffect(() => {
         if (!isEditEvent || !selectedEvent) return
@@ -335,8 +328,11 @@ const CreateEvent: FC<CreateEventProps> = ({
                 variables,
             })
             setIsLoading(false)
-            if (data?.manage_election_dates?.error_msg || errors) {
-                notify(t("eventsScreen.messages.createError"), {type: "error"})
+            const refusal = data?.manage_election_dates?.error_msg
+            if (refusal || errors) {
+                notify((fixedProcessor && refusal) || t("eventsScreen.messages.createError"), {
+                    type: "error",
+                })
             } else {
                 setIsOpenDrawer(false)
                 refresh()
@@ -412,7 +408,7 @@ const CreateEvent: FC<CreateEventProps> = ({
                         label={String(t("eventsScreen.eventType.label"))}
                         value={eventType}
                         onChange={(e: any) => setEventType(e.target.value)}
-                        disabled={isEditEvent || isLoading}
+                        disabled={!!fixedProcessor || isEditEvent || isLoading}
                     >
                         {Object.values(EventProcessors).map((processor) => (
                             <MenuItem key={processor} value={processor}>
@@ -431,7 +427,8 @@ const CreateEvent: FC<CreateEventProps> = ({
                     ) : (
                         targetsElection(eventType) && (
                             <SelectElection
-                                isRequired={requiresElection(eventType)}
+                                // Without one, it applies to every election of the event.
+                                isRequired={false}
                                 tenantId={tenantId}
                                 electionEventId={electionEventId}
                                 label={String(t("eventsScreen.election.label"))}

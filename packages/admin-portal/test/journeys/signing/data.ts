@@ -302,6 +302,8 @@ export class SigningRequestState {
     panel(viewer: string | undefined): ISigningPanelData & Record<string, unknown> {
         const {spec} = this
         return {
+            // These journeys exercise the hosted P12 path. Do not imply a mode when the wire omits it.
+            operational_signing_mode: "legacy-p12",
             request: this.request,
             rule: {
                 action: spec.action as ISigningRequest["action"],
@@ -764,7 +766,7 @@ export function sealRecord(
             username: approval.person.username,
             display_name: displayName(approval.person),
             signed_at: approval.signedAt,
-            certificate_fingerprint: approval.fingerprint,
+            certificate_sha256: approval.fingerprint,
             certificate_subject: approval.subject,
             certificate_cn: approval.commonName,
         })),

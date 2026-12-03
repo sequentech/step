@@ -26,7 +26,7 @@ use crate::services::keycloak::{read_realm_config_from_s3, require_enrollment_wi
 use crate::services::reports::template_renderer::EReportEncryption;
 use crate::services::reports_vault::get_report_key_pair;
 use crate::services::tasks_execution::update_fail;
-use crate::tasks::insert_election_event::CreateElectionEventInput;
+use crate::tasks::insert_election_event::{normalized_external_id, CreateElectionEventInput};
 use crate::types::documents::ETallyDocuments;
 use ::keycloak::types::{
     ComponentExportRepresentation, Composites, GroupRepresentation,
@@ -48,6 +48,7 @@ use sequent_core::ballot::PeriodDates;
 use sequent_core::ballot::VotingPeriodDates;
 use sequent_core::ballot::VotingStatus;
 use sequent_core::ballot::{AllowTallyStatus, LanguageDetectionPolicy};
+use sequent_core::election_config::design::DesignDigestAlgorithm;
 use sequent_core::serialization::deserialize_with_path::deserialize_str;
 use sequent_core::serialization::deserialize_with_path::deserialize_value;
 use sequent_core::services::connection;
@@ -126,7 +127,7 @@ use sequent_core::types::keycloak::{
     CERTIFICATES_IDP_ALIAS, DEFAULT_IVR_SERVICE_CLIENT_ID, IVR_VOTING_CLIENT_ID,
 };
 use sequent_core::types::scheduled_event::*;
-use sequent_core::util::temp_path::{generate_temp_file, get_file_size};
+use sequent_core::util::temp_path::get_file_size;
 // The bundle schema now lives in sequent_core::election_config, so that the tools
 // which write an import describe it the same way this importer reads it.
 // Re-exported because windmill refers to it by this path throughout.
@@ -170,9 +171,19 @@ pub async fn ensure_election_audit_boards(
             .map(|id| get_election_board(tenant_id, id, &slug)),
     );
     for identity in identities {
-        let existing = client.has_board(&identity).await?;
         client.create_board(&identity).await?;
-        if !existing && !dont_auto_generate_keys {
+        // Keys are made for any board that has none, also an existing board
+        // whose earlier creation failed: a keyless board is repaired, never
+        // left to be skipped.
+        if !dont_auto_generate_keys
+            && !crate::services::electoral_log_board::board_has_key(
+                hasura_transaction,
+                tenant_id,
+                election_event_id,
+                &identity,
+            )
+            .await?
+        {
             create_protocol_manager_keys(
                 hasura_transaction,
                 tenant_id,
@@ -1143,6 +1154,38 @@ pub async fn ensure_new_election_event(
     Ok(())
 }
 
+/// The election event a create request stores, before its vote privacy is
+/// configured. A blank external ID is stored as none, so it can be set later.
+fn new_election_event(object: &CreateElectionEventInput, election_event_id: &str) -> ElectionEvent {
+    ElectionEvent {
+        id: election_event_id.to_string(),
+        tenant_id: object.tenant_id.clone(),
+        description: object.description.clone(),
+        public_key: object.public_key.clone(),
+        status: object.status.clone(),
+        created_at: None,
+        updated_at: None,
+        labels: object.labels.clone(),
+        annotations: object.annotations.clone(),
+        presentation: object.presentation.clone(),
+        bulletin_board_reference: object.bulletin_board_reference.clone(),
+        is_archived: object.is_archived.unwrap_or(false),
+        voting_channels: object.voting_channels.clone(),
+        user_boards: object.user_boards.clone(),
+        encryption_protocol: object
+            .encryption_protocol
+            .clone()
+            .unwrap_or("WBRAID".to_string()),
+        is_audit: object.is_audit.clone(),
+        audit_election_event_id: object.audit_election_event_id.clone(),
+        statistics: Some(json!({
+            "num_emails_sent": 0,
+            "num_sms_sent": 0
+        })),
+        external_id: normalized_external_id(object.external_id.as_deref()),
+    }
+}
+
 #[instrument(skip(hasura_transaction), err)]
 pub async fn insert_election_event_db(
     hasura_transaction: &Transaction<'_>,
@@ -1171,33 +1214,7 @@ pub async fn insert_election_event_db(
         return Ok(());
     }
 
-    let mut new_election_input = ElectionEvent {
-        id: election_event_id.clone(),
-        tenant_id: object.tenant_id.clone(),
-        description: object.description.clone(),
-        public_key: object.public_key.clone(),
-        status: object.status.clone(),
-        created_at: None,
-        updated_at: None,
-        labels: object.labels.clone(),
-        annotations: object.annotations.clone(),
-        presentation: object.presentation.clone(),
-        bulletin_board_reference: object.bulletin_board_reference.clone(),
-        is_archived: object.is_archived.unwrap_or(false),
-        voting_channels: object.voting_channels.clone(),
-        user_boards: object.user_boards.clone(),
-        encryption_protocol: object
-            .encryption_protocol
-            .clone()
-            .unwrap_or("WBRAID".to_string()),
-        is_audit: object.is_audit.clone(),
-        audit_election_event_id: object.audit_election_event_id.clone(),
-        statistics: Some(json!({
-            "num_emails_sent": 0,
-            "num_sms_sent": 0
-        })),
-        external_id: None,
-    };
+    let mut new_election_input = new_election_event(object, &election_event_id);
 
     crate::services::vote_privacy::configure_new_event(&mut new_election_input)?;
     insert_election_event(&hasura_transaction, &new_election_input).await?;
@@ -1412,6 +1429,29 @@ pub async fn get_document(
     String,
     Option<Box<VerifiedPackage>>,
 )> {
+    get_document_with_package_snapshot(
+        hasura_transaction,
+        object,
+        election_event_id,
+        None,
+        configuration_package::PackageMember::Standalone,
+    )
+    .await
+}
+
+#[instrument(err, skip_all)]
+async fn get_document_with_package_snapshot(
+    hasura_transaction: &Transaction<'_>,
+    object: ImportElectionEventBody,
+    _election_event_id: Option<String>,
+    package_snapshot: Option<&[u8]>,
+    member: configuration_package::PackageMember,
+) -> Result<(
+    NamedTempFile,
+    Document,
+    String,
+    Option<Box<VerifiedPackage>>,
+)> {
     let document = postgres::document::get_document(
         hasura_transaction,
         &object.tenant_id,
@@ -1424,9 +1464,16 @@ pub async fn get_document(
         &object.document_id
     ))?;
 
-    let mut temp_file = documents::get_document_as_temp_file(&object.tenant_id, &document)
-        .await
-        .map_err(|err| anyhow!("Error trying to get document as temporary file {err}"))?;
+    let mut temp_file = if let Some(bytes) = package_snapshot {
+        let mut file = NamedTempFile::new()?;
+        file.write_all(bytes)?;
+        file.as_file_mut().rewind()?;
+        file
+    } else {
+        documents::get_document_as_temp_file(&object.tenant_id, &document)
+            .await
+            .map_err(|err| anyhow!("Error trying to get document as temporary file {err}"))?
+    };
 
     let document_type = document
         .clone()
@@ -1441,9 +1488,13 @@ pub async fn get_document(
 
     // Before anything in the file is read: a signed configuration package is
     // verified and replaced by its importable archive.
-    let (temp_file, package) =
-        configuration_package::admit_document(hasura_transaction, &object.tenant_id, temp_file)
-            .await?;
+    let (temp_file, package) = configuration_package::admit_document_as(
+        hasura_transaction,
+        &object.tenant_id,
+        temp_file,
+        member,
+    )
+    .await?;
 
     Ok((temp_file, document, document_type, package))
 }
@@ -1545,15 +1596,20 @@ async fn read_election_event_schema(
         event!(Level::WARN, "election event import: {warning}");
         warnings.push(warning);
     }
-    let original_data: ImportElectionEventSchema = deserialize_str(data_str).map_err(|err| {
-        let message = err.to_string();
-        reject(
-            "election event file",
-            import_problems::not_a_bundle(&message),
-        )
-        .context(message)
-    })?;
+    let mut original_data: ImportElectionEventSchema =
+        deserialize_str(data_str).map_err(|err| {
+            let message = err.to_string();
+            reject(
+                "election event file",
+                import_problems::not_a_bundle(&message),
+            )
+            .context(message)
+        })?;
     check_bundle(&original_data)?;
+    for warning in drop_masked_scanovate_settings(&mut original_data) {
+        event!(Level::WARN, "election event import: {warning}");
+        warnings.push(warning);
+    }
     reject_masked_integration_secrets(&original_data)?;
     let (schema, replacement_map) =
         replace_ids(data_str, &original_data, event_id, tenant_id.clone())?;
@@ -1579,12 +1635,32 @@ fn version_warning(imported_version: &str, current_version: &str) -> Result<Opti
     }
 }
 
+/// Leaves out the Scanovate settings, other than the secret, that arrive as
+/// Keycloak's export placeholder, and says which.
+///
+/// Keycloak masks a secret and also every setting the exporting server's
+/// authenticator does not declare, so those settings had no effect there and
+/// their values are not in the file. Installed as text they break the
+/// authenticator (a masked `page-languages` stopped every capture); left out,
+/// this server's defaults apply. The Scanovate settings of the imported realm
+/// are taken from this data after the IDs are rewritten
+/// (`restore_remapped_integration_secrets`), so it is the one place to do it.
+fn drop_masked_scanovate_settings(data: &mut ImportElectionEventSchema) -> Vec<Problem> {
+    let Some(realm) = data.keycloak_event_realm.as_mut() else {
+        return Vec::new();
+    };
+    sequent_core::election_config::scanovate::drop_masked_settings(realm)
+        .iter()
+        .map(|(config, keys)| import_problems::masked_scanovate_settings(config, keys))
+        .collect()
+}
+
 /// Refuses a bundle whose realm would install Keycloak's export placeholder
 /// as a Scanovate `liveness-secret`.
 ///
 /// An export made without integration secrets carries `**********` in their
 /// place, and Keycloak stores an imported realm's authenticator settings as
-/// given. Nothing is stripped or taken from elsewhere: the operator exports
+/// given. The secret is not stripped or taken from elsewhere: the operator exports
 /// the event again with integration secrets included. Names configurations,
 /// never values. Shared provider configurations are refused too: their settings
 /// cannot be preserved as opaque Scanovate data during ID remapping.
@@ -1646,6 +1722,51 @@ fn import_tenancy(document: &str, tenant_id: &str) -> Result<super::realm_channe
     })
 }
 
+/// The event's labels with `display_name_suffix` set, keeping every other
+/// label. Labels that are not an object are replaced.
+pub fn labeled_with_display_suffix(labels: Option<Value>, suffix: &str) -> Value {
+    let mut labels = match labels {
+        Some(Value::Object(map)) => map,
+        _ => serde_json::Map::new(),
+    };
+    labels.insert(
+        DISPLAY_NAME_SUFFIX_LABEL.to_string(),
+        Value::String(suffix.to_string()),
+    );
+    Value::Object(labels)
+}
+
+/// The event label the Admin Portal appends to the event's name.
+pub const DISPLAY_NAME_SUFFIX_LABEL: &str = "display_name_suffix";
+
+/// The event label holding, per interface language, the suffix the Admin
+/// Portal appends to a companion event's alias.
+pub const LOCALIZED_DISPLAY_NAME_SUFFIX_LABEL: &str = "display_name_suffix_i18n";
+
+/// The event's labels with `display_name_suffix_i18n` set to `suffixes`,
+/// keeping every other label. Setting the same suffixes again gives the same
+/// labels, so a repeated import never changes them. Labels that are not an
+/// object are replaced.
+pub fn labeled_with_localized_display_suffixes(
+    labels: Option<Value>,
+    suffixes: &std::collections::BTreeMap<String, String>,
+) -> Value {
+    let mut labels = match labels {
+        Some(Value::Object(map)) => map,
+        _ => serde_json::Map::new(),
+    };
+    labels.insert(
+        LOCALIZED_DISPLAY_NAME_SUFFIX_LABEL.to_string(),
+        Value::Object(
+            suffixes
+                .iter()
+                .map(|(language, suffix)| (language.clone(), Value::String(suffix.clone())))
+                .collect(),
+        ),
+    );
+    Value::Object(labels)
+}
+
 #[instrument(err, skip_all)]
 pub async fn process_election_event_file(
     hasura_transaction: &Transaction<'_>,
@@ -1655,6 +1776,11 @@ pub async fn process_election_event_file(
     election_event_id: String,
     tenant_id: String,
     is_importing_keys: bool,
+    design_algorithm: DesignDigestAlgorithm,
+    package_messaging: Option<&super::configuration_package_messaging::PackageMessaging>,
+    stored_external_id: Option<String>,
+    display_name_suffix: Option<String>,
+    localized_display_suffixes: std::collections::BTreeMap<String, String>,
 ) -> Result<(
     ImportElectionEventSchema,
     HashMap<String, String>,
@@ -1682,6 +1808,26 @@ pub async fn process_election_event_file(
         .collect();
 
     data.election_event.public_key = None;
+    if let Some(external_id) = stored_external_id {
+        data.election_event.external_id = Some(external_id.clone());
+        // A companion's display name: the suffix its signed declaration
+        // carries (ERT), kept in the event's labels, which no ballot style
+        // and so no signed design digest reads. Never in its presentation.
+        if let Some(suffix) = display_name_suffix {
+            data.election_event.labels = Some(labeled_with_display_suffix(
+                data.election_event.labels.take(),
+                &suffix,
+            ));
+        }
+        // And its localized suffixes (FTL and ERT, en and tl), derived from
+        // its role, in the labels for the same reason.
+        if !localized_display_suffixes.is_empty() {
+            data.election_event.labels = Some(labeled_with_localized_display_suffixes(
+                data.election_event.labels.take(),
+                &localized_display_suffixes,
+            ));
+        }
+    }
     data.election_event.statistics = Some(
         serde_json::to_value(ElectionEventStatistics::default())
             .with_context(|| "Error serializing election event statistics")?,
@@ -1765,6 +1911,54 @@ pub async fn process_election_event_file(
     .await?;
 
     ensure_new_election_event(hasura_transaction, &election_event_id).await?;
+
+    // This is a server-owned projection, not replacement bytes for the
+    // signed event. Apply receipt validation runs under the import's own
+    // transaction; old UUID accounts never enter the portable-only path.
+    let resolved_ids = HashMap::new();
+    let mut messaging_readiness = crate::services::messaging::config::ProviderReadiness::REQUIRED;
+    let config_replacements = if let Some(portable) = package_messaging {
+        let config = data
+            .messaging_config
+            .as_ref()
+            .context("The signed event has no messaging references for its declared accounts")?;
+        let prepared = portable
+            .import_event(
+                hasura_transaction,
+                Uuid::parse_str(&tenant_id).context("Error parsing the tenant id")?,
+                config,
+                &replacement_map,
+                &election_ids,
+            )
+            .await?;
+        if !prepared.pending.is_empty() {
+            notes.push(super::configuration_package_messaging::pending_note(
+                &prepared.pending,
+            ));
+        }
+        data.messaging_config = Some(prepared.config);
+        messaging_readiness = prepared.readiness;
+        &resolved_ids
+    } else {
+        &replacement_map
+    };
+
+    if design_algorithm == DesignDigestAlgorithm::V2 {
+        if let Some(config) = data.messaging_config.as_ref() {
+            // Refuse bad or out-of-tenant bindings before external writes.
+            // The actual save still enforces all ordinary checks.
+            crate::services::messaging::config::preflight_import_event_messaging_config(
+                hasura_transaction,
+                &Uuid::parse_str(&tenant_id).context("Error parsing the tenant id")?,
+                &election_ids,
+                config,
+                config_replacements,
+                object.messaging_config_permission,
+                &messaging_readiness,
+            )
+            .await?;
+        }
+    }
 
     upsert_keycloak_realm(
         tenant_id.as_str(),
@@ -1918,8 +2112,9 @@ pub async fn process_election_event_file(
             &Uuid::parse_str(&election_event_id)
                 .with_context(|| "Error parsing the election event id")?,
             config,
-            &replacement_map,
+            config_replacements,
             object.messaging_config_permission,
+            &messaging_readiness,
         )
         .await
         .with_context(|| "Error importing the messaging configuration")?;
@@ -1937,6 +2132,11 @@ pub async fn process_election_event_file(
                 .with_context(|| "Error publishing the messaging channels to the event's realm")?;
             }
             ImportOutcome::NotImported(reason) => {
+                // V2 omits these settings from the *ballot* digest, not
+                // from package validation. Refuse a signed V2 import that
+                // cannot store its declared settings in the target tenant,
+                // rather than proceeding with an unconfigured event.
+                ensure!(design_algorithm == DesignDigestAlgorithm::V1, "{reason}");
                 warn!(%tenant_id, %election_event_id, "{reason}");
                 notes.push(reason);
             }
@@ -2070,7 +2270,7 @@ async fn process_voters_file(
     may_write_secret_attributes: bool,
     secret_write_initiator: Option<&ElectoralLogAdminContext>,
     privileges: ImportUsersPrivileges,
-) -> Result<()> {
+) -> Result<super::import_users::ImportedUsersSummary> {
     let separator = if file_name.ends_with(".tsv") {
         b'\t'
     } else {
@@ -2089,9 +2289,26 @@ async fn process_voters_file(
         privileges,
     )
     .await
-    .map_err(|err| anyhow!("Error importing users file: {err}"))?;
+    .map_err(|err| anyhow!("Error importing users file: {err}"))
+}
 
-    Ok(())
+/// The certified receipt of a census imported from a package member.
+pub fn package_census_receipt(
+    document_id: &str,
+    file_name: &str,
+    sha256: String,
+    declared_sha256: Option<String>,
+    counts_by_area: std::collections::BTreeMap<String, u64>,
+) -> sequent_core::types::voter_import::VotersImportedEvidence {
+    sequent_core::types::voter_import::VotersImportedEvidence {
+        import_id: String::new(),
+        document_id: document_id.to_string(),
+        file_name: file_name.to_string(),
+        sha256,
+        declared_sha256,
+        counts_by_area,
+        imported_at: chrono::Utc::now().to_rfc3339(),
+    }
 }
 
 #[instrument(err, skip_all)]
@@ -2304,27 +2521,39 @@ pub fn replace_ids_in_filename(
         .into_owned()
 }
 
-#[instrument(err, skip(hasura_transaction, temp_file_path, replacement_map))]
+fn stage_import_asset(
+    file_name: &str,
+    data: &mut impl Read,
+) -> Result<(NamedTempFile, &'static str)> {
+    let extension = Path::new(file_name)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .context("Imported asset is missing its file extension")?;
+
+    // Archive members can have long names. Use the original only for metadata
+    // and let tempfile choose a short, unique filesystem name.
+    let mut temp_file =
+        NamedTempFile::new().context("Failed to create temporary file for imported asset")?;
+    io::copy(data, &mut temp_file).context("Failed to copy imported asset to temporary file")?;
+
+    Ok((temp_file, get_mime_types(extension)[0]))
+}
+
+#[instrument(err, skip(hasura_transaction, data, replacement_map))]
 pub async fn process_s3_file(
     hasura_transaction: &Transaction<'_>,
-    temp_file_path: &NamedTempFile,
+    data: &mut impl Read,
     file_name: &str,
     election_event_id: Option<String>,
     tenant_id: String,
     replacement_map: HashMap<String, String>,
     is_public: bool,
 ) -> Result<()> {
-    let file_path_string = temp_file_path.path().to_string_lossy().to_string();
+    let (temp_file, document_type) = stage_import_asset(file_name, data)?;
+    let file_path_string = temp_file.path().to_string_lossy().to_string();
 
     let file_size = get_file_size(file_path_string.as_str())
         .with_context(|| format!("Error obtaining file size for {}", file_path_string))?;
-
-    let file_suffix = Path::new(&file_path_string)
-        .extension()
-        .ok_or(anyhow!("Empty extension"))?
-        .to_str()
-        .ok_or(anyhow!("Empty file suffix"))?;
-    let document_type = get_mime_types(file_suffix)[0];
 
     let document_uuid = extract_document_uuid(file_name)
         .await
@@ -2548,21 +2777,68 @@ pub async fn process_document(
     object: ImportElectionEventBody,
     election_event_id: String,
     tenant_id: String,
+    package_snapshot: Option<&[u8]>,
+    package_messaging: Option<&super::configuration_package_messaging::PackageMessaging>,
+    member: configuration_package::PackageMember,
 ) -> Result<ImportedElectionEvent> {
     let importer = object.importer.clone();
-    let (mut temp_file_path, document, document_type, package) = get_document(
-        hasura_transaction,
-        object.clone(),
-        Some(election_event_id.clone()),
-    )
-    .await
-    .map_err(|err| {
-        let message = format!("Failed to get document: {err}");
-        err.context(message)
-    })?;
+    let package_document_id = object.document_id.clone();
+    let verified_cast_key =
+        crate::services::cast_vote_seal::verified_publication::selected(&tenant_id)?;
+    if verified_cast_key {
+        anyhow::ensure!(
+            object.tenant_id == tenant_id,
+            "The verified cast vote receiver does not match the import destination"
+        );
+    }
+    let (mut temp_file_path, document, document_type, package) =
+        get_document_with_package_snapshot(
+            hasura_transaction,
+            object.clone(),
+            Some(election_event_id.clone()),
+            package_snapshot,
+            member,
+        )
+        .await
+        .map_err(|err| {
+            let message = format!("Failed to get document: {err}");
+            err.context(message)
+        })?;
+    let stored_external_id = package
+        .as_deref()
+        .map(|verified| member.stored_external_id(&verified.manifest))
+        .transpose()
+        .map_err(|problem| reject("configuration package", problem))?
+        .flatten();
+    let display_name_suffix = package.as_deref().and_then(|verified| {
+        configuration_package::display_name_suffix(member, &verified.manifest)
+    });
+    let localized_display_suffixes = if package.is_some() {
+        configuration_package::localized_display_name_suffixes(member)
+    } else {
+        Default::default()
+    };
     let file_sha256 = crate::services::task_audit::file_sha256(temp_file_path.as_file_mut())?;
     let declared_sha256 =
         configuration_package::typed_checksum(object.sha256.clone(), package.as_ref());
+    if verified_cast_key {
+        anyhow::ensure!(
+            package
+                .as_deref()
+                .is_some_and(sequent_core::election_config::webauthn_package::is_browser_verified),
+            "This receiver provisions cast vote keys only from a verified security-key package"
+        );
+    }
+    let design_algorithm = package
+        .as_ref()
+        .map(|verified| verified.manifest.content.ballot_design_digest_algorithm)
+        .unwrap_or_default();
+
+    ensure!(
+        package_messaging.is_none()
+            || (package.is_some() && design_algorithm == DesignDigestAlgorithm::V2),
+        "portable messaging requires the same verified V2 package at event import"
+    );
 
     let (zip_entries, spooled_entries, file_election_event_schema) =
         get_zip_entries(temp_file_path, &document_type).await?;
@@ -2602,6 +2878,11 @@ pub async fn process_document(
         election_event_id.clone(),
         tenant_id.clone(),
         is_importing_keys,
+        design_algorithm,
+        package_messaging,
+        stored_external_id,
+        display_name_suffix,
+        localized_display_suffixes,
     )
     .await
     .map_err(|err| {
@@ -2631,6 +2912,12 @@ pub async fn process_document(
         (None, Some(_)) => bail!("The export has the electoral-log records but not their manifest"),
     };
 
+    // The census member the ERT companion's signed declaration names, if any.
+    let declared_ert_census: Option<String> = package
+        .as_deref()
+        .and_then(|verified| configuration_package::declared_ert_census(&verified.manifest))
+        .map(str::to_string);
+    let mut census_imported = false;
     let mut publication_entries = Vec::new();
     // Zip file processing
     if document_type == "application/ezip" || matches_mime("zip", &document_type) {
@@ -2669,15 +2956,26 @@ pub async fn process_document(
                 .context("Failed to import activity logs")?;
             }
 
-            // The census rule the configuration package contract shares.
-            if sequent_core::election_config::package_contract::is_census_member(&file_name) {
+            // Each member reads only its own census: the official one for the
+            // official event and its final test, the signed ERT census member
+            // for the ERT event. Never the other's.
+            if configuration_package::is_census_for(
+                member,
+                file_name,
+                declared_ert_census.as_deref(),
+            ) {
+                census_imported = true;
                 let mut temp_file = NamedTempFile::new()
                     .context("Failed to create activity logs temporary file")?;
                 io::copy(&mut cursor, &mut temp_file)
                     .context("Failed to copy contents of activity logs to temporary file")?;
                 temp_file.as_file_mut().rewind()?;
+                let computed_sha256 =
+                    crate::services::task_audit::file_sha256(temp_file.as_file_mut())?;
+                temp_file.as_file_mut().rewind()?;
 
-                process_voters_file(
+                // Keycloak commits inside, before it returns.
+                let summary = process_voters_file(
                     &hasura_transaction,
                     &temp_file,
                     &file_name,
@@ -2690,6 +2988,49 @@ pub async fn process_document(
                 )
                 .await
                 .context("Failed to import voters")?;
+
+                // The ERT event's rehearsal-only census receipt: what the
+                // read-only Official vs ERT rehearsal may read as its own
+                // census, bound in the signed statement to this event, its
+                // class, the exact package and the roster read. Strict
+                // production readiness never reads it, so the official event
+                // and its final test still need their independent certified
+                // import; no package receipt is written for them.
+                if member
+                    == configuration_package::PackageMember::Companion(
+                        sequent_core::election_config::companion::CompanionRole::Rehearsal,
+                    )
+                {
+                    if let Some(verified) = package.as_deref() {
+                        let declared_sha256 = configuration_package::declared_census_sha256(
+                            member,
+                            &verified.manifest,
+                            file_name,
+                        );
+                        let scope = crate::services::readiness::rehearsal_receipt_scope(
+                            &election_event_schema.election_event.id,
+                            &verified.manifest_sha256,
+                            file_name,
+                            declared_sha256.as_deref().unwrap_or_default(),
+                        );
+                        crate::postgres::voter_import::stage_voter_import_receipt(
+                            hasura_transaction,
+                            &election_event_schema.tenant_id.to_string(),
+                            &election_event_schema.election_event.id,
+                            None,
+                            Some(&scope),
+                            package_census_receipt(
+                                &package_document_id,
+                                file_name,
+                                computed_sha256,
+                                declared_sha256,
+                                summary.counts_by_area,
+                            ),
+                        )
+                        .await
+                        .context("Failed to record the ERT census receipt")?;
+                    }
+                }
             }
 
             if file_name.contains(&format!("{}", EDocuments::REPORTS.to_file_name())) {
@@ -2718,18 +3059,9 @@ pub async fn process_document(
                     continue;
                 }
 
-                // Write the file contents to a new file within this directory
-                let mut temp_file =
-                    generate_temp_file(&folder_path[1], &folder_path[folder_path.len() - 1])
-                        .context("Error generating temp file")?;
-
-                io::copy(&mut cursor, &mut temp_file)
-                    .context("Failed to copy S3 contents to temporary file")?;
-                temp_file.as_file_mut().rewind()?;
-
                 process_s3_file(
                     &hasura_transaction,
-                    &temp_file,
+                    &mut cursor,
                     &file_name,
                     Some(election_event_schema.election_event.id.clone()),
                     election_event_schema.tenant_id.to_string(),
@@ -2740,20 +3072,9 @@ pub async fn process_document(
                 .context("Failed to import S3 files")?;
             }
             if file_name.contains(&format!("{}/", EDocuments::IMAGES.to_file_name())) {
-                let folder_path: Vec<_> = file_name.split("/").collect();
-
-                // Write the file contents to a new file within this directory
-                let mut temp_file =
-                    generate_temp_file(&folder_path[1], &folder_path[folder_path.len() - 1])
-                        .context("Error generating temp file")?;
-
-                io::copy(&mut cursor, &mut temp_file)
-                    .context("Failed to copy S3 contents to temporary file")?;
-                temp_file.as_file_mut().rewind()?;
-
                 process_s3_file(
                     &hasura_transaction,
-                    &temp_file,
+                    &mut cursor,
                     &file_name,
                     None,
                     election_event_schema.tenant_id.to_string(),
@@ -2944,6 +3265,17 @@ pub async fn process_document(
             }
         }
     };
+    // The ERT event is imported with its own synthetic census or not at all:
+    // never with the official roster, never with none.
+    ensure!(
+        census_imported
+            || member
+                != configuration_package::PackageMember::Companion(
+                    sequent_core::election_config::companion::CompanionRole::Rehearsal
+                ),
+        "The ERT event's census member {} is not in the event zip; nothing was imported",
+        declared_ert_census.as_deref().unwrap_or("(none declared)")
+    );
 
     // Parent rows precede children; tally foreign keys have been imported above.
     if let Some(boards) = &election_event_schema.protocol_boards {
@@ -3019,8 +3351,25 @@ pub async fn process_document(
     }
 
     if let Some(package) = package {
-        configuration_package::record(hasura_transaction, &tenant_id, &election_event_id, &package)
+        configuration_package::record_as(
+            hasura_transaction,
+            &tenant_id,
+            &election_event_id,
+            &package,
+            member,
+        )
+        .await?;
+        if verified_cast_key {
+            // Same transaction as the new event and verified revision. No
+            // worker ever observes this request on preview or rollback.
+            crate::services::cast_vote_seal::verified_publication::authorize_import(
+                hasura_transaction,
+                &tenant_id,
+                &election_event_id,
+                &package,
+            )
             .await?;
+        }
         configuration_package::log_import(
             hasura_transaction,
             &tenant_id,
@@ -3254,6 +3603,44 @@ pub async fn maybe_create_scheduled_event(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stages_long_archive_assets_with_their_original_media_type() -> Result<()> {
+        let basename = format!(
+            "document_00000000-0000-4000-8000-000000000000_candidate-photo-{}",
+            "a".repeat(64)
+        );
+        let cases = [
+            (format!("images/{basename}.png"), "image/png"),
+            (
+                format!("export_S3_files/support/{basename}.pdf"),
+                "application/pdf",
+            ),
+        ];
+        let contents = b"asset contents";
+
+        for (file_name, expected_media_type) in cases {
+            let (staged, media_type) = stage_import_asset(&file_name, &mut contents.as_slice())?;
+
+            assert_eq!(media_type, expected_media_type);
+            assert_eq!(std::fs::read(staged.path())?, contents);
+            assert!(!staged.path().to_string_lossy().contains(&basename));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_archive_assets_without_an_extension_before_copying() {
+        let mut contents = b"unread asset contents".as_slice();
+
+        let error = stage_import_asset("images/asset", &mut contents).unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            "Imported asset is missing its file extension"
+        );
+        assert_eq!(contents, b"unread asset contents");
+    }
 
     #[test]
     fn imported_event_realms_do_not_reenable_raw_network_logging() {
@@ -3667,6 +4054,58 @@ mod tests {
         );
     }
 
+    /// Keycloak masks, besides secrets, the settings the exporting server's
+    /// Scanovate authenticator does not declare. Installed as text, a masked
+    /// `page-languages` stopped every capture ("Scanovate configuration
+    /// invalid: component=capture"). They are left out, with a warning that
+    /// names them, and everything else in the configuration is unchanged.
+    #[tokio::test]
+    async fn masked_scanovate_settings_other_than_the_secret_are_left_out() {
+        std::env::set_var(ENV_VAR_APP_VERSION, DEV_APP_VERSION);
+        // Synthetic values only.
+        let mut bundle: serde_json::Value =
+            serde_json::from_str(&a_bundle_with_a_dangling_election()).expect("the fixture parses");
+        bundle["contests"][0]["election_id"] =
+            serde_json::json!("e1000000-0000-5000-8000-000000000000");
+        bundle["keycloak_event_realm"] = serde_json::json!({
+            "authenticationFlows": [{"authenticationExecutions": [
+                {"authenticator": "scanovate-authenticator",
+                 "authenticatorConfig": "scanovate-registration"}]}],
+            "authenticatorConfig": [{"alias": "scanovate-registration", "config": {
+                "liveness-url": "https://liveness.example.test/callback",
+                "liveness-secret": "synthetic-liveness-secret-imported",
+                "max-attempts": "5",
+                "page-languages": "**********",
+                "ocr-url": "**********",
+                "capture-sides": "**********"}}]
+        });
+
+        let (schema, _, warnings) =
+            get_election_event_schema(&bundle.to_string(), None, TENANT.to_string())
+                .await
+                .expect("masked settings other than the secret do not stop the import");
+        let realm = schema.keycloak_event_realm.expect("the realm travels");
+        assert_eq!(
+            realm["authenticatorConfig"][0]["config"],
+            serde_json::json!({
+                "liveness-url": "https://liveness.example.test/callback",
+                "liveness-secret": "synthetic-liveness-secret-imported",
+                "max-attempts": "5"})
+        );
+        let warning = warnings
+            .iter()
+            .find(|problem| problem.id.as_deref() == Some("file.masked-scanovate-settings"))
+            .expect("the operator is told");
+        assert_eq!(
+            warning.details.get("config").map(String::as_str),
+            Some("scanovate-registration")
+        );
+        assert_eq!(
+            warning.details.get("settings").map(String::as_str),
+            Some("capture-sides, ocr-url, page-languages")
+        );
+    }
+
     /// An export from before names moved into `presentation` keeps them.
     #[tokio::test]
     async fn an_old_export_keeps_its_names() {
@@ -3830,8 +4269,12 @@ mod tests {
         }
         drop((first, second));
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
-        // A real encrypted control with a wrong password must clean up partial plaintext too.
-        let error = decrypt_document(Some("wrong password".into()), encrypted(b"native manager"))
+        // Force a trailing partial ciphertext block after valid blocks have been
+        // decrypted. A wrong key with CBC can produce valid padding by chance.
+        let truncated = encrypted(&[b'x'; 64]);
+        let length = truncated.as_file().metadata().unwrap().len();
+        truncated.as_file().set_len(length - 1).unwrap();
+        let error = decrypt_document(Some(password.into()), truncated)
             .await
             .unwrap_err();
         assert_eq!(problem_id(&error).as_deref(), Some("file.cannot-decrypt"));
@@ -5223,6 +5666,73 @@ mod imported_realm_sanitization_tests {
         assert_eq!(
             client_claim_mapper_count(&sanitize(&template), "voting-portal-kiosk"),
             kiosk_mappers
+        );
+    }
+}
+
+#[cfg(test)]
+mod created_event_external_id_tests {
+    use super::*;
+
+    fn created(external_id: serde_json::Value) -> ElectionEvent {
+        let input: CreateElectionEventInput = serde_json::from_value(serde_json::json!({
+            "tenant_id": "4f1c6b38-9f5e-4a59-8d3b-2a7f0c1e5d61",
+            "name": "Council 2026",
+            "external_id": external_id,
+        }))
+        .unwrap();
+        new_election_event(&input, "b7e2d915-3c4a-4e8f-9a61-5d0f2c8b7e43")
+    }
+
+    #[test]
+    fn a_created_event_keeps_the_external_id_it_was_given() {
+        assert_eq!(
+            created(serde_json::json!("council-2026")).external_id,
+            Some("council-2026".to_string())
+        );
+    }
+
+    #[test]
+    fn a_created_event_stores_its_external_id_without_surrounding_blanks() {
+        assert_eq!(
+            created(serde_json::json!("  council 2026 \n")).external_id,
+            Some("council 2026".to_string())
+        );
+    }
+
+    #[test]
+    fn a_created_event_without_an_external_id_stores_none() {
+        // Absent, null, empty and blank all leave the column empty, so the
+        // Data tab still lets an administrator set it later.
+        for external_id in [
+            serde_json::Value::Null,
+            serde_json::json!(""),
+            serde_json::json!("   "),
+        ] {
+            assert_eq!(
+                created(external_id.clone()).external_id,
+                None,
+                "{external_id}"
+            );
+        }
+        let input: CreateElectionEventInput = serde_json::from_value(serde_json::json!({
+            "tenant_id": "4f1c6b38-9f5e-4a59-8d3b-2a7f0c1e5d61",
+            "name": "Council 2026",
+        }))
+        .unwrap();
+        assert_eq!(new_election_event(&input, "event").external_id, None);
+    }
+
+    #[test]
+    fn a_created_event_keeps_the_rest_of_its_input() {
+        let event = created(serde_json::json!("council-2026"));
+        assert_eq!(event.id, "b7e2d915-3c4a-4e8f-9a61-5d0f2c8b7e43");
+        assert_eq!(event.tenant_id, "4f1c6b38-9f5e-4a59-8d3b-2a7f0c1e5d61");
+        assert_eq!(event.encryption_protocol, "WBRAID");
+        assert!(!event.is_archived);
+        assert_eq!(
+            event.statistics,
+            Some(serde_json::json!({"num_emails_sent": 0, "num_sms_sent": 0}))
         );
     }
 }

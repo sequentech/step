@@ -37,6 +37,7 @@ import {
 
 import {PublishList} from "./PublishList"
 import {PublishGenerate} from "./PublishGenerate"
+import {canWritePublication} from "./publicationWrite"
 import {UPDATE_EVENT_VOTING_STATUS} from "@/queries/UpdateEventVotingStatus"
 import {type ISkippedElection, SkippedElectionsAlert} from "./SkippedElectionsAlert"
 import {sealErrorText} from "@/services/ballotBoxSealErrors"
@@ -59,6 +60,7 @@ import {EditPreview} from "./EditPreview"
 import FormDialog from "@/components/FormDialog"
 import {EPublishActions} from "@/types/publishActions"
 import {FiredTransitions} from "./FiredTransitions"
+import {WaitingForThisPost} from "@/resources/ElectionEvent/Signatures/WaitingForThisPost"
 import {getGraphQLActionErrorMessage} from "@/services/graphqlActionError"
 import {CREATE_TALLY_CEREMONY} from "@/queries/CreateTallyCeremony"
 import {CreateTallyCeremonyMutation} from "@/gql/graphql"
@@ -109,10 +111,22 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
         const {globalSettings} = useContext(SettingsContext)
         const authContext = useContext(AuthContext)
         const {isGoldUser} = authContext
-        const canWrite = authContext.isAuthorized(true, tenantId, IPermissions.PUBLISH_WRITE)
+        const canWrite = canWritePublication(
+            (permission) => authContext.isAuthorized(true, tenantId, permission),
+            type
+        )
         const canRead = authContext.isAuthorized(true, tenantId, IPermissions.PUBLISH_READ)
 
         const record = useRecordContext<Sequent_Backend_Election_Event | Sequent_Backend_Election>()
+        // The election's page does not poll its record, and its status changes on schedule.
+        useGetOne<Sequent_Backend_Election>(
+            "sequent_backend_election",
+            {id: electionId},
+            {
+                enabled: type === EPublishType.Election && !!electionId,
+                refetchInterval: globalSettings.QUERY_POLL_INTERVAL_MS,
+            }
+        )
 
         // Used to show the election status
         const [electionStatus, setElectionStatus] = useState<IElectionStatus | null>(null)
@@ -194,7 +208,7 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
         const {data: generationTaskData} = useQuery<GetTaskByIdQuery>(GET_TASK_BY_ID, {
             variables: {task_id: taskId},
             skip: !taskId,
-            pollInterval: taskId ? globalSettings.QUERY_POLL_INTERVAL_MS : 0,
+            pollInterval: taskId ? globalSettings.QUERY_FAST_POLL_INTERVAL_MS : 0,
         })
 
         const onPublish = async () => {
@@ -576,32 +590,16 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
             setOpen(false)
         }
 
-        /**
-         * Checks for any pending actions after the component mounts.
-         * If a pending action is found, it executes the action and removes the flag.
-         */
         useEffect(() => {
-            const executePendingActions = async () => {
-                let isGold = isGoldUser()
-
-                if (isGold) {
-                    const pendingPublish = sessionStorage.getItem(
-                        EPublishActions.PENDING_PUBLISH_ACTION
-                    )
-                    if (pendingPublish) {
-                        onGenerate()
-                    }
-                }
+            // Polling can re-render the tab while Keycloak prepares the redirect.
+            if (!electionEventId || !isGoldUser()) return
+            const pendingPath = sessionStorage.getItem(EPublishActions.PENDING_PUBLISH_ACTION)
+            if (pendingPath === null) return
+            sessionStorage.removeItem(EPublishActions.PENDING_PUBLISH_ACTION)
+            if (pendingPath === window.location.pathname) {
+                void onGenerate()
             }
-            const cleanup = () => {
-                sessionStorage.removeItem(EPublishActions.PENDING_PUBLISH_ACTION)
-            }
-
-            if (electionEventId || electionId) {
-                executePendingActions()
-                cleanup()
-            }
-        }, [onChangeStatus, onGenerate])
+        }, [electionEventId, isGoldUser, onGenerate])
 
         useEffect(() => {
             if (showList) {
@@ -717,7 +715,16 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
                     />
                 ) : null}
                 {viewMode === ViewMode.List && type === EPublishType.Election && electionId ? (
-                    <FiredTransitions electionEventId={electionEventId} electionId={electionId} />
+                    <>
+                        <WaitingForThisPost
+                            electionEventId={electionEventId}
+                            electionId={electionId}
+                        />
+                        <FiredTransitions
+                            electionEventId={electionEventId}
+                            electionId={electionId}
+                        />
+                    </>
                 ) : null}
                 {viewMode !== ViewMode.List && publishError ? (
                     <Alert severity="error" onClose={() => setPublishError(null)} sx={{mb: 2}}>

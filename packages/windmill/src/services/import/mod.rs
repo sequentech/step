@@ -4,8 +4,15 @@
 
 pub mod configuration_package;
 pub mod configuration_package_apply;
+pub mod configuration_package_checks;
+pub mod configuration_package_credentials;
+pub mod configuration_package_demo_credentials;
+pub mod configuration_package_messaging;
+pub mod configuration_package_schedule;
 pub mod configuration_package_sections;
 pub mod configuration_package_target;
+pub mod configuration_package_templates;
+pub mod event_realms;
 pub mod import_bulletin_boards;
 pub mod import_election_event;
 pub mod import_publications;

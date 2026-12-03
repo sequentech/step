@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
+import {auditedBallotId} from "../services/auditedBallotId"
 import {SettingsContext} from "../providers/SettingsContextProvider"
 import React, {useState, useEffect, useContext, useMemo} from "react"
 import Typography from "@mui/material/Typography"
@@ -198,14 +199,14 @@ export const HomeScreen: React.FC<IProps> = ({
         file: IAuditableBallot | null,
         ballotStyleLookup: PublishedBallotStyleLookup,
         isPublishedBallot: boolean = true
-    ) => {
+    ): string | null => {
         if (!file?.config?.id) {
             rejectBallot(true)
-            return
+            return null
         }
         if (EPublishedBallotStyleLookup.FOUND !== ballotStyleLookup.status) {
             rejectBallot(false, ballotStyleLookup.status)
-            return
+            return null
         }
         const {ballotStyle} = ballotStyleLookup
         const mustMatchPublishedStyle = isPublishedBallot && !globalSettings.DISABLE_AUTH
@@ -215,7 +216,7 @@ export const HomeScreen: React.FC<IProps> = ({
         ) {
             rejectBallot(false)
             setShowStyleError(true)
-            return
+            return null
         }
         // The ballot is decoded and shown with the published ballot style,
         // never with the copy of it that the file carries.
@@ -224,7 +225,7 @@ export const HomeScreen: React.FC<IProps> = ({
         const isMultiContest = typeof contests === "string"
         if (!isMultiContest && !Array.isArray(contests)) {
             rejectBallot(true)
-            return
+            return null
         }
         let decodedBallot = null
         try {
@@ -234,11 +235,11 @@ export const HomeScreen: React.FC<IProps> = ({
         } catch (error) {
             console.log(error)
             rejectBallot(true)
-            return
+            return null
         }
         if (decodedBallot == null) {
             rejectBallot(true)
-            return
+            return null
         }
         // Decoding only reads the plaintext. The ballot is not verified until the
         // plaintext and randomness are shown to reproduce the ciphertext.
@@ -257,7 +258,7 @@ export const HomeScreen: React.FC<IProps> = ({
             const isMismatch = EBallotCiphertextCheck.MISMATCH === ciphertextCheck
             rejectBallot(!isMismatch)
             setShowCiphertextError(isMismatch)
-            return
+            return null
         }
         setShowLegacyWarning(isPublishedBallot && LEGACY_BALLOT_VERSION === auditableBallot.version)
         // Signatures and trackers cover the uploaded configuration; the published
@@ -285,17 +286,58 @@ export const HomeScreen: React.FC<IProps> = ({
                       )
                 if (signatureVerified !== true) {
                     rejectBallot(true)
-                    return
+                    return null
                 }
             } catch (error) {
                 console.log(error)
                 rejectBallot(true)
-                return
+                return null
             }
+        }
+
+        // A credential binds the signing key to a voter of the event. It must
+        // come from the issuer that the published ballot style names, never
+        // from one the file carries.
+        if (auditableBallot.voter_credential != null) {
+            const issuer = ballotStyle.voter_credential_issuer
+            const voterSigningPk = auditableBallot.voter_signing_pk
+            if (!issuer || !voterSigningPk) {
+                rejectBallot(true)
+                return null
+            }
+            try {
+                const credentialVerified = ballotService.verifyVoterCredential(
+                    auditableBallot.voter_credential,
+                    issuer,
+                    ballotStyle.tenant_id,
+                    ballotStyle.election_event_id,
+                    voterSigningPk
+                )
+                if (credentialVerified !== true) {
+                    rejectBallot(true)
+                    return null
+                }
+            } catch (error) {
+                console.log(error)
+                rejectBallot(true)
+                return null
+            }
+        }
+
+        const ballotId = auditedBallotId(
+            file,
+            ballotStyle,
+            ballotHash,
+            !!globalSettings.DISABLE_AUTH
+        )
+        if (ballotId === null) {
+            rejectBallot(true)
+            return null
         }
 
         setConfirmationBallot({
             ballot_hash: ballotHash,
+            ballot_id: ballotId,
             election_config: ballotStyle,
             decoded_questions: decodedBallot,
         })
@@ -303,6 +345,7 @@ export const HomeScreen: React.FC<IProps> = ({
         setShowCiphertextError(false)
         setStyleLookupFailure(null)
         setShowStyleError(false)
+        return ballotId
     }
 
     const handleFiles = async (files: FileList) => {
@@ -341,7 +384,7 @@ export const HomeScreen: React.FC<IProps> = ({
         }
         // The sample is generated here rather than uploaded, so the ballot
         // style it carries is the one to check it against.
-        handleAuditableBallot(
+        const sampleId = handleAuditableBallot(
             auditableBallot,
             {
                 status: EPublishedBallotStyleLookup.FOUND,
@@ -349,8 +392,7 @@ export const HomeScreen: React.FC<IProps> = ({
             },
             false
         )
-        let ballotHash = ballotService.hashBallot512(auditableBallot)
-        setBallotId(ballotHash)
+        setBallotId(sampleId ?? ballotService.hashBallot512(auditableBallot))
     }
 
     const onInputChange: React.ChangeEventHandler<HTMLInputElement> = (e) =>

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
+use crate::services::election_event_status::is_test_copy_annotations;
 use crate::services::import::import_election_event::ImportElectionEventSchema;
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
@@ -695,6 +696,7 @@ pub async fn clear_election_keys_ceremony(
     Ok(())
 }
 
+/// Records whether the Post's initialization report was generated.
 #[instrument(err, skip(hasura_transaction))]
 pub async fn set_election_initialization_report_generated(
     hasura_transaction: &Transaction<'_>,
@@ -729,7 +731,7 @@ pub async fn set_election_initialization_report_generated(
             ],
         )
         .await
-        .map_err(|err| anyhow!("Error running the set_election_keys_ceremony query: {err}"))?;
+        .context("Error running the set_election_initialization_report_generated query")?;
 
     Ok(())
 }
@@ -1034,4 +1036,60 @@ pub async fn get_display_voting_closes(
             ))
         })
         .collect()
+}
+
+/// Which elections that carry a label are read: the ERT test twins, or the
+/// elections that are not twins. Which stored row is a twin is read by
+/// `election_event_status::is_test_copy_annotations`, the same reading the
+/// package's elections get, never by a second one in SQL.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LabelHolder {
+    TestTwin,
+    NotTestTwin,
+}
+
+/// The `(permission label, event id)` pairs of the elections of `tenant_id`,
+/// outside `own_event_ids`, that already carry one of `labels` and are
+/// `holder`s. Permission labels are tenant-wide: an administrator holding a
+/// label sees every election that carries it, so a TEST label is shared
+/// only among test twins, and an official election never takes one a twin
+/// already carries (meta#15555).
+#[instrument(skip(hasura_transaction), err)]
+pub async fn get_label_holders(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    labels: &[String],
+    own_event_ids: &[String],
+    holder: LabelHolder,
+) -> Result<Vec<(String, String)>> {
+    if labels.is_empty() {
+        return Ok(Vec::new());
+    }
+    let tenant = Uuid::parse_str(tenant_id).context("tenant id")?;
+    let rows = hasura_transaction
+        .query(
+            "SELECT permission_label, election_event_id::text, annotations
+             FROM sequent_backend.election
+             WHERE tenant_id = $1
+               AND permission_label = ANY($2)
+               AND NOT (election_event_id::text = ANY($3))",
+            &[&tenant, &labels, &own_event_ids],
+        )
+        .await
+        .context("reading the tenant's elections that carry the package's labels")?;
+    let mut holders = std::collections::BTreeSet::new();
+    for row in rows {
+        let annotations: Option<Value> = row.try_get(2)?;
+        let twin = is_test_copy_annotations(annotations.as_ref());
+        let wanted = match holder {
+            LabelHolder::TestTwin => twin,
+            LabelHolder::NotTestTwin => !twin,
+        };
+        if wanted {
+            let label: String = row.try_get(0)?;
+            let event: String = row.try_get(1)?;
+            holders.insert((label, event));
+        }
+    }
+    Ok(holders.into_iter().collect())
 }

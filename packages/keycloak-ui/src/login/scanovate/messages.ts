@@ -23,6 +23,8 @@ export const scanovateEnglish = {
     scanovateDocumentStepLead:
         "Follow the instructions on the screen to scan your {0}. Then we will check your face.",
     scanovateDocumentFrameTitle: "ID scan",
+    scanovateUseFrontCamera: "Use the front camera",
+    scanovateUseRearCamera: "Use the rear camera",
     scanovateFaceStepTitle: "Check your face",
     scanovateFaceStepLead:
         "Your ID is scanned. Follow the instructions on the screen so we can confirm it is you in front of the camera.",
@@ -38,6 +40,10 @@ export const scanovateEnglish = {
     scanovateHoldingRetake: "Take it again",
     scanovateHoldingUse: "Use this photo",
     scanovateHoldingClose: "Close",
+    scanovateHoldingSwitchCamera: "Switch camera",
+    scanovateHoldingSwitchFailed:
+        "The other camera couldn’t be opened. You can carry on with this one.",
+    scanovateHoldingSwitching: "Switching camera…",
     scanovateUploadProblemTitle: "We couldn’t send your photo",
     scanovateUploadProblemText: "Check your internet connection and try again.",
     scanovateCameraProblemTitle: "We couldn’t use your camera",
@@ -130,6 +136,8 @@ export const scanovateSpanish: Record<keyof typeof scanovateEnglish, string> = {
     scanovateDocumentStepLead:
         "Siga las instrucciones de la pantalla para escanear su {0}. Después comprobaremos su cara.",
     scanovateDocumentFrameTitle: "Escaneo del documento",
+    scanovateUseFrontCamera: "Usar la cámara frontal",
+    scanovateUseRearCamera: "Usar la cámara trasera",
     scanovateFaceStepTitle: "Compruebe su cara",
     scanovateFaceStepLead:
         "Su documento está escaneado. Siga las instrucciones de la pantalla para confirmar que es usted quien está frente a la cámara.",
@@ -145,6 +153,9 @@ export const scanovateSpanish: Record<keyof typeof scanovateEnglish, string> = {
     scanovateHoldingRetake: "Repetirla",
     scanovateHoldingUse: "Usar esta foto",
     scanovateHoldingClose: "Cerrar",
+    scanovateHoldingSwitchCamera: "Cambiar de cámara",
+    scanovateHoldingSwitchFailed: "No se pudo abrir la otra cámara. Puede seguir con esta.",
+    scanovateHoldingSwitching: "Cambiando de cámara…",
     scanovateUploadProblemTitle: "No pudimos enviar su foto",
     scanovateUploadProblemText: "Compruebe su conexión a internet e inténtelo de nuevo.",
     scanovateCameraProblemTitle: "No pudimos usar su cámara",

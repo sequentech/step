@@ -83,6 +83,7 @@ const mockCloseRequest = jest.fn()
 const mockSetTally = jest.fn()
 const mockSetPackage = jest.fn()
 let mockPackage: Record<string, unknown> | undefined
+let mockCreateAnswer: Record<string, unknown>
 const mockSetWidgetTask = jest.fn()
 const mockWidgetFail = jest.fn()
 jest.mock("@/providers/WidgetsContextProvider", () => ({
@@ -123,6 +124,7 @@ beforeEach(() => {
     mockSetPackage.mockClear()
     mockSetWidgetTask.mockClear()
     mockWidgetFail.mockClear()
+    mockCreateAnswer = {error_msg: null, task_execution: {id: "package-task"}}
     mockPackage = {
         election_id: "post-a",
         area_id: "country-a",
@@ -188,7 +190,7 @@ beforeEach(() => {
                     if (operation.operationName === "CreateTransmissionPackage") {
                         observer.next({
                             data: {
-                                create_transmission_package: {task_execution: {id: "package-task"}},
+                                create_transmission_package: mockCreateAnswer,
                             },
                         })
                         observer.complete()
@@ -557,6 +559,40 @@ describe("held report request links", () => {
     })
 })
 
+describe("released report download labels", () => {
+    it.each<[string, Record<string, unknown>, string]>([
+        ["new embedded signatures", {pdf_signatures_embedded: true}, "downloadSigned"],
+        ["earlier PAdES revision", {revision: 2}, "downloadSigned"],
+        ["detached approvals", {sha256: "ab".repeat(32)}, "downloadReportPdf"],
+        ["invalid revision", {revision: 0}, "downloadReportPdf"],
+        [
+            "explicit false takes precedence",
+            {pdf_signatures_embedded: false, revision: 2},
+            "downloadReportPdf",
+        ],
+    ])("labels %s accurately", (_case, result, label) => {
+        const panel = {
+            request: {
+                id: "released",
+                action: SigningAction.GenerateReports,
+                status: SigningRequestStatus.Executed,
+                election_event_id: EVENT_ID,
+                execution_result: {document_id: "released-pdf", ...result},
+            },
+        } as unknown as ISigningPanelData
+        render(
+            <ApolloProvider client={client}>
+                <ReportCompletionActions data={panel} />
+            </ApolloProvider>
+        )
+        expect(screen.getByRole("button", {name: `signing.results.${label}`})).toBeInTheDocument()
+        const otherLabel = label === "downloadSigned" ? "downloadReportPdf" : "downloadSigned"
+        expect(
+            screen.queryByRole("button", {name: `signing.results.${otherLabel}`})
+        ).not.toBeInTheDocument()
+    })
+})
+
 describe("report transmission entry point", () => {
     const releasedPanel = () =>
         ({
@@ -654,6 +690,27 @@ describe("report transmission entry point", () => {
             "create-package",
             "package-task",
         ])
+    })
+
+    it("shows the server's refusal and follows no task when the package can't start", async () => {
+        mockGranted = [IPermissions.MIRU_CREATE, IPermissions.SIGN_GENERATE_ELECTION_RETURNS]
+        mockPackage = undefined
+        const reason = "election (post-a): has no MIRU annotations"
+        mockCreateAnswer = {error_msg: reason, task_execution: null}
+        await openTransmission()
+        expect(await screen.findByRole("alert")).toHaveTextContent(reason)
+        expect(mockWidgetFail).toHaveBeenCalledWith("create-package")
+        expect(mockSetWidgetTask).not.toHaveBeenCalled()
+        expect(mockNavigate).not.toHaveBeenCalled()
+    })
+
+    it("treats an answer without a task as a failure", async () => {
+        mockGranted = [IPermissions.MIRU_CREATE, IPermissions.SIGN_GENERATE_ELECTION_RETURNS]
+        mockPackage = undefined
+        mockCreateAnswer = {error_msg: null, task_execution: null}
+        await openTransmission()
+        expect(await screen.findByRole("alert")).toHaveTextContent("miruExport.create.error")
+        expect(mockSetWidgetTask).not.toHaveBeenCalled()
     })
 
     it("requires creation permission when no package exists", async () => {

@@ -116,8 +116,10 @@ async fn viber_account_with(
         .await
         .unwrap();
     let sender = AccountSender::VIBER_INFOBIP {
+        provider_endpoint: Default::default(),
         base_url: base_url.to_string(),
         sender: "Elections".to_string(),
+        content_mode: Default::default(),
         approved_templates: BTreeMap::from([(
             MessagePurpose::NOTICE,
             BTreeMap::from([("en".to_string(), "tpl-notice".to_string())]),
@@ -808,6 +810,7 @@ async fn messenger_link_with(
         .await
         .unwrap();
     let sender = AccountSender::MESSENGER_SEND_API {
+        provider_endpoint: Default::default(),
         page_id: "page-1".to_string(),
         page_name: Some("Elections".to_string()),
         page_username: Some("elections".to_string()),
@@ -917,9 +920,15 @@ async fn get_started(
     let mut mac = Hmac::<sha2::Sha256>::new_from_slice(APP_SECRET.as_bytes()).unwrap();
     mac.update(body.as_bytes());
     let signature = format!("sha256={}", hex::encode(mac.finalize().into_bytes()));
-    meta_callback(client, key, Some(&signature), body.as_bytes())
-        .await
-        .unwrap()
+    meta_callback(
+        client,
+        &Endpoints::default(),
+        key,
+        Some(&signature),
+        body.as_bytes(),
+    )
+    .await
+    .unwrap()
 }
 
 async fn link_state(client: &Client, tenant: &Uuid) -> (String, Option<String>) {

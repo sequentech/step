@@ -116,9 +116,33 @@ export const GET_SIGNING_RULE_CAPACITIES = gql`
             waiting
             config_version
         }
+        authorize_manual_verification: signingRuleCapacity(
+            election_event_id: $electionEventId
+            action: "authorize-manual-verification"
+        ) {
+            max
+            posts
+            posts_short
+            posts_short_without_requester
+            roles
+            waiting
+            config_version
+        }
         approve_configuration: signingRuleCapacity(
             election_event_id: $electionEventId
             action: "approve-configuration"
+        ) {
+            max
+            posts
+            posts_short
+            posts_short_without_requester
+            roles
+            waiting
+            config_version
+        }
+        change_signing_rules: signingRuleCapacity(
+            election_event_id: $electionEventId
+            action: "change-signing-rules"
         ) {
             max
             posts
@@ -215,6 +239,24 @@ export const GET_SIGNING_CERTIFICATES = gql`
     }
 `
 
+/** `POST /signing-requests/archive`: archives or restores a finished request. */
+export const SIGNING_ARCHIVE_REQUEST = gql`
+    mutation SigningArchiveRequest(
+        $election_event_id: uuid!
+        $request_id: uuid!
+        $change: String!
+    ) {
+        signingArchive(
+            election_event_id: $election_event_id
+            request_id: $request_id
+            change: $change
+        ) {
+            request_id
+            outcome
+        }
+    }
+`
+
 export const GET_SIGNING_REQUESTS = gql`
     query GetSigningRequests($electionEventId: uuid!) {
         sequent_backend_signing_request(
@@ -233,11 +275,14 @@ export const GET_SIGNING_REQUESTS = gql`
             requested_by_name
             created_at
             expires_at
+            archived_at
+            archived_by
             approvals(order_by: {signed_at: asc}) {
                 id
                 username
                 display_name
                 signed_at
+                member_key_id
             }
         }
     }
@@ -295,6 +340,7 @@ export const SIGNING_PUT_RULE = gql`
         $expires_minutes: Int
         $roles: SigningRoleChangesInput
         $expected_revision: Int!
+        $signing_request_id: uuid
     ) {
         signingPutRule(
             election_event_id: $election_event_id
@@ -305,6 +351,7 @@ export const SIGNING_PUT_RULE = gql`
             expires_minutes: $expires_minutes
             roles: $roles
             expected_revision: $expected_revision
+            signing_request_id: $signing_request_id
         ) {
             revision
             cancelled
@@ -313,6 +360,13 @@ export const SIGNING_PUT_RULE = gql`
             warnings
             applies
             outcome_changes
+            signing_request {
+                id
+                code
+                required
+                expires_at
+            }
+            expected_revision
         }
     }
 `

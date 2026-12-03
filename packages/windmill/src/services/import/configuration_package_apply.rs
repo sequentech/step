@@ -22,7 +22,7 @@
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;
 use sequent_core::election_config::archive::{Artifact, ADMIN_PORTAL_MEMBER, IMPORTABLE_MEMBER};
-use sequent_core::election_config::manifest::{file_entries, read_zip};
+use sequent_core::election_config::manifest::{file_entries, read_zip, FileEntry};
 use sequent_core::election_config::package_contract::{
     coverage, nested_disposition, Coverage, Disposition, Requirements, Section, SectionState,
 };
@@ -45,6 +45,7 @@ pub enum ApplyMode {
 #[derive(Debug, Clone)]
 pub struct PackagePlan {
     pub package_sha256: String,
+    pub requirements: Requirements,
     pub coverage: Coverage,
     pub payloads: BTreeMap<Section, Vec<Artifact>>,
 }
@@ -62,7 +63,11 @@ pub fn plan_members(
     requirements: &Requirements,
 ) -> Result<PackagePlan> {
     let entries = file_entries(members).map_err(|p| anyhow!("{p}"))?;
-    let coverage = coverage(&entries, requirements);
+    refuse_unproved_demo_credentials(&entries)?;
+    let mut requirements = requirements.clone();
+    requirements.sections.sort_unstable();
+    requirements.sections.dedup();
+    let coverage = coverage(&entries, &requirements);
     let mut payloads: BTreeMap<Section, Vec<Artifact>> = BTreeMap::new();
     let present = |section: Section| {
         matches!(
@@ -101,9 +106,81 @@ pub fn plan_members(
     }
     Ok(PackagePlan {
         package_sha256,
+        requirements,
         coverage,
         payloads,
     })
+}
+
+/// The verified receiver removes the one canonical verifier document before
+/// planning. Elsewhere, do not silently ignore a verifier document or allow
+/// its relocation into an ordinary nested settings/reports member.
+fn refuse_unproved_demo_credentials(entries: &[FileEntry]) -> Result<()> {
+    if entries.iter().any(|entry| {
+        entry
+            .path
+            .rsplit('/')
+            .next()
+            .is_some_and(|name| name.eq_ignore_ascii_case("demo_login_verifiers.json"))
+            || refuse_unproved_demo_credentials(&entry.members).is_err()
+    }) {
+        return Err(anyhow!(
+            "demo login verifiers require a receiver-authorized signed configuration intake"
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod demo_credential_intake_tests {
+    use super::*;
+
+    fn entry(path: &str, members: Vec<FileEntry>) -> FileEntry {
+        FileEntry {
+            path: path.to_owned(),
+            size: 0,
+            sha256: String::new(),
+            members,
+        }
+    }
+
+    #[test]
+    fn generic_planner_refuses_even_a_root_member_with_a_plausible_digest() {
+        let error = plan_members(
+            &[Artifact {
+                name: "demo_login_verifiers.json".into(),
+                bytes: b"not-secret-test-only".to_vec(),
+            }],
+            "0".repeat(64),
+            &Requirements::default(),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("receiver-authorized signed"));
+        assert!(!error.to_string().contains("not-secret-test-only"));
+    }
+
+    #[test]
+    fn generic_planner_rejects_relocated_members_and_accepts_unrelated_files() {
+        assert!(refuse_unproved_demo_credentials(&[entry("normal.json", vec![])]).is_ok());
+        assert!(refuse_unproved_demo_credentials(&[entry(
+            "settings.zip",
+            vec![entry("extra/Demo_Login_Verifiers.json", vec![])],
+        )])
+        .is_err());
+    }
+}
+
+/// Pre-portability receipts do not have a key for the new optional section.
+pub(crate) fn same_coverage(previous: &Coverage, current: &Coverage) -> bool {
+    fn normalize(coverage: &Coverage) -> Coverage {
+        let mut normalized = coverage.clone();
+        if normalized.sections.get(&Section::MessagingAccounts) == Some(&SectionState::NotIncluded)
+        {
+            normalized.sections.remove(&Section::MessagingAccounts);
+        }
+        normalized
+    }
+    normalize(previous) == normalize(current)
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -150,6 +227,19 @@ pub enum TaskState {
 /// existing importers and with the requesting administrator's permissions.
 #[async_trait]
 pub trait PackageTarget: Send + Sync {
+    fn managed_roster_binding(&self) -> Option<&crate::services::managed_webauthn_roster::Binding> {
+        None
+    }
+
+    fn managed_preview_operator_binding(&self) -> Option<&str> {
+        None
+    }
+
+    /// Receiver-derived digest of the exact account mapping and current registry state.
+    fn messaging_plan_sha256(&self) -> Option<String> {
+        None
+    }
+
     async fn preview(&self, section: Section, files: &[Artifact]) -> Result<SectionPreview>;
     /// Record a submission before it starts (its task row), so an
     /// interruption leaves its identity behind. `None` for a section whose
@@ -180,6 +270,15 @@ pub trait PackageTarget: Send + Sync {
 #[async_trait]
 pub trait ProgressStore: Send + Sync {
     async fn save(&self, record: &ApplicationRecord) -> Result<()>;
+    /// Optional UI guidance attached only to the rejected Preview, never to
+    /// an application receipt. It grants no right to make a fresh request.
+    async fn remember_retry_requirements(
+        &self,
+        _digest: &str,
+        _requirements: &Requirements,
+    ) -> Result<()> {
+        Ok(())
+    }
     /// Confirm the run still holds its claim. Asked before every step that
     /// submits or decides a submission, so a run that lost it stops.
     async fn hold(&self) -> Result<()> {
@@ -258,6 +357,14 @@ pub struct ApplicationRecord {
     pub format: String,
     pub tenant_id: String,
     pub package_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub managed_roster_binding: Option<crate::services::managed_webauthn_roster::Binding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub managed_preview_operator_binding: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub managed_requirements: Option<Requirements>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub messaging_plan_sha256: Option<String>,
     pub mode: ApplyMode,
     pub coverage: Coverage,
     pub sections: Vec<SectionRecord>,
@@ -323,6 +430,40 @@ fn converged(preview: &SectionPreview) -> bool {
     !preview.needs_apply && preview.blockers.is_empty()
 }
 
+fn application_started(record: &ApplicationRecord) -> bool {
+    (record.mode == ApplyMode::Apply && record.outcome == Outcome::Running)
+        || record.sections.iter().any(|section| {
+            !section.history.submissions.is_empty()
+                || section.history.in_flight.is_some()
+                || section.history.applied
+        })
+}
+
+/// A changed trust policy can invalidate a clean preview but cannot move a
+/// partial application to a new authority, even via an intervening preview.
+fn require_same_roster(
+    mode: ApplyMode,
+    prior: Option<&ApplicationRecord>,
+    current: Option<&crate::services::managed_webauthn_roster::Binding>,
+) -> Result<()> {
+    let previous = prior.and_then(|record| record.managed_roster_binding.as_ref());
+    if current == previous {
+        return Ok(());
+    }
+    let started = prior.is_some_and(application_started);
+    if started {
+        return Err(anyhow!(
+            "the receiver roster changed since this package application began; resolve the previous application before retrying"
+        ));
+    }
+    if mode == ApplyMode::Apply {
+        return Err(anyhow!(
+            "preview the package again under the current receiver roster before applying"
+        ));
+    }
+    Ok(())
+}
+
 /// Preview, and in [`ApplyMode::Apply`] apply, every section in order.
 ///
 /// `prior` is the saved record of an earlier run of the same package on the
@@ -344,10 +485,50 @@ pub async fn run(
             ));
         }
     }
+    require_same_roster(mode, prior, target.managed_roster_binding())?;
+    if let Some(previous) = prior.filter(|record| {
+        (target.managed_roster_binding().is_some()
+            || target.managed_preview_operator_binding().is_some())
+            && application_started(record)
+    }) {
+        if previous.managed_requirements.as_ref() != Some(&plan.requirements) {
+            if let Some(original) = previous
+                .managed_requirements
+                .as_ref()
+                .filter(|_| mode == ApplyMode::Preview && previous.format == APPLICATION_FORMAT)
+            {
+                store.hold().await?;
+                // A failed hint write must not turn the refusal into a usable Preview.
+                if store
+                    .remember_retry_requirements(&plan.package_sha256, original)
+                    .await
+                    .is_err()
+                {
+                    tracing::warn!("Could not record configuration package retry requirements");
+                }
+            }
+            return Err(anyhow!(
+                "the required sections or census setting differ from the original application. This retry did not change the tenant; preview again with the original requirements"
+            ));
+        }
+        if !same_coverage(&previous.coverage, &plan.coverage) {
+            return Err(anyhow!(
+                "the confirmed package coverage changed since application began. This retry did not change the tenant; resolve the previous application before retrying"
+            ));
+        }
+    }
     let mut record = ApplicationRecord {
         format: APPLICATION_FORMAT.to_string(),
         tenant_id: tenant_id.to_string(),
         package_sha256: plan.package_sha256.clone(),
+        managed_roster_binding: target.managed_roster_binding().cloned(),
+        managed_preview_operator_binding: target
+            .managed_preview_operator_binding()
+            .map(str::to_owned),
+        managed_requirements: (target.managed_preview_operator_binding().is_some()
+            || target.managed_roster_binding().is_some())
+        .then(|| plan.requirements.clone()),
+        messaging_plan_sha256: None,
         mode,
         coverage: plan.coverage.clone(),
         sections: Section::APPLY_ORDER
@@ -406,6 +587,7 @@ pub async fn run(
             }
         }
     }
+    record.messaging_plan_sha256 = target.messaging_plan_sha256();
     if refused {
         record.outcome = Outcome::Refused;
         store.save(&record).await?;
@@ -582,8 +764,17 @@ pub async fn run(
                 }),
                 reconciled: true,
             },
-            (Ok(_), Ok(_)) => SectionStatus::Failed {
-                error: "the import finished but the target still differs from the package".into(),
+            // Say why: a blocker the re-preview found (another import of the
+            // package committed meanwhile, for one) rather than a bare "differs".
+            (Ok(_), Ok(after)) => SectionStatus::Failed {
+                error: if after.blockers.is_empty() {
+                    "the import finished but the target still differs from the package".into()
+                } else {
+                    format!(
+                        "the import finished, and the target now refuses the package: {}",
+                        after.blockers.join("; ")
+                    )
+                },
                 task_id: task_id.clone(),
             },
             (Err(error), Ok(_)) => SectionStatus::Failed {
@@ -674,3 +865,76 @@ async fn stop(
 #[cfg(test)]
 #[path = "configuration_package_apply_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod managed_roster_binding_tests {
+    use super::*;
+    use crate::services::managed_webauthn_roster::Binding;
+    use std::collections::BTreeMap;
+
+    fn binding(generation: i64) -> Binding {
+        Binding {
+            sha256: "c".repeat(64),
+            generation,
+            required_approvals: 2,
+        }
+    }
+
+    fn preview(generation: i64) -> ApplicationRecord {
+        ApplicationRecord {
+            format: APPLICATION_FORMAT.to_string(),
+            tenant_id: "tenant".into(),
+            package_sha256: "package".into(),
+            managed_roster_binding: Some(binding(generation)),
+            managed_preview_operator_binding: None,
+            managed_requirements: Some(Requirements::default()),
+            messaging_plan_sha256: None,
+            mode: ApplyMode::Preview,
+            coverage: Coverage {
+                members: vec![],
+                sections: BTreeMap::new(),
+                census: sequent_core::election_config::package_contract::SectionState::NotIncluded,
+            },
+            sections: vec![],
+            outcome: Outcome::Previewed,
+        }
+    }
+
+    #[test]
+    fn old_uuid_coverage_is_compatible_only_with_absent_optional_messaging() {
+        let previous = preview(1).coverage;
+        let mut current = previous.clone();
+        current
+            .sections
+            .insert(Section::MessagingAccounts, SectionState::NotIncluded);
+        assert!(same_coverage(&previous, &current));
+        current
+            .sections
+            .insert(Section::MessagingAccounts, SectionState::Missing);
+        assert!(!same_coverage(&previous, &current));
+        current.sections.insert(
+            Section::MessagingAccounts,
+            SectionState::Present {
+                members: vec!["tenant_messaging_accounts.json".into()],
+            },
+        );
+        assert!(!same_coverage(&previous, &current));
+    }
+
+    #[test]
+    fn managed_apply_needs_a_current_preview_even_after_same_digest_rotation() {
+        assert!(require_same_roster(ApplyMode::Apply, None, Some(&binding(1))).is_err());
+        let record = preview(1);
+        assert!(require_same_roster(ApplyMode::Apply, Some(&record), Some(&binding(1))).is_ok());
+        assert!(require_same_roster(ApplyMode::Apply, Some(&record), Some(&binding(2))).is_err());
+        assert!(require_same_roster(ApplyMode::Preview, Some(&record), Some(&binding(2))).is_ok());
+        let mut interrupted = record;
+        interrupted.mode = ApplyMode::Apply;
+        interrupted.outcome = Outcome::Running;
+        assert!(
+            require_same_roster(ApplyMode::Preview, Some(&interrupted), Some(&binding(2))).is_err()
+        );
+        assert!(require_same_roster(ApplyMode::Apply, Some(&interrupted), None).is_err());
+        assert!(require_same_roster(ApplyMode::Apply, None, None).is_ok());
+    }
+}

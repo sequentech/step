@@ -119,6 +119,7 @@ fn sound() -> Blueprint {
             key_ceremony: Some(at("2027-02-01T10:00")),
             voting_opens: Some(at("2027-03-01T09:00")),
             voting_closes: Some(at("2027-03-15T17:00")),
+            planned_close: None,
             tally_ceremony: Some(at("2027-03-16T10:00")),
             milestones: vec![Milestone {
                 event: "Candidate nominations close".to_string(),
@@ -1536,7 +1537,9 @@ fn the_saved_plan_is_the_plan() {
         .iter()
         .find(|(name, _)| name == "blueprint.json")
         .unwrap();
-    let reopened: Blueprint = serde_json::from_str(saved).unwrap();
+    // Read as every reader reads a plan: a plan without companions is
+    // written as version 5 and opens as the current version.
+    let reopened = read_plan(saved).unwrap().plan;
     assert_eq!(reopened, plan);
 }
 
@@ -4524,7 +4527,7 @@ fn a_parameters_sheet_patches_the_event_it_came_with() {
 /// Admin users, permissions and templates come out in the delivery.
 ///
 /// Auxiliary, which is where they already were for a janitor build — outside the
-/// importable zip, because `admin_users.csv` carries clear-text passwords and
+/// importable zip, because `admin_users.csv` carries administrator identities and
 /// importing an election must never be able to create an account.
 #[test]
 fn the_admin_portal_imports_survive_a_round_trip_through_the_wizard() {
@@ -4533,8 +4536,8 @@ fn the_admin_portal_imports_survive_a_round_trip_through_the_wizard() {
         platform_sheet(
             "Admin Users",
             &[
-                &["username", "password", "permission_labels"],
-                &["returning-officer", "secret", "union-2027-admin"],
+                &["username", "permission_labels"],
+                &["returning-officer", "union-2027-admin"],
             ],
         ),
         platform_sheet(
@@ -4570,7 +4573,54 @@ fn the_admin_portal_imports_survive_a_round_trip_through_the_wizard() {
             .importable
             .iter()
             .any(|file| file.name == "admin_users.csv"),
-        "clear-text passwords stay out of the importable zip"
+        "administrator accounts stay out of the election-event importable zip"
+    );
+}
+
+/// The Roles screen saves the matrix with `TRUE` and `FALSE` as text, and the
+/// plan carries those cells to the build as they are.
+#[test]
+fn a_permission_unticked_on_the_roles_screen_is_not_granted() {
+    let mut plan = sound();
+    plan.platform = vec![serde_json::from_value(serde_json::json!({
+        "name": "Permissions",
+        "key": "permissions",
+        "headers": ["permission", "observer", "manager"],
+        "rows": [
+            {
+                "sheet": "Permissions",
+                "number": 2,
+                "cells": [
+                    ["permission", "election-read"],
+                    ["observer", "TRUE"],
+                    ["manager", "TRUE"]
+                ]
+            },
+            {
+                "sheet": "Permissions",
+                "number": 3,
+                "cells": [
+                    ["permission", "election-write"],
+                    ["observer", "FALSE"],
+                    ["manager", "TRUE"]
+                ]
+            }
+        ]
+    }))
+    .expect("the sheet as the Roles screen saves it")];
+
+    let permissions = compiled(&plan)
+        .role_permissions
+        .expect("a permissions table");
+    assert_eq!(
+        permissions.rows,
+        vec![
+            vec!["observer".to_string(), "election-read".to_string()],
+            vec![
+                "manager".to_string(),
+                "election-read|election-write".to_string()
+            ],
+        ]
     );
 }
 
@@ -4990,6 +5040,30 @@ fn a_stylesheet_reaches_the_event_sheet() {
     );
 }
 
+/// Every event the Architect configures has its electoral log signed by the
+/// installation's external signer.
+#[test]
+fn architect_events_ask_for_the_external_log_signer() {
+    let workbook = workbook_of(&sound()).expect("the plan compiles to rows");
+    let row = workbook.rows(sheet::SHEET_ELECTION_EVENT)[0].clone();
+    assert_eq!(
+        row.text("presentation.electoral_log_signer_policy"),
+        Some("external")
+    );
+}
+
+/// Every event the Architect configures takes only ballots signed by a key
+/// the voter's browser keeps, bound to the voter by an HSM-signed credential.
+#[test]
+fn architect_events_require_voter_credentials() {
+    let workbook = workbook_of(&sound()).expect("the plan compiles to rows");
+    let row = workbook.rows(sheet::SHEET_ELECTION_EVENT)[0].clone();
+    assert_eq!(
+        row.text("presentation.voter_signing_policy"),
+        Some("with-credential")
+    );
+}
+
 /// Nothing written means nothing said, not an empty object.
 ///
 /// `{}` in the cell would *replace* whatever a base export already carried,
@@ -5138,6 +5212,124 @@ fn wording_is_appended_to_a_carried_parameters_sheet() {
         ],
         "the workbook's own parameter comes first, and the wording after it"
     );
+}
+
+// -- voters per contact ---------------------------------------------------
+
+fn parameter_values(workbook: &Workbook, key: &str) -> Vec<String> {
+    workbook
+        .rows(sheet::SHEET_PARAMETERS)
+        .iter()
+        .filter(|row| row.text("key") == Some(key))
+        .filter_map(|row| row.text("value").map(str::to_string))
+        .collect()
+}
+
+/// The limit travels as the parameter a janitor's workbook would carry, so the
+/// two reach the realm by one road.
+#[test]
+fn the_limit_on_voters_per_contact_is_written_as_a_parameter() {
+    let mut plan = sound();
+    plan.max_receiver_reuse = Some(3);
+
+    let workbook = workbook_of(&plan).expect("the plan compiles to rows");
+    assert_eq!(
+        parameter_values(&workbook, PARAM_MAX_RECEIVER_REUSE),
+        vec!["3".to_string()]
+    );
+}
+
+/// Unset leaves the environment's limit alone, and adds no sheet for it.
+#[test]
+fn no_limit_on_voters_per_contact_writes_no_parameter() {
+    let workbook = workbook_of(&sound()).expect("the plan compiles to rows");
+    assert!(workbook.sheet(sheet::SHEET_PARAMETERS).is_none());
+}
+
+/// The plan's answer replaces the one in the workbook it was opened from.
+///
+/// The builder takes the first row with a key, and the plan's would come second:
+/// without this, changing the limit in the wizard would change nothing.
+#[test]
+fn the_plans_limit_on_voters_per_contact_replaces_the_workbooks() {
+    let mut plan = sound();
+    plan.platform = vec![sheet::Sheet::from_grid(
+        "Parameters",
+        &[
+            vec![
+                Cell::text("key".to_string()),
+                Cell::text("value".to_string()),
+            ],
+            vec![
+                Cell::text("tenant_id".to_string()),
+                Cell::text("acme".to_string()),
+            ],
+            vec![
+                Cell::text(PARAM_MAX_RECEIVER_REUSE.to_string()),
+                Cell::text("1".to_string()),
+            ],
+        ],
+    )
+    .expect("a two-column sheet")];
+    plan.max_receiver_reuse = Some(4);
+
+    let workbook = workbook_of(&plan).expect("the plan compiles to rows");
+    assert_eq!(
+        parameter_values(&workbook, PARAM_MAX_RECEIVER_REUSE),
+        vec!["4".to_string()]
+    );
+    assert_eq!(parameter_values(&workbook, "tenant_id"), vec!["acme"]);
+
+    // And with the plan silent, the workbook's own stays.
+    plan.max_receiver_reuse = None;
+    let workbook = workbook_of(&plan).expect("the plan compiles to rows");
+    assert_eq!(
+        parameter_values(&workbook, PARAM_MAX_RECEIVER_REUSE),
+        vec!["1".to_string()]
+    );
+}
+
+/// The whole way: plan, workbook, builder, realm.
+#[test]
+fn the_limit_on_voters_per_contact_reaches_the_realm() {
+    let mut plan = sound();
+    plan.max_receiver_reuse = Some(5);
+    plan.base_export = Some(serde_json::json!({
+        "keycloak_event_realm": {
+            "realm": "base",
+            "authenticationFlows": [{
+                "alias": "browser",
+                "authenticationExecutions": [{
+                    "authenticator": "message-otp-authenticator",
+                    "authenticatorConfig": "code",
+                }],
+            }],
+            "authenticatorConfig": [{"alias": "code", "config": {}}],
+        },
+    }));
+
+    let bundle = compiled(&plan);
+    assert_eq!(
+        bundle.export["keycloak_event_realm"]["authenticatorConfig"][0]
+            ["config"]["max-receiver-reuse"],
+        "5"
+    );
+}
+
+/// A plan written before the field opens, and one that leaves it unset writes
+/// nothing for it.
+#[test]
+fn the_limit_on_voters_per_contact_is_optional_in_a_plan() {
+    let plan = sound();
+    let written = serde_json::to_value(&plan).unwrap();
+    assert!(written.get("max_receiver_reuse").is_none(), "{written}");
+    let reopened: Blueprint = serde_json::from_value(written).unwrap();
+    assert_eq!(reopened.max_receiver_reuse, None);
+
+    let mut plan = sound();
+    plan.max_receiver_reuse = Some(0);
+    let written = serde_json::to_value(&plan).unwrap();
+    assert_eq!(written["max_receiver_reuse"], 0);
 }
 
 // -- the login page's stylesheet -------------------------------------------
@@ -6425,6 +6617,98 @@ fn a_compiled_plan_becomes_a_revisions_content() {
 }
 
 #[test]
+fn a_plan_declares_no_companion_event_unless_it_says_so() {
+    use crate::election_config::companion::CompanionEventsPolicy;
+
+    let plan = sound();
+    assert_eq!(plan.companion_events, CompanionEventsPolicy::None);
+    let written = serde_json::to_value(&plan).unwrap();
+    assert!(written.get("companion_events").is_none());
+
+    let mut paired = plan.clone();
+    paired.companion_events = CompanionEventsPolicy::FinalTest;
+    let written = serde_json::to_value(&paired).unwrap();
+    assert_eq!(written["companion_events"], "final-test");
+    let read: Blueprint = serde_json::from_value(written).unwrap();
+    assert_eq!(read.companion_events, CompanionEventsPolicy::FinalTest);
+    assert!(!checked(&paired).has_errors());
+}
+
+/// The `blueprint.json` a delivery carries, as `side_files` writes it.
+fn written_plan(plan: &Blueprint) -> String {
+    side_files(plan)
+        .into_iter()
+        .find(|(name, _)| name == "blueprint.json")
+        .unwrap()
+        .1
+}
+
+#[test]
+fn a_plan_without_companions_is_written_as_version_five_byte_for_byte() {
+    // Its blueprint.json is a signed member of every delivery: a plan that
+    // never opted in keeps the bytes it had before version 6.
+    let mut plan = sound();
+    plan.version = BLUEPRINT_VERSION;
+    let current = written_plan(&plan);
+    plan.version = BLUEPRINT_VERSION_WITHOUT_COMPANIONS;
+    let as_before =
+        format!("{}\n", serde_json::to_string_pretty(&plan).unwrap());
+    assert_eq!(current, as_before);
+    let value: serde_json::Value = serde_json::from_str(&current).unwrap();
+    assert_eq!(value["version"], serde_json::json!(5));
+    assert!(value.get("companion_events").is_none());
+}
+
+#[test]
+fn a_plan_declaring_its_final_test_is_written_as_a_version_a_v5_build_refuses()
+{
+    use crate::election_config::companion::CompanionEventsPolicy;
+
+    // The bump's purpose: a build that only knows v5 refuses this plan as
+    // newer instead of dropping `companion_events` and signing one event.
+    let mut plan = sound();
+    plan.version = BLUEPRINT_VERSION_WITHOUT_COMPANIONS;
+    plan.companion_events = CompanionEventsPolicy::FinalTest;
+    let value: serde_json::Value =
+        serde_json::from_str(&written_plan(&plan)).unwrap();
+    assert_eq!(value["version"], serde_json::json!(6));
+    assert!(
+        value["version"].as_u64().unwrap()
+            > u64::from(BLUEPRINT_VERSION_WITHOUT_COMPANIONS)
+    );
+    assert_eq!(value["companion_events"], "final-test");
+
+    let read = read_plan_value(value).unwrap();
+    assert_eq!(read.plan.version, BLUEPRINT_VERSION);
+    assert_eq!(read.plan.companion_events, CompanionEventsPolicy::FinalTest);
+}
+
+#[test]
+fn a_version_five_plan_opens_as_version_six_without_companions() {
+    use crate::election_config::companion::CompanionEventsPolicy;
+
+    let mut document = serde_json::to_value(sound()).unwrap();
+    document["version"] = serde_json::json!(5);
+    let read = read_plan_value(document).expect("a v5 plan still opens");
+    assert_eq!(read.plan.version, 6);
+    assert_eq!(read.plan.companion_events, CompanionEventsPolicy::None);
+}
+
+#[test]
+fn a_final_test_plan_can_not_declare_its_own_final_test() {
+    use crate::election_config::companion::CompanionEventsPolicy;
+
+    let mut plan = sound();
+    plan.external_id = format!("{}-tfl", plan.external_id);
+    assert!(!checked(&plan).has_errors());
+    plan.companion_events = CompanionEventsPolicy::FinalTest;
+    let report = checked(&plan);
+    assert!(report.problems.iter().any(|problem| {
+        problem.id.as_deref() == Some("package.companion-of-companion")
+    }));
+}
+
+#[test]
 fn a_carried_reports_row_is_in_the_revisions_content() {
     use crate::election_config::manifest::{revision_content, ReportSetting};
 
@@ -6814,6 +7098,95 @@ fn the_signing_configuration_survives_the_plans_workbook_being_reopened() {
     assert_eq!(signing_of(&compiled_export(&reopened)), signing_of(&native));
 }
 
+#[cfg(feature = "election_config_xlsx")]
+#[test]
+fn manual_verification_roundtrips_through_authoring_delivery_and_receiver() {
+    use crate::election_config::{
+        build::build, open::open_named, plan_from_event::plan_from_event,
+        plan_from_workbook::plan_from_workbook,
+        schema::ImportElectionEventSchema, xlsx::read_xlsx,
+        xlsx_write::write_xlsx,
+    };
+
+    let mut native = native_export_with_signing();
+    let manual = serde_json::json!({
+        "action": "authorize-manual-verification", "requirement": "required", "signatures": 2,
+        "requester_signing": "not-allowed", "expires_minutes": null, "revision": 3,
+    });
+    native["signing_rules"]
+        .as_array_mut()
+        .unwrap()
+        .push(manual.clone());
+
+    let schema: ImportElectionEventSchema =
+        serde_json::from_value(native.clone()).unwrap();
+    assert_eq!(
+        schema.signing_rules.unwrap().last().unwrap().action,
+        crate::signing::SigningAction::AuthorizeManualVerification
+    );
+    let read = plan_from_event(&native).unwrap();
+    assert!(!read.report.has_errors());
+
+    let plan = opened(&native);
+    let sources = Sources::default();
+    let workbook = to_workbook(&plan, &sources).unwrap();
+    let xlsx = write_xlsx(&workbook).unwrap();
+    let workbook = read_xlsx(&xlsx).unwrap();
+    let reloaded = plan_from_workbook(&workbook).unwrap();
+    assert!(!reloaded.report.has_errors());
+    assert_eq!(reloaded.plan.signing, plan.signing);
+    assert_eq!(
+        serde_json::to_value(
+            reloaded
+                .plan
+                .signing
+                .rules
+                .as_ref()
+                .unwrap()
+                .last()
+                .unwrap()
+        )
+        .unwrap(),
+        manual
+    );
+
+    // Save File is a draft artifact, not an importable package.
+    let draft =
+        crate::election_config::archive::save_file(&reloaded.plan, &sources)
+            .unwrap();
+    let saved = open_named(&draft.bytes, Some(&draft.name)).unwrap();
+    assert_eq!(saved.plan.signing, plan.signing);
+
+    let templates = TemplateSet::builtin().unwrap();
+    let built =
+        build(&workbook, &templates, &BuildOptions::default(), &sources)
+            .unwrap();
+    assert_eq!(built.export["signing_rules"][3], manual);
+
+    // The same native action is read even when inherited from the export.
+    let ordinary = to_workbook(&sound(), &sources).unwrap();
+    let inherited = build(
+        &ordinary,
+        &templates,
+        &BuildOptions {
+            base_export: Some(native),
+            ..Default::default()
+        },
+        &sources,
+    )
+    .unwrap();
+    assert_eq!(inherited.export["signing_rules"][3], manual);
+    let delivery = compile_plan(Compile {
+        plan: &reloaded.plan,
+        templates: &templates,
+        options: &BuildOptions::default(),
+        profile: None,
+        sources: None,
+    })
+    .unwrap();
+    assert_eq!(delivery.bundle.export["signing_rules"][3], manual);
+}
+
 #[test]
 fn explicitly_empty_rules_stay_empty_and_absent_stays_absent() {
     let mut native = native_export_with_signing();
@@ -6878,11 +7251,12 @@ fn a_duplicate_rule_is_refused_by_the_importers_validation() {
 }
 
 #[test]
-fn a_version_four_plan_opens_as_version_five_without_a_signing_configuration() {
+fn a_version_four_plan_opens_as_the_current_version_without_a_signing_configuration(
+) {
     let mut document = serde_json::to_value(sound()).unwrap();
     document["version"] = serde_json::json!(4);
     let read = read_plan_value(document).expect("a v4 plan still opens");
-    assert_eq!(read.plan.version, 5);
+    assert_eq!(read.plan.version, BLUEPRINT_VERSION);
     assert!(read.plan.signing.is_empty());
 }
 
@@ -6909,7 +7283,10 @@ fn a_writer_labels_an_older_plan_with_the_shape_it_has_and_never_relabels_a_newe
         serde_json::from_str(&json).unwrap()
     };
     let side = written(&plan);
-    assert_eq!(side["version"], serde_json::json!(BLUEPRINT_VERSION));
+    assert_eq!(
+        side["version"],
+        serde_json::json!(BLUEPRINT_VERSION_WITHOUT_COMPANIONS)
+    );
     assert!(side.get("signing").is_some());
 
     let saved =
@@ -6926,7 +7303,10 @@ fn a_writer_labels_an_older_plan_with_the_shape_it_has_and_never_relabels_a_newe
     )
     .unwrap();
     let member: serde_json::Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(member["version"], serde_json::json!(BLUEPRINT_VERSION));
+    assert_eq!(
+        member["version"],
+        serde_json::json!(BLUEPRINT_VERSION_WITHOUT_COMPANIONS)
+    );
 
     plan.version = BLUEPRINT_VERSION + 1;
     assert_eq!(
@@ -6983,13 +7363,12 @@ fn trust_configuration_an_opened_archive_had_is_reported_on_every_validation() {
 }
 
 #[test]
-fn a_signing_bearing_plan_warns_that_its_workbook_needs_a_current_architect() {
+fn a_signing_bearing_plan_is_not_warned_about_older_architects() {
+    // Which Architect will reopen the workbook later is not something the
+    // plan can be wrong about, so the review never warns about it.
     let plan = opened(&native_export_with_signing());
+    assert!(!plan.signing.is_policy_empty());
     let report = validate_plan(&plan, &Sources::default());
-    assert!(report.problems.iter().any(|p| {
-        p.id.as_deref() == Some("signing.workbook-needs-current-architect")
-    }));
-    let report = validate_plan(&sound(), &Sources::default());
     assert!(!report.problems.iter().any(|p| {
         p.id.as_deref() == Some("signing.workbook-needs-current-architect")
     }));
@@ -7324,4 +7703,967 @@ fn exporting_a_workbook_refuses_malformed_dotted_realm_paths() {
     assert_eq!(problem.code, Code::ConflictingColumns);
     assert_eq!(problem.path, "realm.");
     assert!(problem.message.contains("empty field"));
+}
+
+#[test]
+fn a_plan_that_says_nothing_about_ballot_identity_compiles_pseudonymous() {
+    let bundle = compiled(&sound());
+    assert_eq!(
+        bundle.export["election_event"]["presentation"]["ballot_identity"],
+        serde_json::json!("pseudonym")
+    );
+}
+
+#[test]
+fn a_plans_ballot_identity_column_is_kept() {
+    let mut plan = sound();
+    plan.columns.insert(
+        "presentation.ballot_identity".to_string(),
+        serde_json::json!("voter-id"),
+    );
+    let bundle = compiled(&plan);
+    assert_eq!(
+        bundle.export["election_event"]["presentation"]["ballot_identity"],
+        serde_json::json!("voter-id")
+    );
+}
+
+// -- scheduled actions beside the voting window (Meta #15465) ---------------
+
+/// The four Posts of the OVCS demo workbook, by synthetic identifiers.
+const INIT_REPORT_POSTS: [&str; 4] = [
+    "bangkok-pcg",
+    "hongkong-pcg",
+    "canberra-pe",
+    "melbourne-pcg",
+];
+const INIT_REPORT_AT: &str = "2026-11-29T12:00:00+08:00";
+
+/// [`sound`], with one election per Post and no event-wide voting window.
+fn four_posts() -> Blueprint {
+    let mut plan = sound();
+    plan.schedule.voting_opens = None;
+    plan.schedule.voting_closes = None;
+    let template = plan.elections[0].clone();
+    plan.elections = INIT_REPORT_POSTS
+        .iter()
+        .map(|post| {
+            let mut election = template.clone();
+            election.external_id = (*post).to_string();
+            election.name = Translated::new(&post.to_uppercase());
+            for contest in &mut election.contests {
+                contest.external_id = format!("{post}-{}", contest.external_id);
+                for candidate in &mut contest.candidates {
+                    candidate.external_id =
+                        format!("{post}-{}", candidate.external_id);
+                }
+            }
+            election
+        })
+        .collect();
+    plan
+}
+
+/// What the demo workbook adds to the wizard's own sheets: one
+/// `ALLOW_INIT_REPORT` per Post, and each Post's initial report status and
+/// report policy as the platform's own Elections columns.
+fn with_init_report_rows(plan: &Blueprint) -> Workbook {
+    with_init_report_columns(plan, false)
+}
+
+/// The same, with the policy inside one whole `presentation` JSON cell, as the
+/// demo workbook's Elections!F writes it, rather than a dotted column.
+fn with_init_report_columns(
+    plan: &Blueprint,
+    whole_presentation: bool,
+) -> Workbook {
+    let policy_column = if whole_presentation {
+        "presentation"
+    } else {
+        "presentation.initialization_report_policy"
+    };
+    let policy = if whole_presentation {
+        serde_json::json!(r#"{"initialization_report_policy":"required"}"#)
+    } else {
+        serde_json::json!("required")
+    };
+    let written = workbook_of(plan).expect("the plan compiles to rows");
+    let mut sheets: Vec<sheet::Sheet> = written.sheets().to_vec();
+    for sheet in sheets.iter_mut().filter(|sheet| sheet.key == "elections") {
+        for column in ["status.init_report", policy_column] {
+            sheet.headers.push(column.to_string());
+        }
+        for row in &mut sheet.rows {
+            row.cells.push((
+                "status.init_report".to_string(),
+                serde_json::json!("disallowed"),
+            ));
+            row.cells.push((policy_column.to_string(), policy.clone()));
+        }
+    }
+    // Beside the event-wide window's rows, when the plan has a window.
+    let columns = ["election.external_id", "event_type", "scheduled_datetime"];
+    if !sheets.iter().any(|sheet| sheet.key == "scheduledevents") {
+        sheets.push(sheet::Sheet {
+            name: "ScheduledEvents".to_string(),
+            key: "scheduledevents".to_string(),
+            headers: vec![],
+            rows: vec![],
+        });
+    }
+    let schedule = sheets
+        .iter_mut()
+        .find(|sheet| sheet.key == "scheduledevents")
+        .unwrap();
+    for column in columns {
+        if !schedule.headers.iter().any(|h| h == column) {
+            schedule.headers.push(column.to_string());
+        }
+    }
+    let first = schedule.rows.len() + 2;
+    schedule
+        .rows
+        .extend(INIT_REPORT_POSTS.iter().enumerate().map(|(index, post)| {
+            sheet::Row {
+                sheet: "ScheduledEvents".to_string(),
+                number: first + index,
+                cells: vec![
+                    (columns[0].to_string(), serde_json::json!(post)),
+                    (
+                        columns[1].to_string(),
+                        serde_json::json!("ALLOW_INIT_REPORT"),
+                    ),
+                    (columns[2].to_string(), serde_json::json!(INIT_REPORT_AT)),
+                ],
+            }
+        }));
+    Workbook::new(sheets).expect("distinct sheets")
+}
+
+/// Open a workbook the way the Architect does — `plan_from_workbook`, the plan
+/// through JSON as the browser holds it — and compile it as `compilePlan` does.
+fn opened_and_compiled(workbook: &Workbook) -> (Blueprint, Compiled) {
+    let read = super::super::plan_from_workbook::plan_from_workbook(workbook)
+        .unwrap_or_else(|report| panic!("the workbook opens:\n{report}"));
+    let plan = read_plan_value(serde_json::to_value(&read.plan).unwrap())
+        .expect("the saved plan reads back")
+        .plan;
+    let templates = TemplateSet::builtin().unwrap();
+    let compiled = compile_plan(Compile {
+        plan: &plan,
+        templates: &templates,
+        options: &BuildOptions::default(),
+        profile: None,
+        sources: Some(&read.sources),
+    })
+    .unwrap_or_else(|report| panic!("the plan compiles:\n{report}"));
+    (plan, compiled)
+}
+
+/// The data rows of the nested election archive's scheduled-events member, as
+/// (processor, election external_id, scheduled date).
+fn scheduled_rows(compiled: &Compiled) -> Vec<(String, String, String)> {
+    let member = compiled
+        .layout
+        .importable
+        .iter()
+        .find(|artifact| artifact.name.starts_with("export_scheduled_events"))
+        .expect("the scheduled-events member is written");
+    let names: BTreeMap<String, String> = compiled.bundle.export["elections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|election| {
+            (
+                election["id"].as_str().unwrap().to_string(),
+                election["external_id"]
+                    .as_str()
+                    .unwrap_or_else(|| panic!("an external_id in {election}"))
+                    .to_string(),
+            )
+        })
+        .collect();
+    let mut reader = csv::Reader::from_reader(member.bytes.as_slice());
+    let headers = reader.headers().unwrap().clone();
+    let at = |name: &str| headers.iter().position(|h| h == name).unwrap();
+    let (processor, cron, payload) = (
+        at("event_processor"),
+        at("cron_config"),
+        at("event_payload"),
+    );
+    reader
+        .records()
+        .map(|record| {
+            let record = record.unwrap();
+            let cron: serde_json::Value =
+                serde_json::from_str(&record[cron]).unwrap();
+            let payload: serde_json::Value =
+                serde_json::from_str(&record[payload]).unwrap();
+            let election = payload["election_id"]
+                .as_str()
+                .map(|id| names.get(id).cloned().unwrap_or(format!("?{id}")))
+                .unwrap_or_default();
+            let processor: serde_json::Value =
+                serde_json::from_str(&record[processor]).unwrap();
+            (
+                processor.as_str().unwrap_or_default().to_string(),
+                election,
+                cron["scheduled_date"].as_str().unwrap_or("").to_string(),
+            )
+        })
+        .collect()
+}
+
+fn init_report_rows() -> Vec<(String, String, String)> {
+    let mut rows: Vec<_> = INIT_REPORT_POSTS
+        .iter()
+        .map(|post| {
+            (
+                "ALLOW_INIT_REPORT".to_string(),
+                (*post).to_string(),
+                INIT_REPORT_AT.to_string(),
+            )
+        })
+        .collect();
+    rows.sort();
+    rows
+}
+
+#[test]
+fn every_posts_allow_init_report_reaches_the_nested_scheduled_events_csv() {
+    let (plan, compiled) =
+        opened_and_compiled(&with_init_report_rows(&four_posts()));
+    let mut rows = scheduled_rows(&compiled);
+    rows.sort();
+    assert_eq!(rows, init_report_rows());
+
+    // The payload is `{election_id}` alone. The receiver reads it as
+    // `ManageAllowInitPayload`, whose `allow_init` defaults to `true`
+    // (types/scheduled_event.rs `default_allow_init`), so this row *allows*
+    // the report; an `allow_init: false` would silently mean the opposite.
+    for row in &compiled.bundle.scheduled_events.rows {
+        let crate::election_config::JsonField::Value(payload) = &row[10] else {
+            panic!("a payload object, got {:?}", row[10]);
+        };
+        assert!(payload.get("allow_init").is_none(), "{payload}");
+        assert!(payload["election_id"].is_string(), "{payload}");
+    }
+
+    // The initial status and the policy are two things, and both arrive.
+    for election in compiled.bundle.export["elections"].as_array().unwrap() {
+        assert_eq!(election["status"]["init_report"], "disallowed");
+        assert_eq!(
+            election["presentation"]["initialization_report_policy"],
+            "required"
+        );
+    }
+
+    // Saved and opened again — the wizard's own resume — and compiled again:
+    // the same four rows, not eight.
+    let resaved = workbook_of(&plan).expect("the opened plan writes back");
+    let (_, again) = opened_and_compiled(&resaved);
+    let mut rows = scheduled_rows(&again);
+    rows.sort();
+    assert_eq!(rows, init_report_rows());
+}
+
+#[test]
+fn an_event_wide_window_and_per_post_init_reports_travel_together() {
+    let mut plan = four_posts();
+    plan.schedule.voting_opens = Some(at("2027-03-01T09:00"));
+    plan.schedule.voting_closes = Some(at("2027-03-15T17:00"));
+    let (plan, compiled) = opened_and_compiled(&with_init_report_rows(&plan));
+    assert!(plan.schedule.voting_opens.is_some());
+    let rows = scheduled_rows(&compiled);
+    assert_eq!(rows.len(), 6, "{rows:?}");
+    let mut init: Vec<_> = rows
+        .iter()
+        .filter(|(processor, ..)| processor == "ALLOW_INIT_REPORT")
+        .cloned()
+        .collect();
+    init.sort();
+    assert_eq!(init, init_report_rows());
+    for processor in ["START_VOTING_PERIOD", "END_VOTING_PERIOD"] {
+        assert!(rows
+            .iter()
+            .any(|(p, election, _)| p == processor && election.is_empty()));
+    }
+}
+
+#[test]
+fn an_unsupported_scheduled_action_is_refused_rather_than_dropped() {
+    let mut plan = four_posts();
+    let workbook = with_init_report_rows(&plan);
+    let read = super::super::plan_from_workbook::plan_from_workbook(&workbook)
+        .unwrap();
+    plan = read.plan;
+    let sheet = plan
+        .platform
+        .iter_mut()
+        .find(|sheet| sheet.key == "scheduledevents")
+        .expect("the imported actions are kept with the plan");
+    for cell in &mut sheet.rows[0].cells {
+        if cell.0 == "event_type" {
+            cell.1 = serde_json::json!("RUN_SOMETHING");
+        }
+    }
+    let report = checked(&plan);
+    assert!(
+        report.errors().any(|p| p.message.contains("RUN_SOMETHING")),
+        "{report}"
+    );
+}
+
+#[test]
+fn the_policy_inside_a_whole_presentation_cell_reaches_the_export() {
+    // Through real .xlsx bytes, so the cell is read the way an operator's
+    // workbook is: the reader decides whether JSON text is an object.
+    let bytes = crate::election_config::xlsx_write::write_xlsx(
+        &with_init_report_columns(&four_posts(), true),
+    )
+    .unwrap();
+    let workbook = crate::election_config::xlsx::read_xlsx(&bytes).unwrap();
+    let (_, compiled) = opened_and_compiled(&workbook);
+    let mut rows = scheduled_rows(&compiled);
+    rows.sort();
+    assert_eq!(rows, init_report_rows());
+    for election in compiled.bundle.export["elections"].as_array().unwrap() {
+        assert_eq!(election["status"]["init_report"], "disallowed");
+        assert_eq!(
+            election["presentation"]["initialization_report_policy"],
+            "required",
+            "{election}"
+        );
+    }
+}
+
+/// Step runs an event-wide `ALLOW_INIT_REPORT` on every election
+/// (windmill `manage_election_event_date`), so the plan keeps one rather than
+/// dropping it, beside the per-election rows.
+#[test]
+fn an_event_wide_allow_init_report_is_carried_not_dropped() {
+    let mut workbook = with_init_report_rows(&four_posts());
+    let mut sheets = workbook.sheets().to_vec();
+    let schedule = sheets
+        .iter_mut()
+        .find(|sheet| sheet.key == "scheduledevents")
+        .unwrap();
+    let number = schedule.rows.iter().map(|row| row.number).max().unwrap() + 1;
+    schedule.rows.push(sheet::Row {
+        sheet: "ScheduledEvents".to_string(),
+        number,
+        cells: vec![
+            (
+                "event_type".to_string(),
+                serde_json::json!("ALLOW_INIT_REPORT"),
+            ),
+            (
+                "scheduled_datetime".to_string(),
+                serde_json::json!("2026-11-28T09:00:00+08:00"),
+            ),
+        ],
+    });
+    workbook = Workbook::new(sheets).unwrap();
+    let (plan, compiled) = opened_and_compiled(&workbook);
+    let rows = scheduled_rows(&compiled);
+    assert_eq!(rows.len(), 5, "{rows:?}");
+    assert!(rows.contains(&(
+        "ALLOW_INIT_REPORT".to_string(),
+        String::new(),
+        "2026-11-28T09:00:00+08:00".to_string()
+    )));
+
+    // Twice event-wide is one action imported twice.
+    let mut doubled = plan.clone();
+    let sheet = doubled
+        .platform
+        .iter_mut()
+        .find(|sheet| sheet.key == "scheduledevents")
+        .unwrap();
+    let event_wide = sheet
+        .rows
+        .iter()
+        .find(|row| row.get("election.external_id").is_none())
+        .unwrap()
+        .clone();
+    sheet.rows.push(event_wide);
+    assert!(checked(&doubled)
+        .errors()
+        .any(|p| p.message.contains("already scheduled")));
+}
+
+// -- an imported enrollment schedule ------------------------------------------
+
+const ENROLLMENT_OPENS_AT: &str = "2026-11-29T12:00:00+08:00";
+const ENROLLMENT_CLOSES_AT: &str = "2027-01-15T17:00:00+08:00";
+
+/// The wizard's own sheets for `plan`, with these ScheduledEvents rows after
+/// any it wrote. An empty election writes no `election.external_id` cell, as
+/// an event-wide row reads from a file.
+fn with_scheduled(plan: &Blueprint, rows: &[(&str, &str, &str)]) -> Workbook {
+    let written = workbook_of(plan).expect("the plan compiles to rows");
+    let mut sheets: Vec<sheet::Sheet> = written.sheets().to_vec();
+    if !sheets.iter().any(|sheet| sheet.key == "scheduledevents") {
+        sheets.push(sheet::Sheet {
+            name: "ScheduledEvents".to_string(),
+            key: "scheduledevents".to_string(),
+            headers: vec![],
+            rows: vec![],
+        });
+    }
+    let schedule = sheets
+        .iter_mut()
+        .find(|sheet| sheet.key == "scheduledevents")
+        .unwrap();
+    for column in ["election.external_id", "event_type", "scheduled_datetime"] {
+        if !schedule.headers.iter().any(|h| h == column) {
+            schedule.headers.push(column.to_string());
+        }
+    }
+    let first = schedule.rows.len() + 2;
+    for (index, (election, kind, when)) in rows.iter().enumerate() {
+        let mut cells = vec![
+            ("event_type".to_string(), serde_json::json!(kind)),
+            ("scheduled_datetime".to_string(), serde_json::json!(when)),
+        ];
+        if !election.is_empty() {
+            cells.push((
+                "election.external_id".to_string(),
+                serde_json::json!(election),
+            ));
+        }
+        schedule.rows.push(sheet::Row {
+            sheet: "ScheduledEvents".to_string(),
+            number: first + index,
+            cells,
+        });
+    }
+    Workbook::new(sheets).expect("distinct sheets")
+}
+
+/// Enrollment opening for each Post, and the event's enrollment close.
+fn enrollment_schedule() -> Vec<(&'static str, &'static str, &'static str)> {
+    INIT_REPORT_POSTS
+        .iter()
+        .map(|post| (*post, "START_ENROLLMENT_PERIOD", ENROLLMENT_OPENS_AT))
+        .chain([("", "END_ENROLLMENT_PERIOD", ENROLLMENT_CLOSES_AT)])
+        .collect()
+}
+
+fn enrollment_rows() -> Vec<(String, String, String)> {
+    let mut rows: Vec<_> = enrollment_schedule()
+        .into_iter()
+        .map(|(election, kind, when)| {
+            (kind.to_string(), election.to_string(), when.to_string())
+        })
+        .collect();
+    rows.sort();
+    rows
+}
+
+#[test]
+fn an_imported_enrollment_schedule_reaches_the_nested_scheduled_events_csv() {
+    let (plan, compiled) = opened_and_compiled(&with_scheduled(
+        &four_posts(),
+        &enrollment_schedule(),
+    ));
+    let mut rows = scheduled_rows(&compiled);
+    rows.sort();
+    assert_eq!(rows, enrollment_rows());
+    for row in &compiled.bundle.scheduled_events.rows {
+        assert_eq!(
+            row[4],
+            crate::election_config::JsonField::Null,
+            "stopped_at"
+        );
+    }
+
+    // Saved and opened again, and compiled again: the same rows, not twice.
+    let resaved = workbook_of(&plan).expect("the opened plan writes back");
+    let (_, again) = opened_and_compiled(&resaved);
+    let mut rows = scheduled_rows(&again);
+    rows.sort();
+    assert_eq!(rows, enrollment_rows());
+}
+
+#[test]
+fn an_event_wide_window_and_an_enrollment_schedule_travel_together() {
+    let mut plan = four_posts();
+    plan.schedule.voting_opens = Some(at("2027-03-01T09:00"));
+    plan.schedule.voting_closes = Some(at("2027-03-15T17:00"));
+    let schedule = [
+        ("", "START_ENROLLMENT_PERIOD", ENROLLMENT_OPENS_AT),
+        ("", "END_ENROLLMENT_PERIOD", ENROLLMENT_CLOSES_AT),
+    ];
+    let (plan, compiled) =
+        opened_and_compiled(&with_scheduled(&plan, &schedule));
+    assert!(plan.schedule.voting_opens.is_some());
+    let mut rows = scheduled_rows(&compiled);
+    rows.sort();
+    let mut expected: Vec<(String, String, String)> = schedule
+        .iter()
+        .map(|(election, kind, when)| {
+            (kind.to_string(), election.to_string(), when.to_string())
+        })
+        .collect();
+    expected.sort();
+    rows.retain(|(processor, ..)| processor.contains("ENROLLMENT"));
+    assert_eq!(rows, expected);
+    let voting = scheduled_rows(&compiled)
+        .into_iter()
+        .filter(|(processor, election, _)| {
+            processor.contains("VOTING") && election.is_empty()
+        })
+        .count();
+    assert_eq!(voting, 2);
+}
+
+/// Each Post's enrollment opening, with its voting transitions scoped too.
+#[test]
+fn per_post_voting_and_enrollment_rows_travel_together() {
+    let mut schedule = enrollment_schedule();
+    for post in INIT_REPORT_POSTS {
+        schedule.push((
+            post,
+            "START_VOTING_PERIOD",
+            "2027-03-01T09:00:00+08:00",
+        ));
+        schedule.push((post, "END_VOTING_PERIOD", "2027-03-15T17:00:00+08:00"));
+    }
+    let (plan, compiled) =
+        opened_and_compiled(&with_scheduled(&four_posts(), &schedule));
+    assert!(plan.schedule.voting_opens.is_none());
+    let rows = scheduled_rows(&compiled);
+    assert_eq!(rows.len(), schedule.len(), "{rows:?}");
+    for (election, kind, when) in &schedule {
+        assert!(
+            rows.contains(&(
+                kind.to_string(),
+                election.to_string(),
+                when.to_string()
+            )),
+            "{kind} for '{election}' in {rows:?}"
+        );
+    }
+}
+
+#[test]
+fn an_elections_enrollment_close_is_refused_after_a_plan_edit_too() {
+    let read = super::super::plan_from_workbook::plan_from_workbook(
+        &with_scheduled(&four_posts(), &enrollment_schedule()),
+    )
+    .unwrap();
+    let mut plan = read.plan;
+    let sheet = plan
+        .platform
+        .iter_mut()
+        .find(|sheet| sheet.key == "scheduledevents")
+        .expect("the enrollment rows are kept with the plan");
+    let close = sheet
+        .rows
+        .iter_mut()
+        .find(|row| row.text("event_type") == Some("END_ENROLLMENT_PERIOD"))
+        .unwrap();
+    close.cells.push((
+        "election.external_id".to_string(),
+        serde_json::json!(INIT_REPORT_POSTS[0]),
+    ));
+    let report = checked(&plan);
+    assert!(
+        report.errors().any(|p| p.message.contains("event-wide")
+            && p.message.contains("END_ENROLLMENT_PERIOD")),
+        "{report}"
+    );
+
+    // Deleting a Post leaves its enrollment opening naming nobody.
+    let mut plan = super::super::plan_from_workbook::plan_from_workbook(
+        &with_scheduled(&four_posts(), &enrollment_schedule()),
+    )
+    .unwrap()
+    .plan;
+    plan.elections
+        .retain(|e| e.external_id != INIT_REPORT_POSTS[0]);
+    assert!(checked(&plan)
+        .errors()
+        .any(|p| p.message.contains("names no election")));
+}
+
+// -- voting that opens on schedule and is allowed to end (Meta #15588) --------
+
+/// The window opens for the whole event and nothing stops it automatically:
+/// every election has an ALLOW_VOTING_PERIOD_END dated in the past instead.
+fn opens_and_allowed_to_end(
+    posts: &[&'static str],
+) -> (Blueprint, Vec<(&'static str, &'static str, &'static str)>) {
+    let mut plan = four_posts();
+    plan.schedule.voting_opens = sound().schedule.voting_opens;
+    let rows = posts
+        .iter()
+        .map(|post| (*post, "ALLOW_VOTING_PERIOD_END", INIT_REPORT_AT))
+        .collect();
+    (plan, rows)
+}
+
+fn window_warnings(report: &Report) -> Vec<String> {
+    report
+        .problems
+        .iter()
+        .filter(|p| {
+            p.message.contains("window is incomplete")
+                || p.message.contains("voting period will not")
+        })
+        .map(|p| p.message.clone())
+        .collect()
+}
+
+#[test]
+fn a_start_and_allow_voting_period_end_for_every_election_is_a_complete_window()
+{
+    let (plan, rows) = opens_and_allowed_to_end(&INIT_REPORT_POSTS);
+    let read = super::super::plan_from_workbook::plan_from_workbook(
+        &with_scheduled(&plan, &rows),
+    )
+    .unwrap_or_else(|report| panic!("the workbook opens:\n{report}"));
+    assert!(
+        !read
+            .report
+            .problems
+            .iter()
+            .any(|p| p.message.contains("ALLOW_VOTING_PERIOD_END")),
+        "ALLOW_VOTING_PERIOD_END is kept, not dropped: {}",
+        read.report
+    );
+    assert_eq!(window_warnings(&checked(&read.plan)), Vec::<String>::new());
+
+    let (_, compiled) = opened_and_compiled(&with_scheduled(&plan, &rows));
+    assert_eq!(window_warnings(&compiled.report), Vec::<String>::new());
+    let allowed: Vec<_> = scheduled_rows(&compiled)
+        .into_iter()
+        .filter(|(kind, ..)| kind == "ALLOW_VOTING_PERIOD_END")
+        .map(|(_, election, when)| (election, when))
+        .collect();
+    assert_eq!(allowed.len(), INIT_REPORT_POSTS.len(), "{allowed:?}");
+    for post in INIT_REPORT_POSTS {
+        assert!(
+            allowed.contains(&(post.to_string(), INIT_REPORT_AT.to_string()))
+        );
+    }
+}
+
+#[test]
+fn an_event_wide_allow_voting_period_end_completes_every_elections_window() {
+    let (plan, _) = opens_and_allowed_to_end(&[]);
+    let rows = [("", "ALLOW_VOTING_PERIOD_END", INIT_REPORT_AT)];
+    let (plan, compiled) = opened_and_compiled(&with_scheduled(&plan, &rows));
+    assert_eq!(window_warnings(&checked(&plan)), Vec::<String>::new());
+    assert_eq!(window_warnings(&compiled.report), Vec::<String>::new());
+}
+
+#[test]
+fn an_election_without_a_close_or_allow_voting_period_end_still_warns() {
+    let (plan, rows) = opens_and_allowed_to_end(&INIT_REPORT_POSTS[1..]);
+    let (plan, compiled) = opened_and_compiled(&with_scheduled(&plan, &rows));
+    assert!(!window_warnings(&checked(&plan)).is_empty());
+    let built = window_warnings(&compiled.report);
+    assert!(
+        built.iter().any(|w| w.contains(INIT_REPORT_POSTS[0])),
+        "{built:?}"
+    );
+    assert!(
+        !built.iter().any(|w| w.contains(INIT_REPORT_POSTS[1])),
+        "{built:?}"
+    );
+}
+
+/// The ERT roster policy both ways: an ERT event needs its synthetic test
+/// voters, and test voters need an ERT event.
+#[test]
+fn the_ert_roster_and_the_ert_event_come_together() {
+    use crate::election_config::companion::CompanionEventsPolicy;
+    const ROSTER_IDS: [&str; 2] =
+        ["ert.roster-missing", "ert.roster-without-event"];
+    let ert_voters = || {
+        platform_sheet(
+            "ERT Voters",
+            &[&["username", "area.external_id"], &["ert-1", "area-north"]],
+        )
+    };
+    for (policy, with_ert_rows, refused) in [
+        (
+            CompanionEventsPolicy::Rehearsal,
+            false,
+            Some("ert.roster-missing"),
+        ),
+        (
+            CompanionEventsPolicy::FinalTestAndRehearsal,
+            false,
+            Some("ert.roster-missing"),
+        ),
+        (
+            CompanionEventsPolicy::None,
+            true,
+            Some("ert.roster-without-event"),
+        ),
+        (
+            CompanionEventsPolicy::FinalTest,
+            true,
+            Some("ert.roster-without-event"),
+        ),
+        (CompanionEventsPolicy::Rehearsal, true, None),
+        (CompanionEventsPolicy::None, false, None),
+    ] {
+        let mut plan = sound();
+        plan.companion_events = policy;
+        if with_ert_rows {
+            plan.platform.push(ert_voters());
+        }
+        let ids: Vec<String> = checked(&plan)
+            .problems
+            .iter()
+            .filter_map(|problem| problem.id.clone())
+            .filter(|id| ROSTER_IDS.contains(&id.as_str()))
+            .collect();
+        let expected: Vec<String> =
+            refused.into_iter().map(String::from).collect();
+        assert_eq!(ids, expected, "{policy:?} with ERT rows: {with_ert_rows}");
+    }
+}
+
+/// A plan's message templates reach the package's "Message templates"
+/// section: one platform template per language, read back the way applying a
+/// package reads them (meta#15596).
+#[test]
+fn message_templates_reach_the_packages_templates_file() {
+    use crate::election_config::message_templates::PlannedTemplate;
+    let mut plan = sound();
+    let mut subject = Translated::new("Application approved");
+    subject
+        .by_language
+        .insert("tl".into(), "Naaprubahan".into());
+    plan.message_templates = vec![PlannedTemplate {
+        alias: "enrollment-approved".into(),
+        name: "Enrollment approved".into(),
+        template_type: "CREDENTIALS".into(),
+        subject,
+        body: Translated::new("You may vote at {{vote_url}}"),
+        sms: Translated::new("You may vote at {{vote_url}}"),
+        ..Default::default()
+    }];
+
+    let templates = TemplateSet::builtin().unwrap();
+    let compiled = compile_plan(Compile {
+        plan: &plan,
+        templates: &templates,
+        options: &BuildOptions::default(),
+        profile: None,
+        sources: None,
+    })
+    .expect("a sound plan compiles");
+    let csv = compiled
+        .layout
+        .auxiliary
+        .iter()
+        .find(|artifact| artifact.name.starts_with("export_templates-"))
+        .expect("a templates CSV");
+    let read = crate::election_config::package_templates::read(&csv.bytes)
+        .expect("it reads");
+    let aliases: Vec<&str> =
+        read.iter().map(|each| each.alias.as_str()).collect();
+    assert_eq!(aliases, ["enrollment-approved", "enrollment-approved-tl"]);
+    assert_eq!(read[0].template_type, "CREDENTIALS");
+    assert_eq!(read[0].communication_method, "EMAIL");
+    assert_eq!(read[0].template["email"]["subject"], "Application approved");
+    assert_eq!(
+        read[0].template["sms"]["message"],
+        "You may vote at {{vote_url}}"
+    );
+    assert_eq!(
+        read[0].template["selected_methods"],
+        serde_json::json!({"EMAIL": true, "SMS": true})
+    );
+    assert_eq!(read[1].template["name"], "Enrollment approved (TL)");
+    assert_eq!(read[1].template["email"]["subject"], "Naaprubahan");
+    assert!(read[1].template.get("sms").is_none());
+}
+
+// -- report designs (Meta #15597) ---------------------------------------------
+
+/// A report's design as the editor saves it: a stored template with the
+/// Handlebars and its page setup, in one Templates row. The editor writes it
+/// as compact JSON with sorted keys, the form a sheet cell holding JSON is
+/// read back as, so the cell is the same bytes after every round trip.
+const DESIGN_DOCUMENT: &str = r#"{"document":"<h1>{{t \"Electoral Results\"}}</h1>\n{{#each contests}}<p>{{this.name}}</p>{{/each}}","pdf_options":{"landscape":false,"margin_bottom":0.59,"margin_left":0.47,"margin_right":0.47,"margin_top":0.59,"paper_height":11.69,"paper_width":8.27,"print_background":true}}"#;
+
+fn templates_sheet(rows: &[(&str, &str)]) -> Sheet {
+    let mut grid: Vec<Vec<&str>> = vec![vec![
+        "alias",
+        "name",
+        "type",
+        "communication_method",
+        "template.document",
+    ]];
+    for (alias, kind) in rows {
+        grid.push(vec![alias, *alias, kind, "DOCUMENT", DESIGN_DOCUMENT]);
+    }
+    let grid: Vec<&[&str]> = grid.iter().map(Vec::as_slice).collect();
+    platform_sheet("Templates", &grid)
+}
+
+fn designed(alias: &str, sheet: Sheet) -> Blueprint {
+    let mut plan = with_reports(vec![PlannedReport {
+        template: Some(alias.to_string()),
+        ..election_returns()
+    }]);
+    plan.platform = vec![sheet];
+    plan
+}
+
+#[test]
+fn a_report_whose_design_is_on_the_templates_sheet_passes() {
+    let report = checked(&designed(
+        "comelec-results",
+        templates_sheet(&[("comelec-results", "ELECTORAL_RESULTS")]),
+    ));
+    assert!(
+        with_id(&report, "reports.unknown-template").is_empty(),
+        "{report}"
+    );
+    assert!(
+        with_id(&report, "reports.template-type-mismatch").is_empty(),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_report_whose_design_the_workbook_does_not_have_is_a_problem() {
+    let report = checked(&designed(
+        "comelec-result",
+        templates_sheet(&[("comelec-results", "ELECTORAL_RESULTS")]),
+    ));
+    let unknown = with_id(&report, "reports.unknown-template");
+    assert_eq!(unknown.len(), 1, "{report}");
+    assert_eq!(unknown[0].severity, Severity::Error);
+    assert_eq!(unknown[0].path, "reports[0].template");
+    assert_eq!(unknown[0].details["template"], "comelec-result");
+
+    // No Templates sheet at all is the same problem.
+    let mut bare = designed("comelec-results", templates_sheet(&[]));
+    bare.platform.clear();
+    assert_eq!(
+        with_id(&checked(&bare), "reports.unknown-template").len(),
+        1
+    );
+}
+
+#[test]
+fn a_report_drawn_with_another_reports_template_is_a_problem() {
+    let report = checked(&designed(
+        "results-compact",
+        templates_sheet(&[("results-compact", "INITIALIZATION_REPORT")]),
+    ));
+    let mismatch = with_id(&report, "reports.template-type-mismatch");
+    assert_eq!(mismatch.len(), 1, "{report}");
+    assert_eq!(
+        mismatch[0].details["template_type"],
+        "INITIALIZATION_REPORT"
+    );
+    assert_eq!(mismatch[0].details["report"], "ELECTORAL_RESULTS");
+}
+
+#[test]
+fn a_template_with_no_type_is_not_a_mismatch() {
+    let report = checked(&designed("plain", templates_sheet(&[("plain", "")])));
+    assert!(with_id(&report, "reports.template-type-mismatch").is_empty());
+    assert!(with_id(&report, "reports.unknown-template").is_empty());
+}
+
+#[test]
+fn a_report_with_no_design_is_not_checked_against_the_templates_sheet() {
+    let report = checked(&with_reports(vec![election_returns()]));
+    assert!(with_id(&report, "reports.unknown-template").is_empty());
+}
+
+/// UC16: the design and its page setup come back from the workbook and leave
+/// in the package exactly as they were written: workbook → plan → package.
+#[test]
+fn a_report_design_and_its_page_setup_survive_workbook_plan_and_package() {
+    let plan = designed(
+        "comelec-results",
+        templates_sheet(&[("comelec-results", "ELECTORAL_RESULTS")]),
+    );
+    let workbook = workbook_of(&plan).expect("the plan compiles to rows");
+    let back = crate::election_config::plan_from_workbook::plan_from_workbook(
+        &workbook,
+    )
+    .expect("the workbook reopens")
+    .plan;
+    assert_eq!(back.reports, plan.reports);
+    let carried: Vec<String> = back
+        .platform
+        .iter()
+        .filter(|sheet| sheet.key == sheet::SHEET_TEMPLATES)
+        .flat_map(|sheet| sheet.rows.iter())
+        .filter_map(|row| row.get("template.document"))
+        .map(|cell| match cell {
+            serde_json::Value::String(text) => text.clone(),
+            other => other.to_string(),
+        })
+        .collect();
+    assert_eq!(carried, vec![DESIGN_DOCUMENT.to_string()]);
+
+    let compiled = compiled_plan(&back);
+    let csv = compiled
+        .layout
+        .auxiliary
+        .iter()
+        .find(|artifact| artifact.name.starts_with("export_templates-"))
+        .expect("the templates CSV");
+    let packaged =
+        crate::election_config::package_templates::read(&csv.bytes).unwrap();
+    let design = packaged
+        .iter()
+        .find(|template| template.alias == "comelec-results")
+        .expect("the design is packaged");
+    assert_eq!(design.template_type, "ELECTORAL_RESULTS");
+    assert_eq!(design.communication_method, "DOCUMENT");
+    let written: serde_json::Value =
+        serde_json::from_str(DESIGN_DOCUMENT).unwrap();
+    assert_eq!(
+        design.template["document"].as_str().map(str::as_bytes),
+        written["document"].as_str().map(str::as_bytes)
+    );
+    assert_eq!(
+        serde_json::to_string(&design.template["pdf_options"]).unwrap(),
+        serde_json::to_string(&written["pdf_options"]).unwrap()
+    );
+}
+
+// -- a planned close, display only (meta#15607) --------------------------------
+
+/// A planned close reaches every election's presentation and schedules nothing.
+#[test]
+fn a_planned_close_is_shown_on_every_election_and_schedules_nothing() {
+    let mut plan = sound();
+    plan.schedule.planned_close = Some(at("2027-03-20T19:00"));
+    let workbook = workbook_of(&plan).expect("the plan compiles to rows");
+    let elections =
+        workbook.rows(crate::election_config::sheet::SHEET_ELECTIONS);
+    assert!(!elections.is_empty());
+    for row in elections.iter() {
+        let at = row
+            .get("presentation.planned_voting_close.scheduled_at")
+            .map(|cell| format!("{cell}"))
+            .unwrap_or_default();
+        assert!(at.contains("2027-03-20T19:00"), "planned close: {at}");
+    }
+    let without = {
+        let mut plan = plan.clone();
+        plan.schedule.planned_close = None;
+        workbook_of(&plan).expect("the plan compiles to rows")
+    };
+    assert_eq!(
+        workbook.rows(crate::election_config::sheet::SHEET_SCHEDULED_EVENTS),
+        without.rows(crate::election_config::sheet::SHEET_SCHEDULED_EVENTS),
+        "a planned close adds no scheduled event"
+    );
 }

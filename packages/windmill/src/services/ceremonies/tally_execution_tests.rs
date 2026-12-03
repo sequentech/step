@@ -431,6 +431,34 @@ async fn completed_initialization_marks_each_requested_election() {
         ]
     );
 }
+/// The Posts are locked as voting status changes lock them, by id, and a
+/// Post named twice is recorded once.
+#[tokio::test]
+async fn completed_initialization_marks_each_post_once_in_id_order() {
+    let store = MemoryTallyExecution::default();
+    persist_execution_with(
+        &store,
+        &FixedExecutionLogs,
+        &scope(),
+        record(),
+        ExecutionConclusion::Completed,
+        TallyType::INITIALIZATION_REPORT,
+        vec![
+            "election-b".into(),
+            "election-a".into(),
+            "election-b".into(),
+        ],
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        store.0.lock().unwrap().initialized,
+        vec![
+            (scope(), "election-a".into()),
+            (scope(), "election-b".into())
+        ]
+    );
+}
 #[tokio::test]
 async fn absent_result_documents_and_batches_remain_absent_in_the_snapshot() {
     let store = MemoryTallyExecution::default();

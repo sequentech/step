@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, Local};
 use deadpool_postgres::Transaction;
 use sequent_core::serialization::deserialize_with_path::deserialize_value;
@@ -94,6 +94,51 @@ pub async fn update_results_event_documents(
     }
 }
 
+/// Sets only the `tar_gz_pdfs` link of the results event's own row, the
+/// authoritative list of its files: every other link stays as the row has
+/// it, whatever a copy of the list (such as the one inside a tally's SQLite)
+/// says. Fails unless exactly that results event of the tenant and event is
+/// updated.
+#[instrument(err, skip(hasura_transaction))]
+pub async fn set_results_event_tar_gz_pdfs(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    results_event_id: &str,
+    tar_gz_pdfs_document_id: &str,
+) -> Result<()> {
+    let tenant = parse_uuid_v4(tenant_id)
+        .map_err(|err| anyhow!("Error parsing tenant_id as UUID: {}", err))?;
+    let event = parse_uuid_v4(election_event_id)
+        .map_err(|err| anyhow!("Error parsing election_event_id as UUID: {}", err))?;
+    let results = parse_uuid_v4(results_event_id)
+        .map_err(|err| anyhow!("Error parsing results_event_id as UUID: {}", err))?;
+    let document = parse_uuid_v4(tar_gz_pdfs_document_id)
+        .map_err(|err| anyhow!("Error parsing the archive's document id as UUID: {}", err))?;
+    let updated = hasura_transaction
+        .execute(
+            r#"
+                UPDATE sequent_backend.results_event
+                SET documents = CASE
+                        WHEN jsonb_typeof(documents) = 'object' THEN documents
+                        ELSE '{}'::jsonb
+                    END
+                    || jsonb_build_object('tar_gz_pdfs', $4::text)
+                WHERE tenant_id = $1 AND election_event_id = $2 AND id = $3
+            "#,
+            &[&tenant, &event, &results, &document.to_string()],
+        )
+        .await
+        .map_err(|err| anyhow!("Error setting the results event's PDF archive: {err}"))?;
+    if updated == 1 {
+        Ok(())
+    } else {
+        Err(anyhow!(
+            "Expected one results event {results_event_id} to update, found {updated}"
+        ))
+    }
+}
+
 #[instrument(err, skip(hasura_transaction))]
 pub async fn get_results_event_by_id(
     hasura_transaction: &Transaction<'_>,
@@ -141,6 +186,8 @@ pub async fn get_results_event_by_id(
         .ok_or(anyhow!("Results event {results_event_id} not found"))
 }
 
+/// Inserts the results event `results_id`, to which a tally's results
+/// belong.
 #[instrument(err, skip(hasura_transaction), ret)]
 pub async fn insert_results_event(
     hasura_transaction: &Transaction<'_>,
@@ -174,7 +221,7 @@ pub async fn insert_results_event(
             ],
         )
         .await
-        .map_err(|err| anyhow!("Error inserting row: {}", err))?;
+        .context("Error inserting the results_event row")?;
 
     let values: Vec<ResultsEvent> = rows
         .into_iter()

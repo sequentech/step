@@ -10,10 +10,15 @@
 //! Every step takes the event's signing lock before the request's row lock
 //! (see [`lock_signing_event`]).
 
+use super::actions::voter::{admitted_voter, approval_log_details, voter_approval};
 use super::approve::{log_step_refusal, DocumentSigner, RefusedStep};
 use super::custody_proofs::{custody_proof_labels, CustodyProofLabels};
 use super::executors::SigningExecutorRegistry;
-use super::log::{stage, Actor, LogStep, SystemOutcome};
+use super::log::{stage, stage_about, Actor, LogStep, SystemOutcome};
+use super::operational_policy::local_scope::{request_mode_and_latch, DirectProtocol};
+use super::operational_policy::{
+    lock_signing_policy, require_legacy_request, LegacySigningBlocked, OperationalSigningMode,
+};
 use super::pdf::DocumentRevisionView;
 use super::signers::{list_signers, signer_titles, GroupChange};
 use super::{
@@ -65,10 +70,14 @@ pub fn request_details(request: &SigningRequestRow) -> Map<String, Value> {
     details.insert("action".into(), json!(request.action.to_string()));
     details.insert("request_id".into(), json!(request.id));
     details.insert("code".into(), json!(request.code));
+    if let Some(approval) = voter_approval(request) {
+        details.extend(approval_log_details(&approval));
+    }
     details
 }
 
-/// Stages a step of `request` with the request's details plus `extra`.
+/// Stages a step of `request` with the request's details plus `extra`. The
+/// steps of a voter approval are about the voter it admits.
 pub async fn stage_request_step(
     hasura_transaction: &Transaction<'_>,
     request: &SigningRequestRow,
@@ -82,23 +91,28 @@ pub async fn stage_request_step(
     if let Value::Object(extra) = extra {
         details.extend(extra);
     }
-    stage(
-        hasura_transaction,
-        &LogStep {
-            kind,
-            user,
-            system,
-            scope: log_scope(
-                request.tenant_id,
-                request.election_event_id,
-                request.election_id,
-                request.area_id,
-            ),
-            description,
-            details: Value::Object(details),
-        },
-    )
-    .await
+    let step = LogStep {
+        kind,
+        user,
+        system,
+        scope: log_scope(
+            request.tenant_id,
+            request.election_event_id,
+            request.election_id,
+            request.area_id,
+        ),
+        description,
+        details: Value::Object(details),
+    };
+    // A rejection often names no registry record: no voter to be about.
+    match voter_approval(request).filter(|approval| !approval.applicant_registry_id.is_empty()) {
+        Some(approval) => {
+            let voter =
+                admitted_voter(request.tenant_id, request.election_event_id, &approval).await;
+            stage_about(hasura_transaction, &step, &voter).await
+        }
+        None => stage(hasura_transaction, &step).await,
+    }
 }
 
 /// The person who started a request, who is logged for what happens to it
@@ -141,18 +155,22 @@ fn cancel_allowance(reason: CancelReason) -> Option<Allowance> {
 }
 
 /// The signatures of a cancelled request, which no longer count: each
-/// approval with its signer and certificate.
+/// approval with its signer and certificate, or its server-held key.
 pub fn voided_approvals(approvals: &[SigningApprovalRow]) -> Value {
     Value::from(
         approvals
             .iter()
             .map(|approval| {
-                json!({
+                let mut voided = json!({
                     "approval_id": approval.id,
                     "user_id": approval.user_id,
                     "username": approval.username,
                     "fingerprint": approval.fingerprint_sha256,
-                })
+                });
+                if approval.is_server_held() {
+                    voided["server_held_key"] = json!({ "spki_sha256": approval.spki_sha256 });
+                }
+                voided
             })
             .collect::<Vec<_>>(),
     )
@@ -524,6 +542,8 @@ pub struct SignerView {
     pub certificate_subject: Option<String>,
     /// The CN of the certificate they signed with.
     pub certificate_cn: Option<String>,
+    /// Their server-held key, when it signed rather than a certificate.
+    pub member_key_id: Option<Uuid>,
 }
 
 /// A labelled value of what a request signs, for actions without a
@@ -537,6 +557,7 @@ pub struct SigningDetail {
 /// Everything the signing panel shows.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct SigningPanel {
+    pub operational_signing_mode: &'static str,
     pub request: SigningRequestView,
     /// The rule as it was when the request started.
     pub rule: SigningRule,
@@ -643,6 +664,25 @@ pub async fn get_panel(
             "You can't see this signing request.".into(),
         ));
     }
+    let operational_signing_mode = match request_mode_and_latch(hasura_transaction, &request).await
+    {
+        Ok((_, Some(latch))) => match latch.protocol {
+            DirectProtocol::InitializeV1 => "hsm-demo-raw",
+            DirectProtocol::ActionV2 => "hsm-demo-direct-action",
+        },
+        Ok((OperationalSigningMode::LegacyP12, None))
+            if !super::operational_policy::direct_hsm_approval_build() =>
+        {
+            "legacy-p12"
+        }
+        Ok((OperationalSigningMode::LegacyP12, None)) => "unavailable",
+        Ok((OperationalSigningMode::HsmRequired, None)) => "hsm-required",
+        Err(LegacySigningBlocked::ScopeUnavailable) => "unavailable",
+        // Evidence remains readable even when this dedicated installation
+        // cannot accept new approvals or release a waiting request.
+        Err(_) if super::operational_policy::direct_hsm_approval_build() => "unavailable",
+        Err(error) => return Err(anyhow!(error).into()),
+    };
     let rule: SigningRule = serde_json::from_value(request.rule_snapshot.clone())
         .context("Error reading the request's rule")?;
     let approvals = list_signing_approvals(
@@ -670,7 +710,7 @@ pub async fn get_panel(
         .filter(|signer| signer.eligible_for(request.permission_label.as_deref()))
         .filter(
             |signer| match (request.action.is_trustee(), &trustee_name) {
-                (true, Some(trustee)) => signer.username == *trustee,
+                (true, Some(trustee)) => signer.trustee.as_ref() == Some(trustee),
                 _ => true,
             },
         )
@@ -684,10 +724,15 @@ pub async fn get_panel(
             signed_at: None,
             certificate_subject: None,
             certificate_cn: None,
+            member_key_id: None,
         })
         .collect();
     for approval in &approvals {
-        let (subject, common_name) = certificate_names(&approval.certificate_pem);
+        let (subject, common_name) = approval
+            .certificate_pem
+            .as_deref()
+            .map(certificate_names)
+            .unwrap_or_default();
         let index = match views
             .iter()
             .position(|view| view.user_id == approval.user_id)
@@ -707,6 +752,7 @@ pub async fn get_panel(
                     signed_at: None,
                     certificate_subject: None,
                     certificate_cn: None,
+                    member_key_id: None,
                 });
                 views.len() - 1
             }
@@ -715,6 +761,7 @@ pub async fn get_panel(
         views[index].signed_at = Some(approval.signed_at);
         views[index].certificate_subject = subject;
         views[index].certificate_cn = common_name;
+        views[index].member_key_id = approval.member_key_id;
     }
     let election_name = match request.election_id {
         Some(election_id) => get_signing_post(
@@ -745,6 +792,7 @@ pub async fn get_panel(
     let (seals_ballots, ballot_boxes) =
         closing_seals(hasura_transaction, tenant_id, &request).await?;
     Ok(SigningPanel {
+        operational_signing_mode,
         request: SigningRequestView::from(&request),
         rule,
         count: approvals.len() as i64,
@@ -980,6 +1028,9 @@ pub async fn report_open_failure(
     file_name: &str,
     reason: CertificateOpenFailure,
 ) -> SigningResult<i32> {
+    lock_signing_policy(hasura_transaction)
+        .await
+        .context("Lock signing policy")?;
     let found = read_request(hasura_transaction, tenant_id, request_id).await?;
     if !may_sign(hasura_transaction, caller, &found).await? {
         return Err(forbid(
@@ -992,6 +1043,9 @@ pub async fn report_open_failure(
         .await?);
     }
     let request = relock(hasura_transaction, &found).await?;
+    require_legacy_request(hasura_transaction, &request)
+        .await
+        .map_err(|error| SigningError::Forbidden(error.to_string()))?;
     require_waiting(&request)?;
     let file_name = file_name_only(file_name);
     let failures = increment_signing_request_open_failures(
@@ -1248,6 +1302,9 @@ pub async fn finish_dispatched(
     task_execution_id: Uuid,
     result: DispatchedResult,
 ) -> Result<bool> {
+    if matches!(&result, DispatchedResult::Executed(_)) {
+        lock_signing_policy(hasura_transaction).await?;
+    }
     lock_signing_event(hasura_transaction, tenant_id, election_event_id).await?;
     let Some(request) =
         lock_signing_request(hasura_transaction, tenant_id, election_event_id, request_id).await?
@@ -1263,6 +1320,48 @@ pub async fn finish_dispatched(
     }
     match result {
         DispatchedResult::Executed(result) => {
+            if request.action == SigningAction::InitializeVoting {
+                use super::guard::effective_rule_in_mode;
+                use super::operational_policy::local_scope::{for_target, Target};
+                use super::operational_quorum::has_operational_quorum;
+                let (mode, latch) = for_target(
+                    hasura_transaction,
+                    tenant_id,
+                    election_event_id,
+                    request.action,
+                    Target::Intent(request.election_id, request.area_id, &request.subject),
+                )
+                .await?;
+                let approvals = list_signing_approvals(
+                    hasura_transaction,
+                    tenant_id,
+                    election_event_id,
+                    request.id,
+                )
+                .await?;
+                anyhow::ensure!(
+                    latch.is_some()
+                        || !approvals
+                            .iter()
+                            .any(|a| a.initialize_direct_proof.is_some()),
+                    "Cannot report a raw approval without its current exact policy"
+                );
+                if latch.is_some() {
+                    let current = effective_rule_in_mode(
+                        hasura_transaction,
+                        tenant_id,
+                        election_event_id,
+                        request.action,
+                        mode,
+                    )
+                    .await?;
+                    anyhow::ensure!(result.as_ref().and_then(|r| r.get("tally_session_id"))
+                            .and_then(Value::as_str).is_some() && result == request.execution_result &&
+                        has_operational_quorum(hasura_transaction, &request, &approvals,
+                            i64::from(current.required())).await?,
+                        "Cannot report Initialize: committed effect or operational quorum unavailable");
+                }
+            }
             let updated = update_signing_request_status(
                 hasura_transaction,
                 tenant_id,

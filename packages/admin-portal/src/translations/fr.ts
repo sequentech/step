@@ -5,7 +5,130 @@ import englishTranslation, {TranslationType} from "./en"
 
 const frenchTranslation: TranslationType = {
     translations: {
-        configurationPackage: englishTranslation.translations.configurationPackage,
+        architectApprovalPolicy: englishTranslation.translations.architectApprovalPolicy,
+        configurationSigning: {
+            title: "Confiance dans la signature des paquets",
+            description:
+                "Les paquets de configuration que ce locataire importe : si un paquet doit être signé, les racines auxquelles sa clé de signature et les certificats de ses approbateurs doivent remonter, et combien d'approbations de personnes distinctes il lui faut. Seuls des certificats sont acceptés ici, jamais de clés.",
+            current: "Actuellement :",
+            policy: "Signatures",
+            requiredApprovals: "Approbations requises",
+            requiredApprovalsHelp:
+                "Approbations valides de personnes distinctes nécessaires à un paquet (0 à 16).",
+            packageRoots: "Racines de signature des paquets (PEM)",
+            packageRootsHelp:
+                "Les autorités de certification qui émettent la clé signant les paquets.",
+            staffRoots: "Racines des approbateurs (PEM)",
+            staffRootsHelp:
+                "Les autorités de certification qui émettent les certificats des approbateurs.",
+            certificates_one: "{{count}} certificat.",
+            certificates_other: "{{count}} certificats.",
+            loadFile: "Charger un fichier PEM",
+            save: "Vérifier et enregistrer",
+            saved: "Enregistré. Les importations sont désormais vérifiées selon ce paramètre.",
+            refused: "Non enregistré : corrigez les problèmes ci-dessous.",
+            invalidApprovals: "Les approbations doivent être un nombre entier de 0 à {{max}}.",
+            noAnswer: "La plateforme n'a pas répondu ; rien n'est connu comme enregistré.",
+            states: {
+                "not-configured":
+                    "Non configuré : les fichiers non signés s'importent, les paquets signés sont refusés",
+                "optional":
+                    "Facultatif : les paquets signés sont vérifiés, les fichiers non signés s'importent",
+                "required":
+                    "Requis : seuls les paquets signés avec {{approvals}} approbations s'importent",
+                "unreadable":
+                    "Illisible : toute importation échoue jusqu'à un nouvel enregistrement",
+            },
+            policies: {
+                optional: "Facultatif",
+                required: "Requis",
+            },
+            columns: {
+                setting: "Paramètre",
+                subject: "Sujet",
+                validUntil: "Valide jusqu'au",
+                fingerprint: "Empreinte SHA-256",
+                signerId: "ID du signataire",
+                name: "Nom",
+                roles: "Rôles",
+                keys: "Empreintes de clé (SPKI SHA-256)",
+            },
+            minimumFormat: "Format de paquet le plus ancien",
+            formats: {
+                v1: "Format 1 (sans signataires inscrits)",
+                v2: "Format 2 (signataires inscrits seulement)",
+            },
+            separation: "Signataire final",
+            separations: {
+                separate: "Distinct des approbateurs",
+                allowed: "Peut aussi avoir approuvé",
+            },
+            loadPolicy: "Charger le fichier de politique de signature",
+            policyDigest: "SHA-256 de la politique :",
+            policyErrors: {
+                "not-json": "Le fichier n'est pas du JSON.",
+                "not-a-policy": "Le fichier n'est pas une politique de signature.",
+                "other-tenant": "Le fichier concerne un autre locataire.",
+                "no-minimum": "La politique doit indiquer son format de paquet minimal.",
+                "unknown-field":
+                    "Le fichier contient un champ que la politique de signature ne définit pas (faute de frappe ?).",
+                "no-tenant": "Le fichier doit indiquer son tenant (tenant_id).",
+            },
+        },
+        configurationPackage: {
+            ...englishTranslation.translations.configurationPackage,
+            reset: {
+                title: "Zone de danger",
+                explain:
+                    "La réinitialisation ramène ce locataire à son état d’avant le premier paquet de configuration : ses événements électoraux, électeurs, paramètres importés, comptes du personnel et les fichiers qu’ils utilisent sont supprimés, afin de pouvoir importer à nouveau le paquet et sa liste de signataires. Le journal propre du locataire et la trace de cette réinitialisation sont conservés.",
+                unfinished:
+                    "Une réinitialisation de ce locataire ne s’est pas terminée. Le locataire n’accepte aucune modification tant qu’elle n’est pas terminée : relancez-la pour la terminer.",
+                noBaselineHint:
+                    "La réinitialisation est disponible pour les locataires qui n’avaient aucun événement électoral lors du téléversement de leur premier paquet de configuration, après l’introduction de cette fonction.",
+                open: "Réinitialiser le locataire…",
+                finish: "Terminer la réinitialisation…",
+                dialogTitle: "Réinitialiser le locataire",
+                loading: "Vérification de ce qu’une réinitialisation supprimerait…",
+                running:
+                    "Réinitialisation du locataire. Cela peut prendre quelques minutes ; gardez cette fenêtre ouverte pour voir le résultat.",
+                succeeded:
+                    "Le locataire a été réinitialisé. Vous pouvez importer à nouveau le paquet de configuration et sa liste de signataires.",
+                failed: "La réinitialisation ne s’est pas terminée. Le locataire reste verrouillé jusqu’à ce qu’une réinitialisation se termine : relancez-la.",
+                previewFailed: "Impossible de lire ce qu’une réinitialisation supprimerait.",
+                retry: "Réessayer",
+                unknown:
+                    "La progression de la réinitialisation est illisible : on ne sait pas si elle s’est terminée. Vérifiez à nouveau, ou fermez puis rouvrez cette page.",
+                checkAgain: "Vérifier à nouveau",
+                willDelete:
+                    "Cela supprime {{events}} événement(s) électoral(aux) et {{rows}} enregistrement(s), avec leurs électeurs, bulletins, journaux, fichiers et domaines de connexion. C’est irréversible.",
+                keeps: "Conservés : le locataire lui-même, son journal, sa configuration de signature et les comptes du personnel et paramètres qu’il avait avant son premier paquet de configuration.",
+                freshLogin:
+                    "Reconnectez-vous pour confirmer votre identité avant de réinitialiser.",
+                signIn: "Se reconnecter",
+                erasePhrase:
+                    "Des bulletins ont été déposés ou scellés. Pour les effacer aussi, saisissez {{phrase}}",
+                confirmLabel: "Saisissez {{slug}} pour confirmer",
+                confirm: "Réinitialiser le locataire",
+                cancel: "Annuler",
+                close: "Fermer",
+                noTask: "Le serveur n’a pas renvoyé la tâche de réinitialisation.",
+                refusal: {
+                    disabled: "Les réinitialisations sont désactivées dans ce déploiement.",
+                    super_admin_tenant:
+                        "Le locataire d’administration ne peut pas être réinitialisé tant que d’autres locataires existent.",
+                    no_baseline:
+                        "L’état antérieur à l’import de ce locataire n’a pas été enregistré : son premier paquet de configuration a été importé avant l’existence des réinitialisations, ou il avait déjà un événement électoral à ce moment-là.",
+                    nothing_to_reset: "Rien n’a encore été importé dans ce locataire.",
+                    task_running: "Attendez la fin de la tâche en cours : {{name}}.",
+                    voting_open: "Le vote est ouvert dans {{event}}. Fermez-le d’abord.",
+                    locked_down: "{{event}} est verrouillé.",
+                    ballots:
+                        "Des bulletins ont été déposés ({{cast}}) ou scellés ({{sealed}}). Ce déploiement ne permet pas de les effacer.",
+                    ballots_overridable:
+                        "Des bulletins ont été déposés ({{cast}}) ou scellés ({{sealed}}). Saisissez la phrase ci-dessous pour les effacer aussi.",
+                },
+            },
+        },
         ballotPrivacy: englishTranslation.translations.ballotPrivacy,
         readiness: {
             close: "Fermer",
@@ -33,10 +156,58 @@ const frenchTranslation: TranslationType = {
             noDetail: "Le serveur n’a donné aucun autre détail pour ce contrôle.",
             reasons: "Pourquoi il a échoué",
             noArea: "aucune zone ou une zone inconnue",
+            rehearsal: {
+                label: "Comparaison",
+                readOnly:
+                    "Comparaison de répétition en lecture seule. Rien n’est écrit dans les événements et aucune préparation n’est enregistrée.",
+                modes: {
+                    production: "Préparation de production (signée)",
+                    rehearsal_ert_stl: "Répétition : ERT et STL (lecture seule)",
+                    rehearsal_official_ert: "Répétition : officiel et ERT (lecture seule)",
+                    rehearsal_official_stl: "Répétition : officiel et STL (lecture seule)",
+                },
+                roles: {
+                    official: "Événement officiel",
+                    tested: "Événement de test",
+                    ert: "Événement ERT",
+                    stl: "Événement STL",
+                },
+                verdicts: {
+                    consistent:
+                        "Comparaison de répétition cohérente. Ce n’est pas une vérification de préparation.",
+                    inconsistent:
+                        "Comparaison de répétition incohérente. Résolvez les constats et relancez-la.",
+                    not_verified:
+                        "Non vérifié. Les preuves disponibles ne peuvent pas établir cette comparaison.",
+                },
+                chips: {
+                    consistent: "Cohérent",
+                    inconsistent: "Incohérent",
+                    not_verified: "Non vérifié",
+                },
+                checks: {
+                    configuration: "Même configuration signée approuvée, importée séparément",
+                    own_census: "Recensement certifié propre à chaque événement",
+                    census_subset:
+                        "Le recensement STL est un sous-ensemble du recensement officiel",
+                    lifecycle: "Cycle de vie : officiel intact, répétitions clôturées",
+                    seal: "Publication et scellés propres à chaque répétition",
+                },
+                findings: {
+                    revision_not_distinct:
+                        "Les deux événements portent la révision de paquet {{revision}} ; chacun a besoin de sa propre révision importée séparément.",
+                    subset_area_exceeds:
+                        "Le recensement STL compte {{stl}} électeurs dans {{area}}, plus que les {{official}} du recensement officiel certifié.",
+                    subset_not_verified:
+                        "Sous-ensemble non vérifié : les imports certifiés n’enregistrent que les empreintes de fichier et les nombres par zone. Aucune identité d’électeur stable, aucun registre d’appartenance certifié ni aucune sélection approuvée des électeurs STL ne prouve que chaque électeur STL est un électeur officiel.",
+                },
+            },
             eventRoles: {
                 official: "officiel",
                 tested: "de test",
                 both: "les deux",
+                ert: "ERT",
+                stl: "STL",
             },
             scope: {
                 event: "L’événement {{event}}",
@@ -185,6 +356,42 @@ const frenchTranslation: TranslationType = {
                 rowValid: "Prête",
                 commit: "Créer le projet",
             },
+            package: {
+                open: "Depuis un paquet de configuration",
+                title: "Planifier le calendrier d'un paquet de configuration",
+                help: "Choisissez le paquet de configuration signé (.zip). Le serveur vérifie sa signature et en extrait le calendrier, la révision et l'empreinte. Importer une révision ultérieure met à jour le même projet : les dates importées changent, tandis que le statut, les notes et les tâches ajoutées par des personnes sont conservés. Rien n'est enregistré avant l'import.",
+                nameHelp: "Utilisé uniquement si le paquet n'a pas encore de projet.",
+                timezoneHelp:
+                    "Nécessaire seulement si le calendrier indique plusieurs fuseaux horaires.",
+                choose: "Choisir le paquet",
+                encrypted: "Il s'agit d'un paquet chiffré (.ezip). Choisissez le ZIP signé.",
+                uploadFailed: "Le paquet n'a pas pu être téléversé.",
+                useApplied: "Utiliser le paquet appliqué dans les Paramètres",
+                applied: "Appliqué dans les Paramètres le {{date}} (SHA-256 {{sha}}…)",
+                noneApplied:
+                    "Aucun paquet de configuration n'a encore été appliqué dans les Paramètres. Appliquez-le d'abord là ; les paquets chiffrés y sont déverrouillés.",
+                preview: "Aperçu",
+                stale: "Les valeurs ont changé. Refaites l'aperçu avant d'importer.",
+                create: "Crée le projet « {{name}} » à partir de la révision {{revision}}.",
+                update: "Met à jour le projet « {{name}} » de la révision {{from}} à la révision {{revision}}.",
+                noChanges: "Le projet correspond déjà à ce paquet ; l'importer ne change rien.",
+                counts: "{{create}} nouvelles, {{update}} mises à jour, {{unchanged}} inchangées, {{delete}} supprimées.",
+                kept_one: "{{count}} tâche ajoutée par des personnes est conservée.",
+                kept_other: "{{count}} tâches ajoutées par des personnes sont conservées.",
+                source: "Paquet {{key}} · {{sha}}…",
+                invalid: "Le calendrier ne peut pas être importé :",
+                line: "Ligne {{line}} : {{message}}",
+                table: "Modifications du calendrier",
+                when: "Quand",
+                change: "Modification",
+                commit: "Importer le calendrier",
+                changes: {
+                    create: "Nouvelle",
+                    update: "Mise à jour",
+                    unchanged: "Inchangée",
+                    delete: "Supprimée",
+                },
+            },
             detail: {
                 timezone: "Toutes les dates et heures sont en {{timezone}}.",
                 export: "Exporter",
@@ -324,6 +531,7 @@ const frenchTranslation: TranslationType = {
         driversLicense: "Permis de conduire",
         loading: "Chargement...",
         loadingDataProvider: "Chargement du fournisseur de données...",
+        loadingTenantLook: "Chargement...",
         tallySheetImport: {
             title: "Importations de procès-verbaux de dépouillement",
             subtitle:
@@ -781,6 +989,9 @@ const frenchTranslation: TranslationType = {
                     adminKey: "Clé d'administration de {{name}}",
                     systemOnly: "Uniquement la clé système du journal",
                     systemSignature: "Signature du système",
+                    approverKeyFingerprint: "Empreinte SHA-256 de la clé publique d’approbation",
+                    approverKeyFingerprintDetail:
+                        "Telle que cette approbation l’a enregistrée. Ce n’est ni l’empreinte du certificat, ni la signature, ni une clé utilisée aujourd’hui, ni la signature système du journal.",
                     publicKey: "Clé d'administration publiée",
                 },
             },
@@ -842,6 +1053,100 @@ const frenchTranslation: TranslationType = {
                 statementTimestampFrom: "Horodatage de la déclaration du",
                 statementTimestampTo: "Horodatage de la déclaration au",
                 timeZone: "Fuseau horaire",
+            },
+            statementKind: {
+                Unknown: "Entrée inconnue",
+                CastVote: "Vote déposé",
+                CastVoteError: "Échec du dépôt du vote",
+                ElectionPublish: "Élection publiée",
+                ElectionVotingPeriodOpen: "Vote ouvert (élection)",
+                ElectionVotingPeriodClose: "Vote clôturé (élection)",
+                ElectionVotingPeriodPause: "Vote suspendu (élection)",
+                ElectionEventVotingPeriodOpen: "Vote ouvert (événement)",
+                ElectionEventVotingPeriodClose: "Vote clôturé (événement)",
+                ElectionEventVotingPeriodPause: "Vote suspendu (événement)",
+                KeyGeneration: "Clés générées",
+                KeyInsertionStart: "Début de l'insertion des clés",
+                KeyInsertionCeremony: "Cérémonie d'insertion des clés",
+                TallyOpen: "Dépouillement commencé",
+                TallyClose: "Dépouillement terminé",
+                TallyResumedWithResolution: "Dépouillement repris après une résolution",
+                TallyPausedPendingResolution: "Dépouillement suspendu en attente d'une résolution",
+                TallyTieResolved: "Égalité départagée",
+                TallyTieResolutionUpdated: "Départage mis à jour",
+                SendTemplate: "Modèle envoyé",
+                SendCommunications: "Messages envoyés",
+                KeycloakUserEvent: "Événement de compte utilisateur",
+                VoterPublicKey: "Clé publique de l'électeur",
+                AdminPublicKey: "Clé publique de l'administrateur",
+                CertificateAuthEvent: "Connexion par certificat",
+                PhoneBlacklistUpdated: "Liste des téléphones bloqués mise à jour",
+                ResultsPublicationAction: "Publication des résultats",
+                ExternalApiRequest: "Requête à l'API externe",
+                ExternalReconciliation: "Rapprochement externe",
+                BallotPublicationFailure: "Échec de la publication du bulletin",
+                ElectoralLogCheckpoint: "Point de contrôle du journal",
+                ElectoralLogContinuation: "Suite du journal",
+                MonitoringConfigChanged: "Paramètres de surveillance modifiés",
+                SigningRequestCreated: "Demande de signature créée",
+                SigningCertificateOpenFailed: "Impossible d'ouvrir le certificat de signature",
+                SigningRequestSigned: "Approbation signée",
+                SigningSignatureRefused: "Signature refusée",
+                SigningCertificateRegistered: "Certificat de signature enregistré",
+                SigningHandover: "Signature transmise",
+                SigningRequestCancelled: "Demande de signature annulée",
+                SigningRequestExpired: "Demande de signature expirée",
+                SigningRequestCompleted: "Seuil d'approbations atteint",
+                SigningActionExecuted: "Action approuvée finalisée ou échouée",
+                SigningRuleChanged: "Règle de signature modifiée",
+                SigningPermissionChanged: "Autorisation de signature modifiée",
+                SigningIssuerChanged: "Émetteur de signature modifié",
+                SigningChecksChanged: "Contrôles de signature modifiés",
+                SigningCertificateRevoked: "Certificat de signature révoqué",
+                SigningRequestsExported: "Demandes de signature exportées",
+                LifecycleWindowChanged: "Fenêtre du calendrier de vote modifiée",
+                ScheduleRecomputeApplied: "Calendrier recalculé",
+                ScheduleImported: "Calendrier importé",
+                ScheduledOutcomeChanged: "Résultat programmé modifié",
+                ElectionInitialized: "Élection initialisée",
+                LockdownChanged: "Verrouillage modifié",
+                ConfigurationPackageImported: "Paquet de configuration importé",
+                ReportGenerated: "Rapport généré",
+                ApprovalMatrixUpdated: "Matrice d'approbation mise à jour",
+                BallotBoxSealed: "Urne scellée",
+                BallotBoxSealFailed: "Échec du scellement de l'urne",
+                TallyBallotBoxVerified: "Urne vérifiée pour le dépouillement",
+                TallyBallotBoxRejected: "Urne rejetée pour le dépouillement",
+                TenantLogOpened: "Journal du locataire ouvert",
+                TenantAdminAction: "Action d'administration du locataire",
+                AdminChange: "Modification administrative",
+                KeycloakAdminEvent: "Événement d'administration des identités",
+                LogsExported: "Journaux exportés",
+                LogWriterStarted: "Rédacteur du journal démarré",
+                LogWriterStopped: "Rédacteur du journal arrêté",
+                TransmissionFileDownloaded: "Fichier de transmission téléchargé",
+                VotersImported: "Électeurs importés",
+                ReadinessVerified: "Préparation vérifiée",
+                BallotReceived: "Bulletin reçu",
+                BallotAudited: "Bulletin audité",
+                PseudonymResolved: "Pseudonyme résolu",
+                ForensicRead: "Lecture forensique",
+                CastVoteSealKeyPublished: "Publication de la clé de chiffrement des votes exprimés",
+                BallotDatabaseSealed: "Base de données des bulletins scellée",
+            },
+            signingActivity: {
+                row: {
+                    created: "Demande de signature créée pour {{action}}",
+                    approved: "Approbation signée pour {{action}}",
+                    quorum: "Approbations requises recueillies pour {{action}}",
+                    completed: "Action terminée : {{action}}",
+                    failed: "Échec de l’action : {{action}}",
+                    cancelled: "Demande de signature annulée pour {{action}}",
+                    expired: "Demande de signature expirée pour {{action}}",
+                    rejected: "Signature rejetée",
+                    progress: "({{approved}} sur {{required}})",
+                    reference: "référence {{reference}}",
+                },
             },
             scheduledOutcome: {
                 outcome: {
@@ -1126,6 +1431,11 @@ const frenchTranslation: TranslationType = {
             voterLoginURL: "URL de connexion des électeurs",
             voterEnrollURL: "URL d'inscription des électeurs",
             voterEnrollKioskURL: "Kiosk URL d'inscription des électeurs",
+            showQrCode: "Afficher le code QR : {{link}}",
+            closeQrCode: "Fermer",
+            copyUrl: "Copier l'URL : {{link}}",
+            urlCopied: "URL copiée : {{link}}",
+            urlCopyError: "Impossible de copier l'URL : {{link}}",
             ballotBoxes: {
                 show: "Afficher les urnes",
                 loadError:
@@ -1136,7 +1446,7 @@ const frenchTranslation: TranslationType = {
                 sealed: "Le vote a été clôturé à {{closed}}. Les urnes sont scellées : aucun bulletin ne peut être ajouté, modifié ni supprimé.",
                 failed: "Le vote a été clôturé à {{closed}}. Une urne n'a pas pu être scellée : elle reste verrouillée, et l'incident figure dans les journaux.",
                 closedBySignatures:
-                    "Clôturé par {{names}} avec leurs certificats, code de signature {{code}}.",
+                    "Clôturé par les signatures de {{names}}, code de signature {{code}}.",
                 closedByUser: "Clôturé par {{username}}.",
                 closedBySchedule: "Clôturé par la fermeture programmée du scrutin.",
                 column: {
@@ -1364,6 +1674,7 @@ const frenchTranslation: TranslationType = {
                 },
                 name: "Nom",
                 alias: "Alias",
+                externalId: "ID externe",
                 description: "Description",
                 startDateTime: "Date et heure de début",
                 endDateTime: "Date et heure de fin",
@@ -1420,6 +1731,15 @@ const frenchTranslation: TranslationType = {
                             "Enregistrements téléversés, ou la voix du navigateur à défaut",
                     },
                 },
+                screenCapturePolicy: {
+                    policyLabel: "Mesures contre la capture d'écran",
+                    options: {
+                        "disabled": "Aucune",
+                        "warn": "Avis, rappels et filigrane",
+                        "warn-and-mask":
+                            "Avis, rappels et filigrane ; le bulletin est masqué quand la fenêtre n'est pas utilisée et ne s'imprime pas",
+                    },
+                },
                 showCastVoteLogs: {
                     policyLabel: "Afficher les logs de vote",
                     options: {
@@ -1428,6 +1748,11 @@ const frenchTranslation: TranslationType = {
                     },
                 },
                 lockdownState: {
+                    scheduleEnd: "Planifier la fin du verrouillage",
+                    replaceEnd: "Modifier la fin programmée",
+                    cancelEnd: "Annuler la fin programmée",
+                    ambiguousEnd: "La fin du verrouillage en attente est invalide ou ambiguë.",
+                    cancelInvalidEnds: "Annuler toutes les fins de verrouillage en attente",
                     since: "Verrouillé depuis le {{date}}.",
                     scheduledEnd: "Fin du verrouillage prévue le {{date}}.",
                     endScheduled: "Une fin du verrouillage est prévue.",
@@ -1531,6 +1856,7 @@ const frenchTranslation: TranslationType = {
                     "policyLabel": "Politique de Signature des Électeurs",
                     "no-signature": "Sans signature",
                     "with-signature": "Avec signature",
+                    "with-credential": "Avec signature et justificatif de l'électeur",
                 },
                 receiptsPolicy: {
                     "policyLabel": "Reçus signés par l'urne",
@@ -2160,11 +2486,13 @@ const frenchTranslation: TranslationType = {
                     subtitle: "Créer électeur",
                 },
                 manualVerification: {
-                    label: "Vérifier manuellement",
-                    verify: "Vérifier manuellement l'électeur",
-                    body: "Vérifiez manuellement cet électeur. Vous obtiendrez un PDF avec un lien de code QR qui permettra à l'électeur de se connecter en omettant le KYC en ligne.",
+                    label: "Vérifier l’identité manuellement",
+                    verify: "Demander le document de vérification",
+                    body: "Demandez un PDF privé contenant un code QR pour cet électeur. Si des signatures sont requises, le document n’est délivré qu’après approbation. Cette action n’approuve pas de demande d’inscription.",
                     noEmailOrPhone:
                         "Cet électeur ne peut pas être vérifié manuellement car il n'a pas d'adresse e-mail ou de numéro de téléphone attribué",
+                    waiting: "Le document est en attente de signatures.",
+                    download: "Télécharger le document de vérification",
                 },
                 errors: {
                     editError: "Erreur lors de l'édition de l'électeur",
@@ -2211,9 +2539,9 @@ const frenchTranslation: TranslationType = {
                     deleteSuccess: "Électeur supprimé",
                     multipleDeleteSuccess: "Électeurs supprimés",
                     manualVerificationError:
-                        "Erreur lors de la vérification manuelle de l'électeur",
+                        "Impossible de demander la vérification manuelle de l’identité",
                     manualVerificationSuccess:
-                        "Électeur vérifié manuellement avec succès, télécharger PDF..",
+                        "Téléchargement du document de vérification manuelle de l’identité.",
                 },
             },
             roles: {
@@ -2267,8 +2595,12 @@ const frenchTranslation: TranslationType = {
                 "sign-generate-election-returns": "Signer : générer les procès-verbaux électoraux",
                 "sign-generate-reports": "Signer : générer d'autres rapports électoraux",
                 "sign-transmit-results": "Signer : transmettre les résultats",
-                "sign-approve-voter": "Signer : approuver manuellement un électeur",
+                "sign-approve-voter": "Signer : approuver une demande d’inscription",
+                "sign-authorize-manual-verification":
+                    "Signer : autoriser la vérification manuelle de l’identité",
                 "sign-approve-configuration": "Signer : approuver une version de configuration",
+                "sign-change-signing-rules":
+                    "Signer : modifier les paramètres des actions protégées",
                 "sign-key-ceremony": "Signer : confirmer un fragment de clé",
                 "sign-tally-key": "Signer : apporter un fragment de clé",
                 "application-export": "Exportation d'Applications",
@@ -2277,6 +2609,8 @@ const frenchTranslation: TranslationType = {
                 "tenant-read": "Lire Locataire",
                 "tenant-write": "Éditer Locataire",
                 "tenant-delete": "Supprimer un locataire",
+                "tenant-reset":
+                    "Réinitialiser le locataire à son état d’avant le premier paquet de configuration",
                 "election-event-create": "Créer Événement Électoral",
                 "election-event-read": "Lire Événement Électoral",
                 "election-event-write": "Éditer Événement Électoral",
@@ -2322,6 +2656,7 @@ const frenchTranslation: TranslationType = {
                 "tally-results-read": "Lire Résultats de Comptage",
                 "publish-read": "Lire Publication",
                 "publish-write": "Éditer Publication",
+                "publish-election-write": "Publier une Élection",
                 "publish-results-read": "Lire Publication des Résultats",
                 "publish-results-write": "Éditer Publication des Résultats",
                 "logs-read": "Lire Journaux",
@@ -2614,6 +2949,7 @@ const frenchTranslation: TranslationType = {
                 ELECTORAL_RESULTS: "Résultats Électoraux",
                 MANUAL_VERIFICATION: "Vérification Manuelle",
                 PARTICIPATION_REPORT: "Rapport de Participation",
+                OV_WHO_VOTED: "Liste des électeurs ayant voté",
                 STATISTICAL_REPORT: "Rapport Statistique",
                 OVCS_EVENTS: "Suivi du Vote à l'Étranger - Événements OVCS",
                 AUDIT_LOGS: "Journaux d'Audit",
@@ -3010,12 +3346,29 @@ const frenchTranslation: TranslationType = {
         },
         keysGeneration: {
             ...englishTranslation.translations.keysGeneration,
+            startStep: {
+                ...englishTranslation.translations.keysGeneration.startStep,
+                one: "<strong>Téléchargez</strong> le fichier de garde.",
+                sealedTwo:
+                    "Conservez deux copies de votre <strong>fichier de garde</strong> dans des lieux sûrs distincts.",
+                sealedThree:
+                    "<strong>Importez-le</strong> de nouveau et reconnectez-vous avec votre second facteur ; votre serveur dépositaire ouvre les clés et crée une preuve de garde signée. Effectuez toute signature d’approbation requise.",
+            },
             downloadStep: {
                 ...englishTranslation.translations.keysGeneration.downloadStep,
+                subtitle:
+                    "Conservez ce fichier de garde pour confirmer la garde et pour les dépouillements futurs :",
+                downloaded: "Fichier de garde téléchargé.",
+                sealing:
+                    "Votre fichier de garde est en préparation. Le téléchargement commencera dès qu’il sera prêt…",
+                sealingTimeout:
+                    "Votre fichier de garde n’est pas encore prêt. Réessayez le téléchargement dans quelques minutes.",
                 title: "Télécharger le fichier de garde",
                 downloadButton: "Télécharger le fichier de garde",
                 confirmdDialog: {
                     ...englishTranslation.translations.keysGeneration.downloadStep.confirmdDialog,
+                    sealedDescription:
+                        "Conservez deux copies du fichier de garde dans des lieux sûrs distincts. Sans lui, votre dépositaire ne peut pas participer à un dépouillement.",
                     title: "Enregistrer votre fichier de garde",
                 },
             },
@@ -3023,12 +3376,40 @@ const frenchTranslation: TranslationType = {
                 ...englishTranslation.translations.keysGeneration.checkStep,
                 subtitle:
                     "Importez votre fichier de garde enregistré ou une preuve de garde signée :",
+                sealedSubtitle: "Importez votre fichier de garde enregistré :",
                 required: "Confirmation de garde requise",
                 reconfirmButton: "Confirmer à nouveau la garde (facultatif)",
                 reconfirmDescription:
                     "Votre garde est déjà confirmée. Cette confirmation supplémentaire est facultative.",
             },
             serverCustody: {
+                stepUpRedirect:
+                    "Redirection vers une nouvelle connexion avec votre second facteur…",
+                stepUpRequired:
+                    "Reconnectez-vous avec votre second facteur pour ouvrir votre fichier de garde.",
+                signInAgain:
+                    "Votre connexion ne permet plus d’ouvrir votre fichier de garde. Reconnectez-vous pour continuer.",
+                signInAgainButton: "Se reconnecter",
+                fileRefused:
+                    "Le HSM a refusé d’ouvrir ce fichier pour vous. Vérifiez qu’il s’agit du fichier de garde de votre dépositaire.",
+                fileDamaged:
+                    "Ce fichier de garde est endommagé ou n’a pas été créé pour les clés de votre dépositaire. Importez l’une de vos copies.",
+                keysNotHeld:
+                    "Votre serveur dépositaire ne détient pas les clés nécessaires à cette étape. Demandez à un opérateur de le vérifier.",
+                hsmUnavailable:
+                    "Le HSM n’a pas pu ouvrir votre fichier de garde pour le moment. Réessayez dans quelques minutes.",
+                wrongFile:
+                    "Ce n’est pas le fichier de garde de votre dépositaire pour cette cérémonie des clés.",
+                custodyMismatch:
+                    "Ce fichier ne correspond pas à la façon dont votre dépositaire garde ses clés. Importez le fichier de garde téléchargé lors de la cérémonie des clés.",
+                sealedKeysPending:
+                    "Votre fichier de garde est encore en préparation. Réessayez dans une minute.",
+                sealedDownloadInstructions:
+                    "Ce fichier de garde contient les clés de votre dépositaire, chiffrées par le HSM de la plateforme. Il est inutilisable sans ce HSM et sans votre connexion avec le second facteur. Conservez deux copies dans des lieux sûrs distincts ; sans lui, votre dépositaire ne peut pas participer à un dépouillement.",
+                sealedUploadInstructions:
+                    "Importez votre fichier de garde enregistré. Vous vous reconnecterez avec votre second facteur, puis la plateforme l’ouvrira et confirmera votre garde.",
+                sealedTallyInstructions:
+                    "Importez le fichier de garde conservé lors de la cérémonie des clés. Vous vous reconnecterez avec votre second facteur, puis la plateforme l’ouvrira pour ce dépouillement.",
                 recoveryInstructions:
                     "Si vous avez importé cet événement électoral ou perdu le fichier enregistré, téléchargez ici son fichier de garde actuel. Enregistrez-le, puis téléversez-le ci-dessous.",
                 fileFormat: "Format accepté : JSON",
@@ -3128,6 +3509,53 @@ const frenchTranslation: TranslationType = {
             errorUploadingSignature:
                 "Une erreur s'est produite lors du téléchargement de la signature",
             downloadTransmissionPackage: "Télécharger le paquet",
+            publicVerification: {
+                sectionTitle: "Vérification cryptographique",
+                description:
+                    "Vérifiez dans votre navigateur le tableau d'affichage de ce dépouillement : la preuve à divulgation nulle de connaissance de chaque bulletin chiffré, la preuve de mélange de chaque brassage et la preuve de déchiffrement de chaque dépositaire. Les vérifications s'appuient sur les enregistrements des tableaux de cette plateforme. Pour un audit indépendant, exécutez la commande trustee verify avec des ancres issues du paquet de configuration signé.",
+                verify: "Vérifier le tableau d'affichage",
+                verifyAgain: "Vérifier à nouveau",
+                unavailable: "Disponible une fois le dépouillement terminé.",
+                loading: "Lecture des tableaux du dépouillement…",
+                progress: "Vérification du lot {{current}} sur {{total}}…",
+                empty: "Ce dépouillement n'a aucun lot du tableau d'affichage à vérifier.",
+                failed: "La vérification n'a pas pu être effectuée : {{message}}",
+                verifierUnavailable:
+                    "Ce navigateur n'a pas pu démarrer le vérificateur : {{message}}",
+                summary: {
+                    verified: "Tous les lots vérifiés : {{count}} sur {{total}}.",
+                    invalid: "Lots dont la vérification a échoué : {{count}} sur {{total}}.",
+                    error: "Lots qui n'ont pas pu être vérifiés : {{count}} sur {{total}}. Chaque ligne en donne la raison.",
+                    incomplete:
+                        "Lots incomplets : {{count}} sur {{total}}. Des publications requises manquent, ils ne sont donc pas vérifiés.",
+                },
+                checks: {
+                    title: "Vérifié dans chaque lot :",
+                    ballots:
+                        "La preuve à divulgation nulle de connaissance de chaque bulletin chiffré",
+                    mixing: "La preuve de mélange de chaque brassage, dans l'ordre, approuvée par les autres dépositaires",
+                    decryption:
+                        "La preuve de déchiffrement de chaque dépositaire, avec les résultats recalculés et concordants",
+                },
+                columns: {
+                    batch: "Lot",
+                    ballots: "Bulletins",
+                    result: "Résultat",
+                    detail: "Détail",
+                },
+                batch: "Lot {{batch}}",
+                status: {
+                    verified: "Vérifié",
+                    incomplete: "Incomplet",
+                    invalid: "Non valide",
+                    error: "Non vérifié",
+                },
+                detail: {
+                    verified: "Toutes les preuves et publications du lot ont été vérifiées.",
+                    incomplete: "Des publications requises manquent sur le tableau.",
+                },
+                download: "Télécharger les preuves",
+            },
             resultsPublication: {
                 sectionTitle: "Publier sur le site web des résultats",
                 policyTitle: "Site web des résultats",
@@ -3323,6 +3751,20 @@ const frenchTranslation: TranslationType = {
                     "Terminez le vote de chaque élection sélectionnée et arrêtez ses canaux actifs avant de créer le dépouillement.",
                 sealBallotBoxes:
                     "Une élection peut être dépouillée une fois que chaque urne est scellée et que son procès-verbal de scellement est publié.",
+            },
+            failure: {
+                title: "Le comptage a échoué",
+                detail: "Détails",
+                reason: {
+                    BOARD_CONFIGURATION_MISMATCH:
+                        "Un tableau de comptage ne correspond pas à la configuration enregistrée lors de la cérémonie des clés.",
+                    INVALID_BOARD_CONTENT:
+                        "Un tableau de comptage contient des données inutilisables.",
+                    TRUSTEE_HALTED: "Un trustee a arrêté le comptage et a signalé une erreur.",
+                    SEALED_BALLOTS_REFUSED:
+                        "Certains bulletins enregistrés ne peuvent pas être comptés : ils ne s'ouvrent pas ou ne correspondent pas à leurs enregistrements. Aucun bulletin n'a été compté. Corrigez la cause, puis lancez un nouveau comptage.",
+                    unknown: "Le comptage n'a pas pu être terminé.",
+                },
             },
             createTallySuccess: "Comptage créé",
             createTallyError: "Erreur lors de la création du comptage",
@@ -3532,6 +3974,32 @@ const frenchTranslation: TranslationType = {
             forbidden: {
                 header: "Impossible de publier tant que la cérémonie des clés n'est pas terminée.",
             },
+            designReview: {
+                check: "Vérifier la conception approuvée",
+                checking: "Vérification de la conception",
+                failed: "La conception n'a pas pu être vérifiée.",
+                approvedTitle: "Conception approuvée",
+                approved:
+                    "Chaque bulletin est la conception approuvée dans la révision signée {{revision}}.",
+                notApprovedTitle: "Ce n'est pas la conception approuvée",
+                notApproved:
+                    "Rétablissez la conception approuvée, ou faites approuver et signer la modification dans une nouvelle révision de la configuration :",
+                unsigned:
+                    "Cet événement n'a pas été importé d'une configuration signée : il n'y a pas de conception approuvée à comparer.",
+                notForVotingTitle: "Pas pour voter",
+                keysPending:
+                    "Ce brouillon sert uniquement à revoir la conception. Il n'a pas encore de clés électorales officielles : les électeurs ne peuvent pas le recevoir et rien ne peut être déposé, ouvert ni dépouillé avant sa publication après la cérémonie des clés.",
+                notPublished:
+                    "Ce brouillon n'est pas publié : les électeurs ne peuvent pas le recevoir avant sa publication.",
+                designPublish: "Publier la conception (pas pour voter)",
+                designPublishedTitle: "Conception publiée — pas pour voter",
+                designPublished:
+                    "La conception approuvée est enregistrée comme publiée avant la cérémonie des clés. Les électeurs ne peuvent pas la recevoir et rien ne peut être déposé, ouvert ni dépouillé avant sa publication avec des clés vérifiées.",
+                designPublishWaiting:
+                    "La publication de la conception attend {{count}} signatures (demande {{code}}).",
+                designPublishFailed: "La conception n'a pas pu être publiée.",
+                listColumn: "Conception",
+            },
             skippedElections: {
                 dismiss: "Fermer",
                 title: "Certaines élections restent closes",
@@ -3575,7 +4043,7 @@ const frenchTranslation: TranslationType = {
                 error_preview: "Erreur lors de l'aperçu de la publication",
                 diff: "Afficher tous les changements pourrait rendre la page non réactive. Êtes-vous sûr de vouloir continuer ?",
                 confirmation:
-                    "L'action que vous êtes sur le point d'effectuer est sensible et nécessite une confirmation. Veuillez entrer votre mot de passe pour continuer avec {{action}}.",
+                    "L'action que vous êtes sur le point d'effectuer est sensible et nécessite une confirmation. Veuillez vous reconnecter avec votre second facteur pour continuer avec {{action}}.",
                 stopSealNotYet:
                     "Vous êtes sur le point d'arrêter la période de vote. {{holding}} Êtes-vous sûr de vouloir continuer ?",
                 sealHolding_one:
@@ -3880,6 +4348,7 @@ const frenchTranslation: TranslationType = {
                 ACTIVITY_LOGS: "Journaux d'Activité",
                 MANUAL_VERIFICATION: "Vérification Manuelle",
                 PARTICIPATION_REPORT: "Rapport de Participation",
+                OV_WHO_VOTED: "Liste des électeurs ayant voté",
             },
             method: {
                 email: "Email",
@@ -4043,6 +4512,7 @@ const frenchTranslation: TranslationType = {
                     title: "Rien ici",
                     text: "Les inscriptions ayant ce statut apparaîtront ici. Essayez une autre recherche ou un autre statut.",
                 },
+                reference: "Référence {{reference}}",
                 searchHelp:
                     "Un nom, une adresse e-mail ou un numéro d'identité, ou la référence d'assistance donnée à l'électeur, par exemple Q5KW-8RFX.",
                 referenceError: "La référence d'assistance n'a pas pu être recherchée.",
@@ -4146,8 +4616,11 @@ const frenchTranslation: TranslationType = {
                 compareNote:
                     "Pour les noms, la casse, les accents et les traits d'union sont ignorés.",
                 compareJoint:
-                    "Pour les permis de conduire, les livrets de marin et les passeports lus par le scanner, le prénom et le deuxième prénom sont comparés ensemble.",
+                    "Pour les permis de conduire, les livrets de marin et les passeports lus par le scanner, le prénom et le deuxième prénom sont comparés ensemble. Un passeport qui n'indique pas le deuxième prénom correspond avec le prénom seul.",
                 applicationId: "ID de la demande",
+                supportReference: "Référence d'assistance",
+                enrolledVoter: "Électeur inscrit",
+                openVoter: "Afficher cet électeur dans l'onglet Électeurs",
                 copy: "Copier",
                 copied: "Copié",
                 approve: "Approuver l'inscription",
@@ -4185,6 +4658,8 @@ const frenchTranslation: TranslationType = {
                     "no-matching-voter": "Aucun électeur correspondant",
                     "voter-already-approved": "Déjà approuvé",
                     "EMAIL_IN_USE": "E-mail utilisé par un autre électeur",
+                    "PHONE_IN_USE": "Téléphone utilisé par un autre électeur",
+                    "PASSPORT_IN_USE": "Passeport utilisé par un autre électeur",
                     "other": "Autre",
                 },
                 hint: {
@@ -4407,6 +4882,7 @@ const frenchTranslation: TranslationType = {
                     ALREADY_APPROVED: "Déjà approuvé",
                     INSUFFICIENT_INFORMATION: "Données manquantes",
                     IDENTITY_NOT_VERIFIED: "Identité non vérifiée",
+                    DETAILS_DIFFER: "Données non concordantes",
                     OTHER: "Autre",
                 },
                 voterText: {
@@ -4418,6 +4894,8 @@ const frenchTranslation: TranslationType = {
                         "Nous n'avons pas pu vous inscrire, car certaines de vos données manquent ou sont illisibles. Veuillez vous inscrire à nouveau avec des données complètes.",
                     IDENTITY_NOT_VERIFIED:
                         "Nous n'avons pas pu vérifier votre identité automatiquement : un agent électoral examinera donc votre inscription.",
+                    DETAILS_DIFFER:
+                        "Certaines de vos données ne correspondent pas au registre des électeurs : un agent électoral examinera donc votre inscription.",
                     OTHER: "Un agent électoral écrit ce message au moment de décider.",
                 },
                 conditions: {
@@ -4459,6 +4937,8 @@ const frenchTranslation: TranslationType = {
                         "La dernière règle peut envoyer les inscriptions à une personne ou les rejeter, mais pas les approuver.",
                     MISSING_REASON: "Choisissez ce qui est dit à l'électeur.",
                     UNEXPECTED_REASON: "Une approbation n'a pas de motif.",
+                    REASON_NEEDS_REVIEW:
+                        "Ce motif indique à l'électeur qu'un agent électoral examinera son inscription : la règle doit donc l'envoyer à une personne.",
                     NO_COMPARED_FIELDS:
                         "Choisissez au moins une donnée à comparer avec le registre.",
                     DUPLICATE_COMPARED_FIELD: "Une donnée comparée est répétée.",
@@ -5070,6 +5550,26 @@ const frenchTranslation: TranslationType = {
                 'Êtes-vous sûr de vouloir supprimer le certificat "{{name}}" (empreinte : {{fingerprint}}) ?',
         },
         signing: {
+            localSetup: {
+                continue: "Poursuivre la connexion",
+                register: "Enregistrer ma clé de signature",
+                phase: {
+                    "setup-available":
+                        "Configurez votre clé de signature pour ce poste. Vérifiez d’abord votre second facteur.",
+                    "waiting-for-setup-gold":
+                        "Poursuivez la connexion pour vérifier votre identité avant la configuration.",
+                    "setup-confirmation-required":
+                        "Identité vérifiée. Sélectionnez Enregistrer ma clé de signature pour créer la clé de ce poste.",
+                    "setup-retry-available":
+                        "L’appareil n’a pas encore pris en charge cette demande. Vous pouvez renvoyer la même demande.",
+                    "setup-pending":
+                        "La configuration est en attente. Une clé de signature et un certificat de personnel enregistré sont requis avant toute approbation.",
+                    "setup-recovery-required":
+                        "Un administrateur doit vérifier cette configuration. Aucune approbation n’a été enregistrée.",
+                },
+            },
+            serverHeld: englishTranslation.translations.signing.serverHeld,
+            operational: englishTranslation.translations.signing.operational,
             terms: {
                 post: "Poste",
                 posts: "Postes",
@@ -5077,6 +5577,8 @@ const frenchTranslation: TranslationType = {
             tab: {
                 title: "Signatures",
                 intro: "Les actions protégées ne s'exécutent qu'une fois signées par suffisamment de personnes autorisées avec leurs certificats numériques. Chaque signature est vérifiée auprès des émetteurs de confiance et consignée dans le journal.",
+                hsmIntro:
+                    "Les personnes autorisées approuvent les actions protégées. Chaque approbation est consignée dans le journal électoral.",
                 protectedActions: "Actions protégées",
                 certificates: "Certificats",
                 requests: "Demandes",
@@ -5164,13 +5666,31 @@ const frenchTranslation: TranslationType = {
                         "Lancée dans Comptage, Transmission. Construit le paquet de résultats signé pour ses destinations ; les signatures remplissent sa liste de signatures.",
                 },
                 "approve-voter": {
-                    label: "Approuver manuellement un électeur",
-                    short: "Approbation d'électeur",
-                    permissionName: "approuver manuellement un électeur",
-                    object: "approbation d'électeur",
+                    label: "Approuver ou rejeter une demande d’inscription",
+                    short: "Approbation d’inscription",
+                    permissionName: "approuver une demande d’inscription",
+                    object: "approbation d’inscription",
                     appliesTo: "Le $t(signing.terms.post) de l'électeur",
                     description:
-                        "Lancée dans Approvals. Approuve l'électeur et lui délivre ses identifiants.",
+                        "Dans l’onglet Approbations, approuve la demande et délivre les identifiants de l’électeur, ou la rejette et en informe le demandeur.",
+                },
+                "authorize-manual-verification": {
+                    label: "Autoriser la vérification manuelle de l’identité",
+                    short: "Vérification manuelle de l’identité",
+                    permissionName: "autoriser la vérification manuelle de l’identité",
+                    object: "vérification manuelle de l’identité",
+                    appliesTo: "Le $t(signing.terms.post) de l'électeur",
+                    description:
+                        "Dans la liste des électeurs, permet de délivrer un document contenant un lien de vérification. N’approuve pas de demande d’inscription.",
+                },
+                "change-signing-rules": {
+                    label: "Modifier les paramètres des actions protégées",
+                    short: "Paramètres des actions protégées",
+                    permissionName: "modifier les paramètres des actions protégées",
+                    object: "modification des paramètres",
+                    appliesTo: "L'événement électoral",
+                    description:
+                        "Lancée depuis Signatures > Actions protégées. Applique une seule fois la modification de règle signée ; elle exige toujours au moins une signature.",
                 },
                 "approve-configuration": {
                     label: "Approuver une version de configuration",
@@ -5179,6 +5699,15 @@ const frenchTranslation: TranslationType = {
                     object: "version de configuration",
                     appliesTo: "L'événement électoral",
                     description: "Lancée dans Publier. Publie la version de configuration.",
+                },
+                "publish-design": {
+                    label: "Publier la conception approuvée (pas pour voter)",
+                    short: "Publication de la conception",
+                    permissionName: "publier la conception approuvée",
+                    object: "publication de la conception",
+                    appliesTo: "L'événement électoral ou un Poste",
+                    description:
+                        "Démarrée dans Publier avant la cérémonie des clés. Enregistre la conception approuvée ; les électeurs ne peuvent pas la recevoir et rien ne peut être déposé, ouvert ni dépouillé avant sa publication avec des clés vérifiées.",
                 },
                 "key-ceremony": {
                     label: "Confirmer un fragment de clé (cérémonie des clés)",
@@ -5201,6 +5730,8 @@ const frenchTranslation: TranslationType = {
             },
             protectedActions: {
                 intro: "Chaque signature est réalisée avec le certificat numérique du jeton de sécurité du signataire.",
+                hsmIntro:
+                    "Consultez qui peut approuver chaque action et combien d’approbations sont nécessaires.",
                 columns: {
                     action: "Action",
                     appliesTo: "S'applique à",
@@ -5252,6 +5783,15 @@ const frenchTranslation: TranslationType = {
                 cancel: "Annuler",
                 save: "Enregistrer",
                 saved: "La règle de signature a été enregistrée.",
+                signatureNeeded:
+                    "Cette modification doit d'abord être signée. Une fois signée, appliquez-la ici.",
+                applySigned: "Appliquer la modification signée",
+                notSignedYet:
+                    "La modification n'est pas encore signée. Appliquez-la une fois signée.",
+                startAgain:
+                    "Cette demande signée ne peut plus appliquer la modification. Enregistrez à nouveau pour en lancer une autre.",
+                refreshed:
+                    "Cette règle a été modifiée entre-temps. Ses paramètres actuels sont affichés : vérifiez-les, puis enregistrez pour lancer une nouvelle modification signée.",
                 savedShort_one:
                     "La règle de signature a été enregistrée. {{posts}} ne peut pas encore atteindre ce nombre : ajoutez-y un signataire.",
                 savedShort_other:
@@ -5383,9 +5923,21 @@ const frenchTranslation: TranslationType = {
                 exportFileName: "signing-requests.csv",
                 status: "Statut",
                 statusAll: "Toutes",
+                view: "Afficher",
+                views: {
+                    active: "En cours",
+                    archived: "Archivées",
+                    all: "Toutes",
+                },
+                archivedOn: "Archivée {{time}}",
+                emptyArchived: "Aucune demande de signature archivée.",
+                archive: "Archiver",
+                unarchive: "Restaurer",
+                archiveError: "La demande de signature n'a pas pu être archivée ni restaurée.",
                 statusCount: "{{status}} · {{count}} sur {{total}}",
                 expires: "Expire {{time}}",
                 lastSignatureBy: "{{name}}, {{time}}",
+                serverHeldKey: "Avec la clé conservée par le serveur",
                 empty: "Aucune demande de signature pour l'instant.",
                 columns: {
                     request: "Demande",
@@ -5416,7 +5968,7 @@ const frenchTranslation: TranslationType = {
                 "rule-changed": "La règle de signature de l'action a changé",
                 "payload-changed": "Ce qu'elle signe a changé",
                 "superseded": "Une demande plus récente l'a remplacée",
-                "certificate-revoked": "Un certificat qui l'a signée a été révoqué",
+                "certificate-revoked": "Un certificat ou une clé qui l'a signée a été révoqué",
             },
             panel: {
                 rulePost:
@@ -5611,11 +6163,19 @@ const frenchTranslation: TranslationType = {
                 scheduled_events: "Nouveaux événements programmés",
                 ballots_and_contests: "Bulletins et concours",
                 application_id: "Demande d'inscription",
+                voter_id: "Compte électeur",
+                initiation_id: "Demande de vérification",
+                post_id: "$t(signing.terms.post)",
+                area_id: "Zone de l’électeur",
+                requester_id: "Compte de l’agent demandeur",
+                secret_attributes: "Noms des attributs protégés",
                 applicant_registry_id: "Compte du registre",
                 decision: "Décision",
                 submitted_at: "Soumise",
                 reason: "Pourquoi une personne est nécessaire",
                 registry_record: "Fiche du registre",
+                rejection_reason: "Motif du rejet",
+                rejection_message: "Message au demandeur",
                 status: "Statut de la demande d'inscription",
                 from: "Statut précédent",
             },
@@ -5647,6 +6207,8 @@ const frenchTranslation: TranslationType = {
                     "generate-reports": "$t(signing.actions.generate-reports.label)",
                     "transmit-results": "$t(signing.actions.transmit-results.label)",
                     "approve-voter": "$t(signing.actions.approve-voter.label)",
+                    "authorize-manual-verification":
+                        "$t(signing.actions.authorize-manual-verification.label)",
                     "approve-configuration": "$t(signing.actions.approve-configuration.label)",
                     "key-ceremony": "$t(signing.actions.key-ceremony.label)",
                     "tally-key": "$t(signing.actions.tally-key.label)",
@@ -5670,6 +6232,7 @@ const frenchTranslation: TranslationType = {
                 ruleOff: "désactivée",
                 decision: {
                     approve: "Approuver",
+                    reject: "Rejeter",
                 },
             },
             results: {
@@ -5678,6 +6241,7 @@ const frenchTranslation: TranslationType = {
                 off: "Désactivée",
                 openRequest: "Ouvrir la demande de signature",
                 downloadSigned: "Télécharger le PDF signé",
+                downloadReportPdf: "Télécharger le PDF du rapport",
                 print: "Imprimer",
                 transmit: "Transmettre les résultats",
                 sendTo: "Envoyer à {{count}} destinations",
@@ -5701,11 +6265,18 @@ const frenchTranslation: TranslationType = {
                 empty: "Rien n'attend votre signature.",
                 loadError: "Les demandes en attente de signatures n'ont pas pu être chargées.",
                 signedByYou: "Signée par vous",
+                open: "Ouvrir",
+                postNotice:
+                    "{{action}} attend des signatures ({{count}} sur {{total}}, code {{code}}).",
+                postNoticeSigned:
+                    "{{action}} attend les autres signatures ({{count}} sur {{total}}, code {{code}}). Vous avez signé.",
             },
             notes: {
                 afterApproval: "Après l'approbation",
                 afterApprovalValue:
                     "Les identifiants de l'électeur sont délivrés et lui sont envoyés",
+                afterRejection: "Après le rejet",
+                afterRejectionValue: "La demande est rejetée et le demandeur en est informé",
                 custodyProof: "Votre preuve de garde",
                 custodyProofChecked: "Vérifié : c'est votre preuve de garde pour cette cérémonie",
                 recordedIn: "Consigné dans",
@@ -6213,6 +6784,8 @@ const frenchTranslation: TranslationType = {
                     "{{channel}} ne peut pas encore envoyer de {{purpose}}. Manque : {{blockers}}.",
                 TEMPLATE_NOT_APPROVED:
                     "Le modèle {{channel}} pour {{purpose}} en {{language}} n'est pas approuvé par le fournisseur.",
+                TEMPLATE_BUTTON_WITHOUT_VALUE:
+                    "Un bouton du modèle {{channel}} pour {{purpose}} en {{language}} n'a pas de valeur.",
                 OUT_OF_WINDOW_NOT_SUPPORTED:
                     "{{channel}} ne peut pas envoyer hors d'une fenêtre de conversation avec ce compte : il n'a pas de fenêtre de conversation, ou ses avis nécessitent déjà un modèle.",
                 ELECTION_CHANNEL_NOT_ENABLED:
@@ -6227,8 +6800,29 @@ const frenchTranslation: TranslationType = {
             needsSavingAgain: "La configuration doit être enregistrée à nouveau.",
             needsSavingAgainHelp:
                 "Elle a été copiée depuis l'ancien stockage et n'a pas passé les vérifications d'un enregistrement. Corrigez les problèmes affichés, puis enregistrez-la à nouveau.",
+            missingTemplates: {
+                title: "Certains messages n'atteindront pas les électeurs",
+                channel:
+                    "{{channel}} n'envoie que des modèles approuvés et n'en a aucun pour : {{messages}}. Les électeurs qui utilisent {{channel}} ne recevront pas ces messages.",
+                help: "Ajoutez un modèle pour chacun dans Modèles approuvés, ou un modèle par défaut pour l'usage. Le modèle par défaut sert pour chaque message sans modèle propre : ses variables doivent convenir à chacun d'eux.",
+            },
         },
         messaging: {
+            providerChoice: {
+                accountsSimulated:
+                    "Les comptes marqués Fournisseur local envoient des messages simulés.",
+                local: "Fournisseur local",
+                real: "Fournisseur réel",
+                useLocal: "Utiliser le fournisseur local",
+                forced: "Ce déploiement est configuré pour acheminer tous les messages via le fournisseur local.",
+                forcedChannel: "Ce déploiement utilise le fournisseur local pour ce canal",
+                accountSelected: "Ce compte est configuré pour utiliser le fournisseur local.",
+                forcedChannels: "Ce déploiement utilise le fournisseur local pour {{channels}}.",
+                statusUnavailable:
+                    "Impossible de vérifier si ce déploiement exige le fournisseur local.",
+                switchNeedsCredentials: "Le changement exige des identifiants",
+                keepCurrent: "Conserver le fournisseur actuel",
+            },
             channel: {
                 EMAIL: "E-mail",
                 SMS: "SMS",
@@ -6243,6 +6837,7 @@ const frenchTranslation: TranslationType = {
                 WHATSAPP_CLOUD_API: "WhatsApp Cloud API (Meta)",
                 MESSENGER_SEND_API: "Messenger Platform (Meta)",
                 VIBER_INFOBIP: "Viber Business Messages (Infobip)",
+                WHATSAPP_INFOBIP: "WhatsApp Business (Infobip)",
                 CONSOLE: "Console (plus prise en charge)",
                 HTTP_API: "API HTTP personnalisée (plus prise en charge)",
             },
@@ -6277,6 +6872,7 @@ const frenchTranslation: TranslationType = {
                 NEEDS_APPROVED_TEMPLATE: "Nécessite un modèle approuvé",
                 UNSUPPORTED_PROVIDER: "Fournisseur non pris en charge : remplacez ce compte",
                 CALLBACK_NOT_CONFIGURED: "Adresse de rappel non configurée",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Ce déploiement n’a pas de fournisseur local",
                 REPORT_CREDENTIALS_MISSING: "Identifiants des rapports non générés",
             },
             readiness: {
@@ -6304,6 +6900,24 @@ const frenchTranslation: TranslationType = {
                 REPORT_PASSWORD: "Mot de passe des rapports",
             },
             deliveryUnavailable: "Remise non disponible",
+            templateButtons: {
+                title: "Boutons du modèle",
+                help: "Les valeurs envoyées avec les boutons du modèle, dans l'ordre où ils y figurent. {{code}} est remplacé par le code envoyé.",
+                choice: {
+                    DEFAULT: "Par défaut pour l'usage",
+                    CUSTOM: "Définis pour ce modèle",
+                },
+                type: "Type de bouton",
+                parameter: "Valeur",
+                add: "Ajouter un bouton",
+                remove: "Retirer le bouton",
+                none: "Aucun bouton",
+                required: "Saisissez une valeur",
+                types: {
+                    URL: "URL (copier le code ou lien)",
+                    QUICK_REPLY: "Réponse rapide",
+                },
+            },
             templates: {
                 noMethod: "Choisissez au moins une méthode pour le modèle.",
                 parameters: "Paramètres du modèle",
@@ -6330,11 +6944,18 @@ const frenchTranslation: TranslationType = {
                 intro: {
                     WHATSAPP:
                         "WhatsApp n'envoie que les modèles approuvés par Meta pour le compte WhatsApp Business. Le message doit correspondre au modèle approuvé ; choisissez ce qui remplit ses paramètres.",
-                    VIBER: "Viber n'envoie les codes et messages transactionnels qu'avec des modèles approuvés par le partenaire Viber. Le message doit correspondre au modèle approuvé ; choisissez ce qui remplit ses paramètres.",
+                    VIBER: "Un compte Viber envoie soit des modèles approuvés par le partenaire Viber, soit du texte libre. Avec des modèles approuvés, le message doit correspondre au modèle ; choisissez ce qui remplit ses paramètres. Avec du texte libre, le texte ci-dessous est envoyé tel quel.",
                 },
                 approvedWording: "Texte approuvé",
                 approvedWordingHelp:
                     "Une copie du modèle approuvé, utilisée comme aperçu. La modifier ici ne change pas ce que le fournisseur envoie.",
+                buttonsHelp:
+                    "Utilisés par WhatsApp via Infobip avec le modèle du fournisseur ci-dessus. Sans lui, le modèle de l'événement et ses boutons sont utilisés.",
+                viberWording: "Texte",
+                viberWordingHelp:
+                    "Un compte qui envoie du texte libre envoie ce texte tel quel. Avec des modèles approuvés, c'est une copie du modèle, utilisée comme aperçu, qui ne change pas ce qui est envoyé.",
+                sendsWrittenText:
+                    "Ce compte envoie du texte libre : le texte ci-dessus est envoyé tel quel et ne nécessite aucun modèle approuvé.",
                 providerTemplateTitle: "Modèle du fournisseur",
                 providerTemplateHelp:
                     "Facultatif. Le nom ou l'ID du modèle approuvé chez le fournisseur. S'il est vide, le modèle de l'événement électoral lié à l'alias de ce modèle est utilisé, ou le modèle par défaut de l'événement pour l'usage.",
@@ -6457,6 +7078,8 @@ const frenchTranslation: TranslationType = {
                 },
             },
             reason: {
+                REAL_CREDENTIALS_CHECK:
+                    "Les identifiants réels ne peuvent être vérifiés qu’avec le fournisseur réel",
                 CANDIDATE_REFUSED:
                     "Les nouveaux identifiants ne se sont pas connectés : les précédents sont conservés",
                 ACCOUNT_IN_USE:
@@ -6471,6 +7094,7 @@ const frenchTranslation: TranslationType = {
                 NOT_SUBSCRIBED: "L'application n'est pas abonnée à la page",
                 NUMBER_STATUS_NOT_READ: "L'état du numéro n'a pas pu être lu",
                 CALLBACK_NOT_CONFIGURED: "Adresse de rappel non configurée",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Ce déploiement n’a pas de fournisseur local",
                 UNSUPPORTED_PROVIDER: "Fournisseur non pris en charge : remplacez ce compte",
                 CREDENTIALS_FOLLOW_ENDPOINT:
                     "Saisissez à nouveau les identifiants pour la nouvelle adresse",
@@ -6673,6 +7297,9 @@ const frenchTranslation: TranslationType = {
                 cancel: "Annuler",
                 close: "Fermer",
                 channelHelp: "Ne peut pas être modifié après la création du compte.",
+                saveAnyway: "Enregistrer quand même",
+                saveAnywayHelp:
+                    "Enregistrer quand même enregistre les nouveaux identifiants sans les vérifier auprès du fournisseur. Le compte reste tel quel jusqu'à sa prochaine vérification : vérifiez-le dès que le fournisseur est joignable.",
             },
             field: {
                 name: "Nom du compte",
@@ -6692,6 +7319,7 @@ const frenchTranslation: TranslationType = {
                 page_name: "Nom de la page",
                 page_username: "Nom d'utilisateur de la page",
                 base_url: "URL de base de l'API",
+                sender_number: "Numéro de l'expéditeur",
                 sender: "Nom de l'expéditeur",
                 provider_approval: "Approbation du fournisseur",
                 is_default: "Compte {{channel}} par défaut pour les nouveaux événements électoraux",
@@ -6712,6 +7340,8 @@ const frenchTranslation: TranslationType = {
                     "Utilisé pour le lien m.me que les électeurs ouvrent pour obtenir leur code.",
                 api_version: "Par exemple v23.0.",
                 base_url: "L'URL de base de l'API Infobip du compte.",
+                sender_number:
+                    "Le numéro WhatsApp enregistré auprès d'Infobip, au format international, par exemple 447796344125.",
                 sender: "L'expéditeur approuvé que voient les électeurs.",
                 provider_approval:
                     "Meta n'autorise les messages WhatsApp des gouvernements que dans le cadre d'un accord approuvé. Choisissez Approbation du fournisseur confirmée une fois que Meta l'a approuvé pour ce compte ; d'ici là, les codes et les avis ne peuvent pas être activés pour ce compte.",
@@ -6753,6 +7383,19 @@ const frenchTranslation: TranslationType = {
                 templateId: "ID du modèle chez le partenaire",
                 add: "Ajouter un modèle",
                 remove: "Retirer le modèle",
+                contentMode: {
+                    title: "Contenu des messages",
+                    APPROVED_TEMPLATES: "Modèles approuvés",
+                    FREE_TEXT: "Texte libre",
+                },
+                contentModeHelp: {
+                    APPROVED_TEMPLATES:
+                        "Les codes et messages sont envoyés avec les modèles approuvés par le partenaire Viber, saisis ci-dessous.",
+                    FREE_TEXT:
+                        "Les codes et messages sont envoyés avec leur propre texte, comme les SMS. Aucun modèle approuvé n'est nécessaire.",
+                },
+                freeTextWarning:
+                    "Viber facture au tarif promotionnel les messages transactionnels envoyés sans modèle approuvé, et peut refuser un contenu promotionnel comme premier message à un électeur. Confirmez avec le partenaire que ce compte peut envoyer des codes en texte libre.",
             },
             limits: {
                 title: "Limites d'envoi",
@@ -6803,6 +7446,10 @@ const frenchTranslation: TranslationType = {
                 VIBER_INFOBIP: {
                     API_KEY: "La clé d'API Infobip.",
                 },
+                WHATSAPP_INFOBIP: {
+                    API_KEY:
+                        "La clé d'API Infobip, avec les portées whatsapp:manage et whatsapp:message:send.",
+                },
             },
             webhook: {
                 title: "Rapports de remise",
@@ -6813,6 +7460,8 @@ const frenchTranslation: TranslationType = {
                         "Saisissez cette URL de rappel dans les paramètres de webhook de Meta. Les rapports de remise et l'appui de l'électeur sur Démarrer y arrivent et sont vérifiés avec le secret de l'application.",
                     VIBER_INFOBIP:
                         "Infobip envoie les rapports de remise Viber à cette URL de rappel via un abonnement avec authentification Basic.",
+                    WHATSAPP_INFOBIP:
+                        "Infobip envoie les rapports de remise WhatsApp à cette URL de rappel via un abonnement avec authentification Basic.",
                     AWS_SES:
                         "Abonnez cette URL de rappel (HTTPS) au sujet des notifications de remise. Les événements de remise et de rebond y arrivent et sont vérifiés avec la signature d'Amazon.",
                 },
@@ -6879,13 +7528,13 @@ const frenchTranslation: TranslationType = {
                 error: "Les identifiants des rapports n'ont pas pu être générés.",
                 step: {
                     subscription:
-                        "Dans Infobip, créez un abonnement pour les rapports de remise Viber.",
+                        "Dans Infobip, créez un abonnement pour les rapports de remise {{channel}}.",
                     url: "Définissez son URL sur l'URL de rappel de ce compte.",
                     auth: "Choisissez l'authentification Basic et saisissez le nom d'utilisateur et le mot de passe des rapports.",
                 },
                 confirmTitle: "Remplacer les identifiants des rapports ?",
                 confirmBody:
-                    "Le nom d'utilisateur et le mot de passe actuels des rapports cessent aussitôt de fonctionner. Tant que l'abonnement Infobip n'a pas les nouveaux, les rapports de remise Viber sont refusés et les messages restent Accepté.",
+                    "Le nom d'utilisateur et le mot de passe actuels des rapports cessent aussitôt de fonctionner. Tant que l'abonnement Infobip n'a pas les nouveaux, les rapports de remise {{channel}} sont refusés et les messages restent Accepté.",
                 confirm: "Remplacer",
             },
         },
@@ -6896,7 +7545,7 @@ const frenchTranslation: TranslationType = {
             accountsTab: "Comptes",
             tabsLabel: "Sections de la messagerie",
             description:
-                "Messages reçus par le fournisseur de démonstration de cet environnement de développement, tels que les applications des électeurs les afficheraient. Aucun n'a atteint un électeur réel. Cet onglet n'apparaît que là où les routes du fournisseur de démonstration sont activées.",
+                "Aperçu des messages reçus par le fournisseur local tels que les verraient les électeurs. La distribution est simulée.",
             modeLabel: "Afficher les messages de",
             all: "Tous",
             refresh: "Actualiser",
@@ -6937,7 +7586,7 @@ const frenchTranslation: TranslationType = {
                 copied: "Code copié",
                 copyFailed: "Le code n'a pas pu être copié",
                 truncated:
-                    "Tronqué : le fournisseur de démonstration ne conserve que les 64 premiers Kio de chaque champ.",
+                    "Tronqué : le fournisseur local ne conserve que les 64 premiers Kio de chaque champ.",
             },
             chat: {
                 phone: "{{channel}} sur un téléphone",
@@ -6969,7 +7618,7 @@ const frenchTranslation: TranslationType = {
                 noContent: "Cet e-mail n'a aucun contenu.",
                 loading: "Chargement de l'e-mail…",
                 loadError:
-                    "Le HTML de l'e-mail n'a pas pu être lu : le fournisseur de démonstration ne le conserve peut-être plus.",
+                    "Le HTML de l'e-mail n'a pas pu être lu : le fournisseur local ne le conserve peut-être plus.",
             },
             reason: {
                 SEVERAL_ACCOUNTS: "Plusieurs comptes utilisent cet expéditeur",

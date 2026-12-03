@@ -115,7 +115,7 @@ fn every_realm_grants_the_approval_matrix_to_its_administrators_only() {
 
 /// The permissions of Election Event > Signatures and of signing each
 /// protected action, with their realm role names.
-const SIGNING_PERMISSIONS: [(&str, Permissions); 21] = [
+const SIGNING_PERMISSIONS: [(&str, Permissions); 23] = [
     (
         "election-event-signatures-tab",
         Permissions::ELECTION_EVENT_SIGNATURES_TAB,
@@ -159,8 +159,16 @@ const SIGNING_PERMISSIONS: [(&str, Permissions); 21] = [
     ("sign-transmit-results", Permissions::SIGN_TRANSMIT_RESULTS),
     ("sign-approve-voter", Permissions::SIGN_APPROVE_VOTER),
     (
+        "sign-authorize-manual-verification",
+        Permissions::SIGN_AUTHORIZE_MANUAL_VERIFICATION,
+    ),
+    (
         "sign-approve-configuration",
         Permissions::SIGN_APPROVE_CONFIGURATION,
+    ),
+    (
+        "sign-change-signing-rules",
+        Permissions::SIGN_CHANGE_SIGNING_RULES,
     ),
     ("sign-key-ceremony", Permissions::SIGN_KEY_CEREMONY),
     ("sign-tally-key", Permissions::SIGN_TALLY_KEY),
@@ -216,6 +224,8 @@ fn signing_presets(
         "sign-generate-reports",
         "sign-transmit-results",
         "sign-approve-voter",
+        // A configuration version is co-signed by an election's own members.
+        "sign-approve-configuration",
     ];
     [
         ("tenant realm template", vec![("admin", ALL_SIGNING)]),
@@ -546,6 +556,19 @@ fn realm_templates_declare_the_optional_signer_title() {
     }
 }
 
+/// Registering a trustee runner for sealed keys, and the step-up sign-in
+/// level that opens them, have their realm names.
+#[test]
+fn trustee_keys_permissions_have_their_realm_names() {
+    for (name, permission) in [
+        ("trustee-keys-register", Permissions::TRUSTEE_KEYS_REGISTER),
+        ("gold-mfa", Permissions::GOLD_MFA),
+    ] {
+        assert_eq!(Permissions::from_str(name), Ok(permission.clone()));
+        assert_eq!(permission.to_string(), name);
+    }
+}
+
 #[test]
 fn messaging_permissions_have_stable_names() {
     for (name, permission) in [
@@ -811,5 +834,209 @@ fn the_tenant_template_grants_projects_to_its_administrators_only() {
             BTreeSet::from(["admin".to_string()]),
             "{name}: {permission}"
         );
+    }
+}
+
+/// Both realms define `publish-election-write`. The COMELEC template's groups
+/// publish one election's own publication at a time: none holds
+/// `publish-write`, which would also publish the whole election event.
+#[test]
+fn comelec_groups_publish_one_election_at_a_time() {
+    let whole = Permissions::PUBLISH_WRITE.to_string();
+    let one = Permissions::PUBLISH_ELECTION_WRITE.to_string();
+    assert_eq!(one, "publish-election-write");
+    for (name, text) in REALMS {
+        let realm: Value = serde_json::from_str(text)
+            .unwrap_or_else(|why| panic!("{name}: {why}"));
+        let defined = realm["roles"]["realm"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|role| role["name"] == one.as_str());
+        assert!(defined, "{name} does not define {one}");
+    }
+    let comelec: Value = serde_json::from_str(REALMS[1].1).unwrap();
+    assert_eq!(groups_granting(&comelec, &whole), BTreeSet::new());
+    assert_eq!(
+        groups_granting(&comelec, &one),
+        ["admin", "admin-light", "admin-lockdown", "sbei"]
+            .into_iter()
+            .map(str::to_string)
+            .collect()
+    );
+}
+
+/// The flow named `alias`.
+fn flow<'a>(realm: &'a Value, alias: &str) -> &'a Value {
+    realm["authenticationFlows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|flow| flow["alias"] == alias)
+        .unwrap_or_else(|| panic!("no flow {alias}"))
+}
+
+/// The executions of `alias` and of its subflows, that are not disabled and
+/// whose parent executions are not disabled either.
+fn active_executions<'a>(realm: &'a Value, alias: &str) -> Vec<&'a Value> {
+    let mut found = Vec::new();
+    for execution in flow(realm, alias)["authenticationExecutions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|execution| execution["requirement"] != "DISABLED")
+    {
+        found.push(execution);
+        if let Some(subflow) = execution["flowAlias"].as_str() {
+            found.extend(active_executions(realm, subflow));
+        }
+    }
+    found
+}
+
+/// The top-level flows an administrator signs in through in a browser: the
+/// realm's browser flow, and each client's own browser flow.
+fn browser_flows(realm: &Value) -> BTreeSet<String> {
+    let mut flows: BTreeSet<String> = realm["browserFlow"]
+        .as_str()
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    let ids = realm["clients"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|client| {
+            client["authenticationFlowBindingOverrides"]["browser"].as_str()
+        });
+    for id in ids {
+        let bound = realm["authenticationFlows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|flow| flow["id"] == id)
+            .unwrap_or_else(|| panic!("no flow with id {id}"));
+        flows.insert(bound["alias"].as_str().unwrap().to_string());
+    }
+    flows
+}
+
+/// meta#15580: EMS members use their security key (YubiKey) as their second
+/// factor, so the tenant realms offer no authenticator app (Google
+/// Authenticator and the like): its set-up is disabled, never asked for, and
+/// no browser sign-in asks for its code.
+#[test]
+fn no_realm_template_offers_an_authenticator_app() {
+    for (name, text) in REALMS {
+        let realm: Value = serde_json::from_str(text)
+            .unwrap_or_else(|why| panic!("{name}: {why}"));
+        for action in realm["requiredActions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|action| action["alias"] == "CONFIGURE_TOTP")
+        {
+            assert_eq!(action["enabled"], false, "{name}: CONFIGURE_TOTP");
+            assert_eq!(
+                action["defaultAction"], false,
+                "{name}: CONFIGURE_TOTP"
+            );
+        }
+        for top in browser_flows(&realm) {
+            let otp: Vec<_> = active_executions(&realm, &top)
+                .into_iter()
+                .filter(|execution| {
+                    execution["authenticator"] == "auth-otp-form"
+                })
+                .collect();
+            assert!(
+                otp.is_empty(),
+                "{name}: {top} asks for an authenticator app code"
+            );
+        }
+    }
+}
+
+/// meta#15580: the step-up levels (`gold`, and `gold-mfa` for trustee keys
+/// and server-held signatures) ask for the security key, and refuse an
+/// account without one rather than letting it set one up there.
+#[test]
+fn step_up_levels_ask_for_the_security_key() {
+    for (name, text) in REALMS {
+        let realm: Value = serde_json::from_str(text)
+            .unwrap_or_else(|why| panic!("{name}: {why}"));
+        for level in
+            ["advanced / gold condition", "advanced / gold-mfa condition"]
+        {
+            let executions = active_executions(&realm, level);
+            let authenticators: BTreeSet<&str> = executions
+                .iter()
+                .filter_map(|execution| execution["authenticator"].as_str())
+                .collect();
+            assert!(
+                authenticators.contains("webauthn-authenticator-passwordless"),
+                "{name}: {level} does not ask for the security key"
+            );
+            assert!(
+                !authenticators.contains("auth-otp-form"),
+                "{name}: {level} asks for an authenticator app code"
+            );
+            // The security key's subflow runs only for an account that has
+            // one; another subflow denies an account it did not run for.
+            let key_flow = executions
+                .iter()
+                .filter_map(|execution| execution["flowAlias"].as_str())
+                .find(|subflow| {
+                    flow(&realm, subflow)["authenticationExecutions"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .any(|e| {
+                            e["authenticator"]
+                                == "webauthn-authenticator-passwordless"
+                        })
+                })
+                .unwrap_or_else(|| {
+                    panic!("{name}: {level} has no security key subflow")
+                });
+            let deny = executions
+                .iter()
+                .filter_map(|execution| execution["flowAlias"].as_str())
+                .find(|subflow| {
+                    flow(&realm, subflow)["authenticationExecutions"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .any(|e| {
+                            e["authenticator"] == "deny-access-authenticator"
+                        })
+                })
+                .unwrap_or_else(|| {
+                    panic!("{name}: {level} denies no account without a key")
+                });
+            let condition = flow(&realm, deny)["authenticationExecutions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|e| e["authenticator"] == "conditional-sub-flow-executed")
+                .and_then(|e| e["authenticatorConfig"].as_str())
+                .unwrap_or_else(|| {
+                    panic!("{name}: {deny} has no subflow condition")
+                });
+            let config = realm["authenticatorConfig"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|config| config["alias"] == condition)
+                .unwrap_or_else(|| panic!("{name}: no config {condition}"));
+            assert_eq!(
+                config["config"]["flow_to_check"], key_flow,
+                "{name}: {condition}"
+            );
+            assert_eq!(
+                config["config"]["check_result"], "not-executed",
+                "{name}: {condition}"
+            );
+        }
     }
 }

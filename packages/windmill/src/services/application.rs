@@ -7,16 +7,19 @@ use super::approval_matrix::evaluate::{
 use super::approval_matrix::store::get_current_approval_matrix;
 use super::approval_matrix::{FieldMatch, IdentityMethod};
 use super::users::{
-    check_is_user_verified, get_realm_email_uniqueness, get_user_ids_by_email, get_username_by_id,
-    lookup_users, EmailUniqueness, FilterOption, ListUsersFilter,
+    check_is_user_verified, get_realm_attribute, get_realm_email_uniqueness,
+    get_user_ids_by_attribute, get_user_ids_by_email, get_username_by_id, lookup_users,
+    EmailUniqueness, FilterOption, ListUsersFilter,
 };
 use crate::postgres::application::get_permission_label_from_post;
 use crate::postgres::area::get_elections_by_area;
 use crate::postgres::area::get_event_areas;
 use crate::postgres::election_event::get_election_event_by_id;
 use crate::postgres::messaging::MessageRecord;
+use crate::services::application_post::get_application_post_label;
 use crate::services::celery_app::get_celery_app;
 use crate::services::database::get_hasura_pool;
+use crate::services::enrollment_windows::POST_ATTRIBUTE;
 use crate::services::messaging::audit::post_attempt_outcomes_or_warn;
 use crate::services::messaging::dispatch::{
     deliver, record_without_channel, Delivery, Dispatcher, Recipient,
@@ -65,7 +68,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
-use strum_macros::Display;
+use strum_macros::{Display, EnumString};
 use tracing::{debug, event, info, instrument, warn, Level};
 use uuid::Uuid;
 
@@ -75,6 +78,7 @@ use unicode_normalization::char::decompose_canonical;
 
 const ID_CARD_TYPE_FIELD: &str = "sequent.read-only.id-card-type";
 const EMAIL_FIELD: &str = "email";
+const ID_CARD_NUMBER_FIELD: &str = "sequent.read-only.id-card-number";
 const FIRST_NAME_FIELD: &str = "firstName";
 const MIDDLE_NAME_FIELD: &str = "middleName";
 const FIRST_AND_MIDDLE_NAME_FIELD: &str = "firstName.middleName";
@@ -184,6 +188,8 @@ pub async fn verify_application(
         }
         _ => result,
     };
+    let result =
+        reject_duplicate_identities(keycloak_transaction, &realm, applicant_data, result).await?;
     info!("Verification result: {:?}", result);
 
     // Set the annotations
@@ -207,23 +213,23 @@ pub async fn verify_application(
         no_matching_voter_policy: annotations.no_matching_voter_policy.clone(),
     };
 
-    let (mut permission_label, area_id) = get_permission_label_and_area_from_applicant_data(
+    let area_id = get_area_from_applicant_data(
         hasura_transaction,
         applicant_data,
         tenant_id,
         election_event_id,
     )
     .await?;
-    // Add a permission label only if the embassy matches the voter in db
-    if !matches!(
-        result
-            .fields_match
-            .as_ref()
-            .and_then(|value| value.get("embassy")),
-        Some(true)
-    ) {
-        permission_label = None;
-    }
+    // The application belongs to the Post the applicant chose, whatever the
+    // verification decided, so that Post's reviewers can see it.
+    let permission_label = get_application_post_label(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        applicant_data.get(POST_ATTRIBUTE).map(String::as_str),
+        area_id.map(|area_id| area_id.to_string()).as_deref(),
+    )
+    .await?;
 
     let application_id = store_verified_application(
         hasura_transaction,
@@ -246,16 +252,21 @@ pub async fn verify_application(
 }
 
 /// The voter an automatic decision decided, which its application is stored
-/// under: the voter accepted, or the one whose acceptance an email in use
-/// undid. None for a decision about no voter, a pending one (a reviewer
+/// under: the voter accepted, or the one whose acceptance an email, phone or
+/// passport number in use undid. None for a decision about no voter, a pending one (a reviewer
 /// picks the voter) and a rejection naming the voter already enrolled,
 /// whose latest application must stay their own.
 fn decided_voter(result: &ApplicationVerificationResult) -> Option<&str> {
     let decided = match result.application_status {
         ApplicationStatus::ACCEPTED => true,
-        ApplicationStatus::REJECTED => {
-            result.rejection_reason == Some(ApplicationRejectReason::EMAIL_IN_USE)
-        }
+        ApplicationStatus::REJECTED => matches!(
+            result.rejection_reason,
+            Some(
+                ApplicationRejectReason::EMAIL_IN_USE
+                    | ApplicationRejectReason::PHONE_IN_USE
+                    | ApplicationRejectReason::PASSPORT_IN_USE
+            )
+        ),
         ApplicationStatus::PENDING => false,
     };
     result
@@ -300,34 +311,36 @@ pub async fn store_verified_application(
     .await
 }
 
+/// The area of the applicant's country and Post. Enrollments that don't ask
+/// for them have no area.
 #[instrument(err, skip_all)]
-async fn get_permission_label_and_area_from_applicant_data(
+async fn get_area_from_applicant_data(
     hasura_transaction: &Transaction<'_>,
     applicant_data: &HashMap<String, String>,
     tenant_id: &str,
     election_event_id: &str,
-) -> Result<(Option<String>, Option<Uuid>)> {
-    // Enrollments that don't ask for a Post have no area or permission label.
+) -> Result<Option<Uuid>> {
     let (Some(post_name), Some(post_description)) = (
         applicant_data
             .get("country")
             .and_then(|country| country.split('/').next()),
-        applicant_data.get("embassy"),
+        applicant_data.get(POST_ATTRIBUTE),
     ) else {
-        return Ok((None, None));
+        return Ok(None);
     };
 
     info!("Found post: {:?}", &post_name);
     info!("Found embassy: {:?}", &post_description);
 
-    return get_permission_label_from_post(
+    let (_, area_id) = get_permission_label_from_post(
         hasura_transaction,
         &post_name,
         &post_description,
         tenant_id,
         election_event_id,
     )
-    .await;
+    .await?;
+    Ok(area_id)
 }
 
 #[instrument(err, skip_all)]
@@ -373,13 +386,14 @@ fn get_filter_from_applicant_data(
                 // Ignore embassy to speed up user lookup
             }
             MIDDLE_NAME_FIELD
-                if GivenNames::of(applicant_data) == GivenNames::TOGETHER
+                if GivenNames::of(applicant_data) != GivenNames::SEPARATE
                     && applicant_data
                         .get(MIDDLE_NAME_FIELD)
                         .is_none_or(|middle_name| middle_name.trim().is_empty()) =>
             {
                 // The middle name is among the given names, in the first
-                // name: an empty one would only find voters without it.
+                // name, or the document doesn't give it: an empty one would
+                // only find voters without it.
             }
             _ => {
                 let value = applicant_data
@@ -711,6 +725,149 @@ fn reject_duplicate_email(
     }
 }
 
+/// Whether enrollment lets an identity attribute repeat across the realm's
+/// voters. Set per attribute through a realm attribute (see
+/// [`IdentityField::policy_attribute`]); missing means `ALLOW`, today's
+/// behaviour.
+#[allow(non_camel_case_types)]
+#[derive(Display, EnumString, Debug, Default, PartialEq, Eq, Clone, Copy)]
+#[strum(ascii_case_insensitive)]
+pub enum DuplicateIdentityPolicy {
+    /// Another voter may have the same value.
+    #[default]
+    ALLOW,
+    /// An accepted enrollment whose value another voter already has is
+    /// rejected.
+    REJECT,
+}
+
+impl DuplicateIdentityPolicy {
+    /// The policy a realm attribute's value gives. An unknown value is
+    /// logged and taken as `ALLOW`, so a typo never blocks every enrollment.
+    fn from_setting(setting: Option<&str>, attribute: &str) -> Self {
+        match setting.map(str::trim).filter(|value| !value.is_empty()) {
+            None => DuplicateIdentityPolicy::ALLOW,
+            Some(value) => value.parse().unwrap_or_else(|_| {
+                warn!("Unknown {attribute} value {value:?}: duplicates are allowed");
+                DuplicateIdentityPolicy::ALLOW
+            }),
+        }
+    }
+}
+
+/// An identity attribute enrollment can keep from repeating across voters.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum IdentityField {
+    Phone,
+    Passport,
+}
+
+impl IdentityField {
+    const ALL: [IdentityField; 2] = [IdentityField::Phone, IdentityField::Passport];
+
+    /// The user attribute holding it, also its applicant data key.
+    fn attribute(self) -> &'static str {
+        match self {
+            IdentityField::Phone => MOBILE_PHONE_ATTR_NAME,
+            IdentityField::Passport => ID_CARD_NUMBER_FIELD,
+        }
+    }
+
+    /// The realm attribute holding its [`DuplicateIdentityPolicy`].
+    fn policy_attribute(self) -> &'static str {
+        match self {
+            IdentityField::Phone => "enrollmentDuplicatePhonePolicy",
+            IdentityField::Passport => "enrollmentDuplicatePassportPolicy",
+        }
+    }
+
+    /// Passport numbers are the same whatever their case.
+    fn ignores_case(self) -> bool {
+        self == IdentityField::Passport
+    }
+
+    fn rejection_reason(self) -> ApplicationRejectReason {
+        match self {
+            IdentityField::Phone => ApplicationRejectReason::PHONE_IN_USE,
+            IdentityField::Passport => ApplicationRejectReason::PASSPORT_IN_USE,
+        }
+    }
+
+    /// The applicant's value as the voter would store it: trimmed and, for
+    /// a passport number, upper case. `None` when there is none to compare.
+    fn applicant_value(self, applicant_data: &HashMap<String, String>) -> Option<String> {
+        let value = applicant_data.get(self.attribute())?.trim();
+        if value.is_empty() {
+            return None;
+        }
+        Some(if self.ignores_case() {
+            value.to_uppercase()
+        } else {
+            value.to_string()
+        })
+    }
+}
+
+/// Rejects an accepted enrollment whose identity attribute `field` another
+/// voter already has. The matched voter's own value doesn't count, so a voter
+/// enrolling again keeps whatever the matrix decided (`ALREADY_APPROVED`).
+fn reject_duplicate_identity(
+    result: ApplicationVerificationResult,
+    field: IdentityField,
+    holders: &[String],
+) -> ApplicationVerificationResult {
+    let user_id = result.user_id.as_deref();
+    if result.application_status != ApplicationStatus::ACCEPTED
+        || !holders
+            .iter()
+            .any(|holder| Some(holder.as_str()) != user_id)
+    {
+        return result;
+    }
+    ApplicationVerificationResult {
+        application_status: ApplicationStatus::REJECTED,
+        application_type: ApplicationType::AUTOMATIC,
+        rejection_reason: Some(field.rejection_reason()),
+        ..result
+    }
+}
+
+/// Applies the realm's duplicate phone and passport policies to an accepted
+/// enrollment. It runs after the identity scan, as the flow's last step
+/// sends the scanned passport number.
+async fn reject_duplicate_identities(
+    keycloak_transaction: &Transaction<'_>,
+    realm: &str,
+    applicant_data: &HashMap<String, String>,
+    mut result: ApplicationVerificationResult,
+) -> Result<ApplicationVerificationResult> {
+    for field in IdentityField::ALL {
+        if result.application_status != ApplicationStatus::ACCEPTED {
+            break;
+        }
+        let setting =
+            get_realm_attribute(keycloak_transaction, realm, field.policy_attribute()).await?;
+        let policy =
+            DuplicateIdentityPolicy::from_setting(setting.as_deref(), field.policy_attribute());
+        if policy != DuplicateIdentityPolicy::REJECT {
+            continue;
+        }
+        let Some(value) = field.applicant_value(applicant_data) else {
+            continue;
+        };
+        let holders = get_user_ids_by_attribute(
+            keycloak_transaction,
+            realm,
+            field.attribute(),
+            &value,
+            field.ignores_case(),
+        )
+        .await?;
+        result = reject_duplicate_identity(result, field, &holders);
+    }
+    Ok(result)
+}
+
 /// How the applicant's identity document gives the first and middle names.
 #[allow(non_camel_case_types)]
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -720,6 +877,9 @@ enum GivenNames {
     /// In one field, compared with the voter's first and middle names
     /// joined.
     TOGETHER,
+    /// In one field that may leave the middle name out, compared with the
+    /// voter's first name, alone or joined with the middle name.
+    MACHINE_READABLE,
 }
 
 impl GivenNames {
@@ -732,11 +892,13 @@ impl GivenNames {
         if is(ECardType::SEAMANS_BOOK) || is(ECardType::DRIVER_LICENSE) {
             GivenNames::TOGETHER
         } else if is(ECardType::PHILIPPINE_PASSPORT) && !has_middle_name {
-            // A passport's machine-readable zone has a single given names
-            // field, the middle name included, which is how the passport
-            // reader returns them. A middle name typed apart is compared
+            // The passport reader returns the given names of the
+            // machine-readable zone, a single field. A Philippine passport
+            // prints the middle name (the mother's maiden surname) only in
+            // the visual zone, so it isn't among them; other issuers write
+            // every given name there. A middle name typed apart is compared
             // apart, as before.
-            GivenNames::TOGETHER
+            GivenNames::MACHINE_READABLE
         } else {
             GivenNames::SEPARATE
         }
@@ -766,7 +928,7 @@ fn check_mismatches(
 
         // The first and middle names are compared together when the
         // document gives them together.
-        if given_names == GivenNames::TOGETHER {
+        if given_names != GivenNames::SEPARATE {
             if field_to_check == "middleName" {
                 continue;
             } else if field_to_check == "firstName" {
@@ -806,7 +968,15 @@ fn check_mismatches(
                     _ => None,
                 };
 
-                let is_match = is_fuzzy_match(applicant_combined, user_combined);
+                // A document that may leave the middle name out also
+                // matches the voter's first name alone.
+                let is_match = is_fuzzy_match(applicant_combined.clone(), user_combined)
+                    || (given_names == GivenNames::MACHINE_READABLE
+                        && user.first_name.is_some()
+                        && is_fuzzy_match(
+                            applicant_combined,
+                            user.first_name.as_ref().map(|name| name.to_lowercase()),
+                        ));
                 match_result.insert("firstName.middleName".to_string(), is_match);
 
                 if !is_match {
@@ -1976,6 +2146,215 @@ mod tests {
         );
     }
 
+    fn identity_data(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn duplicate_identity_policy_defaults_to_allow() {
+        let attribute = "enrollmentDuplicatePhonePolicy";
+        assert_eq!(
+            DuplicateIdentityPolicy::default(),
+            DuplicateIdentityPolicy::ALLOW
+        );
+        assert_eq!(
+            DuplicateIdentityPolicy::from_setting(None, attribute),
+            DuplicateIdentityPolicy::ALLOW
+        );
+        assert_eq!(
+            DuplicateIdentityPolicy::from_setting(Some("  "), attribute),
+            DuplicateIdentityPolicy::ALLOW
+        );
+        assert_eq!(
+            DuplicateIdentityPolicy::from_setting(Some("REJCT"), attribute),
+            DuplicateIdentityPolicy::ALLOW
+        );
+        assert_eq!(
+            DuplicateIdentityPolicy::from_setting(Some("ALLOW"), attribute),
+            DuplicateIdentityPolicy::ALLOW
+        );
+    }
+
+    #[test]
+    fn duplicate_identity_policy_reads_reject() {
+        let attribute = "enrollmentDuplicatePassportPolicy";
+        assert_eq!(
+            DuplicateIdentityPolicy::from_setting(Some("REJECT"), attribute),
+            DuplicateIdentityPolicy::REJECT
+        );
+        assert_eq!(
+            DuplicateIdentityPolicy::from_setting(Some(" reject "), attribute),
+            DuplicateIdentityPolicy::REJECT
+        );
+        assert_eq!(DuplicateIdentityPolicy::REJECT.to_string(), "REJECT");
+        assert_eq!(
+            "ALLOW".parse::<DuplicateIdentityPolicy>().unwrap(),
+            DuplicateIdentityPolicy::ALLOW
+        );
+    }
+
+    #[test]
+    fn each_identity_field_has_its_own_policy_attribute() {
+        assert_eq!(
+            IdentityField::Phone.policy_attribute(),
+            "enrollmentDuplicatePhonePolicy"
+        );
+        assert_eq!(
+            IdentityField::Passport.policy_attribute(),
+            "enrollmentDuplicatePassportPolicy"
+        );
+        assert_eq!(
+            IdentityField::Phone.attribute(),
+            "sequent.read-only.mobile-number"
+        );
+        assert_eq!(
+            IdentityField::Passport.attribute(),
+            "sequent.read-only.id-card-number"
+        );
+    }
+
+    #[test]
+    fn identity_values_are_compared_as_stored() {
+        let data = identity_data(&[
+            ("sequent.read-only.mobile-number", " +639171234567 "),
+            ("sequent.read-only.id-card-number", " p1234567a "),
+        ]);
+        assert_eq!(
+            IdentityField::Phone.applicant_value(&data).as_deref(),
+            Some("+639171234567")
+        );
+        assert_eq!(
+            IdentityField::Passport.applicant_value(&data).as_deref(),
+            Some("P1234567A")
+        );
+        // The same number written differently compares the same.
+        let other = identity_data(&[
+            ("sequent.read-only.mobile-number", "+639171234567"),
+            ("sequent.read-only.id-card-number", "P1234567A"),
+        ]);
+        assert_eq!(
+            IdentityField::Phone.applicant_value(&data),
+            IdentityField::Phone.applicant_value(&other)
+        );
+        assert_eq!(
+            IdentityField::Passport.applicant_value(&data),
+            IdentityField::Passport.applicant_value(&other)
+        );
+        // Only the passport number ignores case.
+        assert!(IdentityField::Passport.ignores_case());
+        assert!(!IdentityField::Phone.ignores_case());
+    }
+
+    #[test]
+    fn missing_or_empty_identity_values_are_not_compared() {
+        let none = identity_data(&[]);
+        let empty = identity_data(&[
+            ("sequent.read-only.mobile-number", ""),
+            ("sequent.read-only.id-card-number", "   "),
+        ]);
+        for field in IdentityField::ALL {
+            assert_eq!(field.applicant_value(&none), None);
+            assert_eq!(field.applicant_value(&empty), None);
+        }
+    }
+
+    #[test]
+    fn accepted_enrollment_with_another_voters_phone_is_rejected() {
+        let result = reject_duplicate_identity(
+            accepted_census_result(),
+            IdentityField::Phone,
+            &["other-voter".to_string()],
+        );
+
+        assert_eq!(result.application_status, ApplicationStatus::REJECTED);
+        assert_eq!(result.application_type, ApplicationType::AUTOMATIC);
+        assert_eq!(
+            result.rejection_reason,
+            Some(ApplicationRejectReason::PHONE_IN_USE)
+        );
+    }
+
+    #[test]
+    fn accepted_enrollment_with_another_voters_passport_is_rejected() {
+        let result = reject_duplicate_identity(
+            accepted_census_result(),
+            IdentityField::Passport,
+            &["voter-id".to_string(), "other-voter".to_string()],
+        );
+
+        assert_eq!(result.application_status, ApplicationStatus::REJECTED);
+        assert_eq!(
+            result.rejection_reason,
+            Some(ApplicationRejectReason::PASSPORT_IN_USE)
+        );
+    }
+
+    #[test]
+    fn unused_or_own_identity_values_keep_the_enrollment_accepted() {
+        for field in IdentityField::ALL {
+            let unused = reject_duplicate_identity(accepted_census_result(), field, &[]);
+            assert_eq!(unused.application_status, ApplicationStatus::ACCEPTED);
+            assert_eq!(unused.rejection_reason, None);
+
+            let own = reject_duplicate_identity(
+                accepted_census_result(),
+                field,
+                &["voter-id".to_string()],
+            );
+            assert_eq!(own.application_status, ApplicationStatus::ACCEPTED);
+            assert_eq!(own.rejection_reason, None);
+        }
+    }
+
+    /// A voter enrolling again keeps the matrix's `ALREADY_APPROVED`, even
+    /// when another voter shares the phone or passport.
+    #[test]
+    fn already_approved_stays_already_approved() {
+        for field in IdentityField::ALL {
+            let already_approved = ApplicationVerificationResult {
+                application_status: ApplicationStatus::REJECTED,
+                rejection_reason: Some(ApplicationRejectReason::ALREADY_APPROVED),
+                ..accepted_census_result()
+            };
+            let result =
+                reject_duplicate_identity(already_approved, field, &["other-voter".to_string()]);
+            assert_eq!(
+                result.rejection_reason,
+                Some(ApplicationRejectReason::ALREADY_APPROVED)
+            );
+        }
+    }
+
+    #[test]
+    fn pending_enrollment_with_another_voters_identity_stays_pending() {
+        for field in IdentityField::ALL {
+            let (pending, _) = automatic_verification(
+                vec![census_voter()],
+                &census_matrix(),
+                &census_annotations(None),
+                &census_applicant("1990-02-02"),
+            )
+            .unwrap();
+            let result = reject_duplicate_identity(pending, field, &["other-voter".to_string()]);
+            assert_eq!(result.application_status, ApplicationStatus::PENDING);
+        }
+    }
+
+    #[test]
+    fn identity_in_use_reasons_have_stable_names() {
+        assert_eq!(
+            serde_json::to_value(ApplicationRejectReason::PHONE_IN_USE).unwrap(),
+            serde_json::json!("PHONE_IN_USE")
+        );
+        assert_eq!(
+            serde_json::to_value(ApplicationRejectReason::PASSPORT_IN_USE).unwrap(),
+            serde_json::json!("PASSPORT_IN_USE")
+        );
+    }
+
     #[test]
     fn accepted_enrollment_with_an_unused_email_stays_accepted() {
         let result = reject_duplicate_email(accepted_census_result(), EmailUniqueness::UNIQUE, &[]);
@@ -2012,6 +2391,20 @@ mod tests {
         );
 
         assert_eq!(decided_voter(&result), Some("voter-id"));
+    }
+
+    #[test]
+    fn an_acceptance_undone_by_a_phone_or_passport_in_use_is_stored_under_its_voter() {
+        for field in IdentityField::ALL {
+            let result = reject_duplicate_identity(
+                accepted_census_result(),
+                field,
+                &["other-voter".to_string()],
+            );
+
+            assert_eq!(result.rejection_reason, Some(field.rejection_reason()));
+            assert_eq!(decided_voter(&result), Some("voter-id"));
+        }
     }
 
     /// The voter an already-approved rejection names is the one enrolled
@@ -2351,20 +2744,99 @@ mod tests {
     }
 
     #[test]
+    fn details_differ_reason_has_a_stable_name() {
+        use std::str::FromStr;
+
+        assert_eq!(
+            serde_json::to_string(&ApplicationRejectReason::DETAILS_DIFFER).unwrap(),
+            r#""DETAILS_DIFFER""#
+        );
+        assert_eq!(
+            serde_json::from_str::<ApplicationRejectReason>(r#""DETAILS_DIFFER""#).unwrap(),
+            ApplicationRejectReason::DETAILS_DIFFER
+        );
+        assert_eq!(
+            ApplicationRejectReason::DETAILS_DIFFER.to_string(),
+            "details-differ"
+        );
+        assert_eq!(
+            ApplicationRejectReason::from_str("details-differ").unwrap(),
+            ApplicationRejectReason::DETAILS_DIFFER
+        );
+    }
+
+    /// COMELEC Annex B: with REJECT (the OVCS preset's value) or no policy,
+    /// a matrix rejection is disapproved automatically (meta#15553).
+    #[test]
     fn test_no_matching_voter_is_rejected_by_default() {
+        for policy in [None, Some(NoMatchingVoterPolicy::REJECT)] {
+            let (result, decision) = automatic_verification(
+                vec![],
+                &census_matrix(),
+                &census_annotations(policy.clone()),
+                &HashMap::new(),
+            )
+            .unwrap();
+            assert_eq!(decision.decision, ApplicationStatus::REJECTED, "{policy:?}");
+            assert_eq!(result.application_status, ApplicationStatus::REJECTED);
+            assert_eq!(result.application_type, ApplicationType::AUTOMATIC);
+            assert_eq!(
+                result.rejection_reason,
+                Some(ApplicationRejectReason::NO_VOTER)
+            );
+            assert_eq!(result.user_id, None);
+        }
+    }
+
+    /// The rc.46 report: every compared field differs from the registry
+    /// voter and the matrix rejects as NO_VOTER; with REJECT it stays so.
+    #[test]
+    fn test_every_field_differing_is_rejected_with_the_reject_policy() {
+        let mut applicant = census_applicant("1999-09-09");
+        applicant.insert("firstName".to_string(), "Juan".to_string());
+        applicant.insert("lastName".to_string(), "Cruz".to_string());
         let (result, decision) = automatic_verification(
-            vec![],
+            vec![census_voter()],
             &census_matrix(),
-            &census_annotations(None),
-            &HashMap::new(),
+            &census_annotations(Some(NoMatchingVoterPolicy::REJECT)),
+            &applicant,
         )
         .unwrap();
         assert_eq!(decision.decision, ApplicationStatus::REJECTED);
+        assert_eq!(decision.reason, Some(ApplicationRejectReason::NO_VOTER));
         assert_eq!(result.application_status, ApplicationStatus::REJECTED);
         assert_eq!(result.application_type, ApplicationType::AUTOMATIC);
+        assert_eq!(result.mismatches, Some(3));
+    }
+
+    /// What the matrix itself sends to review still goes there with REJECT:
+    /// a near miss and an identity entered by hand.
+    #[test]
+    fn test_matrix_reviews_stay_pending_with_the_reject_policy() {
+        let (near_miss, _) = automatic_verification(
+            vec![census_voter()],
+            &census_matrix(),
+            &census_annotations(Some(NoMatchingVoterPolicy::REJECT)),
+            &census_applicant("1990-02-02"),
+        )
+        .unwrap();
+        assert_eq!(near_miss.application_status, ApplicationStatus::PENDING);
+        assert_eq!(near_miss.application_type, ApplicationType::MANUAL);
+
+        let mut annotations = census_annotations(Some(NoMatchingVoterPolicy::REJECT));
+        annotations.identity_method = Some(IdentityMethod::MANUAL_ENTRY);
+        let (manual, decision) = automatic_verification(
+            vec![census_voter()],
+            &census_matrix(),
+            &annotations,
+            &census_applicant("1980-01-01"),
+        )
+        .unwrap();
+        assert_eq!(manual.application_status, ApplicationStatus::PENDING);
+        assert_eq!(manual.application_type, ApplicationType::MANUAL);
         assert_eq!(
-            result.rejection_reason,
-            Some(ApplicationRejectReason::NO_VOTER)
+            decision.reason,
+            Some(ApplicationRejectReason::IDENTITY_NOT_VERIFIED)
         );
     }
 

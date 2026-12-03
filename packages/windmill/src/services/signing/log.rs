@@ -26,8 +26,8 @@ use crate::postgres::election_event::get_election_event_by_id;
 use crate::postgres::signing::{
     fetch_unposted_signing_log_outbox_rows, insert_signing_log_outbox,
     list_signing_log_outbox_events, lock_signing_event, mark_signing_log_outbox_failed,
-    mark_signing_log_outbox_posted, try_lock_signing_log_worker, unposted_signing_log_outbox_span,
-    unposted_signing_log_outbox_users, NewSigningLogOutboxEntry, SigningLogOutboxRow,
+    mark_signing_log_outbox_posted, try_lock_signing_log_worker, unposted_signing_log_outbox_batch,
+    unposted_signing_log_outbox_span, NewSigningLogOutboxEntry, SigningLogOutboxRow,
     SigningLogOutboxUser,
 };
 use crate::services::election_event_board::get_election_event_board;
@@ -59,6 +59,19 @@ pub struct Actor {
     pub user_id: String,
     pub username: String,
 }
+
+/// The person a step is about, besides its actor: the voter an enrollment
+/// approval admits. The step's SYSTEM entry names them, so the step shows in
+/// their own logs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StepSubject {
+    pub user_id: String,
+    /// `None` when the account's username couldn't be read.
+    pub username: Option<String>,
+}
+
+/// The key of an outbox row's body that holds its [`StepSubject`].
+const SUBJECT: &str = "subject";
 
 /// What the SYSTEM entry of a step reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,6 +129,37 @@ pub async fn stage_step(
     step: &LogStep,
     step_id: Uuid,
 ) -> Result<Uuid> {
+    stage_entries(hasura_transaction, step, step_id, None).await
+}
+
+/// [`stage`] for a step about `subject`, whom its SYSTEM entry names.
+#[instrument(skip(hasura_transaction, step, subject), fields(kind = %step.kind), err)]
+pub async fn stage_about(
+    hasura_transaction: &Transaction<'_>,
+    step: &LogStep,
+    subject: &StepSubject,
+) -> Result<Uuid> {
+    stage_entries(hasura_transaction, step, Uuid::new_v4(), Some(subject)).await
+}
+
+/// The body of a step's outbox rows.
+fn step_body(step: &LogStep, subject: Option<&StepSubject>) -> Value {
+    let mut body = json!({
+        "description": step.description,
+        "details": step.details,
+    });
+    if let Some(subject) = subject {
+        body[SUBJECT] = json!(subject);
+    }
+    body
+}
+
+async fn stage_entries(
+    hasura_transaction: &Transaction<'_>,
+    step: &LogStep,
+    step_id: Uuid,
+    subject: Option<&StepSubject>,
+) -> Result<Uuid> {
     lock_signing_event(
         hasura_transaction,
         step.scope.tenant_id,
@@ -128,10 +172,7 @@ pub async fn stage_step(
         .await
         .context("Error reading the time of the signing step")?
         .try_get(0)?;
-    let body = json!({
-        "description": step.description,
-        "details": step.details,
-    });
+    let body = step_body(step, subject);
     let entry = |event_type, log_type, user: Option<&Actor>| NewSigningLogOutboxEntry {
         tenant_id: step.scope.tenant_id,
         election_event_id: step.scope.election_event_id,
@@ -216,11 +257,23 @@ fn details(row: &SigningLogOutboxRow) -> Result<Value> {
         .ok_or_else(|| anyhow!("signing log row {} has no details", row.id))
 }
 
-/// Only USER entries name their person.
+/// The person an entry names: a USER entry its actor, a SYSTEM entry the
+/// person its step is about, if any.
 fn person(row: &SigningLogOutboxRow) -> (Option<&str>, Option<&str>) {
     match row.event_type {
         StatementEventType::USER => (row.user_id.as_deref(), row.username.as_deref()),
-        StatementEventType::SYSTEM => (None, None),
+        StatementEventType::SYSTEM => {
+            let subject = |key: &str| {
+                row.body
+                    .get(SUBJECT)
+                    .and_then(|subject| subject.get(key))
+                    .and_then(Value::as_str)
+            };
+            match subject("user_id") {
+                Some(user_id) => (Some(user_id), subject("username")),
+                None => (None, None),
+            }
+        }
     }
 }
 
@@ -238,7 +291,7 @@ pub fn outbox_entry(row: &SigningLogOutboxRow) -> Result<SigningLogEntry> {
 }
 
 /// The signed message of an outbox row. Its statement timestamp is when the
-/// step happened. Only USER entries name their person.
+/// step happened. It names the person [`person`] finds.
 pub fn outbox_message(row: &SigningLogOutboxRow, sd: &SigningData) -> Result<Message> {
     let timestamp = Timestamp::try_from(row.occurred_at.timestamp())
         .with_context(|| format!("signing log row {} happened before 1970", row.id))?;
@@ -394,6 +447,15 @@ pub trait SigningLogKeys: Send + Sync {
 
 /// The board the worker posts to.
 pub trait SigningLogBoard: Send {
+    /// Admits this pass's appends to `scope`'s log, BEFORE anything is signed
+    /// (the electoral log keeps its order: refused while the log has entries
+    /// waiting or a batch is processing it, [`is_scope_gated`]); held until
+    /// [`Self::end_admission`].
+    fn admit(&mut self, scope: &str) -> impl Future<Output = Result<()>> + Send;
+
+    /// Ends the pass's admission, if any.
+    fn end_admission(&mut self) -> impl Future<Output = ()> + Send;
+
     /// Writes `deliveries` to `board` in one transaction, in order. A
     /// delivery the board holds is not written again (`false`); one it holds
     /// with other content fails the call with [`ReusedDelivery`].
@@ -413,6 +475,10 @@ pub struct OutboxPass {
     pub already_on_board: usize,
     /// The row that failed, which stopped the pass.
     pub failed: Option<i64>,
+    /// The pass was refused for the log's order (it has entries waiting, or a
+    /// batch is processing it): nothing signed, posted or marked failed; the
+    /// next pass tries again.
+    pub gated: bool,
 }
 
 /// An event's snapshot.
@@ -565,6 +631,49 @@ pub async fn post_outbox_snapshot<K: SigningLogKeys, B: SigningLogBoard>(
         batch.rows,
     )
     .await?;
+    if rows.is_empty() {
+        return Ok(Some(OutboxPass::default()));
+    }
+    // Admitted for the log's order before anything is signed; refused, the
+    // rows stay unposted (not failed) for the next pass.
+    let scope = crate::services::electoral_log_deferral::scope_key(
+        &tenant_id.to_string(),
+        &election_event_id.to_string(),
+    );
+    if let Err(error) = board.admit(&scope).await {
+        if crate::services::electoral_log_deferral::is_scope_gated(&error) {
+            info!(%tenant_id, %election_event_id, "The signing log waits for its electoral log's order: {error:#}");
+            return Ok(Some(OutboxPass {
+                gated: true,
+                ..OutboxPass::default()
+            }));
+        }
+        return Err(error);
+    }
+    let pass = post_admitted(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        keys,
+        board,
+        board_name,
+        rows,
+    )
+    .await;
+    board.end_admission().await;
+    pass
+}
+
+/// [`post_outbox_snapshot`]'s signing and posting, under its admission.
+async fn post_admitted<K: SigningLogKeys, B: SigningLogBoard>(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: Uuid,
+    election_event_id: Uuid,
+    keys: &K,
+    board: &mut B,
+    board_name: &str,
+    rows: Vec<(i64, Result<SigningLogOutboxRow>)>,
+) -> Result<Option<OutboxPass>> {
     let mut deliveries = Vec::with_capacity(rows.len());
     let mut unprepared = None;
     for (id, row) in rows {
@@ -619,7 +728,7 @@ pub async fn post_event_outbox<K: SigningLogKeys, B: SigningLogBoard>(
     keys: &mut K,
     board: &mut B,
 ) -> Result<PassOutcome> {
-    let up_to_id =
+    let snapshot_end =
         match take_outbox_snapshot(client, tenant_id, election_event_id, SNAPSHOT_LOCK_TIMEOUT)
             .await?
         {
@@ -628,13 +737,21 @@ pub async fn post_event_outbox<K: SigningLogKeys, B: SigningLogBoard>(
             OutboxSnapshot::Backoff(until) => return Ok(PassOutcome::Backoff(until)),
             OutboxSnapshot::Ready(up_to_id) => up_to_id,
         };
-    let users = {
+    let batch = {
         let transaction = client.transaction().await?;
-        let users =
-            unposted_signing_log_outbox_users(&transaction, tenant_id, election_event_id, up_to_id)
-                .await?;
+        let batch = unposted_signing_log_outbox_batch(
+            &transaction,
+            tenant_id,
+            election_event_id,
+            snapshot_end,
+            OUTBOX_BATCH,
+        )
+        .await?;
         transaction.commit().await?;
-        users
+        batch
+    };
+    let Some((batch_end, users)) = batch else {
+        return Ok(PassOutcome::Empty);
     };
     let board_name = keys
         .prepare(client, tenant_id, election_event_id, &users)
@@ -651,7 +768,7 @@ pub async fn post_event_outbox<K: SigningLogKeys, B: SigningLogBoard>(
         board,
         &board_name,
         OutboxBatch {
-            up_to_id,
+            up_to_id: batch_end,
             rows: OUTBOX_BATCH,
         },
     )
@@ -707,6 +824,9 @@ where
                 "The event's pass took longer than {event_time_limit:?}"
             ))
         });
+        // A pass cut off by its time limit may still hold its admission: release
+        // it now (not at the next pass), so no batch of its log waits on it.
+        board.end_admission().await;
         match &outcome {
             Ok(PassOutcome::Posted(pass)) => {
                 info!(%tenant_id, %election_event_id, ?pass, "Signing log posted")
@@ -728,6 +848,7 @@ where
 pub struct ElectoralLogKeys {
     system: Option<ElectoralLog>,
     admins: HashMap<String, ElectoralLog>,
+    unavailable_admins: HashSet<String>,
 }
 
 impl ElectoralLogKeys {
@@ -760,27 +881,51 @@ impl SigningLogKeys for ElectoralLogKeys {
             }
             // Its own transaction: a key made here is kept even if the
             // posting transaction rolls back.
-            let transaction = client.transaction().await?;
-            let electoral_log = ElectoralLog::for_admin_user(
-                &transaction,
-                &board,
-                &tenant,
-                &event,
-                &user.user_id,
-                user.username.clone(),
-                user.election_id.map(|id| vec![id.to_string()]),
-                user.area_id.map(|id| id.to_string()),
-            )
-            .await?;
-            transaction.commit().await?;
-            self.admins.insert(user.user_id.clone(), electoral_log);
+            let admin = async {
+                let transaction = client.transaction().await?;
+                let electoral_log = ElectoralLog::for_admin_user(
+                    &transaction,
+                    &board,
+                    &tenant,
+                    &event,
+                    &user.user_id,
+                    user.username.clone(),
+                    user.election_id.map(|id| vec![id.to_string()]),
+                    user.area_id.map(|id| id.to_string()),
+                )
+                .await?;
+                transaction.commit().await?;
+                Ok::<_, anyhow::Error>(electoral_log)
+            }
+            .await;
+            match admin {
+                Ok(electoral_log) => {
+                    self.unavailable_admins.remove(&user.user_id);
+                    self.admins.insert(user.user_id.clone(), electoral_log);
+                }
+                Err(error) => {
+                    warn!(%tenant_id, %election_event_id,
+                        "Could not prepare a signing log actor's key: {error:#}");
+                    self.unavailable_admins.insert(user.user_id.clone());
+                }
+            }
         }
         Ok(board)
     }
 
     fn signing_data(&self, row: &SigningLogOutboxRow) -> Result<&SigningData> {
         let electoral_log = match (&row.event_type, &row.user_id) {
-            (StatementEventType::USER, Some(user_id)) => self.admins.get(user_id),
+            (StatementEventType::USER, Some(user_id)) => {
+                if self.unavailable_admins.contains(user_id) {
+                    // The ordered posting pass appends any healthy prefix,
+                    // then backs off at this row. Never use a substitute key.
+                    return Err(anyhow!(
+                        "Could not prepare the actor's key for signing log row {}",
+                        row.id
+                    ));
+                }
+                self.admins.get(user_id)
+            }
             (StatementEventType::USER, None) => None,
             (StatementEventType::SYSTEM, _) => self.system.as_ref(),
         };
@@ -811,6 +956,15 @@ impl std::error::Error for ReusedDelivery {}
 
 /// What the worker needs from the electoral log.
 pub trait SigningLogStore: Send + Sync {
+    /// An admission of a scope's appends (see [`SigningLogBoard::admit`]).
+    type Admission: Send;
+
+    /// Admits appends to `scope`'s log, or refuses them for its order.
+    fn admit(&self, scope: &str) -> impl Future<Output = Result<Self::Admission>> + Send;
+
+    /// Ends an admission.
+    fn end(&self, admission: Self::Admission) -> impl Future<Output = ()> + Send;
+
     /// Appends `entries` to `board` in one transaction; returns the records
     /// it stored, which leave out the deliveries the board held already.
     fn append(
@@ -831,6 +985,16 @@ pub trait SigningLogStore: Send + Sync {
 pub struct ElectoralLogBoards;
 
 impl SigningLogStore for ElectoralLogBoards {
+    type Admission = crate::services::electoral_log::ScopeAdmission;
+
+    async fn admit(&self, scope: &str) -> Result<Self::Admission> {
+        crate::services::electoral_log::ScopeAdmission::admit(scope).await
+    }
+
+    async fn end(&self, admission: Self::Admission) {
+        admission.end().await
+    }
+
     async fn append(&self, board: &str, entries: &[LogEntry]) -> Result<Vec<StoredRecord>> {
         get_board_client().await?.append(board, entries).await
     }
@@ -851,13 +1015,17 @@ impl SigningLogStore for ElectoralLogBoards {
 }
 
 /// The boards, through a [`SigningLogStore`].
-pub struct BoardSigningLog<S> {
+pub struct BoardSigningLog<S: SigningLogStore> {
     store: S,
+    admission: Option<S::Admission>,
 }
 
-impl<S> BoardSigningLog<S> {
+impl<S: SigningLogStore> BoardSigningLog<S> {
     pub fn new(store: S) -> Self {
-        BoardSigningLog { store }
+        BoardSigningLog {
+            store,
+            admission: None,
+        }
     }
 }
 
@@ -869,6 +1037,20 @@ impl BoardSigningLog<ElectoralLogBoards> {
 }
 
 impl<S: SigningLogStore> SigningLogBoard for BoardSigningLog<S> {
+    async fn admit(&mut self, scope: &str) -> Result<()> {
+        if let Some(previous) = self.admission.take() {
+            self.store.end(previous).await;
+        }
+        self.admission = Some(self.store.admit(scope).await?);
+        Ok(())
+    }
+
+    async fn end_admission(&mut self) {
+        if let Some(admission) = self.admission.take() {
+            self.store.end(admission).await;
+        }
+    }
+
     async fn deliver(
         &mut self,
         board: &str,

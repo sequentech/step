@@ -4,16 +4,17 @@
 //! Compare authoritative event snapshots and record a successful readiness check.
 
 use crate::domain::readiness::{
-    self, ConfigurationEvidence, ElectionEvidence, EventEvidence, PublicationEvidence,
-    ReadinessEvidence, ReadinessReport,
+    self, ConfigurationEvidence, ElectionEvidence, EventEvidence, EventRole, PublicationEvidence,
+    ReadinessEvidence, ReadinessReport, RehearsalComparison,
 };
+use crate::domain::readiness_rehearsal::{evaluate_rehearsal, RehearsalReport};
 use crate::postgres::{
     area, ballot_box_seal, ballot_publication, ballot_style, configuration_packages, election,
     election_event, signing, voter_import,
 };
 use crate::services::audit_log::AuditActor;
 use crate::services::audit_log_writer::delivery_id;
-use crate::services::ballot_box_reads::get_event_ballot_box;
+use crate::services::ballot_box_reads::{get_event_ballot_box, get_event_ballot_box_read_only};
 use crate::services::ballot_box_seal::{deadline, expected_ballot_boxes};
 use crate::services::ballot_styles::design_check::check_active_publication_designs;
 use crate::services::database::get_keycloak_pool;
@@ -32,7 +33,6 @@ use sequent_core::types::voter_import::VotersImportedEvidence;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
-use voting_crypto::signing::VerificationKey;
 use voting_crypto::RecordDeserialize;
 
 /// Where a readiness check stopped without a verdict, as error context. It
@@ -43,6 +43,10 @@ pub enum ReadinessStage {
     OfficialEvidence,
     TestedEvidence,
     SignedAppend,
+    /// Rehearsal comparisons: the event in the first request position.
+    ReferenceEvidence,
+    /// Rehearsal comparisons: the event in the second request position.
+    ComparedEvidence,
 }
 
 impl std::fmt::Display for ReadinessStage {
@@ -52,6 +56,8 @@ impl std::fmt::Display for ReadinessStage {
             ReadinessStage::OfficialEvidence => "the official event's evidence could not be read",
             ReadinessStage::TestedEvidence => "the tested event's evidence could not be read",
             ReadinessStage::SignedAppend => "every check passed but the signed entry could not be confirmed on the official event's log; check its Logs before running it again",
+            ReadinessStage::ReferenceEvidence => "the first compared event's evidence could not be read",
+            ReadinessStage::ComparedEvidence => "the second compared event's evidence could not be read",
         })
     }
 }
@@ -115,10 +121,14 @@ async fn configuration(
         return Ok(None);
     };
     let row = tx.query_one(
-        "SELECT approvers FROM sequent_backend.configuration_package WHERE tenant_id = $1 AND election_event_id = $2 ORDER BY revision DESC LIMIT 1",
+        "SELECT approvers, external_id FROM sequent_backend.configuration_package WHERE tenant_id = $1 AND election_event_id = $2 ORDER BY revision DESC LIMIT 1",
         &[&Uuid::parse_str(tenant)?, &Uuid::parse_str(event)?],
     ).await?;
     let approvers: Vec<CertificateIdentity> = serde_json::from_value(row.try_get(0)?)?;
+    // The record's key says which member of its package the event is: the
+    // configuration's own external id, or a companion's.
+    let recorded: String = row.try_get(1)?;
+    let companion_role = configuration_packages::companion_role(&manifest, &recorded);
     Ok(Some(ConfigurationEvidence {
         external_id: manifest.configuration.external_id,
         revision: manifest.configuration.revision,
@@ -134,6 +144,7 @@ async fn configuration(
             .iter()
             .map(|design| design.area.clone())
             .collect(),
+        companion_role,
     }))
 }
 
@@ -209,38 +220,49 @@ pub async fn ordinary_ballot_count(
     Ok(u64::try_from(count)?)
 }
 
-async fn voter_receipt_delivered(
+/// The signed statement's details of a delivered voter-import receipt, when
+/// its electoral-log signature verifies, it is this event's `VotersImported`
+/// entry, and the evidence it signs is `evidence`; `None` otherwise. What
+/// readiness judges a receipt by: never the mutable outbox copy alone.
+async fn signed_receipt_details(
     tx: &Transaction<'_>,
     tenant: &str,
     store: &electoral_log::adapters::postgres::PostgresStore,
     board: &str,
     event: &str,
     evidence: &VotersImportedEvidence,
-) -> Result<bool> {
+) -> Result<Option<serde_json::Value>> {
     let id = Uuid::parse_str(&evidence.import_id)?;
     let Some(delivered) = store.delivered(board, &delivery_id(id)).await? else {
-        return Ok(false);
+        return Ok(None);
     };
     let message = Message::record_deserialize(&delivered.message.message)?;
     let key =
-        crate::services::electoral_log_board::get_board_signing_key(tx, tenant, Some(event), board)
+        crate::services::electoral_log_board::get_board_public_key(tx, tenant, Some(event), board)
             .await?;
     message
-        .verify(&VerificationKey::from_sk(&key)?)
+        .verify(&key)
         .context("Voter-import evidence has an invalid electoral-log signature")?;
     if message.statement.head.event.0 != event {
-        return Ok(false);
+        return Ok(None);
     }
     match message.statement.body {
         StatementBody::Audit(entry)
             if entry.kind == AuditStatementKind::VotersImported
                 && entry.entry_id == evidence.import_id =>
         {
-            let signed: VotersImportedEvidence = serde_json::from_str(&entry.details_json)?;
-            Ok(signed == *evidence)
+            let details: serde_json::Value = serde_json::from_str(&entry.details_json)?;
+            let signed: VotersImportedEvidence = serde_json::from_value(details.clone())?;
+            Ok((signed == *evidence).then_some(details))
         }
-        _ => Ok(false),
+        _ => Ok(None),
     }
+}
+
+/// Strict production accepts a receipt only when its signed statement carries
+/// no rehearsal scope, whatever its outbox copy says.
+pub fn strict_receipt_accepted(signed_details: Option<&serde_json::Value>) -> bool {
+    signed_details.is_some_and(|details| details.get("rehearsal").is_none())
 }
 
 /// Publication admission checks the designs being published and permits a
@@ -259,55 +281,22 @@ fn complete_designs(approved: &[BallotDesign], published: &[DesignDigest]) -> bo
     !expected.is_empty() && expected == actual
 }
 
+/// Inspect the active publication and seals of an event in its tested role.
 pub async fn snapshot(tx: &Transaction<'_>, tenant: &str, event_id: &str) -> Result<EventEvidence> {
-    let event = election_event::get_election_event_by_id(tx, tenant, event_id).await?;
-    let presentation = event.get_presentation()?.unwrap_or_default();
-    let elections = election::get_elections(tx, tenant, event_id).await?;
-    let ids: Vec<String> = elections
-        .iter()
-        .map(|election| election.id.clone())
-        .collect();
-    let ballot_box = get_event_ballot_box(tx, tenant, event_id).await?;
-    // Counts every stored status, including ballots not yet sequenced. All
-    // current elections of this event are official; practice uses isolated
-    // events until EMS-TEST-VOTING supplies an explicit designation contract.
-    let ballot_count = ordinary_ballot_count(&ballot_box.store, event_id).await?;
-    // Review-stage receipts are already stored ballots even before the voter
-    // confirms casting. They cannot be evidence of an untouched official event.
-    let received_ballot_count: i64 = ballot_box
-        .store
-        .client()
-        .await?
-        .query_one(
-            "SELECT count(*) FROM ballot_box_received WHERE election_event_id = $1",
-            &[&Uuid::parse_str(event_id)?],
-        )
-        .await?
-        .try_get(0)?;
-    let tally_count: i64 = tx.query_one(
-        "SELECT count(*) FROM sequent_backend.tally_session WHERE tenant_id = $1 AND election_event_id = $2",
-        &[&Uuid::parse_str(tenant)?, &Uuid::parse_str(event_id)?],
-    ).await?.try_get(0)?;
-    let voters = voter_import::latest_voter_import(tx, tenant, event_id).await?;
-    let pending_import: bool = tx.query_one(
-        "SELECT EXISTS (SELECT 1 FROM sequent_backend.tasks_execution WHERE tenant_id = $1 AND election_event_id = $2 AND type = 'IMPORT_USERS' AND execution_status = 'IN_PROGRESS')",
-        &[&Uuid::parse_str(tenant)?, &Uuid::parse_str(event_id)?],
-    ).await?.try_get(0)?;
-    let voter_log_delivered = match &voters {
-        Some(receipt) => {
-            voter_receipt_delivered(
-                tx,
-                tenant,
-                &ballot_box.store,
-                &ballot_box.board,
-                event_id,
-                receipt,
-            )
-            .await?
-        }
-        None => false,
-    };
-    let current_voter_counts = current_registry_counts(tx, tenant, event_id).await?;
+    snapshot_for(tx, tenant, event_id, SnapshotScope::Tested, false, false).await
+}
+
+#[derive(Clone, Copy)]
+enum SnapshotScope {
+    Official,
+    Tested,
+}
+
+async fn tested_publication_evidence(
+    tx: &Transaction<'_>,
+    tenant: &str,
+    event_id: &str,
+) -> Result<(Option<PublicationEvidence>, BTreeSet<(String, String)>)> {
     let mut expected_boxes = BTreeSet::new();
     let mut publication_ids = Vec::new();
     let mut digests = Vec::new();
@@ -353,6 +342,99 @@ pub async fn snapshot(tx: &Transaction<'_>, tenant: &str, event_id: &str) -> Res
             }),
         design_count: digests.len(),
     });
+    Ok((publication, expected_boxes))
+}
+
+/// `rehearsal_census`: whether the event's census evidence may be its bound
+/// rehearsal-only receipt. Only the ERT side of a read-only rehearsal passes
+/// it; strict production readiness never does, so the signed pair's receipt
+/// never stands in for an official or final-test event's independent
+/// certification.
+async fn snapshot_for(
+    tx: &Transaction<'_>,
+    tenant: &str,
+    event_id: &str,
+    scope: SnapshotScope,
+    read_only: bool,
+    rehearsal_census: bool,
+) -> Result<EventEvidence> {
+    let event = election_event::get_election_event_by_id(tx, tenant, event_id).await?;
+    let presentation = event.get_presentation()?.unwrap_or_default();
+    let elections = election::get_elections(tx, tenant, event_id).await?;
+    let ids: Vec<String> = elections
+        .iter()
+        .map(|election| election.id.clone())
+        .collect();
+    let ballot_box = if read_only {
+        get_event_ballot_box_read_only(tx, tenant, event_id).await?
+    } else {
+        get_event_ballot_box(tx, tenant, event_id).await?
+    };
+    // Counts every stored status, including ballots not yet sequenced. All
+    // current elections of this event are official; practice uses isolated
+    // events until EMS-TEST-VOTING supplies an explicit designation contract.
+    let ballot_count = ordinary_ballot_count(&ballot_box.store, event_id).await?;
+    // Review-stage receipts are already stored ballots even before the voter
+    // confirms casting. They cannot be evidence of an untouched official event.
+    let received_ballot_count: i64 = ballot_box
+        .store
+        .client()
+        .await?
+        .query_one(
+            "SELECT count(*) FROM ballot_box_received WHERE election_event_id = $1",
+            &[&Uuid::parse_str(event_id)?],
+        )
+        .await?
+        .try_get(0)?;
+    let tally_count: i64 = tx.query_one(
+        "SELECT count(*) FROM sequent_backend.tally_session WHERE tenant_id = $1 AND election_event_id = $2",
+        &[&Uuid::parse_str(tenant)?, &Uuid::parse_str(event_id)?],
+    ).await?.try_get(0)?;
+    // Strict evidence first: an independent receipt whose signed statement
+    // carries no rehearsal scope. Only the ERT side of the signed Official vs
+    // ERT rehearsal may fall back to its rehearsal-only receipt, accepted only
+    // when its signed statement binds to the event's own records.
+    let strict = voter_import::latest_voter_import(tx, tenant, event_id).await?;
+    let (voters, rehearsal_candidate) = match strict {
+        Some(receipt) => (Some(receipt), false),
+        None if rehearsal_census => (
+            voter_import::latest_rehearsal_voter_import(tx, tenant, event_id)
+                .await?
+                .map(|(receipt, _outbox_scope)| receipt),
+            true,
+        ),
+        None => (None, false),
+    };
+    let pending_import: bool = tx.query_one(
+        "SELECT EXISTS (SELECT 1 FROM sequent_backend.tasks_execution WHERE tenant_id = $1 AND election_event_id = $2 AND type = 'IMPORT_USERS' AND execution_status = 'IN_PROGRESS')",
+        &[&Uuid::parse_str(tenant)?, &Uuid::parse_str(event_id)?],
+    ).await?.try_get(0)?;
+    let voter_log_delivered = match &voters {
+        Some(receipt) => {
+            let signed = signed_receipt_details(
+                tx,
+                tenant,
+                &ballot_box.store,
+                &ballot_box.board,
+                event_id,
+                receipt,
+            )
+            .await?;
+            match (&signed, rehearsal_candidate) {
+                (Some(details), true) => {
+                    signed_rehearsal_binds(tx, tenant, event_id, details).await?
+                }
+                (_, true) => false,
+                (_, false) => strict_receipt_accepted(signed.as_ref()),
+            }
+        }
+        None => false,
+    };
+    let current_voter_counts = current_registry_counts(tx, tenant, event_id).await?;
+    let (publication, expected_boxes) = match scope {
+        SnapshotScope::Official => (None, BTreeSet::new()),
+        SnapshotScope::Tested => tested_publication_evidence(tx, tenant, event_id).await?,
+    };
     let uuids: Vec<Uuid> = ids
         .iter()
         .map(|id| Uuid::parse_str(id))
@@ -432,7 +514,7 @@ pub async fn verify(
     actor: &AuditActor,
 ) -> Result<ReadinessReport> {
     let evidence = ReadinessEvidence {
-        official: snapshot(tx, tenant, official)
+        official: snapshot_for(tx, tenant, official, SnapshotScope::Official, false, false)
             .await
             .context(ReadinessStage::OfficialEvidence)?,
         tested: snapshot(tx, tenant, tested)
@@ -451,6 +533,192 @@ pub async fn verify(
     )
     .await
     .context(ReadinessStage::SignedAppend)
+}
+
+/// Advisory locks only. A rehearsal runs in a read-only transaction, which
+/// refuses row locks as well as every write; imports and signing still wait.
+pub async fn lock_events_read_only(
+    tx: &Transaction<'_>,
+    tenant: &str,
+    reference: &str,
+    compared: &str,
+) -> Result<()> {
+    lock_read_only(tx, tenant, reference, compared)
+        .await
+        .context(ReadinessStage::Locks)
+}
+
+async fn lock_read_only(
+    tx: &Transaction<'_>,
+    tenant: &str,
+    reference: &str,
+    compared: &str,
+) -> Result<()> {
+    ensure!(reference != compared, "The compared events must differ");
+    let tenant_uuid = Uuid::parse_str(tenant)?;
+    let mut events = [Uuid::parse_str(reference)?, Uuid::parse_str(compared)?];
+    events.sort();
+    for event in events {
+        signing::lock_signing_event(tx, tenant_uuid, event).await?;
+        voter_import::lock_voter_imports(tx, tenant, &event.to_string()).await?;
+        let row = tx
+            .query_opt(
+                "SELECT id FROM sequent_backend.election_event WHERE tenant_id = $1 AND id = $2",
+                &[&tenant_uuid, &event],
+            )
+            .await?;
+        ensure!(
+            row.is_some(),
+            "Election event not found in the authenticated tenant"
+        );
+    }
+    Ok(())
+}
+
+/// What a rehearsal-only census receipt signs: its purpose, the event and its
+/// class, the exact package and the roster it imported.
+pub fn rehearsal_receipt_scope(
+    event_id: &str,
+    manifest_sha256: &str,
+    census_member: &str,
+    census_sha256: &str,
+) -> serde_json::Value {
+    serde_json::json!({
+        "purpose": "rehearsal",
+        "event_id": event_id,
+        "event_class": "ert",
+        "manifest_sha256": manifest_sha256,
+        "census_member": census_member,
+        "census_sha256": census_sha256,
+    })
+}
+
+/// Whether a rehearsal-only receipt's signed statement is this event's: its
+/// signed scope is exactly the scope expected from the event's own records
+/// (this event, recorded as its signed package's ERT companion, that
+/// manifest, the census member that package binds and its signed digest), and
+/// the evidence it signs is that roster: the member, the signed digest
+/// declared, and the digest of the bytes read.
+pub fn rehearsal_receipt_binds(
+    signed_details: &serde_json::Value,
+    event_id: &str,
+    manifest_sha256: &str,
+    role: Option<sequent_core::election_config::companion::CompanionRole>,
+    declared: Option<&sequent_core::election_config::companion::CompanionCensus>,
+) -> bool {
+    let Some(declared) = declared else {
+        return false;
+    };
+    if role != Some(sequent_core::election_config::companion::CompanionRole::Rehearsal)
+        || manifest_sha256.len() != 64
+    {
+        return false;
+    }
+    let expected = rehearsal_receipt_scope(
+        event_id,
+        manifest_sha256,
+        &declared.member,
+        &declared.sha256,
+    );
+    let Ok(signed) = serde_json::from_value::<VotersImportedEvidence>(signed_details.clone())
+    else {
+        return false;
+    };
+    signed_details.get("rehearsal") == Some(&expected)
+        && signed.file_name == declared.member
+        && signed.declared_sha256.as_deref() == Some(declared.sha256.as_str())
+        && signed.sha256.eq_ignore_ascii_case(&declared.sha256)
+}
+
+/// Whether the signed statement of the event's rehearsal-only receipt binds
+/// to the event's own records.
+async fn signed_rehearsal_binds(
+    tx: &Transaction<'_>,
+    tenant: &str,
+    event_id: &str,
+    signed_details: &serde_json::Value,
+) -> Result<bool> {
+    use sequent_core::election_config::companion::{companion_of, CompanionRole};
+    let Some((manifest, manifest_sha256)) =
+        configuration_packages::manifest_of_event(tx, tenant, event_id).await?
+    else {
+        return Ok(false);
+    };
+    let role = configuration_packages::companion_role_of_event(tx, tenant, event_id).await?;
+    let declared = companion_of(&manifest.content.companion_events, CompanionRole::Rehearsal)
+        .and_then(|companion| companion.census.as_ref());
+    Ok(rehearsal_receipt_binds(
+        signed_details,
+        event_id,
+        &manifest_sha256,
+        role,
+        declared,
+    ))
+}
+
+/// Whether `role`'s side of `comparison` may read its rehearsal-only census
+/// receipt: only the ERT side of the signed Official vs ERT pair. ERT vs STL,
+/// Official vs STL and strict production never do.
+pub fn rehearsal_census_side(comparison: RehearsalComparison, role: EventRole) -> bool {
+    comparison == RehearsalComparison::OfficialErt && role == EventRole::Ert
+}
+
+fn rehearsal_scope(role: EventRole) -> SnapshotScope {
+    match role {
+        EventRole::Official => SnapshotScope::Official,
+        _ => SnapshotScope::Tested,
+    }
+}
+
+/// A read-only rehearsal comparison. It refuses to run unless the database
+/// itself enforces read-only, and it has no recorder: its report type cannot
+/// reach `record_if_passed` or the signed `ReadinessVerified` writer.
+pub async fn compare_rehearsal(
+    tx: &Transaction<'_>,
+    tenant: &str,
+    comparison: RehearsalComparison,
+    reference: &str,
+    compared: &str,
+) -> Result<RehearsalReport> {
+    let transaction = tx
+        .query_one(
+            "SELECT current_setting('transaction_read_only'), current_setting('transaction_isolation')",
+            &[],
+        )
+        .await?;
+    let read_only: String = transaction.try_get(0)?;
+    let isolation: String = transaction.try_get(1)?;
+    ensure!(
+        read_only == "on" && isolation == "repeatable read",
+        "A rehearsal comparison requires one read-only repeatable-read evidence snapshot"
+    );
+    let (left, right) = comparison.roles();
+    let reference_evidence = snapshot_for(
+        tx,
+        tenant,
+        reference,
+        rehearsal_scope(left),
+        true,
+        rehearsal_census_side(comparison, left),
+    )
+    .await
+    .context(ReadinessStage::ReferenceEvidence)?;
+    let compared_evidence = snapshot_for(
+        tx,
+        tenant,
+        compared,
+        rehearsal_scope(right),
+        true,
+        rehearsal_census_side(comparison, right),
+    )
+    .await
+    .context(ReadinessStage::ComparedEvidence)?;
+    Ok(evaluate_rehearsal(
+        comparison,
+        reference_evidence,
+        compared_evidence,
+        chrono::Utc::now().to_rfc3339(),
+    ))
 }
 
 struct EventRecorder<'a, 'tx> {
@@ -580,11 +848,10 @@ mod tests {
             entries: Mutex::new(Vec::new()),
             fail: false,
         };
-        let breakages: [fn(&mut ReadinessEvidence); 5] = [
+        let breakages: [fn(&mut ReadinessEvidence); 4] = [
             |evidence| evidence.tested.configuration = None,
             |evidence| evidence.tested.voter_log_delivered = false,
             |evidence| evidence.official.tally_session_count = 1,
-            |evidence| evidence.official.publication = None,
             |evidence| evidence.tested.sealed_boxes.clear(),
         ];
         for (index, breakage) in breakages.into_iter().enumerate() {
@@ -607,6 +874,8 @@ mod tests {
             ReadinessStage::OfficialEvidence,
             ReadinessStage::TestedEvidence,
             ReadinessStage::SignedAppend,
+            ReadinessStage::ReferenceEvidence,
+            ReadinessStage::ComparedEvidence,
         ];
         let texts: BTreeSet<String> = stages.iter().map(ToString::to_string).collect();
         assert_eq!(texts.len(), stages.len());

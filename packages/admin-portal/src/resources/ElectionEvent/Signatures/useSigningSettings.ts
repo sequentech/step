@@ -7,7 +7,7 @@
 // role, so staff without admin-user don't get the portal's read-only default;
 // Posts (elections), countries (areas) and people come from the portal's
 // existing lists.
-import {useCallback, useContext, useEffect, useMemo, useState} from "react"
+import {useCallback, useContext, useEffect, useMemo, useRef, useState} from "react"
 import {useApolloClient, useMutation, useQuery, type DocumentNode} from "@apollo/client"
 import {useGetList, useNotify} from "react-admin"
 import {useTranslation} from "react-i18next"
@@ -48,6 +48,7 @@ import {
     SIGNING_REVOKE_CERTIFICATE,
 } from "@/queries/SigningSettings"
 import {errorKey, signaturesAccess, signingError} from "./signingSettings"
+import {REQUESTS_REFRESH_MS, useBoundedRefresh} from "./useBoundedRefresh"
 
 /** Every list of the tab fits in one page. */
 const ALL = {page: 1, perPage: 1000}
@@ -118,15 +119,32 @@ export function useSigningCertificates(electionEventId: string) {
     return {data, loading, error, refetch}
 }
 
-export function useSigningRequests(electionEventId: string) {
-    const {data, loading, error} = useQuery<{
+/**
+ * The event's signing requests, read again every `refreshMs` while the page
+ * is visible (see [`useBoundedRefresh`]). A failed refresh keeps the list last
+ * read; the error only stands when there is none.
+ */
+export function useSigningRequests(
+    electionEventId: string,
+    {refreshMs = REQUESTS_REFRESH_MS}: {refreshMs?: number} = {}
+) {
+    const {data, loading, error, refetch} = useQuery<{
         sequent_backend_signing_request: ISigningRequestListRow[]
     }>(GET_SIGNING_REQUESTS, {
         variables: {electionEventId},
         context: asRole(IPermissions.SIGNING_REQUESTS_READ),
         fetchPolicy: "network-only",
+        // A refresh replaces the rows in place, without the loading spinner.
+        notifyOnNetworkStatusChange: false,
     })
-    return {requests: data?.sequent_backend_signing_request, loading, error}
+    const lastRead = useRef<{eventId: string; rows: ISigningRequestListRow[]} | null>(null)
+    if (data?.sequent_backend_signing_request) {
+        lastRead.current = {eventId: electionEventId, rows: data.sequent_backend_signing_request}
+    }
+    const kept = lastRead.current?.eventId === electionEventId ? lastRead.current.rows : undefined
+    useBoundedRefresh(refetch, {refreshMs})
+    const requests = data?.sequent_backend_signing_request ?? kept
+    return {requests, loading: loading && !requests, error: requests ? undefined : error}
 }
 
 /**
@@ -134,9 +152,13 @@ export function useSigningRequests(electionEventId: string) {
  * action's but a trustee's, whose requests the trustee's ceremony step reads
  * through Harvest.
  */
-export const LISTED_SIGN_PERMISSIONS: IPermissions[] = Object.values(SIGNING_ACTIONS)
-    .filter(({scope}) => scope !== SigningScope.Trustee)
-    .map(({signPermission}) => signPermission)
+export const LISTED_SIGN_PERMISSIONS: IPermissions[] = Array.from(
+    new Set(
+        Object.values(SIGNING_ACTIONS)
+            .filter(({scope}) => scope !== SigningScope.Trustee)
+            .map(({signPermission}) => signPermission)
+    )
+)
 
 /** The permissions the user holds in the selected tenant. */
 const useHolds = () => {
@@ -159,13 +181,44 @@ export function useListedSignPermissions() {
     return useMemo(() => LISTED_SIGN_PERMISSIONS.filter(holds), [holds])
 }
 
-export function useWaitingSigningRequests(electionEventId: string) {
+/** How often the waiting requests are read again while the page is visible. */
+export const WAITING_REFRESH_MS = 30_000
+
+export function useWaitingSigningRequests(
+    electionEventId: string,
+    {refreshMs = WAITING_REFRESH_MS}: {refreshMs?: number} = {}
+) {
     const client = useApolloClient()
     const roles = useListedSignPermissions()
     const [requests, setRequests] = useState<IWaitingSigningRequest[] | null>(null)
     const [error, setError] = useState(false)
     const [version, setVersion] = useState(0)
     const reload = useCallback(() => setVersion((previous) => previous + 1), [])
+
+    // A request another official starts later shows up without a reload: read
+    // again every `refreshMs` (0 turns the timer off) while the page is visible,
+    // and whenever it is shown again.
+    useEffect(() => {
+        if (!roles.length) return
+        const visible = () =>
+            typeof document === "undefined" || document.visibilityState !== "hidden"
+        const timer =
+            refreshMs > 0
+                ? setInterval(() => {
+                      if (visible()) reload()
+                  }, refreshMs)
+                : undefined
+        const onShown = () => {
+            if (visible()) reload()
+        }
+        document.addEventListener("visibilitychange", onShown)
+        window.addEventListener("focus", onShown)
+        return () => {
+            if (timer) clearInterval(timer)
+            document.removeEventListener("visibilitychange", onShown)
+            window.removeEventListener("focus", onShown)
+        }
+    }, [roles.length, refreshMs, reload])
 
     useEffect(() => {
         let current = true
@@ -210,7 +263,9 @@ const EVENT_INFO_ROLES: IPermissions[] = [
     IPermissions.SIGNING_CERTIFICATES_READ,
     IPermissions.SIGNING_REQUESTS_READ,
     IPermissions.SIGNING_RULES_READ,
-    ...Object.values(SIGNING_ACTIONS).map(({signPermission}) => signPermission),
+    ...Array.from(
+        new Set(Object.values(SIGNING_ACTIONS).map(({signPermission}) => signPermission))
+    ),
 ]
 
 /**

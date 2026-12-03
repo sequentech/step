@@ -39,7 +39,9 @@ select_permissions:
                   - tenant_id:
                         _eq: X-Hasura-Tenant-Id
                   - action:
-                        _eq: approve-configuration
+                        _in:
+                            - approve-configuration
+                            - publish-design
                   - _or:
                         - permission_label:
                               _is_null: true
@@ -78,6 +80,70 @@ select_permissions:
                         - permission_label:
                               _in: X-Hasura-Permission-Labels
       role: sign-approve-voter
+    - comment: ""
+      permission:
+          allow_aggregations: true
+          columns:
+              - id
+              - tenant_id
+              - election_event_id
+              - action
+              - election_id
+              - area_id
+              - code
+              - status
+              - cancel_reason
+              - required
+              - requested_by_name
+              - requested_by_username
+              - created_at
+              - expires_at
+              - completed_at
+              - executed_at
+          filter:
+              _and:
+                  - tenant_id:
+                        _eq: X-Hasura-Tenant-Id
+                  - action:
+                        _eq: authorize-manual-verification
+                  - _or:
+                        - permission_label:
+                              _is_null: true
+                        - permission_label:
+                              _in: X-Hasura-Permission-Labels
+      role: sign-authorize-manual-verification
+    - comment: ""
+      permission:
+          allow_aggregations: true
+          columns:
+              - id
+              - tenant_id
+              - election_event_id
+              - action
+              - election_id
+              - area_id
+              - code
+              - status
+              - cancel_reason
+              - required
+              - requested_by_name
+              - requested_by_username
+              - created_at
+              - expires_at
+              - completed_at
+              - executed_at
+          filter:
+              _and:
+                  - tenant_id:
+                        _eq: X-Hasura-Tenant-Id
+                  - action:
+                        _eq: change-signing-rules
+                  - _or:
+                        - permission_label:
+                              _is_null: true
+                        - permission_label:
+                              _in: X-Hasura-Permission-Labels
+      role: sign-change-signing-rules
     - comment: ""
       permission:
           allow_aggregations: true
@@ -308,6 +374,8 @@ select_permissions:
               - open_failures
               - permission_label
               - created_at
+              - archived_at
+              - archived_by
           filter:
               _and:
                   - tenant_id:

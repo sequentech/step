@@ -4,7 +4,7 @@
 
 import React from "react"
 export {default as useTemplate} from "./useTemplate"
-export {default as theme, adminTheme} from "./services/theme"
+export {default as theme, adminTheme, disabledButtonStyle} from "./services/theme"
 export {default as Header, HeaderErrorVariant} from "./components/Header/Header"
 export {default as Dialog} from "./components/Dialog/Dialog"
 export {default as CustomDropFile} from "./components/CustomDropFile/CustomDropFile"
@@ -86,6 +86,7 @@ export {
     sortCandidateResults,
     TALLY_RESULTS_PIE_HEIGHT,
     TALLY_RESULTS_PIE_PANEL_WIDTH,
+    TallyResultsPieChart,
 } from "./components/TallyResults/TallyResults"
 export {withEscapedChartText} from "./services/chartOptions"
 export {
@@ -131,8 +132,8 @@ export {ConfirmationLayout} from "./ballot/ConfirmationLayout"
 export type {IConfirmationLayoutProps} from "./ballot/ConfirmationLayout"
 export {StartLayout} from "./ballot/StartLayout"
 export type {IStartLayoutProps} from "./ballot/StartLayout"
-export {ReviewLayout} from "./ballot/ReviewLayout"
-export type {IReviewLayoutProps} from "./ballot/ReviewLayout"
+export {ReviewLayout, ReviewContests} from "./ballot/ReviewLayout"
+export type {IReviewLayoutProps, IReviewContestsProps} from "./ballot/ReviewLayout"
 // The voter's breadcrumb. The portal's `Stepper` is a shim over this that answers
 // `withElectionList` from its store; the wizard's Ballot Preview draws it directly.
 export {BallotSteps} from "./ballot/BallotSteps"

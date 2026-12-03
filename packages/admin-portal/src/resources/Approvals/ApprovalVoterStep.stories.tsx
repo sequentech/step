@@ -206,7 +206,8 @@ export const NamesComparedTogether: Story = {
             canvas.getByText(
                 "Names ignore capital letters, accents and hyphens. For driver's licenses, " +
                     "seafarer's books and passports read by the scanner, first and middle name " +
-                    "are compared together."
+                    "are compared together. A passport that doesn't give the middle name is " +
+                    "matched by the first name alone."
             )
         ).toBeVisible()
         expect(choices(canvasElement)[0]).toMatch(/Best match · 2 of 4 details match$/)

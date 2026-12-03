@@ -33,10 +33,15 @@ All publications and their respective changes can be viewed in the table using t
 
 Changing settings in the Admin Portal will not apply them until they have been published. Publishing changes is done by selecting **Publish Changes** in the Publish tab.
 
+Publishing the whole Election Event needs the `publish-write` permission. A role
+with only `publish-election-write` publishes each Election on its own, from the
+Election's Publish tab, and this tab doesn't offer **Generate Publication** or
+**Publish Changes** to it.
+
 ### Steps to Publish Changes
 
 1. Select **Publish Changes**.
-2. Enter your password (sensitive operations are password protected).
+2. Confirm with your second factor, your security key (YubiKey) (sensitive operations ask for it again).
 3. Review the changes.
 4. (Optional) Select **Preview** to open the Voting Portal changes in a separate tab (per Area).
 5. Select **Publish Changes** again to apply the changes.

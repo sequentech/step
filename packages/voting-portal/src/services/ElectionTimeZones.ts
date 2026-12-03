@@ -26,6 +26,22 @@ export const currentElectionDates = (
     return period ? {...published, ...period} : published
 }
 
+/**
+ * The dates with the election's display-only planned close (meta#15607), which
+ * the ballot list shows only when no close is scheduled. Nothing is scheduled
+ * from it: closing stays manual.
+ */
+export const withPlannedClose = (
+    dates: IElectionDates | undefined,
+    election: Pick<IElectionPresentation, "planned_voting_close"> | null | undefined
+): IElectionDates | undefined => {
+    const planned = election?.planned_voting_close
+    if (!planned?.scheduled_at) {
+        return dates
+    }
+    return {...dates, planned_close: planned}
+}
+
 /** The zones a ballot's dates show in. */
 export interface IBallotTimeZones {
     /** The Post's (election's) zone. */

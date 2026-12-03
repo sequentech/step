@@ -22,7 +22,8 @@ const tagalogTranslation = {
             ballotIdHelpDialog: {
                 title: "Impormasyon: Ang ID ng iyong balota",
                 ok: "OK",
-                content: "Mangyaring i-type ang ID ng balota na ibinigay sa Voting Portal.",
+                content:
+                    "Mangyaring i-type ang ID ng balota na ipinakita ng Voting Portal, walong character gaya ng QR9T-1M51. Hindi mahalaga ang malaki o maliit na titik at ang gitling.",
             },
             startButton: "Mag-browse ng file",
             dragDropOption: "O i-drag at i-drop ito dito",

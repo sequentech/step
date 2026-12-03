@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 import {IPermissions} from "@/types/keycloak"
+import buildProfile from "@/lib/signing/localInitializeProfile.json"
 import {
     RequesterSigning,
     SigningAction,
@@ -35,6 +36,9 @@ import {
     expiryKey,
     filterCertificates,
     filterRequests,
+    isArchivable,
+    isArchived,
+    RequestsView,
     lastChange,
     lastSignature,
     parseSignatures,
@@ -52,6 +56,12 @@ const holding =
     (permission: IPermissions) =>
         permissions.includes(permission)
 
+jest.mock("@/lib/signing/localInitializeProfile.json", () => ({profile: "disabled"}))
+
+afterEach(() => {
+    buildProfile.profile = "disabled"
+})
+
 describe("signaturesAccess", () => {
     it("shows the tab only with the tab permission and one read permission", () => {
         expect(signaturesAccess(holding(IPermissions.ELECTION_EVENT_SIGNATURES_TAB)).tab).toBe(
@@ -67,6 +77,25 @@ describe("signaturesAccess", () => {
                 signaturesAccess(holding(IPermissions.ELECTION_EVENT_SIGNATURES_TAB, read)).tab
             ).toBe(true)
         }
+    })
+
+    it("hides the operational Certificates tab and its controls in the HSM-only build", () => {
+        buildProfile.profile = "comelec-demo-direct-hsm"
+        const tab = IPermissions.ELECTION_EVENT_SIGNATURES_TAB
+        const certificate = IPermissions.SIGNING_CERTIFICATES_READ
+        expect(signaturesAccess(holding(tab, certificate)).tab).toBe(false)
+        expect(signaturesAccess(() => true)).toMatchObject({
+            tab: true,
+            rulesRead: true,
+            requestsRead: true,
+            requestsCancel: true,
+            requestsExport: true,
+            certificatesRead: false,
+            issuersWrite: false,
+            checksWrite: false,
+            certificatesRegister: false,
+            certificatesRevoke: false,
+        })
     })
 
     it("lets roles change from the drawer only with role-read, role-write and the rules' write", () => {
@@ -148,7 +177,7 @@ describe("rules", () => {
         expect(ruleOf(SigningAction.CloseVoting, [saved])).toBe(saved)
     })
 
-    it("groups the ten actions in catalog order", () => {
+    it("groups the protected actions in catalog order", () => {
         expect(actionGroups()).toEqual([
             {
                 group: SigningActionGroup.Voting,
@@ -166,11 +195,15 @@ describe("rules", () => {
                     SigningAction.TransmitResults,
                 ],
             },
-            {group: SigningActionGroup.Enrollment, actions: [SigningAction.ApproveVoter]},
+            {
+                group: SigningActionGroup.Enrollment,
+                actions: [SigningAction.ApproveVoter, SigningAction.AuthorizeManualVerification],
+            },
             {
                 group: SigningActionGroup.ConfigurationAndKeys,
                 actions: [
                     SigningAction.ApproveConfiguration,
+                    SigningAction.ChangeSigningRules,
                     SigningAction.ConfirmCustodyProof,
                     SigningAction.ContributeCustodyProof,
                 ],
@@ -603,6 +636,76 @@ describe("requests", () => {
         expect(ids(null)).toEqual(["a", "b", "c", "d"])
         expect(ids(SigningRequestStatus.Waiting)).toEqual(["a", "c"])
         expect(ids(SigningRequestStatus.Expired)).toEqual(["d"])
+    })
+
+    describe("archived requests", () => {
+        const ARCHIVED_AT = "2028-05-08T09:00:00Z"
+        const archived = (id: string, status: SigningRequestStatus) => ({
+            ...request(id, status),
+            archived_at: ARCHIVED_AT,
+            archived_by: "officer",
+        })
+
+        it("lets only requests that can no longer move be archived", () => {
+            const can = (status: SigningRequestStatus) => isArchivable(request("a", status))
+            expect(can(SigningRequestStatus.Executed)).toBe(true)
+            expect(can(SigningRequestStatus.Cancelled)).toBe(true)
+            expect(can(SigningRequestStatus.Expired)).toBe(true)
+            expect(can(SigningRequestStatus.Failed)).toBe(true)
+            expect(can(SigningRequestStatus.Waiting)).toBe(false)
+            // Fully signed but maybe not yet dispatched.
+            expect(can(SigningRequestStatus.Completed)).toBe(false)
+        })
+
+        it("leaves archived requests out of the current list and keeps them retrievable", () => {
+            const rows = [
+                request("waiting", SigningRequestStatus.Waiting),
+                request("executed", SigningRequestStatus.Executed),
+                archived("archived-executed", SigningRequestStatus.Executed),
+                archived("archived-cancelled", SigningRequestStatus.Cancelled),
+            ]
+            const ids = (view: RequestsView, status: SigningRequestStatus | null = null) =>
+                filterRequests(rows, status, now, view).map(({id}) => id)
+            expect(ids(RequestsView.Active)).toEqual(["waiting", "executed"])
+            expect(ids(RequestsView.Archived)).toEqual(["archived-executed", "archived-cancelled"])
+            expect(ids(RequestsView.All)).toEqual([
+                "waiting",
+                "executed",
+                "archived-executed",
+                "archived-cancelled",
+            ])
+            // The status filter still applies within a view.
+            expect(ids(RequestsView.Archived, SigningRequestStatus.Cancelled)).toEqual([
+                "archived-cancelled",
+            ])
+            // The current list is the default.
+            expect(filterRequests(rows, null, now).map(({id}) => id)).toEqual([
+                "waiting",
+                "executed",
+            ])
+        })
+
+        it("never hides pending work, even if a row says it is archived", () => {
+            const rows = [
+                archived("waiting", SigningRequestStatus.Waiting),
+                archived("completed", SigningRequestStatus.Completed),
+            ]
+            expect(rows.map(isArchived)).toEqual([false, false])
+            expect(filterRequests(rows, null, now, RequestsView.Active).map(({id}) => id)).toEqual([
+                "waiting",
+                "completed",
+            ])
+            expect(filterRequests(rows, null, now, RequestsView.Archived)).toEqual([])
+        })
+
+        it("keeps the status and signatures of an archived request as they are", () => {
+            const approvals = [{id: "s", username: "maria", signed_at: "2028-05-08T08:00:00Z"}]
+            const row = {...archived("a", SigningRequestStatus.Executed), approvals}
+            const [shown] = filterRequests([row], null, now, RequestsView.Archived)
+            expect(shown).toBe(row)
+            expect(requestStatus(shown, now)).toBe(SigningRequestStatus.Executed)
+            expect(lastSignature(shown)?.username).toBe("maria")
+        })
     })
 
     it("finds the last signature", () => {

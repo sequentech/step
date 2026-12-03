@@ -41,6 +41,7 @@ import {useElectionEventTallyStore} from "@/providers/ElectionEventTallyProvider
 import {useOptionalSigningRequest} from "@/hooks/useSignedAction"
 import {useScopeNames} from "@/resources/ElectionEvent/Signatures/useSigningSettings"
 import {CREATE_TRANSMISSION_PACKAGE} from "@/queries/CreateTransmissionPackage"
+import {transmissionPackageStart} from "@/services/transmissionPackageStart"
 import {useWidgetStore} from "@/providers/WidgetsContextProvider"
 import {ETasksExecution} from "@/types/tasksExecution"
 import type {IMiruTransmissionPackageData} from "@/types/miru"
@@ -199,7 +200,7 @@ export interface IReportCompletionActionsProps {
 }
 
 /**
- * What a released report offers in its panel: Download signed PDF, Print,
+ * What a released report offers in its panel: PDF download, Print,
  * and for the election returns Transmit results.
  */
 export const ReportCompletionActions: React.FC<IReportCompletionActionsProps> = ({data}) => {
@@ -228,7 +229,9 @@ export const ReportCompletionActions: React.FC<IReportCompletionActionsProps> = 
     )
     const notify = useNotify()
     const [openingTransmission, setOpeningTransmission] = useState(false)
-    const [transmissionError, setTransmissionError] = useState(false)
+    // A refusal's reason from the server (shown only to a caller it allows),
+    // "" for the generic error, or false.
+    const [transmissionError, setTransmissionError] = useState<string | false>(false)
     const [addWidget, setWidgetTaskId, updateWidgetFail] = useWidgetStore()
     const [createPackage] = useMutation<CreateTransmissionPackageMutation>(
         CREATE_TRANSMISSION_PACKAGE,
@@ -259,7 +262,7 @@ export const ReportCompletionActions: React.FC<IReportCompletionActionsProps> = 
                 return
             }
             if (!auth.isAuthorized(true, tenantId, IPermissions.MIRU_CREATE)) {
-                setTransmissionError(true)
+                setTransmissionError("")
                 return
             }
             const widget = addWidget(ETasksExecution.CREATE_TRANSMISSION_PACKAGE, undefined)
@@ -272,17 +275,13 @@ export const ReportCompletionActions: React.FC<IReportCompletionActionsProps> = 
                     force: false,
                 },
             })
-            const taskId = response.data?.create_transmission_package?.task_execution?.id
-            if (
-                response.errors?.length ||
-                response.data?.create_transmission_package?.error_msg ||
-                !taskId
-            ) {
+            const start = transmissionPackageStart(response.data, response.errors)
+            if (!start.started) {
                 updateWidgetFail(widget.identifier)
-                setTransmissionError(true)
+                setTransmissionError(start.reason ?? "")
                 return
             }
-            setWidgetTaskId(widget.identifier, taskId, () => {
+            setWidgetTaskId(widget.identifier, start.taskId, () => {
                 client
                     .query<{signingHeldReportRequests: {requests: IHeldReportRequest[]}}>({
                         query: GET_HELD_REPORT_REQUESTS,
@@ -295,18 +294,27 @@ export const ReportCompletionActions: React.FC<IReportCompletionActionsProps> = 
                             (request) => request.request_id === target.request_id
                         )?.transmission_package
                         if (packageData) showTransmission(packageData, tallyId)
-                        else setTransmissionError(true)
+                        else setTransmissionError("")
                     })
-                    .catch(() => setTransmissionError(true))
+                    .catch(() => setTransmissionError(""))
             })
             notify(t("miruExport.create.success"), {type: "success"})
         } catch {
-            setTransmissionError(true)
+            setTransmissionError("")
         } finally {
             setOpeningTransmission(false)
         }
     }
     const documentId = releasedDocumentId(data)
+    const result = data.request.execution_result
+    // Earlier PAdES releases recorded only the signed revision. Historical server-held
+    // approvals recorded neither marker and released the PDF without embedded signatures.
+    const hasEmbeddedSignatures =
+        result?.pdf_signatures_embedded === true ||
+        (result?.pdf_signatures_embedded === undefined &&
+            typeof result?.revision === "number" &&
+            Number.isSafeInteger(result.revision) &&
+            result.revision > 0)
     if (!documentId) return null
     const electionEventId = data.request.election_event_id
     const print = async () => {
@@ -322,7 +330,11 @@ export const ReportCompletionActions: React.FC<IReportCompletionActionsProps> = 
     return (
         <>
             <Button variant="contained" onClick={() => setDownloading(documentId)}>
-                {t("signing.results.downloadSigned")}
+                {t(
+                    hasEmbeddedSignatures
+                        ? "signing.results.downloadSigned"
+                        : "signing.results.downloadReportPdf"
+                )}
             </Button>
             {/* A password-protected report opens through its download's password flow. */}
             {data.request.execution_result?.protected === true ? null : (
@@ -339,8 +351,10 @@ export const ReportCompletionActions: React.FC<IReportCompletionActionsProps> = 
                     {t("signing.results.transmit")}
                 </Button>
             ) : null}
-            {transmissionError ? (
-                <Alert severity="error">{t("miruExport.create.error")}</Alert>
+            {transmissionError !== false ? (
+                <Alert severity="error" sx={{whiteSpace: "pre-line"}}>
+                    {transmissionError || t("miruExport.create.error")}
+                </Alert>
             ) : null}
             {downloading ? (
                 <DownloadDocument

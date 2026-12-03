@@ -730,9 +730,10 @@ fn biometric_patch(input: &PresetInput) -> RealmPatch {
                     "unset-attributes":
                         "email,sequent.read-only.mobile-number,\
                          sequent.read-only.id-card-number-validated",
-                    // A voter the census does not match is held for an
-                    // administrator rather than refused.
-                    "no-matching-voter-policy": "PENDING_APPROVAL",
+                    // COMELEC Annex B: an identity the census does not
+                    // match is disapproved automatically, with a notice; the
+                    // approval matrix alone sends enrollments to review.
+                    "no-matching-voter-policy": "REJECT",
                     "reply-by-hours": "72",
                 },
             },
@@ -1452,13 +1453,10 @@ mod tests {
     }
 
     #[test]
-    fn an_unmatched_biometric_enrollment_waits_for_approval() {
+    fn an_unmatched_biometric_enrollment_is_rejected() {
         let patch = biometric(&[]);
         let lookup = config(&patch, BIOMETRIC_LOOKUP_CONFIG);
-        assert_eq!(
-            lookup["no-matching-voter-policy"],
-            json!("PENDING_APPROVAL")
-        );
+        assert_eq!(lookup["no-matching-voter-policy"], json!("REJECT"));
         assert_eq!(
             lookup["update-attributes"],
             json!(

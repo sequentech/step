@@ -35,6 +35,7 @@ pub enum ErrorCode {
     UuidParseFailed,
     UnknownError,
     InvalidEventProcessor,
+    InvalidSchedule,
     InvalidPasswordPolicy,
     PasswordPolicyNotConfigured,
     PasswordPolicyMinimumLengthMissing,
@@ -68,10 +69,34 @@ pub enum ErrorCode {
     InvalidTaskQueuesRequest,
     InvalidReadinessCheck,
     InvalidTrusteeAction,
+    #[strum(serialize = "trustee-keys-step-up-required")]
+    TrusteeKeysStepUpRequired,
+    #[strum(serialize = "trustee-keys-wrong-file")]
+    TrusteeKeysWrongFile,
+    #[strum(serialize = "trustee-keys-custody-mismatch")]
+    TrusteeKeysCustodyMismatch,
+    #[strum(serialize = "sealed-keys-pending")]
+    SealedKeysPending,
     TaskQueuesUnavailable,
     /// An enrollment's application that can't be rejected as its email
     /// being in use: the server's own checks didn't confirm it.
     ApplicationNotRejectable,
+    #[strum(serialize = "manual-verification-delivery-failed")]
+    ManualVerificationDeliveryFailed,
+    #[strum(serialize = "manual-verification-unavailable")]
+    ManualVerificationUnavailable,
+    #[strum(serialize = "architect-roster-fresh-auth-required")]
+    ArchitectRosterFreshAuthRequired,
+    #[strum(serialize = "architect-roster-management-forbidden")]
+    ArchitectRosterManagementForbidden,
+    #[strum(serialize = "architect-roster-stale-generation")]
+    ArchitectRosterStaleGeneration,
+    #[strum(serialize = "architect-roster-package-busy")]
+    ArchitectRosterPackageBusy,
+    #[strum(serialize = "architect-roster-invalid")]
+    ArchitectRosterInvalid,
+    #[strum(serialize = "architect-roster-unavailable")]
+    ArchitectRosterUnavailable,
     // Add any other needed error codes
 }
 

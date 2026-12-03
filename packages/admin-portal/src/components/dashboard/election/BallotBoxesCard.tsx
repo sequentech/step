@@ -16,7 +16,7 @@ import {
     TableRow,
     Typography,
 } from "@mui/material"
-import {EBallotBoxSealPolicy, EVotingStatus, VotingStatusChannel} from "@sequentech/ui-core"
+import {EVotingStatus, VotingStatusChannel} from "@sequentech/ui-core"
 import {BallotHashCopyButton, theme} from "@sequentech/ui-essentials"
 import CardChart from "../charts/Charts"
 import {outlinedWarningChipSx, wrappingChipSx} from "./ballotBoxChip"
@@ -30,6 +30,7 @@ import {
     GET_BALLOT_BOX_SEALS,
 } from "@/queries/GetBallotBoxSeals"
 import {sealText} from "@/services/ballotBoxSealErrors"
+import {isSealAtClose} from "@/services/ballotBoxSealPolicy"
 import {SealRecordLink} from "./SealRecordLink"
 import {electionSealChannels, sealProgress} from "@/services/sealOnStop"
 
@@ -181,7 +182,7 @@ export const BallotBoxesCard: React.FC<BallotBoxesCardProps> = ({
     now,
 }) => {
     const presentation = useEventPresentation(electionEventId)
-    const sealAtClose = presentation?.ballot_box_seal_policy === EBallotBoxSealPolicy.SEAL_AT_CLOSE
+    const sealAtClose = isSealAtClose(presentation)
     if (!sealAtClose || !electionEventId || !electionId) return null
     return (
         <BallotBoxesTable

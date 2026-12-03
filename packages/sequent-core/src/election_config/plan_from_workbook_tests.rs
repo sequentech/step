@@ -511,11 +511,13 @@ fn the_platform_sheets_are_carried_through() {
             &[
                 vec![
                     crate::election_config::paths::Cell::text("username"),
-                    crate::election_config::paths::Cell::text("password"),
+                    crate::election_config::paths::Cell::text("email"),
                 ],
                 vec![
                     crate::election_config::paths::Cell::text("officer"),
-                    crate::election_config::paths::Cell::text("secret"),
+                    crate::election_config::paths::Cell::text(
+                        "officer@example.test",
+                    ),
                 ],
             ],
         )
@@ -531,7 +533,13 @@ fn the_platform_sheets_are_carried_through() {
     // And it is still there after writing the plan out again, which is what makes
     // the rebuilt delivery carry `admin_users.csv`.
     let again = workbook_of(&back).unwrap();
-    assert!(again.has("adminusers"));
+    let admins = again.sheet("adminusers").expect("admin roster retained");
+    assert_eq!(
+        admins.rows[0]
+            .get("email")
+            .and_then(serde_json::Value::as_str),
+        Some("officer@example.test"),
+    );
 }
 
 // -- what a cell cannot carry --------------------------------------------------
@@ -1471,6 +1479,337 @@ fn a_schedule_typed_by_hand_is_read_and_an_unknown_event_kept_with_a_warning() {
     assert!(warnings[0].message.contains("SEND_REMINDER"));
 }
 
+/// Editing an imported workbook must not turn a Bangkok-only transition
+/// into a transition for every election.
+#[test]
+fn a_scoped_schedule_round_trips_without_opening_other_elections() {
+    use serde_json::json;
+    let scheduled = |kind, election, at| {
+        vec![
+            ("election.external_id", json!(election)),
+            ("event_type", json!(kind)),
+            ("scheduled_datetime", json!(at)),
+        ]
+    };
+    let open =
+        scheduled("START_VOTING_PERIOD", "bangkok", "2026-12-24T18:28:00Z");
+    let workbook = |rows| {
+        minimal(vec![
+            sheet_of(
+                "Elections",
+                vec![
+                    vec![("external_id", json!("bangkok"))],
+                    vec![("external_id", json!("tokyo"))],
+                ],
+            ),
+            sheet_of("ScheduledEvents", rows),
+        ])
+    };
+    let read = plan_from_workbook(&workbook(vec![open.clone()])).unwrap();
+    assert!(read.plan.schedule.voting_opens.is_none());
+    assert!(read.plan.schedule.voting_closes.is_none());
+    let with_unsupported = plan_from_workbook(&workbook(vec![
+        open.clone(),
+        scheduled("SEND_TEMPLATE", "", "2026-12-24T18:28:00Z"),
+    ]))
+    .unwrap();
+    assert_eq!(with_unsupported.plan.platform[0].rows.len(), 1);
+    assert!(warnings_of(&with_unsupported)
+        .iter()
+        .any(|p| p.message.contains("SEND_TEMPLATE")));
+    let saved = serde_json::to_string(&read.plan).unwrap();
+    let mut plan: Blueprint = serde_json::from_str(&saved).unwrap();
+    let expected = &read.plan.platform[0].rows;
+    let rebuilt = to_workbook(&plan, &Sources::from_plan(&plan)).unwrap();
+    assert_eq!(rebuilt.rows("scheduledevents"), expected);
+
+    plan.schedule.voting_opens = Some(Timestamp::utc("2026-12-24T18:28"));
+    let report = super::super::architect::validate_plan(
+        &plan,
+        &Sources::from_plan(&plan),
+    );
+    assert!(report
+        .problems
+        .iter()
+        .any(|p| p.message.contains("overlapping")));
+    plan.schedule.voting_opens = None;
+    plan.elections.retain(|e| e.external_id != "bangkok");
+    let report = super::super::architect::validate_plan(
+        &plan,
+        &Sources::from_plan(&plan),
+    );
+    assert!(report
+        .problems
+        .iter()
+        .any(|p| p.message.contains("names no election")));
+
+    for (extra, needle) in [
+        (open.clone(), "already scheduled"),
+        (
+            scheduled("START_VOTING_PERIOD", "unknown", "2026-12-24T18:28:00Z"),
+            "names no election",
+        ),
+        (
+            scheduled("END_VOTING_PERIOD", "bangkok", "2026-12-24T18:27:00Z"),
+            "must close after",
+        ),
+        (
+            scheduled("END_VOTING_PERIOD", "bangkok", "2026-12-24T18:29:00"),
+            "RFC3339",
+        ),
+        (
+            scheduled("END_VOTING_PERIOD", "", "2026-12-24T18:29:00Z"),
+            "cannot be mixed",
+        ),
+    ] {
+        let refused = errors_of(&workbook(vec![open.clone(), extra]));
+        assert!(
+            refused.iter().any(|p| p.message.contains(needle)),
+            "{refused:?}"
+        );
+    }
+}
+
+/// Enrollment opens for one election or for the whole event, and closes for
+/// the whole event: the plan carries those rows to the package, beside the
+/// event-wide voting window, rather than leaving them in the source file.
+#[test]
+fn an_imported_enrollment_schedule_is_carried_beside_the_voting_window() {
+    use serde_json::json;
+    let scheduled = |kind, election, at| {
+        vec![
+            ("election.external_id", json!(election)),
+            ("event_type", json!(kind)),
+            ("scheduled_datetime", json!(at)),
+        ]
+    };
+    let workbook = minimal(vec![
+        sheet_of(
+            "Elections",
+            vec![
+                vec![("external_id", json!("north"))],
+                vec![("external_id", json!("south"))],
+            ],
+        ),
+        sheet_of(
+            "ScheduledEvents",
+            vec![
+                scheduled(
+                    "START_ENROLLMENT_PERIOD",
+                    "north",
+                    "2027-01-10T09:00:00+08:00",
+                ),
+                scheduled(
+                    "START_ENROLLMENT_PERIOD",
+                    "",
+                    "2027-01-11T09:00:00+08:00",
+                ),
+                scheduled(
+                    "END_ENROLLMENT_PERIOD",
+                    "",
+                    "2027-02-01T17:00:00+08:00",
+                ),
+                scheduled("START_VOTING_PERIOD", "", "2027-03-01T09:00:00Z"),
+                scheduled("END_VOTING_PERIOD", "", "2027-03-05T17:00:00Z"),
+            ],
+        ),
+    ]);
+
+    let read = plan_from_workbook(&workbook).expect("the schedule reads");
+    assert!(
+        !warnings_of(&read)
+            .iter()
+            .any(|p| p.message.contains("ENROLLMENT")),
+        "{:?}",
+        warnings_of(&read)
+    );
+    assert!(read.plan.schedule.voting_opens.is_some());
+    assert!(read.plan.schedule.voting_closes.is_some());
+    let carried = read
+        .plan
+        .platform
+        .iter()
+        .find(|sheet| sheet.key == "scheduledevents")
+        .expect("the enrollment rows are kept with the plan");
+    let kinds: Vec<_> = carried
+        .rows
+        .iter()
+        .map(|row| {
+            (
+                row.text("election.external_id").unwrap_or_default(),
+                row.text("event_type").unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("north", "START_ENROLLMENT_PERIOD"),
+            ("", "START_ENROLLMENT_PERIOD"),
+            ("", "END_ENROLLMENT_PERIOD"),
+        ]
+    );
+
+    let rebuilt = to_workbook(&read.plan, &Sources::from_plan(&read.plan))
+        .expect("the plan writes back");
+    assert_eq!(rebuilt.rows("scheduledevents").len(), 5);
+    let report = super::super::architect::validate_plan(
+        &read.plan,
+        &Sources::from_plan(&read.plan),
+    );
+    assert!(
+        !report.errors().any(|p| p.message.contains("ENROLLMENT")
+            || p.message.contains("overlapping")),
+        "{report}"
+    );
+}
+
+/// The rows the plan carries for enrollment are checked as the other carried
+/// rows are, and an election's END_ENROLLMENT_PERIOD is refused: the platform
+/// closes enrollment for the whole event.
+#[test]
+fn an_imported_enrollment_schedule_refuses_what_it_cannot_mean() {
+    use serde_json::json;
+    let scheduled = |kind, election, at| {
+        vec![
+            ("election.external_id", json!(election)),
+            ("event_type", json!(kind)),
+            ("scheduled_datetime", json!(at)),
+        ]
+    };
+    let workbook = |rows| {
+        minimal(vec![
+            sheet_of(
+                "Elections",
+                vec![
+                    vec![("external_id", json!("north"))],
+                    vec![("external_id", json!("south"))],
+                ],
+            ),
+            sheet_of("ScheduledEvents", rows),
+        ])
+    };
+    let opens =
+        scheduled("START_ENROLLMENT_PERIOD", "north", "2027-01-10T09:00:00Z");
+    let opens_everywhere =
+        scheduled("START_ENROLLMENT_PERIOD", "", "2027-01-12T09:00:00Z");
+    let closes = scheduled("END_ENROLLMENT_PERIOD", "", "2027-02-01T17:00:00Z");
+
+    let per_election_close = errors_of(&workbook(vec![
+        opens.clone(),
+        scheduled("END_ENROLLMENT_PERIOD", "north", "2027-02-01T17:00:00Z"),
+    ]));
+    let refusal = per_election_close
+        .iter()
+        .find(|p| p.message.contains("event-wide"))
+        .unwrap_or_else(|| panic!("{per_election_close:?}"));
+    assert!(
+        refusal.message.contains("END_ENROLLMENT_PERIOD"),
+        "{refusal:?}"
+    );
+    assert_eq!(
+        refusal.at.as_ref().unwrap().column.as_deref(),
+        Some("election.external_id")
+    );
+
+    for (rows, needle) in [
+        (
+            vec![scheduled(
+                "START_ENROLLMENT_PERIOD",
+                "west",
+                "2027-01-10T09:00:00Z",
+            )],
+            "names no election",
+        ),
+        (
+            vec![opens.clone(), opens.clone()],
+            "already scheduled for 'north'",
+        ),
+        (
+            vec![closes.clone(), closes.clone()],
+            "already scheduled for the whole event",
+        ),
+        (
+            vec![scheduled(
+                "START_ENROLLMENT_PERIOD",
+                "north",
+                "2027-01-10T09:00",
+            )],
+            "RFC3339",
+        ),
+        (
+            vec![scheduled("END_ENROLLMENT_PERIOD", "", "2027-02-01T17:00")],
+            "RFC3339",
+        ),
+        (
+            vec![
+                opens.clone(),
+                scheduled("END_ENROLLMENT_PERIOD", "", "2027-01-10T09:00:00Z"),
+            ],
+            "must close after it opens for 'north'",
+        ),
+        (
+            vec![
+                opens.clone(),
+                opens_everywhere.clone(),
+                scheduled("END_ENROLLMENT_PERIOD", "", "2027-01-11T09:00:00Z"),
+            ],
+            "must close after it opens",
+        ),
+    ] {
+        let refused = errors_of(&workbook(rows));
+        assert!(
+            refused.iter().any(|p| p.message.contains(needle)),
+            "{needle}: {refused:?}"
+        );
+    }
+
+    // Enrollment may open and never close (meta#15588): no warning on
+    // opening the workbook, no error when the plan is validated for a build.
+    for rows in [vec![opens.clone()], vec![opens_everywhere.clone()]] {
+        let read = plan_from_workbook(&workbook(rows))
+            .expect("a workbook without the close opens");
+        assert!(
+            !warnings_of(&read)
+                .iter()
+                .any(|p| p.message.contains("ENROLLMENT")),
+            "{:?}",
+            warnings_of(&read)
+        );
+        let report = super::super::architect::validate_plan(
+            &read.plan,
+            &Sources::from_plan(&read.plan),
+        );
+        assert!(
+            !report.errors().any(|p| p.message.contains("ENROLLMENT")
+                || p.message.contains("enrollment")),
+            "{report}"
+        );
+    }
+
+    // The close may come after voting closes (meta#15588).
+    let late = plan_from_workbook(&workbook(vec![
+        opens,
+        opens_everywhere,
+        scheduled("START_VOTING_PERIOD", "north", "2027-01-20T09:00:00Z"),
+        scheduled("END_VOTING_PERIOD", "north", "2027-01-25T09:00:00Z"),
+        scheduled("END_ENROLLMENT_PERIOD", "", "2027-03-01T17:00:00Z"),
+    ]))
+    .expect("enrollment that closes after voting reads");
+    assert!(!warnings_of(&late)
+        .iter()
+        .any(|p| p.message.contains("nrollment")));
+    let report = super::super::architect::validate_plan(
+        &late.plan,
+        &Sources::from_plan(&late.plan),
+    );
+    assert!(
+        !report.errors().any(|p| p.message.contains("nrollment")
+            || p.message.contains("ENROLLMENT")),
+        "{report}"
+    );
+}
+
 #[test]
 fn a_ceremony_sheet_reads_its_keys_and_refuses_what_it_cannot_mean() {
     use serde_json::json;
@@ -1789,4 +2128,358 @@ fn a_carried_column_fills_a_blank_cell_and_leaves_a_written_one() {
         event.get("presentation.elections_order"),
         Some(&json!("alphabetical"))
     );
+}
+
+// -- an event presentation kept in one cell (meta#15584, meta#15585) -----------
+
+/// The demo workbook's event row: its presentation as one JSON object, the way
+/// `ElectionEvent!B2:L2` holds it, rather than one column per setting.
+fn presentation_in_one_cell() -> Value {
+    serde_json::json!({
+        "css": ".candidate { border-color: #0f054c; }",
+        "logo_url": "data:image/svg+xml;base64,PHN2Zy8+",
+        "otp": "disabled",
+        "i18n": {
+            "en": {
+                "name": "OVCS POSTQUAL - Offline",
+                "description": null,
+                "votingPortal:breadcrumbSteps.electionList": "Ballot List"
+            },
+            "tl": {"name": "OVCS POSTQUAL"}
+        },
+        "language_conf": {
+            "default_language_code": "tl",
+            "enabled_language_codes": ["en", "tl"],
+            "language_detection_policy": "browser-detect"
+        },
+        "materials": {"policy": "off", "activated": false},
+        "show_user_profile": false,
+        "skip_election_list": true,
+        "show_cast_vote_logs": "show-logs-tab",
+        "timezones": {"primary": "Asia/Manila", "configured": ["UTC", "Asia/Manila"]}
+    })
+}
+
+fn event_with(presentation: Value) -> Sheet {
+    sheet_of(
+        "ElectionEvent",
+        vec![vec![
+            ("external_id", serde_json::json!("ev")),
+            ("presentation", presentation),
+            ("voting_channels.online", serde_json::json!(true)),
+        ]],
+    )
+}
+
+fn parameters_of(rows: &[(&str, Value)]) -> Sheet {
+    let mut sheet = sheet_of(
+        "Parameters",
+        rows.iter()
+            .map(|(key, value)| {
+                vec![
+                    ("type", serde_json::json!("event")),
+                    ("key", serde_json::json!(key)),
+                    ("value", value.clone()),
+                ]
+            })
+            .collect(),
+    );
+    sheet.headers = ["type", "key", "value"].map(str::to_string).to_vec();
+    sheet
+}
+
+#[test]
+fn an_event_presentation_in_one_cell_opens_as_the_plans_own_fields() {
+    let workbook = minimal(vec![event_with(presentation_in_one_cell())]);
+    let plan = plan_from_workbook(&workbook).unwrap().plan;
+
+    assert_eq!(plan.languages, vec!["en".to_string(), "tl".to_string()]);
+    assert_eq!(plan.default_language.as_deref(), Some("tl"));
+    assert_eq!(
+        plan.language_detection_policy.as_deref(),
+        Some("browser-detect")
+    );
+    assert_eq!(plan.css, ".candidate { border-color: #0f054c; }");
+    assert_eq!(
+        plan.logo_url.as_deref(),
+        Some("data:image/svg+xml;base64,PHN2Zy8+")
+    );
+    assert_eq!(plan.name.get("en"), Some("OVCS POSTQUAL - Offline"));
+    assert_eq!(plan.name.get("tl"), Some("OVCS POSTQUAL"));
+    assert_eq!(
+        plan.i18n["en"]["votingPortal:breadcrumbSteps.electionList"],
+        "Ballot List"
+    );
+    assert_eq!(plan.skip_election_list, Some(true));
+    assert_eq!(plan.show_user_profile, Some(false));
+    assert_eq!(plan.materials_activated, Some(false));
+    assert_eq!(plan.show_cast_vote_logs, "show-logs-tab");
+
+    // What the plan has no field for is carried column by column, and the
+    // object itself is not carried over the wizard's edits.
+    assert!(!plan.columns.contains_key("presentation"));
+    assert_eq!(
+        plan.columns.get("presentation.otp"),
+        Some(&serde_json::json!("disabled"))
+    );
+    assert_eq!(
+        plan.columns.get("presentation.timezones.configured"),
+        Some(&serde_json::json!(["UTC", "Asia/Manila"]))
+    );
+
+    // The Election Event screen's "No languages" safety-net warning is gone.
+    let report = crate::election_config::architect::validate_plan(
+        &plan,
+        &Sources::default(),
+    );
+    assert!(
+        report
+            .problems
+            .iter()
+            .all(|problem| problem.id.as_deref() != Some("languages.none")),
+        "{:?}",
+        report.problems
+    );
+}
+
+#[test]
+fn a_column_of_its_own_wins_over_the_presentation_cell() {
+    let mut event = event_with(presentation_in_one_cell());
+    event.rows[0]
+        .cells
+        .push(("presentation.css".to_string(), serde_json::json!("b {}")));
+    let plan = plan_from_workbook(&minimal(vec![event])).unwrap().plan;
+    assert_eq!(plan.css, "b {}");
+    assert_eq!(plan.languages, vec!["en".to_string(), "tl".to_string()]);
+}
+
+/// Parameters row 7 (`election_event.presentation`) replaces the event's whole
+/// presentation in the build (meta#15573), so it is what the wizard shows, and
+/// it is not carried to replace the wizard's edits when the package is built.
+#[test]
+fn the_parameters_presentation_replaces_the_rows_and_is_not_carried() {
+    let mut stale = presentation_in_one_cell();
+    stale["css"] = serde_json::json!("old {}");
+    stale["language_conf"]["enabled_language_codes"] =
+        serde_json::json!(["en"]);
+    let mut event = event_with(stale);
+    event.rows[0].cells.push((
+        "presentation.elections_order".to_string(),
+        serde_json::json!("alphabetical"),
+    ));
+    let workbook = minimal(vec![
+        event,
+        parameters_of(&[
+            ("tenant_id", serde_json::json!("t")),
+            ("election_event.presentation", presentation_in_one_cell()),
+            (
+                "election_event.presentation.show_user_profile",
+                serde_json::json!(true),
+            ),
+        ]),
+    ]);
+    let plan = plan_from_workbook(&workbook).unwrap().plan;
+
+    assert_eq!(plan.css, ".candidate { border-color: #0f054c; }");
+    assert_eq!(plan.languages, vec!["en".to_string(), "tl".to_string()]);
+    assert_eq!(plan.show_user_profile, Some(true));
+    // Replaced whole, as the build does: the row's own column is gone too.
+    assert_eq!(plan.elections_order, "");
+
+    let parameters = plan
+        .platform
+        .iter()
+        .find(|sheet| sheet.key == "parameters")
+        .expect("the other parameters are carried");
+    let keys: Vec<&str> = parameters
+        .rows
+        .iter()
+        .filter_map(|row| row.text("key"))
+        .collect();
+    assert_eq!(keys, vec!["tenant_id"]);
+
+    // And the plan writes its presentation back to the event row.
+    let again = workbook_of(&plan).unwrap();
+    let event = &again.rows("electionevent")[0];
+    assert_eq!(
+        event.get("presentation.css"),
+        Some(&serde_json::json!(".candidate { border-color: #0f054c; }"))
+    );
+    assert_eq!(
+        event.get("presentation.otp"),
+        Some(&serde_json::json!("disabled"))
+    );
+    let reopened = plan_from_workbook(&again).unwrap().plan;
+    assert_eq!(reopened.languages, plan.languages);
+    assert_eq!(reopened.default_language, plan.default_language);
+    assert_eq!(reopened.css, plan.css);
+    assert_eq!(reopened.logo_url, plan.logo_url);
+    assert_eq!(reopened.i18n, plan.i18n);
+}
+
+/// The sign-in page's wording and CSS, which the writer keeps as Parameters
+/// rows, open in the wizard's Login Page tabs and are written back once.
+#[test]
+fn the_sign_in_pages_wording_and_css_open_in_the_plan() {
+    let escaped =
+        "html.login-pf '{' color: red; '}'\na::after '{' content: ''x''; '}'";
+    let workbook = minimal(vec![
+        event_with(presentation_in_one_cell()),
+        parameters_of(&[
+            (
+                "keycloak_event_realm.localizationTexts.en.loginCustomCss",
+                serde_json::json!(escaped),
+            ),
+            (
+                "keycloak_event_realm.localizationTexts.tl.loginCustomCss",
+                serde_json::json!(escaped),
+            ),
+            (
+                "keycloak_event_realm.localizationTexts.en.messagePendingSms",
+                serde_json::json!("Hello! {0}"),
+            ),
+            (
+                "keycloak_event_realm.ssoSessionIdleTimeout",
+                serde_json::json!(900),
+            ),
+        ]),
+    ]);
+    let plan = plan_from_workbook(&workbook).unwrap().plan;
+    let css = "html.login-pf { color: red; }\na::after { content: 'x'; }";
+    assert_eq!(plan.keycloak_messages["en"]["loginCustomCss"], css);
+    assert_eq!(plan.keycloak_messages["tl"]["loginCustomCss"], css);
+    // Wording is not escaped, so `{0}` stays a placeholder.
+    assert_eq!(
+        plan.keycloak_messages["en"]["messagePendingSms"],
+        "Hello! {0}"
+    );
+
+    let again = workbook_of(&plan).unwrap();
+    let rows: Vec<(String, Value)> = again
+        .rows("parameters")
+        .iter()
+        .filter_map(|row| {
+            Some((row.text("key")?.to_string(), row.get("value")?.clone()))
+        })
+        .collect();
+    let written = |key: &str| -> Vec<&Value> {
+        rows.iter()
+            .filter(|(each, _)| each == key)
+            .map(|(_, value)| value)
+            .collect()
+    };
+    assert_eq!(
+        written("keycloak_event_realm.localizationTexts.en.loginCustomCss"),
+        vec![&serde_json::json!(escaped)]
+    );
+    assert_eq!(
+        written("keycloak_event_realm.localizationTexts.en.messagePendingSms"),
+        vec![&serde_json::json!("Hello! {0}")]
+    );
+    assert_eq!(
+        written("keycloak_event_realm.ssoSessionIdleTimeout").len(),
+        1
+    );
+}
+
+/// The release workbook itself, when a path to its `.xlsx` export is given:
+/// `ELECTION_WORKBOOK=…/sequent-demo-v11.0.0-rc.48.xlsx cargo test … -- --ignored`.
+///
+/// Only its ElectionEvent and Parameters tabs, which are the event's own
+/// settings; the rest of a companion workbook needs its SQL dump to read.
+#[test]
+#[ignore = "needs a release workbook on disk"]
+fn the_release_workbooks_event_settings_open_in_the_wizard() {
+    let Ok(path) = std::env::var("ELECTION_WORKBOOK") else {
+        return;
+    };
+    let bytes = std::fs::read(path).unwrap();
+    let workbook = crate::election_config::xlsx::read_xlsx(&bytes).unwrap();
+    let mut event = workbook.sheet("electionevent").unwrap().clone();
+    event.rows.truncate(1);
+    event.rows[0]
+        .cells
+        .push(("external_id".to_string(), serde_json::json!("release")));
+    // Less the tenant package and messaging rows, which the historical
+    // conversion reads with the rest of the delivery and are not about the
+    // event's presentation.
+    let mut parameters = workbook.sheet("parameters").unwrap().clone();
+    parameters.rows.retain(|row| {
+        !matches!(row.text("key"), Some("tenant_package" | "messaging_config"))
+    });
+    let read = plan_from_workbook(&minimal(vec![event, parameters])).unwrap();
+    let plan = read.plan;
+    println!(
+        "languages={:?} default={:?} detection={:?} css={} logo={} \
+         i18n={:?} skip_election_list={:?} show_user_profile={:?} \
+         show_cast_vote_logs={:?} materials_activated={:?} login={:?}",
+        plan.languages,
+        plan.default_language,
+        plan.language_detection_policy,
+        plan.css.len(),
+        plan.logo_url.as_ref().map_or(0, String::len),
+        plan.i18n
+            .iter()
+            .map(|(language, texts)| (language, texts.len()))
+            .collect::<Vec<_>>(),
+        plan.skip_election_list,
+        plan.show_user_profile,
+        plan.show_cast_vote_logs,
+        plan.materials_activated,
+        plan.keycloak_messages
+            .iter()
+            .map(|(language, texts)| {
+                (
+                    language,
+                    texts.len(),
+                    texts.get("loginCustomCss").map_or(0, String::len),
+                )
+            })
+            .collect::<Vec<_>>(),
+    );
+    assert_eq!(plan.languages, vec!["en".to_string(), "tl".to_string()]);
+    assert!(plan.default_language.is_some());
+    assert!(!plan.css.is_empty());
+    assert!(plan.logo_url.is_some());
+    let report = crate::election_config::architect::validate_plan(
+        &plan,
+        &Sources::default(),
+    );
+    assert!(report
+        .problems
+        .iter()
+        .all(|problem| problem.id.as_deref() != Some("languages.none")));
+}
+
+/// The tenant's message templates leave as the MessageTemplates tab and come
+/// back the same, per channel and language (meta#15596).
+#[test]
+fn message_templates_survive_the_workbook() {
+    use crate::election_config::message_templates::PlannedTemplate;
+    let mut plan = sound();
+    let both = |en: &str, tl: &str| {
+        let mut translated =
+            crate::election_config::architect::Translated::new(en);
+        translated.by_language.insert("tl".into(), tl.into());
+        translated
+    };
+    plan.message_templates = vec![PlannedTemplate {
+        alias: "otp".into(),
+        name: "One-time code".into(),
+        template_type: "OTP".into(),
+        subject: both("Your OTP", "Ang iyong OTP"),
+        body: both("Your OTP is {{code}}", "Ang iyong OTP ay {{code}}"),
+        html: crate::election_config::architect::Translated::new(
+            "<p>{{code}}</p>",
+        ),
+        sms: both("OTP {{code}}", "OTP mo {{code}}"),
+    }];
+    let workbook = workbook_of(&plan).expect("the plan writes");
+    assert_eq!(
+        workbook
+            .rows(crate::election_config::sheet::SHEET_MESSAGE_TEMPLATES)
+            .len(),
+        4
+    );
+    assert_eq!(read(&plan).message_templates, plan.message_templates);
 }

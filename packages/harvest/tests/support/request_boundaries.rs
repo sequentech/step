@@ -20,7 +20,7 @@ use windmill::services::external::datafix_types::{
 // Reuse Core's bounded HTTP protocol fixture, not its client implementation.
 #[path = "../../../sequent-core/tests/support/http.rs"]
 #[allow(dead_code)]
-mod http;
+pub(crate) mod http;
 
 #[path = "route_permissions.rs"]
 mod route_permissions;
@@ -31,7 +31,7 @@ const UUID_TENANT_ID: &str = "00000000-0000-0000-0000-00000000000a";
 const SUPER_ADMIN_TENANT_ID: &str = "fixture-super-admin";
 const USER_ID: &str = "test-user";
 // Update only with a reviewed change to the checked-in route inventory.
-const EXPECTED_GUARDED_POST_ROUTE_COUNT: usize = 217;
+const EXPECTED_GUARDED_POST_ROUTE_COUNT: usize = 241;
 
 const CHILD: &str = "HARVEST_ISOLATED_TEST_CHILD";
 
@@ -61,6 +61,23 @@ pub(crate) fn run_isolated_with_postgres(
     keycloak_url: &str,
     postgres: bool,
 ) -> String {
+    run_isolated_config(test, keycloak_url, postgres, &[])
+}
+
+fn run_isolated_with_env(
+    test: &str,
+    keycloak_url: &str,
+    fixture_env: &[(&str, &str)],
+) -> String {
+    run_isolated_config(test, keycloak_url, false, fixture_env)
+}
+
+fn run_isolated_config(
+    test: &str,
+    keycloak_url: &str,
+    postgres: bool,
+    fixture_env: &[(&str, &str)],
+) -> String {
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
     let marker = tempfile::NamedTempFile::new().unwrap();
@@ -77,6 +94,7 @@ pub(crate) fn run_isolated_with_postgres(
         .env("KEYCLOAK_ADMIN_CLIENT_ID", "synthetic-admin")
         .env("KEYCLOAK_ADMIN_CLIENT_SECRET", "synthetic-secret")
         .env("SUPER_ADMIN_TENANT_ID", SUPER_ADMIN_TENANT_ID)
+        .envs(fixture_env.iter().copied())
         .stdin(Stdio::null())
         .stdout(output.try_clone().unwrap())
         .stderr(output);
@@ -372,6 +390,15 @@ async fn sensitive_routes_require_authorization_before_reading_the_body_or_conta
                 .post(route_permissions::concrete(path))
                 .header(ContentType::JSON)
                 .body("{malformed body");
+            // The direct package intake first requires the first-party
+            // transport (403 otherwise). Give it a valid one, loopback plain
+            // HTTP same origin, so this case proves its bearer guard too.
+            if path == "/configuration-package-intake/unwrap" {
+                request = request
+                    .header(Header::new("Host", "localhost:3002"))
+                    .header(Header::new("Origin", "http://localhost:3002"))
+                    .header(Header::new("Sec-Fetch-Site", "same-origin"));
+            }
             if let Some(value) = authorization {
                 request = request.header(Header::new("Authorization", value));
             }
@@ -627,8 +654,16 @@ async fn fake_provider_routes_are_mounted_only_by_their_switch() {
         ("GET", "/fake-provider/meta/<path..>"),
         ("POST", "/fake-provider/meta/messenger/get-started"),
         ("POST", "/fake-provider/infobip/viber/2/messages"),
-        ("GET", "/fake-provider/infobip/account/1/balance"),
+        (
+            "GET",
+            "/fake-provider/infobip/viber/1/senders/<_sender>/templates",
+        ),
         ("GET", "/fake-provider/infobip/viber/2/logs"),
+        ("POST", "/fake-provider/infobip/whatsapp/1/message/template"),
+        (
+            "GET",
+            "/fake-provider/infobip/whatsapp/2/senders/<_sender>/templates",
+        ),
         ("POST", "/fake-provider/aws/<path..>"),
         ("GET", "/fake-provider/aws/<path..>"),
         ("POST", "/fake-provider/messages"),
@@ -1294,12 +1329,23 @@ async fn schedule_recompute_noops_and_scope_refusals_preserve_stored_dates() {
         &[&id, &tenant, &event_id, &cron, &annotations]).await;
     let other = Claims::new(&uuid::Uuid::new_v4().to_string(), USER_ID)
         .roles([Permissions::SCHEDULED_EVENT_WRITE]);
+    let missing = response_json(
+        post(
+            &client,
+            "/apply-schedule-recompute",
+            &other,
+            &json!({"election_event_id": uuid::Uuid::new_v4().to_string()}),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(missing, (Status::Ok, json!({"updated": 0})));
     assert_eq!(
         response_json(
             post(&client, "/apply-schedule-recompute", &other, &body).await,
         )
         .await,
-        (Status::Ok, json!({"updated": 0}))
+        missing,
     );
     let saved = rows::query(&services.hasura,
         "SELECT cron_config, annotations FROM sequent_backend.scheduled_event WHERE id = $1", &[&id]).await;

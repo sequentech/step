@@ -6,7 +6,7 @@
 //! served on a loopback port with the routes mounted, in front of the
 //! migrated test database, with the webhook component in front of harvest,
 //! as on the development stack: the provider adapters send to the routes
-//! through the deployment's endpoint variables, and the reports come back
+//! through the deployment's simulator URL, and the reports come back
 //! through the component and `/messaging/callbacks` to the ledger.
 
 use super::*;
@@ -14,9 +14,7 @@ use crate::route_services::rows::{self, Event};
 use crate::route_services::service_tokens::RealmSigner;
 use crate::route_services::{Services, RELAY_SECRET};
 use crate::test_claims::Claims;
-use messaging::providers::{
-    AWS_ENDPOINT_URL_ENV, INFOBIP_URL_ENV, META_GRAPH_URL_ENV,
-};
+use messaging::providers::{FAKE_PROVIDER_URL_ENV, PROVIDERS_ENV};
 use messaging::webhooks::{self as parsed, WebhookEvent};
 use sequent_core::types::messaging::{
     callback_blocker, purpose_readiness, EventChannelConfig,
@@ -105,6 +103,7 @@ fn a_links_page_scoped_id_is_made_up_digits_and_stable() {
 
 fn whatsapp_sender() -> AccountSender {
     AccountSender::WHATSAPP_CLOUD_API {
+        provider_endpoint: Default::default(),
         business_account_id: "waba-1".to_string(),
         phone_number_id: "pn-1".to_string(),
         display_phone_number: "+1 555 000 0001".to_string(),
@@ -116,6 +115,7 @@ fn whatsapp_sender() -> AccountSender {
 
 fn messenger_sender() -> AccountSender {
     AccountSender::MESSENGER_SEND_API {
+        provider_endpoint: Default::default(),
         page_id: "page-1".to_string(),
         page_name: None,
         page_username: Some("elections".to_string()),
@@ -176,17 +176,20 @@ fn reports_verify_and_parse_as_the_backend_reads_them() {
         })] if page_scoped_id == "9123" && reference == "ref-1"
     ));
 
-    let body = infobip_delivered("keycloak:k:1", "34600000001", now);
-    let events = parsed::infobip::parse_events(body.as_bytes()).unwrap();
-    assert!(matches!(
-        events.as_slice(),
-        [WebhookEvent::Status(parsed::StatusReport {
-            provider_message_id,
-            state: MessageAttemptState::DELIVERED,
-            error_code: None,
-            ..
-        })] if provider_message_id == "keycloak:k:1"
-    ));
+    for channel in [MessageChannel::VIBER, MessageChannel::WHATSAPP] {
+        let body =
+            infobip_delivered(channel, "keycloak:k:1", "34600000001", now);
+        let events = parsed::infobip::parse_events(body.as_bytes()).unwrap();
+        assert!(matches!(
+            events.as_slice(),
+            [WebhookEvent::Status(parsed::StatusReport {
+                provider_message_id,
+                state: MessageAttemptState::DELIVERED,
+                error_code: None,
+                ..
+            })] if provider_message_id == "keycloak:k:1"
+        ));
+    }
 }
 
 #[test]
@@ -493,9 +496,8 @@ impl Stack {
         let harvest = format!("http://127.0.0.1:{harvest_port}");
         let component = format!("http://127.0.0.1:{component_port}");
         // What the development .env sets, on loopback ports.
-        std::env::set_var(META_GRAPH_URL_ENV, format!("{harvest}{BASE}/meta"));
-        std::env::set_var(INFOBIP_URL_ENV, format!("{harvest}{BASE}/infobip"));
-        std::env::set_var(AWS_ENDPOINT_URL_ENV, format!("{harvest}{BASE}/aws"));
+        std::env::set_var(FAKE_PROVIDER_URL_ENV, format!("{harvest}{BASE}"));
+        std::env::set_var(PROVIDERS_ENV, "ANY");
         std::env::set_var(
             messaging::relay::WEBHOOKS_PUBLIC_URL_ENV,
             &component,
@@ -582,10 +584,11 @@ impl Stack {
     async fn account_as(
         &self,
         claims: &Claims,
-        sender: Value,
+        mut sender: Value,
         credentials: Value,
         generate: Value,
     ) -> String {
+        sender["provider_endpoint"] = json!("FAKE_PROVIDER");
         let bearer = claims.bearer();
         let post = |path: &'static str, body: Value| {
             let bearer = bearer.clone();
@@ -611,6 +614,22 @@ impl Stack {
         assert_eq!(checked["status"]["connected"], true, "{checked}");
         assert_eq!(checked["status"]["production_access"], true, "{checked}");
         id
+    }
+
+    async fn simulation_credentials(
+        &self,
+        id: &str,
+        sender: Value,
+    ) -> std::collections::BTreeMap<CredentialName, String> {
+        let mut sender: AccountSender = serde_json::from_value(sender).unwrap();
+        sender.set_provider_endpoint(ProviderEndpoint::FAKE_PROVIDER);
+        Dispatcher::global()
+            .await
+            .unwrap()
+            .endpoints
+            .simulated_credentials(id, &sender)
+            .unwrap()
+            .expect("a fake account has simulator credentials")
     }
 
     /// A test message through the account: the ledger row's id.
@@ -827,8 +846,10 @@ async fn assert_ready(stack: &Stack, accounts: &[(&str, MessageChannel)]) {
             assert!(readiness.is_ready(), "{channel} {purpose}: {readiness:?}");
         }
         let details = &check.details;
-        match channel {
-            MessageChannel::WHATSAPP | MessageChannel::MESSENGER => {
+        let provider = account.sender.provider();
+        match provider {
+            MessagingProvider::WHATSAPP_CLOUD_API
+            | MessagingProvider::MESSENGER_SEND_API => {
                 let token = details.token.as_ref().expect("debug_token read");
                 assert!(
                     token.valid && token.missing_scopes.is_empty(),
@@ -842,8 +863,8 @@ async fn assert_ready(stack: &Stack, accounts: &[(&str, MessageChannel)]) {
             }
             _ => assert_eq!(details.token, None, "{channel}"),
         }
-        match channel {
-            MessageChannel::WHATSAPP => {
+        match provider {
+            MessagingProvider::WHATSAPP_CLOUD_API => {
                 let number = details.whatsapp_number.as_ref().expect("number");
                 assert_eq!(number.status.as_deref(), Some("CONNECTED"));
                 assert_eq!(number.name_status.as_deref(), Some("APPROVED"));
@@ -854,13 +875,14 @@ async fn assert_ready(stack: &Stack, accounts: &[(&str, MessageChannel)]) {
                     Some(ProviderApproval::CONFIRMED)
                 );
             }
-            MessageChannel::MESSENGER => {
+            MessagingProvider::MESSENGER_SEND_API => {
                 let page = details.messenger.as_ref().expect("Page status");
                 assert_eq!(page.pages_messaging, Some(true));
                 assert!(page.subscribed);
                 assert_eq!(page.get_started, Some(true));
             }
-            MessageChannel::VIBER => {
+            MessagingProvider::VIBER_INFOBIP
+            | MessagingProvider::WHATSAPP_INFOBIP => {
                 let login =
                     details.partner_login.as_ref().expect("partner login");
                 assert!(login.accepted, "{login:?}");
@@ -868,12 +890,23 @@ async fn assert_ready(stack: &Stack, accounts: &[(&str, MessageChannel)]) {
             }
             _ => {}
         }
+        // WhatsApp through Infobip reads the number's templates from
+        // Infobip; it has no Meta token or number status.
+        if provider == MessagingProvider::WHATSAPP_INFOBIP {
+            assert_eq!(details.whatsapp_number, None);
+            assert_eq!(details.templates_reason, None);
+            assert!(!details.templates.is_empty());
+            assert!(details.templates.iter().all(|template| {
+                template.status == "APPROVED" && template.category.is_some()
+            }));
+        }
         let template = |purpose: MessagePurpose, name: &str| TemplateBinding {
             purpose,
             key: None,
             language: "en".to_string(),
             provider_template: name.to_string(),
             provider_language: None,
+            buttons: None,
         };
         let templates = match channel {
             MessageChannel::WHATSAPP => vec![
@@ -982,7 +1015,9 @@ async fn sends_need_the_account_credential_and_belong_to_its_tenant() {
                "text": {"body": "Your code is 111111"}})
         .to_string()
     };
-    for authorization in [None, Some("Bearer not-the-token")] {
+    for authorization in
+        [None, Some("Bearer not-the-token"), Some("Bearer token-a")]
+    {
         let (status, _) = stack
             .raw(
                 post.clone(),
@@ -999,7 +1034,7 @@ async fn sends_need_the_account_credential_and_belong_to_its_tenant() {
         );
     }
     let viber_sender = unique("Viber");
-    stack
+    let viber = stack
         .account_as(
             &a,
             json!({"provider": "VIBER_INFOBIP",
@@ -1016,7 +1051,7 @@ async fn sends_need_the_account_credential_and_belong_to_its_tenant() {
                "content": {"text": "Your code is 111111"}}]})
         .to_string()
     };
-    for authorization in [None, Some("App not-the-key")] {
+    for authorization in [None, Some("App not-the-key"), Some("App key-a")] {
         let (status, _) = stack
             .raw(
                 post.clone(),
@@ -1030,6 +1065,41 @@ async fn sends_need_the_account_credential_and_belong_to_its_tenant() {
             failures,
             status == 401,
             "R6-01: a Viber send with {authorization:?} answered {status}"
+        );
+    }
+    let whatsapp_number =
+        format!("4477{:010}", Uuid::new_v4().as_u128() % 10_000_000_000);
+    stack
+        .account_as(
+            &a,
+            json!({"provider": "WHATSAPP_INFOBIP",
+                   "base_url": "https://infobip.example.org",
+                   "sender_number": whatsapp_number}),
+            json!({"API_KEY": "key-a"}),
+            json!({"generate_report_credentials": true}),
+        )
+        .await;
+    let whatsapp_send = |message_id: &str, to: &str| {
+        json!({"messages": [{"from": whatsapp_number, "to": to,
+               "messageId": message_id,
+               "content": {"templateName": "step_code", "language": "en",
+                           "templateData": {"body": {"placeholders": ["111111"]}}}}]})
+        .to_string()
+    };
+    for authorization in [None, Some("App not-the-key")] {
+        let (status, _) = stack
+            .raw(
+                post.clone(),
+                &format!("{BASE}/infobip/whatsapp/1/message/template"),
+                authorization,
+                "application/json",
+                whatsapp_send(&unique("forged-"), "+34600000096"),
+            )
+            .await;
+        expect!(
+            failures,
+            status == 401,
+            "R6-01: an Infobip WhatsApp send with {authorization:?} answered {status}"
         );
     }
     let sms_sender = unique("Sms");
@@ -1066,7 +1136,12 @@ async fn sends_need_the_account_credential_and_belong_to_its_tenant() {
         );
     }
     let refused = stack.list_as(&a).await;
-    for to in ["+34600000099", "+34600000098", "+34600000097"] {
+    for to in [
+        "+34600000099",
+        "+34600000098",
+        "+34600000097",
+        "+34600000096",
+    ] {
         expect!(
             failures,
             refused.iter().all(|m| m["recipient"] != to),
@@ -1075,7 +1150,7 @@ async fn sends_need_the_account_credential_and_belong_to_its_tenant() {
     }
 
     // R6-02: tenant B reuses tenant A's number with its own token.
-    stack
+    let whatsapp_b = stack
         .account_as(&b, whatsapp("Tenant B"), meta("token-b"), verify.clone())
         .await;
     let sent = stack
@@ -1116,7 +1191,10 @@ async fn sends_need_the_account_credential_and_belong_to_its_tenant() {
             .all(|m| !is_provider_message(m, &provider_id)),
         "R6-02: tenant B lists tenant A's message"
     );
-    for (token, name) in [("token-a", "Tenant A"), ("token-b", "Tenant B")] {
+    for (id, name) in [(&whatsapp_a, "Tenant A"), (&whatsapp_b, "Tenant B")] {
+        let credentials =
+            stack.simulation_credentials(id, whatsapp(name)).await;
+        let token = &credentials[&CredentialName::ACCESS_TOKEN];
         let (status, body) = stack
             .raw(
                 get.clone(),
@@ -1132,37 +1210,24 @@ async fn sends_need_the_account_credential_and_belong_to_its_tenant() {
         expect!(
             failures,
             status == 200 && body["verified_name"] == name,
-            "R6-02: the check with {token} answered {status} {body}"
+            "R6-02: the check for {name} answered {status} {body}"
         );
     }
-    // Tenant C's account has tenant A's number and token: the provider
-    // can't tell them apart, so neither tenant sees the message.
-    stack
+    // Sharing a stored token and number does not share simulator credentials.
+    let whatsapp_c = stack
         .account_as(&c, whatsapp("Tenant C"), meta("token-a"), verify.clone())
         .await;
-    let (status, _) = stack
-        .raw(
-            post.clone(),
-            &send_path,
-            Some("Bearer token-a"),
-            "application/json",
-            text_to("+34600000077"),
-        )
+    let a_credentials = stack
+        .simulation_credentials(&whatsapp_a, whatsapp("Tenant A"))
         .await;
-    expect!(
-        failures,
-        status == 200,
-        "R6-02: the shared-token send answered {status}"
-    );
-    for (tenant, claims) in [("A", &a), ("B", &b), ("C", &c)] {
-        expect!(failures,
-            stack.list_as(claims).await.iter().all(|m| m["recipient"] != "+34600000077"),
-            "R6-02: tenant {tenant} lists a message several tenants could claim");
-    }
+    let c_credentials = stack
+        .simulation_credentials(&whatsapp_c, whatsapp("Tenant C"))
+        .await;
+    assert_ne!(a_credentials, c_credentials);
 
     // R6-03: the list carries no HTML; one entry's read does, capped.
     let from = format!("{}@example.org", unique("noreply-"));
-    stack
+    let ses = stack
         .account_as(
             &a,
             json!({"provider": "AWS_SES", "from_address": from,
@@ -1172,6 +1237,15 @@ async fn sends_need_the_account_credential_and_belong_to_its_tenant() {
             json!({}),
         )
         .await;
+    let credentials = stack
+        .simulation_credentials(
+            &ses,
+            json!({"provider": "AWS_SES", "from_address": from}),
+        )
+        .await;
+    let access_key_id = &credentials[&CredentialName::AWS_ACCESS_KEY_ID];
+    let secret_access_key =
+        &credentials[&CredentialName::AWS_SECRET_ACCESS_KEY];
     let html = format!("<p>{}</p>", "x".repeat(300 * 1024));
     let email = json!({"FromEmailAddress": from,
                     "Destination": {"ToAddresses": ["voter@example.org"]},
@@ -1189,7 +1263,7 @@ async fn sends_need_the_account_credential_and_belong_to_its_tenant() {
                 .raw(
                     post.clone(),
                     &ses_path,
-                    Some(&sigv4("AKIDTENANTA00000002", "ses")),
+                    Some(&sigv4(access_key_id, "ses")),
                     "application/json",
                     email.clone(),
                 )
@@ -1200,7 +1274,7 @@ async fn sends_need_the_account_credential_and_belong_to_its_tenant() {
             stack
                 .aws_signed(
                     &ses_path,
-                    "AKIDTENANTA00000002",
+                    access_key_id,
                     "not-the-secret",
                     "ses",
                     "application/json",
@@ -1219,8 +1293,8 @@ async fn sends_need_the_account_credential_and_belong_to_its_tenant() {
     let (status, answer) = stack
         .aws_signed(
             &ses_path,
-            "AKIDTENANTA00000002",
-            "synthetic-secret",
+            access_key_id,
+            secret_access_key,
             "ses",
             "application/json",
             email,
@@ -1280,12 +1354,21 @@ async fn sends_need_the_account_credential_and_belong_to_its_tenant() {
 
     // R6-04: the same message ID twice gives two entries, each reported.
     let attempt = unique("attempt-");
+    let credentials = stack
+        .simulation_credentials(
+            &viber,
+            json!({"provider": "VIBER_INFOBIP", "base_url": "https://infobip.example.org",
+                   "sender": viber_sender}),
+        )
+        .await;
+    let authorization =
+        format!("App {}", credentials[&CredentialName::API_KEY]);
     for _ in 0..2 {
         let (status, _) = stack
             .raw(
                 post.clone(),
                 &format!("{BASE}/infobip/viber/2/messages"),
-                Some("App key-a"),
+                Some(&authorization),
                 "application/json",
                 viber_send(&attempt, PHONE),
             )
@@ -1415,6 +1498,107 @@ fn unique(prefix: &str) -> String {
 }
 
 #[rocket::async_test]
+async fn get_started_uses_simulated_callbacks_only_while_the_account_is_fake() {
+    if !isolated("routes::fake_provider::route_tests::get_started_uses_simulated_callbacks_only_while_the_account_is_fake") {
+        return;
+    }
+    let stack = Stack::start().await;
+    let page = unique("realpage");
+    let sender = json!({
+        "provider": "MESSENGER_SEND_API",
+        "page_id": page,
+        "api_version": "v23.0",
+        "api_base_url": "https://127.0.0.1:9",
+    });
+    let (status, account) = stack
+        .post(
+            "/messaging/accounts/upsert",
+            json!({"name": "Real page", "sender": sender, "credentials": {
+                "ACCESS_TOKEN": "saved-page-token",
+                "APP_SECRET": APP_SECRET,
+            }}),
+        )
+        .await;
+    assert_eq!(status, 200, "{account}");
+    let id = Uuid::parse_str(account["id"].as_str().unwrap()).unwrap();
+    let callback_url = account["callback_url"].as_str().unwrap();
+    let stored_credentials = || async {
+        rows::query(
+            &stack.services.hasura,
+            "SELECT credentials FROM sequent_backend.messaging_account WHERE id = $1",
+            &[&id],
+        )
+        .await[0]
+            .get::<_, Value>(0)
+    };
+    let before = stored_credentials().await;
+    let get_started = || async {
+        stack
+            .post(
+                &format!("{BASE}/meta/messenger/get-started"),
+                json!({"link": format!("https://m.me/{page}?ref=example")}),
+            )
+            .await
+    };
+    let refused = (404, json!({"message": NO_PAGE_ACCOUNT_REASON}));
+    assert_eq!(get_started().await, refused);
+
+    let mut simulated = sender.clone();
+    simulated["provider_endpoint"] = json!("FAKE_PROVIDER");
+    let (status, answer) = stack
+        .post(
+            "/messaging/accounts/upsert",
+            json!({"id": id, "name": "Real page", "sender": simulated}),
+        )
+        .await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(stored_credentials().await, before);
+    assert_eq!(
+        get_started().await,
+        (200, json!({"status": 200, "reason": null}))
+    );
+
+    let simulator_secret = Dispatcher::global()
+        .await
+        .unwrap()
+        .endpoints
+        .simulated_callback_credential(
+            &id.to_string(),
+            &serde_json::from_value(simulated).unwrap(),
+            CredentialName::APP_SECRET,
+        )
+        .unwrap()
+        .unwrap();
+    assert_ne!(simulator_secret, APP_SECRET);
+    let (status, answer) = stack
+        .post(
+            "/messaging/accounts/upsert",
+            json!({"id": id, "name": "Real page", "sender": sender}),
+        )
+        .await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(stored_credentials().await, before);
+    assert_eq!(get_started().await, refused);
+
+    let body = messenger_get_started(&page, "1234", "example", Utc::now());
+    for (secret, expected) in
+        [(simulator_secret.as_str(), 401), (APP_SECRET, 200)]
+    {
+        let signature = hub_signature(secret, &body).unwrap();
+        assert_eq!(
+            post_to_component(
+                &stack.http,
+                callback_url,
+                &[("x-hub-signature-256", signature)],
+                body.clone(),
+            )
+            .await,
+            Some(expected),
+        );
+    }
+}
+
+#[rocket::async_test]
 async fn adapters_send_and_check_through_the_routes_and_reports_reach_the_ledger(
 ) {
     if !isolated("routes::fake_provider::route_tests::adapters_send_and_check_through_the_routes_and_reports_reach_the_ledger") {
@@ -1480,23 +1664,54 @@ async fn adapters_send_and_check_through_the_routes_and_reports_reach_the_ledger
     assert_eq!(listed["content"]["template_name"], "fake-viber-code");
     assert_eq!(listed["content"]["code"], "000000");
 
-    // SMS through SNS: no report, as in production.
-    let sms_sender = unique("Sms");
-    let sms = stack
+    // WhatsApp through Infobip: Meta's code template sent with Infobip's
+    // key; the report comes through the Infobip route with Basic auth.
+    let whatsapp_number =
+        format!("4477{:010}", Uuid::new_v4().as_u128() % 10_000_000_000);
+    let infobip_whatsapp = stack
         .account(
-            json!({"provider": "AWS_SNS", "sender_id": sms_sender,
-                   "region": "eu-west-1"}),
-            json!({"AWS_ACCESS_KEY_ID": "AKIDEXAMPLE",
-                   "AWS_SECRET_ACCESS_KEY": "synthetic-secret"}),
-            json!({}),
+            json!({
+                "provider": "WHATSAPP_INFOBIP",
+                "base_url": "https://infobip.example.org",
+                "sender_number": whatsapp_number,
+                "display_name": "Elections",
+            }),
+            json!({"API_KEY": "synthetic-key"}),
+            json!({"generate_report_credentials": true}),
         )
+        .await;
+    let sent = stack
+        .test_send(
+            &infobip_whatsapp,
+            json!({"purpose": "OTP", "destination": PHONE, "language": "en",
+                   "template": "step_code"}),
+        )
+        .await;
+    let listed = stack.assert_delivered(&sent).await;
+    assert_eq!(listed["channel"], "WHATSAPP");
+    assert_eq!(listed["provider"], "WHATSAPP_INFOBIP");
+    assert_eq!(listed["sender"], whatsapp_number.as_str());
+    assert_eq!(listed["recipient"], PHONE.trim_start_matches('+'));
+    assert_eq!(listed["content"]["template_name"], "step_code");
+    assert_eq!(listed["content"]["template_language"], "en");
+    assert_eq!(listed["content"]["code"], "000000");
+    // An event's WhatsApp channel has one account: this one is judged alone.
+    assert_ready(
+        &stack,
+        &[(infobip_whatsapp.as_str(), MessageChannel::WHATSAPP)],
+    )
+    .await;
+
+    // SNS needs no account keys, region or sender ID to use the simulator.
+    let sms = stack
+        .account(json!({"provider": "AWS_SNS"}), json!({}), json!({}))
         .await;
     let sent = stack
         .test_send(&sms, json!({"purpose": "NOTICE", "destination": PHONE}))
         .await;
     let listed = stack.listed(&sent).await;
     assert_eq!(listed["channel"], "SMS");
-    assert_eq!(listed["sender"], sms_sender.as_str());
+    assert_eq!(listed["sender"], "");
     assert_eq!(listed["recipient"], PHONE);
     assert_eq!(
         listed["content"]["text"],

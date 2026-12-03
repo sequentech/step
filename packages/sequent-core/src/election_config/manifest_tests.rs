@@ -28,6 +28,7 @@ fn delivery_members() -> Vec<Artifact> {
 fn content() -> Content {
     Content {
         files: file_entries(&delivery_members()).unwrap(),
+        ballot_design_digest_algorithm: Default::default(),
         ballot_designs: vec![BallotDesign {
             area: "North".to_string(),
             election: "officers".to_string(),
@@ -41,6 +42,7 @@ fn content() -> Content {
             template: Some("comelec-er".to_string()),
             template_sha256: Some("cd".repeat(32)),
         }],
+        companion_events: Vec::new(),
     }
 }
 
@@ -70,6 +72,7 @@ fn manifest() -> Manifest {
             )]),
         },
         revocation_lists: Vec::new(),
+        signing: None,
     }
 }
 
@@ -185,13 +188,23 @@ fn the_manifest_is_written_once_with_a_trailing_newline() {
 #[test]
 fn an_unknown_format_is_not_read_as_this_one() {
     let mut value = serde_json::to_value(manifest()).unwrap();
-    value["format"] = json!("sequent.configuration-manifest/2");
+    // Format 2 exists now; /3 is one this version never heard of.
+    value["format"] = json!("sequent.configuration-manifest/3");
     let bytes = serde_json::to_vec(&value).unwrap();
     assert!(serde_json::from_slice::<Manifest>(&bytes).is_err());
     assert_eq!(
         declared_format(&bytes).as_deref(),
-        Some("sequent.configuration-manifest/2")
+        Some("sequent.configuration-manifest/3")
     );
+}
+
+#[test]
+fn a_format_1_manifest_is_written_exactly_as_before() {
+    // No format-2 field appears in a format-1 manifest's bytes.
+    let bytes = String::from_utf8(manifest().to_bytes().unwrap()).unwrap();
+    assert!(!bytes.contains("\"signing\""));
+    assert!(!bytes.contains("\"signer_id\""));
+    assert!(bytes.contains("\"format\": \"sequent.configuration-manifest/1\""));
 }
 
 #[test]
@@ -809,6 +822,7 @@ fn zip64_locator(record_at: u64) -> Vec<u8> {
     let mut locator = ZIP64_LOCATOR.to_vec();
     locator.resize(20, 0);
     locator[8..16].copy_from_slice(&record_at.to_le_bytes());
+    locator[16..20].copy_from_slice(&1u32.to_le_bytes());
     locator
 }
 
@@ -817,6 +831,8 @@ fn zip64_locator(record_at: u64) -> Vec<u8> {
 fn zip64_end_of_directory(count: u64, offset: u64) -> Vec<u8> {
     let mut end = ZIP64_END_OF_CENTRAL_DIRECTORY.to_vec();
     end.resize(56, 0);
+    end[4..12].copy_from_slice(&44u64.to_le_bytes());
+    end[24..32].copy_from_slice(&count.to_le_bytes());
     end[32..40].copy_from_slice(&count.to_le_bytes());
     end[48..56].copy_from_slice(&offset.to_le_bytes());
     end
@@ -829,7 +845,9 @@ fn zip64_directory(names: &[&str]) -> Vec<u8> {
         .flat_map(|name| directory_entry(name))
         .collect();
     let record_at = bytes.len() as u64;
-    bytes.extend(zip64_end_of_directory(names.len() as u64, 0));
+    let mut end64 = zip64_end_of_directory(names.len() as u64, 0);
+    end64[40..48].copy_from_slice(&record_at.to_le_bytes());
+    bytes.extend(end64);
     bytes.extend(zip64_locator(record_at));
     bytes.extend(end_of_directory(u16::MAX, u32::MAX));
     bytes
@@ -844,12 +862,14 @@ fn a_file_without_a_zips_end_record_is_not_a_zip() {
 #[test]
 fn a_directory_that_starts_where_no_entry_is_is_refused() {
     let mut no_entry = vec![0u8; 46];
-    no_entry.extend(end_of_directory(1, 0));
+    let mut end = end_of_directory(1, 0);
+    end[12..16].copy_from_slice(&46u32.to_le_bytes());
+    no_entry.extend(end);
     assert_eq!(unreadable(&no_entry), "its central directory is damaged");
 
     assert_eq!(
         unreadable(&end_of_directory(1, 4000)),
-        "its central directory is damaged"
+        "inconsistent central directory size"
     );
 }
 
@@ -860,20 +880,26 @@ fn a_directory_entry_cut_short_is_refused() {
     // 24 leaves a file shorter than the 46 bytes an entry's header takes.
     for kept in 4..24 {
         let mut bytes = entry[..kept].to_vec();
-        bytes.extend(end_of_directory(1, 0));
+        let mut end = end_of_directory(1, 0);
+        end[12..16].copy_from_slice(&(kept as u32).to_le_bytes());
+        bytes.extend(end);
         assert_eq!(unreadable(&bytes), "it ends early", "cut at {kept}");
     }
 
     let mut long_name = directory_entry("a.csv");
     long_name[28..30].copy_from_slice(&500u16.to_le_bytes());
-    long_name.extend(end_of_directory(1, 0));
+    let mut end = end_of_directory(1, 0);
+    end[12..16].copy_from_slice(&(long_name.len() as u32).to_le_bytes());
+    long_name.extend(end);
     assert_eq!(unreadable(&long_name), "it ends early");
 }
 
 #[test]
 fn a_directory_with_no_file_behind_it_is_refused() {
     let mut bytes = directory_entry("a.csv");
-    bytes.extend(end_of_directory(1, 0));
+    let mut end = end_of_directory(1, 0);
+    end[12..16].copy_from_slice(&(bytes.len() as u32).to_le_bytes());
+    bytes.extend(end);
     assert_eq!(
         central_directory_names(&bytes, 8),
         Ok(vec!["a.csv".to_string()])
@@ -895,7 +921,11 @@ fn a_name_used_twice_cannot_hide_behind_a_directory_that_counts_no_entries() {
     let end = twice.len() - 22;
     twice[end + 10..end + 12].fill(0);
 
-    assert_eq!(central_directory_names(&twice, 8), Ok(Vec::new()));
+    // Conflicting disk and total counts are rejected before enumeration.
+    assert_eq!(
+        central_directory_names(&twice, 8),
+        Err("inconsistent archive end or multiple disks".into())
+    );
     unreadable(&twice);
 }
 
@@ -955,7 +985,7 @@ fn a_zip64_file_without_its_zip64_directory_is_refused() {
     let mut cut = ZIP64_END_OF_CENTRAL_DIRECTORY.to_vec();
     cut.extend(zip64_locator(0));
     cut.extend(end_of_directory(u16::MAX, 0));
-    assert_eq!(unreadable(&cut), "it ends early");
+    assert_eq!(unreadable(&cut), "inconsistent zip64 directory");
 }
 
 fn directory_of(zipped: &[u8]) -> usize {
@@ -1012,4 +1042,222 @@ fn a_package_missing_one_signature_member_says_which() {
     assert_eq!(opened.chain.as_deref(), Some(&b"chain"[..]));
     assert_eq!(opened.signature, None);
     assert_eq!(opened.members, delivery_members());
+}
+
+#[test]
+fn a_complete_zip64_archive_has_one_canonical_view() {
+    let mut bytes =
+        zip(&[artifact("a.csv", b"one"), artifact("b.csv", b"two")]).unwrap();
+    let end_at = bytes.len() - 22;
+    let offset =
+        u32::from_le_bytes(bytes[end_at + 16..end_at + 20].try_into().unwrap());
+    let size =
+        u32::from_le_bytes(bytes[end_at + 12..end_at + 16].try_into().unwrap());
+    bytes.truncate(end_at);
+    let mut end64 = zip64_end_of_directory(2, u64::from(offset));
+    end64[40..48].copy_from_slice(&u64::from(size).to_le_bytes());
+    bytes.extend(end64);
+    bytes.extend(zip64_locator(end_at as u64));
+    bytes.extend(end_of_directory(u16::MAX, u32::MAX));
+    assert_eq!(member_names(&bytes).unwrap(), vec!["a.csv", "b.csv"]);
+    assert_eq!(
+        read_zip(&bytes, "package").unwrap(),
+        vec![artifact("a.csv", b"one"), artifact("b.csv", b"two")]
+    );
+}
+
+#[test]
+fn only_absence_defaults_the_design_algorithm_and_v1_encoding_is_unchanged() {
+    let legacy = content();
+    let v1 = serde_json::to_value(&legacy).unwrap();
+    assert!(v1.get("ballot_design_digest_algorithm").is_none());
+    assert_eq!(
+        serde_json::from_value::<Content>(v1.clone())
+            .unwrap()
+            .sha256()
+            .unwrap(),
+        legacy.sha256().unwrap()
+    );
+    let mut candidate = v1.clone();
+    for bad in [json!(null), json!("v3"), json!(2)] {
+        candidate["ballot_design_digest_algorithm"] = bad;
+        assert!(serde_json::from_value::<Content>(candidate.clone()).is_err());
+    }
+    candidate["ballot_design_digest_algorithm"] = json!("v2");
+    let v2 = serde_json::from_value::<Content>(candidate.clone()).unwrap();
+    assert_eq!(v2.ballot_design_digest_algorithm, DesignDigestAlgorithm::V2);
+    assert_eq!(serde_json::to_value(&v2).unwrap(), candidate);
+    assert_ne!(v2.sha256().unwrap(), legacy.sha256().unwrap());
+}
+
+/// The content as it was written before companion events existed, by hand,
+/// so the digest is checked against the old shape rather than against itself.
+fn content_without_companions_field() -> Value {
+    let legacy = content();
+    json!({
+        "files": legacy.files,
+        "ballot_designs": legacy.ballot_designs,
+        "reports": legacy.reports,
+    })
+}
+
+#[test]
+fn content_without_companions_hashes_and_writes_as_before() {
+    let legacy = content();
+    assert!(legacy.companion_events.is_empty());
+    let old_shape = content_without_companions_field();
+    let expected = sha256_hex(canonical_json(&old_shape).unwrap().as_bytes());
+    assert_eq!(legacy.sha256().unwrap(), expected);
+    assert_eq!(serde_json::to_value(&legacy).unwrap(), old_shape);
+    let written = String::from_utf8(manifest().to_bytes().unwrap()).unwrap();
+    assert!(!written.contains("companion_events"));
+    let read: Content =
+        serde_json::from_value(content_without_companions_field()).unwrap();
+    assert_eq!(read, legacy);
+}
+
+#[test]
+fn no_companion_policy_leaves_a_revision_as_it_was() {
+    use super::super::companion::CompanionEventsPolicy;
+
+    let revision = RevisionContent {
+        delivery_name: "delivery.zip".to_string(),
+        members: delivery_members(),
+        content: content(),
+    };
+    let before = revision.content.sha256().unwrap();
+    let same = revision
+        .clone()
+        .with_companion_events(CompanionEventsPolicy::None, "ov-2028");
+    assert_eq!(same.content, revision.content);
+    assert_eq!(same.content.sha256().unwrap(), before);
+
+    let paired = revision
+        .with_companion_events(CompanionEventsPolicy::FinalTest, "ov-2028");
+    assert_eq!(paired.content.companion_events.len(), 1);
+    assert_eq!(
+        paired.content.companion_events[0].external_id,
+        "ov-2028-tfl"
+    );
+    assert_ne!(paired.content.sha256().unwrap(), before);
+    let value = serde_json::to_value(&paired.content).unwrap();
+    assert_eq!(
+        value["companion_events"],
+        json!([{"role": "final-test", "external_id": "ov-2028-tfl"}])
+    );
+    let read: Content = serde_json::from_value(value).unwrap();
+    assert_eq!(read, paired.content);
+}
+
+#[test]
+fn an_unknown_companion_field_or_role_makes_the_content_unreadable() {
+    let mut value = content_without_companions_field();
+    value["companion_events"] =
+        json!([{"role": "final-test", "external_id": "x-tfl", "extra": 1}]);
+    assert!(serde_json::from_value::<Content>(value.clone()).is_err());
+    value["companion_events"] =
+        json!([{"role": "rehearsal", "external_id": "x-tfl"}]);
+    assert!(serde_json::from_value::<Content>(value.clone()).is_err());
+    value["companion_events"] = json!(null);
+    assert!(serde_json::from_value::<Content>(value).is_err());
+}
+
+/// The digests of this file's fixture content and format-1 manifest,
+/// computed at Step `bca1b12`, before companion events existed. A content
+/// that declares none must hash, and a manifest must be written, exactly as
+/// it was then.
+const CONTENT_SHA256_BEFORE_COMPANIONS: &str =
+    "cfa68a851c292fb8099f8736739ad69b9596c15b9d038adee02120241bf13abf";
+const MANIFEST_SHA256_BEFORE_COMPANIONS: &str =
+    "6ff89795fdab7ddd0b8e1eb2b4ea443cf14b3425c504657ab6058dd40a524da4";
+
+#[test]
+fn a_legacy_content_and_manifest_keep_the_digests_they_had_before_companions() {
+    assert_eq!(
+        content().sha256().unwrap(),
+        CONTENT_SHA256_BEFORE_COMPANIONS
+    );
+    assert_eq!(
+        sha256_hex(&manifest().to_bytes().unwrap()),
+        MANIFEST_SHA256_BEFORE_COMPANIONS
+    );
+}
+
+#[test]
+fn an_ert_companion_is_bound_to_the_revisions_own_ert_census_member() {
+    use super::super::companion::{
+        companion_census_problems, companion_problems, CompanionEventsPolicy,
+        CompanionRole,
+    };
+    let entry = |path: &str, sha: &str, members: Vec<FileEntry>| FileEntry {
+        path: path.to_string(),
+        size: 1,
+        sha256: sha.to_string(),
+        members,
+    };
+    let revision = |files: Vec<FileEntry>| RevisionContent {
+        delivery_name: "delivery.zip".to_string(),
+        members: delivery_members(),
+        content: Content { files, ..content() },
+    };
+    let digest = "ab".repeat(32);
+    let nested = vec![entry(
+        "event.zip",
+        &"cd".repeat(32),
+        vec![
+            entry("export_voters-e1.csv", &"ef".repeat(32), Vec::new()),
+            entry("ert_census-e1.csv", &digest, Vec::new()),
+        ],
+    )];
+
+    let paired = revision(nested).with_companion_events(
+        CompanionEventsPolicy::FinalTestAndRehearsal,
+        "ov-2028",
+    );
+    let companions = &paired.content.companion_events;
+    assert_eq!(
+        companions.iter().map(|c| c.role).collect::<Vec<_>>(),
+        vec![CompanionRole::FinalTest, CompanionRole::Rehearsal]
+    );
+    let ert = &companions[1];
+    assert_eq!(ert.external_id, "ov-2028-ert");
+    assert_eq!(ert.display_name_suffix.as_deref(), Some("ERT"));
+    let census = ert.census.as_ref().expect("its census");
+    assert_eq!(census.member, "ert_census-e1.csv");
+    assert_eq!(census.sha256, digest);
+    // It is the official census's member never: that one stays the official's.
+    assert_ne!(census.member, "export_voters-e1.csv");
+    // And every verifier's checks pass.
+    assert!(companion_problems("ov-2028", companions, "c").is_empty());
+    assert!(
+        companion_census_problems(companions, &paired.content.files, "c")
+            .is_empty()
+    );
+
+    // No ERT member, or two: no census is declared, so verification refuses
+    // the package rather than letting the official roster stand in.
+    for files in [
+        vec![entry("export_voters-e1.csv", &"ef".repeat(32), Vec::new())],
+        vec![
+            entry("ert_census-e1.csv", &digest, Vec::new()),
+            entry(
+                "x.zip",
+                &digest,
+                vec![entry("ert_census-e2.csv", &digest, Vec::new())],
+            ),
+        ],
+    ] {
+        let unbound = revision(files)
+            .with_companion_events(CompanionEventsPolicy::Rehearsal, "ov-2028");
+        let ert = &unbound.content.companion_events[0];
+        assert!(ert.census.is_none());
+        let problems = companion_problems(
+            "ov-2028",
+            &unbound.content.companion_events,
+            "c",
+        );
+        assert!(problems.iter().any(
+            |p| p.id.as_deref() == Some("package.companion-census-missing")
+        ));
+    }
 }

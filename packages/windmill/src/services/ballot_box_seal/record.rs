@@ -116,7 +116,7 @@ fn close_request(seal: &BallotBoxSeal) -> Option<SealRecordCloseRequest> {
             .into_iter()
             .map(|signer| SealRecordSigner {
                 name: signer.name,
-                certificate_sha256: signer.certificate_sha256,
+                key: signer.key,
             })
             .collect(),
     })

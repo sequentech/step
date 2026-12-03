@@ -110,7 +110,7 @@ flowchart LR
 
 | Database | Holds | Owner |
 | --- | --- | --- |
-| An election event's database, `<base>_<event ID as 32 hexadecimal digits>` | The event's board, the sealed logs it continues, their records, leaves and subtrees, the size and root of each log, and the event's ballot box | The dedicated electoral-log role. The provisioning role creates it |
+| An election event's database, `<base>_<event ID as 32 hexadecimal digits>` | The event's board, the sealed logs it continues, an empty board per election and area (section 10.1), their records, leaves and subtrees, the size and root of each log, and the event's ballot box | The dedicated electoral-log role. The provisioning role creates it |
 | The base database, `ELECTORAL_LOG_PG_DATABASE` (`<client>_electoral_log` in the cloud, `electoral_log` in development) | `electoral_log_events`: the catalog of the event databases, with each event's tenant and the mark of events whose ballot boxes have work for background tasks ([ballot box](03-electoral-log-ballot-box.md), section 5) | The dedicated electoral-log role |
 | Hasura's database, schema `sequent_backend` | `electoral_log_checkpoint`: published checkpoints | Hasura's database role |
 
@@ -308,6 +308,19 @@ electoral-log readers, including CLI and auditor tools, before enabling writers
 that emit it. Historical `ConfigurationPackage` bodies keep their original bytes
 and signatures; they have no content hash to display.
 
+A publication of an event imported from a signed package records the same
+configuration in its `PublishedConfiguration`: `design_digests` are the
+**approved** design digests from the manifest, which a verifier compares with
+the package, not the raw digests of the live ballot styles. Scheduled
+enrollment (START/END_ENROLLMENT_PERIOD) and lockdown (START/END_LOCKDOWN_PERIOD)
+change the event presentation's `enrollment` and `locked_down` after signing.
+The publication check puts only those two event-wide fields back to the values
+that reproduce the approved digests exactly, on copies used for the comparison;
+any other difference refuses the publication and calls for a newly signed
+revision. The published ballots, and every gate that reads the presentation,
+keep the actual values. The signed protected-action publication digest
+(`publication_digest_of`) still covers the actual data.
+
 Two different events with identical contents have different delivery IDs, so both are stored.
 
 ### 6.5 Failures and retries
@@ -495,13 +508,15 @@ The JSON form, used by the API and the CLI, carries `root` as an array of byte v
 ### 8.3 Signing, storing and recording a publication
 
 1. **Read** the board's current checkpoint.
-2. **Sign** the compact JSON array below with the event's protocol-manager key:
+2. **Sign** the checkpoint with the event's protocol-manager key. Its canonical bytes are the compact JSON array
 
    ```text
-   ["sequent-electoral-log-checkpoint-v2", log_name, log_uid, tree_size, hex(root), reason]
+   ["sequent-electoral-log-checkpoint-v3", log_name, log_uid, tree_size, hex(root), reason]
    ```
 
-   The log identity is a lowercase hyphenated UUID. The first format, `sequent-electoral-log-checkpoint-v1`, signed the log's key in the single electoral-log database and was replaced before release.
+   and the key signs (pure Ed25519) the signed message `sequent-electoral-log/checkpoint-signature/v3 || 0x00 || SHA-256(canonical bytes)`, the log's signature scheme v3 (`electoral_log::signature`). Every log statement's sender and system signatures follow the same rule under the domain `sequent-electoral-log/statement-signature/v3`, over the statement's record bytes. The digest is SHA-256, the same collision resistance as Ed25519 and as the log's Merkle tree; the signed message is the same few dozen bytes for every object, so keys held in a device sign it as keys in memory do.
+
+   The log identity is a lowercase hyphenated UUID. Signatures made before v3 (over the raw bytes, checkpoint formats v1 and v2) do not verify: v3 logs start from fresh data, with no migration.
 
 3. **Copy** it to the write-once bucket, when copies are on (section 8.5). With the `required` policy, a failed copy fails the publication before anything is stored.
 4. **Store** it in `sequent_backend.electoral_log_checkpoint` with `tenant_id`, `election_event_id`, `board_name`, `log_uid`, `tree_size`, `root`, `reason`, `signer_pk`, `signature` and `created_at`.
@@ -716,7 +731,9 @@ An audit reads one consistent snapshot of the board and checks:
    - Its signer must be the event's protocol-manager key, and its signature must be valid.
    - It must belong to this log, and the root recomputed from the leaves at its size must equal its root.
 6. **Write-once copies match the published checkpoints**, when copies are on (section 8.5). Every version of every copy also goes through the checks of item 5.
-7. **The logs an imported board continues** go through checks 1 to 5 too, each against the checkpoints published of it before the export, whose signatures must verify with the key they name: the source event's key, which this environment cannot vouch for. They must be sealed, and a published checkpoint that names a log the event's database does not hold is a finding.
+7. **The logs an imported board continues** are the sealed logs of the event's database. They go through checks 1 to 5 too, each against the checkpoints published of it before the export, whose signatures must verify with the key they name: the source event's key, which this environment cannot vouch for. A published checkpoint that names a log the event's database does not hold is a finding.
+8. **Election and area boards** are open logs that the platform creates in the event's database for each election and area, named `<slug>tenant<first 17 hexadecimal digits of the tenant ID>election<election or area ID as 32 hexadecimal digits>`, and never writes to. Such a board must be empty and goes through checks 1 to 4. A board whose election or area no longer exists is accepted too. The platform publishes no checkpoints of these boards, so a published checkpoint that names one is a finding.
+9. **No other open log**: an open log that is neither the event's board nor an empty election or area board is a finding, and goes through checks 1 to 5 like a continued log.
 
 An audit reports findings and never repairs anything. It does not verify message signatures (section 5.3). Without write-once copies it can only compare the published checkpoints that still exist, so a deleted checkpoint row goes unnoticed (section 12.2).
 

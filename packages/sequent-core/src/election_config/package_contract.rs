@@ -68,16 +68,20 @@ pub enum Section {
     RolePermissions,
     AdminAccounts,
     Trustees,
+    MessageTemplates,
+    MessagingAccounts,
     ElectionEvent,
 }
 
 impl Section {
-    pub const APPLY_ORDER: [Section; 6] = [
+    pub const APPLY_ORDER: [Section; 8] = [
         Section::TenantConfiguration,
         Section::TenantSettings,
         Section::RolePermissions,
         Section::AdminAccounts,
         Section::Trustees,
+        Section::MessageTemplates,
+        Section::MessagingAccounts,
         Section::ElectionEvent,
     ];
 }
@@ -202,9 +206,11 @@ pub fn nested_disposition(container: &str, path: &str) -> Disposition {
 /// the way it matches them (`process_document`: a name containing the
 /// family). Anything else in the event zip is ignored by the importer, so it
 /// is unknown here rather than applied.
-const EVENT_FAMILIES: [&str; 13] = [
+const EVENT_FAMILIES: [&str; 14] = [
     "export_election_event",
     "export_voters",
+    // The ERT companion's own census, applied to the ERT event alone.
+    super::companion::ERT_CENSUS_MEMBER_STEM,
     "export_scheduled_events",
     "export_reports",
     "export_bulletin_boards",
@@ -236,6 +242,8 @@ fn portal_disposition(path: &str) -> Disposition {
         Disposition::Applied(Section::AdminAccounts)
     } else if path == TRUSTEES_MEMBER {
         Disposition::Applied(Section::Trustees)
+    } else if path == super::portable_messaging::MEMBER {
+        Disposition::Applied(Section::MessagingAccounts)
     } else if path.starts_with(PERMISSIONS_PREFIX) && path.ends_with(".csv") {
         Disposition::Applied(Section::RolePermissions)
     } else if path.starts_with(TENANT_CONFIGURATION_PREFIX)
@@ -246,12 +254,12 @@ fn portal_disposition(path: &str) -> Disposition {
         && path.ends_with(".json")
     {
         Disposition::Applied(Section::TenantSettings)
-    } else if path.starts_with(TEMPLATES_PREFIX)
-        || path.starts_with(TEMPLATES_DIR)
-    {
-        // A templates importer exists in the Admin Portal; applying a package
-        // does not drive it.
-        Disposition::Manual
+    } else if path.starts_with(TEMPLATES_PREFIX) && path.ends_with(".csv") {
+        Disposition::Applied(Section::MessageTemplates)
+    } else if path.starts_with(TEMPLATES_DIR) {
+        // The same templates, one file each, for people to read: the CSV
+        // beside them is what is applied.
+        Disposition::RecordOnly
     } else {
         Disposition::Unknown
     }
