@@ -185,7 +185,7 @@
                 "reply-by-hours": "72",
                 "search-attributes": "firstName,middleName,lastName,dateOfBirth",
                 "telUserAttribute": "sequent.read-only.mobile-number",
-                "unset-attributes": "email,sequent.read-only.mobile-number,sequent.read-only.id-card-number-validated",
+                "unset-attributes": "sequent.read-only.id-card-number-validated",
                 "update-attributes": "sequent.read-only.id-card-number-validated,email,sequent.read-only.mobile-number,sequent.read-only.id-card-number,sequent.read-only.id-card-type"
               }
             },

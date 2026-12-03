@@ -429,6 +429,46 @@ pub async fn update_application_status(
     Ok(application)
 }
 
+/// Which of `voter_ids` have an accepted application in the election event:
+/// the voters who already enrolled, automatically or by a reviewer.
+#[instrument(err, skip(hasura_transaction))]
+pub async fn get_voters_with_accepted_application(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    voter_ids: &[String],
+) -> Result<std::collections::HashSet<String>> {
+    if voter_ids.is_empty() {
+        return Ok(Default::default());
+    }
+    let rows = hasura_transaction
+        .query(
+            r#"
+            SELECT DISTINCT applicant_id
+            FROM sequent_backend.applications
+            WHERE
+                tenant_id = $1 AND
+                election_event_id = $2 AND
+                status = $3 AND
+                applicant_id = ANY($4)
+            "#,
+            &[
+                &parse_uuid_v4(tenant_id)?,
+                &parse_uuid_v4(election_event_id)?,
+                &ApplicationStatus::ACCEPTED.to_string(),
+                &voter_ids,
+            ],
+        )
+        .await
+        .with_context(|| "Error reading the voters' accepted applications")?;
+    rows.into_iter()
+        .map(|row| {
+            row.try_get::<_, String>("applicant_id")
+                .with_context(|| "Error reading an accepted application's voter")
+        })
+        .collect()
+}
+
 #[instrument(err, skip_all)]
 pub async fn get_applications(
     hasura_transaction: &Transaction<'_>,

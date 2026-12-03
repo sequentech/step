@@ -727,9 +727,11 @@ fn biometric_patch(input: &PresetInput) -> RealmPatch {
                          sequent.read-only.mobile-number,\
                          sequent.read-only.id-card-number,\
                          sequent.read-only.id-card-type",
+                    // Only the enrollment's own marker says a voter has
+                    // already enrolled: an email or mobile number an
+                    // election manager typed on the voter does not.
                     "unset-attributes":
-                        "email,sequent.read-only.mobile-number,\
-                         sequent.read-only.id-card-number-validated",
+                        "sequent.read-only.id-card-number-validated",
                     // COMELEC Annex B: an identity the census does not
                     // match is disapproved automatically, with a notice; the
                     // approval matrix alone sends enrollments to review.

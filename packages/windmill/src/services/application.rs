@@ -9,7 +9,7 @@ use super::approval_matrix::{FieldMatch, IdentityMethod};
 use super::users::{
     check_is_user_verified, get_realm_attribute, get_realm_email_uniqueness,
     get_user_ids_by_attribute, get_user_ids_by_email, get_username_by_id, lookup_users,
-    EmailUniqueness, FilterOption, ListUsersFilter,
+    EmailUniqueness, FilterOption, ListUsersFilter, VALIDATE_ID_ATTR_NAME,
 };
 use crate::postgres::application::get_permission_label_from_post;
 use crate::postgres::area::get_elections_by_area;
@@ -36,8 +36,8 @@ use crate::types::application::ApplicationRejectReason;
 use crate::types::application::NoMatchingVoterPolicy;
 use crate::{
     postgres::application::{
-        get_application_for_update, insert_application, reject_accepted_automatic_application,
-        update_application_status,
+        get_application_for_update, get_voters_with_accepted_application, insert_application,
+        reject_accepted_automatic_application, update_application_status,
     },
     types::application::ApplicationStatus,
     types::application::ApplicationType,
@@ -67,7 +67,7 @@ use sequent_core::types::templates::{EmailConfig, SendTemplateBody, SmsConfig, T
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use strum_macros::{Display, EnumString};
 use tracing::{debug, event, info, instrument, warn, Level};
 use uuid::Uuid;
@@ -174,9 +174,25 @@ pub async fn verify_application(
     let users = lookup_users(hasura_transaction, keycloak_transaction, filter).await?;
     debug!("Found {} users before verification", users.len());
 
+    // The found voters who already enrolled: an accepted application of
+    // theirs is one sign of it.
+    let voter_ids: Vec<String> = users.iter().filter_map(|user| user.id.clone()).collect();
+    let enrolled_voters = get_voters_with_accepted_application(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        &voter_ids,
+    )
+    .await?;
+
     // Decides the enrollment from the list of found possible users
-    let (result, decision) =
-        automatic_verification(users.clone(), &matrix, &annotations, applicant_data)?;
+    let (result, decision) = decide_enrollment(
+        users.clone(),
+        &enrolled_voters,
+        &matrix,
+        &annotations,
+        applicant_data,
+    )?;
     let result = match applicant_data.get(EMAIL_FIELD) {
         Some(email)
             if result.application_status == ApplicationStatus::ACCEPTED
@@ -562,11 +578,58 @@ fn rule_fields(
         .collect()
 }
 
-/// Decides the enrollment with the approval matrix from the registry voters
-/// the lookup returned.
-#[instrument(err, skip_all)]
+/// The values of the enrollment marker that don't say the voter enrolled.
+const NOT_ENROLLED_MARKER_VALUES: [&str; 3] = ["false", "no", "0"];
+
+/// Whether the registry voter already enrolled: an accepted application of
+/// theirs (`enrolled_voters`), or the marker enrollment sets once it has
+/// verified their identity (`sequent.read-only.id-card-number-validated`).
+///
+/// Other attributes enrollment fills in, such as the email or the mobile
+/// number, don't say so: an election manager can type them on a voter who
+/// never enrolled.
+fn already_enrolled(user: &User, enrolled_voters: &HashSet<String>) -> bool {
+    let has_accepted_application = user
+        .id
+        .as_ref()
+        .is_some_and(|id| enrolled_voters.contains(id));
+    let marked_enrolled = user
+        .attributes
+        .as_ref()
+        .and_then(|attributes| attributes.get(VALIDATE_ID_ATTR_NAME))
+        .and_then(|values| values.first())
+        .map(|value| value.trim().to_lowercase())
+        .is_some_and(|value| {
+            !value.is_empty() && !NOT_ENROLLED_MARKER_VALUES.contains(&value.as_str())
+        });
+    has_accepted_application || marked_enrolled
+}
+
+/// [`decide_enrollment`] for voters none of whom has an accepted
+/// application.
+#[cfg(test)]
 fn automatic_verification(
     users: Vec<User>,
+    matrix: &MatrixVersion,
+    annotations: &ApplicationAnnotations,
+    applicant_data: &HashMap<String, String>,
+) -> Result<(ApplicationVerificationResult, DecisionRecord)> {
+    decide_enrollment(
+        users,
+        &HashSet::new(),
+        matrix,
+        annotations,
+        applicant_data,
+    )
+}
+
+/// Decides the enrollment with the approval matrix from the registry voters
+/// the lookup returned; `enrolled_voters` are the ids of those with an
+/// accepted application.
+#[instrument(err, skip_all)]
+fn decide_enrollment(
+    users: Vec<User>,
+    enrolled_voters: &HashSet<String>,
     matrix: &MatrixVersion,
     annotations: &ApplicationAnnotations,
     applicant_data: &HashMap<String, String>,
@@ -581,7 +644,7 @@ fn automatic_verification(
 
     let mut comparisons = vec![];
     for user in users {
-        let (mismatches, mismatches_unset, fields_match, attributes_unset) = check_mismatches(
+        let (mismatches, _, fields_match, attributes_unset) = check_mismatches(
             &user,
             applicant_data,
             compared_fields.join(","),
@@ -593,7 +656,7 @@ fn automatic_verification(
             inputs: RuleInputs {
                 identity,
                 voter_found: true,
-                already_enrolled: mismatches_unset > 0,
+                already_enrolled: already_enrolled(&user, enrolled_voters),
                 valid_id: valid_id.clone(),
                 fields: rule_fields(compared_fields, &fields_match),
                 differing: mismatches,
@@ -3120,3 +3183,7 @@ mod tests {
 #[cfg(test)]
 #[path = "application_matrix_tests.rs"]
 mod matrix_tests;
+
+#[cfg(test)]
+#[path = "ovcs_realm_sources_tests.rs"]
+mod ovcs_realm_sources_tests;

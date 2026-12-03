@@ -131,15 +131,19 @@ fn one_mismatch_goes_to_manual_review_with_its_field() {
     assert_eq!(decision.rule, Some(5));
 }
 
-#[test]
-fn a_voter_who_already_enrolled_is_rejected_and_named() {
-    let (result, decision) = verify(
-        vec![registry_voter("a", &[("email", "juan@example.com")])],
-        &built_in(),
-        None,
-        None,
-    );
+/// The registry voter with one more attribute.
+fn with_attribute(mut voter: User, name: &str, value: &str) -> User {
+    voter
+        .attributes
+        .get_or_insert_with(HashMap::new)
+        .insert(name.to_string(), vec![value.to_string()]);
+    voter
+}
 
+fn assert_rejected_as_already_enrolled(
+    result: ApplicationVerificationResult,
+    decision: DecisionRecord,
+) {
     assert_eq!(result.application_status, ApplicationStatus::REJECTED);
     assert_eq!(result.application_type, ApplicationType::AUTOMATIC);
     assert_eq!(result.user_id, Some("a".to_string()));
@@ -147,9 +151,116 @@ fn a_voter_who_already_enrolled_is_rejected_and_named() {
         result.rejection_reason,
         Some(ApplicationRejectReason::ALREADY_APPROVED)
     );
-    assert_eq!(result.attributes_unset.unwrap().get("email"), Some(&false));
     assert_eq!(decision.rule, Some(1));
     assert!(decision.inputs.already_enrolled);
+}
+
+#[test]
+fn a_voter_whose_identity_enrollment_verified_is_rejected_and_named() {
+    let voter = with_attribute(registry_voter("a", &[]), VALIDATE_ID_ATTR_NAME, "VERIFIED");
+    let (result, decision) = verify(vec![voter], &built_in(), None, None);
+
+    assert_rejected_as_already_enrolled(result, decision);
+}
+
+#[test]
+fn a_voter_with_an_accepted_application_is_rejected_and_named() {
+    let enrolled = HashSet::from(["a".to_string()]);
+    let (result, decision) = decide_enrollment(
+        vec![registry_voter("a", &[])],
+        &enrolled,
+        &built_in(),
+        &annotations(None),
+        &applicant(None),
+    )
+    .unwrap();
+
+    assert_rejected_as_already_enrolled(result, decision);
+}
+
+#[test]
+fn contact_details_an_election_manager_typed_do_not_make_a_voter_enrolled() {
+    // An email and a mobile number are attributes enrollment fills in, but
+    // an election manager can type them on a voter who never enrolled.
+    let voter = with_attribute(
+        registry_voter("a", &[("email", "juan@example.com")]),
+        "sequent.read-only.mobile-number",
+        "+639171234567",
+    );
+    let (result, decision) = verify(vec![voter], &built_in(), None, None);
+
+    assert_eq!(result.application_status, ApplicationStatus::ACCEPTED);
+    assert_eq!(result.user_id, Some("a".to_string()));
+    assert_eq!(result.rejection_reason, None);
+    assert!(!decision.inputs.already_enrolled);
+}
+
+#[test]
+fn an_enrollment_marker_that_says_no_does_not_make_a_voter_enrolled() {
+    for value in ["", "  ", "false", "FALSE", "no", "0"] {
+        let voter = with_attribute(registry_voter("a", &[]), VALIDATE_ID_ATTR_NAME, value);
+        let (result, decision) = verify(vec![voter], &built_in(), None, None);
+
+        assert_eq!(
+            result.application_status,
+            ApplicationStatus::ACCEPTED,
+            "{value:?}"
+        );
+        assert!(!decision.inputs.already_enrolled, "{value:?}");
+    }
+}
+
+#[test]
+fn another_voters_accepted_application_does_not_make_a_voter_enrolled() {
+    let enrolled = HashSet::from(["b".to_string()]);
+    let (result, decision) = decide_enrollment(
+        vec![registry_voter("a", &[])],
+        &enrolled,
+        &built_in(),
+        &annotations(None),
+        &applicant(None),
+    )
+    .unwrap();
+
+    assert_eq!(result.application_status, ApplicationStatus::ACCEPTED);
+    assert!(!decision.inputs.already_enrolled);
+}
+
+#[test]
+fn an_enrolled_voter_whose_details_differ_more_is_not_named() {
+    // Rule 1 asks for at most one differing field: with two, the voter
+    // enrolled is not the applicant.
+    let voter = with_attribute(
+        registry_voter("a", &[("dateOfBirth", "1991-01-01"), ("lastName", "Reyes")]),
+        VALIDATE_ID_ATTR_NAME,
+        "VERIFIED",
+    );
+    let (result, decision) = verify(vec![voter], &built_in(), None, None);
+
+    assert_ne!(
+        result.rejection_reason,
+        Some(ApplicationRejectReason::ALREADY_APPROVED)
+    );
+    assert_ne!(decision.rule, Some(1));
+    assert!(decision.inputs.already_enrolled);
+}
+
+#[test]
+fn no_registry_voter_is_rejected_under_the_reject_policy() {
+    // COMELEC Annex B row 3: an identity no voter of the census has is
+    // disapproved, with a notice, never sent to manual review.
+    let mut with_policy = annotations(None);
+    with_policy.no_matching_voter_policy = Some(NoMatchingVoterPolicy::REJECT);
+    let (result, decision) =
+        automatic_verification(vec![], &built_in(), &with_policy, &applicant(None)).unwrap();
+
+    assert_eq!(result.application_status, ApplicationStatus::REJECTED);
+    assert_eq!(result.application_type, ApplicationType::AUTOMATIC);
+    assert_eq!(
+        result.rejection_reason,
+        Some(ApplicationRejectReason::NO_VOTER)
+    );
+    assert_eq!(decision.decision, ApplicationStatus::REJECTED);
 }
 
 #[test]

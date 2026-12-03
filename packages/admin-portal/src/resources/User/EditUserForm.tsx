@@ -1392,6 +1392,11 @@ export const EditUserForm: React.FC<EditUserFormProps> = ({
                                     htmlInput: {
                                         "maxLength": getAttributeLengthBounds(attr)?.max,
                                         "aria-invalid": !!lengthErrors[attr.name],
+                                        // A new voter's username is typed, never a
+                                        // login the browser remembers for this site.
+                                        ...(attr.name === "username" && {
+                                            autoComplete: "off",
+                                        }),
                                     },
                                 }}
                                 sx={
@@ -1638,6 +1643,7 @@ export const EditUserForm: React.FC<EditUserFormProps> = ({
                                         <PasswordInputStyle
                                             label={false}
                                             source="password"
+                                            autoComplete="new-password"
                                             onChange={handleChange}
                                             error={!!errorText}
                                             disabled={!canEditField("password")}
@@ -1656,6 +1662,7 @@ export const EditUserForm: React.FC<EditUserFormProps> = ({
                                         <PasswordInputStyle
                                             label={false}
                                             source="confirm_password"
+                                            autoComplete="new-password"
                                             onChange={handleChange}
                                             helperText={errorText}
                                             error={!!errorText}
