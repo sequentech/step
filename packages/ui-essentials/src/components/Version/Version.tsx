@@ -3,36 +3,28 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import * as React from "react"
 import {useTranslation} from "react-i18next"
-import {Box, Button, IconButton as MuiIconButton, Popover, Tooltip, Typography} from "@mui/material"
-import VisibilityOutlinedIcon from "@mui/icons-material/VisibilityOutlined"
+import {Box, IconButton as MuiIconButton, Typography} from "@mui/material"
+import ContentCopyIcon from "@mui/icons-material/ContentCopy"
+import CheckIcon from "@mui/icons-material/Check"
+import ErrorOutlineIcon from "@mui/icons-material/ErrorOutline"
 import {copyBallotHash, CopyBallotHashStatus} from "../BallotHash/BallotHash"
 import {styled} from "@mui/material/styles"
 
-/** Visible prefix length for a long release build hash in the portal header. */
-export const BUILD_HASH_PREFIX_LENGTH = 12
-
 /**
- * Shortens a release build hash for display: values longer than `length`
- * become their first `length` characters plus an ellipsis. Shorter or empty
- * values are returned unchanged. Only meant for the build/release hash shown
- * next to the version — never for ballot trackers, receipts or verified values.
+ * Approximate visible width, in characters, of a long release build hash in
+ * the portal header. The hash itself is never shortened in the DOM: CSS clips
+ * it with an ellipsis at about this width.
  */
-export const shortBuildHash = (
-    value: string | undefined | null,
-    length: number = BUILD_HASH_PREFIX_LENGTH
-): string => {
-    const text = value ?? ""
-    return text.length > length ? `${text.slice(0, length)}…` : text
-}
+export const BUILD_HASH_PREFIX_LENGTH = 12
 
 interface VersionProps {
     header?: string
     version: {[key: string]: string}
     /**
-     * When set, values longer than this are shown as a prefix plus ellipsis,
-     * followed by a "Show full hash" button that reveals the exact full value
-     * (selectable, with a Copy action). Shorter, placeholder or missing values
-     * render as static text.
+     * When set, values longer than this many characters keep their exact full
+     * text in the DOM but are clipped by CSS (overflow hidden + ellipsis) to
+     * about this width, followed by a separate Copy button that copies the
+     * exact value. Shorter, placeholder or missing values render as static text.
      */
     maxLength?: number
 }
@@ -48,12 +40,24 @@ const StyledVersion = styled(Typography)<{component?: React.ElementType}>(({them
     backgroundColor: "rgba(255, 255, 255, 0.4)",
 }))
 
+const visuallyHidden = {
+    position: "absolute",
+    width: "1px",
+    height: "1px",
+    padding: 0,
+    margin: "-1px",
+    overflow: "hidden",
+    clip: "rect(0 0 0 0)",
+    whiteSpace: "nowrap",
+    border: 0,
+} as const
+
 const Version: React.FC<VersionProps> = ({version, header, maxLength}) => {
     const {t} = useTranslation()
     // A missing value is treated as empty so it never counts as "long".
     const full = version["main"] ?? ""
-    const short = maxLength === undefined ? full : shortBuildHash(full, maxLength)
-    const shortened = short !== full
+    const truncated = maxLength !== undefined && full.length > maxLength
+    const valueRef = React.useRef<HTMLSpanElement | null>(null)
 
     return (
         <StyledVersion
@@ -64,7 +68,13 @@ const Version: React.FC<VersionProps> = ({version, header, maxLength}) => {
         >
             <Box
                 className="app-version-content"
-                sx={{width: "100%", display: "flex", flexDirection: "row", alignItems: "center"}}
+                sx={{
+                    width: "100%",
+                    minWidth: 0,
+                    display: "flex",
+                    flexDirection: "row",
+                    alignItems: "center",
+                }}
             >
                 <Box
                     className="app-version-label"
@@ -73,40 +83,55 @@ const Version: React.FC<VersionProps> = ({version, header, maxLength}) => {
                 >
                     {t(header ?? "version.header")}
                 </Box>
-                <Box className="app-version-value" component="span">
-                    {short}
+                <Box
+                    className="app-version-value"
+                    component="span"
+                    ref={valueRef}
+                    sx={
+                        truncated
+                            ? {
+                                  display: "block",
+                                  flex: "0 1 auto",
+                                  minWidth: 0,
+                                  maxWidth: `${(maxLength ?? 0) + 1}ch`,
+                                  overflow: "hidden",
+                                  whiteSpace: "nowrap",
+                                  textOverflow: "ellipsis",
+                                  userSelect: "text",
+                              }
+                            : undefined
+                    }
+                >
+                    {full}
                 </Box>
-                {shortened ? <FullValueReveal full={full} /> : null}
+                {truncated ? <CopyFullValue full={full} valueRef={valueRef} /> : null}
             </Box>
         </StyledVersion>
     )
 }
 
 /**
- * Named, keyboard-operable control that reveals the exact full build hash in a
- * popover: a read-only, pre-selected field (so it can always be copied by hand)
- * plus a Copy button. When the clipboard is unavailable the field stays
- * selected and a message says to copy it manually.
+ * Named, keyboard-operable icon button, outside the selectable hash text, that
+ * copies the exact full value. It is shown on hover and keyboard focus, and
+ * always on touch (no-hover) devices. If the clipboard is unavailable the hash
+ * text is selected so it can be copied by hand.
  */
-const FullValueReveal: React.FC<{full: string}> = ({full}) => {
+const CopyFullValue: React.FC<{
+    full: string
+    valueRef: React.RefObject<HTMLSpanElement | null>
+}> = ({full, valueRef}) => {
     const {t} = useTranslation()
-    const idBase = React.useId()
-    const popoverId = `${idBase}-full-hash`
-    const titleId = `${idBase}-full-hash-title`
-    const [anchor, setAnchor] = React.useState<HTMLElement | null>(null)
     const [copyStatus, setCopyStatus] = React.useState(CopyBallotHashStatus.Idle)
-    const inputRef = React.useRef<HTMLInputElement | null>(null)
-    const open = anchor !== null
 
-    const selectValue = () => {
-        inputRef.current?.focus()
-        inputRef.current?.select()
-    }
+    React.useEffect(() => setCopyStatus(CopyBallotHashStatus.Idle), [full])
 
-    const handleClose = () => {
-        setAnchor(null)
-        setCopyStatus(CopyBallotHashStatus.Idle)
-    }
+    React.useEffect(() => {
+        if (copyStatus === CopyBallotHashStatus.Idle) {
+            return
+        }
+        const reset = window.setTimeout(() => setCopyStatus(CopyBallotHashStatus.Idle), 2000)
+        return () => window.clearTimeout(reset)
+    }, [copyStatus])
 
     const handleCopy = async () => {
         const status = await copyBallotHash(
@@ -114,8 +139,8 @@ const FullValueReveal: React.FC<{full: string}> = ({full}) => {
             typeof navigator === "undefined" ? undefined : navigator.clipboard
         )
         setCopyStatus(status)
-        if (status === CopyBallotHashStatus.Error) {
-            selectValue()
+        if (status === CopyBallotHashStatus.Error && valueRef.current) {
+            window.getSelection()?.selectAllChildren(valueRef.current)
         }
     }
 
@@ -126,98 +151,51 @@ const FullValueReveal: React.FC<{full: string}> = ({full}) => {
               ? t("hash.copyUnavailable")
               : ""
 
+    const Icon =
+        copyStatus === CopyBallotHashStatus.Copied
+            ? CheckIcon
+            : copyStatus === CopyBallotHashStatus.Error
+              ? ErrorOutlineIcon
+              : ContentCopyIcon
+
     return (
         <>
-            <Tooltip title={t("hash.showFull")}>
-                <MuiIconButton
-                    className="app-version-reveal"
-                    size="small"
-                    aria-label={t("hash.showFull")}
-                    aria-haspopup="dialog"
-                    aria-expanded={open}
-                    aria-controls={open ? popoverId : undefined}
-                    onClick={(event) => setAnchor(event.currentTarget)}
-                    sx={{
-                        color: "inherit",
-                        minWidth: "32px",
-                        minHeight: "32px",
-                        margin: "-4px -6px -4px 2px",
-                    }}
-                >
-                    <VisibilityOutlinedIcon fontSize="inherit" />
-                </MuiIconButton>
-            </Tooltip>
-            <Popover
-                id={popoverId}
-                open={open}
-                anchorEl={anchor}
-                onClose={handleClose}
-                anchorOrigin={{vertical: "bottom", horizontal: "right"}}
-                transformOrigin={{vertical: "top", horizontal: "right"}}
-                slotProps={{
-                    paper: {
-                        "role": "dialog",
-                        "aria-labelledby": titleId,
-                        "className": "app-version-full",
-                        "sx": {padding: "12px", maxWidth: "min(90vw, 640px)"},
+            <MuiIconButton
+                className="app-version-copy"
+                size="small"
+                aria-label={t("hash.copy")}
+                onClick={handleCopy}
+                sx={{
+                    "color": "inherit",
+                    "flex": "0 0 auto",
+                    "minWidth": "32px",
+                    "minHeight": "32px",
+                    "margin": "-4px -6px -4px 2px",
+                    "userSelect": "none",
+                    "opacity": copyStatus === CopyBallotHashStatus.Idle ? 0 : 1,
+                    "transition": "opacity 120ms",
+                    ".app-version:hover &, &:focus, &:focus-visible, &.Mui-focusVisible": {
+                        opacity: 1,
                     },
+                    "&.Mui-focusVisible": {
+                        outline: "2px solid currentColor",
+                        outlineOffset: "1px",
+                    },
+                    "@media (hover: none)": {opacity: 1},
                 }}
             >
-                <Typography id={titleId} component="h2" variant="subtitle2" sx={{mb: 1}}>
-                    {t("hash.fullTitle")}
-                </Typography>
-                <Box
-                    component="input"
-                    ref={inputRef}
-                    className="app-version-full-value"
-                    readOnly
-                    autoFocus
-                    value={full}
-                    aria-labelledby={titleId}
-                    spellCheck={false}
-                    onFocus={(event: React.FocusEvent<HTMLInputElement>) => event.target.select()}
-                    sx={{
-                        width: "100%",
-                        minWidth: {sm: "34rem"},
-                        fontFamily: "monospace",
-                        fontSize: "0.8125rem",
-                        padding: "6px 8px",
-                        boxSizing: "border-box",
-                        userSelect: "all",
-                    }}
-                />
-                <Box
-                    sx={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: "8px",
-                        mt: 1,
-                        flexWrap: "wrap",
-                    }}
-                >
-                    <Button
-                        className="app-version-copy"
-                        variant="outlined"
-                        size="small"
-                        onClick={handleCopy}
-                    >
-                        {t("hash.copy")}
-                    </Button>
-                    <Button className="app-version-close" size="small" onClick={handleClose}>
-                        {t("hash.close")}
-                    </Button>
-                    <Box
-                        component="span"
-                        className="app-version-copy-status"
-                        role="status"
-                        aria-live="polite"
-                        aria-atomic="true"
-                        sx={{fontSize: "0.8125rem"}}
-                    >
-                        {statusText}
-                    </Box>
-                </Box>
-            </Popover>
+                <Icon fontSize="inherit" />
+            </MuiIconButton>
+            <Box
+                component="span"
+                className="app-version-copy-status"
+                role="status"
+                aria-live="polite"
+                aria-atomic="true"
+                sx={visuallyHidden}
+            >
+                {statusText}
+            </Box>
         </>
     )
 }
