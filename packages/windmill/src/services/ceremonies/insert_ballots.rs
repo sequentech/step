@@ -310,8 +310,8 @@ fn contest_ciphertexts(
     contest_encryption_policy: &ContestEncryptionPolicy,
     contest_id: &str,
 ) -> Result<Vec<Ciphertext<RistrettoCtx>>> {
-    let mut ciphertexts: Vec<Ciphertext<RistrettoCtx>> = Vec::new();
-    let mut seen: HashSet<Hash> = HashSet::new();
+    let mut ciphertexts: Vec<Ciphertext<RistrettoCtx>> = Vec::with_capacity(ballot_contents.len());
+    let mut seen: HashSet<Hash> = HashSet::with_capacity(ballot_contents.len());
     for ballot_str in ballot_contents {
         let ciphertext: Ciphertext<RistrettoCtx> =
             if ContestEncryptionPolicy::MULTIPLE_CONTESTS == *contest_encryption_policy {
