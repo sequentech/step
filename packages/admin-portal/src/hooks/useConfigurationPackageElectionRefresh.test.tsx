@@ -36,6 +36,7 @@ beforeEach(() => mockRefreshToken.mockReset().mockImplementation(() => Promise.r
 const elections = (eventId: string, ids: string[]) => ({
     sequent_backend_election: ids.map((id) => ({
         id,
+        created_at: null,
         presentation: null,
         election_event_id: eventId,
         image_document_id: null,

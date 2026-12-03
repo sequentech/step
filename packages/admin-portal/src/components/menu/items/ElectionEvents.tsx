@@ -34,6 +34,7 @@ import {
 } from "@mui/material"
 import {Menu, useGetOne, useNotify, useSidebarState} from "react-admin"
 import {TreeMenu} from "./election-events/TreeMenu"
+import {sortStableTreeOrder} from "./election-events/stableTreeOrder"
 import {faPlusCircle} from "@fortawesome/free-solid-svg-icons"
 import WebIcon from "@mui/icons-material/Web"
 import {HorizontalBox} from "../../HorizontalBox"
@@ -145,7 +146,13 @@ const ENTITY_FIELD_NAMES: Array<EntityFieldName> = [
     "candidates",
 ]
 
-type BaseType = {__typename: ResourceName; id: string; name: string; alias?: string}
+type BaseType = {
+    __typename: ResourceName
+    id: string
+    name: string
+    alias?: string
+    created_at?: string | null
+}
 
 export type CandidateType = BaseType & {
     __typename: "sequent_backend_candidate"
@@ -539,112 +546,112 @@ export default function ElectionEvents() {
     }
 
     let finalResultData = useMemo(() => {
+        // Fixed order (created_at, name, id): polling and cache merges must not reorder the menu.
+        const orderedElectionEvents = sortStableTreeOrder<ElectionEventType>(
+            cloneDeep(resultData?.electionEvents ?? []).map(transformElectionEvent)
+        )
         return {
-            electionEvents: cloneDeep(resultData?.electionEvents ?? [])?.map(
-                (electionEvent: ElectionEventType) => {
-                    const electionOrderType = electionEvent?.presentation?.elections_order
-                    const eventLanguage = configuredLanguage(electionEvent)
+            electionEvents: orderedElectionEvents.map((electionEvent: ElectionEventType) => {
+                const electionOrderType = electionEvent?.presentation?.elections_order
+                const eventLanguage = configuredLanguage(electionEvent)
 
-                    return {
-                        ...transformElectionEvent(electionEvent),
-                        ...(electionEvent.id === electionEventId
-                            ? {
-                                  active: true,
-                                  elections:
-                                      sortElectionList(
+                return {
+                    ...electionEvent,
+                    ...(electionEvent.id === electionEventId
+                        ? {
+                              active: true,
+                              elections:
+                                  sortElectionList(
+                                      sortStableTreeOrder(
                                           transformElectionsForSort(
                                               electionTreeData?.sequent_backend_election || [],
                                               eventLanguage
-                                          ),
-                                          electionOrderType
-                                      )?.map?.((e: any) => {
-                                          const contestOrderType = e?.presentation?.contests_order
-                                          const electionLanguage =
-                                              configuredLanguage(e) ?? eventLanguage
-                                          return {
-                                              ...e,
-                                              ...(e.id === electionId
-                                                  ? {
-                                                        active: true,
-                                                        contests:
-                                                            sortContestList(
-                                                                transformContestsForSort(
-                                                                    contestTreeData?.sequent_backend_contest ||
-                                                                        [],
-                                                                    electionLanguage
-                                                                ),
-                                                                contestOrderType
-                                                            )?.map?.((c: any) => {
-                                                                let orderType =
-                                                                    c.presentation?.candidates_order
-                                                                const contestLanguage =
-                                                                    configuredLanguage(c) ??
-                                                                    electionLanguage
-                                                                return {
-                                                                    ...c,
-                                                                    ...(c.id === contestId
-                                                                        ? {
-                                                                              active: true,
-                                                                              candidates:
-                                                                                  sortCandidatesInContest(
-                                                                                      transformCandidatesForSort(
-                                                                                          candidateTreeData?.sequent_backend_candidate ||
-                                                                                              [],
-                                                                                          contestLanguage
-                                                                                      ),
-                                                                                      orderType
-                                                                                  )
-                                                                                      ?.map(
-                                                                                          (
-                                                                                              ca: any
-                                                                                          ) => ({
-                                                                                              ...ca,
-                                                                                              active:
-                                                                                                  ca.id ===
-                                                                                                  candidateId,
-                                                                                          })
-                                                                                      )
-                                                                                      ?.map(
-                                                                                          (
-                                                                                              ca: any
-                                                                                          ) => ({
-                                                                                              ...ca,
-                                                                                              active:
-                                                                                                  ca.id ===
-                                                                                                  candidateId,
-                                                                                          })
-                                                                                      ) ?? [],
-                                                                          }
-                                                                        : {
-                                                                              active: false,
-                                                                              candidates:
-                                                                                  sortCandidatesInContest(
-                                                                                      transformCandidatesForSort(
-                                                                                          candidateTreeData?.sequent_backend_candidate ||
-                                                                                              [],
-                                                                                          contestLanguage
-                                                                                      ),
-                                                                                      orderType
-                                                                                  )?.map(
+                                          )
+                                      ),
+                                      electionOrderType
+                                  )?.map?.((e: any) => {
+                                      const contestOrderType = e?.presentation?.contests_order
+                                      const electionLanguage =
+                                          configuredLanguage(e) ?? eventLanguage
+                                      return {
+                                          ...e,
+                                          ...(e.id === electionId
+                                              ? {
+                                                    active: true,
+                                                    contests:
+                                                        sortContestList(
+                                                            transformContestsForSort(
+                                                                contestTreeData?.sequent_backend_contest ||
+                                                                    [],
+                                                                electionLanguage
+                                                            ),
+                                                            contestOrderType
+                                                        )?.map?.((c: any) => {
+                                                            let orderType =
+                                                                c.presentation?.candidates_order
+                                                            const contestLanguage =
+                                                                configuredLanguage(c) ??
+                                                                electionLanguage
+                                                            return {
+                                                                ...c,
+                                                                ...(c.id === contestId
+                                                                    ? {
+                                                                          active: true,
+                                                                          candidates:
+                                                                              sortCandidatesInContest(
+                                                                                  transformCandidatesForSort(
+                                                                                      candidateTreeData?.sequent_backend_candidate ||
+                                                                                          [],
+                                                                                      contestLanguage
+                                                                                  ),
+                                                                                  orderType
+                                                                              )
+                                                                                  ?.map(
                                                                                       (
                                                                                           ca: any
                                                                                       ) => ({
                                                                                           ...ca,
-                                                                                          active: false,
+                                                                                          active:
+                                                                                              ca.id ===
+                                                                                              candidateId,
+                                                                                      })
+                                                                                  )
+                                                                                  ?.map(
+                                                                                      (
+                                                                                          ca: any
+                                                                                      ) => ({
+                                                                                          ...ca,
+                                                                                          active:
+                                                                                              ca.id ===
+                                                                                              candidateId,
                                                                                       })
                                                                                   ) ?? [],
-                                                                          }),
-                                                                }
-                                                            }) ?? [],
-                                                    }
-                                                  : {active: false, contests: []}),
-                                          }
-                                      }) || [],
-                              }
-                            : {active: false, elections: []}),
-                    }
+                                                                      }
+                                                                    : {
+                                                                          active: false,
+                                                                          candidates:
+                                                                              sortCandidatesInContest(
+                                                                                  transformCandidatesForSort(
+                                                                                      candidateTreeData?.sequent_backend_candidate ||
+                                                                                          [],
+                                                                                      contestLanguage
+                                                                                  ),
+                                                                                  orderType
+                                                                              )?.map((ca: any) => ({
+                                                                                  ...ca,
+                                                                                  active: false,
+                                                                              })) ?? [],
+                                                                      }),
+                                                            }
+                                                        }) ?? [],
+                                                }
+                                              : {active: false, contests: []}),
+                                      }
+                                  }) || [],
+                          }
+                        : {active: false, elections: []}),
                 }
-            ),
+            }),
         }
     }, [
         electionEventId,
