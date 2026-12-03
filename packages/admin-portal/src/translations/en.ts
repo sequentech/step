@@ -5061,7 +5061,7 @@ const englishTranslation = {
                     NO_LONGER_MATCHES:
                         "{{voter}} no longer has every compared detail of this enrollment.",
                     NO_LONGER_MATCHES_unknown:
-                        "No registry voter has every compared detail of this enrollment any more.",
+                        "The current registry lookup returned no voter with every compared detail of this enrollment.",
                     ENROLLED_CHANGED:
                         "Whether {{voter}} is already enrolled changed since the rules decided.",
                     nowEnrolled: "They are already enrolled now.",

@@ -4957,7 +4957,7 @@ const spanishTranslation: TranslationType = {
                     NO_LONGER_MATCHES:
                         "{{voter}} ya no tiene todos los datos comparados de esta inscripción.",
                     NO_LONGER_MATCHES_unknown:
-                        "Ningún votante del registro tiene ya todos los datos comparados de esta inscripción.",
+                        "La consulta actual del registro no devolvió ningún votante con todos los datos comparados de esta inscripción.",
                     ENROLLED_CHANGED:
                         "Si {{voter}} ya está inscrito ha cambiado desde que decidieron las reglas.",
                     nowEnrolled: "Ahora ya está inscrito.",

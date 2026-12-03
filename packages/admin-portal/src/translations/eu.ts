@@ -4546,7 +4546,7 @@ const basqueTranslation: TranslationType = {
                     NO_LONGER_MATCHES:
                         "{{voter}} bozkatzaileak ez ditu jada izen-emate honen alderatutako datu guztiak.",
                     NO_LONGER_MATCHES_unknown:
-                        "Erregistroko bozkatzaile batek ere ez ditu jada izen-emate honen alderatutako datu guztiak.",
+                        "Erregistroko uneko bilaketak ez du itzuli izen-emate honen alderatutako datu guztiak dituen bozkatzailerik.",
                     ENROLLED_CHANGED:
                         "{{voter}} dagoeneko izena emanda dagoen ala ez aldatu egin da arauek erabaki zutenetik.",
                     nowEnrolled: "Orain dagoeneko izena emanda dago.",

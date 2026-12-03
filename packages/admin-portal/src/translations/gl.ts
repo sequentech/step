@@ -4555,7 +4555,7 @@ const galegoTranslation: TranslationType = {
                     NO_LONGER_MATCHES:
                         "{{voter}} xa non ten todos os datos comparados desta inscrición.",
                     NO_LONGER_MATCHES_unknown:
-                        "Ningún votante do rexistro ten xa todos os datos comparados desta inscrición.",
+                        "A consulta actual do rexistro non devolveu ningún votante con todos os datos comparados desta inscrición.",
                     ENROLLED_CHANGED:
                         "Se {{voter}} xa está inscrito cambiou desde que decidiron as regras.",
                     nowEnrolled: "Agora xa está inscrito.",

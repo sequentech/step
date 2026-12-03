@@ -4594,7 +4594,7 @@ const tagalogTranslation: TranslationType = {
                     NO_LONGER_MATCHES:
                         "Wala na kay {{voter}} ang lahat ng ikinumparang detalye ng pagpapatalang ito.",
                     NO_LONGER_MATCHES_unknown:
-                        "Wala nang botante sa talaan na may lahat ng ikinumparang detalye ng pagpapatalang ito.",
+                        "Walang ibinalik ang kasalukuyang paghahanap sa talaan na botanteng may lahat ng ikinumparang detalye ng pagpapatalang ito.",
                     ENROLLED_CHANGED:
                         "Nagbago kung nakatala na si {{voter}} mula nang magpasya ang mga panuntunan.",
                     nowEnrolled: "Nakatala na siya ngayon.",

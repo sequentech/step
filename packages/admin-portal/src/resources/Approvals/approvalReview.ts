@@ -659,6 +659,40 @@ export function registryChange(
     return null
 }
 
+export interface IClosestCandidates {
+    /** The candidates the review lists: the closest few, and the changed voter if not among them. */
+    shown: ICandidate[]
+    /** How every voter the lookup returned disagrees with the recorded comparison. */
+    change: IRegistryChange | null
+    /** Whether the voter the change names is already enrolled now. */
+    changedNowEnrolled: boolean
+}
+
+/**
+ * The registry voters a lookup returned, ranked and compared with the recorded decision.
+ * Every returned voter is compared before the list is cut to `limit`: the ranking puts
+ * voters not yet enrolled first, so near matches would otherwise hide an exact one.
+ */
+export function closestCandidates(
+    application: IApplication,
+    decision: IDecisionDetails | null,
+    voters: IRegistryVoter[],
+    comparedFields: string[],
+    unsetAttributes: string[],
+    limit: number
+): IClosestCandidates {
+    const ranked = rankCandidates(application, voters, comparedFields, unsetAttributes)
+    const change = registryChange(decision, ranked)
+    const changed = change?.voter
+        ? ranked.find((candidate) => candidate.voter.id === change.voter?.id)
+        : undefined
+    const shown = ranked.slice(0, limit)
+    if (changed && !shown.includes(changed)) {
+        shown.push(changed)
+    }
+    return {shown, change, changedNowEnrolled: changed?.alreadyEnrolled ?? false}
+}
+
 const eventSeconds = (row: ILogRow): number | null => {
     const seconds = row.statement_timestamp ?? row.created
     return typeof seconds === "number" && Number.isFinite(seconds) ? seconds : null

@@ -4576,7 +4576,7 @@ const catalanTranslation: TranslationType = {
                     NO_LONGER_MATCHES:
                         "{{voter}} ja no té totes les dades comparades d'aquesta inscripció.",
                     NO_LONGER_MATCHES_unknown:
-                        "Cap votant del registre té ja totes les dades comparades d'aquesta inscripció.",
+                        "La consulta actual del registre no ha retornat cap votant amb totes les dades comparades d'aquesta inscripció.",
                     ENROLLED_CHANGED:
                         "Si {{voter}} ja està inscrit ha canviat des que van decidir les regles.",
                     nowEnrolled: "Ara ja està inscrit.",

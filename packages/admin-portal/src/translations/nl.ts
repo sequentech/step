@@ -4572,7 +4572,7 @@ const dutchTranslation: TranslationType = {
                     NO_LONGER_MATCHES:
                         "{{voter}} heeft niet meer alle vergeleken gegevens van deze inschrijving.",
                     NO_LONGER_MATCHES_unknown:
-                        "Geen kiezer in het register heeft nog alle vergeleken gegevens van deze inschrijving.",
+                        "De huidige zoekopdracht in het register gaf geen kiezer met alle vergeleken gegevens van deze inschrijving.",
                     ENROLLED_CHANGED:
                         "Of {{voter}} al ingeschreven is, is gewijzigd sinds de regels beslisten.",
                     nowEnrolled: "Deze kiezer is nu al ingeschreven.",

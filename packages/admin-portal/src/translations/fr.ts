@@ -4599,7 +4599,7 @@ const frenchTranslation: TranslationType = {
                     NO_LONGER_MATCHES:
                         "{{voter}} n'a plus toutes les données comparées de cette inscription.",
                     NO_LONGER_MATCHES_unknown:
-                        "Aucun électeur du registre n'a plus toutes les données comparées de cette inscription.",
+                        "La recherche actuelle dans le registre n'a renvoyé aucun électeur ayant toutes les données comparées de cette inscription.",
                     ENROLLED_CHANGED:
                         "Le fait que {{voter}} soit déjà inscrit a changé depuis la décision des règles.",
                     nowEnrolled: "Il est maintenant déjà inscrit.",

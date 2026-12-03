@@ -22,6 +22,7 @@ import {
     applicantData,
     applicantName,
     candidateFilters,
+    closestCandidates,
     comparable,
     compareWithVoter,
     decidedBy,
@@ -664,6 +665,51 @@ describe("the registry now against the recorded comparison", () => {
                 rankCandidates(matched, [differing], ["firstName", "lastName"], [])
             )
         ).toEqual({change: ERegistryChange.NO_LONGER_MATCHES, voter: null})
+    })
+
+    it("compares every voter the lookup returned, not only the few shown", () => {
+        const decision = decisionDetails(passport)
+        // Five voters not yet enrolled, each one detail off, rank before the exact
+        // match, who is already enrolled.
+        const near = [1, 2, 3, 4, 5].map((n) =>
+            voter({
+                id: `near-${n}`,
+                username: `near-${n}`,
+                first_name: "Ana Maria",
+                last_name: "Reyes",
+                attributes: {dateOfBirth: [`1990-01-0${n + 1}`], embassy: ["Bangkok PCG"]},
+            })
+        )
+        const voters = [...near, edited]
+        const ranked = rankCandidates(passport, voters, FIELDS, ["email"])
+        expect(ranked.map((candidate) => candidate.voter.id).indexOf(edited.id)).toBe(5)
+        // Cut to five first, the exact match is gone.
+        expect(registryChange(decision, ranked.slice(0, 5))).toBeNull()
+
+        const compared = closestCandidates(passport, decision, voters, FIELDS, ["email"], 5)
+        expect(compared.change).toEqual({change: ERegistryChange.NOW_MATCHES, voter: edited})
+        expect(compared.changedNowEnrolled).toBe(true)
+        // The voter the change names is listed with the five closest.
+        expect(compared.shown.map((candidate) => candidate.voter.id)).toEqual([
+            "near-1",
+            "near-2",
+            "near-3",
+            "near-4",
+            "near-5",
+            edited.id,
+        ])
+        // Without a change, only the closest five are listed.
+        const unchanged = closestCandidates(passport, decision, near, FIELDS, ["email"], 5)
+        expect(unchanged.change).toBeNull()
+        expect(unchanged.shown).toHaveLength(5)
+    })
+
+    it("claims no exact match only for what the current lookup returned", () => {
+        expect(
+            t("approvalsScreen.review.registryChanged.NO_LONGER_MATCHES", {context: "unknown"})
+        ).toBe(
+            "The current registry lookup returned no voter with every compared detail of this enrollment."
+        )
     })
 
     it("names why a voter is already enrolled", () => {

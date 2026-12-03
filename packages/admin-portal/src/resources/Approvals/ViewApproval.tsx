@@ -77,6 +77,7 @@ import {
     applicantData,
     applicantName,
     candidateFilters,
+    closestCandidates,
     decidedBy,
     decisionDetails,
     differenceText,
@@ -90,7 +91,6 @@ import {
     listAnnotation,
     rankCandidates,
     recordedOutcome,
-    registryChange,
     searchFilters,
     sentToPersonByPolicy,
     voterEdit,
@@ -404,19 +404,28 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
                   CANDIDATES_SHOWN
               )
             : []
-    const closest = useMemo(
-        () => rank(closestLookup.data),
-        [task, closestLookup.data, comparedFields, unsetAttributes]
+    // What the registry says now, against what the rules saw when they decided: every
+    // voter the lookup returned is compared before the list is cut to the few shown.
+    const closestCompared = useMemo(
+        () =>
+            task
+                ? closestCandidates(
+                      task,
+                      decision,
+                      closestLookup.data ?? [],
+                      comparedFields,
+                      unsetAttributes,
+                      CANDIDATES_SHOWN
+                  )
+                : null,
+        [task, decision, closestLookup.data, comparedFields, unsetAttributes]
     )
+    const closest = closestCompared?.shown ?? []
     const candidates = useMemo(
         () => (lookedUp ? rank(searchLookup.data) : closest),
         [lookedUp, searchLookup.data, closest]
     )
-    // What the registry says now, against what the rules saw when they decided.
-    const change = useMemo(
-        () => (closestLookup.isSuccess ? registryChange(decision, closest) : null),
-        [closestLookup.isSuccess, decision, closest]
-    )
+    const change = closestLookup.isSuccess ? (closestCompared?.change ?? null) : null
     const changedVoterId = change?.voter?.id ?? ""
     const {canReadLogs} = useLogsPermissions()
     const {data: editLog} = useGetList<ILogRow>(
@@ -543,10 +552,7 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
             .join("; ")
     }
     const changedVoter = change?.voter ?? null
-    const changedNowEnrolled = changedVoter
-        ? (closest.find((candidate) => candidate.voter.id === changedVoter.id)?.alreadyEnrolled ??
-          false)
-        : false
+    const changedNowEnrolled = closestCompared?.changedNowEnrolled ?? false
     const changeText = change
         ? t(`approvalsScreen.review.registryChanged.${change.change}`, {
               voter: changedVoter ? voterNameAndUsername(changedVoter) : "",
