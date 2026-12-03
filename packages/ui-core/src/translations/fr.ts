@@ -193,6 +193,13 @@ const frenchTranslation: TranslationType = {
         },
         hash: {
             header: "Hash:",
+            showFull: "Afficher le hash complet",
+            fullTitle: "Hash de build complet",
+            copy: "Copier le hash",
+            copied: "Hash copié",
+            copyUnavailable:
+                "La copie n’est pas disponible ici. Le hash est sélectionné : copiez-le avec le clavier.",
+            close: "Fermer",
         },
         logout: {
             buttonText: "Fermer la session",

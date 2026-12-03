@@ -191,6 +191,13 @@ const tagalogTranslation: TranslationType = {
         },
         hash: {
             header: "Hash:",
+            showFull: "Ipakita ang buong hash",
+            fullTitle: "Buong build hash",
+            copy: "Kopyahin ang hash",
+            copied: "Nakopya ang hash",
+            copyUnavailable:
+                "Hindi available ang pagkopya rito. Naka-select ang hash: kopyahin ito gamit ang keyboard.",
+            close: "Isara",
         },
         logout: {
             buttonText: "Mag-logout",

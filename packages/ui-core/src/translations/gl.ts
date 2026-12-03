@@ -191,6 +191,13 @@ const galegoTranslation: TranslationType = {
         },
         hash: {
             header: "Hash:",
+            showFull: "Amosar o hash completo",
+            fullTitle: "Hash de compilación completo",
+            copy: "Copiar o hash",
+            copied: "Hash copiado",
+            copyUnavailable:
+                "Non se pode copiar aquí. O hash está seleccionado: cópieo co teclado.",
+            close: "Pechar",
         },
         logout: {
             buttonText: "Pechar sesión",

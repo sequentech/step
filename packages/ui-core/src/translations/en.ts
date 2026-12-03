@@ -191,6 +191,13 @@ const englishTranslation = {
         },
         hash: {
             header: "Hash:",
+            showFull: "Show full hash",
+            fullTitle: "Full build hash",
+            copy: "Copy hash",
+            copied: "Hash copied",
+            copyUnavailable:
+                "Copying is not available here. The hash is selected: copy it with your keyboard.",
+            close: "Close",
         },
         logout: {
             buttonText: "Logout",
