@@ -8,7 +8,11 @@ import {cleanup, render, screen} from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import "@testing-library/jest-dom"
 import {ThemeProvider} from "@mui/material/styles"
-import Version, {BUILD_HASH_PREFIX_LENGTH} from "./Version"
+import Version, {
+    BUILD_HASH_COPY_SIZE_PX,
+    BUILD_HASH_COPY_SLOT_PX,
+    BUILD_HASH_PREFIX_LENGTH,
+} from "./Version"
 import theme from "../../services/theme"
 
 jest.mock("react-i18next", () => ({useTranslation: () => ({t: (key: string) => key})}))
@@ -52,6 +56,52 @@ describe("Version", () => {
         })
         // The Copy control sits outside the selectable hash text.
         expect(value.querySelector("button")).toBeNull()
+    })
+
+    it("puts the Copy icon inside the same hash box, at its right, in a reserved slot", () => {
+        const {container} = renderDigest()
+        const value = container.querySelector(".app-version-value") as HTMLElement
+        const copy = screen.getByRole("button", {name: "hash.copy"})
+        const box = value.parentElement as HTMLElement
+
+        expect(box).toHaveClass("app-version-hash-box")
+        expect(copy.parentElement).toBe(box)
+        expect(box.contains(value)).toBe(true)
+        // Text first, icon after it (to its right), never inside the text.
+        expect(value.compareDocumentPosition(copy) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        expect(value.contains(copy)).toBe(false)
+
+        // The icon is taken out of flow and pinned to the box's right edge,
+        // inside a right padding at least as wide as itself: no overlap with
+        // the text and no text movement when the icon appears.
+        expect(BUILD_HASH_COPY_SLOT_PX).toBeGreaterThanOrEqual(BUILD_HASH_COPY_SIZE_PX)
+        expect(box).toHaveStyle({
+            position: "relative",
+            paddingRight: `${BUILD_HASH_COPY_SLOT_PX}px`,
+        })
+        expect(copy).toHaveStyle({
+            position: "absolute",
+            right: "2px",
+            width: `${BUILD_HASH_COPY_SIZE_PX}px`,
+        })
+        expect(2 + BUILD_HASH_COPY_SIZE_PX).toBeLessThanOrEqual(BUILD_HASH_COPY_SLOT_PX)
+    })
+
+    it("sizes the monospace text to the first 10 characters plus the CSS ellipsis", () => {
+        expect(BUILD_HASH_PREFIX_LENGTH).toBe(10)
+        const {container} = renderDigest()
+        const value = container.querySelector(".app-version-value") as HTMLElement
+        expect(value).toHaveStyle({
+            fontFamily: "monospace",
+            width: "11ch",
+            minWidth: "11ch",
+            maxWidth: "11ch",
+            overflow: "hidden",
+            whiteSpace: "nowrap",
+            textOverflow: "ellipsis",
+        })
+        // Sizing is CSS only; the DOM keeps the exact full digest.
+        expect(value.textContent).toBe(DIGEST)
     })
 
     it("selecting the whole hash text yields every character", () => {
@@ -113,7 +163,7 @@ describe("Version", () => {
         expect(window.getSelection()!.toString()).toBe(DIGEST)
     })
 
-    it.each(["-", "dev", "abc1234", "0123456789ab"])(
+    it.each(["-", "dev", "abc1234", "0123456789"])(
         "renders short hash %p as static text with no Copy control",
         (hash) => {
             const {container} = renderVersion({

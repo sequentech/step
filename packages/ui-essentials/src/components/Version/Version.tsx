@@ -11,11 +11,21 @@ import {copyBallotHash, CopyBallotHashStatus} from "../BallotHash/BallotHash"
 import {styled} from "@mui/material/styles"
 
 /**
- * Approximate visible width, in characters, of a long release build hash in
- * the portal header. The hash itself is never shortened in the DOM: CSS clips
- * it with an ellipsis at about this width.
+ * Number of leading characters of a long release build hash shown in the
+ * portal header before the CSS ellipsis. The hash itself is never shortened in
+ * the DOM: a monospace span sized to this many characters plus one for the
+ * ellipsis is clipped by CSS.
  */
-export const BUILD_HASH_PREFIX_LENGTH = 12
+export const BUILD_HASH_PREFIX_LENGTH = 10
+
+/** Width and height of the Copy icon button inside the hash box. */
+export const BUILD_HASH_COPY_SIZE_PX = 28
+
+/**
+ * Space reserved at the right of the hash box for the Copy icon, so the icon
+ * never overlaps the text and showing it never moves the text.
+ */
+export const BUILD_HASH_COPY_SLOT_PX = BUILD_HASH_COPY_SIZE_PX + 4
 
 interface VersionProps {
     header?: string
@@ -58,6 +68,8 @@ const Version: React.FC<VersionProps> = ({version, header, maxLength}) => {
     const full = version["main"] ?? ""
     const truncated = maxLength !== undefined && full.length > maxLength
     const valueRef = React.useRef<HTMLSpanElement | null>(null)
+    // N characters plus one for the CSS ellipsis.
+    const textWidth = `${(maxLength ?? 0) + 1}ch`
 
     return (
         <StyledVersion
@@ -83,39 +95,65 @@ const Version: React.FC<VersionProps> = ({version, header, maxLength}) => {
                 >
                     {t(header ?? "version.header")}
                 </Box>
-                <Box
-                    className="app-version-value"
-                    component="span"
-                    ref={valueRef}
-                    sx={
-                        truncated
-                            ? {
-                                  display: "block",
-                                  flex: "0 1 auto",
-                                  minWidth: 0,
-                                  maxWidth: `${(maxLength ?? 0) + 1}ch`,
-                                  overflow: "hidden",
-                                  whiteSpace: "nowrap",
-                                  textOverflow: "ellipsis",
-                                  // The "button" variant may uppercase; keep the
-                                  // hash's exact case so native copy matches it.
-                                  textTransform: "none",
-                                  userSelect: "text",
-                              }
-                            : undefined
-                    }
-                >
-                    {full}
-                </Box>
-                {truncated ? <CopyFullValue full={full} valueRef={valueRef} /> : null}
+                {truncated ? (
+                    // One hash box: the clipped text, then a reserved slot at
+                    // its right where the Copy icon sits without overlapping.
+                    <Box
+                        className="app-version-hash-box"
+                        component="span"
+                        sx={{
+                            position: "relative",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            flex: "0 0 auto",
+                            boxSizing: "border-box",
+                            minHeight: `${BUILD_HASH_COPY_SIZE_PX}px`,
+                            paddingLeft: "6px",
+                            paddingRight: `${BUILD_HASH_COPY_SLOT_PX}px`,
+                            borderRadius: "4px",
+                            backgroundColor: "rgba(255, 255, 255, 0.5)",
+                        }}
+                    >
+                        <Box
+                            className="app-version-value"
+                            component="span"
+                            ref={valueRef}
+                            sx={{
+                                display: "block",
+                                flex: "0 0 auto",
+                                // Monospace so 1ch is one hash character: the
+                                // first N characters plus the ellipsis fit.
+                                fontFamily: "monospace",
+                                width: textWidth,
+                                minWidth: textWidth,
+                                maxWidth: textWidth,
+                                overflow: "hidden",
+                                whiteSpace: "nowrap",
+                                textOverflow: "ellipsis",
+                                // The "button" variant may uppercase; keep the
+                                // hash's exact case so native copy matches it.
+                                textTransform: "none",
+                                userSelect: "text",
+                            }}
+                        >
+                            {full}
+                        </Box>
+                        <CopyFullValue full={full} valueRef={valueRef} />
+                    </Box>
+                ) : (
+                    <Box className="app-version-value" component="span">
+                        {full}
+                    </Box>
+                )}
             </Box>
         </StyledVersion>
     )
 }
 
 /**
- * Named, keyboard-operable icon button, outside the selectable hash text, that
- * copies the exact full value. It is shown on hover and keyboard focus, and
+ * Named, keyboard-operable icon button, inside the hash box in a reserved slot
+ * at its right (outside the selectable hash text), that copies the exact full
+ * value. It is shown on hover and keyboard focus, and
  * always on touch (no-hover) devices. If the clipboard is unavailable the hash
  * text is selected so it can be copied by hand.
  */
@@ -170,10 +208,13 @@ const CopyFullValue: React.FC<{
                 onClick={handleCopy}
                 sx={{
                     "color": "inherit",
-                    "flex": "0 0 auto",
-                    "minWidth": "32px",
-                    "minHeight": "32px",
-                    "margin": "-4px -6px -4px 2px",
+                    "position": "absolute",
+                    "top": "50%",
+                    "right": "2px",
+                    "transform": "translateY(-50%)",
+                    "width": `${BUILD_HASH_COPY_SIZE_PX}px`,
+                    "height": `${BUILD_HASH_COPY_SIZE_PX}px`,
+                    "padding": 0,
                     "userSelect": "none",
                     "opacity": copyStatus === CopyBallotHashStatus.Idle ? 0 : 1,
                     "transition": "opacity 120ms",
