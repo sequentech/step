@@ -461,6 +461,7 @@ const englishTranslation = {
             },
             edit: {
                 general: "General",
+                permissionLabel: "Permission Label",
                 dates: "Dates",
                 customUrls: "Custom URLs Prefix",
                 votingPeriod: "Voting Period",
@@ -568,6 +569,18 @@ const englishTranslation = {
                 materialTitle: "Title",
                 materialSubTitle: "Subtitle",
                 logoUrl: "Logo URL",
+                faviconUrl: "Browser tab icon URL",
+                pageTitle: "Browser tab title",
+                faviconUrlInvalid: "Use an http or https address, or a path on the voting portal.",
+                platformBrandingPolicy: {
+                    policyLabel: "Platform branding",
+                    helperText:
+                        "Applies to the voting portal: the platform's logo and tab icon where the event sets none, the “powered by” footer and the version label. Changes reach the voting portal with the next publication.",
+                    options: {
+                        show: "Show",
+                        hide: "Hide",
+                    },
+                },
                 userVerification:
                     "You can introduce a custom template that will be used to manually verify the voters",
                 redirectFinishUrl: "Redirect Finish URL",

@@ -2,7 +2,9 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use crate::services::authorization::authorize;
+use crate::services::authorization::{
+    authorize, authorize_election_event_access,
+};
 use anyhow::Result;
 use rocket::http::Status;
 use rocket::serde::json::Json;
@@ -20,6 +22,7 @@ use windmill::types::tasks::ETasksExecution;
 pub struct PreparePublPreviewInput {
     election_event_id: String,
     ballot_publication_id: String,
+    area_id: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -46,6 +49,12 @@ pub async fn prepare_ballot_publication_preview(
         Some(claims.hasura_claims.tenant_id.clone()),
         vec![Permissions::DOCUMENT_UPLOAD],
     )?;
+    authorize_election_event_access(
+        &claims,
+        &claims.hasura_claims.tenant_id,
+        &body.election_event_id,
+    )
+    .await?;
 
     let document_id = Uuid::new_v4().to_string();
     let ballot_publication_id = body.ballot_publication_id.clone();
@@ -86,6 +95,7 @@ pub async fn prepare_ballot_publication_preview(
                 ballot_publication_id,
                 task_execution.clone(),
                 document_id.clone(),
+                body.area_id.clone(),
             ),
         )
         .await

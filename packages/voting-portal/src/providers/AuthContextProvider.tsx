@@ -27,6 +27,10 @@ export interface AuthContextValues {
      */
     isAuthenticated: boolean
     /**
+     * Whether Keycloak failed to start, so the voter can never be logged in
+     */
+    authInitFailed: boolean
+    /**
      * The id of the authenticated user
      */
     userId: string
@@ -97,6 +101,7 @@ interface UserProfile {
 const defaultAuthContextValues: AuthContextValues = {
     isAuthContextInitialized: false,
     isAuthenticated: false,
+    authInitFailed: false,
     userId: "",
     username: "",
     email: "",
@@ -146,6 +151,7 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
 
     // Create the local state in which we will keep track if a user is authenticated
     const [isAuthenticated, setAuthenticated] = useState<boolean>(false)
+    const [authInitFailed, setAuthInitFailed] = useState<boolean>(false)
 
     // Local state that will contain the users name once it is loaded
     const [userProfile, setUserProfile] = useState<UserProfile | null>(null)
@@ -340,6 +346,7 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
                 console.log("error initializing Keycloak")
                 console.log(error)
                 setAuthenticated(false)
+                setAuthInitFailed(true)
             }
         }
 
@@ -501,6 +508,7 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
             value={{
                 isAuthContextInitialized: isKeycloakInitialized,
                 isAuthenticated,
+                authInitFailed,
                 userId: userProfile?.userId ?? "",
                 username: userProfile?.username ?? "",
                 email: userProfile?.email ?? "",

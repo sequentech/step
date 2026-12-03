@@ -26,7 +26,7 @@ jobs:
           - service: immu-board
           - service: immudb-rs
           - service: sequent-core
-            extra: --features keycloak,default_features,areas,signatures
+            extra: --features keycloak,default_features,areas,signatures,log
           - service: step-cli
           - service: velvet
           - service: wrap-map-err
@@ -143,6 +143,13 @@ jobs:
           cargo test
           services::users::tests::election_scoped_voters_are_authorized_by_external_id_or_id
           -- --ignored --exact
+        working-directory: packages/windmill
+
+      - name: Run PostgreSQL-backed ballot style inserts
+        run: >-
+          cargo test
+          postgres::ballot_style::tests
+          -- --ignored
         working-directory: packages/windmill
 
   # ===========================================================================
