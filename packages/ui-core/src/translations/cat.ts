@@ -1069,9 +1069,17 @@ const catalanTranslation: TranslationType = {
                         lead: "Sense còpies",
                         text: "Sense còpies — l'informe {{report}} està configurat per no imprimir cap còpia. Indiqueu-ne almenys una.",
                     },
+                    "template-type-mismatch": {
+                        lead: "Plantilla d'un altre tipus",
+                        text: "Plantilla d'un altre tipus — l'informe {{report}} fa servir la plantilla «{{template}}», que és una plantilla de tipus {{template_type}}.",
+                    },
                     "unknown-election": {
                         lead: "Elecció desconeguda",
                         text: "Elecció desconeguda — l'informe {{report}} tracta de l'elecció «{{election}}», que aquest pla no té.",
+                    },
+                    "unknown-template": {
+                        lead: "Plantilla desconeguda",
+                        text: "Plantilla desconeguda — l'informe {{report}} fa servir la plantilla «{{template}}», que el full Templates del llibre no té.",
                     },
                     "unsupported-format": {
                         lead: "Format no disponible",
