@@ -18,7 +18,7 @@ import {
 } from "./ApprovalMatrixTest"
 import {EIdentityMethod, ITestEnrollment, humanizeField} from "./approvalMatrix"
 import {EMatrixEntry, recordedDecision, sampleEnrollment} from "./approvalExample"
-import {IApplication} from "./approvalReview"
+import {IApplication, sentToPersonByPolicy} from "./approvalReview"
 
 const {ACCEPTED, PENDING} = IApplicationsStatus
 const COMPARED = ["firstName", "middleName", "lastName", "dateOfBirth", "embassy"]
@@ -99,6 +99,7 @@ function setUp({application, applied, evaluation = decided(3, ACCEPTED)}: Setup 
                 .join(""),
             status: application.status,
             recorded,
+            policyOverride: sentToPersonByPolicy(application),
             onBack: jest.fn(),
         },
         comparedFields: COMPARED,
@@ -353,6 +354,56 @@ describe("opened from an enrollment", () => {
         expect(line.parentElement).toHaveTextContent(
             "Several registry voters fit. Its status is now Approved."
         )
+    })
+
+    const rejectedNoVoter = (reason: string, policy?: string): IApplication => {
+        const application = carol({
+            rule: null,
+            decision: "REJECTED",
+            reason,
+            inputs: {
+                identity: "VERIFIED",
+                voter_found: false,
+                already_enrolled: false,
+                valid_id: null,
+                fields: {},
+            },
+            candidates: 0,
+        })
+        return policy
+            ? {
+                  ...application,
+                  annotations: {
+                      ...(application.annotations as Record<string, unknown>),
+                      "no-matching-voter-policy": policy,
+                  },
+              }
+            : application
+    }
+    const POLICY_TEXT =
+        "The rules rejected it; this event's policy sends enrollments with no matching voter " +
+        "to a person."
+
+    it("says that the event's policy sent a rejected enrollment to a person", () => {
+        // As Windmill stores it: a NO_VOTER rejection under a PENDING_APPROVAL policy.
+        setUp({application: rejectedNoVoter("NO_VOTER", "PENDING_APPROVAL")})
+        const line = screen.getByText(/^Last rule of version 1 · Reject\./)
+        expect(line.parentElement).toHaveTextContent(
+            `Its status is now Needs review. ${POLICY_TEXT}`
+        )
+        expect(summary()["Already enrolled"]).toBe("No · as recorded at enrollment")
+    })
+
+    it.each([
+        ["no stored policy", "NO_VOTER", undefined],
+        ["a REJECT policy", "NO_VOTER", "REJECT"],
+        ["another reason", "IDENTITY_NOT_VERIFIED", "PENDING_APPROVAL"],
+        ["the voter-facing reason text", "no-matching-voter", "PENDING_APPROVAL"],
+    ])("claims no policy override for a pending rejection with %s", (_, reason, policy) => {
+        setUp({application: rejectedNoVoter(reason, policy)})
+        const line = screen.getByText(/^Last rule of version 1 · Reject\./)
+        expect(line.parentElement).toHaveTextContent("Its status is now Needs review.")
+        expect(line.parentElement).not.toHaveTextContent(POLICY_TEXT)
     })
 })
 
