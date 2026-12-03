@@ -3,24 +3,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import React from "react"
 import type {StoryObj} from "@storybook/react-vite"
-import {expect, fn, userEvent, waitFor, within} from "storybook/test"
+import {expect, userEvent, waitFor, within} from "storybook/test"
 import {AdminStoryProvider, graphqlBoundary, TENANT_ID} from "@/__stories__/AdminStoryProvider"
 import type {WidgetMeta} from "@/__stories__/widgetStory"
 import {IPermissions} from "@/types/keycloak"
-import {PENDING_RESET_KEY, TenantResetCard, type TenantResetPreview} from "./TenantResetCard"
+import {TenantResetCard, type TenantResetPreview} from "./TenantResetCard"
 
 enum EResetStory {
     READY = "READY",
     BALLOTS = "BALLOTS",
     UNFINISHED = "UNFINISHED",
-    TENANTS = "TENANTS",
 }
 
 interface Scenario {
     preview: EResetStory
-    /** The admin signed in with Gold less than a minute ago. */
-    gold: boolean
-    reauthWithGold: (url: string, forceFresh?: boolean) => Promise<void>
 }
 
 const preview = (over: Partial<TenantResetPreview> = {}): TenantResetPreview => ({
@@ -35,6 +31,7 @@ const preview = (over: Partial<TenantResetPreview> = {}): TenantResetPreview => 
     refusals: [],
     erase_ballots_phrase: "ERASE BALLOTS",
     slug: "acme",
+    fresh_login_required: false,
     ...over,
 })
 
@@ -45,43 +42,13 @@ const PREVIEWS: Record<EResetStory, TenantResetPreview> = {
         refusals: [{kind: "ballots", cast: 12, sealed: 0, overridable: true}],
     }),
     [EResetStory.UNFINISHED]: preview({resetting: true}),
-    [EResetStory.TENANTS]: preview({
-        other_tenants: [
-            {
-                id: "44444444-4444-4444-8444-444444444444",
-                slug: "embassy-tokyo",
-                election_events: [{id: "55555555-5555-4555-8555-555555555555", name: "Tokyo"}],
-                rows: 120,
-                cast_ballots: 0,
-                sealed_ballots: 0,
-                refusals: [],
-            },
-            {
-                id: "66666666-6666-4666-8666-666666666666",
-                slug: "embassy-seoul",
-                election_events: [{id: "77777777-7777-4777-8777-777777777777", name: "Seoul"}],
-                rows: 90,
-                cast_ballots: 0,
-                sealed_ballots: 0,
-                refusals: [
-                    {
-                        kind: "voting_open",
-                        election_event_id: "77777777-7777-4777-8777-777777777777",
-                    },
-                ],
-            },
-        ],
-    }),
 }
 
 const meta = {
     title: "Admin/Settings/TenantResetCard",
     component: TenantResetCard,
-    args: {preview: EResetStory.READY, gold: true, reauthWithGold: fn(async () => {})},
-    argTypes: {
-        preview: {control: "inline-radio", options: Object.values(EResetStory)},
-        reauthWithGold: {table: {disable: true}},
-    },
+    args: {preview: EResetStory.READY},
+    argTypes: {preview: {control: "inline-radio", options: Object.values(EResetStory)}},
     render: (args) => (
         <AdminStoryProvider
             boundary={graphqlBoundary({
@@ -90,7 +57,6 @@ const meta = {
                 }),
             })}
             roles={[IPermissions.TENANT_RESET]}
-            auth={{isGoldUser: () => args.gold, reauthWithGold: args.reauthWithGold}}
         >
             <TenantResetCard tenantId={TENANT_ID} />
         </AdminStoryProvider>
@@ -121,26 +87,6 @@ export const Ready: Story = {
     },
 }
 
-export const VerifyWithGold: Story = {
-    parameters: {widgets: ["TenantResetCardFor"]},
-    args: {gold: false},
-    play: async ({canvasElement, args}) => {
-        const dialog = await openDialog(canvasElement, "Reset tenant…")
-        await expect(
-            await dialog.findByText(/Resetting asks you to verify with Gold/)
-        ).toBeInTheDocument()
-        await userEvent.type(dialog.getByRole("textbox", {name: "Type acme to confirm"}), "acme")
-        await userEvent.click(dialog.getByRole("button", {name: "Verify with Gold and reset"}))
-        await waitFor(() => expect(args.reauthWithGold).toHaveBeenCalledOnce())
-        await expect(args.reauthWithGold).toHaveBeenCalledWith(
-            expect.stringContaining("tabId=configuration-package"),
-            true
-        )
-        // The confirmation waits for the Gold return; no later story may find it.
-        window.sessionStorage.removeItem(PENDING_RESET_KEY)
-    },
-}
-
 export const BallotsToErase: Story = {
     parameters: {widgets: ["TenantResetCardFor"]},
     args: {preview: EResetStory.BALLOTS},
@@ -164,29 +110,5 @@ export const Unfinished: Story = {
         const canvas = within(canvasElement)
         await expect(await canvas.findByTestId("tenant-reset-unfinished")).toBeVisible()
         await expect(canvas.getByRole("button", {name: "Finish the reset…"})).toBeVisible()
-    },
-}
-
-export const AdministrationTenant: Story = {
-    parameters: {widgets: ["TenantResetCardFor"]},
-    args: {preview: EResetStory.TENANTS},
-    play: async ({canvasElement}) => {
-        const dialog = await openDialog(canvasElement, "Reset tenant…")
-        const listed = await dialog.findByTestId("tenant-reset-other-tenants")
-        await waitFor(() => expect(listed).toBeVisible())
-        await expect(listed).toHaveTextContent(/Delete embassy-tokyo: 1 election event/)
-        await expect(listed).toHaveTextContent(/Can't be deleted now: Voting is open in Seoul/)
-        // Keeping the other tenants needs nothing more.
-        await userEvent.type(dialog.getByRole("textbox", {name: "Type acme to confirm"}), "acme")
-        const confirm = dialog.getByRole("button", {name: "Reset tenant"})
-        await expect(confirm).toBeEnabled()
-        // Deleting one takes its slug too.
-        await userEvent.click(dialog.getByRole("checkbox", {name: /Delete embassy-tokyo/}))
-        await expect(confirm).toBeDisabled()
-        await userEvent.type(
-            dialog.getByRole("textbox", {name: "Type embassy-tokyo to delete this tenant"}),
-            "embassy-tokyo"
-        )
-        await expect(confirm).toBeEnabled()
     },
 }

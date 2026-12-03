@@ -19,9 +19,10 @@
 
 use std::collections::BTreeSet;
 
-/// The suffix that marks a TEST election's own label: `<LABEL>-TEST` is the
-/// TEST election of the Post labelled `<LABEL>`. TEST elections may also
-/// reuse the official `<LABEL>`.
+/// The suffix of the legacy TEST label: `<LABEL>-TEST` is the TEST election
+/// of the Post labelled `<LABEL>`. Since meta#15602 a TEST election carries
+/// the Post's own `<LABEL>` (the package check refuses anything else); the
+/// suffix is still read so data imported before keeps its Post.
 pub const TEST_LABEL_SUFFIX: &str = "-TEST";
 
 /// The Post a permission label names: the label without

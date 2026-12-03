@@ -79,8 +79,8 @@ const tagalogTranslation: TranslationType = {
                     "Ibinabalik ng reset ang tenant na ito sa dati nitong kalagayan bago ang unang configuration package nito: binubura ang mga election event, botante, na-import na setting, staff account at mga file na ginagamit nila, para muling ma-import ang package at ang roster nito. Pinapanatili ang sariling log ng tenant at ang tala ng reset na ito.",
                 unfinished:
                     "Hindi natapos ang isang reset ng tenant na ito. Hindi tumatanggap ng pagbabago ang tenant hangga't hindi ito natatapos: patakbuhin muli ang reset para tapusin ito.",
-                noBaseline:
-                    "Walang naitalang kalagayan bago ang import para sa tenant na ito: na-import ang unang configuration package bago pa nagkaroon ng reset, o mayroon na itong election event noon. Ibinabalik ito ng reset sa kalagayan ng isang bagong gawang tenant.",
+                noBaselineHint:
+                    "Magagamit ang reset para sa mga tenant na walang election event nang i-upload ang unang configuration package, pagkatapos maidagdag ang feature na ito.",
                 open: "I-reset ang tenant…",
                 finish: "Tapusin ang reset…",
                 dialogTitle: "I-reset ang tenant",
@@ -98,22 +98,10 @@ const tagalogTranslation: TranslationType = {
                 willDelete:
                     "Buburahin nito ang {{events}} election event at {{rows}} naka-imbak na record, kasama ang kanilang mga botante, balota, log, file at sign-in realm. Hindi na ito maibabalik.",
                 keeps: "Pinapanatili: ang tenant mismo, ang sarili nitong log, ang signing setup nito at ang mga staff account at setting na mayroon ito bago ang unang configuration package.",
-                keepsNewTenant:
-                    "Pinapanatili: ang tenant mismo, ang sarili nitong log, ang signing setup nito at ang mga staff account na nagawa bago ang unang configuration package. Bumabalik sa mga setting ng bagong tenant ang mga setting, branding, sign-in group at teksto nito.",
-                gold: "Para mag-reset, kailangan mong mag-verify gamit ang Gold: kumpirmahin gamit ang iyong second factor (code ng authenticator app o passkey). Pagbalik mo, magsisimula ang reset kung pinapayagan pa ito.",
-                goldIncomplete:
-                    "Hindi natapos ang Gold verification, kaya walang na-reset. Mag-verify muli gamit ang Gold para mag-reset.",
-                confirmWithGold: "Mag-verify gamit ang Gold at mag-reset",
+                freshLogin: "Mag-sign in muli para kumpirmahing ikaw ito bago mag-reset.",
+                signIn: "Mag-sign in muli",
                 erasePhrase:
                     "May mga balotang naihulog o na-seal. Para burahin din ang mga ito, i-type ang {{phrase}}",
-                otherTenants:
-                    "Ito ang administration tenant. Mananatili ang iba pang tenant kung ano sila at patuloy silang gagana. Para burahin ang ilan sa kanila kasabay ng reset na ito, kasama ang lahat ng laman nila, lagyan sila ng tsek:",
-                deleteTenant:
-                    "Burahin ang {{slug}}: {{events}} election event, {{rows}} naka-save na record",
-                tenantRefusals: "Hindi ito mabubura ngayon: {{reasons}}",
-                deletesTenants:
-                    "Buburahin din ng reset ang {{count}} tenant, kasama ang lahat ng laman nito. Hindi na ito maibabalik.",
-                deleteTenantLabel: "I-type ang {{slug}} para burahin ang tenant na ito",
                 confirmLabel: "I-type ang {{slug}} para kumpirmahin",
                 confirm: "I-reset ang tenant",
                 cancel: "Kanselahin",
@@ -121,9 +109,10 @@ const tagalogTranslation: TranslationType = {
                 noTask: "Hindi ibinalik ng server ang reset task.",
                 refusal: {
                     disabled: "Naka-off ang reset sa deployment na ito.",
-                    other_tenant: "Tenant {{tenant}}: {{reason}}",
-                    operator_provisioned:
-                        "Ini-set up ito ng operator ng deployment ({{tables}}), kaya hindi ito mabubura.",
+                    super_admin_tenant:
+                        "Hindi mare-reset ang administration tenant habang may iba pang tenant.",
+                    no_baseline:
+                        "Walang naitalang kalagayan bago ang import para sa tenant na ito: na-import ang unang configuration package bago pa nagkaroon ng reset, o mayroon na itong election event noon.",
                     nothing_to_reset: "Wala pang na-import sa tenant na ito.",
                     task_running: "Hintaying matapos ang tumatakbong task: {{name}}.",
                     voting_open: "Bukas ang botohan sa {{event}}. Isara muna ito.",
@@ -132,8 +121,6 @@ const tagalogTranslation: TranslationType = {
                         "May mga balotang naihulog ({{cast}}) o na-seal ({{sealed}}). Hindi pinapayagan ng deployment na ito na burahin ang mga ito.",
                     ballots_overridable:
                         "May mga balotang naihulog ({{cast}}) o na-seal ({{sealed}}). I-type ang parirala sa ibaba para burahin din ang mga ito.",
-                    ballots_unknown:
-                        "Hindi mabilang ngayon ang mga balota nito, kaya hindi alam kung ano ang mabubura kapag binura ito. Subukan muli mamaya.",
                 },
             },
         },

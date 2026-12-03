@@ -339,10 +339,10 @@ export const Populated: Story = {
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await expect(await canvas.findByText("Reports")).toBeVisible()
-        const participation = await reportRow(canvasElement, "Statistical Report (Participation)")
+        const participation = await reportRow(canvasElement, "Participation Report")
         await within(participation).findByText("Participation summary")
         expect(cells(participation).slice(0, 3)).toEqual([
-            "Statistical Report (Participation)",
+            "Participation Report",
             "Participation summary",
             "Council",
         ])
@@ -374,12 +374,12 @@ export const EditAReport: Story = {
         ...drawerDefects(scheduleDefects.a11y, ` ${scheduleDefects.reason}`),
     },
     play: async ({canvasElement}) => {
-        await chooseAction(canvasElement, "Statistical Report (Participation)", "Edit")
+        await chooseAction(canvasElement, "Participation Report", "Edit")
         const drawer = within(document.body).getByRole("presentation")
         await waitFor(() => expect(within(drawer).getByText("Edit Report")).toBeVisible())
         await waitFor(() =>
             expect(within(drawer).getByRole("combobox", {name: "Type"})).toHaveValue(
-                "Statistical Report (Participation)"
+                "Participation Report"
             )
         )
     },
@@ -460,7 +460,7 @@ export const PreviewAnEncryptedReport: Story = {
         },
     },
     play: async ({canvasElement}) => {
-        await chooseAction(canvasElement, "Statistical Report (Participation)", "Preview")
+        await chooseAction(canvasElement, "Participation Report", "Preview")
         const dialog = await within(document.body).findByRole("dialog", {name: "Password"})
         await waitFor(() => expect(within(dialog).getByDisplayValue(PASSWORD)).toBeVisible())
         expect(downloads).toEqual([
@@ -544,7 +544,7 @@ const needsText = (n: number) => i18n.t("signing.results.needs", {n})
 
 /** Generates the participation report of its Post, to be signed. */
 async function generateParticipation(canvasElement: HTMLElement) {
-    await chooseAction(canvasElement, "Statistical Report (Participation)", "Generate")
+    await chooseAction(canvasElement, "Participation Report", "Generate")
     const dialog = await within(document.body).findByRole("dialog")
     await waitFor(() => expect(dialog).toBeVisible())
     await expect(
@@ -577,7 +577,7 @@ export const SignaturesColumnSaysWhatEachReportNeeds: Story = {
         await within(await reportRow(canvasElement, "Initialization Report")).findByText(
             needsText(2)
         )
-        await within(await reportRow(canvasElement, "Statistical Report (Participation)")).findByText(
+        await within(await reportRow(canvasElement, "Participation Report")).findByText(
             needsText(2)
         )
         // Activity logs take no signatures.
@@ -651,7 +651,7 @@ export const AHeldReportOpensItsWaitingRequest: Story = {
     parameters: {expectedFailure: null},
     args: {roles: SIGNING_ROLES, signing: SigningRequestStatus.Waiting, heldRequest: true},
     play: async ({canvasElement}) => {
-        const row = await reportRow(canvasElement, "Statistical Report (Participation)")
+        const row = await reportRow(canvasElement, "Participation Report")
         await userEvent.click(
             await within(row).findByRole("button", {name: i18n.t("signing.results.openRequest")})
         )
@@ -666,7 +666,7 @@ export const AHeldReportOpensItsWaitingRequest: Story = {
 export const SignedEventWideReportExplainsTheRequiredPost: Story = {
     args: {roles: SIGNING_ROLES, signing: SigningRequestStatus.Waiting, eventWide: true},
     play: async ({canvasElement}) => {
-        await chooseAction(canvasElement, "Statistical Report (Participation)", "Generate")
+        await chooseAction(canvasElement, "Participation Report", "Generate")
         await expect(
             await within(document.body).findByText(
                 "Select a Post to generate this report when signatures are required."

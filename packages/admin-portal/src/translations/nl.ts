@@ -82,8 +82,8 @@ const dutchTranslation: TranslationType = {
                     "Terugzetten brengt deze tenant terug naar hoe hij was vóór het eerste configuratiepakket: de verkiezingsevenementen, kiezers, geïmporteerde instellingen, medewerkersaccounts en de bestanden die zij gebruiken worden verwijderd, zodat het pakket en de ondertekenaarslijst opnieuw kunnen worden geïmporteerd. Het eigen logboek van de tenant en de vastlegging van deze terugzetting blijven bewaard.",
                 unfinished:
                     "Een terugzetting van deze tenant is niet voltooid. De tenant accepteert geen wijzigingen totdat die voltooid is: voer de terugzetting opnieuw uit om haar te voltooien.",
-                noBaseline:
-                    "Voor deze tenant is geen toestand van vóór de import vastgelegd: het eerste configuratiepakket is geïmporteerd voordat terugzetten bestond, of de tenant had toen al een verkiezingsevenement. Terugzetten brengt de tenant terug naar de toestand van een nieuw aangemaakte tenant.",
+                noBaselineHint:
+                    "Terugzetten is beschikbaar voor tenants die geen verkiezingsevenement hadden toen hun eerste configuratiepakket werd geüpload, nadat deze functie is ingevoerd.",
                 open: "Tenant terugzetten…",
                 finish: "Terugzetting voltooien…",
                 dialogTitle: "De tenant terugzetten",
@@ -101,22 +101,11 @@ const dutchTranslation: TranslationType = {
                 willDelete:
                     "Dit verwijdert {{events}} verkiezingsevenement(en) en {{rows}} opgeslagen record(s), met hun kiezers, stembiljetten, logboeken, bestanden en aanmeldrealms. Dit kan niet ongedaan worden gemaakt.",
                 keeps: "Bewaard: de tenant zelf, het eigen logboek, de ondertekeningsinstellingen en de medewerkersaccounts en instellingen van vóór het eerste configuratiepakket.",
-                keepsNewTenant:
-                    "Bewaard: de tenant zelf, het eigen logboek, de ondertekeningsinstellingen en de medewerkersaccounts die vóór het eerste configuratiepakket zijn aangemaakt. De instellingen, huisstijl en aanmeldgroepen en -teksten worden die van een nieuwe tenant.",
-                gold: "Voor het terugzetten is verificatie met Gold nodig: u bevestigt met uw tweede factor (code uit de authenticator-app of passkey). Zodra u terug bent, begint het terugzetten als het nog is toegestaan.",
-                goldIncomplete:
-                    "De Gold-verificatie is niet voltooid, dus er is niets teruggezet. Verifieer opnieuw met Gold om terug te zetten.",
-                confirmWithGold: "Verifiëren met Gold en terugzetten",
+                freshLogin:
+                    "Meld u opnieuw aan om te bevestigen dat u het bent voordat u terugzet.",
+                signIn: "Opnieuw aanmelden",
                 erasePhrase:
                     "Er zijn stembiljetten uitgebracht of verzegeld. Typ {{phrase}} om ze ook te wissen",
-                otherTenants:
-                    "Dit is de beheertenant. De andere tenants blijven zoals ze zijn en blijven werken. Vink ze aan om er enkele met dit terugzetten te verwijderen, met alles erin:",
-                deleteTenant:
-                    "{{slug}} verwijderen: {{events}} verkiezingsevenement(en), {{rows}} opgeslagen record(s)",
-                tenantRefusals: "Kan nu niet worden verwijderd: {{reasons}}",
-                deletesTenants:
-                    "Het terugzetten verwijdert ook {{count}} tenant(s), met alles erin. Dit kan niet ongedaan worden gemaakt.",
-                deleteTenantLabel: "Typ {{slug}} om deze tenant te verwijderen",
                 confirmLabel: "Typ {{slug}} om te bevestigen",
                 confirm: "Tenant terugzetten",
                 cancel: "Annuleren",
@@ -124,9 +113,10 @@ const dutchTranslation: TranslationType = {
                 noTask: "De server heeft de terugzettaak niet teruggegeven.",
                 refusal: {
                     disabled: "Terugzetten is uitgeschakeld in deze installatie.",
-                    other_tenant: "Tenant {{tenant}}: {{reason}}",
-                    operator_provisioned:
-                        "De beheerder van de installatie heeft dit ingericht ({{tables}}), dus het kan niet worden verwijderd.",
+                    super_admin_tenant:
+                        "De beheertenant kan niet worden teruggezet zolang er andere tenants zijn.",
+                    no_baseline:
+                        "Voor deze tenant is geen toestand van vóór de import vastgelegd: het eerste configuratiepakket is geïmporteerd voordat terugzetten bestond, of de tenant had toen al een verkiezingsevenement.",
                     nothing_to_reset: "Er is nog niets in deze tenant geïmporteerd.",
                     task_running: "Wacht tot de lopende taak klaar is: {{name}}.",
                     voting_open: "De stemming is open in {{event}}. Sluit die eerst.",
@@ -135,8 +125,6 @@ const dutchTranslation: TranslationType = {
                         "Er zijn stembiljetten uitgebracht ({{cast}}) of verzegeld ({{sealed}}). Deze installatie staat niet toe ze te wissen.",
                     ballots_overridable:
                         "Er zijn stembiljetten uitgebracht ({{cast}}) of verzegeld ({{sealed}}). Typ de zin hieronder om ze ook te wissen.",
-                    ballots_unknown:
-                        "De stembiljetten kunnen nu niet worden geteld, dus het is niet bekend wat verwijderen zou wissen. Probeer het later opnieuw.",
                 },
             },
         },

@@ -93,8 +93,8 @@ const spanishTranslation: TranslationType = {
                     "Restablecer devuelve este inquilino a como estaba antes de su primer paquete de configuración: se eliminan sus eventos electorales, votantes, ajustes importados, cuentas de personal y los archivos que usan, para poder importar de nuevo el paquete y su lista de firmantes. Se conservan el registro propio del inquilino y la constancia de este restablecimiento.",
                 unfinished:
                     "Un restablecimiento de este inquilino no terminó. El inquilino no admite cambios hasta que termine: vuelva a ejecutarlo para terminarlo.",
-                noBaseline:
-                    "No se registró el estado previo a la importación de este inquilino: su primer paquete de configuración se importó antes de que existieran los restablecimientos, o ya tenía entonces un evento electoral. Un restablecimiento lo devuelve al estado de un inquilino recién creado.",
+                noBaselineHint:
+                    "El restablecimiento está disponible para inquilinos que no tenían ningún evento electoral cuando se subió su primer paquete de configuración, después de introducir esta función.",
                 open: "Restablecer inquilino…",
                 finish: "Terminar el restablecimiento…",
                 dialogTitle: "Restablecer el inquilino",
@@ -112,22 +112,11 @@ const spanishTranslation: TranslationType = {
                 willDelete:
                     "Se eliminarán {{events}} evento(s) electoral(es) y {{rows}} registro(s), con sus votantes, papeletas, registros, archivos y dominios de acceso. No se puede deshacer.",
                 keeps: "Se conserva: el propio inquilino, su registro, su configuración de firma y las cuentas de personal y ajustes que tenía antes de su primer paquete de configuración.",
-                keepsNewTenant:
-                    "Se conserva: el propio inquilino, su registro, su configuración de firma y las cuentas de personal creadas antes de su primer paquete de configuración. Sus ajustes, su imagen y sus grupos y textos de inicio de sesión vuelven a los de un inquilino nuevo.",
-                gold: "Para restablecer hay que verificar con Gold: confirme con su segundo factor (código de la aplicación de autenticación o llave de acceso). Cuando regrese, el restablecimiento empieza si aún está permitido.",
-                goldIncomplete:
-                    "La verificación con Gold no se completó, así que no se restableció nada. Vuelva a verificar con Gold para restablecer.",
-                confirmWithGold: "Verificar con Gold y restablecer",
+                freshLogin:
+                    "Vuelva a iniciar sesión para confirmar su identidad antes de restablecer.",
+                signIn: "Volver a iniciar sesión",
                 erasePhrase:
                     "Se emitieron o sellaron papeletas. Para borrarlas también, escriba {{phrase}}",
-                otherTenants:
-                    "Este es el inquilino de administración. Los demás inquilinos se conservan tal como están y siguen funcionando. Para borrar algunos de ellos con este restablecimiento, con todo lo que contienen, márquelos:",
-                deleteTenant:
-                    "Borrar {{slug}}: {{events}} evento(s) electoral(es), {{rows}} registro(s) guardado(s)",
-                tenantRefusals: "No se puede borrar ahora: {{reasons}}",
-                deletesTenants:
-                    "El restablecimiento también borra {{count}} inquilino(s), con todo lo que contienen. No se puede deshacer.",
-                deleteTenantLabel: "Escriba {{slug}} para borrar este inquilino",
                 confirmLabel: "Escriba {{slug}} para confirmar",
                 confirm: "Restablecer inquilino",
                 cancel: "Cancelar",
@@ -135,9 +124,10 @@ const spanishTranslation: TranslationType = {
                 noTask: "El servidor no devolvió la tarea de restablecimiento.",
                 refusal: {
                     disabled: "Los restablecimientos están desactivados en este despliegue.",
-                    other_tenant: "Inquilino {{tenant}}: {{reason}}",
-                    operator_provisioned:
-                        "Lo configuró el operador del despliegue ({{tables}}), así que no se puede borrar.",
+                    super_admin_tenant:
+                        "El inquilino de administración no se puede restablecer mientras existan otros inquilinos.",
+                    no_baseline:
+                        "No se registró el estado previo a la importación de este inquilino: su primer paquete de configuración se importó antes de que existieran los restablecimientos, o ya tenía entonces un evento electoral.",
                     nothing_to_reset: "Todavía no se ha importado nada en este inquilino.",
                     task_running: "Espere a que termine la tarea en curso: {{name}}.",
                     voting_open: "La votación está abierta en {{event}}. Ciérrela primero.",
@@ -146,8 +136,6 @@ const spanishTranslation: TranslationType = {
                         "Se emitieron ({{cast}}) o sellaron ({{sealed}}) papeletas. Este despliegue no permite borrarlas.",
                     ballots_overridable:
                         "Se emitieron ({{cast}}) o sellaron ({{sealed}}) papeletas. Escriba la frase de abajo para borrarlas también.",
-                    ballots_unknown:
-                        "Ahora no se pueden contar sus papeletas, así que no se sabe qué borraría eliminarlo. Inténtelo más tarde.",
                 },
             },
             sectionResults: "Resultados por sección",

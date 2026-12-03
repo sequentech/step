@@ -88,6 +88,39 @@ class AuthorizedElectionsUserAttributeMapperTest {
             .get(AuthorizedElectionsUserAttributeMapper.HASURA_ELECTION_EVENT_ID));
   }
 
+  /**
+   * meta#15602: enrollment binds a voter to an area only (it writes no election assignment), and
+   * the Post's area holds both its official and its TEST election, so the enrolled voter's token
+   * names both.
+   */
+  @Test
+  void setClaim_enrolledVoterOfAPostAreaGetsItsOfficialAndTestElections() throws Exception {
+    doReturn(
+            Map.of(
+                "bangkok-area", List.of("bangkok", "bangkok-test"),
+                "canberra-area", List.of("canberra", "canberra-test")))
+        .when(mapper)
+        .getElectionsByArea(EVENT_ID, TENANT_ID);
+    doReturn(
+            Map.of(
+                "bangkok:ext", "bangkok",
+                "bangkok:test:ext", "bangkok-test",
+                "canberra:ext", "canberra",
+                "canberra:test:ext", "canberra-test"))
+        .when(mapper)
+        .getAllElectionsFromElectionEvent(EVENT_ID, TENANT_ID);
+    // What enrollment leaves on the voter: the area and the verification, no elections.
+    attributes.put("area-id", List.of("bangkok-area"));
+    attributes.put("embassy", List.of("BANGKOK PE"));
+    IDToken token = new IDToken();
+
+    mapper.setClaim(token, mappingModel, userSession);
+
+    @SuppressWarnings("unchecked")
+    List<String> elections = (List<String>) token.getOtherClaims().get(AUTHORIZED_ELECTIONS);
+    assertEquals(List.of("bangkok", "bangkok-test"), elections.stream().sorted().toList());
+  }
+
   @Test
   void setClaim_formatsAreaElectionsAsPostgresArrayWhenConfigured() throws Exception {
     attributes.put("area-id", List.of("area-1"));

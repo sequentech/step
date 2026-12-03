@@ -79,8 +79,8 @@ const catalanTranslation: TranslationType = {
                     "Restablir torna aquest llogater a com era abans del seu primer paquet de configuració: se n'eliminen els esdeveniments electorals, votants, ajustos importats, comptes de personal i els fitxers que fan servir, perquè es puguin tornar a importar el paquet i la seva llista de signants. Es conserven el registre propi del llogater i la constància d'aquest restabliment.",
                 unfinished:
                     "Un restabliment d'aquest llogater no va acabar. El llogater no admet canvis fins que acabi: torneu-lo a executar per acabar-lo.",
-                noBaseline:
-                    "No es va registrar l'estat previ a la importació d'aquest llogater: el seu primer paquet de configuració es va importar abans que existissin els restabliments, o ja tenia aleshores un esdeveniment electoral. Un restabliment el torna a l'estat d'un llogater acabat de crear.",
+                noBaselineHint:
+                    "El restabliment està disponible per als llogaters que no tenien cap esdeveniment electoral quan es va pujar el seu primer paquet de configuració, després d'introduir aquesta funció.",
                 open: "Restablir llogater…",
                 finish: "Acabar el restabliment…",
                 dialogTitle: "Restablir el llogater",
@@ -98,22 +98,11 @@ const catalanTranslation: TranslationType = {
                 willDelete:
                     "S'eliminaran {{events}} esdeveniment(s) electoral(s) i {{rows}} registre(s), amb els seus votants, paperetes, registres, fitxers i dominis d'accés. No es pot desfer.",
                 keeps: "Es conserva: el mateix llogater, el seu registre, la seva configuració de signatura i els comptes de personal i ajustos que tenia abans del primer paquet de configuració.",
-                keepsNewTenant:
-                    "Es conserva: el mateix llogater, el seu registre, la seva configuració de signatura i els comptes de personal creats abans del primer paquet de configuració. Els seus ajustos, la seva imatge i els grups i textos d'inici de sessió tornen als d'un llogater nou.",
-                gold: "Per restablir cal verificar amb Gold: confirmeu amb el segon factor (codi de l'aplicació d'autenticació o clau d'accés). Quan torneu, el restabliment comença si encara està permès.",
-                goldIncomplete:
-                    "La verificació amb Gold no s'ha completat, de manera que no s'ha restablert res. Torneu a verificar amb Gold per restablir.",
-                confirmWithGold: "Verificar amb Gold i restablir",
+                freshLogin:
+                    "Torneu a iniciar la sessió per confirmar la vostra identitat abans de restablir.",
+                signIn: "Tornar a iniciar la sessió",
                 erasePhrase:
                     "S'han emès o segellat paperetes. Per esborrar-les també, escriviu {{phrase}}",
-                otherTenants:
-                    "Aquest és el llogater d'administració. Els altres llogaters es conserven tal com estan i continuen funcionant. Per esborrar-ne alguns amb aquest restabliment, amb tot el que contenen, marqueu-los:",
-                deleteTenant:
-                    "Esborrar {{slug}}: {{events}} esdeveniment(s) electoral(s), {{rows}} registre(s) desat(s)",
-                tenantRefusals: "Ara no es pot esborrar: {{reasons}}",
-                deletesTenants:
-                    "El restabliment també esborra {{count}} llogater(s), amb tot el que contenen. No es pot desfer.",
-                deleteTenantLabel: "Escriviu {{slug}} per esborrar aquest llogater",
                 confirmLabel: "Escriviu {{slug}} per confirmar",
                 confirm: "Restablir llogater",
                 cancel: "Cancel·lar",
@@ -121,9 +110,10 @@ const catalanTranslation: TranslationType = {
                 noTask: "El servidor no ha retornat la tasca de restabliment.",
                 refusal: {
                     disabled: "Els restabliments estan desactivats en aquest desplegament.",
-                    other_tenant: "Llogater {{tenant}}: {{reason}}",
-                    operator_provisioned:
-                        "L'operador del desplegament l'ha configurat ({{tables}}), de manera que no es pot esborrar.",
+                    super_admin_tenant:
+                        "El llogater d'administració no es pot restablir mentre hi hagi altres llogaters.",
+                    no_baseline:
+                        "No es va registrar l'estat previ a la importació d'aquest llogater: el seu primer paquet de configuració es va importar abans que existissin els restabliments, o ja tenia aleshores un esdeveniment electoral.",
                     nothing_to_reset: "Encara no s'ha importat res en aquest llogater.",
                     task_running: "Espereu que acabi la tasca en curs: {{name}}.",
                     voting_open: "La votació és oberta a {{event}}. Tanqueu-la primer.",
@@ -132,8 +122,6 @@ const catalanTranslation: TranslationType = {
                         "S'han emès ({{cast}}) o segellat ({{sealed}}) paperetes. Aquest desplegament no permet esborrar-les.",
                     ballots_overridable:
                         "S'han emès ({{cast}}) o segellat ({{sealed}}) paperetes. Escriviu la frase de sota per esborrar-les també.",
-                    ballots_unknown:
-                        "Ara no se'n poden comptar les paperetes, així que no se sap què esborraria eliminar-lo. Torneu-ho a provar més tard.",
                 },
             },
         },

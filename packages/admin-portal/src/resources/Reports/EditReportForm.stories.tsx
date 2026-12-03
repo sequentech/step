@@ -234,7 +234,7 @@ export const EditAReport: Story = {
         const canvas = within(canvasElement)
         await waitFor(() => expect(canvas.getByText("Edit Report")).toBeVisible())
         await waitFor(() =>
-            expect(canvas.getByRole("combobox", {name: "Type"})).toHaveValue("Statistical Report (Participation)")
+            expect(canvas.getByRole("combobox", {name: "Type"})).toHaveValue("Participation Report")
         )
         await expect(await canvas.findByText("observer@example.org")).toBeVisible()
         await expect(canvas.getByText("north")).toBeVisible()
@@ -283,7 +283,7 @@ export const RepeatableReportNeedsASchedule: Story = {
     },
     play: async ({canvasElement, args}) => {
         const canvas = within(canvasElement)
-        await chooseReportType(canvasElement, "Statistical Report (Participation)")
+        await chooseReportType(canvasElement, "Participation Report")
         await userEvent.click(await canvas.findByLabelText("Repeatable"))
         await expect(await canvas.findByRole("combobox", {name: "Email Recipients"})).toBeVisible()
         await save(canvasElement)
@@ -297,7 +297,7 @@ export const SignedParticipationRequiresAPost: Story = {
     args: {needsSignatures: true},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
-        await chooseReportType(canvasElement, "Statistical Report (Participation)")
+        await chooseReportType(canvasElement, "Participation Report")
         await expect(
             await canvas.findByText(
                 "Select a Post to generate this report when signatures are required."
@@ -321,7 +321,7 @@ export const UnsignedParticipationCanCoverTheEvent: Story = {
     args: {needsSignatures: false},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
-        await chooseReportType(canvasElement, "Statistical Report (Participation)")
+        await chooseReportType(canvasElement, "Participation Report")
         expect(canvas.getByRole("combobox", {name: /Election/})).not.toBeRequired()
         await save(canvasElement)
         await notice("Report created successfully")

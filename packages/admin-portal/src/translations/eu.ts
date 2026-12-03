@@ -78,8 +78,8 @@ const basqueTranslation: TranslationType = {
                     "Berrezartzeak maizter hau bere lehen konfigurazio-paketearen aurreko egoerara itzultzen du: bere hauteskunde-gertaerak, hautesleak, inportatutako ezarpenak, langileen kontuak eta erabiltzen dituzten fitxategiak ezabatzen dira, paketea eta bere sinatzaile-zerrenda berriro inportatu ahal izateko. Maizterraren erregistroa eta berrezarpen honen arrastoa gordetzen dira.",
                 unfinished:
                     "Maizter honen berrezarpen batek ez zuen amaitu. Maizterrak ez du aldaketarik onartzen amaitu arte: exekutatu berriro amaitzeko.",
-                noBaseline:
-                    "Ez zen maizter honen inportazio aurreko egoera erregistratu: lehen konfigurazio-paketea berrezarpenak egon aurretik inportatu zen, edo ordurako hauteskunde-gertaera bat zuen. Berrezarpenak sortu berri den maizter baten egoerara itzultzen du.",
+                noBaselineHint:
+                    "Berrezarpena eskuragarri dago lehen konfigurazio-paketea igo zutenean hauteskunde-gertaerarik ez zuten maizterrentzat, funtzio hau sartu ondoren.",
                 open: "Berrezarri maizterra…",
                 finish: "Amaitu berrezarpena…",
                 dialogTitle: "Berrezarri maizterra",
@@ -97,22 +97,10 @@ const basqueTranslation: TranslationType = {
                 willDelete:
                     "Honek {{events}} hauteskunde-gertaera eta {{rows}} erregistro ezabatzen ditu, beren hautesle, boto-txartel, erregistro, fitxategi eta sarbide-domeinuekin. Ezin da desegin.",
                 keeps: "Gordetzen dira: maizterra bera, bere erregistroa, bere sinadura-konfigurazioa eta lehen konfigurazio-paketearen aurretik zituen langileen kontuak eta ezarpenak.",
-                keepsNewTenant:
-                    "Gordetzen dira: maizterra bera, bere erregistroa, bere sinadura-konfigurazioa eta lehen konfigurazio-paketearen aurretik sortutako langileen kontuak. Bere ezarpenak, irudia eta saio-hasierako taldeak eta testuak maizter berri batenetara itzultzen dira.",
-                gold: "Berrezartzeko Gold bidez egiaztatu behar duzu: berretsi zure bigarren faktorearekin (autentifikazio-aplikazioaren kodea edo sarbide-gakoa). Itzultzean, berrezartzea hasiko da oraindik baimenduta badago.",
-                goldIncomplete:
-                    "Gold egiaztapena ez da osatu, beraz ez da ezer berrezarri. Egiaztatu berriro Gold bidez berrezartzeko.",
-                confirmWithGold: "Egiaztatu Gold bidez eta berrezarri",
+                freshLogin: "Hasi saioa berriro zure nortasuna berresteko berrezarri aurretik.",
+                signIn: "Hasi saioa berriro",
                 erasePhrase:
                     "Boto-txartelak eman edo zigilatu dira. Horiek ere ezabatzeko, idatzi {{phrase}}",
-                otherTenants:
-                    "Hau administrazio-maizterra da. Beste maizterrak dauden bezala gordetzen dira eta funtzionatzen jarraitzen dute. Horietako batzuk berrezartze honekin ezabatzeko, dauzkaten guztiarekin, markatu itzazu:",
-                deleteTenant:
-                    "Ezabatu {{slug}}: {{events}} hauteskunde-gertaera, {{rows}} gordetako erregistro",
-                tenantRefusals: "Ezin da orain ezabatu: {{reasons}}",
-                deletesTenants:
-                    "Berrezartzeak {{count}} maizter ere ezabatzen ditu, dauzkaten guztiarekin. Ezin da desegin.",
-                deleteTenantLabel: "Idatzi {{slug}} maizter hau ezabatzeko",
                 confirmLabel: "Idatzi {{slug}} berresteko",
                 confirm: "Berrezarri maizterra",
                 cancel: "Utzi",
@@ -120,9 +108,10 @@ const basqueTranslation: TranslationType = {
                 noTask: "Zerbitzariak ez du berrezarpen-zeregina itzuli.",
                 refusal: {
                     disabled: "Berrezarpenak desaktibatuta daude hedapen honetan.",
-                    other_tenant: "{{tenant}} maizterra: {{reason}}",
-                    operator_provisioned:
-                        "Hedapenaren operadoreak konfiguratu du ({{tables}}), beraz ezin da ezabatu.",
+                    super_admin_tenant:
+                        "Administrazio-maizterra ezin da berrezarri beste maizter batzuk dauden bitartean.",
+                    no_baseline:
+                        "Ez zen maizter honen inportazio aurreko egoera erregistratu: lehen konfigurazio-paketea berrezarpenak egon aurretik inportatu zen, edo ordurako hauteskunde-gertaera bat zuen.",
                     nothing_to_reset: "Oraindik ez da ezer inportatu maizter honetan.",
                     task_running: "Itxaron martxan dagoen zereginak amaitu arte: {{name}}.",
                     voting_open: "Bozketa irekita dago {{event}} gertaeran. Itxi lehenik.",
@@ -131,8 +120,6 @@ const basqueTranslation: TranslationType = {
                         "Boto-txartelak eman ({{cast}}) edo zigilatu ({{sealed}}) dira. Hedapen honek ez du horiek ezabatzea onartzen.",
                     ballots_overridable:
                         "Boto-txartelak eman ({{cast}}) edo zigilatu ({{sealed}}) dira. Idatzi beheko esaldia horiek ere ezabatzeko.",
-                    ballots_unknown:
-                        "Orain ezin dira bere boto-txartelak zenbatu, eta ez dakigu ezabatzeak zer ezabatuko lukeen. Saiatu berriro geroago.",
                 },
             },
         },

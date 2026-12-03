@@ -16,7 +16,6 @@ use crate::services::electoral_log::{
     count_electoral_log, ElectoralLogRow, GetElectoralLogBody, MinuteRange, OrderField,
     ELECTORAL_LOG_ROWS_LIMIT,
 };
-use crate::services::electoral_log_audit::{run_electoral_log_audit, AuditResult};
 use crate::services::electoral_log_board::{get_board_client, get_event_board};
 use crate::services::providers::email_sender::{Attachment, EmailSender};
 use crate::services::time_zones::parse_zone;
@@ -198,9 +197,6 @@ pub struct ActivityLogRow {
     description: String,
     message: String,
     user_id: String,
-    /// The username the entry names, empty when it names none.
-    #[serde(default)]
-    username: String,
     time_zone: String,
 }
 
@@ -259,59 +255,6 @@ impl ElectoralLogCsvRow {
 pub struct UserData {
     pub act_log: Vec<ActivityLogRow>,
     pub electoral_log: Vec<ElectoralLogRow>,
-    /// The hash-chain check of the log, printed on the first PDF.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub log_integrity: Option<LogIntegrity>,
-}
-
-/// Findings printed on the report; the count is always printed.
-const PRINTED_FINDINGS: usize = 20;
-
-/// The result of checking the event's electoral log (its hash tree against
-/// the signed checkpoints published of it) when the report was generated.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct LogIntegrity {
-    pub passed: bool,
-    pub board: String,
-    pub entries: i64,
-    pub root: String,
-    pub published_checkpoints: usize,
-    pub findings_count: usize,
-    pub findings: Vec<String>,
-    /// Why the check could not run; it then did not pass.
-    pub error: Option<String>,
-}
-
-impl LogIntegrity {
-    pub fn from_audit(result: &Result<AuditResult>) -> Self {
-        match result {
-            Ok(audit) => LogIntegrity {
-                passed: audit.findings.is_empty(),
-                board: audit.board.clone(),
-                entries: audit.tree_size,
-                root: audit.root.clone(),
-                published_checkpoints: audit.published_checkpoints,
-                findings_count: audit.findings.len(),
-                findings: audit
-                    .findings
-                    .iter()
-                    .take(PRINTED_FINDINGS)
-                    .cloned()
-                    .collect(),
-                error: None,
-            },
-            Err(error) => LogIntegrity {
-                passed: false,
-                board: String::new(),
-                entries: 0,
-                root: String::new(),
-                published_checkpoints: 0,
-                findings_count: 0,
-                findings: vec![],
-                error: Some(format!("{error:#}")),
-            },
-        }
-    }
 }
 
 /// Struct for System Data
@@ -627,7 +570,6 @@ impl ActivityLogRow {
             Some(user_id) => user_id.to_string(),
             None => "-".to_string(),
         };
-        let username = electoral_log.username.clone().unwrap_or_default();
 
         let statement_timestamp = rfc3339_in(
             electoral_log.statement_timestamp,
@@ -658,7 +600,6 @@ impl ActivityLogRow {
         Ok(ActivityLogRow {
             id: electoral_log.id,
             user_id,
-            username,
             created,
             created_label,
             created_utc,
@@ -799,22 +740,9 @@ impl TemplateRenderer for ActivityLogsTemplate {
             }
         }
 
-        // The first PDF says whether the log's hash chain verifies.
-        let log_integrity = if self.report_format == ReportFormat::PDF && *offset == 0 {
-            let audit =
-                run_electoral_log_audit(&self.ids.tenant_id, &self.ids.election_event_id).await;
-            if let Err(error) = &audit {
-                warn!("The activity log report could not check the log: {error:?}");
-            }
-            Some(LogIntegrity::from_audit(&audit))
-        } else {
-            None
-        };
-
         Ok(UserData {
             act_log,
             electoral_log,
-            log_integrity,
         })
     }
 
@@ -1237,68 +1165,6 @@ mod tests {
         assert!(rendered.contains("2028-04-08T22:00:03Z"));
         assert!(rendered.contains("2028-05-08T11:16:05Z"));
         assert!(rendered.contains("Asia/Manila"));
-    }
-
-    /// The audit report names who authorised each entry and says whether the
-    /// log's hash chain verifies (D.5 2.2, meta#15616).
-    #[test]
-    fn the_pdf_names_the_user_and_prints_the_hash_chain_check() {
-        let (event, elections) = configurations().remove(0);
-        let defaults = serde_json::json!({"en": {"timezones": {"abbr": {"Asia/Manila": "PhST"}}}});
-        let zones = LogZones::with_defaults(None, Some(&event), &elections, &defaults);
-        let mut closure = entry(None, "2028-04-08T22:00:03Z");
-        closure.user_id = Some("sbei-chair-id".to_string());
-        closure.username = Some("sbei.chair".to_string());
-        let row = ActivityLogRow::new(closure, &zones).unwrap();
-        assert_eq!(row.username, "sbei.chair");
-        let unnamed = ActivityLogRow::new(entry(None, "2028-04-08T22:00:03Z"), &zones).unwrap();
-        assert_eq!(unnamed.username, "");
-
-        let passed = LogIntegrity::from_audit(&Ok(AuditResult {
-            board: "board".to_string(),
-            tree_size: 42,
-            root: "abcd".to_string(),
-            published_checkpoints: 2,
-            findings: vec![],
-        }));
-        assert!(passed.passed);
-        let failed = LogIntegrity::from_audit(&Ok(AuditResult {
-            board: "board".to_string(),
-            tree_size: 42,
-            root: "abcd".to_string(),
-            published_checkpoints: 2,
-            findings: (0..30).map(|n| format!("finding {n}")).collect(),
-        }));
-        assert!(!failed.passed);
-        assert_eq!(failed.findings_count, 30);
-        assert_eq!(failed.findings.len(), PRINTED_FINDINGS);
-        let unreadable = LogIntegrity::from_audit(&Err(anyhow!("no board")));
-        assert!(!unreadable.passed);
-        assert_eq!(unreadable.error.as_deref(), Some("no board"));
-
-        let template =
-            include_str!("../../../../../.devcontainer/minio/public-assets/activity_logs_user.hbs");
-        let render = |integrity: &LogIntegrity| {
-            let variables = serde_json::json!({
-                "act_log": [row.clone(), unnamed.clone()],
-                "log_integrity": integrity,
-            })
-            .as_object()
-            .unwrap()
-            .clone();
-            sequent_core::services::reports::render_template_text(template, variables).unwrap()
-        };
-        let rendered = render(&passed);
-        assert!(rendered.contains("Log integrity check (hash chain)"));
-        assert!(rendered.contains("PASSED"));
-        assert!(rendered.contains("Entries checked: 42"));
-        assert!(rendered.contains("sbei-chair-id"));
-        assert!(rendered.contains("sbei.chair"));
-        let rendered = render(&failed);
-        assert!(rendered.contains("FAILED"));
-        assert!(rendered.contains("finding 19"));
-        assert!(!rendered.contains("finding 20"));
-        assert!(render(&unreadable).contains("The check could not run: no board"));
     }
 
     /// The label follows the timezone texts: the event's override (templates:

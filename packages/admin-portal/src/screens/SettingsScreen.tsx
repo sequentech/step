@@ -25,7 +25,6 @@ import SettingsLocalization from "@/resources/Settings/SettingsLocalization"
 import {SettingsBackupRestore} from "@/resources/Settings/SettingsBackupRestore"
 import {SettingsConfigurationPackage} from "@/resources/Settings/SettingsConfigurationPackage"
 import {mayApplyPackages} from "@/resources/Settings/configurationPackage"
-import {CONFIGURATION_PACKAGE_TAB_ID} from "@/resources/Settings/TenantResetCard"
 import {SettingsPreviews} from "@/resources/Settings/SettingsPreviews"
 import {SettingsLogs} from "@/resources/Settings/SettingsLogs"
 import {PluginSettings} from "@/plugins/PluginSettings"
@@ -153,12 +152,8 @@ export const SettingsScreen: React.FC = () => {
                     ...(showsConfiguration(access) && showConfigurationPackage
                         ? [
                               {
-                                  id: CONFIGURATION_PACKAGE_TAB_ID,
                                   label: t("configurationPackage.tab"),
-                                  // The component itself, not a new one each
-                                  // render: a re-render of this screen keeps
-                                  // the tab's state, e.g. a reset in progress.
-                                  component: SettingsConfigurationPackage,
+                                  component: () => <SettingsConfigurationPackage />,
                               },
                           ]
                         : []),

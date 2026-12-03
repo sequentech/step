@@ -6982,8 +6982,10 @@ fn twin_with_labels(
     Ok(elections)
 }
 
+/// A TEST election carries its Post's label, the official election's,
+/// never a TEST label of its own (meta#15602).
 #[test]
-fn a_test_twin_is_labelled_its_official_label_with_the_test_suffix() {
+fn a_test_twin_carries_its_official_elections_label() {
     let elections = twin_with_labels(vec![
         labelled("e1", Some(json!("BANGKOK"))),
         labelled("e2", Some(json!(" CANBERRA "))),
@@ -6993,8 +6995,8 @@ fn a_test_twin_is_labelled_its_official_label_with_the_test_suffix() {
     ])
     .unwrap();
     let label = |id: &str| elections[id].get("permission_label").cloned();
-    assert_eq!(label("e1:test"), Some(json!("BANGKOK-TEST")));
-    assert_eq!(label("e2:test"), Some(json!("CANBERRA-TEST")));
+    assert_eq!(label("e1:test"), Some(json!("BANGKOK")));
+    assert_eq!(label("e2:test"), Some(json!("CANBERRA")));
     // An unlabelled election's twin stays unlabelled.
     assert_eq!(label("e3:test"), None);
     assert_eq!(label("e4:test"), Some(json!("  ")));
@@ -7005,12 +7007,15 @@ fn a_test_twin_is_labelled_its_official_label_with_the_test_suffix() {
 }
 
 #[test]
-fn an_official_label_with_the_test_suffix_is_refused() {
-    for label in ["BANGKOK-TEST", " BANGKOK-TEST ", "-TEST"] {
-        let elections = vec![labelled("e1", Some(json!(label)))];
-        let refused = twin_with_labels(elections).unwrap_err();
-        assert_eq!(refused.code, Code::InvalidValue, "{label}");
-    }
+fn an_official_label_is_copied_to_its_twin_as_written() {
+    // No suffix is special any more: the twin carries the label verbatim.
+    let elections =
+        twin_with_labels(vec![labelled("e1", Some(json!(" BANGKOK-TEST ")))])
+            .unwrap();
+    assert_eq!(
+        elections["e1:test"].get("permission_label"),
+        Some(&json!("BANGKOK-TEST"))
+    );
     let elections = vec![labelled("e1", Some(json!(["A"])))];
     let refused = twin_with_labels(elections).unwrap_err();
     assert_eq!(refused.code, Code::InvalidValue);
@@ -7065,7 +7070,7 @@ fn labelled_with_admins(xlsx: &[u8]) -> Vec<u8> {
 }
 
 #[test]
-fn ert_twins_carry_test_labels_and_grant_no_administrator_anything() {
+fn ert_twins_carry_their_posts_label_and_grant_no_administrator_anything() {
     let (sql, _) = overseas_voter_fixture("", "");
     // Without twins, a workbook without the synthetic ERT voters: only an
     // ERT build may carry them, so the same workbook would be refused.
@@ -7082,16 +7087,11 @@ fn ert_twins_carry_test_labels_and_grant_no_administrator_anything() {
     let elections = sheet_rows(&paired, "elections");
     assert!(!elections.is_empty());
     for election in elections {
-        let expected = if election.get(TEST_TWIN_OF).is_some() {
-            "POST-ONE-TEST"
-        } else {
-            "POST-ONE"
-        };
-        assert_eq!(election.text("permission_label"), Some(expected));
+        // Official and TEST alike: the Post's label (meta#15602).
+        assert_eq!(election.text("permission_label"), Some("POST-ONE"));
     }
-    // Permission labels are tenant-wide: the twins' label is granted to
-    // nobody here, so the Admin Users sheet is carried as it is, with or
-    // without twins.
+    // No TEST label exists to grant, so the Admin Users sheet is carried as
+    // it is, with or without twins.
     for workbook in [&official, &paired] {
         let admins = sheet_rows(workbook, "adminusers");
         assert_eq!(admins.len(), 2);
@@ -7792,7 +7792,10 @@ fn an_official_voter_of_a_multi_post_area_keeps_its_restriction() {
             row(
                 "Elections",
                 0,
-                vec![("external_id", json!(id)), ("permission_label", json!(label))],
+                vec![
+                    ("external_id", json!(id)),
+                    ("permission_label", json!(label)),
+                ],
             ),
         )
     };
@@ -7816,12 +7819,18 @@ fn an_official_voter_of_a_multi_post_area_keeps_its_restriction() {
             ),
         )
     };
-    let contests: BTreeMap<String, Row> =
-        [contest("c1", "e1"), contest("c1:test", "e1:test"), contest("c2", "e2")]
-            .into_iter()
-            .collect();
+    let contests: BTreeMap<String, Row> = [
+        contest("c1", "e1"),
+        contest("c1:test", "e1:test"),
+        contest("c2", "e2"),
+    ]
+    .into_iter()
+    .collect();
     let link = |area: &str, contest: &str| {
-        ((area.to_string(), contest.to_string()), row("AreaContests", 0, vec![]))
+        (
+            (area.to_string(), contest.to_string()),
+            row("AreaContests", 0, vec![]),
+        )
     };
     // North holds two Posts; south holds ROME and its TEST twin only.
     let links: BTreeMap<(String, String), Row> = [
@@ -7840,7 +7849,10 @@ fn an_official_voter_of_a_multi_post_area_keeps_its_restriction() {
         &links,
         &mut summary,
     );
-    assert_eq!(voters[0].get("authorized-election-ids"), Some(&json!(["e1"])));
+    assert_eq!(
+        voters[0].get("authorized-election-ids"),
+        Some(&json!(["e1"]))
+    );
     assert_eq!(voters[1].get("authorized-election-ids"), None);
     assert_eq!(summary.multi_post_restricted_voters, 1);
 }

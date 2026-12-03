@@ -147,7 +147,7 @@ fn find_tenant_rule_id(rules: &[Rule], tenant_id: &str, is_enrollment: bool) -> 
         .and_then(|rule| rule.id.clone())
 }
 
-#[instrument(skip(api_key))]
+#[instrument]
 async fn update_or_create_limit_ip_by_countries_rule(
     api_key: &str,
     zone_id: &str,
@@ -185,7 +185,7 @@ async fn update_or_create_limit_ip_by_countries_rule(
     Ok(rule)
 }
 
-#[instrument(skip(api_key))]
+#[instrument]
 async fn create_limit_ip_by_countries_ruleset(
     api_key: &str,
     zone_id: &str,
@@ -212,7 +212,7 @@ pub async fn handle_limit_ip_access_by_countries(
 ) -> Result<()> {
     let (zone_id, api_key) = get_cloudflare_vars().map_err(|err| anyhow!("{:?}", err))?;
 
-    info!("zone id: {:?}", &zone_id);
+    info!("zone id: {:?}, api_key: {:?}", &zone_id, &api_key);
 
     let ruleset = get_ruleset_by_phase(&api_key, &zone_id, WAF_RULESET_PHASE)
         .await

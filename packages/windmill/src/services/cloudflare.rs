@@ -90,30 +90,15 @@ impl Error for CloudflareError {}
 
 #[instrument]
 pub fn get_cloudflare_vars() -> Result<(String, String), Box<dyn Error>> {
-    cloudflare_vars(
-        std::env::var("CLOUDFLARE_ZONE").ok(),
-        std::env::var("CLOUDFLARE_API_KEY").ok(),
-    )
+    let cloudflare_zone = std::env::var("CLOUDFLARE_ZONE")
+        .map_err(|_e| "Missing cloudflare env variable".to_string())?;
+    let cloudflare_api_key = std::env::var("CLOUDFLARE_API_KEY")
+        .map_err(|_e| "Missing cloudflare env variable".to_string())?;
+    print!("cloudflare_zone:: {}", cloudflare_zone);
+    Ok((cloudflare_zone, cloudflare_api_key))
 }
 
-/// The zone and API key, when both are set and not blank: compose passes an
-/// unset variable as an empty string, which configures no Cloudflare.
-fn cloudflare_vars(
-    zone: Option<String>,
-    api_key: Option<String>,
-) -> Result<(String, String), Box<dyn Error>> {
-    let set = |value: Option<String>| {
-        value
-            .map(|value| value.trim().to_string())
-            .filter(|value| !value.is_empty())
-    };
-    match (set(zone), set(api_key)) {
-        (Some(zone), Some(api_key)) => Ok((zone, api_key)),
-        _ => Err("Missing cloudflare env variable".into()),
-    }
-}
-
-#[instrument(skip(api_key))]
+#[instrument]
 pub async fn list_rulesets(
     api_key: &str,
     zone_id: &str,
@@ -148,7 +133,7 @@ pub async fn list_rulesets(
     }
 }
 
-#[instrument(skip(api_key))]
+#[instrument]
 pub async fn get_ruleset_by_id(
     api_key: &str,
     zone_id: &str,
@@ -184,7 +169,7 @@ pub async fn get_ruleset_by_id(
     }
 }
 
-#[instrument(skip(api_key))]
+#[instrument]
 pub async fn get_ruleset_by_phase(
     api_key: &str,
     zone_id: &str,
@@ -210,7 +195,7 @@ pub async fn get_ruleset_by_phase(
     Ok(ruleset)
 }
 
-#[instrument(skip(api_key))]
+#[instrument]
 pub async fn create_ruleset(
     api_key: &str,
     zone_id: &str,
@@ -256,7 +241,7 @@ pub async fn create_ruleset(
     }
 }
 
-#[instrument(skip(api_key))]
+#[instrument]
 pub async fn create_ruleset_rule(
     api_key: &str,
     zone_id: &str,
@@ -291,7 +276,7 @@ pub async fn create_ruleset_rule(
     }
 }
 
-#[instrument(skip(api_key))]
+#[instrument]
 pub async fn update_ruleset_rule(
     api_key: &str,
     zone_id: &str,
@@ -327,7 +312,7 @@ pub async fn update_ruleset_rule(
     }
 }
 
-#[instrument(skip(api_key))]
+#[instrument]
 pub async fn delete_ruleset_rule(
     api_key: &str,
     zone_id: &str,
@@ -358,28 +343,5 @@ pub async fn delete_ruleset_rule(
             "Failed to delete rule: {}",
             error_text
         ))))
-    }
-}
-
-#[cfg(test)]
-mod cloudflare_vars_tests {
-    use super::*;
-
-    #[test]
-    fn blank_settings_configure_no_cloudflare() {
-        let some = |value: &str| Some(value.to_string());
-        assert_eq!(
-            cloudflare_vars(some("zone"), some("key")).unwrap(),
-            ("zone".to_string(), "key".to_string())
-        );
-        for (zone, key) in [
-            (None, None),
-            (some(""), some("")),
-            (some("zone"), some("  ")),
-            (some(""), some("key")),
-            (some("zone"), None),
-        ] {
-            assert!(cloudflare_vars(zone, key).is_err());
-        }
     }
 }

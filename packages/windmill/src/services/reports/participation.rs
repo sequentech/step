@@ -2,34 +2,26 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use super::ov_who_voted::post_name;
 use super::report_variables::{
-    calc_voters_turnout, extract_election_data, get_app_hash, get_app_version, get_date_and_time,
-    get_report_hash, ExecutionAnnotations,
+    calc_voters_turnout, get_app_hash, get_app_version, get_date_and_time, get_report_hash,
+    ExecutionAnnotations,
 };
 use super::template_renderer::*;
 use super::template_time::{election_presentation, event_presentation};
-use crate::postgres::area::get_areas_by_election_id;
-use crate::postgres::election::{get_election_by_id, get_elections};
+use crate::postgres::election::get_election_by_id;
 use crate::postgres::election_event::get_election_event_by_id;
 use crate::postgres::reports::ReportType;
 use crate::services::ballot_box_reads::get_event_ballot_box;
-use crate::services::users::{
-    count_keycloak_enabled_users, count_keycloak_enabled_voters_of_areas, count_keycloak_users,
-    ListUsersFilter,
-};
+use crate::services::users::{count_keycloak_enabled_users, count_keycloak_users, ListUsersFilter};
 use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
 use deadpool_postgres::Transaction;
 use sequent_core::services::keycloak::get_event_realm;
-use sequent_core::services::translations::{Alias, Name};
+use sequent_core::services::translations::Name;
 use sequent_core::services::uuid_validation::parse_uuid_v4;
 use sequent_core::time_zones::effective_time_zone;
-use sequent_core::types::ceremonies::TallyType;
 use sequent_core::types::hasura::core::Election;
 use serde::{Deserialize, Serialize};
-#[cfg(test)]
-use serde_json::{Map, Value};
 use tracing::instrument;
 use uuid::Uuid;
 
@@ -54,115 +46,6 @@ pub struct ParticipationReportStats {
     pub voted_voters: i64,
     pub participation_percentage: f64,
     pub votes_count: i64,
-    /// The Statistical Report: each Post's turnout and contest totals.
-    #[serde(default)]
-    pub posts: Vec<PostStatistics>,
-}
-
-/// One Post's figures on the Statistical Report.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct PostStatistics {
-    pub election_id: String,
-    pub post: String,
-    pub registered_voters: i64,
-    pub voted_voters: i64,
-    pub turnout_percentage: f64,
-    /// The totals of the Post's newest results; empty before its tally.
-    pub contests: Vec<ContestTotals>,
-}
-
-/// A contest's totals in a Post's newest tally results.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct ContestTotals {
-    pub contest_id: String,
-    pub name: String,
-    pub total_votes: i64,
-    pub valid_votes: i64,
-    pub blank_votes: i64,
-    pub invalid_votes: i64,
-}
-
-impl PostStatistics {
-    pub fn new(
-        election_id: String,
-        post: String,
-        registered_voters: i64,
-        voted_voters: i64,
-        mut contests: Vec<ContestTotals>,
-    ) -> Result<Self> {
-        contests.sort_by(|a, b| {
-            a.name
-                .cmp(&b.name)
-                .then_with(|| a.contest_id.cmp(&b.contest_id))
-        });
-        Ok(PostStatistics {
-            election_id,
-            post,
-            registered_voters,
-            voted_voters,
-            turnout_percentage: calc_voters_turnout(voted_voters, registered_voters)?
-                .unwrap_or(0.0),
-            contests,
-        })
-    }
-}
-
-/// The contest totals of the newest Electoral Results tally that covered
-/// the Post.
-#[instrument(skip(hasura_transaction), err)]
-async fn newest_contest_totals(
-    hasura_transaction: &Transaction<'_>,
-    tenant_id: &str,
-    election_event_id: &str,
-    election_id: &str,
-) -> Result<Vec<ContestTotals>> {
-    let tenant = parse_uuid_v4(tenant_id).context("Invalid tenant id")?;
-    let event = parse_uuid_v4(election_event_id).context("Invalid election event id")?;
-    let election = parse_uuid_v4(election_id).context("Invalid election id")?;
-    let rows = hasura_transaction
-        .query(
-            "WITH newest AS (
-                 SELECT execution.results_event_id
-                 FROM sequent_backend.tally_session session
-                 JOIN sequent_backend.tally_session_execution execution
-                     ON execution.tenant_id = session.tenant_id
-                     AND execution.election_event_id = session.election_event_id
-                     AND execution.tally_session_id = session.id
-                 WHERE session.tenant_id = $1 AND session.election_event_id = $2
-                     AND COALESCE(session.tally_type, $4) = $4
-                     AND execution.results_event_id IS NOT NULL
-                     AND $3::uuid = ANY(session.election_ids)
-                 ORDER BY execution.created_at DESC NULLS LAST
-                 LIMIT 1
-             )
-             SELECT contest.contest_id::text, COALESCE(contest.name, ''),
-                 COALESCE(contest.total_votes, 0), COALESCE(contest.total_valid_votes, 0),
-                 COALESCE(contest.total_blank_votes, 0), COALESCE(contest.total_invalid_votes, 0)
-             FROM sequent_backend.results_contest contest
-             JOIN newest ON contest.results_event_id = newest.results_event_id
-             WHERE contest.tenant_id = $1 AND contest.election_event_id = $2
-                 AND contest.election_id = $3",
-            &[
-                &tenant,
-                &event,
-                &election,
-                &TallyType::ELECTORAL_RESULTS.to_string(),
-            ],
-        )
-        .await
-        .context("Error reading the Post's newest contest results")?;
-    rows.iter()
-        .map(|row| {
-            Ok(ContestTotals {
-                contest_id: row.try_get(0)?,
-                name: row.try_get(1)?,
-                total_votes: i64::from(row.try_get::<_, i32>(2)?),
-                valid_votes: i64::from(row.try_get::<_, i32>(3)?),
-                blank_votes: i64::from(row.try_get::<_, i32>(4)?),
-                invalid_votes: i64::from(row.try_get::<_, i32>(5)?),
-            })
-        })
-        .collect()
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -245,86 +128,6 @@ impl ParticipationReportTemplate {
             voted_voters,
             votes_count: participation.ballots,
         })
-    }
-
-    /// Each Post of the report (its own, or every Post of the event): who
-    /// could vote, who voted and the totals of its newest results.
-    #[instrument(skip(hasura_transaction, keycloak_transaction), err)]
-    async fn get_post_statistics(
-        &self,
-        hasura_transaction: &Transaction<'_>,
-        keycloak_transaction: &Transaction<'_>,
-        realm: &str,
-        election: Option<&Election>,
-    ) -> Result<Vec<PostStatistics>> {
-        let tenant_id = &self.ids.tenant_id;
-        let event_id = &self.ids.election_event_id;
-        let elections = match election {
-            Some(election) => vec![election.clone()],
-            None => get_elections(hasura_transaction, tenant_id, event_id)
-                .await
-                .context("Error reading the event's elections")?,
-        };
-        let store = get_event_ballot_box(hasura_transaction, tenant_id, event_id)
-            .await?
-            .store;
-        let pseudonymous = store.ballot_identity(event_id).await?
-            == electoral_log::adapters::privacy::BallotIdentity::Pseudonym;
-        let mut posts = Vec::with_capacity(elections.len());
-        for election in elections {
-            let language = election.get_default_language();
-            let title = election
-                .get_alias(&language)
-                .unwrap_or_else(|| election.get_name(&language));
-            let post = post_name(&extract_election_data(&election).await?.post, &title);
-            let areas: Vec<String> =
-                get_areas_by_election_id(hasura_transaction, tenant_id, event_id, &election.id)
-                    .await
-                    .context("Error reading the Post's areas")?
-                    .into_iter()
-                    .map(|area| area.id)
-                    .collect();
-            // Keycloak names an election without an external ID by its ID.
-            let authorization_alias = election
-                .external_id
-                .clone()
-                .filter(|alias| !alias.is_empty())
-                .unwrap_or_else(|| election.id.clone());
-            let registered = count_keycloak_enabled_voters_of_areas(
-                keycloak_transaction,
-                realm,
-                &areas,
-                &[],
-                &authorization_alias,
-            )
-            .await?;
-            let voted = if pseudonymous {
-                store
-                    .privacy_participation_count(event_id, Some(election.id.as_str()))
-                    .await?
-            } else {
-                store
-                    .participation(event_id, Some(election.id.as_str()), None)
-                    .await?
-                    .voters
-            };
-            let contests =
-                newest_contest_totals(hasura_transaction, tenant_id, event_id, &election.id)
-                    .await?;
-            posts.push(PostStatistics::new(
-                election.id.clone(),
-                post,
-                i64::try_from(registered)?,
-                voted,
-                contests,
-            )?);
-        }
-        posts.sort_by(|a, b| {
-            a.post
-                .cmp(&b.post)
-                .then_with(|| a.election_id.cmp(&b.election_id))
-        });
-        Ok(posts)
     }
 
     #[instrument(skip(hasura_transaction, keycloak_transaction), err)]
@@ -437,14 +240,6 @@ impl TemplateRenderer for ParticipationReportTemplate {
             .and_then(|election| get_authorized_election_alias(election, &election_language));
 
         let cast_vote_stats = self.get_cast_vote_stats(hasura_transaction).await?;
-        let posts = self
-            .get_post_statistics(
-                hasura_transaction,
-                keycloak_transaction,
-                &realm,
-                election.as_ref(),
-            )
-            .await?;
         let total_voters = self
             .get_total_voters(
                 hasura_transaction,
@@ -493,7 +288,6 @@ impl TemplateRenderer for ParticipationReportTemplate {
                 voted_voters: cast_vote_stats.voted_voters,
                 participation_percentage,
                 votes_count: cast_vote_stats.votes_count,
-                posts,
             },
         })
     }
@@ -506,77 +300,5 @@ impl TemplateRenderer for ParticipationReportTemplate {
         Ok(SystemData {
             rendered_user_template,
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn contest(name: &str, total: i64) -> ContestTotals {
-        ContestTotals {
-            contest_id: format!("{name}-id"),
-            name: name.to_string(),
-            total_votes: total,
-            valid_votes: total - 1,
-            blank_votes: 1,
-            invalid_votes: 1,
-        }
-    }
-
-    #[test]
-    fn a_posts_turnout_and_contests_are_computed_and_ordered() {
-        let post = PostStatistics::new(
-            "election".into(),
-            "Bangkok PCG".into(),
-            14,
-            7,
-            vec![contest("SENATOR", 7), contest("PRESIDENT", 7)],
-        )
-        .unwrap();
-        assert_eq!(post.turnout_percentage, 50.0);
-        let names: Vec<_> = post.contests.iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(names, ["PRESIDENT", "SENATOR"]);
-        let empty = PostStatistics::new("e".into(), "Empty".into(), 0, 0, vec![]).unwrap();
-        assert_eq!(empty.turnout_percentage, 0.0);
-    }
-
-    /// D.5 5.1: the Statistical Report prints each Post's turnout and its
-    /// contest totals, and says when a Post has no results yet.
-    #[test]
-    fn the_statistical_report_prints_turnout_and_contest_totals_per_post() {
-        let template = include_str!(
-            "../../../../../.devcontainer/minio/public-assets/participation_report_user.hbs"
-        );
-        let mut data: Map<String, Value> = serde_json::from_str(include_str!(
-            "../../../../../.devcontainer/minio/public-assets/participation_report.json"
-        ))
-        .unwrap();
-        // The preview sample is valid report data.
-        let _: UserData = serde_json::from_value(Value::Object(data.clone())).unwrap();
-        data["participation"]["posts"] = serde_json::to_value(vec![
-            PostStatistics::new(
-                "a".into(),
-                "Bangkok PCG".into(),
-                14,
-                7,
-                vec![contest("PRESIDENT", 7)],
-            )
-            .unwrap(),
-            PostStatistics::new("b".into(), "Hong Kong PCG".into(), 10, 0, vec![]).unwrap(),
-        ])
-        .unwrap();
-        let rendered =
-            sequent_core::services::reports::render_template_text(template, data).unwrap();
-        assert!(rendered.contains("Statistical Report"));
-        assert!(rendered.contains("Turnout per Post"));
-        assert!(rendered.contains("Bangkok PCG"));
-        assert!(
-            rendered.contains("50.00%") || rendered.contains("50%"),
-            "{rendered}"
-        );
-        assert!(rendered.contains("PRESIDENT"));
-        assert!(rendered.contains("Hong Kong PCG"));
-        assert!(rendered.contains("No tally results yet."));
     }
 }
