@@ -570,6 +570,18 @@ struct VelvetTemplateData {
     pub title: String,
     pub file_logo: String,
     pub file_qrcode_lib: String,
+    /// The public bucket's root, ending in `/`. A candidate photo's
+    /// `presentation.urls[].url` (`tenant-<t>/document-<d>/<file>`) is relative
+    /// to it, so a ballot images template draws it as
+    /// `{{extra_data.public_bucket_url}}{{url}}` (meta#15621).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub public_bucket_url: Option<String>,
+}
+
+/// The root candidate photo urls are relative to: the bucket url the
+/// renderer already loads the public assets from, with one trailing `/`.
+fn public_bucket_url(minio_endpoint_base: &str) -> String {
+    format!("{}/", minio_endpoint_base.trim_end_matches('/'))
 }
 
 #[instrument(skip_all, err)]
@@ -621,6 +633,7 @@ pub async fn build_ballot_images_pipe_config(
             "{}/{}/{}",
             minio_endpoint_base, public_asset_path, PUBLIC_ASSETS_QRCODE_LIB
         ),
+        public_bucket_url: Some(public_bucket_url(&minio_endpoint_base)),
     };
 
     let acm_key = get_acm_key_pair(hasura_transaction, &tenant_id, &election_event_id).await?;
@@ -710,6 +723,7 @@ async fn build_reports_pipe_config(
             "{}/{}/{}",
             minio_endpoint_base, public_asset_path, PUBLIC_ASSETS_QRCODE_LIB
         ),
+        public_bucket_url: None,
     };
 
     let tally_annotations_js = tally_session
@@ -1111,5 +1125,26 @@ mod tests {
             lines,
             vec!["5".to_string(), MALFORMED_PLAINTEXT_LINE.to_string()]
         );
+    }
+
+    /// Ballot images resolve candidate photo urls against the public bucket.
+    #[test]
+    fn candidate_photos_resolve_against_the_public_bucket_root() {
+        assert_eq!(
+            public_bucket_url("http://minio:9000/public"),
+            "http://minio:9000/public/"
+        );
+        assert_eq!(
+            public_bucket_url("http://minio:9000/public/"),
+            "http://minio:9000/public/"
+        );
+        let extra = serde_json::to_value(VelvetTemplateData {
+            title: String::new(),
+            file_logo: String::new(),
+            file_qrcode_lib: String::new(),
+            public_bucket_url: None,
+        })
+        .unwrap();
+        assert!(extra.get("public_bucket_url").is_none());
     }
 }

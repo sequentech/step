@@ -41,6 +41,10 @@ use voting_crypto::hash::{hash_b64, hash_sha256};
 #[path = "../../../tests/support/ballot_image_boundaries.rs"]
 mod boundary_tests;
 
+#[cfg(test)]
+#[path = "../../../tests/support/comelec_ballot_images.rs"]
+mod comelec_tests;
+
 pub const BALLOT_IMAGES_OUTPUT_FILE: &str = "ballots";
 
 pub struct MCBallotImages {
