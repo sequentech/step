@@ -143,6 +143,18 @@ const dutchTranslation: TranslationType = {
             run: "Controle uitvoeren",
             running: "Gereedheid wordt gecontroleerd…",
             error: "De controle kon niet worden voltooid. Bekijk het logboek voordat u het opnieuw probeert; het antwoord kan verloren zijn gegaan nadat het bewijs was vastgelegd.",
+            refused: "De server weigerde de controle voordat er iets werd vastgelegd.",
+            labels: {
+                preflight:
+                    "U hebt deze machtigingslabels niet: {{labels}}. De controle zou worden geweigerd en kan nog niet worden uitgevoerd.",
+                list: "Verkiezingen die u niet kunt bereiken",
+                election: "{{election}} ({{event}}): label {{label}}",
+                fix: "Vraag een gebruikersbeheerder om {{labels}} aan deze beheerder toe te kennen (Gebruikers, Machtigingslabels) en meld u daarna opnieuw aan.",
+                refused:
+                    "U hebt deze machtigingslabels niet: {{labels}}. De controle werd geweigerd voordat er iets werd vastgelegd.",
+                refusedUnnamed:
+                    "U hebt niet de machtigingslabels van alle verkiezingen van beide evenementen. De controle werd geweigerd voordat er iets werd vastgelegd.",
+            },
             downloadError: "Het rapport kon niet worden gedownload. Probeer het opnieuw.",
             success:
                 "Gereedheid bevestigd. Ondertekend bewijs is vastgelegd in het logboek van het officiële evenement.",

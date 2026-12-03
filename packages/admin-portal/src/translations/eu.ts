@@ -138,6 +138,18 @@ const basqueTranslation: TranslationType = {
             run: "Exekutatu egiaztapena",
             running: "Prestasuna egiaztatzen…",
             error: "Ezin izan da egiaztapena osatu. Begiratu erregistroa berriro saiatu aurretik; erantzuna galdu egin daiteke froga gorde ondoren.",
+            refused: "Zerbitzariak egiaztapena baztertu du ezer erregistratu aurretik.",
+            labels: {
+                preflight:
+                    "Ez dituzu baimen-etiketa hauek: {{labels}}. Egiaztapena baztertu egingo litzateke, beraz oraindik ezin da exekutatu.",
+                list: "Iritsi ezin dituzun hauteskundeak",
+                election: "{{election}} ({{event}}): {{label}} etiketa",
+                fix: "Eskatu erabiltzaile-kudeatzaile bati {{labels}} administratzaile honi ematea (Erabiltzaileak, Baimen-etiketak), eta hasi saioa berriro.",
+                refused:
+                    "Ez dituzu baimen-etiketa hauek: {{labels}}. Egiaztapena baztertu da ezer erregistratu aurretik.",
+                refusedUnnamed:
+                    "Ez dituzu bi gertaeretako hauteskunde guztien baimen-etiketak. Egiaztapena baztertu da ezer erregistratu aurretik.",
+            },
             downloadError: "Ezin izan da txostena deskargatu. Saiatu berriro.",
             success:
                 "Prestasuna egiaztatuta. Sinatutako froga ekitaldi ofizialaren erregistroan gorde da.",

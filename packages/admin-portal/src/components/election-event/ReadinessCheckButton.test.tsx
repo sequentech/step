@@ -9,6 +9,7 @@ import {finalTestOf, ReadinessCheckButton} from "./ReadinessCheckButton"
 import {IPermissions} from "@/types/keycloak"
 
 const mockRun = jest.fn()
+const mockPreflight = jest.fn()
 const mockDownload = jest.fn()
 const mockQuery = jest.fn()
 const mockRefresh = jest.fn()
@@ -42,8 +43,9 @@ const report = (passed = true) => ({
 })
 
 jest.mock("@apollo/client", () => ({
-    gql: jest.fn(),
-    useMutation: () => [mockRun],
+    gql: (strings: TemplateStringsArray) => strings.join(""),
+    useMutation: (document: string) =>
+        String(document).includes("ReadinessPreflight") ? [mockPreflight] : [mockRun],
     useQuery: (...args: unknown[]) => mockQuery(...args),
 }))
 jest.mock("react-i18next", () => ({
@@ -72,6 +74,7 @@ beforeEach(() => {
         refetch: jest.fn(),
     })
     mockRun.mockResolvedValue({data: {readiness_check: report()}})
+    mockPreflight.mockResolvedValue({data: {readiness_check: {preflight: true, unreachable: []}}})
     mockDownload.mockResolvedValue(undefined)
 })
 
@@ -217,6 +220,86 @@ it("shows the server's message when the check could not be completed", async () 
     fireEvent.click(screen.getByRole("button", {name: "readiness.run"}))
     expect(await screen.findByText("The official and tested events must differ")).toBeVisible()
     expect(screen.queryByText("readiness.success")).not.toBeInTheDocument()
+})
+it("lists the elections the admin's labels don't reach and blocks the check", async () => {
+    mockPreflight.mockResolvedValue({
+        data: {
+            readiness_check: {
+                preflight: true,
+                unreachable: [
+                    {
+                        event: "tested",
+                        event_id: tested,
+                        election_id: "55555555-5555-4555-8555-555555555555",
+                        permission_label: "ROME-TEST",
+                        presentation: {i18n: {en: {name: "Rome TEST"}}},
+                    },
+                ],
+            },
+        },
+    })
+    open()
+    select()
+    expect(await screen.findByText("readiness.labels.preflight")).toBeVisible()
+    expect(mockPreflight).toHaveBeenCalledWith({
+        variables: {official_event_id: official, tested_event_id: tested, preflight: true},
+        context: {headers: {"x-hasura-role": IPermissions.READINESS_CHECK}},
+    })
+    const list = screen.getByRole("list", {name: "readiness.labels.list"})
+    expect(list.children).toHaveLength(1)
+    expect(screen.getByText("readiness.labels.fix")).toBeVisible()
+    expect(screen.getByRole("button", {name: "readiness.run"})).toBeDisabled()
+    fireEvent.click(screen.getByRole("button", {name: "readiness.run"}))
+    expect(mockRun).not.toHaveBeenCalled()
+})
+it("runs once the pre-flight finds nothing out of reach", async () => {
+    open()
+    select()
+    await waitFor(() => expect(mockPreflight).toHaveBeenCalledTimes(1))
+    expect(screen.queryByText("readiness.labels.preflight")).not.toBeInTheDocument()
+    await run()
+})
+it("never blocks the check when the pre-flight itself fails", async () => {
+    mockPreflight.mockRejectedValue(new Error("Network unavailable"))
+    open()
+    select()
+    await waitFor(() => expect(mockPreflight).toHaveBeenCalledTimes(1))
+    expect(screen.getByRole("button", {name: "readiness.run"})).toBeEnabled()
+    await run()
+})
+it("says plainly that a permission-label 403 recorded nothing", async () => {
+    mockRun.mockResolvedValueOnce({
+        data: null,
+        errors: [
+            {
+                message: "Election outside the user's permission labels: ROME-TEST",
+                extensions: {code: "readiness-outside-permission-labels"},
+            },
+        ],
+    })
+    open()
+    select()
+    fireEvent.click(screen.getByRole("button", {name: "readiness.run"}))
+    expect(await screen.findByText("readiness.labels.refused")).toBeVisible()
+    expect(screen.queryByText("readiness.error")).not.toBeInTheDocument()
+})
+it("says a refusal before any write recorded nothing", async () => {
+    mockRun.mockRejectedValueOnce(
+        Object.assign(new Error("Response not successful"), {
+            graphQLErrors: [
+                {
+                    message: "The official and tested events must differ",
+                    extensions: {code: "InvalidReadinessCheck"},
+                },
+            ],
+        })
+    )
+    open()
+    select()
+    fireEvent.click(screen.getByRole("button", {name: "readiness.run"}))
+    expect(await screen.findByText("readiness.refused")).toBeVisible()
+    expect(screen.getByText("The official and tested events must differ")).toBeVisible()
+    expect(screen.queryByText("readiness.error")).not.toBeInTheDocument()
 })
 it.each([
     ["transport failure", () => Promise.reject(new Error("Network unavailable"))],
