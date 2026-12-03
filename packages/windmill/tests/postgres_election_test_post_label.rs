@@ -46,7 +46,12 @@ async fn post_with_twin(tx: &Transaction<'_>, twin_label: &str) -> Uuid {
     let twin = Uuid::new_v4();
     let elections: [(Uuid, &str, &str, Value); 2] = [
         (official, "BKK", "BANGKOK", json!({})),
-        (twin, "BKK-TEST", twin_label, json!({"test_copy_of": official.to_string()})),
+        (
+            twin,
+            "BKK-TEST",
+            twin_label,
+            json!({"test_copy_of": official.to_string()}),
+        ),
     ];
     for (election, external_id, label, annotations) in elections {
         execute(
@@ -54,7 +59,14 @@ async fn post_with_twin(tx: &Transaction<'_>, twin_label: &str) -> Uuid {
             "INSERT INTO sequent_backend.election
                  (id, tenant_id, election_event_id, external_id, permission_label, annotations)
              VALUES ($1, $2, $3, $4, $5, $6)",
-            &[&election, &tenant, &event, &external_id, &label, &annotations],
+            &[
+                &election,
+                &tenant,
+                &event,
+                &external_id,
+                &label,
+                &annotations,
+            ],
         )
         .await;
         let contest = Uuid::new_v4();
@@ -82,7 +94,9 @@ async fn a_twin_with_its_posts_label_passes_the_check() {
     let mut client = schema::pool().await.get().await.unwrap();
     let tx = client.transaction().await.unwrap();
     post_with_twin(&tx, "BANGKOK").await;
-    tx.batch_execute("SET CONSTRAINTS ALL IMMEDIATE").await.unwrap();
+    tx.batch_execute("SET CONSTRAINTS ALL IMMEDIATE")
+        .await
+        .unwrap();
     tx.rollback().await.unwrap();
 }
 
