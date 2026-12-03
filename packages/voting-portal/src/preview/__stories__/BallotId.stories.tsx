@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import React, {useState} from "react"
+import {useParams} from "react-router-dom"
 import type {Meta} from "@storybook/react-vite"
 import {expect, userEvent, waitFor, within} from "storybook/test"
 import {normalizeBallotId, sampleBallotId} from "@sequentech/ui-core"
@@ -131,6 +132,40 @@ export const PreviewAudit = {
         await expect(id).toBe(sampleBallotId(ballotHash))
     },
 }
+
+/** Review, then audit, in one router: both show the same short Ballot ID. */
+const ReviewOrAudit: React.FC = () =>
+    useParams().screen === "audit" ? (
+        <PortalChrome>
+            <AuditScreen />
+        </PortalChrome>
+    ) : (
+        <>{previewReview.render!({}, {} as never)}</>
+    )
+export const ReviewThenAudit = {
+    ...previewReview,
+    parameters: {
+        ...previewReview.parameters,
+        router: {...reviewRouter, path: ":screen"},
+    },
+    render: () => <ReviewOrAudit />,
+    play: async ({canvasElement}: {canvasElement: HTMLElement}) => {
+        const canvas = within(canvasElement)
+        await canvas.findByRole("heading", {level: 1, name: "Review your ballot"})
+        const atReview = await shownBallotId(canvasElement)
+        await expectRealFormat(atReview)
+        await userEvent.click(canvas.getByRole("button", {name: "Audit ballot"}))
+        const body = within(canvasElement.ownerDocument.body)
+        await userEvent.click(
+            await body.findByRole("button", {name: "Yes, discard my ballot to audit"})
+        )
+        await canvas.findByRole("button", {name: /download/i})
+        await expect(await shownBallotId(canvasElement)).toBe(atReview)
+    },
+}
+
+/** The same, left for walking through by hand: review, audit, then the downloaded ballot. */
+export const ReviewThenAuditByHand = {...ReviewThenAudit, play: undefined}
 
 /** Without receipts a real ballot is known by its hash, and so is a preview's. */
 export const PreviewWithoutReceipts = screenStory(scenario, PreviewScreen.CONFIRMATION, {
