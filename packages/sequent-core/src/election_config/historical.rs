@@ -1579,8 +1579,16 @@ pub(crate) const ERT_FLAG_COLUMN: &str = "ert";
 /// The area of a synthetic ERT row, by its configured area name. An official
 /// voter's area comes from SQL, so no other row may state one.
 pub(crate) const ERT_AREA_COLUMN: &str = "area_name";
-/// Account columns a synthetic ERT row may carry. No identity attribute: an
-/// ERT voter is not a person of the registry.
+/// The enrollment-lookup identity a synthetic ERT row may optionally carry
+/// (meta#15635), under the canonical keys the official census uses and the
+/// approval matrix compares. Each is generated test data, never a registry
+/// person's; an official voter's identity comes from SQL alone, so only an
+/// `ert = TRUE` row may state one. `dateOfBirth` is strictly `YYYY-MM-DD`.
+pub(crate) const ERT_IDENTITY_COLUMNS: &[&str] =
+    &["first_name", "middleName", "last_name", "dateOfBirth"];
+/// Account columns a synthetic ERT row may carry, besides the optional
+/// [`ERT_IDENTITY_COLUMNS`]. No ID card and no location: the embassy is the
+/// configured Post's, never stated by the row.
 const ERT_ROW_COLUMNS: &[&str] = &[
     "username",
     "email",
@@ -1590,6 +1598,57 @@ const ERT_ROW_COLUMNS: &[&str] = &[
     ERT_FLAG_COLUMN,
     ERT_AREA_COLUMN,
 ];
+
+/// Whether `text` is a real calendar date written exactly `YYYY-MM-DD`, the
+/// form the Scanovate store and the approval matrix use.
+fn is_iso_date(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.len() == 10
+        && bytes.iter().enumerate().all(|(i, b)| match i {
+            4 | 7 => *b == b'-',
+            _ => b.is_ascii_digit(),
+        })
+        && chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d").is_ok()
+}
+
+/// A synthetic ERT row's optional identity: each nonblank value, trimmed,
+/// after checking it is text (and `dateOfBirth` a strict ISO date). Blank
+/// values are accepted and carry nothing.
+fn ert_identity(given: &Row) -> Result<Vec<(&'static str, Value)>, Problem> {
+    let mut identity = Vec::new();
+    for column in ERT_IDENTITY_COLUMNS {
+        let Some(value) =
+            given.get(column).filter(|value| !value_is_blank(value))
+        else {
+            continue;
+        };
+        let Some(text) = value.as_str().map(str::trim) else {
+            return Err(ert_problem(
+                given,
+                column,
+                &format!("a synthetic ERT voter's {column} must be text"),
+            ));
+        };
+        if text.chars().any(char::is_control) {
+            return Err(ert_problem(
+                given,
+                column,
+                &format!(
+                    "a synthetic ERT voter's {column} may not hold a control character"
+                ),
+            ));
+        }
+        if *column == "dateOfBirth" && !is_iso_date(text) {
+            return Err(ert_problem(
+                given,
+                column,
+                "a synthetic ERT voter's dateOfBirth must be a real date written YYYY-MM-DD",
+            ));
+        }
+        identity.push((*column, json!(text)));
+    }
+    Ok(identity)
+}
 /// Domains reserved for examples (RFC 2606, RFC 6761): an address there is
 /// nobody's, so a synthetic ERT voter carries no personal data.
 const SYNTHETIC_EMAIL_DOMAINS: &[&str] = &[
@@ -1646,8 +1705,13 @@ fn ert_problem(row: &Row, column: &str, message: &str) -> Problem {
 /// A flagged row needs a username no SQL voter has and that no other ERT row
 /// repeats, an `area_name` that names exactly one configured area, and its
 /// eligibility stated explicitly in `authorized-election-ids` (blank would
-/// mean every election of its area). It carries no identity attribute, and an
-/// email only at a reserved example domain.
+/// mean every election of its area). It carries no ID card, and an email only
+/// at a reserved example domain. It may carry a generated identity
+/// ([`ERT_IDENTITY_COLUMNS`]) for the enrollment lookup; a row that does gets
+/// the `embassy` of its area's configured Post (`description`), formatted as
+/// the official census's is, so the lookup compares like with like. The
+/// embassy is never read from the row, nor parsed from `area_name`, and a row
+/// without identity is emitted exactly as before.
 fn ert_voter_rows(
     sheet: Option<&Sheet>,
     official: &[Row],
@@ -1668,15 +1732,17 @@ fn ert_voter_rows(
         }
         for (column, value) in &given.cells {
             if !ERT_ROW_COLUMNS.contains(&column.as_str())
+                && !ERT_IDENTITY_COLUMNS.contains(&column.as_str())
                 && !value_is_blank(value)
             {
                 return Err(ert_problem(
                     given,
                     column,
-                    "a synthetic ERT row carries only username, email, email_verified, enabled, authorized-election-ids, ert and area_name",
+                    "a synthetic ERT row carries only username, email, email_verified, enabled, authorized-election-ids, ert, area_name and the optional first_name, middleName, last_name and dateOfBirth",
                 ));
             }
         }
+        let identity = ert_identity(given)?;
         let username = text(given, "username")?.trim().to_string();
         if official.contains(&username) {
             return Err(ert_problem(
@@ -1773,6 +1839,24 @@ fn ert_voter_rows(
                 set(&mut voter, column, value.clone());
             }
         }
+        if !identity.is_empty() {
+            let post = areas
+                .get(&area_id)
+                .and_then(|area| area.text("description"))
+                .map(format_embassy)
+                .unwrap_or_default();
+            if post.is_empty() {
+                return Err(ert_problem(
+                    given,
+                    ERT_AREA_COLUMN,
+                    "a synthetic ERT voter with an identity needs its area's configured Post (the area description) for its embassy",
+                ));
+            }
+            for (column, value) in identity {
+                set(&mut voter, column, value);
+            }
+            set(&mut voter, "embassy", json!(post));
+        }
         out.push(voter);
     }
     Ok(out)
@@ -1800,11 +1884,14 @@ fn apply_voter_rows(
         ERT_AREA_COLUMN,
     ];
     for column in &sheet.headers {
-        if !column.is_empty() && !ALLOWED.contains(&column.as_str()) {
+        if !column.is_empty()
+            && !ALLOWED.contains(&column.as_str())
+            && !ERT_IDENTITY_COLUMNS.contains(&column.as_str())
+        {
             let origin = Origin::column(&sheet.name, column);
             return Err(Problem::error(
                 Code::ConflictingColumns, origin.to_string(),
-                "historical Voters accepts only username, email, email_verified, enabled, authorized-election-ids, the reviewed id-card-type, id-card-number, id-card-number-validated attributes, and ert with area_name for synthetic ERT rows; identity and area come from SQL",
+                "historical Voters accepts only username, email, email_verified, enabled, authorized-election-ids, the reviewed id-card-type, id-card-number, id-card-number-validated attributes, and ert with area_name and an optional first_name, middleName, last_name and dateOfBirth for synthetic ERT rows; an official voter's identity and area come from SQL",
             ).at(&origin));
         }
     }
@@ -1839,6 +1926,19 @@ fn apply_voter_rows(
             )
             .at(&origin));
         }
+        // The identity columns exist for synthetic ERT rows only: an
+        // official row may leave them blank, never state one.
+        if let Some(column) = ERT_IDENTITY_COLUMNS.iter().find(|column| {
+            given.get(column).is_some_and(|value| !value_is_blank(value))
+        }) {
+            let origin = given.origin(Some(*column));
+            return Err(Problem::error(
+                Code::ConflictingColumns,
+                origin.to_string(),
+                format!("{column} is only for synthetic ERT rows (ert = TRUE); an official voter's identity comes from SQL"),
+            )
+            .at(&origin));
+        }
         let username = text(given, "username")?;
         let origin = given.origin(Some("username"));
         if !seen.insert(username.clone()) {
@@ -1861,6 +1961,7 @@ fn apply_voter_rows(
             if column == "username"
                 || column == ERT_FLAG_COLUMN
                 || column == ERT_AREA_COLUMN
+                || ERT_IDENTITY_COLUMNS.contains(&column.as_str())
             {
                 continue;
             }
