@@ -158,6 +158,19 @@ export const VOTED_CHANNEL = "voted-channel"
 export const DISABLE_COMMENT = "disable-comment"
 export const SUPPORT_MATERIALS_ACKNOWLEDGED = "support-materials-acknowledged"
 export const VOTE_WEIGHT = "vote-weight"
+/** The voter's embassy or Post, which their area is named after. */
+const POST_ATTRIBUTE = "embassy"
+
+/**
+ * "BANGKOK PE (Bangkok PCG)": the voter's area with the embassy or Post enrolling compares,
+ * so the Approvals comparison and this list name the same place the same way.
+ */
+export const areaWithPost = (record: IUser): string => {
+    const area = record?.area?.name ?? ""
+    const value = record?.attributes?.[POST_ATTRIBUTE]
+    const post = String((Array.isArray(value) ? value[0] : value) ?? "").trim()
+    return post && post !== area ? `${area} (${post})` : area
+}
 
 const DataGridContainerStyle = styled(DatagridConfigurable, {
     shouldForwardProp: (prop) => prop !== "isOpenSideBar", // Prevent `isOpenSideBar` from being passed to the DOM
@@ -1481,7 +1494,7 @@ export const ListUsers: React.FC<ListUsersProps> = ({
                                     label={String(t("usersAndRolesScreen.users.fields.area"))}
                                     render={(record: IUser) =>
                                         record?.area?.name ? (
-                                            <Chip label={record?.area?.name ?? ""} />
+                                            <Chip label={areaWithPost(record)} />
                                         ) : (
                                             "-"
                                         )
