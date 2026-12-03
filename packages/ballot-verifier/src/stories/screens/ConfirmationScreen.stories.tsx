@@ -3,7 +3,13 @@
 import React from "react"
 import type {Meta, StoryObj} from "@storybook/react-vite"
 import {expect, userEvent, within} from "storybook/test"
-import {initCore, type IContest, type IDecodedVoteContest} from "@sequentech/ui-core"
+import {
+    initCore,
+    normalizeBallotId,
+    sampleBallotId,
+    type IContest,
+    type IDecodedVoteContest,
+} from "@sequentech/ui-core"
 import {ConfirmationScreen} from "../../screens/ConfirmationScreen"
 import type {IConfirmationBallot} from "../../services/BallotService"
 import {TenantEventProvider} from "../../providers/TenantEventContext"
@@ -33,6 +39,7 @@ const decoded = (id: string): IDecodedVoteContest => ({
 })
 const confirmation = (): IConfirmationBallot => ({
     ballot_hash: hash,
+    ballot_id: hash,
     election_config: {
         ...scope,
         id: "style",
@@ -81,7 +88,7 @@ export const Primary: Story = {
         ).toBeVisible()
         await expect(canvas.getByText("Alice Example", {exact: true})).toBeVisible()
         await expect(
-            canvas.queryByText("Does’t match the decoded ballot ID")
+            canvas.queryByText("Doesn’t match the decoded Ballot ID")
         ).not.toBeInTheDocument()
         await expect(canvas.getAllByText(hash)).toHaveLength(2)
     },
@@ -90,11 +97,32 @@ export const MismatchedId: Story = {
     args: {ballotId: "cd".repeat(32)},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
-        await expect(canvas.getByText("Does’t match the decoded ballot ID")).toBeVisible()
+        await expect(canvas.getByText("Doesn’t match the decoded Ballot ID")).toBeVisible()
         await expect(canvas.queryByText("Alice Example")).not.toBeInTheDocument()
         await expect(
             canvas.queryByRole("heading", {name: "Verify your ballot selections"})
         ).not.toBeInTheDocument()
+    },
+}
+// The short Ballot ID the Voting Portal shows for this ballot hash in a preview.
+const shortId = sampleBallotId(hash)!
+export const ShortBallotId: Story = {
+    args: {
+        confirmationBallot: {...confirmation(), ballot_id: shortId},
+        ballotId: shortId.toLowerCase().replace("-", ""),
+    },
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        // sequent-core reads it back unchanged, so it is in the ballot box's format.
+        await expect(normalizeBallotId(shortId)).toBe(shortId)
+        await expect(canvas.getByText(shortId)).toBeVisible()
+        await expect(canvas.queryByText(hash)).not.toBeInTheDocument()
+        await expect(
+            canvas.queryByText("Doesn’t match the decoded Ballot ID")
+        ).not.toBeInTheDocument()
+        await expect(
+            canvas.getByRole("heading", {name: "Verify your ballot selections"})
+        ).toBeVisible()
     },
 }
 const multi = confirmation()

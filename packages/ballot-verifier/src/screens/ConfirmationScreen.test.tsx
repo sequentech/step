@@ -26,13 +26,15 @@ const eventPath = `/tenant/${IDS.tenant}/event/${IDS.event}`
 const ballotId = "5c".repeat(32)
 // Changes the first character only, as the journeys do.
 const otherBallotId = `0${ballotId.slice(1)}`
-const mismatchError = "Does’t match the decoded ballot ID"
+const mismatchError = "Doesn’t match the decoded Ballot ID"
+const shortBallotId = "QR9T-1M51"
 
 const verified = (
     style: IBallotStyle = ballotStyle(),
     decoded: IDecodedVoteContest[] = firstCandidateChosen(style)
 ): IConfirmationBallot => ({
     ballot_hash: ballotId,
+    ballot_id: ballotId,
     election_config: style,
     decoded_questions: decoded,
 })
@@ -100,6 +102,46 @@ describe("comparing ballot IDs", () => {
         expect(selectionsHeading()).not.toBeInTheDocument()
         expect(screen.queryByText("Alice Example", {exact: true})).not.toBeInTheDocument()
     })
+})
+
+describe("comparing short ballot IDs", () => {
+    const signed = (): IConfirmationBallot => ({...verified(), ballot_id: shortBallotId})
+
+    it("shows the short Ballot ID as the decoded one, never the long hash", () => {
+        renderConfirmation(signed(), shortBallotId)
+
+        expect(screen.getAllByText(shortBallotId)).toHaveLength(2)
+        expect(screen.queryByText(ballotId)).not.toBeInTheDocument()
+        expect(screen.queryByText(mismatchError)).not.toBeInTheDocument()
+        expect(selectionsHeading()).toBeVisible()
+    })
+
+    it.each(["qr9t1m51", " QR9T 1M51 ", "qr9t-lm5l"])(
+        "matches the short Ballot ID however it is typed: %p",
+        (typed) => {
+            renderConfirmation(signed(), typed)
+
+            expect(screen.queryByText(mismatchError)).not.toBeInTheDocument()
+            expect(selectionsHeading()).toBeVisible()
+        }
+    )
+
+    it("still matches the long ballot hash that earlier releases showed", () => {
+        renderConfirmation(signed(), ballotId)
+
+        expect(screen.queryByText(mismatchError)).not.toBeInTheDocument()
+        expect(selectionsHeading()).toBeVisible()
+    })
+
+    it.each(["QR9T-1M52", otherBallotId, "QR9T"])(
+        "flags %p, which is not this ballot's",
+        (typed) => {
+            renderConfirmation(signed(), typed)
+
+            expect(screen.getByText(mismatchError)).toBeVisible()
+            expect(selectionsHeading()).not.toBeInTheDocument()
+        }
+    )
 })
 
 describe("decoded selections", () => {
@@ -214,8 +256,8 @@ describe("leaving the confirmation step", () => {
 it("explains both ballot IDs and the selections in help dialogs", async () => {
     renderConfirmation(verified(), ballotId)
     for (const [label, title] of [
-        ["Decoded Ballot Id", "Information: Decoded Ballot Id"],
-        ["The Ballot Id you provided", "Information: The Ballot Id you provided"],
+        ["Decoded Ballot ID", "Information: Decoded Ballot ID"],
+        ["The Ballot ID you provided", "Information: The Ballot ID you provided"],
         ["Verify your ballot selections", "Information: Verify your ballot selections"],
     ]) {
         // Each help button sits at the end of the row it explains.

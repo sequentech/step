@@ -24,7 +24,8 @@ const frenchTranslation: TranslationType = {
             ballotIdHelpDialog: {
                 title: "Information : Votre ID de bulletin",
                 ok: "OK",
-                content: "Veuillez entrer l'ID du bulletin fourni sur le Portail de Vote.",
+                content:
+                    "Veuillez entrer l'ID du bulletin affiché par le Portail de Vote, huit caractères comme QR9T-1M51. Les majuscules, minuscules et le tiret n'ont pas d'importance.",
             },
             startButton: "Sélectionnez fichier",
             dragDropOption: "Ou glissez le fichier ici",

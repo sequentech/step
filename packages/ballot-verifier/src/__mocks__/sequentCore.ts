@@ -15,6 +15,18 @@ const noAnswer = (name: string) => () => {
 const notLoaded = () => {
     throw new Error("sequent-core is not loaded")
 }
+// The ballot box's reader (`normalize_ballot_id` in sequent-core): any case, with or
+// without the dash, O as 0, I and L as 1; undefined when it cannot be a Ballot ID.
+const readBallotId = (typed: string): string | undefined => {
+    const characters = typed
+        .replace(/[-\s]/g, "")
+        .toUpperCase()
+        .replace(/O/g, "0")
+        .replace(/[IL]/g, "1")
+    return /^[0-9A-HJKMNP-TV-Z]{8}$/.test(characters)
+        ? `${characters.slice(0, 4)}-${characters.slice(4)}`
+        : undefined
+}
 // Fixtures list contests and candidates in their display order already.
 const keepOrder = <T>(items: T): T => items
 
@@ -43,6 +55,8 @@ const defaults = {
     ),
     generate_sample_auditable_ballot_js: noAnswer("generate_sample_auditable_ballot_js"),
     verify_voter_credential_js: noAnswer("verify_voter_credential_js"),
+    verify_received_ballot_js: noAnswer("verify_received_ballot_js"),
+    normalize_ballot_id_js: readBallotId,
 } satisfies Record<string, Binding>
 
 type Name = keyof typeof defaults
@@ -82,4 +96,6 @@ export const {
     verify_auditable_multi_ballot_ciphertext_js,
     generate_sample_auditable_ballot_js,
     verify_voter_credential_js,
+    verify_received_ballot_js,
+    normalize_ballot_id_js,
 } = sequentCore

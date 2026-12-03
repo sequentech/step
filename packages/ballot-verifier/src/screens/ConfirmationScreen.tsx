@@ -27,7 +27,7 @@ import {
     StyledButton,
     PlaintextVoteContest,
 } from "@sequentech/ui-essentials"
-import {sortContestList} from "@sequentech/ui-core"
+import {isMatchingBallotId, sortContestList} from "@sequentech/ui-core"
 import {keyBy} from "lodash"
 import {useElectionClassName} from "./hooks/useElectionClassName"
 import {SettingsContext} from "../providers/SettingsContextProvider"
@@ -84,20 +84,26 @@ interface BallotIdSectionProps {
     ballotId: string
 }
 
+// The short Ballot ID matches however it is typed; the long ballot hash that earlier
+// releases showed still matches its ballot.
 const isMatchingBallotIds = (
-    confirmationBallotId: String | undefined,
-    ballotId: String
-): boolean => {
-    return confirmationBallotId === ballotId
-}
+    confirmationBallot: IConfirmationBallot | null | undefined,
+    ballotId: string
+): boolean =>
+    !!confirmationBallot &&
+    isMatchingBallotId(
+        {
+            ballotId: confirmationBallot.ballot_id ?? confirmationBallot.ballot_hash,
+            ballotHash: confirmationBallot.ballot_hash,
+        },
+        ballotId
+    )
 
 const ballotMatchVariantType = (
-    confirmationBallotId: string | undefined,
+    confirmationBallot: IConfirmationBallot | null | undefined,
     ballotId: string
 ): VariantType => {
-    return isMatchingBallotIds(confirmationBallotId, ballotId)
-        ? VariantType.Info
-        : VariantType.Error
+    return isMatchingBallotIds(confirmationBallot, ballotId) ? VariantType.Info : VariantType.Error
 }
 
 const BallotIdSection: React.FC<BallotIdSectionProps> = ({confirmationBallot, ballotId}) => {
@@ -118,7 +124,9 @@ const BallotIdSection: React.FC<BallotIdSectionProps> = ({confirmationBallot, ba
                     {t("confirmationScreen.decodedBallotId")}
                 </Typography>
                 <BallotIdContainer variant={VariantType.Info}>
-                    <OneLine variant="info">{confirmationBallot?.ballot_hash}</OneLine>
+                    <OneLine variant="info" className="decoded-ballot-id">
+                        {confirmationBallot?.ballot_id ?? confirmationBallot?.ballot_hash}
+                    </OneLine>
                     <IconButton
                         icon={faCircleQuestion}
                         ariaLabel={t("confirmationScreen.decodedBallotIdHelpDialog.title")}
@@ -149,17 +157,14 @@ const BallotIdSection: React.FC<BallotIdSectionProps> = ({confirmationBallot, ba
                 </Typography>
                 <Box sx={{overflow: "auto"}}>
                     <BallotIdContainer
-                        variant={ballotMatchVariantType(confirmationBallot?.ballot_hash, ballotId)}
+                        variant={ballotMatchVariantType(confirmationBallot, ballotId)}
                         sx={{
-                            marginTop: isMatchingBallotIds(
-                                confirmationBallot?.ballot_hash,
-                                ballotId
-                            )
+                            marginTop: isMatchingBallotIds(confirmationBallot, ballotId)
                                 ? undefined
                                 : "14px",
                         }}
                     >
-                        {isMatchingBallotIds(confirmationBallot?.ballot_hash, ballotId) ? null : (
+                        {isMatchingBallotIds(confirmationBallot, ballotId) ? null : (
                             <IconButton
                                 icon={faTimesCircle}
                                 sx={{
@@ -171,12 +176,7 @@ const BallotIdSection: React.FC<BallotIdSectionProps> = ({confirmationBallot, ba
                                 fontSize="16px"
                             />
                         )}
-                        <OneLine
-                            variant={ballotMatchVariantType(
-                                confirmationBallot?.ballot_hash,
-                                ballotId
-                            )}
-                        >
+                        <OneLine variant={ballotMatchVariantType(confirmationBallot, ballotId)}>
                             {ballotId}
                         </OneLine>
                         <IconButton
@@ -202,7 +202,7 @@ const BallotIdSection: React.FC<BallotIdSectionProps> = ({confirmationBallot, ba
                             <p>{t("confirmationScreen.userBallotIdHelpDialog.content")}</p>
                         </Dialog>
                     </BallotIdContainer>
-                    {isMatchingBallotIds(confirmationBallot?.ballot_hash, ballotId) ? null : (
+                    {isMatchingBallotIds(confirmationBallot, ballotId) ? null : (
                         <Typography fontSize="12px" color={theme.palette.red.dark} marginTop="2px">
                             {t("confirmationScreen.ballotIdError")}
                         </Typography>
@@ -395,7 +395,7 @@ export const ConfirmationScreen: React.FC<IProps> = ({confirmationBallot, ballot
                 />
             </Box>
             <BallotIdSection confirmationBallot={confirmationBallot} ballotId={ballotId} />
-            {isMatchingBallotIds(confirmationBallot?.ballot_hash, ballotId) ? (
+            {isMatchingBallotIds(confirmationBallot, ballotId) ? (
                 <VerifySelectionsSection
                     confirmationBallot={confirmationBallot}
                     isLoading={isLoading}

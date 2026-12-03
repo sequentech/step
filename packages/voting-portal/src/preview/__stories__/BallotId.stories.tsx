@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import React, {useState} from "react"
+import {useParams} from "react-router-dom"
 import type {Meta} from "@storybook/react-vite"
 import {expect, userEvent, waitFor, within} from "storybook/test"
-import {normalizeBallotId} from "@sequentech/ui-core"
+import {normalizeBallotId, sampleBallotId} from "@sequentech/ui-core"
 import {ScenarioId, type JsonObject} from "@sequentech/ui-test-kit/fixtures/scenarios"
 import type {ScenarioSnapshot} from "@sequentech/ui-test-kit/fixtures/scenarios"
 import {IDS} from "@sequentech/ui-test-kit/fixtures"
@@ -13,6 +14,7 @@ import {store} from "../../store/store"
 import {clearAuditableBallot} from "../../store/auditableBallots/auditableBallotsSlice"
 import {setConfirmationScreenData} from "../../store/castVotes/confirmationScreenDataSlice"
 import ConfirmationScreen from "../../routes/ConfirmationScreen"
+import AuditScreen from "../../routes/AuditScreen"
 import {PortalChrome} from "../../components/PortalChrome"
 import {PreviewScreen} from "../screens"
 import {currentLocation, scenarioMeta, screenStory} from "./scenarioStories"
@@ -94,6 +96,76 @@ export const PreviewCast = screenStory(scenario, PreviewScreen.REVIEW, {
         await expect(store.getState().confirmationScreenData[IDS.election]?.ballotId).toBe(atReview)
     },
 })
+
+/**
+ * Auditing the previewed ballot (meta#15606): the audit screen shows the same short Ballot
+ * ID as review, the one the ballot verifier shows for the downloaded ballot.
+ */
+const previewReview = screenStory(scenario, PreviewScreen.REVIEW, {
+    chrome: true,
+    snapshot: withSignedReceipts,
+})
+const reviewRouter = previewReview.parameters!.router as {initialEntries: string[]}
+export const PreviewAudit = {
+    ...previewReview,
+    parameters: {
+        ...previewReview.parameters,
+        router: {
+            ...reviewRouter,
+            path: "audit",
+            action: undefined,
+            initialEntries: [reviewRouter.initialEntries[0].replace(/review$/, "audit")],
+        },
+    },
+    render: () => (
+        <PortalChrome>
+            <AuditScreen />
+        </PortalChrome>
+    ),
+    play: async ({canvasElement}: {canvasElement: HTMLElement}) => {
+        const canvas = within(canvasElement)
+        await canvas.findByRole("button", {name: /download/i})
+        const id = await shownBallotId(canvasElement)
+        await expectRealFormat(id)
+        const ballotHash = store.getState().auditableBallots[IDS.election]?.auditableBallot
+            ?.ballot_hash as string
+        await expect(id).toBe(sampleBallotId(ballotHash))
+    },
+}
+
+/** Review, then audit, in one router: both show the same short Ballot ID. */
+const ReviewOrAudit: React.FC = () =>
+    useParams().screen === "audit" ? (
+        <PortalChrome>
+            <AuditScreen />
+        </PortalChrome>
+    ) : (
+        <>{previewReview.render!({}, {} as never)}</>
+    )
+export const ReviewThenAudit = {
+    ...previewReview,
+    parameters: {
+        ...previewReview.parameters,
+        router: {...reviewRouter, path: ":screen"},
+    },
+    render: () => <ReviewOrAudit />,
+    play: async ({canvasElement}: {canvasElement: HTMLElement}) => {
+        const canvas = within(canvasElement)
+        await canvas.findByRole("heading", {level: 1, name: "Review your ballot"})
+        const atReview = await shownBallotId(canvasElement)
+        await expectRealFormat(atReview)
+        await userEvent.click(canvas.getByRole("button", {name: "Audit ballot"}))
+        const body = within(canvasElement.ownerDocument.body)
+        await userEvent.click(
+            await body.findByRole("button", {name: "Yes, discard my ballot to audit"})
+        )
+        await canvas.findByRole("button", {name: /download/i})
+        await expect(await shownBallotId(canvasElement)).toBe(atReview)
+    },
+}
+
+/** The same, left for walking through by hand: review, audit, then the downloaded ballot. */
+export const ReviewThenAuditByHand = {...ReviewThenAudit, play: undefined}
 
 /** Without receipts a real ballot is known by its hash, and so is a preview's. */
 export const PreviewWithoutReceipts = screenStory(scenario, PreviewScreen.CONFIRMATION, {

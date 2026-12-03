@@ -155,6 +155,7 @@ const expectCiphertextRejected = async () => {
 
 const confirmationOf = ({ballot, ballotId, decoded}: RecordedBallot) => ({
     ballot_hash: ballotId,
+    ballot_id: ballotId,
     election_config: ballot.config,
     decoded_questions: decoded,
 })

@@ -25,7 +25,8 @@ const galegoTranslation: TranslationType = {
             ballotIdHelpDialog: {
                 title: "Información: O teu ID de papeleta",
                 ok: "Aceptar",
-                content: "Escribe o ID da papeleta proporcionado no Portal de Votación.",
+                content:
+                    "Escribe o ID da papeleta que che amosou o Portal de Votación, oito caracteres como QR9T-1M51. As maiúsculas, minúsculas e o guión non importan.",
             },
             startButton: "Seleccionar arquivo",
             dragDropOption: "Ou arrástrao e déixao aquí",

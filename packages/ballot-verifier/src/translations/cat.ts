@@ -26,7 +26,7 @@ const catalanTranslation: TranslationType = {
                 title: "Informació: El vostre ID de papereta",
                 ok: "D'acord",
                 content:
-                    "Si us plau, introduïu l'ID de la papereta proporcionat al Portal de Votació.",
+                    "Si us plau, introduïu l'ID de la papereta que us va mostrar el Portal de Votació, vuit caràcters com QR9T-1M51. Les majúscules, minúscules i el guionet no importen.",
             },
             startButton: "Seleccioneu fitxer",
             dragDropOption: "O arrossegueu el fitxer aquí",
