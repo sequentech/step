@@ -93,6 +93,7 @@ describe("Version", () => {
         const value = container.querySelector(".app-version-value") as HTMLElement
         expect(value).toHaveStyle({
             fontFamily: "monospace",
+            letterSpacing: "normal",
             width: "11ch",
             minWidth: "11ch",
             maxWidth: "11ch",

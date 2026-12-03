@@ -124,6 +124,7 @@ const Version: React.FC<VersionProps> = ({version, header, maxLength}) => {
                                 // Monospace so 1ch is one hash character: the
                                 // first N characters plus the ellipsis fit.
                                 fontFamily: "monospace",
+                                letterSpacing: "normal",
                                 width: textWidth,
                                 minWidth: textWidth,
                                 maxWidth: textWidth,
