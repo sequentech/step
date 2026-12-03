@@ -16089,19 +16089,19 @@ sentence-case@^3.0.4:
 
 "sequent-core@file:./admin-portal/rust/sequent-core-0.1.0.tgz":
   version "0.1.0"
-  resolved "file:./admin-portal/rust/sequent-core-0.1.0.tgz#8ee589902c609eb5abe78a6e3742155545d00a46"
+  resolved "file:./admin-portal/rust/sequent-core-0.1.0.tgz#828293424bc6b4742c39caa824f3abf416c37a32"
 
 "sequent-core@file:./ballot-verifier/rust/sequent-core-0.1.0.tgz":
   version "0.1.0"
-  resolved "file:./ballot-verifier/rust/sequent-core-0.1.0.tgz#8ee589902c609eb5abe78a6e3742155545d00a46"
+  resolved "file:./ballot-verifier/rust/sequent-core-0.1.0.tgz#828293424bc6b4742c39caa824f3abf416c37a32"
 
 "sequent-core@file:./voting-portal/rust/sequent-core-0.1.0.tgz":
   version "0.1.0"
-  resolved "file:./voting-portal/rust/sequent-core-0.1.0.tgz#8ee589902c609eb5abe78a6e3742155545d00a46"
+  resolved "file:./voting-portal/rust/sequent-core-0.1.0.tgz#828293424bc6b4742c39caa824f3abf416c37a32"
 
 "sequent-core@file:voting-portal/rust/sequent-core-0.1.0.tgz":
   version "0.1.0"
-  resolved "file:voting-portal/rust/sequent-core-0.1.0.tgz#8ee589902c609eb5abe78a6e3742155545d00a46"
+  resolved "file:voting-portal/rust/sequent-core-0.1.0.tgz#828293424bc6b4742c39caa824f3abf416c37a32"
 
 "sequent-election-config@file:./admin-portal/rust/sequent-election-config-0.1.0.tgz":
   version "0.1.0"

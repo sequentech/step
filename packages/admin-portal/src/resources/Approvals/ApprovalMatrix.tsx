@@ -4,7 +4,7 @@
 
 import React, {useCallback, useContext, useEffect, useMemo, useState} from "react"
 import {useTranslation} from "react-i18next"
-import {useNotify} from "react-admin"
+import {useGetList, useNotify} from "react-admin"
 import {useMutation, useQuery} from "@apollo/client"
 import {Box, Button, CircularProgress, Menu, MenuItem} from "@mui/material"
 import {styled} from "@mui/material/styles"
@@ -19,6 +19,7 @@ import {
     GetApprovalMatrixQuery,
     GetUserProfileAttributesQuery,
     SaveApprovalMatrixMutation,
+    Sequent_Backend_Applications,
 } from "@/gql/graphql"
 import {AuthContext} from "@/providers/AuthContextProvider"
 import {useTenantStore} from "@/providers/TenantContextProvider"
@@ -37,7 +38,12 @@ import {
     useExampleEvaluation,
 } from "./ApprovalMatrixTest"
 import {EMatrixEntry, recordedDecision, sampleEnrollment} from "./approvalExample"
-import {IApplication, applicantName} from "./approvalReview"
+import {
+    IApplication,
+    applicantName,
+    noMatchingVoterPolicy,
+    sentToPersonByPolicy,
+} from "./approvalReview"
 import {contentAfter, scrollFrame} from "./matrixLayout"
 import {convertToCamelCase} from "./UtilsApprovals"
 import {
@@ -169,6 +175,18 @@ export const ApprovalMatrix: React.FC<ApprovalMatrixProps> = ({
         USER_PROFILE_ATTRIBUTES,
         {variables: {tenantId, electionEventId}}
     )
+    // The enrollment flow sends its no-matching-voter policy with each enrollment: the
+    // latest one says what the event does now.
+    const {data: latestApplications} = useGetList<Sequent_Backend_Applications>(
+        "sequent_backend_applications",
+        {
+            filter: {tenant_id: tenantId, election_event_id: electionEventId},
+            pagination: {page: 1, perPage: 1},
+            sort: {field: "created_at", order: "DESC"},
+        }
+    )
+    const latestApplication = latestApplications?.[0]
+    const policy = latestApplication ? noMatchingVoterPolicy(latestApplication) : null
     const [saveMatrix, {loading: saving}] =
         useMutation<SaveApprovalMatrixMutation>(SAVE_APPROVAL_MATRIX)
 
@@ -430,6 +448,34 @@ export const ApprovalMatrix: React.FC<ApprovalMatrixProps> = ({
                 </Notice>
             )}
 
+            <Notice
+                data-tone="info"
+                sx={{marginTop: "24px"}}
+                role="note"
+                aria-labelledby="approval-matrix-policy"
+            >
+                <div>
+                    <NoticeTitle id="approval-matrix-policy">
+                        {t("approvalsScreen.matrix.noVoterPolicy.title")}
+                    </NoticeTitle>
+                    {policy
+                        ? t(`approvalsScreen.matrix.noVoterPolicy.${policy}`)
+                        : t("approvalsScreen.matrix.noVoterPolicy.unknown")}
+                    {policy && latestApplication?.created_at && (
+                        <Box sx={{marginTop: "4px"}}>
+                            <Muted>
+                                {t("approvalsScreen.matrix.noVoterPolicy.source", {
+                                    date: new Date(latestApplication.created_at).toLocaleString(
+                                        i18n.language,
+                                        {dateStyle: "medium", timeStyle: "short"}
+                                    ),
+                                })}
+                            </Muted>
+                        </Box>
+                    )}
+                </div>
+            </Notice>
+
             <Columns ref={columns}>
                 <Card
                     aria-labelledby="approval-matrix-example"
@@ -462,6 +508,7 @@ export const ApprovalMatrix: React.FC<ApprovalMatrixProps> = ({
                                 name: applicantName(source.application),
                                 status: source.application.status,
                                 recorded,
+                                policyOverride: sentToPersonByPolicy(source.application),
                                 onBack: source.onBack,
                             }
                         }

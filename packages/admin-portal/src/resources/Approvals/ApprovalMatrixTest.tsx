@@ -134,6 +134,11 @@ export interface IExampleSource {
     /** The application's status now. */
     status?: string | null
     recorded: IRecordedDecision | null
+    /**
+     * The event's no-matching-voter policy, not the rules, sent it to a person: a
+     * recorded NO_VOTER rejection under a stored PENDING_APPROVAL policy.
+     */
+    policyOverride?: boolean
     onBack: () => void
 }
 
@@ -376,7 +381,11 @@ export const ApprovalMatrixTest: React.FC<ApprovalMatrixTestProps> = ({
     const alreadyEnrolledLabel = String(t("approvalsScreen.matrix.dialog.alreadyEnrolled"))
     const validIdLabel = String(t("approvalsScreen.matrix.dialog.validId"))
 
-    const recordedLine = (value: IRecordedDecision, status?: string | null) => {
+    const recordedLine = (
+        value: IRecordedDecision,
+        status?: string | null,
+        policyOverride = false
+    ) => {
         const outcome = t(`approvalsScreen.matrix.decisions.${value.decision}`)
         return (
             <Box sx={{marginTop: "4px", fontSize: "14px"}}>
@@ -394,6 +403,7 @@ export const ApprovalMatrixTest: React.FC<ApprovalMatrixTestProps> = ({
                 {isStatus(status) && status !== value.decision && (
                     <> {t(`${KEY}.statusNow`, {status: t(`approvalsScreen.status.${status}`)})}</>
                 )}
+                {policyOverride && <> {t(`${KEY}.policyOverride`)}</>}
             </Box>
         )
     }
@@ -432,7 +442,7 @@ export const ApprovalMatrixTest: React.FC<ApprovalMatrixTestProps> = ({
                 panel !== EPanelState.CHANGED_FROM_SAMPLE ? (
                     <>
                         <SectionHeading>{t(`${KEY}.recorded`)}</SectionHeading>
-                        {recordedLine(recorded, source.status)}
+                        {recordedLine(recorded, source.status, source.policyOverride)}
                     </>
                 ) : (
                     <Notice data-tone="warning" sx={{padding: "8px 12px"}}>
@@ -451,7 +461,14 @@ export const ApprovalMatrixTest: React.FC<ApprovalMatrixTestProps> = ({
             <dt>{voterFoundLabel}</dt>
             <dd>{yesNo(applied.voter_found)}</dd>
             <dt>{alreadyEnrolledLabel}</dt>
-            <dd>{yesNo(applied.voter_found && applied.already_enrolled)}</dd>
+            <dd>
+                {yesNo(applied.voter_found && applied.already_enrolled)}
+                {panel === EPanelState.RECORDED
+                    ? ` · ${t(`${KEY}.asRecorded`)}`
+                    : panel === EPanelState.CHANGED || panel === EPanelState.CHANGED_FROM_SAMPLE
+                      ? ` · ${t(`${KEY}.asEdited`)}`
+                      : ""}
+            </dd>
             <dt>{validIdLabel}</dt>
             <dd>{idText(applied.valid_id)}</dd>
             {applied.voter_found &&
