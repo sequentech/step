@@ -2089,3 +2089,324 @@ fn a_carried_column_fills_a_blank_cell_and_leaves_a_written_one() {
         Some(&json!("alphabetical"))
     );
 }
+
+// -- an event presentation kept in one cell (meta#15584, meta#15585) -----------
+
+/// The demo workbook's event row: its presentation as one JSON object, the way
+/// `ElectionEvent!B2:L2` holds it, rather than one column per setting.
+fn presentation_in_one_cell() -> Value {
+    serde_json::json!({
+        "css": ".candidate { border-color: #0f054c; }",
+        "logo_url": "data:image/svg+xml;base64,PHN2Zy8+",
+        "otp": "disabled",
+        "i18n": {
+            "en": {
+                "name": "OVCS POSTQUAL - Offline",
+                "description": null,
+                "votingPortal:breadcrumbSteps.electionList": "Ballot List"
+            },
+            "tl": {"name": "OVCS POSTQUAL"}
+        },
+        "language_conf": {
+            "default_language_code": "tl",
+            "enabled_language_codes": ["en", "tl"],
+            "language_detection_policy": "browser-detect"
+        },
+        "materials": {"policy": "off", "activated": false},
+        "show_user_profile": false,
+        "skip_election_list": true,
+        "show_cast_vote_logs": "show-logs-tab",
+        "timezones": {"primary": "Asia/Manila", "configured": ["UTC", "Asia/Manila"]}
+    })
+}
+
+fn event_with(presentation: Value) -> Sheet {
+    sheet_of(
+        "ElectionEvent",
+        vec![vec![
+            ("external_id", serde_json::json!("ev")),
+            ("presentation", presentation),
+            ("voting_channels.online", serde_json::json!(true)),
+        ]],
+    )
+}
+
+fn parameters_of(rows: &[(&str, Value)]) -> Sheet {
+    let mut sheet = sheet_of(
+        "Parameters",
+        rows.iter()
+            .map(|(key, value)| {
+                vec![
+                    ("type", serde_json::json!("event")),
+                    ("key", serde_json::json!(key)),
+                    ("value", value.clone()),
+                ]
+            })
+            .collect(),
+    );
+    sheet.headers = ["type", "key", "value"].map(str::to_string).to_vec();
+    sheet
+}
+
+#[test]
+fn an_event_presentation_in_one_cell_opens_as_the_plans_own_fields() {
+    let workbook = minimal(vec![event_with(presentation_in_one_cell())]);
+    let plan = plan_from_workbook(&workbook).unwrap().plan;
+
+    assert_eq!(plan.languages, vec!["en".to_string(), "tl".to_string()]);
+    assert_eq!(plan.default_language.as_deref(), Some("tl"));
+    assert_eq!(
+        plan.language_detection_policy.as_deref(),
+        Some("browser-detect")
+    );
+    assert_eq!(plan.css, ".candidate { border-color: #0f054c; }");
+    assert_eq!(
+        plan.logo_url.as_deref(),
+        Some("data:image/svg+xml;base64,PHN2Zy8+")
+    );
+    assert_eq!(plan.name.get("en"), Some("OVCS POSTQUAL - Offline"));
+    assert_eq!(plan.name.get("tl"), Some("OVCS POSTQUAL"));
+    assert_eq!(
+        plan.i18n["en"]["votingPortal:breadcrumbSteps.electionList"],
+        "Ballot List"
+    );
+    assert_eq!(plan.skip_election_list, Some(true));
+    assert_eq!(plan.show_user_profile, Some(false));
+    assert_eq!(plan.materials_activated, Some(false));
+    assert_eq!(plan.show_cast_vote_logs, "show-logs-tab");
+
+    // What the plan has no field for is carried column by column, and the
+    // object itself is not carried over the wizard's edits.
+    assert!(!plan.columns.contains_key("presentation"));
+    assert_eq!(
+        plan.columns.get("presentation.otp"),
+        Some(&serde_json::json!("disabled"))
+    );
+    assert_eq!(
+        plan.columns.get("presentation.timezones.configured"),
+        Some(&serde_json::json!(["UTC", "Asia/Manila"]))
+    );
+
+    // The Election Event screen's "No languages" safety-net warning is gone.
+    let report = crate::election_config::architect::validate_plan(
+        &plan,
+        &Sources::default(),
+    );
+    assert!(
+        report
+            .problems
+            .iter()
+            .all(|problem| problem.id.as_deref() != Some("languages.none")),
+        "{:?}",
+        report.problems
+    );
+}
+
+#[test]
+fn a_column_of_its_own_wins_over_the_presentation_cell() {
+    let mut event = event_with(presentation_in_one_cell());
+    event.rows[0]
+        .cells
+        .push(("presentation.css".to_string(), serde_json::json!("b {}")));
+    let plan = plan_from_workbook(&minimal(vec![event])).unwrap().plan;
+    assert_eq!(plan.css, "b {}");
+    assert_eq!(plan.languages, vec!["en".to_string(), "tl".to_string()]);
+}
+
+/// Parameters row 7 (`election_event.presentation`) replaces the event's whole
+/// presentation in the build (meta#15573), so it is what the wizard shows, and
+/// it is not carried to replace the wizard's edits when the package is built.
+#[test]
+fn the_parameters_presentation_replaces_the_rows_and_is_not_carried() {
+    let mut stale = presentation_in_one_cell();
+    stale["css"] = serde_json::json!("old {}");
+    stale["language_conf"]["enabled_language_codes"] =
+        serde_json::json!(["en"]);
+    let mut event = event_with(stale);
+    event.rows[0].cells.push((
+        "presentation.elections_order".to_string(),
+        serde_json::json!("alphabetical"),
+    ));
+    let workbook = minimal(vec![
+        event,
+        parameters_of(&[
+            ("tenant_id", serde_json::json!("t")),
+            ("election_event.presentation", presentation_in_one_cell()),
+            (
+                "election_event.presentation.show_user_profile",
+                serde_json::json!(true),
+            ),
+        ]),
+    ]);
+    let plan = plan_from_workbook(&workbook).unwrap().plan;
+
+    assert_eq!(plan.css, ".candidate { border-color: #0f054c; }");
+    assert_eq!(plan.languages, vec!["en".to_string(), "tl".to_string()]);
+    assert_eq!(plan.show_user_profile, Some(true));
+    // Replaced whole, as the build does: the row's own column is gone too.
+    assert_eq!(plan.elections_order, "");
+
+    let parameters = plan
+        .platform
+        .iter()
+        .find(|sheet| sheet.key == "parameters")
+        .expect("the other parameters are carried");
+    let keys: Vec<&str> = parameters
+        .rows
+        .iter()
+        .filter_map(|row| row.text("key"))
+        .collect();
+    assert_eq!(keys, vec!["tenant_id"]);
+
+    // And the plan writes its presentation back to the event row.
+    let again = workbook_of(&plan).unwrap();
+    let event = &again.rows("electionevent")[0];
+    assert_eq!(
+        event.get("presentation.css"),
+        Some(&serde_json::json!(".candidate { border-color: #0f054c; }"))
+    );
+    assert_eq!(
+        event.get("presentation.otp"),
+        Some(&serde_json::json!("disabled"))
+    );
+    let reopened = plan_from_workbook(&again).unwrap().plan;
+    assert_eq!(reopened.languages, plan.languages);
+    assert_eq!(reopened.default_language, plan.default_language);
+    assert_eq!(reopened.css, plan.css);
+    assert_eq!(reopened.logo_url, plan.logo_url);
+    assert_eq!(reopened.i18n, plan.i18n);
+}
+
+/// The sign-in page's wording and CSS, which the writer keeps as Parameters
+/// rows, open in the wizard's Login Page tabs and are written back once.
+#[test]
+fn the_sign_in_pages_wording_and_css_open_in_the_plan() {
+    let escaped =
+        "html.login-pf '{' color: red; '}'\na::after '{' content: ''x''; '}'";
+    let workbook = minimal(vec![
+        event_with(presentation_in_one_cell()),
+        parameters_of(&[
+            (
+                "keycloak_event_realm.localizationTexts.en.loginCustomCss",
+                serde_json::json!(escaped),
+            ),
+            (
+                "keycloak_event_realm.localizationTexts.tl.loginCustomCss",
+                serde_json::json!(escaped),
+            ),
+            (
+                "keycloak_event_realm.localizationTexts.en.messagePendingSms",
+                serde_json::json!("Hello! {0}"),
+            ),
+            (
+                "keycloak_event_realm.ssoSessionIdleTimeout",
+                serde_json::json!(900),
+            ),
+        ]),
+    ]);
+    let plan = plan_from_workbook(&workbook).unwrap().plan;
+    let css = "html.login-pf { color: red; }\na::after { content: 'x'; }";
+    assert_eq!(plan.keycloak_messages["en"]["loginCustomCss"], css);
+    assert_eq!(plan.keycloak_messages["tl"]["loginCustomCss"], css);
+    // Wording is not escaped, so `{0}` stays a placeholder.
+    assert_eq!(
+        plan.keycloak_messages["en"]["messagePendingSms"],
+        "Hello! {0}"
+    );
+
+    let again = workbook_of(&plan).unwrap();
+    let rows: Vec<(String, Value)> = again
+        .rows("parameters")
+        .iter()
+        .filter_map(|row| {
+            Some((row.text("key")?.to_string(), row.get("value")?.clone()))
+        })
+        .collect();
+    let written = |key: &str| -> Vec<&Value> {
+        rows.iter()
+            .filter(|(each, _)| each == key)
+            .map(|(_, value)| value)
+            .collect()
+    };
+    assert_eq!(
+        written("keycloak_event_realm.localizationTexts.en.loginCustomCss"),
+        vec![&serde_json::json!(escaped)]
+    );
+    assert_eq!(
+        written("keycloak_event_realm.localizationTexts.en.messagePendingSms"),
+        vec![&serde_json::json!("Hello! {0}")]
+    );
+    assert_eq!(
+        written("keycloak_event_realm.ssoSessionIdleTimeout").len(),
+        1
+    );
+}
+
+/// The release workbook itself, when a path to its `.xlsx` export is given:
+/// `ELECTION_WORKBOOK=…/sequent-demo-v11.0.0-rc.48.xlsx cargo test … -- --ignored`.
+///
+/// Only its ElectionEvent and Parameters tabs, which are the event's own
+/// settings; the rest of a companion workbook needs its SQL dump to read.
+#[test]
+#[ignore = "needs a release workbook on disk"]
+fn the_release_workbooks_event_settings_open_in_the_wizard() {
+    let Ok(path) = std::env::var("ELECTION_WORKBOOK") else {
+        return;
+    };
+    let bytes = std::fs::read(path).unwrap();
+    let workbook = crate::election_config::xlsx::read_xlsx(&bytes).unwrap();
+    let mut event = workbook.sheet("electionevent").unwrap().clone();
+    event.rows.truncate(1);
+    event.rows[0]
+        .cells
+        .push(("external_id".to_string(), serde_json::json!("release")));
+    // Less the tenant package and messaging rows, which the historical
+    // conversion reads with the rest of the delivery and are not about the
+    // event's presentation.
+    let mut parameters = workbook.sheet("parameters").unwrap().clone();
+    parameters.rows.retain(|row| {
+        !matches!(row.text("key"), Some("tenant_package" | "messaging_config"))
+    });
+    let read = plan_from_workbook(&minimal(vec![event, parameters])).unwrap();
+    let plan = read.plan;
+    println!(
+        "languages={:?} default={:?} detection={:?} css={} logo={} \
+         i18n={:?} skip_election_list={:?} show_user_profile={:?} \
+         show_cast_vote_logs={:?} materials_activated={:?} login={:?}",
+        plan.languages,
+        plan.default_language,
+        plan.language_detection_policy,
+        plan.css.len(),
+        plan.logo_url.as_ref().map_or(0, String::len),
+        plan.i18n
+            .iter()
+            .map(|(language, texts)| (language, texts.len()))
+            .collect::<Vec<_>>(),
+        plan.skip_election_list,
+        plan.show_user_profile,
+        plan.show_cast_vote_logs,
+        plan.materials_activated,
+        plan.keycloak_messages
+            .iter()
+            .map(|(language, texts)| {
+                (
+                    language,
+                    texts.len(),
+                    texts.get("loginCustomCss").map_or(0, String::len),
+                )
+            })
+            .collect::<Vec<_>>(),
+    );
+    assert_eq!(plan.languages, vec!["en".to_string(), "tl".to_string()]);
+    assert!(plan.default_language.is_some());
+    assert!(!plan.css.is_empty());
+    assert!(plan.logo_url.is_some());
+    let report = crate::election_config::architect::validate_plan(
+        &plan,
+        &Sources::default(),
+    );
+    assert!(report
+        .problems
+        .iter()
+        .all(|problem| problem.id.as_deref() != Some("languages.none")));
+}
