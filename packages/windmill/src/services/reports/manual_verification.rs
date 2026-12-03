@@ -200,12 +200,14 @@ async fn get_manual_verification_url(
         env::var("KEYCLOAK_URL").map_err(|_| anyhow!("KEYCLOAK_URL env var missing"))?;
     let base_url = std::env::var("VOTING_PORTAL_URL")
         .map_err(|_| anyhow!("VOTING_PORTAL_URL env var missing"))?;
+    let keycloak_public_url = env::var("KEYCLOAK_PUBLIC_URL").ok();
 
     // Redirect to login
-    let login_url = format!("{base_url}/tenant/{tenant_id}/event/{election_event_id}/login");
+    let login_url = manual_verification_login_url(&base_url, tenant_id, election_event_id)?;
 
     let generate_token_url = format!(
-        "{keycloak_url}/realms/tenant-{tenant_id}-event-{election_event_id}/manual-verification/generate-link"
+        "{}/realms/tenant-{tenant_id}-event-{election_event_id}/manual-verification/generate-link",
+        keycloak_url.trim().trim_end_matches('/')
     );
 
     let keycloak = KeycloakAdminClient::pub_new().await?;
@@ -242,7 +244,85 @@ async fn get_manual_verification_url(
         .await
         .map_err(|_| anyhow!("Invalid manual verification issuer response"))?;
 
-    Ok(response_body.link)
+    checked_manual_verification_link(
+        &response_body.link,
+        &keycloak_url,
+        keycloak_public_url.as_deref(),
+    )
+}
+
+/// The login page the verified voter lands on. Uses URL path segments so a
+/// trailing slash or sub-path in `VOTING_PORTAL_URL` and the IDs cannot
+/// produce a different (or unregistered) redirect URI.
+fn manual_verification_login_url(
+    portal_base: &str,
+    tenant_id: &str,
+    election_event_id: &str,
+) -> Result<String> {
+    let mut url = super::ballot_tracker_url::portal_base_url(portal_base, "VOTING_PORTAL_URL")?;
+    url.path_segments_mut()
+        .map_err(|_| anyhow!("Voting portal URL must support hierarchical paths"))?
+        .pop_if_empty()
+        .extend(["tenant", tenant_id, "event", election_event_id, "login"]);
+    Ok(url.into())
+}
+
+// The link is embedded in the QR script as a raw JavaScript string literal,
+// so every byte outside this set is percent-encoded.
+const QR_LINK_BYTES: &[u8] = b"-._~:/%[]?=";
+
+/// Accepts only the Keycloak action-token link shape: an HTTP(S) URL without
+/// credentials or fragment, ending in `/login-actions/action-token`, whose
+/// only query parameter is the single `key`. A link on the internal
+/// `KEYCLOAK_URL` origin is refused when a distinct public Keycloak URL is
+/// configured, since a scanning device cannot reach it.
+fn checked_manual_verification_link(
+    link: &str,
+    keycloak_internal: &str,
+    keycloak_public: Option<&str>,
+) -> Result<String> {
+    use reqwest::Url;
+    let invalid = || anyhow!("Invalid manual verification link");
+    let url = Url::parse(link.trim()).map_err(|_| invalid())?;
+    let mut query = url.query_pairs();
+    let has_single_key = matches!(query.next(), Some((k, v)) if k == "key" && !v.is_empty())
+        && query.next().is_none();
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.fragment().is_some()
+        || !url.path().ends_with("/login-actions/action-token")
+        || !has_single_key
+    {
+        return Err(invalid());
+    }
+    let public_origin = keycloak_public
+        .map(str::trim)
+        .filter(|public| !public.is_empty())
+        .and_then(|public| Url::parse(public).ok())
+        .map(|public| public.origin());
+    let internal_origin = Url::parse(keycloak_internal.trim())
+        .ok()
+        .map(|internal| internal.origin());
+    if let (Some(public), Some(internal)) = (public_origin, internal_origin) {
+        if public != internal && url.origin() == internal {
+            return Err(anyhow!(
+                "Manual verification link uses the internal Keycloak URL; configure the Keycloak frontend hostname"
+            ));
+        }
+    }
+
+    let mut safe = String::with_capacity(url.as_str().len());
+    for byte in url.as_str().bytes() {
+        if byte.is_ascii_alphanumeric() || QR_LINK_BYTES.contains(&byte) {
+            safe.push(char::from(byte));
+        } else {
+            use std::fmt::Write;
+            write!(&mut safe, "%{byte:02X}")?;
+        }
+    }
+    Ok(safe)
 }
 
 #[cfg(test)]
@@ -279,6 +359,102 @@ mod tests {
             assert!(!report.should_send_email(false));
             assert!(!report.should_send_email(true));
         }
+    }
+
+    const TOKEN: &str = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJzeW50aGV0aWMifQ.c2lnbmF0dXJl";
+
+    #[test]
+    fn login_redirect_is_built_from_path_segments() {
+        for base in [
+            "https://voting.example.test",
+            "https://voting.example.test/",
+            " https://voting.example.test/ ",
+        ] {
+            assert_eq!(
+                manual_verification_login_url(base, "tenant-1", "event-1").unwrap(),
+                "https://voting.example.test/tenant/tenant-1/event/event-1/login"
+            );
+        }
+        // Offline EMS / LAN portal with a port and sub-path.
+        assert_eq!(
+            manual_verification_login_url("http://10.0.0.5:3000/portal/", "t", "e").unwrap(),
+            "http://10.0.0.5:3000/portal/tenant/t/event/e/login"
+        );
+        assert_eq!(
+            manual_verification_login_url("https://voting.example.test", "t/../x", "e?a#b")
+                .unwrap(),
+            "https://voting.example.test/tenant/t%2F..%2Fx/event/e%3Fa%23b/login"
+        );
+        for bad in [
+            "voting.example.test",
+            "https://user:pw@voting.example.test",
+            "https://voting.example.test/?x=1",
+            "javascript:alert(1)",
+        ] {
+            assert!(manual_verification_login_url(bad, "t", "e").is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn issued_link_keeps_the_frontend_origin_and_only_the_token() {
+        for (link, internal, public) in [
+            // Online: Keycloak frontend is the public hostname.
+            (
+                format!("https://login.example.test/realms/tenant-t-event-e/login-actions/action-token?key={TOKEN}"),
+                "http://keycloak:8090",
+                Some("https://login.example.test"),
+            ),
+            // Offline EMS / LAN: frontend is the LAN address, no public URL.
+            (
+                format!("http://192.168.10.2:8090/realms/tenant-t-event-e/login-actions/action-token?key={TOKEN}"),
+                "http://keycloak:8090",
+                None,
+            ),
+            // Single-origin deployment.
+            (
+                format!("http://keycloak:8090/realms/r/login-actions/action-token?key={TOKEN}"),
+                "http://keycloak:8090/",
+                Some("http://keycloak:8090"),
+            ),
+        ] {
+            assert_eq!(
+                checked_manual_verification_link(&link, internal, public).unwrap(),
+                link
+            );
+        }
+    }
+
+    #[test]
+    fn issued_link_rejects_unreachable_hosts_extra_data_and_script_breakouts() {
+        let path = "/realms/r/login-actions/action-token";
+        for link in [
+            format!("http://keycloak:8090{path}?key={TOKEN}"),
+            format!("https://login.example.test{path}?key={TOKEN}&proof=secret"),
+            format!("https://login.example.test{path}?key={TOKEN}&key=other"),
+            format!("https://login.example.test{path}?key="),
+            format!("https://login.example.test{path}?key={TOKEN}#frag"),
+            format!("https://u:p@login.example.test{path}?key={TOKEN}"),
+            format!("https://login.example.test/realms/r/account?key={TOKEN}"),
+            format!("javascript:alert(1)//{path}?key={TOKEN}"),
+            "not a url".to_string(),
+        ] {
+            assert!(
+                checked_manual_verification_link(
+                    &link,
+                    "http://keycloak:8090",
+                    Some("https://login.example.test")
+                )
+                .is_err(),
+                "{link}"
+            );
+        }
+        let encoded = checked_manual_verification_link(
+            &format!("https://login.example.test/realms/r'\"`/login-actions/action-token?key=a\"};x"),
+            "http://keycloak:8090",
+            None,
+        )
+        .unwrap();
+        assert!(!encoded.contains(['\'', '"', '`', '<', '>', '{', '}', ';', '&', ' ']));
     }
 
     #[test]
