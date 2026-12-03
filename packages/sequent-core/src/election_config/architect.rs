@@ -717,6 +717,13 @@ pub struct Blueprint {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub messages: Vec<PlannedMessage>,
 
+    /// The tenant's message templates: OTP, enrollment notices, approval and
+    /// rejection, per channel and language. The workbook's MessageTemplates
+    /// tab; each becomes a platform template per language in the package's
+    /// "Message templates" section. See `message_templates`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub message_templates: Vec<super::message_templates::PlannedTemplate>,
+
     /// Which of the four authentication flows this event uses.
     ///
     /// `None` leaves the environment's own configuration alone, which is the
@@ -3483,6 +3490,7 @@ fn to_workbook_with_base(
         ceremony_sheet(plan),
         milestones_sheet(plan),
         messages_sheet(plan, &languages),
+        message_templates_sheet(plan, &languages),
         notes_sheet(plan),
     ] {
         if let Some(sheet) = maybe {
@@ -4745,6 +4753,22 @@ fn messages_sheet(
         .collect();
 
     Some(sheet_of("Messages", columns, rows))
+}
+
+/// The tenant's message templates, one row per template, channel and language.
+fn message_templates_sheet(
+    plan: &Blueprint,
+    languages: &[String],
+) -> Option<Result<Sheet, Problem>> {
+    use super::message_templates::{rows, COLUMNS, SHEET_TITLE};
+    if plan.message_templates.is_empty() {
+        return None;
+    }
+    Some(sheet_of(
+        SHEET_TITLE,
+        COLUMNS.iter().map(|column| column.to_string()).collect(),
+        rows(&plan.message_templates, languages),
+    ))
 }
 
 /// The sign-in page's wording, as realm parameters.

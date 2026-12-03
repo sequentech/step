@@ -898,7 +898,8 @@ impl<'a> Builder<'a> {
         let reports = self.build_reports();
         let admin_users = self.build_admin_users();
         let role_permissions = self.build_role_permissions();
-        let templates = self.build_templates();
+        let mut templates = self.build_templates();
+        self.add_message_templates(&mut templates);
         #[cfg(feature = "election_config_archive")]
         let workbook_tenant_artifacts =
             match super::tenant_package::workbook_artifacts(

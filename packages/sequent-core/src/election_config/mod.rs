@@ -53,6 +53,11 @@ pub mod archive;
 #[cfg(feature = "election_config_templates")]
 pub mod architect;
 
+/// The tenant's message templates: the workbook's MessageTemplates tab, the
+/// plan's field, and the platform templates they become.
+#[cfg(feature = "election_config_templates")]
+pub mod message_templates;
+
 pub mod branding;
 pub mod canonical;
 pub mod census_csv;

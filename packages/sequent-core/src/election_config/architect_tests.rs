@@ -8427,3 +8427,60 @@ fn the_ert_roster_and_the_ert_event_come_together() {
         assert_eq!(ids, expected, "{policy:?} with ERT rows: {with_ert_rows}");
     }
 }
+
+/// A plan's message templates reach the package's "Message templates"
+/// section: one platform template per language, read back the way applying a
+/// package reads them (meta#15596).
+#[test]
+fn message_templates_reach_the_packages_templates_file() {
+    use crate::election_config::message_templates::PlannedTemplate;
+    let mut plan = sound();
+    let mut subject = Translated::new("Application approved");
+    subject
+        .by_language
+        .insert("tl".into(), "Naaprubahan".into());
+    plan.message_templates = vec![PlannedTemplate {
+        alias: "enrollment-approved".into(),
+        name: "Enrollment approved".into(),
+        template_type: "CREDENTIALS".into(),
+        subject,
+        body: Translated::new("You may vote at {{vote_url}}"),
+        sms: Translated::new("You may vote at {{vote_url}}"),
+        ..Default::default()
+    }];
+
+    let templates = TemplateSet::builtin().unwrap();
+    let compiled = compile_plan(Compile {
+        plan: &plan,
+        templates: &templates,
+        options: &BuildOptions::default(),
+        profile: None,
+        sources: None,
+    })
+    .expect("a sound plan compiles");
+    let csv = compiled
+        .layout
+        .auxiliary
+        .iter()
+        .find(|artifact| artifact.name.starts_with("export_templates-"))
+        .expect("a templates CSV");
+    let read = crate::election_config::package_templates::read(&csv.bytes)
+        .expect("it reads");
+    let aliases: Vec<&str> =
+        read.iter().map(|each| each.alias.as_str()).collect();
+    assert_eq!(aliases, ["enrollment-approved", "enrollment-approved-tl"]);
+    assert_eq!(read[0].template_type, "CREDENTIALS");
+    assert_eq!(read[0].communication_method, "EMAIL");
+    assert_eq!(read[0].template["email"]["subject"], "Application approved");
+    assert_eq!(
+        read[0].template["sms"]["message"],
+        "You may vote at {{vote_url}}"
+    );
+    assert_eq!(
+        read[0].template["selected_methods"],
+        serde_json::json!({"EMAIL": true, "SMS": true})
+    );
+    assert_eq!(read[1].template["name"], "Enrollment approved (TL)");
+    assert_eq!(read[1].template["email"]["subject"], "Naaprubahan");
+    assert!(read[1].template.get("sms").is_none());
+}

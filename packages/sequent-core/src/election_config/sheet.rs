@@ -69,6 +69,10 @@ pub const SHEET_MILESTONES: &str = "milestones";
 pub const SHEET_MESSAGES: &str = "messages";
 pub const SHEET_NOTES: &str = "notes";
 
+/// The tenant's message templates, one row per template, channel and language.
+/// See `message_templates`.
+pub const SHEET_MESSAGE_TEMPLATES: &str = "messagetemplates";
+
 /// Every sheet that carries meaning. Anything else is reported as unread, which
 /// is how a renamed or misspelled tab gets noticed instead of silently ignored.
 pub const KNOWN_SHEETS: &[&str] = &[
@@ -93,6 +97,7 @@ pub const KNOWN_SHEETS: &[&str] = &[
     SHEET_MILESTONES,
     SHEET_MESSAGES,
     SHEET_NOTES,
+    SHEET_MESSAGE_TEMPLATES,
     super::signing_sheet::SHEET_SIGNING_RULES,
     super::signing_sheet::SHEET_SIGNING_CHECKS,
     super::signing_sheet::SHEET_APPROVAL_MATRIX,

@@ -135,6 +135,12 @@ pub fn plan_from_workbook(workbook: &Workbook) -> Result<ReadPlan, Report> {
     read_schedule(workbook, &mut plan, &mut report);
     read_ceremony(workbook, &mut plan, &mut report);
     plan.messages = read_messages(workbook, &mut report);
+    let (message_templates, problems) =
+        super::message_templates::read(workbook);
+    plan.message_templates = message_templates;
+    for problem in problems {
+        report.push(problem);
+    }
     plan.contacts = read_contacts(workbook);
     plan.trustees = read_trustees(workbook);
     plan.notes = read_notes(workbook);
