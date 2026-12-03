@@ -193,7 +193,7 @@ It extracts the relevant ciphertext from every selected ballot and compares the 
 The comparison uses a **multiset**: a collection that preserves how many times each value occurs.
 Ciphertext values, batch numbers and occurrence counts must all agree.
 This detects omitted, additional, substituted or incorrectly duplicated inputs, including weighted and delegated contributions.
-A ciphertext that several selected ballots hold is expected once, with the smallest multiplicity among them, because the tally counts it once.
+A ciphertext that several selected ballots hold, identified by its `gr` component as the tally identifies it, is expected once: the first holder's in voter order, with the smallest multiplicity among them, because the tally counts it once. `prepare-ballot-audit` counts it once in the per-channel totals too, under that first holder's channel.
 An empty selection still needs its authenticated empty input batch.
 
 A receipt lookup displays matching encrypted input positions after the entire selected bundle is checked.

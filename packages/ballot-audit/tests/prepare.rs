@@ -1268,6 +1268,74 @@ fn saved_tally_annotations_match_reconstructed_accounting() {
         .success());
 }
 
+#[test]
+fn a_ciphertext_cast_under_two_receipts_counts_once_in_the_saved_channel_totals() {
+    // A later voter casts the first voter's ciphertext at a kiosk, in a ballot
+    // of their own. Windmill counts it once, under the first voter's channel.
+    let dir = TempDir::new();
+    let mut f = Fixture::new(MultiplicityPolicy::Unweighted, 1);
+    let mut ballot: Value =
+        serde_json::from_str(f.rows[1]["content"].as_str().unwrap().trim()).unwrap();
+    ballot["issue_date"] = "another-issue-date".into();
+    let ballot: HashableBallot = serde_json::from_value(ballot).unwrap();
+    let voter = "zz-later-voter";
+    let mut copy = f.rows[1].clone();
+    copy["id"] = "00000000-0000-4000-8000-000000000007".into();
+    copy["voter_id_string"] = voter.into();
+    copy["content"] = serde_json::to_string(&ballot).unwrap().into();
+    copy["ballot_id"] = hash_ballot(&ballot).unwrap().into();
+    copy["annotations"] = json!({"voting_channel":"KIOSK"});
+    f.rows.as_array_mut().unwrap().push(copy);
+    f.voters
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"voter_id":voter,"multiplicity":1}));
+    let scope = &f.scope["scope"];
+    let signing = SigningData::new(
+        f.pm.signing_key.clone(),
+        "synthetic",
+        f.pm.signing_key.clone(),
+    );
+    f.logs.push(
+        ElectoralMessage::cast_vote_with_channel_message(
+            EventIdString(scope["election_event_id"].as_str().unwrap().into()),
+            ElectionIdString(Some(scope["election_id"].as_str().unwrap().into())),
+            PseudonymHash::new(
+                strand::hash::hash_to_array(&voter.to_owned().strand_serialize().unwrap()).unwrap(),
+            ),
+            CastVoteHash::new(hash_ballot_sha512(&ballot).unwrap()),
+            &signing,
+            VoterIpString("".into()),
+            VoterCountryString("".into()),
+            VotingChannelString("KIOSK".into()),
+            None,
+            None,
+            scope["area_id"].as_str().unwrap().into(),
+        )
+        .unwrap()
+        .strand_serialize()
+        .unwrap(),
+    );
+    let output = f
+        .mapping_command(
+            &dir.0,
+            json!({"elegible_voters":2,"ballots_without_voter":0,"casted_ballots":2,
+                "votes_by_channel":{"ONLINE":1}}),
+            |_| {},
+        )
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        provenance(&dir.0)["tally_annotations"]["votes_by_channel"],
+        json!("matched")
+    );
+}
+
 type MappingChange = fn(&mut Value);
 
 #[test]

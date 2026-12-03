@@ -416,7 +416,13 @@ pub fn digest(bytes: &[u8]) -> Result<String> {
     Ok(hex::encode(strand::hash::hash_to_array(bytes)?))
 }
 
-fn projection(content: &str, contest_id: Option<&str>) -> Result<(strand::hash::Hash, Vec<u8>)> {
+/// A stored ballot's receipt hash, its scope contest ciphertext, and that
+/// ciphertext's identity in the tally: its `gr`, which Windmill fingerprints to
+/// count a ciphertext that several ballots hold once. All serialized.
+fn projection(
+    content: &str,
+    contest_id: Option<&str>,
+) -> Result<(strand::hash::Hash, Vec<u8>, Vec<u8>)> {
     let (receipt, ciphertext): (strand::hash::Hash, Ciphertext<RistrettoCtx>) =
         if let Some(id) = contest_id {
             let ballot: HashableBallot =
@@ -448,7 +454,17 @@ fn projection(content: &str, contest_id: Option<&str>) -> Result<(strand::hash::
             );
             (hash_multi_ballot_sha512(&ballot)?, contests.ciphertext)
         };
-    Ok((receipt, ciphertext.strand_serialize()?))
+    Ok((
+        receipt,
+        ciphertext.strand_serialize()?,
+        ciphertext.gr.strand_serialize()?,
+    ))
+}
+
+/// The identity the tally deduplicates a stored ballot's scope contest
+/// ciphertext by: its serialized `gr`.
+pub fn ciphertext_identity(content: &str, contest_id: Option<&str>) -> Result<Vec<u8>> {
+    Ok(projection(content, contest_id)?.2)
 }
 
 fn contributions(scope: &Scope, multiplicity: u64) -> Result<Vec<(u32, u64)>> {
@@ -610,9 +626,10 @@ pub fn audit_with_selection(
     let mut selected_ids = BTreeSet::new();
     let mut votes_by_receipt: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     let mut expected: BTreeMap<(u32, Vec<u8>), u64> = BTreeMap::new();
-    // The tally enters a ciphertext that several ballots hold once, with the
-    // smallest multiplicity among them.
-    let mut multiplicities: BTreeMap<Vec<u8>, u64> = BTreeMap::new();
+    // The tally enters a ciphertext that several ballots hold once, by its
+    // `gr`: the first holder's ciphertext in voter order, with the smallest
+    // multiplicity among them.
+    let mut multiplicities: BTreeMap<Vec<u8>, (&str, Vec<u8>, u64)> = BTreeMap::new();
     let mut projected = Vec::new();
     let mut votes_to_audit = Vec::new();
     let mut computed_batches = BTreeSet::new();
@@ -641,8 +658,9 @@ pub fn audit_with_selection(
             "full content digest mismatch for {}",
             row.cast_vote_id
         );
-        let (full_receipt_hash, ciphertext) = projection(&row.content, scope.contest_id.as_deref())
-            .with_context(|| format!("invalid cast vote {}", row.cast_vote_id))?;
+        let (full_receipt_hash, ciphertext, identity) =
+            projection(&row.content, scope.contest_id.as_deref())
+                .with_context(|| format!("invalid cast vote {}", row.cast_vote_id))?;
         ensure!(
             hex::encode(&full_receipt_hash[..32]) == row.ballot_id,
             "receipt hash mismatch for {}",
@@ -650,10 +668,16 @@ pub fn audit_with_selection(
         );
         ensure!(!row.voter_id.is_empty(), "missing cast vote voter ID");
         contributions(scope, selected.multiplicity)?;
-        multiplicities
-            .entry(ciphertext.clone())
-            .and_modify(|kept| *kept = (*kept).min(selected.multiplicity))
-            .or_insert(selected.multiplicity);
+        let holder = multiplicities.entry(identity).or_insert((
+            row.voter_id.as_str(),
+            ciphertext.clone(),
+            selected.multiplicity,
+        ));
+        if row.voter_id.as_str() < holder.0 {
+            holder.0 = row.voter_id.as_str();
+            holder.1 = ciphertext.clone();
+        }
+        holder.2 = holder.2.min(selected.multiplicity);
         let Some(log_sha512) = &selected.electoral_log_message_sha512 else {
             votes_to_audit.push(VoteToAudit {
                 cast_vote_id: row.cast_vote_id.clone(),
@@ -714,7 +738,7 @@ pub fn audit_with_selection(
         selected_ids.len() == rows_by_id.len(),
         "export contains unselected cast vote rows"
     );
-    for (ciphertext, multiplicity) in multiplicities {
+    for (_, ciphertext, multiplicity) in multiplicities.into_values() {
         for (batch, count) in contributions(scope, multiplicity)? {
             computed_batches.insert(batch);
             let total = expected.entry((batch, ciphertext.clone())).or_default();
