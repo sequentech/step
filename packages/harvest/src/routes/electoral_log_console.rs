@@ -284,9 +284,9 @@ async fn event_board(
     labels.map_err(|(status, message)| {
         if status == Status::Forbidden {
             let message = match reads {
-                Reads::Event => format!(
-                    "{message}. Choose an election to read its entries"
-                ),
+                Reads::Event => {
+                    format!("{message}. Choose an election to read its entries")
+                }
                 Reads::Election(_) | Reads::Database => message,
             };
             ErrorResponse::new(status, &message, ErrorCode::Unauthorized)
