@@ -613,6 +613,7 @@ public class ScanovateAuthenticator implements Authenticator {
     String docType = documentType(config, authSession);
 
     recordReading(context, reading);
+    log.infov("capture: ocr fields of {0}: {1}", caseId, OcrResults.fieldSummary(reading));
     diagnostic(context, "stage", "validation");
     List<StoredAttribute> storedAttributes;
     ConfigComponent component = ConfigComponent.VALIDATION_RULES;
