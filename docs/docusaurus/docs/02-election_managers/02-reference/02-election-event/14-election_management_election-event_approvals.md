@@ -112,6 +112,8 @@ voter's first name, alone or joined with the middle name: `JUAN CARLOS` and `JUA
 both match the voter Juan Carlos, middle name Santos, and `JUAN CARLOS REYES` doesn't. Two registry
 voters who differ only in the middle name both match such a passport, and the enrollment goes to a
 person. A passport enrollment with a middle name of its own, typed apart, compares the two apart.
+Approving a passport enrollment never changes the voter's first and middle names: the voter keeps
+the registry's middle name, which the voter's details, this review and the reports show.
 
 Select a detail to stop or start comparing it, and **Compare another detail** to add any other
 voter attribute. Conditions on a detail that is no longer compared are removed from the rules.

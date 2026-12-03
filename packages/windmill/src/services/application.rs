@@ -1200,6 +1200,51 @@ pub async fn get_application_response_communication(
     }
 }
 
+/// The names a registry voter is matched on.
+const NAME_FIELDS: [&str; 3] = [FIRST_NAME_FIELD, MIDDLE_NAME_FIELD, "lastName"];
+
+/// The attributes approving an enrollment writes on the registry voter: the
+/// applicant data `update-attributes` lists, but the verified channel.
+///
+/// The registry's names are kept when the enrollment can't give them: a
+/// blank name never replaces the voter's, and a passport's given names never
+/// replace the voter's first and middle names. The passport reader returns
+/// the given names of the machine-readable zone in the first name, and a
+/// Philippine passport prints the middle name only in the visual zone, so
+/// the voter keeps the registry's middle name and the first name it goes
+/// with.
+fn voter_updates(
+    applicant_data: &serde_json::Map<String, Value>,
+    attributes_to_store: &[String],
+) -> HashMap<String, Vec<String>> {
+    let passport = applicant_data
+        .get(ID_CARD_TYPE_FIELD)
+        .and_then(Value::as_str)
+        .is_some_and(|card_type| card_type == ECardType::PHILIPPINE_PASSPORT.to_string());
+    applicant_data
+        .iter()
+        .filter(|(key, _value)| attributes_to_store.contains(key))
+        .filter(|(key, _value)| !VERIFIED_CHANNEL_ATTRIBUTES.contains(&key.as_str()))
+        .filter(|(key, _value)| {
+            !(passport && [FIRST_NAME_FIELD, MIDDLE_NAME_FIELD].contains(&key.as_str()))
+        })
+        .map(|(key, value)| {
+            (
+                key.to_owned(),
+                value
+                    .to_string()
+                    .split(";")
+                    .map(|value| value.trim_matches('"').to_string())
+                    .collect::<Vec<String>>(),
+            )
+        })
+        .filter(|(key, values)| {
+            !NAME_FIELDS.contains(&key.as_str())
+                || values.iter().any(|value| !value.trim().is_empty())
+        })
+        .collect()
+}
+
 #[instrument(skip_all, err)]
 pub async fn confirm_application(
     hasura_transaction: &Transaction<'_>,
@@ -1272,21 +1317,7 @@ pub async fn confirm_application(
         .clone();
 
     // Parse applicant data to update user
-    let mut attributes: HashMap<String, Vec<String>> = applicant_data
-        .iter()
-        .filter(|(key, _value)| attributes_to_store.contains(key))
-        .filter(|(key, _value)| !VERIFIED_CHANNEL_ATTRIBUTES.contains(&key.as_str()))
-        .map(|(key, value)| {
-            (
-                key.to_owned(),
-                value
-                    .to_string()
-                    .split(";")
-                    .map(|value| value.trim_matches('"').to_string())
-                    .collect(),
-            )
-        })
-        .collect();
+    let mut attributes = voter_updates(&applicant_data, &attributes_to_store);
     // The verified channel, whatever the form's update list says.
     attributes.extend(verified_channel_attributes(&applicant_data));
 
