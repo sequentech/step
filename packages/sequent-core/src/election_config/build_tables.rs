@@ -1047,7 +1047,7 @@ impl Builder<'_> {
                     .filter(|name| !name.is_empty())
                     .unwrap_or_else(|| alias.clone()),
                 alias,
-                document: unescape_document(&document),
+                document: document_text(&document),
                 communication_method: row
                     .get("communication_method")
                     .map(value_as_text),
@@ -1217,6 +1217,21 @@ fn join_multi(value: Option<&Value>) -> String {
     }
 }
 
+/// The document as the package stores it.
+///
+/// A stored template — a JSON object such as the Election Architect's report
+/// design `{document, pdf_options}` — is already JSON, and its `\n` and `\"`
+/// are JSON's own escapes: un-escaping them would make it invalid and turn the
+/// whole object into one Handlebars document (Meta #15597). Anything else is
+/// a document pasted into a cell, un-escaped as before.
+fn document_text(document: &str) -> String {
+    if serde_json::from_str::<serde_json::Map<String, Value>>(document).is_ok()
+    {
+        return document.to_string();
+    }
+    unescape_document(document)
+}
+
 /// Un-escape a document pasted into a spreadsheet cell.
 ///
 /// The Templates sheet holds documents with literal `\n` and `\"`, because that
@@ -1320,6 +1335,16 @@ mod tests {
     fn an_escaped_backslash_before_an_n_is_not_a_newline() {
         // The bug a two-pass replace would have: "\\n" is a backslash and an n.
         assert_eq!(unescape_document(r"a\\nb"), r"a\nb");
+    }
+
+    #[test]
+    fn a_stored_template_keeps_its_json_escapes() {
+        let stored = r#"{"document":"<h1>{{t \"Title\"}}</h1>\n<p></p>","pdf_options":{"format":"A4"}}"#;
+        assert_eq!(document_text(stored), stored);
+        assert_eq!(
+            document_text(r#"Dear {{name}},\nhi"#),
+            "Dear {{name}},\nhi"
+        );
     }
 
     #[test]
