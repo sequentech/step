@@ -6207,6 +6207,16 @@ const basqueTranslation: TranslationType = {
                 transmit: "Transmititu emaitzak",
                 sendTo: "Bidali {{count}} helburutara",
                 awaiting: "{{item}}: sinaduren zain",
+                awaitingProgress: "{{item}}: awaiting signatures ({{signatures}}/{{required}})",
+                downloadSignedItem: "Download signed {{item}} PDF",
+                reportTitle: {
+                    post: "{{report}} – {{post}}",
+                    area: "{{report}} – Area {{area}}",
+                    ELECTORAL_RESULTS: "Election Results (Election Return)",
+                    ELECTORAL_RESULTS_AREA: "Election Results",
+                    INITIALIZATION_REPORT: "Initialization Report",
+                    PARTICIPATION_REPORT: "Participation Report",
+                },
                 transmission: {
                     title: "Sinadurak",
                     description:

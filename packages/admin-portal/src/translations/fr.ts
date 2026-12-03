@@ -6270,6 +6270,16 @@ const frenchTranslation: TranslationType = {
                 transmit: "Transmettre les résultats",
                 sendTo: "Envoyer à {{count}} destinations",
                 awaiting: "{{item}} : en attente de signatures",
+                awaitingProgress: "{{item}}: awaiting signatures ({{signatures}}/{{required}})",
+                downloadSignedItem: "Download signed {{item}} PDF",
+                reportTitle: {
+                    post: "{{report}} – {{post}}",
+                    area: "{{report}} – Area {{area}}",
+                    ELECTORAL_RESULTS: "Election Results (Election Return)",
+                    ELECTORAL_RESULTS_AREA: "Election Results",
+                    INITIALIZATION_REPORT: "Initialization Report",
+                    PARTICIPATION_REPORT: "Participation Report",
+                },
                 transmission: {
                     title: "Signatures",
                     description:

@@ -9,7 +9,7 @@
 // the tally, per Post (and country); the Reports tab holds the participation
 // report of a Post.
 import React, {useContext, useEffect, useMemo, useState} from "react"
-import {gql, useApolloClient, useMutation, useQuery} from "@apollo/client"
+import {useApolloClient, useMutation, useQuery} from "@apollo/client"
 import {useTranslation} from "react-i18next"
 import {Alert, Box, Button, MenuItem, Typography} from "@mui/material"
 import {Dialog} from "@sequentech/ui-essentials"
@@ -49,14 +49,12 @@ import {SEND_TRANSMISSION_PACKAGE} from "@/queries/SendTransmissionPackage"
 import {signedView} from "@/lib/signing/request"
 import {ruleOf} from "@/resources/ElectionEvent/Signatures/signingSettings"
 import {DownloadDocument} from "@/resources/User/DownloadDocument"
-
-export const GET_HELD_REPORT_REQUESTS = gql`
-    query GetHeldReportRequests($electionEventId: uuid!) {
-        signingHeldReportRequests(election_event_id: $electionEventId) {
-            requests
-        }
-    }
-`
+import {
+    GET_HELD_REPORT_REQUESTS,
+    heldReportTitle,
+    useHeldReportRequests,
+    type IHeldReportRequest,
+} from "./heldReportRequests"
 
 /** The protected action of a report type, where it is signed: its rule says whether it needs signatures. */
 export const reportSigningAction = (reportType: string): SigningAction | null => {
@@ -457,45 +455,13 @@ export const TransmissionCompletionActions: React.FC<IReportCompletionActionsPro
     )
 }
 
-export interface IHeldReportRequest {
-    request_id: string
-    code: string
-    report_type: string
-    election_id: string | null
-    area_id: string | null
-    report_id: string | null
-    results_event_id: string | null
-    tally_session_id: string | null
-    results_document_id?: string | null
-    transmission_package?: IMiruTransmissionPackageData | null
-    status: SigningRequestStatus
-}
-
-/** Reads safe report references with a permission the viewer already holds. */
-export function useHeldReportRequests(electionEventId: string, enabled = true) {
-    const auth = useContext(AuthContext)
-    const [tenantId] = useTenantStore()
-    const {globalSettings} = useContext(SettingsContext)
-    const role = [
-        IPermissions.SIGNING_REQUESTS_READ,
-        IPermissions.SIGN_GENERATE_ELECTION_RETURNS,
-        IPermissions.SIGN_GENERATE_REPORTS,
-        IPermissions.REPORT_READ,
-        IPermissions.MIRU_CREATE,
-        IPermissions.MIRU_SEND,
-    ].find((permission) => auth.isAuthorized(true, tenantId, permission))
-    const {data, error} = useQuery<{signingHeldReportRequests: {requests: IHeldReportRequest[]}}>(
-        GET_HELD_REPORT_REQUESTS,
-        {
-            variables: {electionEventId},
-            context: role ? {headers: {"x-hasura-role": role}} : undefined,
-            skip: !enabled || !role || !electionEventId,
-            fetchPolicy: "network-only",
-            pollInterval: globalSettings.QUERY_POLL_INTERVAL_MS,
-        }
-    )
-    return {requests: data?.signingHeldReportRequests?.requests ?? [], error}
-}
+export {
+    GET_HELD_REPORT_REQUESTS,
+    heldReportTitle,
+    useHeldReportRequests,
+    useHeldReportTitles,
+    type IHeldReportRequest,
+} from "./heldReportRequests"
 
 export const ReportRequestLinks: React.FC<{
     electionEventId: string
@@ -507,6 +473,8 @@ export const ReportRequestLinks: React.FC<{
     areaId?: string | null
     variant?: "button" | "menu"
     onOpen?: () => void
+    /** Shown when no request of the report can be read. */
+    fallback?: React.ReactNode
 }> = ({
     electionEventId,
     reportType,
@@ -517,21 +485,26 @@ export const ReportRequestLinks: React.FC<{
     areaId,
     variant = "button",
     onOpen,
+    fallback = null,
 }) => {
     const {t} = useTranslation()
     const signing = useOptionalSigningRequest()
+    const [downloading, setDownloading] = useState<string | null>(null)
     const {requests, error} = useHeldReportRequests(
         electionEventId,
         !!signing && reportSigningAction(reportType) !== null
     )
     const {postName, countryName} = useScopeNames(electionEventId, !!signing && requests.length > 0)
-    if (!signing) return null
+    if (!signing) return <>{fallback}</>
     if (error) return <Alert severity="error">{t("signing.waiting.loadError")}</Alert>
     const held = requests.filter(
         (request) =>
-            [SigningRequestStatus.Waiting, SigningRequestStatus.Completed].includes(
-                request.status
-            ) &&
+            [
+                SigningRequestStatus.Waiting,
+                SigningRequestStatus.Completed,
+                SigningRequestStatus.Executed,
+            ].includes(request.status) &&
+            (request.status !== SigningRequestStatus.Executed || !!request.released_document_id) &&
             request.report_type === reportType &&
             (!electionId || request.election_id === electionId) &&
             (!reportId || !request.report_id || request.report_id === reportId) &&
@@ -539,6 +512,7 @@ export const ReportRequestLinks: React.FC<{
             (!resultsDocumentId || request.results_document_id === resultsDocumentId) &&
             (areaId === undefined || request.area_id === areaId)
     )
+    if (held.length === 0) return <>{fallback}</>
     return (
         <>
             {held.map((request) => {
@@ -546,31 +520,63 @@ export const ReportRequestLinks: React.FC<{
                     signing.open(request.request_id, {eventId: electionEventId})
                     onOpen?.()
                 }
-                const label = [
-                    request.code,
+                const title = heldReportTitle(
+                    t as (key: string, options?: Record<string, unknown>) => string,
+                    request.report_type,
                     request.election_id ? postName(request.election_id) : null,
-                    request.area_id ? countryName(request.area_id) : null,
-                ]
-                    .filter(Boolean)
-                    .join(" · ")
+                    request.area_id ? countryName(request.area_id) : null
+                )
+                const released =
+                    request.status === SigningRequestStatus.Executed
+                        ? (request.released_document_id ?? null)
+                        : null
+                const download = () => {
+                    if (released) setDownloading(released)
+                }
+                const progress = t("signing.results.awaitingProgress", {
+                    item: title,
+                    signatures: request.signatures ?? 0,
+                    required: request.required ?? "?",
+                })
+                const label = released
+                    ? t("signing.results.downloadSignedItem", {item: title})
+                    : progress
                 return variant === "menu" ? (
-                    <MenuItem key={request.request_id} onClick={open}>
-                        {t("signing.results.openRequest")} · {label}
+                    <MenuItem
+                        key={request.request_id}
+                        className={`tally-document-item ${released ? "signed-pdf" : "awaiting"}`}
+                        onClick={released ? download : open}
+                    >
+                        {label} · {request.code}
                     </MenuItem>
                 ) : (
                     <Box
                         key={request.request_id}
                         sx={{display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1}}
                     >
-                        <Button size="small" onClick={open}>
-                            {t("signing.results.openRequest")}
+                        <Button size="small" onClick={released ? download : open}>
+                            {released
+                                ? t("signing.results.downloadSigned")
+                                : t("signing.results.openRequest")}
                         </Button>
                         <Typography variant="caption">
-                            <span>{request.code}</span> · {label.slice(request.code.length + 3)}
+                            <span>{request.code}</span> · {label}
                         </Typography>
                     </Box>
                 )
             })}
+            {downloading ? (
+                <DownloadDocument
+                    documentId={downloading}
+                    electionEventId={electionEventId}
+                    fileName={null}
+                    showReportPasswordDialog
+                    onDownload={() => {
+                        setDownloading(null)
+                        onOpen?.()
+                    }}
+                />
+            ) : null}
         </>
     )
 }

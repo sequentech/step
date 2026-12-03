@@ -6671,6 +6671,16 @@ const spanishTranslation: TranslationType = {
                 transmit: "Transmitir resultados",
                 sendTo: "Enviar a {{count}} destinos",
                 awaiting: "{{item}}: esperando firmas",
+                awaitingProgress: "{{item}}: esperando firmas ({{signatures}}/{{required}})",
+                downloadSignedItem: "Descargar PDF firmado de {{item}}",
+                reportTitle: {
+                    post: "{{report}} – {{post}}",
+                    area: "{{report}} – Área {{area}}",
+                    ELECTORAL_RESULTS: "Resultados electorales (Acta electoral)",
+                    ELECTORAL_RESULTS_AREA: "Resultados electorales",
+                    INITIALIZATION_REPORT: "Informe de inicialización",
+                    PARTICIPATION_REPORT: "Informe de participación",
+                },
                 transmission: {
                     title: "Firmas",
                     description:
