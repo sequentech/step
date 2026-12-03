@@ -191,6 +191,10 @@ const spanishTranslation: TranslationType = {
         },
         hash: {
             header: "Hash:",
+            copy: "Copiar hash",
+            copied: "Hash copiado",
+            copyUnavailable:
+                "No se puede copiar aquí. El hash está seleccionado: cópielo con el teclado.",
         },
         logout: {
             buttonText: "Cerrar sesión",

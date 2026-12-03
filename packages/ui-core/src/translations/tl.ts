@@ -191,6 +191,10 @@ const tagalogTranslation: TranslationType = {
         },
         hash: {
             header: "Hash:",
+            copy: "Kopyahin ang hash",
+            copied: "Nakopya ang hash",
+            copyUnavailable:
+                "Hindi available ang pagkopya rito. Naka-select ang hash: kopyahin ito gamit ang keyboard.",
         },
         logout: {
             buttonText: "Mag-logout",

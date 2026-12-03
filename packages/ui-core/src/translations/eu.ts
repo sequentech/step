@@ -189,6 +189,9 @@ const basqueTranslation: TranslationType = {
         },
         hash: {
             header: "Hasha:",
+            copy: "Kopiatu hasha",
+            copied: "Hasha kopiatu da",
+            copyUnavailable: "Ezin da hemen kopiatu. Hasha hautatuta dago: kopiatu teklatuarekin.",
         },
         logout: {
             buttonText: "Saioa itxi",

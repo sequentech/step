@@ -191,6 +191,10 @@ const englishTranslation = {
         },
         hash: {
             header: "Hash:",
+            copy: "Copy hash",
+            copied: "Hash copied",
+            copyUnavailable:
+                "Copying is not available here. The hash is selected: copy it with your keyboard.",
         },
         logout: {
             buttonText: "Logout",

@@ -190,6 +190,10 @@ const dutchTranslation: TranslationType = {
         },
         hash: {
             header: "Hash:",
+            copy: "Hash kopiëren",
+            copied: "Hash gekopieerd",
+            copyUnavailable:
+                "Kopiëren is hier niet beschikbaar. De hash is geselecteerd: kopieer deze met het toetsenbord.",
         },
         logout: {
             buttonText: "Afmelden",

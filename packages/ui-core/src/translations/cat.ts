@@ -188,6 +188,10 @@ const catalanTranslation: TranslationType = {
         },
         hash: {
             header: "Hash:",
+            copy: "Copia el hash",
+            copied: "Hash copiat",
+            copyUnavailable:
+                "No es pot copiar aquí. El hash està seleccionat: copieu-lo amb el teclat.",
         },
         logout: {
             buttonText: "Tanqueu la sessió",
