@@ -26,10 +26,16 @@ export const ELECTORAL_LOG_CONSOLE_PAGE = gql`
 `
 
 export const ELECTORAL_LOG_CONSOLE_RECORD = gql`
-    query ElectoralLogConsoleRecord($tenantId: String, $electionEventId: String!, $position: Int!) {
+    query ElectoralLogConsoleRecord(
+        $tenantId: String
+        $electionEventId: String!
+        $electionId: String
+        $position: Int!
+    ) {
         electoral_log_console_record(
             tenant_id: $tenantId
             election_event_id: $electionEventId
+            election_id: $electionId
             position: $position
         )
     }

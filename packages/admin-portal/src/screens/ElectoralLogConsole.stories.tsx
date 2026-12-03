@@ -327,6 +327,25 @@ export const FilterTheRecords: Story = {
                 after: null,
             })
         )
+        // A record opened from the election's page names the election (meta#15631).
+        const row = (await canvas.findByText("alice")).closest("[role=row]") as HTMLElement
+        await userEvent.click(within(row).getByRole("button", {name: "View record"}))
+        await within(document.body).findByRole("dialog", {name: "Record 3"})
+        await waitFor(() =>
+            expect(
+                graphql.calls.find(({name}) => name === "ElectoralLogConsoleRecord")?.variables
+            ).toEqual({
+                electionEventId: EVENT_ID,
+                electionId: STORY_IDS.secondElection,
+                position: 3,
+            })
+        )
+        await userEvent.click(
+            within(await within(document.body).findByRole("dialog")).getByRole("button", {
+                name: "Close",
+            })
+        )
+        await waitFor(() => expect(within(document.body).queryByRole("dialog")).toBeNull())
         await userEvent.click(canvas.getByRole("button", {name: "Clear"}))
         await waitFor(() => expect(lastPageRead()?.variables).toMatchObject({filters: {}}))
         await expect(canvas.getByRole("textbox", {name: "Kind"})).toHaveValue("")
@@ -400,19 +419,16 @@ export const PersonalDataHidden: Story = {
     },
 }
 
+/** A failed page keeps the table's columns rather than "No columns" (meta#15631). */
 export const ReadFails: Story = {
     args: {readFails: true},
-    parameters: {
-        expectedFailure: {
-            reason: "The empty grid's grid role owns no rows.",
-            a11y: ["aria-required-children"],
-        },
-    },
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await expect(await canvas.findByText("Synthetic electoral log unavailable")).toBeVisible()
         expect(canvas.queryByText("SendCommunications")).toBeNull()
         expect(canvas.queryByText(/rows in this table/)).toBeNull()
+        await expect(canvas.getByRole("columnheader", {name: "kind"})).toBeVisible()
+        expect(canvas.queryByText("No columns")).toBeNull()
     },
 }
 
