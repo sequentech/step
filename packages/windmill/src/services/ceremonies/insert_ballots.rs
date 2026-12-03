@@ -14,7 +14,7 @@ use crate::services::ceremonies::auditable_ballots::{
 use crate::services::database::{get_hasura_pool, get_keycloak_pool, PgConfig};
 use crate::services::election::get_election_event_elections;
 use crate::services::join::merge_join_csv;
-use crate::services::join::MultiplicitySource;
+use crate::services::join::{add_channel_count, MultiplicitySource};
 use crate::services::protocol_manager::*;
 use crate::services::public_keys::deserialize_public_key;
 use crate::services::users::{
@@ -49,6 +49,7 @@ use sequent_core::types::hasura::core::{TallySessionContest, TallySessionContest
 use sequent_core::types::keycloak::{
     MAX_TOTAL_VOTE_WEIGHT, MIN_WEIGHT_BATCH_ANONYMITY, VOTE_WEIGHT_BATCHES,
 };
+use sequent_core::types::participation::{ParticipationChannel, VotesByChannel};
 use serde_json::json;
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
@@ -319,10 +320,19 @@ pub async fn insert_ballots_messages(
                     drop(audit_writer);
 
                     let ballot_count = merge_result.ballot_contents.len();
-                    let contest_ciphertexts = contest_ciphertexts(
+                    let ContestCiphertexts {
+                        ciphertexts: contest_ciphertexts,
+                        repeated_by_channel,
+                    } = contest_ciphertexts(
                         merge_result.ballot_contents,
                         &contest_encryption_policy_clone,
                         &contest_id.unwrap_or_default(),
+                    )?;
+                    // The channel totals must add up to the ballots the tally
+                    // counts, or Velvet refuses the area.
+                    let votes_by_channel = counted_votes_by_channel(
+                        merge_result.casted_ballots_by_channel,
+                        &repeated_by_channel,
                     )?;
                     let repeated_ciphertexts = ballot_count - contest_ciphertexts.len();
                     if repeated_ciphertexts > 0 {
@@ -598,7 +608,7 @@ pub async fn insert_ballots_messages(
                         ballots_without_voter: merge_result.ballots_without_voter,
                         auditable_ballots_document_id: auditable_ballots_document_id.clone(),
                         casted_ballots: merge_result.casted_ballots,
-                        votes_by_channel: Some(merge_result.casted_ballots_by_channel),
+                        votes_by_channel: Some(votes_by_channel),
                         weight_bit_mask,
                     };
 
@@ -657,18 +667,31 @@ pub async fn insert_ballots_messages(
     Ok(tally_session_contests_updated)
 }
 
+/// The tallied contest's ciphertexts of an area, each held once.
+#[derive(Debug, PartialEq)]
+struct ContestCiphertexts {
+    /// `(ciphertext, multiplicity)`, in the order of the first ballot holding
+    /// each ciphertext.
+    ciphertexts: Vec<(Ciphertext<RistrettoCtx>, u64)>,
+    /// What the repeats no longer add to the batch, by the channel of the
+    /// ballot they came from.
+    repeated_by_channel: VotesByChannel,
+}
+
 /// Reads the ciphertext each ballot holds for the tallied contest, paired with
 /// the ballot's multiplicity. A ciphertext held by more than one ballot is kept
 /// once, at its first position, with the smallest multiplicity among those
 /// ballots, so repeating it neither counts it again nor adds weight to it.
 fn contest_ciphertexts(
-    ballot_contents: Vec<(String, u64)>,
+    ballot_contents: Vec<(String, u64, Option<ParticipationChannel>)>,
     contest_encryption_policy: &ContestEncryptionPolicy,
     contest_id: &str,
-) -> Result<Vec<(Ciphertext<RistrettoCtx>, u64)>> {
+) -> Result<ContestCiphertexts> {
     let mut ciphertexts: Vec<(Ciphertext<RistrettoCtx>, u64)> = Vec::new();
+    let mut channels: Vec<Option<ParticipationChannel>> = Vec::new();
     let mut positions: HashMap<Hash, usize> = HashMap::new();
-    for (ballot_str, multiplicity) in ballot_contents {
+    let mut repeated_by_channel = VotesByChannel::new();
+    for (ballot_str, multiplicity, channel) in ballot_contents {
         let ciphertext: Ciphertext<RistrettoCtx> =
             if ContestEncryptionPolicy::MULTIPLE_CONTESTS == *contest_encryption_policy {
                 let hashable_multi_ballot: HashableMultiBallot = deserialize_str(&ballot_str)?;
@@ -697,17 +720,58 @@ fn contest_ciphertexts(
             .map_err(|err| anyhow!("Could not fingerprint ciphertext: {err:?}"))?;
         match positions.entry(fingerprint) {
             Entry::Occupied(position) => {
-                if let Some((_, kept)) = ciphertexts.get_mut(*position.get()) {
-                    *kept = (*kept).min(multiplicity);
+                let position = *position.get();
+                let (Some((_, kept)), Some(kept_channel)) =
+                    (ciphertexts.get_mut(position), channels.get(position))
+                else {
+                    return Err(anyhow!("Lost the position of a repeated ciphertext"));
+                };
+                // The kept ballot drops to the smallest multiplicity, and the
+                // repeat adds nothing.
+                let reduction = kept.saturating_sub(multiplicity);
+                if reduction > 0 {
+                    *kept -= reduction;
+                    add_channel_count(&mut repeated_by_channel, kept_channel.as_ref(), reduction)?;
                 }
+                add_channel_count(&mut repeated_by_channel, channel.as_ref(), multiplicity)?;
             }
             Entry::Vacant(position) => {
                 position.insert(ciphertexts.len());
                 ciphertexts.push((ciphertext, multiplicity));
+                channels.push(channel);
             }
         }
     }
-    Ok(ciphertexts)
+    Ok(ContestCiphertexts {
+        ciphertexts,
+        repeated_by_channel,
+    })
+}
+
+/// The channel totals of the ballots the tally counts: those cast, less what
+/// repeated ciphertexts no longer add. A channel left with nothing is dropped.
+fn counted_votes_by_channel(
+    mut cast: VotesByChannel,
+    repeated: &VotesByChannel,
+) -> Result<VotesByChannel> {
+    for (channel, repeated) in repeated {
+        let total = cast.get_mut(channel).ok_or_else(|| {
+            anyhow!(
+                "Repeated ciphertexts of channel {} that has no ballots",
+                channel.as_str()
+            )
+        })?;
+        *total = total.checked_sub(*repeated).ok_or_else(|| {
+            anyhow!(
+                "Repeated ciphertexts exceed the ballots of channel {}",
+                channel.as_str()
+            )
+        })?;
+        if *total == 0 {
+            cast.remove(channel);
+        }
+    }
+    Ok(cast)
 }
 
 #[instrument(skip_all, err)]
@@ -750,7 +814,7 @@ pub async fn get_elections_end_dates(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sequent_core::ballot::{HashableBallotContest, TYPES_VERSION};
+    use sequent_core::ballot::{HashableBallotContest, VotingStatusChannel, TYPES_VERSION};
     use sequent_core::encrypt::DEFAULT_PLAINTEXT_LABEL;
     use strand::context::Ctx;
     use strand::elgamal::{PrivateKey, PublicKey};
@@ -783,20 +847,33 @@ mod tests {
         .unwrap()
     }
 
+    fn online() -> ParticipationChannel {
+        VotingStatusChannel::ONLINE.into()
+    }
+
+    fn kiosk() -> ParticipationChannel {
+        VotingStatusChannel::KIOSK.into()
+    }
+
     #[test]
     fn ciphertext_cast_by_several_voters_enters_the_batch_once() {
         let original = encrypted_contest(CONTEST_ID);
         let other = encrypted_contest(CONTEST_ID);
         let ballots = vec![
-            (ballot("2026-01-01", vec![original.clone()]), 3),
+            (
+                ballot("2026-01-01", vec![original.clone()]),
+                3,
+                Some(online()),
+            ),
             (
                 ballot("2026-01-02", vec![original.clone(), encrypted_contest("x")]),
                 1,
+                Some(kiosk()),
             ),
-            (ballot("2026-01-03", vec![other.clone()]), 2),
+            (ballot("2026-01-03", vec![other.clone()]), 2, Some(online())),
         ];
 
-        let ciphertexts = contest_ciphertexts(
+        let result = contest_ciphertexts(
             ballots,
             &ContestEncryptionPolicy::SINGLE_CONTEST,
             CONTEST_ID,
@@ -804,8 +881,13 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            ciphertexts,
+            result.ciphertexts,
             vec![(original.ciphertext, 1), (other.ciphertext, 2)]
+        );
+        // The first ballot keeps 1 of its 3, and the repeat adds nothing.
+        assert_eq!(
+            result.repeated_by_channel,
+            VotesByChannel::from([(online(), 2), (kiosk(), 1)])
         );
     }
 
@@ -816,11 +898,15 @@ mod tests {
             .iter()
             .zip([1, 4, 2])
             .map(|(contest, multiplicity)| {
-                (ballot("2026-01-01", vec![contest.clone()]), multiplicity)
+                (
+                    ballot("2026-01-01", vec![contest.clone()]),
+                    multiplicity,
+                    Some(online()),
+                )
             })
             .collect();
 
-        let ciphertexts = contest_ciphertexts(
+        let result = contest_ciphertexts(
             ballots,
             &ContestEncryptionPolicy::SINGLE_CONTEST,
             CONTEST_ID,
@@ -828,12 +914,103 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            ciphertexts,
-            contests
-                .into_iter()
-                .zip([1, 4, 2])
-                .map(|(contest, multiplicity)| (contest.ciphertext, multiplicity))
-                .collect::<Vec<_>>()
+            result,
+            ContestCiphertexts {
+                ciphertexts: contests
+                    .into_iter()
+                    .zip([1, 4, 2])
+                    .map(|(contest, multiplicity)| (contest.ciphertext, multiplicity))
+                    .collect(),
+                repeated_by_channel: VotesByChannel::new(),
+            }
         );
+    }
+
+    /// Velvet refuses an area whose channel totals differ from its counted
+    /// and auditable ballots, so a repeat must leave the totals too.
+    #[test]
+    fn repeated_ciphertext_leaves_the_channel_totals() {
+        let original = encrypted_contest(CONTEST_ID);
+        let mut ballots_file = NamedTempFile::new().unwrap();
+        {
+            let mut writer = WriterBuilder::new()
+                .has_headers(false)
+                .from_writer(&mut ballots_file);
+            for (voter, content) in [
+                ("voter-a", ballot("2026-01-01", vec![original.clone()])),
+                ("voter-b", ballot("2026-01-02", vec![original.clone()])),
+                (
+                    "voter-z",
+                    ballot("2026-01-03", vec![encrypted_contest(CONTEST_ID)]),
+                ),
+            ] {
+                writer
+                    .write_record([voter, content.as_str(), "ONLINE"])
+                    .unwrap();
+            }
+            writer.flush().unwrap();
+        }
+        let mut voters_file = NamedTempFile::new().unwrap();
+        write!(voters_file, "voter-a\nvoter-b\n").unwrap();
+        voters_file.flush().unwrap();
+
+        let merge_result = merge_join_csv(
+            &ballots_file.reopen().unwrap(),
+            &voters_file.reopen().unwrap(),
+            0,
+            0,
+            1,
+            Some(2),
+            None,
+            None,
+            None,
+            |_| Ok(()),
+        )
+        .unwrap();
+        let result = contest_ciphertexts(
+            merge_result.ballot_contents,
+            &ContestEncryptionPolicy::SINGLE_CONTEST,
+            CONTEST_ID,
+        )
+        .unwrap();
+        let votes_by_channel = counted_votes_by_channel(
+            merge_result.casted_ballots_by_channel,
+            &result.repeated_by_channel,
+        )
+        .unwrap();
+
+        let counted: u64 = result
+            .ciphertexts
+            .iter()
+            .map(|(_, multiplicity)| *multiplicity)
+            .sum();
+        assert_eq!(counted, 1);
+        assert_eq!(merge_result.ballots_without_voter, 1);
+        assert_eq!(votes_by_channel, VotesByChannel::from([(online(), 2)]));
+    }
+
+    #[test]
+    fn channel_left_with_nothing_is_dropped() {
+        let counted = counted_votes_by_channel(
+            VotesByChannel::from([(online(), 3), (kiosk(), 1)]),
+            &VotesByChannel::from([(kiosk(), 1)]),
+        )
+        .unwrap();
+
+        assert_eq!(counted, VotesByChannel::from([(online(), 3)]));
+    }
+
+    #[test]
+    fn repeats_beyond_the_cast_ballots_are_an_error() {
+        assert!(counted_votes_by_channel(
+            VotesByChannel::from([(online(), 1)]),
+            &VotesByChannel::from([(online(), 2)]),
+        )
+        .is_err());
+        assert!(counted_votes_by_channel(
+            VotesByChannel::from([(online(), 1)]),
+            &VotesByChannel::from([(kiosk(), 1)]),
+        )
+        .is_err());
     }
 }
