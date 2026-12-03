@@ -139,6 +139,11 @@ export const Widget: React.FC<WidgetProps> = ({
         setTaskDataStatus(status)
     }, [status])
 
+    // A task that failed before it started (its request was refused) shows why.
+    useEffect(() => {
+        if (logs && logs.length > 0) setTaskDataLogs(logs)
+    }, [logs])
+
     useEffect(() => {
         if (taskData && taskData.sequent_backend_tasks_execution.length > 0) {
             const task = taskData.sequent_backend_tasks_execution[0]

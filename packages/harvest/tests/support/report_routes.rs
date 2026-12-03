@@ -1810,11 +1810,10 @@ async fn a_posts_report_is_rendered_only_within_the_callers_posts() {
             &body,
         )
         .await;
-        assert_eq!(
-            text(response).await,
-            (Status::Forbidden, POST_DENIED.to_string()),
-            "{labels:?}"
-        );
+        let (status, message) = text(response).await;
+        assert_eq!(status, Status::Forbidden, "{labels:?}");
+        // The message may go on to name the unreachable elections.
+        assert!(message.starts_with(POST_DENIED), "{labels:?}: {message}");
     }
     assert!(services.ledger.tasks().is_empty());
     assert!(services.tasks.sent().is_empty());
@@ -1892,11 +1891,10 @@ async fn a_legacy_report_without_a_post_is_rendered_only_event_wide() {
             &render_request(&event, &html),
         )
         .await;
-        assert_eq!(
-            text(response).await,
-            (Status::Forbidden, POST_DENIED.to_string()),
-            "{labels:?}"
-        );
+        let (status, message) = text(response).await;
+        assert_eq!(status, Status::Forbidden, "{labels:?}");
+        // The message may go on to name the unreachable elections.
+        assert!(message.starts_with(POST_DENIED), "{labels:?}: {message}");
     }
     assert!(services.ledger.tasks().is_empty());
     assert!(services.tasks.sent().is_empty());

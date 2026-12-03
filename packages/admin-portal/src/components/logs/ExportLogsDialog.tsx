@@ -32,6 +32,7 @@ import {
     EExportLogsFormat,
     EExportLogsScope,
     eventExportVariables,
+    exportFailureMessage,
     exportLogsScopes,
     exportScopeReady,
     isAccountScope,
@@ -179,7 +180,7 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({
                     variables: tenantExportVariables(request, format, range),
                 })
                 if (errors) {
-                    updateWidgetFail(widget.identifier)
+                    updateWidgetFail(widget.identifier, exportFailureMessage(errors))
                     return
                 }
                 setWidgetTaskId(widget.identifier, data?.export_tenant_logs?.task_execution.id)
@@ -189,12 +190,12 @@ export const ExportLogsDialog: React.FC<ExportLogsDialogProps> = ({
                 variables: eventExportVariables(electionEventId, request, format, range),
             })
             if (errors) {
-                updateWidgetFail(widget.identifier)
+                updateWidgetFail(widget.identifier, exportFailureMessage(errors))
                 return
             }
             setWidgetTaskId(widget.identifier, data?.export_election_event_logs?.task_execution.id)
-        } catch {
-            updateWidgetFail(widget.identifier)
+        } catch (error) {
+            updateWidgetFail(widget.identifier, exportFailureMessage(error))
         }
     }
 
