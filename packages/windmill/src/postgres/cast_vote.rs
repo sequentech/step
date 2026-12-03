@@ -147,7 +147,15 @@ fn cast_vote_annotations(
     })?)
 }
 
-#[instrument(skip(hasura_transaction, content, cast_ballot_signature), err)]
+#[instrument(
+    skip(
+        hasura_transaction,
+        content,
+        cast_ballot_signature,
+        ciphertext_fingerprints
+    ),
+    err
+)]
 pub async fn insert_cast_vote(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &Uuid,
