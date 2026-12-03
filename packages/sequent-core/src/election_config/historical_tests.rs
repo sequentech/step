@@ -8412,6 +8412,35 @@ fn with_extra_tabs(xlsx: &[u8], tabs: &[&str]) -> Vec<u8> {
     }
     write_xlsx(&Workbook::new(sheets).unwrap()).unwrap()
 }
+/// The adapted sheets with the provenance's `workbookSha256` checked against
+/// the input `xlsx` and then blanked: the digest honestly records the input
+/// bytes, which differ whenever a tab is added, so two conversions can only
+/// be compared on everything else.
+fn sheets_without_workbook_digest(
+    workbook: &Workbook,
+    xlsx: &[u8],
+) -> Vec<Sheet> {
+    let mut sheets = workbook.sheets().to_vec();
+    let mut seen = 0;
+    for row in sheets.iter_mut().flat_map(|sheet| sheet.rows.iter_mut()) {
+        for (name, value) in row.cells.iter_mut() {
+            if name != "annotations.import:provenance" {
+                continue;
+            }
+            let mut provenance: Value =
+                serde_json::from_str(value.as_str().unwrap()).unwrap();
+            assert_eq!(
+                provenance["workbookSha256"],
+                json!(format!("{:x}", Sha256::digest(xlsx)))
+            );
+            provenance["workbookSha256"] = Value::Null;
+            *value = json!(provenance.to_string());
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, 1);
+    sheets
+}
 #[test]
 fn template_sample_data_tabs_are_ignored_not_imported() {
     let (sql, xlsx) = fixture();
@@ -8428,8 +8457,12 @@ fn template_sample_data_tabs_are_ignored_not_imported() {
     for sheet in adapted.workbook.sheets() {
         assert!(!sheet.key.starts_with("sampledata"), "{}", sheet.name);
     }
-    assert!(!format!("{:?}", adapted.workbook).contains("synthetic-preview"));
-    assert_eq!(adapted.workbook, baseline.workbook);
+    let rendered = serde_json::to_string(adapted.workbook.sheets()).unwrap();
+    assert!(!rendered.contains("synthetic-preview"));
+    assert_eq!(
+        sheets_without_workbook_digest(&adapted.workbook, &with_tabs),
+        sheets_without_workbook_digest(&baseline.workbook, &plain)
+    );
 }
 #[test]
 fn unknown_or_misspelled_tabs_are_still_refused() {
