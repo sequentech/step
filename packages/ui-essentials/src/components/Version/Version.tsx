@@ -97,6 +97,9 @@ const Version: React.FC<VersionProps> = ({version, header, maxLength}) => {
                                   overflow: "hidden",
                                   whiteSpace: "nowrap",
                                   textOverflow: "ellipsis",
+                                  // The "button" variant may uppercase; keep the
+                                  // hash's exact case so native copy matches it.
+                                  textTransform: "none",
                                   userSelect: "text",
                               }
                             : undefined

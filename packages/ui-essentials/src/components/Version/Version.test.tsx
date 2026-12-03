@@ -61,6 +61,15 @@ describe("Version", () => {
         expect(window.getSelection()!.toString()).toBe(DIGEST)
     })
 
+    it("renders the hash text without a case transform so native copy keeps lowercase", () => {
+        const {container} = renderDigest()
+        const value = container.querySelector(".app-version-value") as HTMLElement
+        expect(value).toHaveStyle({textTransform: "none"})
+        expect(value.textContent).toBe(DIGEST)
+        expect(value.textContent).toBe(DIGEST.toLowerCase())
+        expect(value.textContent).toMatch(/[a-f]/)
+    })
+
     it("offers no reveal: no title, tooltip, popover or dialog", async () => {
         const user = userEvent.setup()
         const {container} = renderDigest()
