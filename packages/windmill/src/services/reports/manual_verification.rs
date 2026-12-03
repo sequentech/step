@@ -275,7 +275,9 @@ fn manual_verification_login_url(
 /// scanned outside the cluster, so the base is the configured public Keycloak
 /// frontend (`KEYCLOAK_PUBLIC_URL`), falling back to `KEYCLOAK_URL` only for
 /// single-origin deployments that leave it unset. Path prefixes such as
-/// `/auth` on offline hosts are kept.
+/// `/auth` on offline hosts are kept. Keycloak builds the issued link from its
+/// own frontend (`KC_HOSTNAME`, or the realm `frontendUrl` attribute), so that
+/// must name the same origin and prefix, or issuance fails closed.
 fn manual_verification_action_token_url(
     keycloak_internal: &str,
     keycloak_public: Option<&str>,
@@ -509,6 +511,64 @@ mod tests {
         .unwrap();
         assert!(encoded.starts_with(&format!("http://192.168.10.2:8090{path}?key=")));
         assert!(!encoded.contains(['\'', '"', '`', '<', '>', '{', '}', ';', '&', ' ']));
+    }
+
+    /// Renders the shipped user template with the production registry and
+    /// checks the QR payload is exactly the link the "Login Link" anchor opens.
+    #[test]
+    fn template_qr_encodes_exactly_the_anchor_link() {
+        // Handlebars' attribute escaping, as a browser decodes it.
+        const ENTITIES: [(&str, &str); 7] = [
+            ("&#x3D;", "="),
+            ("&#x27;", "'"),
+            ("&#x60;", "`"),
+            ("&quot;", "\""),
+            ("&lt;", "<"),
+            ("&gt;", ">"),
+            ("&amp;", "&"),
+        ];
+        let template = include_str!(
+            "../../../../../.devcontainer/minio/public-assets/manual_verification_user.hbs"
+        );
+        for public in ["https://login.example.test", "http://192.168.10.2:8090/auth/"] {
+            let expected = public_route(public).unwrap();
+            let link = checked_manual_verification_link(
+                &format!("{expected}?key={TOKEN}+%2F%3D%3D"),
+                &expected,
+            )
+            .unwrap();
+            let data = serde_json::json!({
+                "manual_verification_url": link,
+                "qrcode": QR_CODE_TEMPLATE,
+                "logo": LOGO_TEMPLATE,
+            });
+            let html = sequent_core::services::reports::render_template_text(
+                template,
+                data.as_object().unwrap().clone(),
+            )
+            .unwrap();
+            let between = |start: &str, end: &str| -> Vec<String> {
+                html.match_indices(start)
+                    .map(|(i, _)| {
+                        let rest = &html[i + start.len()..];
+                        rest[..rest.find(end).unwrap()].to_owned()
+                    })
+                    .collect()
+            };
+            let anchors: Vec<String> = between("<a href=\"", "\"")
+                .into_iter()
+                .map(|href| {
+                    ENTITIES
+                        .iter()
+                        .fold(href, |s, (from, to)| s.replace(from, to))
+                })
+                .collect();
+            let qr_texts = between("text: \"", "\"");
+            assert_eq!(anchors, [link.clone()], "{html}");
+            assert_eq!(qr_texts, [link.clone()], "{html}");
+            assert!(link.starts_with(&format!("{expected}?key=")));
+            assert_eq!(html.matches("<script>").count(), 1);
+        }
     }
 
     #[test]

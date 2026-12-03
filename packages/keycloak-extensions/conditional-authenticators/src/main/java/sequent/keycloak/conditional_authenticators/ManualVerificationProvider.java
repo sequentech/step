@@ -27,7 +27,6 @@ import org.keycloak.models.UserModel;
 import org.keycloak.protocol.oidc.utils.RedirectUtils;
 import org.keycloak.services.resource.RealmResourceProvider;
 import org.keycloak.services.resources.LoginActionsService;
-import org.keycloak.urls.UrlType;
 import sequent.keycloak.authenticator.smart_link.AbstractAdminResource;
 
 @JBossLog
@@ -101,11 +100,10 @@ public class ManualVerificationProvider extends AbstractAdminResource
           new ManualVerificationToken(user.getId(), expiration, redirectUri);
       mvToken.bindAuthorization(initiation, proof);
       mvToken.issuedFor(client.getClientId());
-      // The link is opened by a scanning device, never by this backchannel
-      // caller: both the link and the token issuer use the configured
-      // browser-facing frontend (hostname / realm frontend URL), not the
-      // internal address the request arrived on.
-      KeycloakUriInfo frontend = session.getContext().getUri(UrlType.FRONTEND);
+      // getUri() is Keycloak's FRONTEND URL info: the configured hostname or
+      // realm frontend URL (request-derived only when neither is set). The
+      // caller checks the link against its expected public route.
+      KeycloakUriInfo frontend = session.getContext().getUri();
       UriBuilder builder = LoginActionsService.actionTokenProcessor(frontend);
       builder.queryParam("key", mvToken.serialize(session, realm, frontend));
       return builder.build(realm.getName()).toString();

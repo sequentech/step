@@ -25,12 +25,10 @@ import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserProvider;
 import org.keycloak.services.resources.admin.fgap.AdminPermissionEvaluator;
 import org.keycloak.services.resources.admin.fgap.UserPermissionEvaluator;
-import org.keycloak.urls.UrlType;
 
 class ManualVerificationProviderTest {
   private static final String EVENT_REALM =
       "tenant-00000000-0000-4000-8000-000000000001-event-00000000-0000-4000-8000-000000000002";
-  private static final String INTERNAL = "http://keycloak.internal:8090/";
   private KeycloakSession session;
   private KeycloakContext context;
   private RealmModel realm;
@@ -57,14 +55,9 @@ class ManualVerificationProviderTest {
     when(clients.getClientByClientId(realm, "voting-portal")).thenReturn(client);
     when(client.isEnabled()).thenReturn(true);
     when(client.getRedirectUris()).thenReturn(Set.of("https://vote.example/*"));
-    // The issuer is called over the internal backchannel; the browser-facing
-    // frontend is a different, public address.
-    KeycloakUriInfo backchannel = mock(KeycloakUriInfo.class);
-    when(context.getUri()).thenReturn(backchannel);
-    when(backchannel.getBaseUri()).thenReturn(URI.create(INTERNAL));
-    when(backchannel.getBaseUriBuilder())
-        .thenAnswer(unused -> jakarta.ws.rs.core.UriBuilder.fromUri(INTERNAL));
-    when(context.getUri(UrlType.FRONTEND)).thenReturn(uri);
+    // In Keycloak, getUri() is the FRONTEND URL info (hostname / realm
+    // frontend URL), including any path prefix.
+    when(context.getUri()).thenReturn(uri);
     when(uri.getBaseUri()).thenReturn(URI.create("https://id.example/auth/"));
     when(uri.getBaseUriBuilder())
         .thenAnswer(unused -> jakarta.ws.rs.core.UriBuilder.fromUri("https://id.example/auth/"));
