@@ -317,4 +317,21 @@ class UrlTruststoreProviderFactoryTest {
         pA.getIntermediateCertificates().isEmpty(),
         "realm-a uses realm-root so should have no intermediate CAs");
   }
+
+  /**
+   * Keycloak 26.8 validates X.509 client certificates against the mTLS ("https") truststore
+   * methods. They must return the realm CA store itself; a null store would fail every login and a
+   * different store would trust the wrong CAs.
+   */
+  @Test
+  void httpsTruststoreIsTheRealmTruststore() {
+    UrlTruststoreProvider provider =
+        UrlTruststoreProviderFactory.fetchAndBuild(
+            certUrl("root-ca.pem"), HostnameVerificationPolicy.DEFAULT);
+
+    assertNotNull(provider.getHttpsTruststore());
+    assertSame(provider.getTruststore(), provider.getHttpsTruststore());
+    assertSame(provider.getRootCertificates(), provider.getHttpsRootCertificates());
+    assertSame(provider.getIntermediateCertificates(), provider.getHttpsIntermediateCertificates());
+  }
 }
