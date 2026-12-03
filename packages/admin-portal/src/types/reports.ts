@@ -56,8 +56,15 @@ export const reportTypeConfig: {
         electionPolicy: EReportElectionPolicy.ELECTION_REQUIRED,
         associatedTemplateType: ETemplateType.BALLOT_IMAGES,
     },
+    // Generated for its Post after the tally: the receipts of every counted
+    // ballot, in one PDF. Never scheduled.
     [EReportType.BALLOT_RECEIPT]: {
-        actions: [ReportActions.EDIT, ReportActions.DELETE, ReportActions.PREVIEW],
+        actions: [
+            ReportActions.EDIT,
+            ReportActions.DELETE,
+            ReportActions.PREVIEW,
+            ReportActions.GENERATE,
+        ],
         templateRequired: false,
         electionPolicy: EReportElectionPolicy.ELECTION_REQUIRED,
         associatedTemplateType: ETemplateType.BALLOT_RECEIPT,

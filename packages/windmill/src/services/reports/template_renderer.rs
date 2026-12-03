@@ -223,6 +223,14 @@ pub trait TemplateRenderer: Debug {
         false
     }
 
+    /// The purpose a real or preview document of this report is stored with.
+    fn document_purpose(
+        &self,
+        is_real: bool,
+    ) -> Option<sequent_core::types::hasura::core::DocumentPurpose> {
+        report_document_purpose(&self.get_report_type(), is_real)
+    }
+
     fn signing_action(&self) -> Option<SigningAction> {
         report_signing_action(&self.get_report_type())
     }
@@ -1132,7 +1140,7 @@ pub trait TemplateRenderer: Debug {
         annotations.purpose = if is_real && self.is_signed_manual_verification() {
             Some(sequent_core::types::hasura::core::DocumentPurpose::SignedManualVerification)
         } else {
-            report_document_purpose(&self.get_report_type(), is_real)
+            self.document_purpose(is_real)
         };
 
         // A report whose action needs signatures gets its signature page,

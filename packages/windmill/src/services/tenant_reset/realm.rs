@@ -13,6 +13,7 @@
 
 use crate::tasks::migrate_realm_permissions::grant_template_roles;
 use anyhow::{anyhow, Context, Result};
+use keycloak::types::{GroupRepresentation, RealmRepresentation};
 use keycloak::KeycloakTokenSupplier;
 use reqwest::Method;
 use sequent_core::services::keycloak::{parse_realm, PubKeycloakAdmin};
@@ -68,6 +69,72 @@ pub struct RealmBaseline {
     pub localization: BTreeMap<String, BTreeMap<String, String>>,
     pub groups: Vec<BaselineGroup>,
     pub users: Vec<BaselineUser>,
+}
+
+/// What a reset puts the tenant realm back to.
+#[derive(Debug, Clone, Copy)]
+pub enum RealmTarget<'a> {
+    /// The realm as its baseline recorded it.
+    Recorded(&'a RealmBaseline),
+    /// A newly created tenant's realm, for a tenant with no baseline: the
+    /// template's texts and groups (`new_tenant_realm`). Which users it had
+    /// before is unknown, so only those created after the first import go,
+    /// and the others stay as they are.
+    New(&'a RealmBaseline),
+    /// A baseline that recorded no realm: only the users created after the
+    /// first import go.
+    Unknown,
+}
+
+/// What a newly created tenant's realm has, from the realm template it is
+/// made with (as `insert_tenant` prepares it), named `display_name`: its
+/// texts and groups. Users are left out: see `RealmTarget::New`.
+pub fn new_tenant_realm(template: &RealmRepresentation, display_name: &str) -> RealmBaseline {
+    fn walk(groups: &[GroupRepresentation], parent: &str, out: &mut Vec<BaselineGroup>) {
+        for group in groups {
+            let Some(name) = group.name.as_deref() else {
+                continue;
+            };
+            let path = format!("{parent}/{name}");
+            let mut realm_roles = group.realm_roles.clone().unwrap_or_default();
+            realm_roles.sort();
+            let client_roles = group
+                .client_roles
+                .clone()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(client, mut roles)| {
+                    roles.sort();
+                    (client, roles)
+                })
+                .collect();
+            out.push(BaselineGroup {
+                path: path.clone(),
+                realm_roles,
+                client_roles: Some(client_roles),
+            });
+            walk(group.sub_groups.as_deref().unwrap_or_default(), &path, out);
+        }
+    }
+    let mut groups = vec![];
+    walk(
+        template.groups.as_deref().unwrap_or_default(),
+        "",
+        &mut groups,
+    );
+    RealmBaseline {
+        display_name: Some(display_name.to_string()),
+        display_name_html: template.display_name_html.clone(),
+        localization: template
+            .localization_texts
+            .clone()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(locale, texts)| (locale, texts.into_iter().collect()))
+            .collect(),
+        groups,
+        users: vec![],
+    }
 }
 
 /// What a realm restore did, for the task's result and the audit entry.
@@ -605,7 +672,7 @@ pub async fn check_caller(
     let lost = caller_groups_deleted(&current, &recorded, &caller);
     if !lost.is_empty() {
         return Err(anyhow!(
-            "Your account gets access from groups the reset deletes ({}): have an admin whose access comes from groups that existed before the first import reset the tenant",
+            "Your account gets access from groups the reset deletes ({}): have an admin whose access comes from groups the reset keeps reset the tenant",
             lost.join(", ")
         ));
     }
@@ -643,7 +710,7 @@ pub async fn check_caller(
         .collect();
     if !lost.is_empty() {
         return Err(anyhow!(
-            "Your account would lose roles its groups give it now ({}): have an admin whose access existed before the first import reset the tenant",
+            "Your account would lose roles its groups give it now ({}): have an admin who keeps those roles reset the tenant",
             lost.join(", ")
         ));
     }
@@ -783,24 +850,31 @@ pub async fn capture_realm(client: &PubKeycloakAdmin, realm: &str) -> Result<Rea
     })
 }
 
-/// Puts the realm back as `baseline` recorded it, keeping `keep_user` (the
-/// admin doing the reset) as it is. Without a baseline, only the users
-/// created after `created_after_ms` are deleted. Idempotent.
-#[instrument(skip(client, baseline), err)]
+/// Puts the realm back to `target`, keeping `keep_user` (the admin doing the
+/// reset) as it is. Without recorded users, only the users created after
+/// `created_after_ms` are deleted. Idempotent.
+#[instrument(skip(client, target), err)]
 pub async fn restore_realm(
     client: &PubKeycloakAdmin,
     realm: &str,
-    baseline: Option<&RealmBaseline>,
+    target: RealmTarget<'_>,
     keep_user: &str,
     created_after_ms: Option<i64>,
 ) -> Result<RealmRestoreSummary> {
     let admin = Admin { client, realm };
     let mut summary = RealmRestoreSummary::default();
+    let (baseline, recorded_ids): (Option<&RealmBaseline>, Option<BTreeSet<String>>) = match target
+    {
+        RealmTarget::Recorded(baseline) => (
+            Some(baseline),
+            Some(baseline.users.iter().map(|u| u.id.clone()).collect()),
+        ),
+        RealmTarget::New(baseline) => (Some(baseline), None),
+        RealmTarget::Unknown => (None, None),
+    };
 
     // Users first: deleting them also drops their group memberships.
     let current_users = admin.users().await?;
-    let recorded_ids: Option<BTreeSet<String>> =
-        baseline.map(|b| b.users.iter().map(|u| u.id.clone()).collect());
     for (id, username) in users_to_delete(
         &current_users,
         recorded_ids.as_ref(),
@@ -1374,5 +1448,49 @@ mod tests {
         let group: BaselineGroup =
             serde_json::from_value(json!({"path": "/admin", "realmRoles": []})).unwrap();
         assert_eq!(group.client_roles, None);
+    }
+
+    /// A tenant with no baseline goes back to its template's texts and
+    /// groups, subgroups and their roles included, under its own name.
+    #[test]
+    fn a_new_tenants_realm_comes_from_the_template() {
+        let template: RealmRepresentation = serde_json::from_value(json!({
+            "displayName": "Template",
+            "displayNameHtml": "<b>Sequent</b>",
+            "localizationTexts": {"en": {"welcome": "Hello"}},
+            "groups": [
+                {
+                    "name": "admin",
+                    "realmRoles": ["b-role", "a-role"],
+                    "clientRoles": {"realm-management": ["view-users"]},
+                    "subGroups": [{"name": "auditors"}]
+                },
+                {"realmRoles": ["nameless"]}
+            ]
+        }))
+        .unwrap();
+        let realm = new_tenant_realm(&template, "acme");
+        assert_eq!(realm.display_name.as_deref(), Some("acme"));
+        assert_eq!(realm.display_name_html.as_deref(), Some("<b>Sequent</b>"));
+        assert_eq!(realm.localization["en"]["welcome"], "Hello");
+        assert!(realm.users.is_empty());
+        assert_eq!(
+            realm.groups,
+            vec![
+                BaselineGroup {
+                    path: "/admin".into(),
+                    realm_roles: s(&["a-role", "b-role"]),
+                    client_roles: Some(BTreeMap::from([(
+                        "realm-management".to_string(),
+                        s(&["view-users"])
+                    )])),
+                },
+                BaselineGroup {
+                    path: "/admin/auditors".into(),
+                    realm_roles: vec![],
+                    client_roles: Some(BTreeMap::new()),
+                },
+            ]
+        );
     }
 }
