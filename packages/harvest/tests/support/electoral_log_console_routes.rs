@@ -248,14 +248,8 @@ fn the_console_answers_admins_whose_labels_allow_the_chosen_election() {
         // Likewise for the other election and an admin of it alone.
         let south_admin =
             reader(&event.tenant_id).permission_labels(&["south"]);
-        let (status, body) = election_page(
-            &client,
-            &south_admin,
-            event,
-            "ballots",
-            south,
-        )
-        .await;
+        let (status, body) =
+            election_page(&client, &south_admin, event, "ballots", south).await;
         assert_eq!(status, Status::Ok, "{body}");
         assert_eq!(row_count(&body), 1, "{body}");
         assert_eq!(body.get("estimated_rows"), None, "{body}");
