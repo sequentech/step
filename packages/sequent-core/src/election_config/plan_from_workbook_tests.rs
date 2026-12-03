@@ -2450,3 +2450,36 @@ fn the_release_workbooks_event_settings_open_in_the_wizard() {
         .iter()
         .all(|problem| problem.id.as_deref() != Some("languages.none")));
 }
+
+/// The tenant's message templates leave as the MessageTemplates tab and come
+/// back the same, per channel and language (meta#15596).
+#[test]
+fn message_templates_survive_the_workbook() {
+    use crate::election_config::message_templates::PlannedTemplate;
+    let mut plan = sound();
+    let both = |en: &str, tl: &str| {
+        let mut translated =
+            crate::election_config::architect::Translated::new(en);
+        translated.by_language.insert("tl".into(), tl.into());
+        translated
+    };
+    plan.message_templates = vec![PlannedTemplate {
+        alias: "otp".into(),
+        name: "One-time code".into(),
+        template_type: "OTP".into(),
+        subject: both("Your OTP", "Ang iyong OTP"),
+        body: both("Your OTP is {{code}}", "Ang iyong OTP ay {{code}}"),
+        html: crate::election_config::architect::Translated::new(
+            "<p>{{code}}</p>",
+        ),
+        sms: both("OTP {{code}}", "OTP mo {{code}}"),
+    }];
+    let workbook = workbook_of(&plan).expect("the plan writes");
+    assert_eq!(
+        workbook
+            .rows(crate::election_config::sheet::SHEET_MESSAGE_TEMPLATES)
+            .len(),
+        4
+    );
+    assert_eq!(read(&plan).message_templates, plan.message_templates);
+}

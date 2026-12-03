@@ -1058,6 +1058,46 @@ impl Builder<'_> {
         templates
     }
 
+    /// The MessageTemplates tab's templates, one platform template per
+    /// template and language, after the Templates sheet's. An alias the
+    /// Templates sheet already has is refused: two templates under one alias
+    /// is what applying a package refuses too.
+    pub(super) fn add_message_templates(
+        &mut self,
+        templates: &mut Vec<CommunicationTemplate>,
+    ) {
+        let (planned, problems) =
+            crate::election_config::message_templates::read(self.workbook);
+        for problem in problems {
+            self.report.push(problem);
+        }
+        for template in
+            crate::election_config::message_templates::communication_templates(
+                &planned,
+            )
+        {
+            if templates.iter().any(|each| each.alias == template.alias) {
+                let origin = crate::election_config::sheet::Origin {
+                    sheet:
+                        crate::election_config::message_templates::SHEET_TITLE
+                            .to_string(),
+                    row: 0,
+                    column: Some("alias".to_string()),
+                };
+                self.problem(
+                    origin,
+                    Code::DuplicateId,
+                    format!(
+                        "the Templates sheet already has a template '{}'",
+                        template.alias
+                    ),
+                );
+                continue;
+            }
+            templates.push(template);
+        }
+    }
+
     // -- shared -----------------------------------------------------------
 
     /// A required, unique value from one column.
