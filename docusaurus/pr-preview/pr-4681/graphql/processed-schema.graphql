@@ -1490,6 +1490,17 @@ type mutation_root {
   """
   delete_sequent_backend_notification_by_pk(id: uuid!): notification
   """
+  delete data from the table: "sequent_backend.notification_outbox"
+  """
+  delete_sequent_backend_notification_outbox(
+    """filter the rows which have to be deleted"""
+    where: notification_outbox_bool_exp!
+  ): notification_outbox_mutation_response
+  """
+  delete single row from the table: "sequent_backend.notification_outbox"
+  """
+  delete_sequent_backend_notification_outbox_by_pk(id: uuid!): notification_outbox
+  """
   delete data from the table: "sequent_backend.phone_blacklist"
   """
   delete_sequent_backend_phone_blacklist(
@@ -1764,6 +1775,17 @@ type mutation_root {
   delete single row from the table: "sequent_backend.trustee"
   """
   delete_sequent_backend_trustee_by_pk(id: uuid!): trustee
+  """
+  delete data from the table: "sequent_backend.voter_event_outbox"
+  """
+  delete_sequent_backend_voter_event_outbox(
+    """filter the rows which have to be deleted"""
+    where: voter_event_outbox_bool_exp!
+  ): voter_event_outbox_mutation_response
+  """
+  delete single row from the table: "sequent_backend.voter_event_outbox"
+  """
+  delete_sequent_backend_voter_event_outbox_by_pk(id: uuid!): voter_event_outbox
   """delete_tenant"""
   delete_tenant(tenant_id: String!): DeleteTenant
   delete_user(election_event_id: String, tenant_id: String!, user_id: String!): DeleteUserOutput
@@ -2158,6 +2180,24 @@ type mutation_root {
     """upsert condition"""
     on_conflict: notification_on_conflict
   ): notification
+  """
+  insert data into the table: "sequent_backend.notification_outbox"
+  """
+  insert_sequent_backend_notification_outbox(
+    """the rows to be inserted"""
+    objects: [notification_outbox_insert_input!]!
+    """upsert condition"""
+    on_conflict: notification_outbox_on_conflict
+  ): notification_outbox_mutation_response
+  """
+  insert a single row into the table: "sequent_backend.notification_outbox"
+  """
+  insert_sequent_backend_notification_outbox_one(
+    """the row to be inserted"""
+    object: notification_outbox_insert_input!
+    """upsert condition"""
+    on_conflict: notification_outbox_on_conflict
+  ): notification_outbox
   """
   insert data into the table: "sequent_backend.phone_blacklist"
   """
@@ -2608,6 +2648,24 @@ type mutation_root {
     """upsert condition"""
     on_conflict: trustee_on_conflict
   ): trustee
+  """
+  insert data into the table: "sequent_backend.voter_event_outbox"
+  """
+  insert_sequent_backend_voter_event_outbox(
+    """the rows to be inserted"""
+    objects: [voter_event_outbox_insert_input!]!
+    """upsert condition"""
+    on_conflict: voter_event_outbox_on_conflict
+  ): voter_event_outbox_mutation_response
+  """
+  insert a single row into the table: "sequent_backend.voter_event_outbox"
+  """
+  insert_sequent_backend_voter_event_outbox_one(
+    """the row to be inserted"""
+    object: voter_event_outbox_insert_input!
+    """upsert condition"""
+    on_conflict: voter_event_outbox_on_conflict
+  ): voter_event_outbox
   limit_access_by_countries(enroll_countries: [String!]!, voting_countries: [String!]!): LimitAccessByCountriesOutput
   manage_election_dates(election_event_id: String!, election_id: String, event_processor: String!, scheduled_date: String, voting_channels: [VotingStatusChannel!]): ManageElectionDatesOutput
   prepare_ballot_publication_preview(area_id: String, ballot_publication_id: String!, election_event_id: String!): PrepareBallotPublicationPreviewOutput
@@ -3657,6 +3715,66 @@ type mutation_root {
     """updates to execute, in order"""
     updates: [notification_updates!]!
   ): [notification_mutation_response]
+  """
+  update data of the table: "sequent_backend.notification_outbox"
+  """
+  update_sequent_backend_notification_outbox(
+    """append existing jsonb value of filtered columns with new jsonb value"""
+    _append: notification_outbox_append_input
+    """
+    delete the field or element with specified path (for JSON arrays, negative integers count from the end)
+    """
+    _delete_at_path: notification_outbox_delete_at_path_input
+    """
+    delete the array element with specified index (negative integers count from the end). throws an error if top level container is not an array
+    """
+    _delete_elem: notification_outbox_delete_elem_input
+    """
+    delete key/value pair or string element. key/value pairs are matched based on their key value
+    """
+    _delete_key: notification_outbox_delete_key_input
+    """increments the numeric columns with given value of the filtered values"""
+    _inc: notification_outbox_inc_input
+    """prepend existing jsonb value of filtered columns with new jsonb value"""
+    _prepend: notification_outbox_prepend_input
+    """sets the columns of the filtered rows to the given values"""
+    _set: notification_outbox_set_input
+    """filter the rows which have to be updated"""
+    where: notification_outbox_bool_exp!
+  ): notification_outbox_mutation_response
+  """
+  update single row of the table: "sequent_backend.notification_outbox"
+  """
+  update_sequent_backend_notification_outbox_by_pk(
+    """append existing jsonb value of filtered columns with new jsonb value"""
+    _append: notification_outbox_append_input
+    """
+    delete the field or element with specified path (for JSON arrays, negative integers count from the end)
+    """
+    _delete_at_path: notification_outbox_delete_at_path_input
+    """
+    delete the array element with specified index (negative integers count from the end). throws an error if top level container is not an array
+    """
+    _delete_elem: notification_outbox_delete_elem_input
+    """
+    delete key/value pair or string element. key/value pairs are matched based on their key value
+    """
+    _delete_key: notification_outbox_delete_key_input
+    """increments the numeric columns with given value of the filtered values"""
+    _inc: notification_outbox_inc_input
+    """prepend existing jsonb value of filtered columns with new jsonb value"""
+    _prepend: notification_outbox_prepend_input
+    """sets the columns of the filtered rows to the given values"""
+    _set: notification_outbox_set_input
+    pk_columns: notification_outbox_pk_columns_input!
+  ): notification_outbox
+  """
+  update multiples rows of table: "sequent_backend.notification_outbox"
+  """
+  update_sequent_backend_notification_outbox_many(
+    """updates to execute, in order"""
+    updates: [notification_outbox_updates!]!
+  ): [notification_outbox_mutation_response]
   """
   update data of the table: "sequent_backend.phone_blacklist"
   """
@@ -5077,6 +5195,30 @@ type mutation_root {
     """updates to execute, in order"""
     updates: [trustee_updates!]!
   ): [trustee_mutation_response]
+  """
+  update data of the table: "sequent_backend.voter_event_outbox"
+  """
+  update_sequent_backend_voter_event_outbox(
+    """sets the columns of the filtered rows to the given values"""
+    _set: voter_event_outbox_set_input
+    """filter the rows which have to be updated"""
+    where: voter_event_outbox_bool_exp!
+  ): voter_event_outbox_mutation_response
+  """
+  update single row of the table: "sequent_backend.voter_event_outbox"
+  """
+  update_sequent_backend_voter_event_outbox_by_pk(
+    """sets the columns of the filtered rows to the given values"""
+    _set: voter_event_outbox_set_input
+    pk_columns: voter_event_outbox_pk_columns_input!
+  ): voter_event_outbox
+  """
+  update multiples rows of table: "sequent_backend.voter_event_outbox"
+  """
+  update_sequent_backend_voter_event_outbox_many(
+    """updates to execute, in order"""
+    updates: [voter_event_outbox_updates!]!
+  ): [voter_event_outbox_mutation_response]
   update_tally_ceremony(election_event_id: uuid!, status: String!, tally_session_id: uuid!): StartTallyOutput
   upload_signature(area_id: uuid!, document_id: uuid!, election_id: uuid!, password: String!, tally_session_id: uuid!): OptionalId
   upsert_area(allow_early_voting: EarlyVotingPolicy, annotations: jsonb, area_contest_ids: [String], description: String, election_event_id: String!, id: String, labels: jsonb, name: String!, parent_id: String, tenant_id: String!, type: String): UpsertAreaOutput
@@ -5801,6 +5943,40 @@ type query_root {
   fetch data from the table: "sequent_backend.notification" using primary key columns
   """
   sequent_backend_notification_by_pk(id: uuid!): notification
+  """
+  fetch data from the table: "sequent_backend.notification_outbox"
+  """
+  sequent_backend_notification_outbox(
+    """distinct select on columns"""
+    distinct_on: [notification_outbox_select_column!]
+    """limit the number of rows returned"""
+    limit: Int
+    """skip the first n rows. Use only with order_by"""
+    offset: Int
+    """sort the rows by one or more columns"""
+    order_by: [notification_outbox_order_by!]
+    """filter the rows returned"""
+    where: notification_outbox_bool_exp
+  ): [notification_outbox!]!
+  """
+  fetch aggregated fields from the table: "sequent_backend.notification_outbox"
+  """
+  sequent_backend_notification_outbox_aggregate(
+    """distinct select on columns"""
+    distinct_on: [notification_outbox_select_column!]
+    """limit the number of rows returned"""
+    limit: Int
+    """skip the first n rows. Use only with order_by"""
+    offset: Int
+    """sort the rows by one or more columns"""
+    order_by: [notification_outbox_order_by!]
+    """filter the rows returned"""
+    where: notification_outbox_bool_exp
+  ): notification_outbox_aggregate!
+  """
+  fetch data from the table: "sequent_backend.notification_outbox" using primary key columns
+  """
+  sequent_backend_notification_outbox_by_pk(id: uuid!): notification_outbox
   """
   fetch data from the table: "sequent_backend.phone_blacklist"
   """
@@ -6651,6 +6827,40 @@ type query_root {
   fetch data from the table: "sequent_backend.trustee" using primary key columns
   """
   sequent_backend_trustee_by_pk(id: uuid!): trustee
+  """
+  fetch data from the table: "sequent_backend.voter_event_outbox"
+  """
+  sequent_backend_voter_event_outbox(
+    """distinct select on columns"""
+    distinct_on: [voter_event_outbox_select_column!]
+    """limit the number of rows returned"""
+    limit: Int
+    """skip the first n rows. Use only with order_by"""
+    offset: Int
+    """sort the rows by one or more columns"""
+    order_by: [voter_event_outbox_order_by!]
+    """filter the rows returned"""
+    where: voter_event_outbox_bool_exp
+  ): [voter_event_outbox!]!
+  """
+  fetch aggregated fields from the table: "sequent_backend.voter_event_outbox"
+  """
+  sequent_backend_voter_event_outbox_aggregate(
+    """distinct select on columns"""
+    distinct_on: [voter_event_outbox_select_column!]
+    """limit the number of rows returned"""
+    limit: Int
+    """skip the first n rows. Use only with order_by"""
+    offset: Int
+    """sort the rows by one or more columns"""
+    order_by: [voter_event_outbox_order_by!]
+    """filter the rows returned"""
+    where: voter_event_outbox_bool_exp
+  ): voter_event_outbox_aggregate!
+  """
+  fetch data from the table: "sequent_backend.voter_event_outbox" using primary key columns
+  """
+  sequent_backend_voter_event_outbox_by_pk(id: uuid!): voter_event_outbox
 }
 
 """
@@ -13822,6 +14032,431 @@ input notification_order_by {
   tenant_id: order_by
   type: order_by
   updated_at: order_by
+}
+
+"""
+columns and relationships of "sequent_backend.notification_outbox"
+"""
+type notification_outbox {
+  attempts: Int!
+  created_at: timestamptz!
+  delivered_at: timestamptz
+  election_event_id: uuid!
+  event(
+    """JSON select path"""
+    path: String
+  ): jsonb!
+  expires_at: timestamptz!
+  id: uuid!
+  key: String!
+  last_code: String
+  last_error: String
+  last_http_status: Int
+  next_attempt_at: timestamptz!
+  plugin: String!
+  status: String!
+  tenant_id: uuid!
+}
+
+"""
+aggregated selection of "sequent_backend.notification_outbox"
+"""
+type notification_outbox_aggregate {
+  aggregate: notification_outbox_aggregate_fields
+  nodes: [notification_outbox!]!
+}
+
+"""
+aggregate fields of "sequent_backend.notification_outbox"
+"""
+type notification_outbox_aggregate_fields {
+  avg: notification_outbox_avg_fields
+  count(columns: [notification_outbox_select_column!], distinct: Boolean): Int!
+  max: notification_outbox_max_fields
+  min: notification_outbox_min_fields
+  stddev: notification_outbox_stddev_fields
+  stddev_pop: notification_outbox_stddev_pop_fields
+  stddev_samp: notification_outbox_stddev_samp_fields
+  sum: notification_outbox_sum_fields
+  var_pop: notification_outbox_var_pop_fields
+  var_samp: notification_outbox_var_samp_fields
+  variance: notification_outbox_variance_fields
+}
+
+"""append existing jsonb value of filtered columns with new jsonb value"""
+input notification_outbox_append_input {
+  event: jsonb
+}
+
+"""aggregate avg on columns"""
+type notification_outbox_avg_fields {
+  attempts: Float
+  last_http_status: Float
+}
+
+"""
+Boolean expression to filter rows from the table "sequent_backend.notification_outbox". All fields are combined with a logical 'AND'.
+"""
+input notification_outbox_bool_exp {
+  _and: [notification_outbox_bool_exp!]
+  _not: notification_outbox_bool_exp
+  _or: [notification_outbox_bool_exp!]
+  attempts: Int_comparison_exp
+  created_at: timestamptz_comparison_exp
+  delivered_at: timestamptz_comparison_exp
+  election_event_id: uuid_comparison_exp
+  event: jsonb_comparison_exp
+  expires_at: timestamptz_comparison_exp
+  id: uuid_comparison_exp
+  key: String_comparison_exp
+  last_code: String_comparison_exp
+  last_error: String_comparison_exp
+  last_http_status: Int_comparison_exp
+  next_attempt_at: timestamptz_comparison_exp
+  plugin: String_comparison_exp
+  status: String_comparison_exp
+  tenant_id: uuid_comparison_exp
+}
+
+"""
+unique or primary key constraints on table "sequent_backend.notification_outbox"
+"""
+enum notification_outbox_constraint {
+  """
+  unique or primary key constraint on columns "key", "plugin", "election_event_id"
+  """
+  notification_outbox_key
+  """
+  unique or primary key constraint on columns "id"
+  """
+  notification_outbox_pkey
+}
+
+"""
+delete the field or element with specified path (for JSON arrays, negative integers count from the end)
+"""
+input notification_outbox_delete_at_path_input {
+  event: [String!]
+}
+
+"""
+delete the array element with specified index (negative integers count from the end). throws an error if top level container is not an array
+"""
+input notification_outbox_delete_elem_input {
+  event: Int
+}
+
+"""
+delete key/value pair or string element. key/value pairs are matched based on their key value
+"""
+input notification_outbox_delete_key_input {
+  event: String
+}
+
+"""
+input type for incrementing numeric columns in table "sequent_backend.notification_outbox"
+"""
+input notification_outbox_inc_input {
+  attempts: Int
+  last_http_status: Int
+}
+
+"""
+input type for inserting data into table "sequent_backend.notification_outbox"
+"""
+input notification_outbox_insert_input {
+  attempts: Int
+  created_at: timestamptz
+  delivered_at: timestamptz
+  election_event_id: uuid
+  event: jsonb
+  expires_at: timestamptz
+  id: uuid
+  key: String
+  last_code: String
+  last_error: String
+  last_http_status: Int
+  next_attempt_at: timestamptz
+  plugin: String
+  status: String
+  tenant_id: uuid
+}
+
+"""aggregate max on columns"""
+type notification_outbox_max_fields {
+  attempts: Int
+  created_at: timestamptz
+  delivered_at: timestamptz
+  election_event_id: uuid
+  expires_at: timestamptz
+  id: uuid
+  key: String
+  last_code: String
+  last_error: String
+  last_http_status: Int
+  next_attempt_at: timestamptz
+  plugin: String
+  status: String
+  tenant_id: uuid
+}
+
+"""aggregate min on columns"""
+type notification_outbox_min_fields {
+  attempts: Int
+  created_at: timestamptz
+  delivered_at: timestamptz
+  election_event_id: uuid
+  expires_at: timestamptz
+  id: uuid
+  key: String
+  last_code: String
+  last_error: String
+  last_http_status: Int
+  next_attempt_at: timestamptz
+  plugin: String
+  status: String
+  tenant_id: uuid
+}
+
+"""
+response of any mutation on the table "sequent_backend.notification_outbox"
+"""
+type notification_outbox_mutation_response {
+  """number of rows affected by the mutation"""
+  affected_rows: Int!
+  """data from the rows affected by the mutation"""
+  returning: [notification_outbox!]!
+}
+
+"""
+on_conflict condition type for table "sequent_backend.notification_outbox"
+"""
+input notification_outbox_on_conflict {
+  constraint: notification_outbox_constraint!
+  update_columns: [notification_outbox_update_column!]! = []
+  where: notification_outbox_bool_exp
+}
+
+"""
+Ordering options when selecting data from "sequent_backend.notification_outbox".
+"""
+input notification_outbox_order_by {
+  attempts: order_by
+  created_at: order_by
+  delivered_at: order_by
+  election_event_id: order_by
+  event: order_by
+  expires_at: order_by
+  id: order_by
+  key: order_by
+  last_code: order_by
+  last_error: order_by
+  last_http_status: order_by
+  next_attempt_at: order_by
+  plugin: order_by
+  status: order_by
+  tenant_id: order_by
+}
+
+"""
+primary key columns input for table: sequent_backend.notification_outbox
+"""
+input notification_outbox_pk_columns_input {
+  id: uuid!
+}
+
+"""prepend existing jsonb value of filtered columns with new jsonb value"""
+input notification_outbox_prepend_input {
+  event: jsonb
+}
+
+"""
+select columns of table "sequent_backend.notification_outbox"
+"""
+enum notification_outbox_select_column {
+  """column name"""
+  attempts
+  """column name"""
+  created_at
+  """column name"""
+  delivered_at
+  """column name"""
+  election_event_id
+  """column name"""
+  event
+  """column name"""
+  expires_at
+  """column name"""
+  id
+  """column name"""
+  key
+  """column name"""
+  last_code
+  """column name"""
+  last_error
+  """column name"""
+  last_http_status
+  """column name"""
+  next_attempt_at
+  """column name"""
+  plugin
+  """column name"""
+  status
+  """column name"""
+  tenant_id
+}
+
+"""
+input type for updating data in table "sequent_backend.notification_outbox"
+"""
+input notification_outbox_set_input {
+  attempts: Int
+  created_at: timestamptz
+  delivered_at: timestamptz
+  election_event_id: uuid
+  event: jsonb
+  expires_at: timestamptz
+  id: uuid
+  key: String
+  last_code: String
+  last_error: String
+  last_http_status: Int
+  next_attempt_at: timestamptz
+  plugin: String
+  status: String
+  tenant_id: uuid
+}
+
+"""aggregate stddev on columns"""
+type notification_outbox_stddev_fields {
+  attempts: Float
+  last_http_status: Float
+}
+
+"""aggregate stddev_pop on columns"""
+type notification_outbox_stddev_pop_fields {
+  attempts: Float
+  last_http_status: Float
+}
+
+"""aggregate stddev_samp on columns"""
+type notification_outbox_stddev_samp_fields {
+  attempts: Float
+  last_http_status: Float
+}
+
+"""
+Streaming cursor of the table "sequent_backend_notification_outbox"
+"""
+input notification_outbox_stream_cursor_input {
+  """Stream column input with initial value"""
+  initial_value: notification_outbox_stream_cursor_value_input!
+  """cursor ordering"""
+  ordering: cursor_ordering
+}
+
+"""Initial value of the column from where the streaming should start"""
+input notification_outbox_stream_cursor_value_input {
+  attempts: Int
+  created_at: timestamptz
+  delivered_at: timestamptz
+  election_event_id: uuid
+  event: jsonb
+  expires_at: timestamptz
+  id: uuid
+  key: String
+  last_code: String
+  last_error: String
+  last_http_status: Int
+  next_attempt_at: timestamptz
+  plugin: String
+  status: String
+  tenant_id: uuid
+}
+
+"""aggregate sum on columns"""
+type notification_outbox_sum_fields {
+  attempts: Int
+  last_http_status: Int
+}
+
+"""
+update columns of table "sequent_backend.notification_outbox"
+"""
+enum notification_outbox_update_column {
+  """column name"""
+  attempts
+  """column name"""
+  created_at
+  """column name"""
+  delivered_at
+  """column name"""
+  election_event_id
+  """column name"""
+  event
+  """column name"""
+  expires_at
+  """column name"""
+  id
+  """column name"""
+  key
+  """column name"""
+  last_code
+  """column name"""
+  last_error
+  """column name"""
+  last_http_status
+  """column name"""
+  next_attempt_at
+  """column name"""
+  plugin
+  """column name"""
+  status
+  """column name"""
+  tenant_id
+}
+
+input notification_outbox_updates {
+  """append existing jsonb value of filtered columns with new jsonb value"""
+  _append: notification_outbox_append_input
+  """
+  delete the field or element with specified path (for JSON arrays, negative integers count from the end)
+  """
+  _delete_at_path: notification_outbox_delete_at_path_input
+  """
+  delete the array element with specified index (negative integers count from the end). throws an error if top level container is not an array
+  """
+  _delete_elem: notification_outbox_delete_elem_input
+  """
+  delete key/value pair or string element. key/value pairs are matched based on their key value
+  """
+  _delete_key: notification_outbox_delete_key_input
+  """increments the numeric columns with given value of the filtered values"""
+  _inc: notification_outbox_inc_input
+  """prepend existing jsonb value of filtered columns with new jsonb value"""
+  _prepend: notification_outbox_prepend_input
+  """sets the columns of the filtered rows to the given values"""
+  _set: notification_outbox_set_input
+  """filter the rows which have to be updated"""
+  where: notification_outbox_bool_exp!
+}
+
+"""aggregate var_pop on columns"""
+type notification_outbox_var_pop_fields {
+  attempts: Float
+  last_http_status: Float
+}
+
+"""aggregate var_samp on columns"""
+type notification_outbox_var_samp_fields {
+  attempts: Float
+  last_http_status: Float
+}
+
+"""aggregate variance on columns"""
+type notification_outbox_variance_fields {
+  attempts: Float
+  last_http_status: Float
 }
 
 """primary key columns input for table: sequent_backend.notification"""
@@ -24766,6 +25401,229 @@ input trustee_updates {
   where: trustee_bool_exp!
 }
 
+"""
+columns and relationships of "sequent_backend.voter_event_outbox"
+"""
+type voter_event_outbox {
+  area_id: uuid!
+  created_at: timestamptz!
+  election_event_id: uuid!
+  election_id: uuid!
+  id: uuid!
+  tenant_id: uuid!
+  username: String
+  voter_id: String!
+}
+
+"""
+aggregated selection of "sequent_backend.voter_event_outbox"
+"""
+type voter_event_outbox_aggregate {
+  aggregate: voter_event_outbox_aggregate_fields
+  nodes: [voter_event_outbox!]!
+}
+
+"""
+aggregate fields of "sequent_backend.voter_event_outbox"
+"""
+type voter_event_outbox_aggregate_fields {
+  count(columns: [voter_event_outbox_select_column!], distinct: Boolean): Int!
+  max: voter_event_outbox_max_fields
+  min: voter_event_outbox_min_fields
+}
+
+"""
+Boolean expression to filter rows from the table "sequent_backend.voter_event_outbox". All fields are combined with a logical 'AND'.
+"""
+input voter_event_outbox_bool_exp {
+  _and: [voter_event_outbox_bool_exp!]
+  _not: voter_event_outbox_bool_exp
+  _or: [voter_event_outbox_bool_exp!]
+  area_id: uuid_comparison_exp
+  created_at: timestamptz_comparison_exp
+  election_event_id: uuid_comparison_exp
+  election_id: uuid_comparison_exp
+  id: uuid_comparison_exp
+  tenant_id: uuid_comparison_exp
+  username: String_comparison_exp
+  voter_id: String_comparison_exp
+}
+
+"""
+unique or primary key constraints on table "sequent_backend.voter_event_outbox"
+"""
+enum voter_event_outbox_constraint {
+  """
+  unique or primary key constraint on columns "id"
+  """
+  voter_event_outbox_pkey
+}
+
+"""
+input type for inserting data into table "sequent_backend.voter_event_outbox"
+"""
+input voter_event_outbox_insert_input {
+  area_id: uuid
+  created_at: timestamptz
+  election_event_id: uuid
+  election_id: uuid
+  id: uuid
+  tenant_id: uuid
+  username: String
+  voter_id: String
+}
+
+"""aggregate max on columns"""
+type voter_event_outbox_max_fields {
+  area_id: uuid
+  created_at: timestamptz
+  election_event_id: uuid
+  election_id: uuid
+  id: uuid
+  tenant_id: uuid
+  username: String
+  voter_id: String
+}
+
+"""aggregate min on columns"""
+type voter_event_outbox_min_fields {
+  area_id: uuid
+  created_at: timestamptz
+  election_event_id: uuid
+  election_id: uuid
+  id: uuid
+  tenant_id: uuid
+  username: String
+  voter_id: String
+}
+
+"""
+response of any mutation on the table "sequent_backend.voter_event_outbox"
+"""
+type voter_event_outbox_mutation_response {
+  """number of rows affected by the mutation"""
+  affected_rows: Int!
+  """data from the rows affected by the mutation"""
+  returning: [voter_event_outbox!]!
+}
+
+"""
+on_conflict condition type for table "sequent_backend.voter_event_outbox"
+"""
+input voter_event_outbox_on_conflict {
+  constraint: voter_event_outbox_constraint!
+  update_columns: [voter_event_outbox_update_column!]! = []
+  where: voter_event_outbox_bool_exp
+}
+
+"""
+Ordering options when selecting data from "sequent_backend.voter_event_outbox".
+"""
+input voter_event_outbox_order_by {
+  area_id: order_by
+  created_at: order_by
+  election_event_id: order_by
+  election_id: order_by
+  id: order_by
+  tenant_id: order_by
+  username: order_by
+  voter_id: order_by
+}
+
+"""
+primary key columns input for table: sequent_backend.voter_event_outbox
+"""
+input voter_event_outbox_pk_columns_input {
+  id: uuid!
+}
+
+"""
+select columns of table "sequent_backend.voter_event_outbox"
+"""
+enum voter_event_outbox_select_column {
+  """column name"""
+  area_id
+  """column name"""
+  created_at
+  """column name"""
+  election_event_id
+  """column name"""
+  election_id
+  """column name"""
+  id
+  """column name"""
+  tenant_id
+  """column name"""
+  username
+  """column name"""
+  voter_id
+}
+
+"""
+input type for updating data in table "sequent_backend.voter_event_outbox"
+"""
+input voter_event_outbox_set_input {
+  area_id: uuid
+  created_at: timestamptz
+  election_event_id: uuid
+  election_id: uuid
+  id: uuid
+  tenant_id: uuid
+  username: String
+  voter_id: String
+}
+
+"""
+Streaming cursor of the table "sequent_backend_voter_event_outbox"
+"""
+input voter_event_outbox_stream_cursor_input {
+  """Stream column input with initial value"""
+  initial_value: voter_event_outbox_stream_cursor_value_input!
+  """cursor ordering"""
+  ordering: cursor_ordering
+}
+
+"""Initial value of the column from where the streaming should start"""
+input voter_event_outbox_stream_cursor_value_input {
+  area_id: uuid
+  created_at: timestamptz
+  election_event_id: uuid
+  election_id: uuid
+  id: uuid
+  tenant_id: uuid
+  username: String
+  voter_id: String
+}
+
+"""
+update columns of table "sequent_backend.voter_event_outbox"
+"""
+enum voter_event_outbox_update_column {
+  """column name"""
+  area_id
+  """column name"""
+  created_at
+  """column name"""
+  election_event_id
+  """column name"""
+  election_id
+  """column name"""
+  id
+  """column name"""
+  tenant_id
+  """column name"""
+  username
+  """column name"""
+  voter_id
+}
+
+input voter_event_outbox_updates {
+  """sets the columns of the filtered rows to the given values"""
+  _set: voter_event_outbox_set_input
+  """filter the rows which have to be updated"""
+  where: voter_event_outbox_bool_exp!
+}
+
 type subscription_root {
   """
   fetch data from the table: "sequent_backend.applications"
@@ -25611,6 +26469,51 @@ type subscription_root {
   fetch data from the table: "sequent_backend.notification" using primary key columns
   """
   sequent_backend_notification_by_pk(id: uuid!): notification
+  """
+  fetch data from the table: "sequent_backend.notification_outbox"
+  """
+  sequent_backend_notification_outbox(
+    """distinct select on columns"""
+    distinct_on: [notification_outbox_select_column!]
+    """limit the number of rows returned"""
+    limit: Int
+    """skip the first n rows. Use only with order_by"""
+    offset: Int
+    """sort the rows by one or more columns"""
+    order_by: [notification_outbox_order_by!]
+    """filter the rows returned"""
+    where: notification_outbox_bool_exp
+  ): [notification_outbox!]!
+  """
+  fetch aggregated fields from the table: "sequent_backend.notification_outbox"
+  """
+  sequent_backend_notification_outbox_aggregate(
+    """distinct select on columns"""
+    distinct_on: [notification_outbox_select_column!]
+    """limit the number of rows returned"""
+    limit: Int
+    """skip the first n rows. Use only with order_by"""
+    offset: Int
+    """sort the rows by one or more columns"""
+    order_by: [notification_outbox_order_by!]
+    """filter the rows returned"""
+    where: notification_outbox_bool_exp
+  ): notification_outbox_aggregate!
+  """
+  fetch data from the table: "sequent_backend.notification_outbox" using primary key columns
+  """
+  sequent_backend_notification_outbox_by_pk(id: uuid!): notification_outbox
+  """
+  fetch data from the table in a streaming manner: "sequent_backend.notification_outbox"
+  """
+  sequent_backend_notification_outbox_stream(
+    """maximum number of rows returned in a single batch"""
+    batch_size: Int!
+    """cursor to stream the results returned by the query"""
+    cursor: [notification_outbox_stream_cursor_input]!
+    """filter the rows returned"""
+    where: notification_outbox_bool_exp
+  ): [notification_outbox!]!
   """
   fetch data from the table in a streaming manner: "sequent_backend.notification"
   """
@@ -26747,6 +27650,51 @@ type subscription_root {
     """filter the rows returned"""
     where: trustee_bool_exp
   ): [trustee!]!
+  """
+  fetch data from the table: "sequent_backend.voter_event_outbox"
+  """
+  sequent_backend_voter_event_outbox(
+    """distinct select on columns"""
+    distinct_on: [voter_event_outbox_select_column!]
+    """limit the number of rows returned"""
+    limit: Int
+    """skip the first n rows. Use only with order_by"""
+    offset: Int
+    """sort the rows by one or more columns"""
+    order_by: [voter_event_outbox_order_by!]
+    """filter the rows returned"""
+    where: voter_event_outbox_bool_exp
+  ): [voter_event_outbox!]!
+  """
+  fetch aggregated fields from the table: "sequent_backend.voter_event_outbox"
+  """
+  sequent_backend_voter_event_outbox_aggregate(
+    """distinct select on columns"""
+    distinct_on: [voter_event_outbox_select_column!]
+    """limit the number of rows returned"""
+    limit: Int
+    """skip the first n rows. Use only with order_by"""
+    offset: Int
+    """sort the rows by one or more columns"""
+    order_by: [voter_event_outbox_order_by!]
+    """filter the rows returned"""
+    where: voter_event_outbox_bool_exp
+  ): voter_event_outbox_aggregate!
+  """
+  fetch data from the table: "sequent_backend.voter_event_outbox" using primary key columns
+  """
+  sequent_backend_voter_event_outbox_by_pk(id: uuid!): voter_event_outbox
+  """
+  fetch data from the table in a streaming manner: "sequent_backend.voter_event_outbox"
+  """
+  sequent_backend_voter_event_outbox_stream(
+    """maximum number of rows returned in a single batch"""
+    batch_size: Int!
+    """cursor to stream the results returned by the query"""
+    cursor: [voter_event_outbox_stream_cursor_input]!
+    """filter the rows returned"""
+    where: voter_event_outbox_bool_exp
+  ): [voter_event_outbox!]!
 }
 
 type taskOutput {
