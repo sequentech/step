@@ -3959,6 +3959,14 @@ const galegoTranslation: TranslationType = {
                     "Este borrador é só para revisar o deseño. Aínda non ten claves electorais oficiais: os votantes non poden recibilo e nada se pode emitir, abrir nin escrutar ata que se publique despois da cerimonia de claves.",
                 notPublished:
                     "Este borrador non está publicado: os votantes non poden recibilo ata que se publique.",
+                designPublish: "Publicar o deseño (non apto para votar)",
+                designPublishedTitle: "Deseño publicado — non apto para votar",
+                designPublished:
+                    "O deseño aprobado queda rexistrado como publicado antes da cerimonia de claves. Os votantes non poden recibilo e nada se pode emitir, abrir nin escrutar ata que se publique con claves verificadas.",
+                designPublishWaiting:
+                    "A publicación do deseño agarda {{count}} sinaturas (solicitude {{code}}).",
+                designPublishFailed: "Non se puido publicar o deseño.",
+                listColumn: "Deseño",
             },
             skippedElections: {
                 dismiss: "Descartar",
@@ -5628,6 +5636,15 @@ const galegoTranslation: TranslationType = {
                     object: "versión de configuración",
                     appliesTo: "O evento electoral",
                     description: "Iníciase en Publicar. Publica a versión de configuración.",
+                },
+                "publish-design": {
+                    label: "Publicar o deseño aprobado (non apto para votar)",
+                    short: "Publicación do deseño",
+                    permissionName: "publicar o deseño aprobado",
+                    object: "publicación do deseño",
+                    appliesTo: "O evento electoral ou un Posto",
+                    description:
+                        "Iníciase en Publicar antes da cerimonia de claves. Rexistra o deseño aprobado; os votantes non poden recibilo e nada se pode emitir, abrir nin escrutar ata que se publique con claves verificadas.",
                 },
                 "key-ceremony": {
                     label: "Confirmar un fragmento de chave (cerimonia de chaves)",

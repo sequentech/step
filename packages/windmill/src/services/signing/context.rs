@@ -318,6 +318,7 @@ pub fn action_title(action: SigningAction) -> &'static str {
         SigningAction::ApproveConfiguration => "Approve configuration",
         SigningAction::ConfirmCustodyProof => "Confirm custody proof",
         SigningAction::ContributeCustodyProof => "Contribute custody proof",
+        SigningAction::PublishDesign => "Publish the approved design (not for voting)",
     }
 }
 

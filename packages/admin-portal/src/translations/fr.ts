@@ -3991,6 +3991,14 @@ const frenchTranslation: TranslationType = {
                     "Ce brouillon sert uniquement à revoir la conception. Il n'a pas encore de clés électorales officielles : les électeurs ne peuvent pas le recevoir et rien ne peut être déposé, ouvert ni dépouillé avant sa publication après la cérémonie des clés.",
                 notPublished:
                     "Ce brouillon n'est pas publié : les électeurs ne peuvent pas le recevoir avant sa publication.",
+                designPublish: "Publier la conception (pas pour voter)",
+                designPublishedTitle: "Conception publiée — pas pour voter",
+                designPublished:
+                    "La conception approuvée est enregistrée comme publiée avant la cérémonie des clés. Les électeurs ne peuvent pas la recevoir et rien ne peut être déposé, ouvert ni dépouillé avant sa publication avec des clés vérifiées.",
+                designPublishWaiting:
+                    "La publication de la conception attend {{count}} signatures (demande {{code}}).",
+                designPublishFailed: "La conception n'a pas pu être publiée.",
+                listColumn: "Conception",
             },
             skippedElections: {
                 dismiss: "Fermer",
@@ -5691,6 +5699,15 @@ const frenchTranslation: TranslationType = {
                     object: "version de configuration",
                     appliesTo: "L'événement électoral",
                     description: "Lancée dans Publier. Publie la version de configuration.",
+                },
+                "publish-design": {
+                    label: "Publier la conception approuvée (pas pour voter)",
+                    short: "Publication de la conception",
+                    permissionName: "publier la conception approuvée",
+                    object: "publication de la conception",
+                    appliesTo: "L'événement électoral ou un Poste",
+                    description:
+                        "Démarrée dans Publier avant la cérémonie des clés. Enregistre la conception approuvée ; les électeurs ne peuvent pas la recevoir et rien ne peut être déposé, ouvert ni dépouillé avant sa publication avec des clés vérifiées.",
                 },
                 "key-ceremony": {
                     label: "Confirmer un fragment de clé (cérémonie des clés)",

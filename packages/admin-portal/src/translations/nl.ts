@@ -3971,6 +3971,14 @@ const dutchTranslation: TranslationType = {
                     "Dit concept is alleen voor het beoordelen van het ontwerp. Het heeft nog geen officiële verkiezingssleutels: kiezers kunnen het niet ontvangen en er kan niets worden uitgebracht, geopend of geteld tot het na de sleutelceremonie is gepubliceerd.",
                 notPublished:
                     "Dit concept is niet gepubliceerd: kiezers kunnen het pas ontvangen als het is gepubliceerd.",
+                designPublish: "Ontwerp publiceren (niet om te stemmen)",
+                designPublishedTitle: "Ontwerp gepubliceerd — niet om te stemmen",
+                designPublished:
+                    "Het goedgekeurde ontwerp is vóór de sleutelceremonie als gepubliceerd vastgelegd. Kiezers kunnen het niet ontvangen en er kan niets worden uitgebracht, geopend of geteld tot het met geverifieerde sleutels is gepubliceerd.",
+                designPublishWaiting:
+                    "De ontwerppublicatie wacht op {{count}} handtekeningen (verzoek {{code}}).",
+                designPublishFailed: "Het ontwerp kon niet worden gepubliceerd.",
+                listColumn: "Ontwerp",
             },
             skippedElections: {
                 dismiss: "Sluiten",
@@ -5666,6 +5674,15 @@ const dutchTranslation: TranslationType = {
                     object: "configuratieversie",
                     appliesTo: "Het verkiezingsevenement",
                     description: "Gestart in Publiceren. Publiceert de configuratieversie.",
+                },
+                "publish-design": {
+                    label: "Het goedgekeurde ontwerp publiceren (niet om te stemmen)",
+                    short: "Ontwerppublicatie",
+                    permissionName: "het goedgekeurde ontwerp publiceren",
+                    object: "ontwerppublicatie",
+                    appliesTo: "Het verkiezingsevenement of een Post",
+                    description:
+                        "Gestart in Publiceren vóór de sleutelceremonie. Legt het goedgekeurde ontwerp vast; kiezers kunnen het niet ontvangen en er kan niets worden uitgebracht, geopend of geteld tot het met geverifieerde sleutels is gepubliceerd.",
                 },
                 "key-ceremony": {
                     label: "Een sleutelfragment bevestigen (sleutelceremonie)",

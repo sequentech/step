@@ -2431,6 +2431,22 @@ actions:
           - role: publish-write
           - role: publish-election-write
           - role: admin-user
+    - name: design_publish_ballot
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/design-publish-ballot
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: publish-write
+          - role: publish-election-write
+          - role: admin-user
+      comment: Design Publish, the signed design before keys, not for voting
     - name: render_document_pdf
       definition:
           kind: synchronous
@@ -3767,6 +3783,7 @@ custom_types:
         - name: DesignReviewRuntime
         - name: SignedDesignReview
         - name: CheckBallotPublicationDesignOutput
+        - name: DesignPublishBallotOutput
         - name: AuthorizeTallyCustodyOutput
         - name: CustodyProofSignatureStatusOutput
         - name: InsertCastVoteOutput

@@ -6,7 +6,8 @@ import React, {ReactElement, useState, useContext, useEffect, useCallback} from 
 import {useTranslation} from "react-i18next"
 import {Add, Visibility, Preview} from "@mui/icons-material"
 import {Dialog} from "@sequentech/ui-essentials"
-import {Box, Typography, Button, DialogContent, DialogActions} from "@mui/material"
+import {Box, Typography, Button, DialogContent, DialogActions, Chip} from "@mui/material"
+import {isDesignPublishedOnly} from "./designReviewState"
 import {EPublishActions} from "@/types/publishActions"
 
 import {
@@ -18,6 +19,7 @@ import {
     BooleanField,
     DatagridConfigurable,
     WrapperField,
+    FunctionField,
 } from "react-admin"
 
 import {ElectionEventStatus, PublishStatus} from "./EPublishStatus"
@@ -217,6 +219,23 @@ export const PublishList: React.FC<TPublishList> = ({
                     <TextField source="id" />
                     <BooleanField source="is_generated" />
                     <AdminDateField source="published_at" seconds />
+                    {/* Design Publish: the signed design, never for voting. */}
+                    <FunctionField
+                        label={String(t("publish.designReview.listColumn"))}
+                        render={(record: {
+                            design_published_at?: string | null
+                            published_at?: string | null
+                        }) =>
+                            isDesignPublishedOnly(record) ? (
+                                <Chip
+                                    size="small"
+                                    color="warning"
+                                    variant="outlined"
+                                    label={t("publish.designReview.designPublishedTitle")}
+                                />
+                            ) : null
+                        }
+                    />
                     <AdminDateField source="created_at" seconds />
                     <WrapperField label={String(t("common.label.actions"))}>
                         <ActionsColumn actions={actions} />

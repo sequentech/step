@@ -3949,6 +3949,14 @@ const basqueTranslation: TranslationType = {
                     "Zirriborro hau diseinua berrikusteko baino ez da. Oraindik ez du hauteskunde-gako ofizialik: hautesleek ezin dute jaso, eta ezin da ezer eman, ireki edo zenbatu gakoen zeremoniaren ondoren argitaratu arte.",
                 notPublished:
                     "Zirriborro hau ez dago argitaratuta: hautesleek ezin dute jaso argitaratu arte.",
+                designPublish: "Argitaratu diseinua (ez da bozkatzeko)",
+                designPublishedTitle: "Diseinua argitaratuta — ez da bozkatzeko",
+                designPublished:
+                    "Onartutako diseinua argitaratutzat erregistratzen da gakoen zeremoniaren aurretik. Hautesleek ezin dute jaso, eta ezin da ezer eman, ireki edo zenbatu gako egiaztatuekin argitaratu arte.",
+                designPublishWaiting:
+                    "Diseinuaren argitalpenak {{count}} sinadura itxaroten ditu ({{code}} eskaera).",
+                designPublishFailed: "Ezin izan da diseinua argitaratu.",
+                listColumn: "Diseinua",
             },
             skippedElections: {
                 dismiss: "Baztertu",
@@ -5628,6 +5636,15 @@ const basqueTranslation: TranslationType = {
                     appliesTo: "Hauteskunde-ekitaldia",
                     description:
                         "Argitaratu atalean hasten da. Konfigurazio-bertsioa argitaratzen du.",
+                },
+                "publish-design": {
+                    label: "Argitaratu onartutako diseinua (ez da bozkatzeko)",
+                    short: "Diseinuaren argitalpena",
+                    permissionName: "onartutako diseinua argitaratu",
+                    object: "diseinuaren argitalpena",
+                    appliesTo: "Hauteskunde-gertaera edo Postu bat",
+                    description:
+                        "Argitaratu atalean hasten da gakoen zeremoniaren aurretik. Onartutako diseinua erregistratzen du; hautesleek ezin dute jaso, eta ezin da ezer eman, ireki edo zenbatu gako egiaztatuekin argitaratu arte.",
                 },
                 "key-ceremony": {
                     label: "Giltza-zati bat berretsi (giltzen zeremonia)",

@@ -8,7 +8,7 @@ import {i18n} from "@sequentech/ui-core"
 import {EVENT_ID, graphqlBoundary} from "@/__stories__/AdminStoryProvider"
 import type {WidgetMeta} from "@/__stories__/widgetStory"
 import type {Operation} from "@apollo/client"
-import {SigningAction, SigningRequirement} from "@/lib/signing/types"
+import {SIGNING_ACTIONS, SigningAction, SigningRequirement} from "@/lib/signing/types"
 import {ProtectedActionsTab} from "./ProtectedActionsTab"
 import {expiryKey, ruleOf, signaturesAccess} from "./signingSettings"
 import {
@@ -113,6 +113,8 @@ const cells = (row: ReturnType<typeof within>) =>
 async function expectRules(canvasElement: HTMLElement, organization: Organization) {
     const {rules, capacities} = organizationOf(organization)
     for (const action of Object.values(SigningAction)) {
+        // Design Publish applies Publish's rule, so it has no row of its own.
+        if (SIGNING_ACTIONS[action].rulesFrom) continue
         const rule = ruleOf(action, rules)
         const row = await actionRow(canvasElement, label(`actions.${action}.label`))
         const [, appliesTo, whoCanSign, signatures, expires] = cells(row)
@@ -143,6 +145,10 @@ async function expectRules(canvasElement: HTMLElement, organization: Organizatio
             ])
         }
     }
+    // Every other row is shown by now: none is Design Publish's.
+    expect(
+        within(canvasElement).queryByText(label(`actions.${SigningAction.PublishDesign}.label`))
+    ).toBeNull()
 }
 
 export const ConfigurationManager: Story = {

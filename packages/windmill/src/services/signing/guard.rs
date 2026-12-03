@@ -69,10 +69,13 @@ impl RequestScope {
             SigningScope::Post | SigningScope::PostAndCountry => self.election_id.is_some(),
             // A Post's own publication is a configuration version of that
             // Post: its request carries the Post, so its permission label
-            // limits who signs it to the Post's officials.
+            // limits who signs it to the Post's officials. The same holds for
+            // the Design Publish of a Post's publication, which applies
+            // Publish's rule ([`SigningAction::rule_action`]).
             SigningScope::Event => {
                 self.area_id.is_none()
-                    && (self.election_id.is_none() || action == SigningAction::ApproveConfiguration)
+                    && (self.election_id.is_none()
+                        || action.rule_action() == SigningAction::ApproveConfiguration)
             }
             SigningScope::Trustee => self.trustee_id.is_some(),
         };
@@ -195,20 +198,31 @@ pub(super) async fn effective_rule_in_mode(
     action: SigningAction,
     mode: OperationalSigningMode,
 ) -> anyhow::Result<SigningRule> {
-    let effective = get_signing_rule(hasura_transaction, tenant_id, election_event_id, action)
-        .await?
-        .map(|row| row.rule);
-    if mode == OperationalSigningMode::HsmRequired {
+    // Design Publish applies Publish's rule (requirement, signatures,
+    // requester signing, expiry) under its own action.
+    let rule_action = action.rule_action();
+    let effective = get_signing_rule(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        rule_action,
+    )
+    .await?
+    .map(|row| row.rule);
+    let mut rule = if mode == OperationalSigningMode::HsmRequired {
         let rule = effective
             .filter(SigningRule::is_required)
             .with_context(|| {
-                format!("Server-managed signing needs a required rule for {action}.")
+                format!("Server-managed signing needs a required rule for {rule_action}.")
             })?;
         rule.validate()
             .context("Invalid required server-managed signing rule")?;
-        return Ok(rule);
-    }
-    Ok(effective.unwrap_or_else(|| SigningRule::default_for(action)))
+        rule
+    } else {
+        effective.unwrap_or_else(|| SigningRule::default_for(rule_action))
+    };
+    rule.action = action;
+    Ok(rule)
 }
 
 /// [`guard_at`] now.
@@ -631,6 +645,20 @@ mod scope_tests {
             .is_ok());
         assert!(scope(post, Some(Uuid::new_v4()))
             .check(SigningAction::ApproveConfiguration)
+            .is_err());
+    }
+
+    #[test]
+    fn a_design_publication_may_belong_to_the_event_or_to_one_post() {
+        let post = Some(Uuid::new_v4());
+        assert!(scope(None, None)
+            .check(SigningAction::PublishDesign)
+            .is_ok());
+        assert!(scope(post, None)
+            .check(SigningAction::PublishDesign)
+            .is_ok());
+        assert!(scope(post, Some(Uuid::new_v4()))
+            .check(SigningAction::PublishDesign)
             .is_err());
     }
 

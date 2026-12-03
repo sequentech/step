@@ -478,6 +478,15 @@ pub async fn cancel_for_new_publication(
         SigningAction::InitializeVoting,
     )
     .await?;
+    // A Design Publish signs the publication's design: a new publication of
+    // its Post supersedes it, as it does that Post's Publish.
+    let designs = list_waiting_signing_requests(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        SigningAction::PublishDesign,
+    )
+    .await?;
     let superseded = waiting
         .iter()
         .filter(|candidate| {
@@ -489,6 +498,12 @@ pub async fn cancel_for_new_publication(
                 .iter()
                 .filter(|candidate| election_id.is_none() || candidate.election_id == post)
                 .map(|candidate| (SigningAction::InitializeVoting, candidate)),
+        )
+        .chain(
+            designs
+                .iter()
+                .filter(|candidate| election_id.is_none() || candidate.election_id == post)
+                .map(|candidate| (SigningAction::PublishDesign, candidate)),
         );
     let mut cancelled = 0;
     for (action, candidate) in superseded {

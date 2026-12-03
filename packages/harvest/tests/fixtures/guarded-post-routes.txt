@@ -44,6 +44,7 @@
 /delete-user
 /delete-user-role
 /delete-users
+/design-publish-ballot
 /edit-user
 /election-event/stats
 /election-event/top-votes-by-ip

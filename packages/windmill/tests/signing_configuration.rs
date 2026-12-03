@@ -311,11 +311,14 @@ fn assert_complete(name: &str, rules: &[SigningRule]) {
     assert_eq!(unique.len(), actions.len(), "{name}: an action twice");
     assert_eq!(
         unique,
+        // Design Publish uses Publish's rule; the tenant owns the settings gate.
         SigningAction::iter()
-            .filter(|action| *action != SigningAction::ChangeSigningRules)
+            .filter(|action| {
+                action.rule_action() == *action && *action != SigningAction::ChangeSigningRules
+            })
             .map(|action| action.to_string())
             .collect(),
-        "{name}: every action but the settings gate has a rule"
+        "{name}: every preset-owned action with a rule of its own has one"
     );
     let gate = SigningRule::default_for(SigningAction::ChangeSigningRules);
     assert!(gate.is_required(), "{name}: the settings gate is on");

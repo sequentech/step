@@ -39,7 +39,9 @@ select_permissions:
                   - tenant_id:
                         _eq: X-Hasura-Tenant-Id
                   - action:
-                        _eq: approve-configuration
+                        _in:
+                            - approve-configuration
+                            - publish-design
                   - _or:
                         - permission_label:
                               _is_null: true

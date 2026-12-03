@@ -5,6 +5,7 @@
 pub mod ballot_publication;
 pub mod ballot_style;
 pub mod design_check;
+pub mod design_publication;
 pub mod publication_archive;
 pub mod publication_files;
 pub mod runtime_baseline;

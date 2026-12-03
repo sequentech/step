@@ -31,6 +31,7 @@
 //! person decides what to do.
 
 pub mod configuration;
+pub mod design;
 pub mod eml;
 pub mod initialize;
 pub mod manual_verification;
@@ -72,7 +73,7 @@ use tracing::{error, instrument, warn};
 use uuid::Uuid;
 
 /// The actions this module runs.
-pub const ACTIONS: [SigningAction; 9] = [
+pub const ACTIONS: [SigningAction; 10] = [
     SigningAction::InitializeVoting,
     SigningAction::OpenVoting,
     SigningAction::CloseVoting,
@@ -82,6 +83,7 @@ pub const ACTIONS: [SigningAction; 9] = [
     SigningAction::TransmitResults,
     SigningAction::GenerateElectionReturns,
     SigningAction::GenerateReports,
+    SigningAction::PublishDesign,
 ];
 
 /// The code of a failure after a call outside the database.
@@ -412,6 +414,10 @@ impl SignedActionEffects for ProductionEffects {
             }
             SigningAction::ApproveConfiguration => {
                 configuration::publish(hasura_transaction, request, progress).await
+            }
+            // Never publishes: records the signed design, not for voting.
+            SigningAction::PublishDesign => {
+                design::execute(hasura_transaction, request, progress).await
             }
             SigningAction::AuthorizeManualVerification => {
                 manual_verification::settle(hasura_transaction, request).await

@@ -506,15 +506,8 @@ fn validate_publication_ceremonies(
             .and_then(|id| ceremonies.iter().find(|ceremony| ceremony.id == id));
         let complete = ceremony
             .map(|ceremony| -> Result<bool> {
-                let status = ceremony.status()?;
-                Ok(
-                    ceremony.execution_status()? == KeysCeremonyExecutionStatus::SUCCESS
-                        && status.public_key.as_deref() == Some(key.public_key.as_str())
-                        && status
-                            .public_key_hash
-                            .as_deref()
-                            .is_some_and(|hash| !hash.is_empty()),
-                )
+                Ok(ceremony_completed(ceremony)?
+                    && ceremony.status()?.public_key.as_deref() == Some(key.public_key.as_str()))
             })
             .transpose()?
             .unwrap_or(false);
@@ -528,17 +521,55 @@ fn validate_publication_ceremonies(
     Ok(())
 }
 
+/// A ceremony that succeeded with a verified joint public key.
+fn ceremony_completed(ceremony: &KeysCeremony) -> Result<bool> {
+    let status = ceremony.status()?;
+    Ok(
+        ceremony.execution_status()? == KeysCeremonyExecutionStatus::SUCCESS
+            && status.public_key.is_some()
+            && status
+                .public_key_hash
+                .as_deref()
+                .is_some_and(|hash| !hash.is_empty()),
+    )
+}
+
+/// An election bound to a keys ceremony publishes only styles carrying that
+/// ceremony's key. Once the ceremony has completed, a publication whose
+/// ballots don't carry its verified key (a demo key, no key or another
+/// ceremony's key) is refused the same way, but the reason says so, so it
+/// isn't mistaken for an incomplete ceremony. It says nothing about when the
+/// publication was generated.
 fn validate_election_ceremony_binding(
     key: Option<&PublicKeyConfig>,
     ceremony_id: Option<&str>,
+    ceremonies: &[KeysCeremony],
 ) -> Result<()> {
     if let Some(ceremony_id) = ceremony_id {
         if !key
             .is_some_and(|key| !key.is_demo && key.keys_ceremony_id.as_deref() == Some(ceremony_id))
         {
-            return Err(BallotPublicationValidationError::new(vec![format!(
-                "Keys ceremony {ceremony_id} must complete before ballot publication; regenerate ballots with its verified joint public key."
-            )]).into());
+            let completed = ceremonies
+                .iter()
+                .find(|ceremony| ceremony.id == ceremony_id)
+                .map(ceremony_completed)
+                .transpose()?
+                .unwrap_or(false);
+            let reason = if completed {
+                let carried = match key {
+                    None => "no key",
+                    Some(key) if key.is_demo => "a demo key",
+                    Some(_) => "another ceremony's key",
+                };
+                format!(
+                    "Keys ceremony {ceremony_id} has completed, but this publication's ballots carry {carried}, not that ceremony's verified joint public key. Generate a new publication with that key and publish that one."
+                )
+            } else {
+                format!(
+                    "Keys ceremony {ceremony_id} must complete before ballot publication; regenerate ballots with its verified joint public key."
+                )
+            };
+            return Err(BallotPublicationValidationError::new(vec![reason]).into());
         }
     }
     Ok(())
@@ -579,6 +610,7 @@ async fn validate_published_ballot_styles(
         validate_election_ceremony_binding(
             style.public_key.as_ref(),
             election.keys_ceremony_id.as_deref(),
+            &ceremonies,
         )?;
     }
     let keys = styles
@@ -1139,16 +1171,77 @@ mod tests {
             keys_ceremony_id: None,
             configuration_id: None,
         };
-        assert!(validate_election_ceremony_binding(Some(&demo), Some("ceremony")).is_err());
-        assert!(validate_election_ceremony_binding(None, Some("ceremony")).is_err());
-        assert!(validate_election_ceremony_binding(Some(&demo), None).is_ok());
+        assert!(validate_election_ceremony_binding(Some(&demo), Some("ceremony"), &[]).is_err());
+        assert!(validate_election_ceremony_binding(None, Some("ceremony"), &[]).is_err());
+        assert!(validate_election_ceremony_binding(Some(&demo), None, &[]).is_ok());
         let native = PublicKeyConfig {
             is_demo: false,
             keys_ceremony_id: Some("ceremony".into()),
             ..demo
         };
-        assert!(validate_election_ceremony_binding(Some(&native), Some("ceremony")).is_ok());
-        assert!(validate_election_ceremony_binding(Some(&native), Some("other")).is_err());
+        assert!(validate_election_ceremony_binding(Some(&native), Some("ceremony"), &[]).is_ok());
+        assert!(validate_election_ceremony_binding(Some(&native), Some("other"), &[]).is_err());
+    }
+
+    #[test]
+    fn a_publication_without_a_completed_ceremonys_key_is_refused_as_such() {
+        let ceremony = |execution_status: KeysCeremonyExecutionStatus| -> KeysCeremony {
+            serde_json::from_value(serde_json::json!({
+                "id": "ceremony", "tenant_id": "tenant", "election_event_id": "event",
+                "trustee_ids": [], "threshold": 2, "execution_status": execution_status.to_string(),
+                "status": {"public_key": "joint-key", "public_key_hash": "verified-hash", "logs": [], "trustees": []}
+            })).unwrap()
+        };
+        let demo = PublicKeyConfig {
+            public_key: "demo".into(),
+            is_demo: true,
+            keys_ceremony_id: None,
+            configuration_id: None,
+        };
+        let other = PublicKeyConfig {
+            public_key: "old-key".into(),
+            is_demo: false,
+            keys_ceremony_id: Some("old-ceremony".into()),
+            configuration_id: None,
+        };
+        let reasons = |key: Option<&PublicKeyConfig>, ceremonies: &[KeysCeremony]| {
+            validate_election_ceremony_binding(key, Some("ceremony"), ceremonies)
+                .unwrap_err()
+                .downcast::<BallotPublicationValidationError>()
+                .unwrap()
+                .reasons
+        };
+        // After the ceremony completed, a publication without its verified
+        // key is still refused. The reason states only which key the ballots
+        // carry, not when the publication was generated.
+        let completed = [ceremony(KeysCeremonyExecutionStatus::SUCCESS)];
+        for (key, carried) in [
+            (Some(&demo), "a demo key"),
+            (None, "no key"),
+            (Some(&other), "another ceremony's key"),
+        ] {
+            let reasons = reasons(key, &completed);
+            assert_eq!(
+                reasons,
+                vec![format!(
+                    "Keys ceremony ceremony has completed, but this publication's ballots carry {carried}, not that ceremony's verified joint public key. Generate a new publication with that key and publish that one."
+                )]
+            );
+            assert!(!reasons[0].contains("before"), "{reasons:?}");
+            assert!(!reasons[0].contains("must complete"), "{reasons:?}");
+        }
+        // While the ceremony is not complete, the refusal is unchanged.
+        for status in [
+            KeysCeremonyExecutionStatus::IN_PROGRESS,
+            KeysCeremonyExecutionStatus::FAILED,
+        ] {
+            let reasons = reasons(Some(&demo), &[ceremony(status)]);
+            assert!(
+                reasons[0].contains("must complete before ballot publication"),
+                "{reasons:?}"
+            );
+        }
+        assert!(reasons(Some(&demo), &[])[0].contains("must complete before ballot publication"));
     }
 
     #[test]

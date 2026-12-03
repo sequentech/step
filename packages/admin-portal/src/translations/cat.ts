@@ -3972,6 +3972,14 @@ const catalanTranslation: TranslationType = {
                     "Aquest esborrany només serveix per revisar el disseny. Encara no té claus electorals oficials: els votants no el poden rebre i no es pot emetre, obrir ni escrutar res fins que es publiqui després de la cerimònia de claus.",
                 notPublished:
                     "Aquest esborrany no està publicat: els votants no el poden rebre fins que es publiqui.",
+                designPublish: "Publica el disseny (no apte per votar)",
+                designPublishedTitle: "Disseny publicat — no apte per votar",
+                designPublished:
+                    "El disseny aprovat queda registrat com a publicat abans de la cerimònia de claus. Els votants no el poden rebre i no es pot emetre, obrir ni escrutar res fins que es publiqui amb claus verificades.",
+                designPublishWaiting:
+                    "La publicació del disseny espera {{count}} signatures (sol·licitud {{code}}).",
+                designPublishFailed: "No s'ha pogut publicar el disseny.",
+                listColumn: "Disseny",
             },
             skippedElections: {
                 dismiss: "Descartar",
@@ -5656,6 +5664,15 @@ const catalanTranslation: TranslationType = {
                     object: "versió de configuració",
                     appliesTo: "L'esdeveniment electoral",
                     description: "S'inicia a Publicar. Publica la versió de configuració.",
+                },
+                "publish-design": {
+                    label: "Publica el disseny aprovat (no apte per votar)",
+                    short: "Publicació del disseny",
+                    permissionName: "publicar el disseny aprovat",
+                    object: "publicació del disseny",
+                    appliesTo: "L'esdeveniment electoral o un Lloc",
+                    description:
+                        "S'inicia a Publica abans de la cerimònia de claus. Registra el disseny aprovat; els votants no el poden rebre i no es pot emetre, obrir ni escrutar res fins que es publiqui amb claus verificades.",
                 },
                 "key-ceremony": {
                     label: "Confirmar un fragment de clau (cerimònia de claus)",

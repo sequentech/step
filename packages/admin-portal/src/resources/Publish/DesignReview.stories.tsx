@@ -9,7 +9,7 @@ import React from "react"
 import type {StoryObj} from "@storybook/react-vite"
 import {expect, fn, userEvent, within} from "storybook/test"
 import type {WidgetMeta} from "@/__stories__/widgetStory"
-import type {IDesignReview} from "@/queries/CheckBallotPublicationDesign"
+import type {IDesignPublishResult, IDesignReview} from "@/queries/CheckBallotPublicationDesign"
 import {DesignReview} from "./DesignReview"
 
 interface Scenario {
@@ -17,6 +17,10 @@ interface Scenario {
     loading: boolean
     failed: boolean
     onCheck: () => void
+    onDesignPublish?: () => void
+    designPublishing?: boolean
+    designPublishResult?: IDesignPublishResult | null
+    designPublishFailed?: string | null
 }
 
 const MISMATCH =
@@ -131,5 +135,77 @@ export const Checking: Story = {
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await expect(canvas.getByRole("button", {name: "Check approved design"})).toBeDisabled()
+    },
+}
+
+/** An approved design can be design published by whoever may publish. */
+export const DesignPublishOffered: Story = {
+    args: {review: draft(), onDesignPublish: fn()},
+    play: async ({canvasElement, args}) => {
+        const canvas = within(canvasElement)
+        await userEvent.click(canvas.getByRole("button", {name: "Design publish (not for voting)"}))
+        await expect(args.onDesignPublish).toHaveBeenCalledOnce()
+    },
+}
+
+/** A design that isn't approved is never offered for Design Publish. */
+export const DesignPublishNotOfferedForAnUnapprovedDesign: Story = {
+    args: {
+        review: draft({
+            signed: {
+                external_id: "ov-2028",
+                revision: 3,
+                manifest_sha256: "ab".repeat(32),
+                approved: false,
+                mismatches: [MISMATCH],
+            },
+        }),
+        onDesignPublish: fn(),
+    },
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await expect(
+            canvas.queryByRole("button", {name: "Design publish (not for voting)"})
+        ).not.toBeInTheDocument()
+    },
+}
+
+/** Design published: recorded, and still not for voting. */
+export const DesignPublished: Story = {
+    args: {
+        review: draft(),
+        onDesignPublish: fn(),
+        designPublishResult: {
+            ballot_publication_id: "44444444-4444-4444-8444-444444444441",
+            design_published: true,
+            for_voting: false,
+            signing_request: null,
+        },
+    },
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await expect(canvas.getByText("Design published — not for voting")).toBeVisible()
+        await expect(canvas.getByText("Not for voting")).toBeVisible()
+        await expect(
+            canvas.queryByRole("button", {name: "Design publish (not for voting)"})
+        ).not.toBeInTheDocument()
+    },
+}
+
+/** Publish's rule needs signatures: Design Publish waits for them. */
+export const DesignPublishWaitsForSignatures: Story = {
+    args: {
+        review: draft(),
+        onDesignPublish: fn(),
+        designPublishResult: {
+            ballot_publication_id: "44444444-4444-4444-8444-444444444441",
+            design_published: false,
+            for_voting: false,
+            signing_request: {id: "request", code: "AB12-CD34", required: 2},
+        },
+    },
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await expect(canvas.getByText(/AB12-CD34/)).toBeVisible()
     },
 }

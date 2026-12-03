@@ -472,6 +472,24 @@ async fn hsm_capacity_can_read_all_actions_before_their_first_rule() {
                     [other_post]
                 );
             }
+            // Publish's rule, under its own action, signed by Publish's roles.
+            SigningAction::PublishDesign => {
+                let rule = strict.unwrap();
+                assert_eq!(rule.action, SigningAction::PublishDesign);
+                assert_eq!(rule.required(), 1);
+                let publish = capacity_of(
+                    &htx,
+                    &ktx,
+                    &w,
+                    SigningAction::ApproveConfiguration,
+                    None,
+                    None,
+                )
+                .await;
+                let design: Vec<_> = found.roles.iter().map(|r| r.id.as_str()).collect();
+                let publish: Vec<_> = publish.roles.iter().map(|r| r.id.as_str()).collect();
+                assert_eq!(design, publish);
+            }
             _ => {
                 assert!(
                     strict.is_err(),
@@ -856,7 +874,16 @@ async fn a_rule_save_is_checked_against_the_posts_and_cancels_waiting_requests()
             assert_eq!(details["allowed_by"], json!(["signing-rules-write"]));
         }
         let rules = list_rules(&htx, w.tenant, w.event).await.unwrap();
-        assert_eq!(rules.len(), SigningAction::iter().count());
+        // Design Publish applies Publish's rule: it lists no rule of its own.
+        assert_eq!(
+            rules.len(),
+            SigningAction::iter()
+                .filter(|action| action.rule_action() == *action)
+                .count()
+        );
+        assert!(rules
+            .iter()
+            .all(|r| r.rule.action != SigningAction::PublishDesign));
         let close = rules.iter().find(|r| r.rule.action == ACTION).unwrap();
         assert_eq!(
             (

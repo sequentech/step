@@ -3990,6 +3990,14 @@ const tagalogTranslation: TranslationType = {
                     "Para lamang sa pagsusuri ng disenyo ang draft na ito. Wala pa itong opisyal na election key: hindi ito matatanggap ng mga botante at walang maiboboto, mabubuksan o mabibilang hangga't hindi ito nailalathala pagkatapos ng key ceremony.",
                 notPublished:
                     "Hindi pa nailalathala ang draft na ito: hindi ito matatanggap ng mga botante hangga't hindi ito nailalathala.",
+                designPublish: "Ilathala ang disenyo (hindi para sa pagboto)",
+                designPublishedTitle: "Nailathala ang disenyo — hindi para sa pagboto",
+                designPublished:
+                    "Naitala bilang nailathala ang inaprubahang disenyo bago ang key ceremony. Hindi ito matatanggap ng mga botante, at walang maiboboto, mabubuksan o mabibilang hangga't hindi ito nailalathala gamit ang mga beripikadong key.",
+                designPublishWaiting:
+                    "Naghihintay ang paglalathala ng disenyo ng {{count}} lagda (kahilingan {{code}}).",
+                designPublishFailed: "Hindi mailathala ang disenyo.",
+                listColumn: "Disenyo",
             },
             skippedElections: {
                 dismiss: "Isara",
@@ -5743,6 +5751,15 @@ const tagalogTranslation: TranslationType = {
                     appliesTo: "Ang kaganapan sa halalan",
                     description:
                         "Sinisimulan sa I-publish. Ipina-publish ang bersyon ng configuration.",
+                },
+                "publish-design": {
+                    label: "Ilathala ang inaprubahang disenyo (hindi para sa pagboto)",
+                    short: "Paglalathala ng disenyo",
+                    permissionName: "ilathala ang inaprubahang disenyo",
+                    object: "paglalathala ng disenyo",
+                    appliesTo: "Ang election event o isang Post",
+                    description:
+                        "Sinisimulan sa Publish bago ang key ceremony. Itinatala ang inaprubahang disenyo; hindi ito matatanggap ng mga botante at walang maiboboto, mabubuksan o mabibilang hangga't hindi ito nailalathala gamit ang mga beripikadong key.",
                 },
                 "key-ceremony": {
                     label: "Kumpirmahin ang isang piraso ng susi (seremonya ng mga susi)",

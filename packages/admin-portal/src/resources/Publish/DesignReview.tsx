@@ -5,7 +5,7 @@
 import React from "react"
 import {Alert, AlertTitle, Box, Button, CircularProgress} from "@mui/material"
 import {useTranslation} from "react-i18next"
-import type {IDesignReview} from "@/queries/CheckBallotPublicationDesign"
+import type {IDesignPublishResult, IDesignReview} from "@/queries/CheckBallotPublicationDesign"
 import {designReviewState} from "./designReviewState"
 
 export interface DesignReviewProps {
@@ -14,6 +14,11 @@ export interface DesignReviewProps {
     loading: boolean
     failed: boolean
     onCheck: () => void
+    /** Offered for an approved design when the user may publish; never for voting. */
+    onDesignPublish?: () => void
+    designPublishing?: boolean
+    designPublishResult?: IDesignPublishResult | null
+    designPublishFailed?: string | null
 }
 
 /**
@@ -22,7 +27,16 @@ export interface DesignReviewProps {
  * not published, and it is never for voting until the normal Publish, which
  * still requires verified election keys.
  */
-export const DesignReview: React.FC<DesignReviewProps> = ({review, loading, failed, onCheck}) => {
+export const DesignReview: React.FC<DesignReviewProps> = ({
+    review,
+    loading,
+    failed,
+    onCheck,
+    onDesignPublish,
+    designPublishing = false,
+    designPublishResult = null,
+    designPublishFailed = null,
+}) => {
     const {t} = useTranslation()
     const state = review ? designReviewState(review) : null
     return (
@@ -51,6 +65,36 @@ export const DesignReview: React.FC<DesignReviewProps> = ({review, loading, fail
                             })}
                         </Alert>
                     )}
+                    {state.design === "approved" && onDesignPublish && !designPublishResult && (
+                        <Box>
+                            <Button
+                                variant="contained"
+                                onClick={onDesignPublish}
+                                disabled={designPublishing}
+                                className="publish-design-publish-button"
+                            >
+                                {t("publish.designReview.designPublish")}
+                            </Button>
+                        </Box>
+                    )}
+                    {designPublishResult?.design_published && (
+                        <Alert severity="info">
+                            <AlertTitle>
+                                {t("publish.designReview.designPublishedTitle")}
+                            </AlertTitle>
+                            {t("publish.designReview.designPublished")}
+                        </Alert>
+                    )}
+                    {designPublishResult?.signing_request &&
+                        !designPublishResult.design_published && (
+                            <Alert severity="info">
+                                {t("publish.designReview.designPublishWaiting", {
+                                    code: designPublishResult.signing_request.code,
+                                    count: designPublishResult.signing_request.required,
+                                })}
+                            </Alert>
+                        )}
+                    {designPublishFailed && <Alert severity="error">{designPublishFailed}</Alert>}
                     {state.design === "not-approved" && (
                         <Alert severity="error">
                             <AlertTitle>{t("publish.designReview.notApprovedTitle")}</AlertTitle>
