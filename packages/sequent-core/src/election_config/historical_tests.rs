@@ -8393,8 +8393,10 @@ fn an_official_voter_of_a_multi_post_area_keeps_its_restriction() {
 }
 /// The fixture workbook with extra tabs, each a `field`/`value` preview sheet.
 fn with_extra_tabs(xlsx: &[u8], tabs: &[&str]) -> Vec<u8> {
-    let mut sheets =
-        read_workbook(xlsx, &Summary::default()).unwrap().sheets().to_vec();
+    let mut sheets = read_workbook(xlsx, &Summary::default())
+        .unwrap()
+        .sheets()
+        .to_vec();
     for tab in tabs {
         sheets.push(rows_sheet(
             tab,
