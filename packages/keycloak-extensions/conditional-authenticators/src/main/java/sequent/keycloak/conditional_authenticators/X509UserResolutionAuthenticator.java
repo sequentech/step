@@ -21,6 +21,15 @@ import org.keycloak.events.Errors;
 @JBossLog
 public class X509UserResolutionAuthenticator extends X509ClientCertificateAuthenticator {
 
+  /**
+   * Keycloak 26.8 made the Key Usage / Extended Key Usage strictness a constructor argument; the
+   * factory passes its {@code legacyCriticalBehavior} SPI setting (default {@code false}: any
+   * mismatch rejects the certificate), as the built-in factory does.
+   */
+  public X509UserResolutionAuthenticator(boolean legacyCriticalBehavior) {
+    super(legacyCriticalBehavior);
+  }
+
   @Override
   public void authenticate(AuthenticationFlowContext context) {
     super.authenticate(context);
