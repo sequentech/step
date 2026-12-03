@@ -615,6 +615,8 @@ export function signingHandlers(
         GetSigningRequests: () => ({
             data: {sequent_backend_signing_request: organization.requests},
         }),
+        // The request lists title held reports from this read; none is held here.
+        GetHeldReportRequests: () => ({data: {signingHeldReportRequests: {requests: []}}}),
         SigningEventInfo: () => ({
             data: {
                 signingEventInfo: {time_zone: organization.timeZone, titles: organization.titles},

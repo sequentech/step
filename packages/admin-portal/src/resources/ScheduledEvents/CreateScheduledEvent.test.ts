@@ -109,6 +109,30 @@ it("schedules only the event-wide end from the lockdown banner and shows a serve
     })
 })
 
+it("schedules an event-wide start of lockdown from Add and shows a server refusal", async () => {
+    render(React.createElement(CreateEvent, props))
+    const select = screen.getByRole("combobox", {name: "eventsScreen.eventType.label"})
+    fireEvent.mouseDown(select)
+    const option = "eventsScreen.eventType.START_LOCKDOWN_PERIOD"
+    mockSelectElection.mockClear()
+    fireEvent.click(await screen.findByRole("option", {name: option}))
+    // Lockdown is the whole event's: there is no election to choose.
+    expect(mockSelectElection).not.toHaveBeenCalled()
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0)
+    enterTime()
+    const error = "Choose a future date for the lockdown schedule."
+    mockSave.mockResolvedValueOnce({data: {manage_election_dates: {error_msg: error}}})
+    fireEvent.click(screen.getByText("Save"))
+    await waitFor(() => expect(mockNotify).toHaveBeenCalledWith(error, {type: "error"}))
+    expect(mockSave).toHaveBeenCalledWith({
+        variables: expect.objectContaining({
+            electionEventId: "event",
+            electionId: null,
+            eventProcessor: EventProcessors.START_LOCKDOWN_PERIOD,
+        }),
+    })
+})
+
 const EVENT_WIDE_WHEN_UNCHOSEN = [
     EventProcessors.ALLOW_INIT_REPORT,
     EventProcessors.ALLOW_VOTING_PERIOD_END,

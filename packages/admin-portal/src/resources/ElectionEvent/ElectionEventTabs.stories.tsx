@@ -298,6 +298,10 @@ const meta = {
                                   ],
                               },
                           }),
+                          // Every election is within the admin's permission labels.
+                          ReadinessPreflight: () => ({
+                              data: {readiness_check: {preflight: true, unreachable: []}},
+                          }),
                           ReadinessCheck: () => ({
                               data: {
                                   readiness_check: {
@@ -1004,6 +1008,17 @@ const runLockedDownReadiness =
             expect(dialog.getByText(i18n.t(`logsScreen.readiness.checks.${kind}`))).toBeVisible()
         }
         expect(dialog.queryByText(i18n.t("logsScreen.readiness.checks.publication"))).toBeNull()
+        expect(graphql.calls.filter(({name}) => name === "ReadinessPreflight")).toEqual([
+            {
+                name: "ReadinessPreflight",
+                variables: {
+                    official_event_id: EVENT_ID,
+                    tested_event_id: "33333333-3333-4333-8333-333333333333",
+                    preflight: true,
+                },
+                headers: {"x-hasura-role": IPermissions.READINESS_CHECK},
+            },
+        ])
         expect(graphql.calls.filter(({name}) => name === "ReadinessCheck")).toEqual([
             {
                 name: "ReadinessCheck",

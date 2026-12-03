@@ -19,6 +19,8 @@ import {ReadinessCheckButton, ReadinessDialog} from "./ReadinessCheckButton"
 
 interface Scenario {
     outcome: "passed" | "failed" | "error" | "unsigned" | "pending"
+    /** The pre-flight answer: every election reachable, or one outside the admin's labels. */
+    preflight?: "clear" | "gap"
     eventList: "records" | "error" | "empty"
     authorized: boolean
 }
@@ -87,6 +89,25 @@ const meta = {
                                             ],
                               },
                           },
+                ReadinessPreflight: () => ({
+                    data: {
+                        readiness_check: {
+                            preflight: true,
+                            unreachable:
+                                args.preflight === "gap"
+                                    ? [
+                                          {
+                                              event: "tested",
+                                              event_id: TESTED_ID,
+                                              election_id: storyId(3, 9),
+                                              permission_label: "PostB",
+                                              external_id: "post-b-ballot",
+                                          },
+                                      ]
+                                    : [],
+                        },
+                    },
+                }),
                 ReadinessCheck: () =>
                     args.outcome === "error"
                         ? {errors: [new GraphQLError("Readiness denied")]}
@@ -175,6 +196,15 @@ export const Passed: Story = {
                 headers: {"x-hasura-role": IPermissions.ELECTION_EVENT_READ},
             },
             {
+                name: "ReadinessPreflight",
+                variables: {
+                    official_event_id: EVENT_ID,
+                    tested_event_id: TESTED_ID,
+                    preflight: true,
+                },
+                headers: {"x-hasura-role": IPermissions.READINESS_CHECK},
+            },
+            {
                 name: "ReadinessCheck",
                 variables: {official_event_id: EVENT_ID, tested_event_id: TESTED_ID},
                 headers: {"x-hasura-role": IPermissions.READINESS_CHECK},
@@ -232,6 +262,27 @@ export const Pending: Story = {
         ).toHaveAttribute("aria-disabled", "true")
         expect(dialog.getByRole("button", {name: text("running")})).toBeDisabled()
         expect(dialog.getByRole("button", {name: text("close")})).toBeDisabled()
+    },
+}
+export const PermissionLabelGap: Story = {
+    args: {preflight: "gap"},
+    play: async ({canvasElement}) => {
+        const dialog = await open(canvasElement)
+        await userEvent.click(dialog.getByRole("combobox", {name: text("testedEvent")}))
+        await userEvent.click(
+            within(document.body).getByRole("option", {name: /Archived rehearsal/})
+        )
+        const gaps = await dialog.findByRole("list", {name: text("labels.list")})
+        const [gap] = within(gaps).getAllByRole("listitem")
+        expect(within(gaps).getAllByRole("listitem")).toHaveLength(1)
+        expect(gap).toHaveTextContent("post-b-ballot")
+        expect(gap).toHaveTextContent("PostB")
+        expect(dialog.getByRole("button", {name: text("run")})).toBeDisabled()
+        // The check the server would refuse is never sent.
+        expect(boundary.calls.map((call) => call.name)).toEqual([
+            "GetReadinessEvents",
+            "ReadinessPreflight",
+        ])
     },
 }
 export const EventListError: Story = {

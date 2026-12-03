@@ -306,8 +306,11 @@ const meta = {
 export default meta
 type Story = StoryObj<Scenario>
 
+/** The type label is literal text: "Statistical Report (Participation)" has parentheses. */
 const reportRow = (canvasElement: HTMLElement, type: string) =>
-    within(canvasElement).findByRole("row", {name: new RegExp(` ${type} `)})
+    within(canvasElement).findByRole("row", {
+        name: new RegExp(` ${type.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} `),
+    })
 
 /** The row's cells after its selection checkbox. */
 const cells = (row: HTMLElement) =>
