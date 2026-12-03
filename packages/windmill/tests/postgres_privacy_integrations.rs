@@ -400,11 +400,9 @@ async fn pseudonym_lifecycle_rejects_telephone_at_event_and_child_scope() {
             // refuses ALTER TABLE on a table with pending trigger events
             // (55006). Run that check now instead of skipping it, then
             // restore the deferred mode once the trigger is back on.
-            tx.batch_execute(
-                "SET CONSTRAINTS sequent_backend.election_test_post_label IMMEDIATE",
-            )
-            .await
-            .unwrap();
+            tx.batch_execute("SET CONSTRAINTS sequent_backend.election_test_post_label IMMEDIATE")
+                .await
+                .unwrap();
             tx.batch_execute("ALTER TABLE sequent_backend.election DISABLE TRIGGER check_election_privacy_channels").await.unwrap();
             tx.execute(
                 "UPDATE sequent_backend.election SET voting_channels=$2 WHERE id=$1",
@@ -413,11 +411,9 @@ async fn pseudonym_lifecycle_rejects_telephone_at_event_and_child_scope() {
             .await
             .unwrap();
             tx.batch_execute("ALTER TABLE sequent_backend.election ENABLE TRIGGER check_election_privacy_channels").await.unwrap();
-            tx.batch_execute(
-                "SET CONSTRAINTS sequent_backend.election_test_post_label DEFERRED",
-            )
-            .await
-            .unwrap();
+            tx.batch_execute("SET CONSTRAINTS sequent_backend.election_test_post_label DEFERRED")
+                .await
+                .unwrap();
             tx.batch_execute("SAVEPOINT preexisting_channel_open")
                 .await
                 .unwrap();
