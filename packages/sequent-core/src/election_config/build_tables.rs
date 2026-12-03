@@ -641,6 +641,13 @@ impl Builder<'_> {
             ]
             .into_iter()
             .filter(|processor| !covered.contains(processor))
+            // A period that is allowed to end is not left open by mistake
+            // (Meta #15588): ALLOW_VOTING_PERIOD_END stands for the close.
+            .filter(|processor| {
+                *processor != EventProcessors::END_VOTING_PERIOD
+                    || !covered
+                        .contains(&EventProcessors::ALLOW_VOTING_PERIOD_END)
+            })
             .collect();
 
             if missing.is_empty() {

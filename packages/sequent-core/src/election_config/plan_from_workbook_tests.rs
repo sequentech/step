@@ -1764,10 +1764,42 @@ fn an_imported_enrollment_schedule_refuses_what_it_cannot_mean() {
         );
     }
 
+    // The package import refuses enrollment that opens and never closes
+    // (sequentech/step#4623). The workbook still opens, with a warning, so
+    // the close can be added on the Schedule screen; a build is refused.
+    for rows in [vec![opens.clone()], vec![opens_everywhere.clone()]] {
+        let read = plan_from_workbook(&workbook(rows))
+            .expect("a workbook without the close still opens");
+        assert!(
+            warnings_of(&read)
+                .iter()
+                .any(|p| p.message.contains("never closes")),
+            "{:?}",
+            warnings_of(&read)
+        );
+        let report = super::super::architect::validate_plan(
+            &read.plan,
+            &Sources::from_plan(&read.plan),
+        );
+        let refusal = report
+            .errors()
+            .find(|p| p.message.contains("never closes"))
+            .unwrap_or_else(|| panic!("{report}"));
+        assert!(refusal.message.contains("END_ENROLLMENT_PERIOD"));
+    }
+
     let sound =
         plan_from_workbook(&workbook(vec![opens, opens_everywhere, closes]))
             .expect("enrollment that closes after every opening reads");
     assert!(sound.plan.schedule.voting_opens.is_none());
+    assert!(!warnings_of(&sound)
+        .iter()
+        .any(|p| p.message.contains("never closes")));
+    let report = super::super::architect::validate_plan(
+        &sound.plan,
+        &Sources::from_plan(&sound.plan),
+    );
+    assert!(!report.errors().any(|p| p.message.contains("never closes")));
 }
 
 #[test]
