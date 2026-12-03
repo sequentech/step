@@ -901,6 +901,10 @@ fn shape_of_a_plan() -> Value {
     // key and `hidden: ["messages"]` — which is how the Voter Messaging screen
     // is dropped — read as a typo. Same trap as `Overrides` and `shared` below.
     plan.messages.push(Default::default());
+    // `message_templates` is the same: `skip_serializing_if` on an empty list,
+    // so `hidden: ["message_templates"]` read as a typo and the release build's
+    // contract check refused the catalogue's *Message templates* row.
+    plan.message_templates.push(Default::default());
     // `css` and `i18n` carry `skip_serializing_if` too, so an empty plan has
     // neither key and a profile naming either is refused as a typo. Third time
     // this trap has been hit — `Overrides`, then `messages`, now these — and it
