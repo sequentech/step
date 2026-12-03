@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-import React, {useContext} from "react"
+import React, {useContext, useRef} from "react"
 
 import Keycloak, {KeycloakConfig, KeycloakInitOptions} from "keycloak-js"
 import {createContext, useEffect, useState} from "react"
@@ -20,6 +20,7 @@ import {
     serverHeldSigningStorage,
     spentServerHeldSigningStepUp,
 } from "@/services/serverHeldSigningStepUp"
+import {forceTokenRefresh} from "@/services/tokenRefresh"
 import {SettingsContext} from "./SettingsContextProvider"
 import {ExecutionResult} from "graphql"
 import {GetAllTenantsQuery} from "@/gql/graphql"
@@ -78,7 +79,11 @@ export interface AuthContextValues {
      */
     getAccessToken: () => string | undefined
 
-    updateTokenAndPermissionLabels: () => void
+    /**
+     * Fetch a new token now, whatever the current one's expiry, so claims
+     * changed server side (roles, permission labels) reach this session.
+     */
+    updateTokenAndPermissionLabels: () => Promise<void>
 
     initKeycloak: (tenantId: string) => Promise<boolean>
 
@@ -148,7 +153,7 @@ const defaultAuthContextValues: AuthContextValues = {
     isAuthorized: () => false,
     openProfileLink: () => new Promise(() => undefined),
     permissionLabels: [],
-    updateTokenAndPermissionLabels: () => {},
+    updateTokenAndPermissionLabels: async () => {},
     isGoldUser: () => false,
     reauthWithGold: async () => {},
     hasFreshTrusteeKeysStepUp: () => false,
@@ -688,24 +693,24 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
         await keycloak.accountManagement()
     }
 
-    const updateTokenAndPermissionLabels = () => {
-        if (keycloak) {
-            const refresh = keycloak.updateToken(keycloak.tokenParsed?.exp || 30)
-            refresh
-                .then(() => {
-                    const tokenPermissionLabels =
-                        keycloak.tokenParsed?.["https://hasura.io/jwt/claims"]?.[
-                            "x-hasura-permission-labels"
-                        ]
-                    if (tokenPermissionLabels) {
-                        const permissionLabelsArray = extractPermissionLabels(tokenPermissionLabels)
-                        setPermissionLabels(permissionLabelsArray)
-                    }
-                })
-                .catch((error) => {
-                    console.log("error updating token", error)
-                })
+    const tokenUpdate = useRef<Promise<void> | null>(null)
+    const updateTokenAndPermissionLabels = (): Promise<void> => {
+        if (!keycloak) {
+            return Promise.resolve()
         }
+        // Concurrent callers share one refresh.
+        if (tokenUpdate.current) {
+            return tokenUpdate.current
+        }
+        tokenUpdate.current = forceTokenRefresh(keycloak)
+            .then((labels) => setPermissionLabels(labels))
+            .catch((error) => {
+                console.log("error updating token", error)
+            })
+            .finally(() => {
+                tokenUpdate.current = null
+            })
+        return tokenUpdate.current
     }
 
     // Setup the context provider
