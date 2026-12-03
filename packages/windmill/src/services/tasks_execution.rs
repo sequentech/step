@@ -684,6 +684,49 @@ pub async fn update_export_fail(
     Ok(())
 }
 
+/// Completes a task only if it is still in progress, so a duplicate delivery
+/// that finishes later cannot change the status it ended with.
+#[instrument(skip_all, err)]
+pub async fn update_complete_if_in_progress(task: &TasksExecution) -> Result<bool, anyhow::Error> {
+    let new_logs = serde_json::to_value(append_general_log(
+        &task.logs,
+        "Task completed successfully",
+    ))?;
+    let annotations = serde_json::to_value(TaskAnnotations { document_id: None })?;
+    update_export_task_execution_status_if_in_progress(
+        &task.tenant_id,
+        &task.id,
+        TasksExecutionStatus::SUCCESS,
+        Some(new_logs),
+        annotations,
+    )
+    .await
+    .context("Failed to update task execution record")
+}
+
+/// Fails a task only if it is still in progress, so a duplicate delivery
+/// that fails cannot turn a `SUCCESS` into `FAILED`.
+#[instrument(skip_all, err)]
+pub async fn update_fail_if_in_progress(
+    task: &TasksExecution,
+    err_message: &str,
+) -> Result<bool, anyhow::Error> {
+    let new_logs = serde_json::to_value(append_general_log(
+        &task.logs,
+        &("Error: ".to_owned() + err_message),
+    ))?;
+    let annotations = serde_json::to_value(TaskAnnotations { document_id: None })?;
+    update_export_task_execution_status_if_in_progress(
+        &task.tenant_id,
+        &task.id,
+        TasksExecutionStatus::FAILED,
+        Some(new_logs),
+        annotations,
+    )
+    .await
+    .context("Failed to update task execution record with failure status")
+}
+
 /// Marks a task as failed without overwriting annotations that were committed
 /// as durable retry state by the task's resource transaction.
 #[instrument(skip_all, err)]

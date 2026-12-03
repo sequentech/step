@@ -28,6 +28,7 @@ use strum_macros::{Display, EnumString};
 use tempfile::{NamedTempFile, TempPath};
 use tokio::io::{self, AsyncReadExt};
 use tokio::sync::OnceCell;
+use tokio::task::JoinSet;
 use tracing::{info, instrument, warn};
 
 static SERVER_S3_CLIENT: OnceCell<s3::Client> = OnceCell::const_new();
@@ -39,6 +40,11 @@ const AWS_HOSTED_S3_DOMAIN_SUFFIX: &str = "amazonaws.com";
 const AWS_S3_SERVICE_HOST_PREFIX: &str = "s3";
 const S3_LIST_MAX_KEYS: i32 = 1000;
 const S3_ERR_NO_DETAILS: &str = "no additional details available";
+/// `DeleteObjects` accepts at most this many keys per request.
+const S3_DELETE_MAX_KEYS: usize = 1000;
+/// `DeleteObjects` requests sent at the same time by [`delete_s3_keys`].
+const S3_DELETE_CONCURRENCY: usize = 4;
+const S3_NO_SUCH_KEY: &str = "NoSuchKey";
 const AWS_S3_ENDPOINT_STYLE_ENV: &str = "AWS_S3_ENDPOINT_STYLE";
 
 /// Selects how the configured S3 endpoint addresses buckets. Any
@@ -856,38 +862,128 @@ pub async fn delete_files_from_s3(
         list_prefix
     );
 
-    // Now delete each key individually, tolerating NoSuchKey errors
-    for key in &all_keys {
-        match client
-            .delete_object()
-            .bucket(bucket_name.clone())
-            .key(key.clone())
-            .send()
-            .await
-        {
-            Ok(_) => {
-                // Successfully deleted
-            }
-            Err(err) => {
-                let code = err.code();
-                if let Some(c) = code {
-                    warn!(code = c, "S3 delete_object returned error code");
-                }
-                return Err(anyhow!(
-                    "Error '{}' when deleting object key '{key}' in bucket '{bucket_name}' with prefix '{list_prefix}': {}",
-                    code.unwrap_or(""),
-                    err.message().unwrap_or(S3_ERR_NO_DETAILS)
-                ));
-            }
-        }
-    }
+    let deleted = all_keys.len();
+    delete_s3_keys(&client, &bucket_name, all_keys)
+        .await
+        .with_context(|| {
+            format!(
+                "Error deleting objects in bucket '{bucket_name}' with prefix '{list_prefix}'"
+            )
+        })?;
 
-    info!(
-        "Successfully processed deletion of {} objects from S3",
-        all_keys.len()
-    );
+    info!("Successfully processed deletion of {deleted} objects from S3");
 
     Ok(())
+}
+
+/// Deletes `keys` with `DeleteObjects`, at most [`S3_DELETE_MAX_KEYS`] per
+/// request and [`S3_DELETE_CONCURRENCY`] requests at a time. One request per
+/// key took minutes for an election event with ~20k documents.
+///
+/// Deleting a key that is already gone succeeds, so a retried delete can run
+/// over a prefix that was partly deleted. On the first failed batch the
+/// remaining batches are cancelled.
+async fn delete_s3_keys(
+    client: &s3::Client,
+    bucket: &str,
+    keys: Vec<String>,
+) -> Result<()> {
+    let mut batches = s3_delete_batches(keys).into_iter();
+    let mut in_flight = JoinSet::new();
+    loop {
+        while in_flight.len() < S3_DELETE_CONCURRENCY {
+            let Some(batch) = batches.next() else {
+                break;
+            };
+            let client = client.clone();
+            let bucket = bucket.to_owned();
+            in_flight.spawn(async move {
+                delete_s3_batch(&client, &bucket, batch).await
+            });
+        }
+        match in_flight.join_next().await {
+            Some(joined) => {
+                joined.context("S3 delete batch task did not complete")??
+            }
+            None => return Ok(()),
+        }
+    }
+}
+
+/// Splits keys into `DeleteObjects` requests of at most
+/// [`S3_DELETE_MAX_KEYS`] keys.
+fn s3_delete_batches(keys: Vec<String>) -> Vec<Vec<String>> {
+    keys.chunks(S3_DELETE_MAX_KEYS)
+        .map(<[String]>::to_vec)
+        .collect()
+}
+
+/// Sends one `DeleteObjects` request in quiet mode, so the response lists
+/// only the keys that could not be deleted.
+async fn delete_s3_batch(
+    client: &s3::Client,
+    bucket: &str,
+    keys: Vec<String>,
+) -> Result<()> {
+    let key_count = keys.len();
+    let objects = keys
+        .into_iter()
+        .map(|key| ObjectIdentifier::builder().key(key).build())
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .context("Error building S3 object identifiers")?;
+    let delete = Delete::builder()
+        .set_objects(Some(objects))
+        .quiet(true)
+        .build()
+        .context("Error building S3 delete request")?;
+    let output = match client
+        .delete_objects()
+        .bucket(bucket)
+        .delete(delete)
+        .send()
+        .await
+    {
+        Ok(output) => output,
+        Err(err) => {
+            let code = err.code();
+            if let Some(c) = code {
+                warn!(code = c, "S3 delete_objects returned error code");
+            }
+            return Err(anyhow!(
+                "Error '{}' when deleting {key_count} objects in bucket '{bucket}': {}",
+                code.unwrap_or(""),
+                err.message().unwrap_or(S3_ERR_NO_DETAILS)
+            ));
+        }
+    };
+    check_s3_delete_errors(output.errors())
+}
+
+/// Turns the per-key errors of a `DeleteObjects` response into an error.
+/// `NoSuchKey` means the object is already gone, which is what was asked.
+fn check_s3_delete_errors(errors: &[s3::types::Error]) -> Result<()> {
+    let failed: Vec<String> = errors
+        .iter()
+        .filter(|error| error.code() != Some(S3_NO_SUCH_KEY))
+        .map(|error| {
+            format!(
+                "'{}': {} {}",
+                error.key().unwrap_or("<no key>"),
+                error.code().unwrap_or(""),
+                error.message().unwrap_or(S3_ERR_NO_DETAILS)
+            )
+        })
+        .collect();
+    match failed.first() {
+        None => Ok(()),
+        Some(first) => {
+            warn!(count = failed.len(), "S3 delete_objects left objects");
+            Err(anyhow!(
+                "S3 could not delete {} objects, the first one {first}",
+                failed.len()
+            ))
+        }
+    }
 }
 
 /// Downloads one object into memory when callers need its bytes immediately.
@@ -1144,6 +1240,43 @@ mod tests {
         ] {
             assert_eq!(super::exportable_document_key(key, prefix, &allowed), None, "{key}");
         }
+    }
+
+    #[test]
+    fn s3_delete_batches_respect_the_delete_objects_limit() {
+        let keys: Vec<String> = (0..2_501).map(|i| format!("k{i}")).collect();
+        let batches = super::s3_delete_batches(keys.clone());
+        assert_eq!(
+            batches.iter().map(Vec::len).collect::<Vec<_>>(),
+            vec![1_000, 1_000, 501]
+        );
+        assert_eq!(batches.concat(), keys);
+        assert!(super::s3_delete_batches(Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn s3_delete_errors_fail_except_for_keys_already_gone() {
+        use aws_sdk_s3::types::Error as DeleteError;
+        let error = |key: &str, code: &str| {
+            DeleteError::builder()
+                .key(key)
+                .code(code)
+                .message("details")
+                .build()
+        };
+        assert!(super::check_s3_delete_errors(&[]).is_ok());
+        assert!(
+            super::check_s3_delete_errors(&[error("a", "NoSuchKey")]).is_ok()
+        );
+        let failure = super::check_s3_delete_errors(&[
+            error("a", "NoSuchKey"),
+            error("b", "AccessDenied"),
+            error("c", "InternalError"),
+        ])
+        .unwrap_err()
+        .to_string();
+        assert!(failure.contains("2 objects"), "{failure}");
+        assert!(failure.contains("'b': AccessDenied"), "{failure}");
     }
 
     use super::{

@@ -179,6 +179,15 @@ fn quote_identifier(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
+/// Whether the server has a database of that name.
+async fn database_exists(client: &tokio_postgres::Client, database: &str) -> Result<bool> {
+    Ok(client
+        .query_opt("SELECT 1 FROM pg_database WHERE datname = $1", &[&database])
+        .await
+        .with_context(|| format!("Error looking up database {database}"))?
+        .is_some())
+}
+
 /// Refuse new connections to a database and end the ones it has.
 async fn close_database(client: &tokio_postgres::Client, database: &str) -> Result<()> {
     client
@@ -601,7 +610,8 @@ impl EventDatabases {
     /// after `retired_at` (seconds since the epoch) and move its catalog entry to
     /// `electoral_log_retired_events`. Its records stay as they were until the
     /// database is erased. Returns `None` for an event without a database. Refuses an
-    /// event registered to another tenant.
+    /// event registered to another tenant. Running it again with the same `retired_at`
+    /// after it stopped part-way finishes the retirement.
     pub async fn retire_event(
         &self,
         tenant_id: &str,
@@ -623,17 +633,23 @@ impl EventDatabases {
         );
         let retired = self.retired_database_name(&event, retired_at)?;
         self.forget(&event);
-        // Renaming needs the right to create databases, which only the connection's
-        // own role has: the owner's rights come from its membership.
-        close_database(&client, &entry.database_name).await?;
-        client
-            .batch_execute(&format!(
-                "ALTER DATABASE {} RENAME TO {}",
-                quote_identifier(&entry.database_name),
-                quote_identifier(&retired)
-            ))
-            .await
-            .with_context(|| format!("Error retiring database {}", entry.database_name))?;
+        // A run that died after renaming the database, before its catalog entry
+        // moved, left it under the retired name; the same `retired_at` finds it there.
+        let renamed = !database_exists(&client, &entry.database_name).await?
+            && database_exists(&client, &retired).await?;
+        if !renamed {
+            // Renaming needs the right to create databases, which only the connection's
+            // own role has: the owner's rights come from its membership.
+            close_database(&client, &entry.database_name).await?;
+            client
+                .batch_execute(&format!(
+                    "ALTER DATABASE {} RENAME TO {}",
+                    quote_identifier(&entry.database_name),
+                    quote_identifier(&retired)
+                ))
+                .await
+                .with_context(|| format!("Error retiring database {}", entry.database_name))?;
+        }
         self.act_as_owner(&client).await?;
         client
             .batch_execute("BEGIN")
