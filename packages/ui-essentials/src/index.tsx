@@ -35,7 +35,11 @@ export {default as LinkBehavior} from "./components/LinkBehavior/LinkBehavior"
 export {default as LogoutButton} from "./components/LogoutButton/LogoutButton"
 export {default as PageBanner} from "./components/PageBanner/PageBanner"
 export {default as PageLimit} from "./components/PageLimit/PageLimit"
-export {default as Version} from "./components/Version/Version"
+export {
+    default as Version,
+    shortBuildHash,
+    BUILD_HASH_PREFIX_LENGTH,
+} from "./components/Version/Version"
 export {default as VerticalBox} from "./components/VerticalBox/VerticalBox"
 export {
     default as WarnBox,
