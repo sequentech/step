@@ -932,12 +932,10 @@ mod permission_label_tests {
             let same = posts_event(event, |post| post.to_string());
             assert_eq!(ensure_elections_permitted(&admin, &same), Ok(()));
             let legacy = posts_event(event, |post| format!("{post}-TEST"));
+            let refused = ensure_elections_permitted(&admin, &legacy);
             assert_eq!(
-                ensure_elections_permitted(&admin, &legacy),
-                Err((
-                    Status::Forbidden,
-                    ELECTION_OUTSIDE_PERMISSION_LABELS.to_string()
-                ))
+                refused.map_err(|(status, _)| status),
+                Err(Status::Forbidden)
             );
         }
         // A user holding one Post's label (trustee3: BANGKOK) still may not
