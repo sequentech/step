@@ -66,6 +66,7 @@ import {
     displayValue,
     invalidFilters,
     isQueryError,
+    pageColumns,
     tenantEvents,
     toConsoleFilters,
     toGridRows,
@@ -157,9 +158,11 @@ const FilterInput: React.FC<{
 const RecordDialog: React.FC<{
     tenantId?: string
     electionEventId: string
+    // The election of the page the record was opened from, if it had one.
+    electionId?: string
     position: number | null
     onClose: () => void
-}> = ({tenantId, electionEventId, position, onClose}) => {
+}> = ({tenantId, electionEventId, electionId, position, onClose}) => {
     const {t} = useTranslation()
     const client = useApolloClient()
     const [record, setRecord] = useState<Record<string, unknown> | null>(null)
@@ -175,7 +178,7 @@ const RecordDialog: React.FC<{
         client
             .query({
                 query: ELECTORAL_LOG_CONSOLE_RECORD,
-                variables: {tenantId, electionEventId, position},
+                variables: {tenantId, electionEventId, electionId, position},
                 fetchPolicy: "no-cache",
                 context: readHeaders,
             })
@@ -195,7 +198,7 @@ const RecordDialog: React.FC<{
         return () => {
             cancelled = true
         }
-    }, [client, tenantId, electionEventId, position, t])
+    }, [client, tenantId, electionEventId, electionId, position, t])
 
     const fields = record
         ? Object.entries(record).filter(([key]) => key !== "message" && key !== "personal_data")
@@ -425,11 +428,9 @@ const TablesTab: React.FC<{superAdmin: boolean}> = ({superAdmin}) => {
 
     const positionIndex = page?.columns.indexOf("position") ?? -1
     const columns = useMemo<GridColDef[]>(() => {
-        if (!page) {
-            return []
-        }
-        const data = gridColumns(page)
-        if (table !== "records" || positionIndex < 0) {
+        // A failed page keeps the table's columns: the error says why it is empty.
+        const data = gridColumns(pageColumns(table, page))
+        if (!page || table !== "records" || positionIndex < 0) {
             return data
         }
         const view: GridColDef = {
@@ -617,6 +618,7 @@ const TablesTab: React.FC<{superAdmin: boolean}> = ({superAdmin}) => {
             <RecordDialog
                 tenantId={requestTenant}
                 electionEventId={eventId}
+                electionId={toConsoleFilters(table, filters).election_id}
                 position={recordPosition}
                 onClose={() => setRecordPosition(null)}
             />

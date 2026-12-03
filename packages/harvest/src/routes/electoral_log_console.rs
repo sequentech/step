@@ -9,6 +9,7 @@
 use crate::services::audit;
 use crate::services::authorization::{
     authorize, authorize_election_permission_labels,
+    authorize_event_election_permission_labels,
 };
 use crate::services::dependencies::HarvestServices;
 use crate::types::error_response::{ErrorCode, ErrorResponse, JsonError};
@@ -189,16 +190,42 @@ fn check_query(sql: &str) -> Result<(), JsonError> {
     Ok(())
 }
 
-/// The board of an election event of the tenant. The console reads the event's
-/// whole electoral-log database, so the user's permission labels must allow
-/// every election of the event. Labels name elections of the user's own
-/// tenant: they restrict nothing on another tenant's event, which only users of
-/// the super-admin tenant read.
+/// What a request reads of an election event.
+#[derive(Clone, Copy, Debug)]
+enum Reads<'a> {
+    /// The rows of one election, as a page with an election filter does.
+    Election(&'a str),
+    /// The rows of every election and those of none, as a page or record
+    /// without an election does.
+    Event,
+    /// The whole electoral-log database, as a query does.
+    Database,
+}
+
+impl<'a> Reads<'a> {
+    /// The rows of the given election unless it is empty, as the console's
+    /// filters read it, or else those of the whole event.
+    fn election_or_event(election_id: Option<&'a str>) -> Self {
+        match election_id.filter(|election_id| !election_id.is_empty()) {
+            Some(election_id) => Reads::Election(election_id),
+            None => Reads::Event,
+        }
+    }
+}
+
+/// The board of an election event of the tenant. A request about one election
+/// of the event reads only that election's rows, so the user's permission
+/// labels must allow that election, which must be one of the event. Any other
+/// request reads the event's whole electoral-log database, entries of no
+/// election included, so the labels must allow every election of the event.
+/// Labels name elections of the user's own tenant: they restrict nothing on
+/// another tenant's event, which only users of the super-admin tenant read.
 async fn event_board(
     services: &HarvestServices,
     claims: &JwtClaims,
     tenant_id: &str,
     election_event_id: &str,
+    reads: Reads<'_>,
 ) -> Result<String, JsonError> {
     if parse_uuid_v4(election_event_id).is_err() {
         return Err(ErrorResponse::new(
@@ -232,16 +259,39 @@ async fn event_board(
             ErrorCode::ElectionEventNotFound,
         )
     })?;
-    authorize_election_permission_labels(
-        &transaction,
-        claims,
-        election_event_id,
-        None,
-    )
-    .await
-    .map_err(|(status, message)| {
+    let own_tenant = tenant_id == claims.hasura_claims.tenant_id;
+    let labels = match reads {
+        Reads::Election(election_id) if own_tenant => {
+            authorize_event_election_permission_labels(
+                &transaction,
+                claims,
+                election_event_id,
+                &[election_id.to_string()],
+            )
+            .await
+        }
+        Reads::Election(_) => Ok(()),
+        Reads::Event | Reads::Database => {
+            authorize_election_permission_labels(
+                &transaction,
+                claims,
+                election_event_id,
+                None,
+            )
+            .await
+        }
+    };
+    labels.map_err(|(status, message)| {
         if status == Status::Forbidden {
+            let message = match reads {
+                Reads::Event => format!(
+                    "{message}. Choose an election to read its entries"
+                ),
+                Reads::Election(_) | Reads::Database => message,
+            };
             ErrorResponse::new(status, &message, ErrorCode::Unauthorized)
+        } else if status == Status::BadRequest {
+            bad_request(&message)
         } else {
             internal_error(message)
         }
@@ -448,9 +498,14 @@ pub async fn electoral_log_console_page(
     let (table, order) = table_and_order(&input.table, input.order.as_deref())?;
     let filters = input.filters.unwrap_or_default();
     check_filters(table, &filters)?;
-    let board =
-        event_board(services, &claims, &tenant_id, &input.election_event_id)
-            .await?;
+    let board = event_board(
+        services,
+        &claims,
+        &tenant_id,
+        &input.election_event_id,
+        Reads::election_or_event(filters.election_id.as_deref()),
+    )
+    .await?;
     let store = event_store(&input.election_event_id).await?;
     let mut page = store
         .console_page(&PageRequest {
@@ -479,6 +534,9 @@ pub struct ConsoleRecordInput {
     /// The tenant of the election event; the user's own unless given.
     tenant_id: Option<String>,
     election_event_id: String,
+    /// The election of the page the record was opened from, if it had one:
+    /// the record must then be one of that election.
+    election_id: Option<String>,
     position: i64,
 }
 
@@ -497,14 +555,26 @@ pub async fn electoral_log_console_record(
         &tenant_id,
         vec![Permissions::ELECTORAL_LOG_CONSOLE_READ],
     )?;
-    let board =
-        event_board(services, &claims, &tenant_id, &input.election_event_id)
-            .await?;
+    let reads = Reads::election_or_event(input.election_id.as_deref());
+    let board = event_board(
+        services,
+        &claims,
+        &tenant_id,
+        &input.election_event_id,
+        reads,
+    )
+    .await?;
     let store = event_store(&input.election_event_id).await?;
     let record = store
         .console_record(&board, input.position)
         .await
         .map_err(internal_error)?
+        .filter(|record| match reads {
+            Reads::Election(election_id) => {
+                record.election_id.as_deref() == Some(election_id)
+            }
+            Reads::Event | Reads::Database => true,
+        })
         .ok_or_else(|| {
             ErrorResponse::new(
                 Status::NotFound,
@@ -563,6 +633,7 @@ pub async fn electoral_log_console_query(
         &claims,
         &input.tenant_id,
         &input.election_event_id,
+        Reads::Database,
     )
     .await?;
     tracing::info!(
@@ -662,6 +733,22 @@ mod tests {
             let error = table_and_order(table, order).unwrap_err();
             assert_eq!(error.0, Status::BadRequest);
         }
+    }
+
+    /// Like the console's filters, an empty election is none: the request
+    /// reads the whole event, entries of no election included (meta#15631).
+    #[test]
+    fn requests_read_one_election_only_when_they_name_one() {
+        assert!(matches!(
+            Reads::election_or_event(Some("north")),
+            Reads::Election("north")
+        ));
+        assert!(matches!(
+            Reads::election_or_event(Some(" ")),
+            Reads::Election(" ")
+        ));
+        assert!(matches!(Reads::election_or_event(Some("")), Reads::Event));
+        assert!(matches!(Reads::election_or_event(None), Reads::Event));
     }
 
     #[test]
