@@ -4225,11 +4225,9 @@ fn elections_sheet(
         None => None,
     };
     if planned_close.is_some() {
-        columns.push(
-            "presentation.planned_voting_close.scheduled_at".to_string(),
-        );
         columns
-            .push("presentation.planned_voting_close.timezone".to_string());
+            .push("presentation.planned_voting_close.scheduled_at".to_string());
+        columns.push("presentation.planned_voting_close.timezone".to_string());
     }
 
     let rows = plan
