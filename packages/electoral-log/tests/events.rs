@@ -837,6 +837,7 @@ async fn upgrading_an_event_database_completes_its_ballot_box() -> Result<()> {
     assert_eq!(
         triggers,
         [
+            "ballot_box_ciphertext_guard",
             "ballot_box_seal_guard",
             "ballot_box_seal_guard_truncate",
             "ballot_privacy_guard",
