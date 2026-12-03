@@ -23,14 +23,20 @@ const C = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 jest.mock("@/providers/TenantContextProvider", () => ({
     useTenantStore: () => ["11111111-1111-4111-8111-111111111111", () => undefined],
 }))
+const mockRefreshToken = jest.fn(() => Promise.resolve())
 jest.mock("@/providers/AuthContextProvider", () => ({
-    AuthContext: require("react").createContext({userId: "operator-1"}),
+    AuthContext: require("react").createContext({
+        userId: "operator-1",
+        updateTokenAndPermissionLabels: () => mockRefreshToken(),
+    }),
 }))
+beforeEach(() => mockRefreshToken.mockReset().mockImplementation(() => Promise.resolve()))
 // The menu's other dependencies are not under test; nothing else is mocked.
 
 const elections = (eventId: string, ids: string[]) => ({
     sequent_backend_election: ids.map((id) => ({
         id,
+        created_at: null,
         presentation: null,
         election_event_id: eventId,
         image_document_id: null,
@@ -190,6 +196,32 @@ describe("useConfigurationPackageElectionTreeRefresh", () => {
         ).toBe(false)
     })
 
+    it("refreshes the token before reading the imported elections (meta#15594)", async () => {
+        // The import wrote the operator's permission labels; the old token lacks them.
+        let tokenRefreshed: () => void = () => undefined
+        mockRefreshToken.mockImplementation(
+            () => new Promise<void>((resolve) => (tokenRefreshed = resolve))
+        )
+        const {refetchEvents} = setup([tree(A, ["a-old", "a-new"])])
+        await waitFor(() => expect(listed(A)).toEqual(["a-old"]))
+        await applyCompletes([A])
+        expect(mockRefreshToken).toHaveBeenCalledTimes(1)
+        expect(refetchEvents).not.toHaveBeenCalled()
+        expect(listed(A)).toEqual(["a-old"])
+        await act(async () => tokenRefreshed())
+        expect(refetchEvents).toHaveBeenCalledTimes(1)
+        await waitFor(() => expect(listed(A)).toEqual(["a-old", "a-new"]))
+    })
+
+    it("still refreshes the elections when the token refresh fails", async () => {
+        mockRefreshToken.mockImplementation(() => Promise.reject(new Error("offline")))
+        const {refetchEvents} = setup([tree(A, ["a-old", "a-new"])])
+        await waitFor(() => expect(listed(A)).toEqual(["a-old"]))
+        await applyCompletes([A])
+        await waitFor(() => expect(refetchEvents).toHaveBeenCalledTimes(1))
+        await waitFor(() => expect(listed(A)).toEqual(["a-old", "a-new"]))
+    })
+
     it("ignores another operator's or another tenant's import", async () => {
         const {refetchEvents} = setup([tree(A, ["a-wrong"])])
         await waitFor(() => expect(listed(A)).toEqual(["a-old"]))
@@ -206,6 +238,7 @@ describe("useConfigurationPackageElectionTreeRefresh", () => {
             })
         })
         expect(refetchEvents).not.toHaveBeenCalled()
+        expect(mockRefreshToken).not.toHaveBeenCalled()
         expect(listed(A)).toEqual(["a-old"])
     })
 })

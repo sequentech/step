@@ -2163,6 +2163,15 @@ fn check_reports(plan: &Blueprint, report: &mut Report) {
             }
         }
 
+        if let Some(alias) = planned
+            .template
+            .as_deref()
+            .map(str::trim)
+            .filter(|alias| !alias.is_empty())
+        {
+            check_report_template(plan, &path, &kind, alias, report);
+        }
+
         let repeated = plan.reports[..index].iter().any(|earlier| {
             earlier.report_type == planned.report_type
                 && earlier.election == planned.election
@@ -2178,6 +2187,62 @@ fn check_reports(plan: &Blueprint, report: &mut Report) {
                 .detail("report", &kind),
             );
         }
+    }
+}
+
+/// Whether a report's design is a template the plan carries, made for it.
+///
+/// The Templates sheet travels in [`Blueprint::platform`]; `build` refuses a
+/// report whose alias has no row there, so saying so in the review rather than
+/// only at build is the same rule asked earlier (Meta #15597). A row whose
+/// `type` names another report is the platform's to refuse later: it prints
+/// the wrong report's layout, so it is a problem here too. A blank `type` says
+/// nothing, so it is not a mismatch.
+fn check_report_template(
+    plan: &Blueprint,
+    path: &str,
+    kind: &str,
+    alias: &str,
+    report: &mut Report,
+) {
+    let row = plan
+        .platform
+        .iter()
+        .filter(|sheet| sheet.key == super::sheet::SHEET_TEMPLATES)
+        .flat_map(|sheet| sheet.rows.iter())
+        .find(|row| row.text("alias").map(str::trim) == Some(alias));
+    let Some(row) = row else {
+        report.push(
+            Problem::error(
+                Code::DanglingReference,
+                format!("{path}.template"),
+                format!(
+                    "the {kind} report uses template '{alias}', which the \
+                     workbook's Templates sheet doesn't have"
+                ),
+            )
+            .id("reports.unknown-template")
+            .detail("report", kind)
+            .detail("template", alias),
+        );
+        return;
+    };
+    let template_type = row.text("type").map(str::trim).unwrap_or_default();
+    if !template_type.is_empty() && !template_type.eq_ignore_ascii_case(kind) {
+        report.push(
+            Problem::error(
+                Code::InvalidValue,
+                format!("{path}.template"),
+                format!(
+                    "the {kind} report uses template '{alias}', which is a \
+                     {template_type} template"
+                ),
+            )
+            .id("reports.template-type-mismatch")
+            .detail("report", kind)
+            .detail("template", alias)
+            .detail("template_type", template_type),
+        );
     }
 }
 

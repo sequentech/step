@@ -8484,3 +8484,155 @@ fn message_templates_reach_the_packages_templates_file() {
     assert_eq!(read[1].template["email"]["subject"], "Naaprubahan");
     assert!(read[1].template.get("sms").is_none());
 }
+
+// -- report designs (Meta #15597) ---------------------------------------------
+
+/// A report's design as the editor saves it: a stored template with the
+/// Handlebars and its page setup, in one Templates row. The editor writes it
+/// as compact JSON with sorted keys, the form a sheet cell holding JSON is
+/// read back as, so the cell is the same bytes after every round trip.
+const DESIGN_DOCUMENT: &str = r#"{"document":"<h1>{{t \"Electoral Results\"}}</h1>\n{{#each contests}}<p>{{this.name}}</p>{{/each}}","pdf_options":{"landscape":false,"margin_bottom":0.59,"margin_left":0.47,"margin_right":0.47,"margin_top":0.59,"paper_height":11.69,"paper_width":8.27,"print_background":true}}"#;
+
+fn templates_sheet(rows: &[(&str, &str)]) -> Sheet {
+    let mut grid: Vec<Vec<&str>> = vec![vec![
+        "alias",
+        "name",
+        "type",
+        "communication_method",
+        "template.document",
+    ]];
+    for (alias, kind) in rows {
+        grid.push(vec![alias, *alias, kind, "DOCUMENT", DESIGN_DOCUMENT]);
+    }
+    let grid: Vec<&[&str]> = grid.iter().map(Vec::as_slice).collect();
+    platform_sheet("Templates", &grid)
+}
+
+fn designed(alias: &str, sheet: Sheet) -> Blueprint {
+    let mut plan = with_reports(vec![PlannedReport {
+        template: Some(alias.to_string()),
+        ..election_returns()
+    }]);
+    plan.platform = vec![sheet];
+    plan
+}
+
+#[test]
+fn a_report_whose_design_is_on_the_templates_sheet_passes() {
+    let report = checked(&designed(
+        "comelec-results",
+        templates_sheet(&[("comelec-results", "ELECTORAL_RESULTS")]),
+    ));
+    assert!(
+        with_id(&report, "reports.unknown-template").is_empty(),
+        "{report}"
+    );
+    assert!(
+        with_id(&report, "reports.template-type-mismatch").is_empty(),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_report_whose_design_the_workbook_does_not_have_is_a_problem() {
+    let report = checked(&designed(
+        "comelec-result",
+        templates_sheet(&[("comelec-results", "ELECTORAL_RESULTS")]),
+    ));
+    let unknown = with_id(&report, "reports.unknown-template");
+    assert_eq!(unknown.len(), 1, "{report}");
+    assert_eq!(unknown[0].severity, Severity::Error);
+    assert_eq!(unknown[0].path, "reports[0].template");
+    assert_eq!(unknown[0].details["template"], "comelec-result");
+
+    // No Templates sheet at all is the same problem.
+    let mut bare = designed("comelec-results", templates_sheet(&[]));
+    bare.platform.clear();
+    assert_eq!(
+        with_id(&checked(&bare), "reports.unknown-template").len(),
+        1
+    );
+}
+
+#[test]
+fn a_report_drawn_with_another_reports_template_is_a_problem() {
+    let report = checked(&designed(
+        "results-compact",
+        templates_sheet(&[("results-compact", "INITIALIZATION_REPORT")]),
+    ));
+    let mismatch = with_id(&report, "reports.template-type-mismatch");
+    assert_eq!(mismatch.len(), 1, "{report}");
+    assert_eq!(
+        mismatch[0].details["template_type"],
+        "INITIALIZATION_REPORT"
+    );
+    assert_eq!(mismatch[0].details["report"], "ELECTORAL_RESULTS");
+}
+
+#[test]
+fn a_template_with_no_type_is_not_a_mismatch() {
+    let report = checked(&designed("plain", templates_sheet(&[("plain", "")])));
+    assert!(with_id(&report, "reports.template-type-mismatch").is_empty());
+    assert!(with_id(&report, "reports.unknown-template").is_empty());
+}
+
+#[test]
+fn a_report_with_no_design_is_not_checked_against_the_templates_sheet() {
+    let report = checked(&with_reports(vec![election_returns()]));
+    assert!(with_id(&report, "reports.unknown-template").is_empty());
+}
+
+/// UC16: the design and its page setup come back from the workbook and leave
+/// in the package exactly as they were written: workbook → plan → package.
+#[test]
+fn a_report_design_and_its_page_setup_survive_workbook_plan_and_package() {
+    let plan = designed(
+        "comelec-results",
+        templates_sheet(&[("comelec-results", "ELECTORAL_RESULTS")]),
+    );
+    let workbook = workbook_of(&plan).expect("the plan compiles to rows");
+    let back = crate::election_config::plan_from_workbook::plan_from_workbook(
+        &workbook,
+    )
+    .expect("the workbook reopens")
+    .plan;
+    assert_eq!(back.reports, plan.reports);
+    let carried: Vec<String> = back
+        .platform
+        .iter()
+        .filter(|sheet| sheet.key == sheet::SHEET_TEMPLATES)
+        .flat_map(|sheet| sheet.rows.iter())
+        .filter_map(|row| row.get("template.document"))
+        .map(|cell| match cell {
+            serde_json::Value::String(text) => text.clone(),
+            other => other.to_string(),
+        })
+        .collect();
+    assert_eq!(carried, vec![DESIGN_DOCUMENT.to_string()]);
+
+    let compiled = compiled_plan(&back);
+    let csv = compiled
+        .layout
+        .auxiliary
+        .iter()
+        .find(|artifact| artifact.name.starts_with("export_templates-"))
+        .expect("the templates CSV");
+    let packaged =
+        crate::election_config::package_templates::read(&csv.bytes).unwrap();
+    let design = packaged
+        .iter()
+        .find(|template| template.alias == "comelec-results")
+        .expect("the design is packaged");
+    assert_eq!(design.template_type, "ELECTORAL_RESULTS");
+    assert_eq!(design.communication_method, "DOCUMENT");
+    let written: serde_json::Value =
+        serde_json::from_str(DESIGN_DOCUMENT).unwrap();
+    assert_eq!(
+        design.template["document"].as_str().map(str::as_bytes),
+        written["document"].as_str().map(str::as_bytes)
+    );
+    assert_eq!(
+        serde_json::to_string(&design.template["pdf_options"]).unwrap(),
+        serde_json::to_string(&written["pdf_options"]).unwrap()
+    );
+}
