@@ -938,6 +938,10 @@ fn shape_of_a_plan() -> Value {
     plan.schedule.key_ceremony = moment.clone();
     plan.schedule.voting_opens = moment.clone();
     plan.schedule.voting_closes = moment.clone();
+    // The display-only planned close (meta#15607) is the same kind of
+    // `Option`, skipped while empty, so the release build's contract check
+    // found the catalogue's *Planned Close* row refused.
+    plan.schedule.planned_close = moment.clone();
     plan.schedule.tally_ceremony = moment;
     // The same trap once more. `auth_preset` is an `Option` that skips
     // serialising while empty, so a shape built from defaults has no such key
