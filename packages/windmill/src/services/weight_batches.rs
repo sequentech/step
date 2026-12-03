@@ -11,6 +11,7 @@
 //! exact. Every other policy fills only the first batch, and the helpers here
 //! collapse to the single-batch behaviour that predates weighting.
 
+use crate::services::cast_votes::ciphertext_fingerprint;
 use anyhow::{anyhow, Result};
 use b3::messages::{artifact::Plaintexts, message::Message};
 use sequent_core::serialization::deserialize_with_path::deserialize_value;
@@ -20,11 +21,7 @@ use sequent_core::types::keycloak::{
 };
 use std::collections::HashMap;
 use strand::elgamal::Ciphertext;
-use strand::{
-    backend::ristretto::RistrettoCtx,
-    context::Ctx,
-    serialization::{StrandDeserialize, StrandSerialize},
-};
+use strand::{backend::ristretto::RistrettoCtx, context::Ctx, serialization::StrandDeserialize};
 use tracing::{event, Level};
 
 /// The batch offsets one copy of this voter's ciphertext goes into.
@@ -145,17 +142,21 @@ pub fn reconcile_batch(
 /// The tally counts a ciphertext that several voters cast once, so a batch
 /// posted before it did, with the copies, counts them whatever its size.
 /// Delegation repeats a ciphertext too, which is not this as long as `built`
-/// repeats it as often.
+/// repeats it as often. Ciphertexts are told apart by their fingerprint, the
+/// `gr` the tally dedups by, so a variant with another `mhr` is a repeat too.
 pub fn repeats_more_than(
     posted: &[Ciphertext<RistrettoCtx>],
     built: &[Ciphertext<RistrettoCtx>],
 ) -> Result<bool> {
-    let mut counts: HashMap<Vec<u8>, (usize, usize)> = HashMap::new();
+    let mut counts: HashMap<_, (usize, usize)> = HashMap::new();
     for ciphertext in posted {
-        counts.entry(ciphertext.strand_serialize()?).or_default().0 += 1;
+        counts
+            .entry(ciphertext_fingerprint(ciphertext)?)
+            .or_default()
+            .0 += 1;
     }
     for ciphertext in built {
-        if let Some((_, in_built)) = counts.get_mut(&ciphertext.strand_serialize()?) {
+        if let Some((_, in_built)) = counts.get_mut(&ciphertext_fingerprint(ciphertext)?) {
             *in_built += 1;
         }
     }
@@ -369,6 +370,12 @@ mod tests {
         // counts a voter who became eligible since, so both hold two.
         assert!(repeats_more_than(&[x.clone(), x.clone()], &[x.clone(), y.clone()]).unwrap());
         assert!(repeats_more_than(&vec![x.clone(); 3], &vec![x.clone(); 2]).unwrap());
+        // A copy with another `mhr` shares `gr`, which the tally dedups by.
+        let variant = Ciphertext {
+            mhr: y.mhr.clone(),
+            gr: x.gr.clone(),
+        };
+        assert!(repeats_more_than(&[x.clone(), variant], &[x.clone(), y.clone()]).unwrap());
         // Delegation repeats a ciphertext as often in both.
         assert!(!repeats_more_than(&[x.clone(), x.clone()], &[x.clone(), x.clone()]).unwrap());
         // Census drift without repeats, and order.
