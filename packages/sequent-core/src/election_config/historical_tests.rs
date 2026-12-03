@@ -8391,3 +8391,124 @@ fn an_official_voter_of_a_multi_post_area_keeps_its_restriction() {
     assert_eq!(voters[1].get("authorized-election-ids"), None);
     assert_eq!(summary.multi_post_restricted_voters, 1);
 }
+/// The fixture workbook with extra tabs, each a `field`/`value` preview sheet.
+fn with_extra_tabs(xlsx: &[u8], tabs: &[&str]) -> Vec<u8> {
+    let mut sheets = read_workbook(xlsx, &Summary::default())
+        .unwrap()
+        .sheets()
+        .to_vec();
+    for tab in tabs {
+        sheets.push(rows_sheet(
+            tab,
+            vec![row(
+                tab,
+                0,
+                vec![
+                    ("field", json!("ballot.id")),
+                    ("value", json!("synthetic-preview")),
+                ],
+            )],
+        ));
+    }
+    write_xlsx(&Workbook::new(sheets).unwrap()).unwrap()
+}
+/// The adapted sheets with the provenance's `workbookSha256` checked against
+/// the input `xlsx` and then blanked: the digest honestly records the input
+/// bytes, which differ whenever a tab is added, so two conversions can only
+/// be compared on everything else.
+fn sheets_without_workbook_digest(
+    workbook: &Workbook,
+    xlsx: &[u8],
+) -> Vec<Sheet> {
+    let mut sheets = workbook.sheets().to_vec();
+    let mut seen = 0;
+    for row in sheets.iter_mut().flat_map(|sheet| sheet.rows.iter_mut()) {
+        for (name, value) in row.cells.iter_mut() {
+            if name != "annotations.import:provenance" {
+                continue;
+            }
+            let mut provenance: Value =
+                serde_json::from_str(value.as_str().unwrap()).unwrap();
+            assert_eq!(
+                provenance["workbookSha256"],
+                json!(format!("{:x}", Sha256::digest(xlsx)))
+            );
+            provenance["workbookSha256"] = Value::Null;
+            *value = json!(provenance.to_string());
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, 1);
+    sheets
+}
+#[test]
+fn template_sample_data_tabs_are_ignored_not_imported() {
+    let (sql, xlsx) = fixture();
+    let tabs = [
+        "SampleData",
+        "SampleDataBallot",
+        "SampleData-ballot-marked",
+        "sampledata-Senate",
+    ];
+    let plain = with_extra_tabs(&xlsx, &[]);
+    let with_tabs = with_extra_tabs(&xlsx, &tabs);
+    let baseline = adapt(&sql, &plain, &reviewed()).unwrap();
+    let adapted = adapt(&sql, &with_tabs, &reviewed()).unwrap();
+    for sheet in adapted.workbook.sheets() {
+        assert!(!sheet.key.starts_with("sampledata"), "{}", sheet.name);
+    }
+    let rendered = serde_json::to_string(adapted.workbook.sheets()).unwrap();
+    assert!(!rendered.contains("synthetic-preview"));
+    assert_eq!(
+        sheets_without_workbook_digest(&adapted.workbook, &with_tabs),
+        sheets_without_workbook_digest(&baseline.workbook, &plain)
+    );
+}
+#[test]
+fn unknown_or_misspelled_tabs_are_still_refused() {
+    let (sql, xlsx) = fixture();
+    for tab in [
+        "Notes2",
+        "SampleDatas",
+        "SampleDataBallots",
+        "SampleDataVoter",
+        "SampleData-",
+        "Sample-Data",
+        "Samples",
+    ] {
+        let xlsx = with_extra_tabs(&xlsx, &[tab]);
+        let refused = adapt(&sql, &xlsx, &reviewed()).unwrap_err();
+        let problem = &refused.report.problems[0];
+        assert_eq!(problem.code, Code::InvalidValue, "{tab}");
+        assert_eq!(problem.path, format!("sheet {tab}"), "{tab}");
+        assert!(
+            problem.message.contains("unrecognized supplemental sheet"),
+            "{tab}"
+        );
+    }
+}
+#[test]
+fn template_sample_tab_names_match_the_editor_plain_and_suffixed_forms() {
+    for name in [
+        "SampleData",
+        "sampledata",
+        " SampleData ",
+        "SampleDataBallot",
+        "SAMPLEDATABALLOT",
+        " sampledataballot ",
+        "SampleData-ballot-marked",
+    ] {
+        assert!(is_template_sample_tab(name), "{name}");
+    }
+    for name in [
+        "SampleData-",
+        "SampleData- ",
+        "SampleDatas",
+        "Sample Data",
+        "SampleDataBallots",
+        "SampleDataVoter",
+        "SampleData Ballot",
+    ] {
+        assert!(!is_template_sample_tab(name), "{name}");
+    }
+}

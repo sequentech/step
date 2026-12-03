@@ -1703,16 +1703,28 @@ fn is_voting_transition(kind: &str) -> bool {
 
 /// What the carried sheet may hold: an election's voting transitions, the
 /// actions that allow an initialization report and the voting period's end,
-/// and enrollment's opening and close. Step closes enrollment for the whole
-/// event only.
-const CARRIED_ACTIONS: [EventProcessors; 6] = [
+/// enrollment's opening and close, and the lockdown period's start and end.
+/// Step closes enrollment, and starts and ends lockdown, for the whole event
+/// only.
+const CARRIED_ACTIONS: [EventProcessors; 8] = [
     EventProcessors::START_VOTING_PERIOD,
     EventProcessors::END_VOTING_PERIOD,
     EventProcessors::ALLOW_INIT_REPORT,
     EventProcessors::ALLOW_VOTING_PERIOD_END,
     EventProcessors::START_ENROLLMENT_PERIOD,
     EventProcessors::END_ENROLLMENT_PERIOD,
+    EventProcessors::START_LOCKDOWN_PERIOD,
+    EventProcessors::END_LOCKDOWN_PERIOD,
 ];
+
+/// The lockdown period's start or end: Step refuses one naming an election.
+fn is_lockdown(action: &EventProcessors) -> bool {
+    matches!(
+        action,
+        EventProcessors::START_LOCKDOWN_PERIOD
+            | EventProcessors::END_LOCKDOWN_PERIOD
+    )
+}
 
 /// `kind` as one of [`CARRIED_ACTIONS`], matched as written.
 fn carried_action(kind: &str) -> Option<EventProcessors> {
@@ -1797,6 +1809,22 @@ pub(super) fn check_imported_schedule(
             );
             continue;
         }
+        // Lockdown is the whole event's: Step's import refuses a row naming
+        // an election.
+        if !election.is_empty() && is_lockdown(&action) {
+            refuse(
+                report,
+                row,
+                "election.external_id",
+                Code::InvalidValue,
+                format!(
+                    "lockdown is event-wide, so {kind} cannot be scheduled for \
+                     '{election}'; schedule it once for the whole event, \
+                     naming no election"
+                ),
+            );
+            continue;
+        }
         if !election.is_empty() && !known.contains(election.as_str()) {
             refuse(
                 report,
@@ -1858,6 +1886,22 @@ pub(super) fn check_imported_schedule(
                     ),
                 );
             }
+        }
+    }
+    let starts = EventProcessors::START_LOCKDOWN_PERIOD.to_string();
+    let ends = EventProcessors::END_LOCKDOWN_PERIOD.to_string();
+    if let (Some((start, _)), Some((end, row))) = (
+        rows.get(&(String::new(), starts)),
+        rows.get(&(String::new(), ends)),
+    ) {
+        if end <= start {
+            refuse(
+                report,
+                row,
+                "scheduled_datetime",
+                Code::InvalidValue,
+                "lockdown must end after it starts",
+            );
         }
     }
     // The close is the event's, so it comes after every opening: the event's

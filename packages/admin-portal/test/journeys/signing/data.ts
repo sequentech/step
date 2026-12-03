@@ -224,6 +224,10 @@ interface IApproval {
     fingerprint: string
 }
 
+/** The report actions `held_report_requests` lists, and the statuses it keeps. */
+const HELD_REPORT_ACTIONS = ["generate-election-returns", "generate-reports"]
+const HELD_REPORT_STATUSES = ["waiting", "completed", "executed"]
+
 export class SigningRequestState {
     readonly approvals: IApproval[] = []
     readonly received: IReceivedApproval[] = []
@@ -474,29 +478,36 @@ export class SigningServer {
                 },
             },
         }))
+        // As `held_report_requests` reads them: a report request's own Post and
+        // country, the report type its payload's subject names, and only while
+        // it is waiting, completed or executed.
         on("GetHeldReportRequests", () => ({
             data: {
                 signingHeldReportRequests: {
                     requests: Array.from(this.requests.values())
-                        .filter((state) =>
-                            ["generate-election-returns", "generate-reports"].includes(
-                                state.spec.action
-                            )
+                        .filter(
+                            (state) =>
+                                HELD_REPORT_ACTIONS.includes(state.spec.action) &&
+                                HELD_REPORT_STATUSES.includes(state.status)
                         )
-                        .map((state) => ({
-                            request_id: state.spec.id,
-                            code: state.spec.code,
-                            report_type:
-                                state.spec.action === "generate-election-returns"
-                                    ? "ELECTORAL_RESULTS"
-                                    : "PARTICIPATION_REPORT",
-                            election_id: ELECTION_ID,
-                            area_id: SPAIN_ID,
-                            report_id: null,
-                            results_event_id: null,
-                            tally_session_id: null,
-                            status: state.status,
-                        })),
+                        .map((state) => {
+                            const {request} = state
+                            const reportType = request.subject.report_type
+                            if (typeof reportType !== "string") {
+                                throw new Error(`${request.code} names no report type`)
+                            }
+                            return {
+                                request_id: request.id,
+                                code: request.code,
+                                report_type: reportType,
+                                election_id: request.election_id,
+                                area_id: request.area_id,
+                                report_id: null,
+                                results_event_id: null,
+                                tally_session_id: null,
+                                status: state.status,
+                            }
+                        }),
                 },
             },
         }))
@@ -1037,15 +1048,29 @@ export function electionReturns(portal: AdminPortal, signed = [MARIA, JOSE]) {
     return {server, state}
 }
 
-/** Election Event > Signatures > Requests, then the request's panel. */
+/**
+ * The Requests list's title for a country's held election returns: a held
+ * report is titled by its report type and country (`heldReportTitle`).
+ */
+export const ER_TITLE = `Election Results – Area ${SPAIN}`
+
+/**
+ * Election Event > Signatures > Requests, then the request's panel: the row
+ * is the one whose code cell is exactly `code`, and its link reads `title`.
+ */
 export async function openRequest(
     page: Page,
     portal: AdminPortal,
-    title = `Election returns · ${POST} · ${SPAIN}`
+    {code, title}: {code: string; title: string} = {code: ER_CODE, title: ER_TITLE}
 ) {
     await page.goto(`${portal.origin}${EVENT_URL}?lang=en`)
     await page.getByRole("tab", {name: "Signatures", exact: true}).click()
-    await page.getByRole("button", {name: title, exact: true}).click()
+    const row = page
+        .getByRole("table", {name: "Requests", exact: true})
+        .getByRole("row")
+        .filter({has: page.getByRole("cell", {name: code, exact: true})})
+    await expect(row).toHaveCount(1)
+    await row.getByRole("button", {name: title, exact: true}).click()
     const panel = page.locator(".MuiDrawer-paper").filter({has: page.getByTestId("signing-status")})
     await expect(panel.getByTestId("signing-status")).toBeVisible()
     return panel

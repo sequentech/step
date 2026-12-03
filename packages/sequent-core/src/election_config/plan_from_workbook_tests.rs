@@ -2483,3 +2483,94 @@ fn message_templates_survive_the_workbook() {
     );
     assert_eq!(read(&plan).message_templates, plan.message_templates);
 }
+
+/// The lockdown period's start and end are kept with the plan, for the whole
+/// event only, and must end after they start (TOR 2.5.4.7.1).
+#[test]
+fn an_imported_lockdown_schedule_is_kept_for_the_whole_event() {
+    use serde_json::json;
+    let scheduled = |kind, election, at| {
+        vec![
+            ("election.external_id", json!(election)),
+            ("event_type", json!(kind)),
+            ("scheduled_datetime", json!(at)),
+        ]
+    };
+    let workbook = |rows| {
+        minimal(vec![
+            sheet_of("Elections", vec![vec![("external_id", json!("north"))]]),
+            sheet_of("ScheduledEvents", rows),
+        ])
+    };
+    let starts =
+        scheduled("START_LOCKDOWN_PERIOD", "", "2028-04-01T12:00:00+08:00");
+    let ends =
+        scheduled("END_LOCKDOWN_PERIOD", "", "2028-04-10T08:00:00+08:00");
+
+    let read =
+        plan_from_workbook(&workbook(vec![starts.clone(), ends.clone()]))
+            .expect("the lockdown schedule reads");
+    assert!(
+        !warnings_of(&read)
+            .iter()
+            .any(|p| p.message.contains("LOCKDOWN")),
+        "{:?}",
+        warnings_of(&read)
+    );
+    let carried = read
+        .plan
+        .platform
+        .iter()
+        .find(|sheet| sheet.key == "scheduledevents")
+        .expect("the lockdown rows are kept with the plan");
+    let kinds: Vec<_> = carried
+        .rows
+        .iter()
+        .map(|row| row.text("event_type").unwrap_or_default())
+        .collect();
+    assert_eq!(kinds, ["START_LOCKDOWN_PERIOD", "END_LOCKDOWN_PERIOD"]);
+    let rebuilt = to_workbook(&read.plan, &Sources::from_plan(&read.plan))
+        .expect("the plan writes back");
+    assert_eq!(rebuilt.rows("scheduledevents").len(), 2);
+    let report = super::super::architect::validate_plan(
+        &read.plan,
+        &Sources::from_plan(&read.plan),
+    );
+    assert!(
+        !report.errors().any(|p| p.message.contains("LOCKDOWN")
+            || p.message.contains("lockdown")),
+        "{report}"
+    );
+
+    for (rows, needle) in [
+        (
+            vec![scheduled(
+                "START_LOCKDOWN_PERIOD",
+                "north",
+                "2028-04-01T12:00:00+08:00",
+            )],
+            "lockdown is event-wide",
+        ),
+        (
+            vec![
+                starts.clone(),
+                scheduled(
+                    "END_LOCKDOWN_PERIOD",
+                    "",
+                    "2028-04-01T12:00:00+08:00",
+                ),
+            ],
+            "lockdown must end after it starts",
+        ),
+        (
+            vec![starts.clone(), starts.clone()],
+            "already scheduled for the whole event",
+        ),
+    ] {
+        let refused = errors_of(&workbook(rows));
+        assert!(
+            refused.iter().any(|p| p.message.contains(needle)),
+            "{needle}: {refused:?}"
+        );
+    }
+}
