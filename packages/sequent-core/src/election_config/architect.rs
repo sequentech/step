@@ -2757,7 +2757,6 @@ fn check_schedule(plan: &Blueprint, report: &mut Report) {
         .filter(|sheet| sheet.key == "scheduledevents")
     {
         super::plan_from_workbook::check_imported_schedule(plan, sheet, report);
-        super::plan_from_workbook::check_enrollment_closes(sheet, report, true);
     }
 
     // Each moment on its own first: an ordering complaint about a time that is

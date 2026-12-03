@@ -6368,11 +6368,10 @@ fn an_enrollment_opening_survives_the_historical_plan_route() {
     );
 }
 
-/// An enrollment that opens and never closes opens with a warning, so the
-/// close can be added on the Schedule screen, and a build refuses it, as the
-/// package import would (sequentech/step#4623).
+/// An enrollment that opens and never closes is allowed (meta#15588): no
+/// warning when the converted workbook opens, no error when it is validated.
 #[test]
-fn an_enrollment_opening_without_a_close_is_refused_on_the_historical_route() {
+fn an_enrollment_opening_without_a_close_is_allowed_on_the_historical_route() {
     let opening = row(
         "ScheduledEvents",
         0,
@@ -6383,24 +6382,25 @@ fn an_enrollment_opening_without_a_close_is_refused_on_the_historical_route() {
         ],
     );
     let read = opened_with_schedule(vec![opening])
-        .expect("the converted workbook still opens in the wizard");
+        .expect("the converted workbook opens in the wizard");
     assert!(
-        read.report
+        !read
+            .report
             .problems
             .iter()
-            .any(|problem| problem.message.contains("never closes")),
+            .any(|problem| problem.message.contains("ENROLLMENT")),
         "{}",
         read.report
     );
-    let refused = crate::election_config::architect::validate_plan(
+    let checked = crate::election_config::architect::validate_plan(
         &read.plan,
         &read.sources,
     );
     assert!(
-        refused
+        !checked
             .errors()
-            .any(|problem| problem.message.contains("never closes")),
-        "{refused}"
+            .any(|problem| problem.message.contains("ENROLLMENT")),
+        "{checked}"
     );
 }
 

@@ -1764,16 +1764,15 @@ fn an_imported_enrollment_schedule_refuses_what_it_cannot_mean() {
         );
     }
 
-    // The package import refuses enrollment that opens and never closes
-    // (sequentech/step#4623). The workbook still opens, with a warning, so
-    // the close can be added on the Schedule screen; a build is refused.
+    // Enrollment may open and never close (meta#15588): no warning on
+    // opening the workbook, no error when the plan is validated for a build.
     for rows in [vec![opens.clone()], vec![opens_everywhere.clone()]] {
         let read = plan_from_workbook(&workbook(rows))
-            .expect("a workbook without the close still opens");
+            .expect("a workbook without the close opens");
         assert!(
-            warnings_of(&read)
+            !warnings_of(&read)
                 .iter()
-                .any(|p| p.message.contains("never closes")),
+                .any(|p| p.message.contains("ENROLLMENT")),
             "{:?}",
             warnings_of(&read)
         );
@@ -1781,25 +1780,34 @@ fn an_imported_enrollment_schedule_refuses_what_it_cannot_mean() {
             &read.plan,
             &Sources::from_plan(&read.plan),
         );
-        let refusal = report
-            .errors()
-            .find(|p| p.message.contains("never closes"))
-            .unwrap_or_else(|| panic!("{report}"));
-        assert!(refusal.message.contains("END_ENROLLMENT_PERIOD"));
+        assert!(
+            !report.errors().any(|p| p.message.contains("ENROLLMENT")
+                || p.message.contains("enrollment")),
+            "{report}"
+        );
     }
 
-    let sound =
-        plan_from_workbook(&workbook(vec![opens, opens_everywhere, closes]))
-            .expect("enrollment that closes after every opening reads");
-    assert!(sound.plan.schedule.voting_opens.is_none());
-    assert!(!warnings_of(&sound)
+    // The close may come after voting closes (meta#15588).
+    let late = plan_from_workbook(&workbook(vec![
+        opens,
+        opens_everywhere,
+        scheduled("START_VOTING_PERIOD", "north", "2027-01-20T09:00:00Z"),
+        scheduled("END_VOTING_PERIOD", "north", "2027-01-25T09:00:00Z"),
+        scheduled("END_ENROLLMENT_PERIOD", "", "2027-03-01T17:00:00Z"),
+    ]))
+    .expect("enrollment that closes after voting reads");
+    assert!(!warnings_of(&late)
         .iter()
-        .any(|p| p.message.contains("never closes")));
+        .any(|p| p.message.contains("nrollment")));
     let report = super::super::architect::validate_plan(
-        &sound.plan,
-        &Sources::from_plan(&sound.plan),
+        &late.plan,
+        &Sources::from_plan(&late.plan),
     );
-    assert!(!report.errors().any(|p| p.message.contains("never closes")));
+    assert!(
+        !report.errors().any(|p| p.message.contains("nrollment")
+            || p.message.contains("ENROLLMENT")),
+        "{report}"
+    );
 }
 
 #[test]

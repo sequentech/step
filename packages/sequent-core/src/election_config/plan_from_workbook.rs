@@ -1361,7 +1361,6 @@ fn read_schedule(
     }
     if !carried.rows.is_empty() {
         check_imported_schedule(plan, &carried, report);
-        check_enrollment_closes(&carried, report, false);
         plan.platform.push(carried);
     }
     read_milestones(workbook, plan);
@@ -1565,41 +1564,6 @@ pub(super) fn check_imported_schedule(
                 },
             );
         }
-    }
-}
-
-/// Enrollment that opens and never closes: the package import refuses it
-/// (sequentech/step#4623). Opening a workbook only warns, so a workbook
-/// without the close still opens and the close can be added on the Schedule
-/// screen; validating a plan for a build refuses it.
-pub(super) fn check_enrollment_closes(
-    sheet: &super::sheet::Sheet,
-    report: &mut Report,
-    blocking: bool,
-) {
-    let opens = EventProcessors::START_ENROLLMENT_PERIOD.to_string();
-    let closes = EventProcessors::END_ENROLLMENT_PERIOD.to_string();
-    if sheet.rows.iter().any(|row| {
-        text(row, "event_type") == closes
-            && text(row, "election.external_id").is_empty()
-    }) {
-        return;
-    }
-    let Some(row) = sheet
-        .rows
-        .iter()
-        .find(|row| text(row, "event_type") == opens)
-    else {
-        return;
-    };
-    let message = format!(
-        "enrollment opens ({opens}) but never closes: schedule one {closes} \
-         for the whole event, naming no election"
-    );
-    if blocking {
-        refuse(report, row, "event_type", Code::InvalidValue, message);
-    } else {
-        warn_about(report, row, "event_type", message);
     }
 }
 
