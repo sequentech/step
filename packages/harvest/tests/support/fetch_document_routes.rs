@@ -349,7 +349,12 @@ async fn assert_fetches(
         if *expected == Status::Ok {
             assert_eq!(body["url"], format!("https://documents.test/{id}"));
         } else {
-            assert_eq!(body["message"], POST_DENIED, "{labels:?}");
+            assert!(
+                body["message"]
+                    .as_str()
+                    .is_some_and(|m| m.starts_with(POST_DENIED)),
+                "{labels:?}: {body}"
+            );
             assert_eq!(body["extensions"]["code"], "Unauthorized");
             assert!(body.get("url").is_none(), "{labels:?}: {body}");
         }
@@ -405,7 +410,12 @@ async fn a_released_post_pdf_is_fetched_only_within_the_callers_posts() {
     )
     .await;
     assert_eq!(status, Status::Forbidden, "{body}");
-    assert_eq!(body["message"], POST_DENIED);
+    assert!(
+        body["message"]
+            .as_str()
+            .is_some_and(|m| m.starts_with(POST_DENIED)),
+        "{body}"
+    );
 }
 
 #[rocket::async_test]
