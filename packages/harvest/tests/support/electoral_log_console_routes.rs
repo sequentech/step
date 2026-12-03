@@ -323,6 +323,19 @@ fn super_admins_browse_other_tenants_events_whatever_their_labels() {
             page(&client, &super_admin, &fixture.event, "ballots").await;
         assert_eq!(status, Status::Ok, "{body}");
         assert_eq!(row_count(&body), 2, "{body}");
+        // Still, a chosen election must be one of the event (meta#15631).
+        for election in [uuid::Uuid::new_v4().to_string(), "north".to_string()]
+        {
+            let (status, body) = election_page(
+                &client,
+                &super_admin,
+                &fixture.event,
+                "records",
+                Some(election.as_str()),
+            )
+            .await;
+            assert_eq!(status, Status::BadRequest, "{election}: {body}");
+        }
         let (status, body) =
             query(&client, &querier(&[]), &fixture.event).await;
         assert_eq!(status, Status::Ok, "{body}");

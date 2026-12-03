@@ -9,7 +9,7 @@
 use crate::services::audit;
 use crate::services::authorization::{
     authorize, authorize_election_permission_labels,
-    authorize_event_election_permission_labels,
+    authorize_event_election_permission_labels, ensure_event_elections,
 };
 use crate::services::dependencies::HarvestServices;
 use crate::types::error_response::{ErrorCode, ErrorResponse, JsonError};
@@ -270,7 +270,16 @@ async fn event_board(
             )
             .await
         }
-        Reads::Election(_) => Ok(()),
+        // Another tenant's event: no label check, but the election must still
+        // be one of the event, looked up in that tenant.
+        Reads::Election(election_id) => ensure_event_elections(
+            &transaction,
+            tenant_id,
+            election_event_id,
+            &[election_id.to_string()],
+        )
+        .await
+        .map(|_| ()),
         Reads::Event | Reads::Database => {
             authorize_election_permission_labels(
                 &transaction,
