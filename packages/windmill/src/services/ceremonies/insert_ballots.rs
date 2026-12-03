@@ -514,16 +514,35 @@ pub async fn insert_ballots_messages(
                                     tally_session_contest.area_id,
                                 ));
                             }
+                            let posted_count = posted.as_ref().map_or(0, |posted| posted.len()); // always Some here
+                            // The channel totals recorded below count what this
+                            // run built, and Velvet refuses an area whose totals
+                            // do not add up to the ballots it decrypts. A batch
+                            // posted with another count -- such as one posted
+                            // before a ciphertext several voters cast was
+                            // counted once -- leaves this session no totals to
+                            // record. A new session posts its own batches.
+                            if posted_count != built.len() {
+                                return Err(anyhow!(
+                                    "Election {} area {} already has {posted_count} ballots on \
+                                     the board in batch {}, but this run counts {}. The board is \
+                                     append-only and the tally needs channel totals that match \
+                                     the ballots on it, so this tally session cannot finish; \
+                                     start a new tally session",
+                                    tally_session_contest.election_id,
+                                    tally_session_contest.area_id,
+                                    base_batch + bit as BatchNumber,
+                                    built.len(),
+                                ));
+                            }
                             event!(
                                 Level::WARN,
                                 "Batch {} for election {} area {} is already on the board with \
-                                 {} ballots and will be counted as it is, but this run built \
-                                 {}. The census recorded now will differ from what is tallied",
+                                 {posted_count} ballots that differ from the ones this run built, \
+                                 and will be counted as it is",
                                 base_batch + bit as BatchNumber,
                                 tally_session_contest.election_id,
                                 tally_session_contest.area_id,
-                                posted.as_ref().map_or(0, |posted| posted.len()), // always Some here
-                                built.len(),
                             );
                         }
 
