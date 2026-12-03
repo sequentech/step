@@ -213,6 +213,12 @@ const VOTER_STATE: &str = "SELECT area_id::text, votes, last_ballot_id FROM ball
 /// entry for one that encrypts them together. Sorted, without repeats. `None`
 /// when the content holds no readable ciphertexts, as test fixtures store: the
 /// cast path parses and verifies a ballot's ciphertexts before it accepts it.
+///
+/// A sealed ballot (`cast_vote_sealing_required`) is stored as an envelope, so
+/// it gets none either, and the guard doesn't see it. That is by design: a
+/// fingerprint beside the envelope would link the row to its ciphertext once
+/// the ballots reach the board, which sealing prevents. The tally still counts
+/// each ciphertext of a sealed box once per area and contest.
 pub fn ciphertext_fingerprints(content: &str) -> Option<Vec<Vec<u8>>> {
     let ballot = serde_json::from_str::<serde_json::Value>(content).ok()?;
     let fingerprint = |entry: &serde_json::Value| {
