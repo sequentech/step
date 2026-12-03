@@ -102,6 +102,7 @@ import {ReviewSelectionSummary} from "../components/ReviewSummary/ReviewSelectio
 import UnfilledContestsDialog from "../components/UnfilledContestsDialog/UnfilledContestsDialog"
 import {getUnfilledContests, IUnfilledContest} from "../services/UnfilledContests"
 import {CaptureGuard} from "../components/CaptureProtection/CaptureGuard"
+import {offBallotBoxBallotId} from "../services/sampleBallotId"
 
 const StyledButton = styled(Button)`
     display: flex;
@@ -481,7 +482,11 @@ const ActionButtons: React.FC<ActionButtonProps> = ({
                 dispatch(
                     setConfirmationScreenData({
                         electionId: ballotStyle.election_id,
-                        confirmationScreenData: {ballotId, isDemo: true, auditButtonCfg},
+                        confirmationScreenData: {
+                            ballotId: offBallotBoxBallotId(ballotStyle, ballotId),
+                            isDemo: true,
+                            auditButtonCfg,
+                        },
                     })
                 )
                 dispatch(clearAuditableBallot(ballotStyle.election_id))
@@ -846,7 +851,13 @@ export const ReviewScreen: React.FC = () => {
     const isAwaitingReceipt = isReceiptRequired && receipt.status !== EReceiveBallotStatus.RECEIVED
     // With receipts on, the Ballot ID is the ballot box's: there is none to
     // show until the ballot box has stored and signed the ballot.
-    const shownBallotId = isReceiptRequired ? receipt.ballotId : ballotId || ""
+    // A preview or a demo ballot never reaches the ballot box, so it shows a
+    // sample in the format of the ID the ballot box would have signed.
+    const shownBallotId = isReceiptRequired
+        ? receipt.ballotId
+        : (ballotStyle?.ballot_eml?.public_key?.is_demo || globalSettings.DISABLE_AUTH) && ballotId
+          ? offBallotBoxBallotId(ballotStyle, ballotId)
+          : ballotId || ""
     const displayedErrorMsg = hashErrorMsg ?? credential.errorMsg ?? receipt.errorMsg ?? errorMsg
 
     const handleCloseDialogAuditHelp = (value: boolean) => {
@@ -995,7 +1006,10 @@ export const ReviewScreen: React.FC = () => {
                 electionId: ballotData.electionId,
                 confirmationScreenData: {
                     ballotId:
-                        ballotData.receivedCast?.receivedBallot.ballot_id ?? ballotData.ballotId,
+                        ballotData.receivedCast?.receivedBallot.ballot_id ??
+                        (ballotData.isDemo
+                            ? offBallotBoxBallotId(ballotStyle, ballotData.ballotId)
+                            : ballotData.ballotId),
                     isDemo: ballotData.isDemo,
                     auditButtonCfg: ballotData.auditButtonCfg,
                 },
