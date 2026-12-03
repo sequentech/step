@@ -22,8 +22,13 @@ use sequent_core::types::hasura::core::{
 use sequent_core::types::keycloak::{
     weight_bit_multiplier, weight_has_bit, LEGACY_VOTE_WEIGHT_BATCHES, VOTE_WEIGHT_BATCHES,
 };
+use std::collections::HashMap;
 use strand::elgamal::Ciphertext;
-use strand::{backend::ristretto::RistrettoCtx, context::Ctx, serialization::StrandDeserialize};
+use strand::{
+    backend::ristretto::RistrettoCtx,
+    context::Ctx,
+    serialization::{StrandDeserialize, StrandSerialize},
+};
 use tracing::{event, Level};
 
 /// One batch of a contest area's decrypted ballots, and how many times velvet
@@ -177,6 +182,29 @@ pub fn reconcile_batch(
         return BatchReconciliation::Keep;
     }
     BatchReconciliation::Diverged
+}
+
+/// Whether `posted` repeats some ciphertext more often than `built` holds it.
+/// The tally counts a ciphertext that several voters cast once, so a batch
+/// posted before it did, with the copies, counts them whatever its size.
+/// Delegation repeats a ciphertext too, which is not this as long as `built`
+/// repeats it as often.
+pub fn repeats_more_than(
+    posted: &[Ciphertext<RistrettoCtx>],
+    built: &[Ciphertext<RistrettoCtx>],
+) -> Result<bool> {
+    let mut counts: HashMap<Vec<u8>, (usize, usize)> = HashMap::new();
+    for ciphertext in posted {
+        counts.entry(ciphertext.strand_serialize()?).or_default().0 += 1;
+    }
+    for ciphertext in built {
+        if let Some((_, in_built)) = counts.get_mut(&ciphertext.strand_serialize()?) {
+            *in_built += 1;
+        }
+    }
+    Ok(counts
+        .values()
+        .any(|(in_posted, in_built)| *in_posted > 1 && in_posted > in_built))
 }
 
 /// The area's decrypted ballots, batch by batch, each batch with the
@@ -373,6 +401,22 @@ mod tests {
             reconcile_batch(Some(&pool[..2]), &pool[1..3]),
             BatchReconciliation::Diverged
         );
+    }
+
+    #[test]
+    fn a_posted_batch_repeating_a_ciphertext_beyond_the_build_is_caught() {
+        let pool = pool();
+        let [x, y, z] = [pool[0].clone(), pool[1].clone(), pool[2].clone()];
+        // Posted with a copy another voter cast; this run counts it once and
+        // counts a voter who became eligible since, so both hold two.
+        assert!(repeats_more_than(&[x.clone(), x.clone()], &[x.clone(), y.clone()]).unwrap());
+        assert!(repeats_more_than(&vec![x.clone(); 3], &vec![x.clone(); 2]).unwrap());
+        // Delegation repeats a ciphertext as often in both.
+        assert!(!repeats_more_than(&[x.clone(), x.clone()], &[x.clone(), x.clone()]).unwrap());
+        // Census drift without repeats, and order.
+        assert!(!repeats_more_than(&[x.clone(), y.clone()], &[x.clone(), z.clone()]).unwrap());
+        assert!(!repeats_more_than(&[x.clone(), y.clone()], &[y.clone(), x.clone()]).unwrap());
+        assert!(!repeats_more_than(&[], &[x]).unwrap());
     }
 
     #[test]
