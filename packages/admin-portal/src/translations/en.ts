@@ -86,8 +86,8 @@ const englishTranslation = {
                     "Reset returns this tenant to what it was before its first configuration package: its election events, voters, imported settings, staff accounts and the files they use are deleted, so the package and its roster can be imported again. The tenant's own log and the record of this reset are kept.",
                 unfinished:
                     "A reset of this tenant did not finish. The tenant takes no changes until it does: run the reset again to finish it.",
-                noBaselineHint:
-                    "Reset is available for tenants that had no election event when their first configuration package was uploaded, after resets were introduced.",
+                noBaseline:
+                    "No pre-import state was recorded for this tenant: its first configuration package was imported before resets existed, or it already had an election event then. A reset returns it to the state of a newly created tenant.",
                 open: "Reset tenant…",
                 finish: "Finish the reset…",
                 dialogTitle: "Reset the tenant",
@@ -105,9 +105,21 @@ const englishTranslation = {
                 willDelete:
                     "This deletes {{events}} election event(s) and {{rows}} stored record(s), with their voters, ballots, logs, files and sign-in realms. It cannot be undone.",
                 keeps: "Kept: the tenant itself, its own log, its signing setup and the staff accounts and settings it had before its first configuration package.",
-                freshLogin: "Sign in again to confirm it is you before resetting.",
-                signIn: "Sign in again",
+                keepsNewTenant:
+                    "Kept: the tenant itself, its own log, its signing setup and the staff accounts created before its first configuration package. Its settings, branding, sign-in groups and texts go back to those of a new tenant.",
+                gold: "Resetting asks you to verify with Gold: you confirm with your second factor (authenticator code or passkey). Once you are back, the reset starts if it is still allowed.",
+                goldIncomplete:
+                    "The Gold verification did not complete, so nothing was reset. Verify with Gold again to reset.",
+                confirmWithGold: "Verify with Gold and reset",
                 erasePhrase: "Ballots were cast or sealed. To erase them too, type {{phrase}}",
+                otherTenants:
+                    "This is the administration tenant. The other tenants are kept as they are and keep working. To delete some of them with this reset, with everything in them, tick them:",
+                deleteTenant:
+                    "Delete {{slug}}: {{events}} election event(s), {{rows}} stored record(s)",
+                tenantRefusals: "Can't be deleted now: {{reasons}}",
+                deletesTenants:
+                    "The reset also deletes {{count}} tenant(s), with everything in them. It cannot be undone.",
+                deleteTenantLabel: "Type {{slug}} to delete this tenant",
                 confirmLabel: "Type {{slug}} to confirm",
                 confirm: "Reset tenant",
                 cancel: "Cancel",
@@ -115,10 +127,9 @@ const englishTranslation = {
                 noTask: "The server did not return the reset task.",
                 refusal: {
                     disabled: "Resets are turned off in this deployment.",
-                    super_admin_tenant:
-                        "The administration tenant can't be reset while other tenants exist.",
-                    no_baseline:
-                        "No pre-import state was recorded for this tenant: its first configuration package was imported before resets existed, or it already had an election event then.",
+                    other_tenant: "Tenant {{tenant}}: {{reason}}",
+                    operator_provisioned:
+                        "The deployment's operator set it up ({{tables}}), so it can't be deleted.",
                     nothing_to_reset: "Nothing was imported into this tenant yet.",
                     task_running: "Wait for the running task to finish: {{name}}.",
                     voting_open: "Voting is open in {{event}}. Close it first.",
@@ -127,6 +138,8 @@ const englishTranslation = {
                         "Ballots were cast ({{cast}}) or sealed ({{sealed}}). This deployment doesn't allow erasing them.",
                     ballots_overridable:
                         "Ballots were cast ({{cast}}) or sealed ({{sealed}}). Type the phrase below to erase them too.",
+                    ballots_unknown:
+                        "Its ballots can't be counted now, so it isn't known what deleting it would erase. Try again later.",
                 },
             },
             sectionResults: "Section results",
@@ -3437,7 +3450,7 @@ const englishTranslation = {
                 BALLOT_RECEIPT: "Ballot Receipt",
                 ELECTORAL_RESULTS: "Electoral Results",
                 MANUAL_VERIFICATION: "Manual Verification",
-                PARTICIPATION_REPORT: "Participation Report",
+                PARTICIPATION_REPORT: "Statistical Report (Participation)",
                 OV_WHO_VOTED: "List of Voters who Actually Voted",
                 STATISTICAL_REPORT: "Statistical Report",
                 OVCS_EVENTS: "Overseas Voting Monitoring - OVCS Events",
@@ -4826,7 +4839,7 @@ const englishTranslation = {
                 BALLOT_RECEIPT: "Ballot Receipt",
                 ACTIVITY_LOGS: "Activity Logs",
                 MANUAL_VERIFICATION: "Manual Verification",
-                PARTICIPATION_REPORT: "Participation Report",
+                PARTICIPATION_REPORT: "Statistical Report (Participation)",
                 OV_WHO_VOTED: "List of Voters who Actually Voted",
             },
             method: {

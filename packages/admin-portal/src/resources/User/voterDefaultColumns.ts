@@ -69,6 +69,106 @@ export const voterColumnProfile = (
         : undefined
 
 /**
+ * The user-profile attribute annotation that marks an attribute's column as
+ * shown by default on an election event's Voters tab (sequentech/meta#15619),
+ * e.g. `"annotations": {"voterListColumn": "default"}`. Set in the realm (its
+ * import or Keycloak's Realm settings → User profile → attribute →
+ * Annotations), so each deployment picks its own defaults.
+ */
+export const VOTER_LIST_COLUMN_ANNOTATION = "voterListColumn"
+export const VOTER_LIST_COLUMN_DEFAULT = "default"
+
+/** Shown by default whenever the realm annotates any attribute. */
+export const ID_VALIDATED_ATTRIBUTE = "sequent.read-only.id-card-number-validated"
+
+/** User-profile attributes the table shows as built-in columns (not `attributes[...]`). */
+const BASIC_INFO_SOURCES = ["first_name", "last_name", "email", "username"]
+
+/**
+ * Columns with their own source, hidden by default under realm annotations
+ * unless an annotation names them: Elections, Datafix's voted channel and
+ * disable comment, and support materials viewed.
+ */
+const REALM_HIDDEN_COLUMNS = [
+    ELECTIONS_SOURCE,
+    attributeSource("voted-channel"),
+    attributeSource("disable-comment"),
+    attributeSource("support-materials-acknowledged"),
+]
+
+interface ProfileAttribute {
+    name?: string | null
+    annotations?: unknown
+}
+
+/** Whether a user-profile attribute carries `voterListColumn: default`. */
+export const isDefaultVoterListColumn = (attribute: ProfileAttribute): boolean => {
+    const annotations = attribute.annotations as Record<string, unknown> | null | undefined
+    const value = annotations?.[VOTER_LIST_COLUMN_ANNOTATION]
+    return typeof value === "string" && value.trim().toLowerCase() === VOTER_LIST_COLUMN_DEFAULT
+}
+
+/** A short, stable hash, so the grid key changes when the annotated set does. */
+const shortHash = (text: string): string => {
+    let hash = 5381
+    for (let i = 0; i < text.length; i++) {
+        hash = ((hash << 5) + hash + text.charCodeAt(i)) | 0
+    }
+    return (hash >>> 0).toString(36)
+}
+
+/**
+ * The Voters tab's profile from the realm's user profile: when any attribute
+ * carries `voterListColumn: default`, the default columns are those attributes
+ * plus the fixed ones (Enabled, Username, Area, ID validated?, Voted, Actions);
+ * every other column stays available through Columns. Without any annotation
+ * (or outside an election event) there is none, and the table keeps its
+ * previous defaults (or the `VOTER_COLUMNS_PROFILE` setting's).
+ */
+export const realmVoterColumns = (
+    attributes: readonly ProfileAttribute[] | null | undefined,
+    onVotersTab: boolean
+): VoterColumnProfile | undefined => {
+    if (!onVotersTab || !attributes) {
+        return undefined
+    }
+    const names = attributes
+        .map((attribute) => attribute.name)
+        .filter((name): name is string => Boolean(name))
+    const annotated = attributes
+        .filter(isDefaultVoterListColumn)
+        .map((attribute) => attribute.name)
+        .filter((name): name is string => Boolean(name))
+    if (annotated.length === 0) {
+        return undefined
+    }
+    const shown = Array.from(new Set([...annotated, ID_VALIDATED_ATTRIBUTE, "username"]))
+    const hiddenAttributes = names.filter(
+        (name) => !shown.includes(name) && !BASIC_INFO_SOURCES.includes(name)
+    )
+    const hiddenBasic = BASIC_INFO_SOURCES.filter((name) => !shown.includes(name))
+    const hidden = [
+        ...hiddenBasic,
+        ...REALM_HIDDEN_COLUMNS.filter(
+            (source) =>
+                !shown.some(
+                    (name) =>
+                        attributeSource(name) === source ||
+                        (name === "authorized-election-ids" && source === ELECTIONS_SOURCE)
+                )
+        ),
+        ...hiddenAttributes.map(attributeSource),
+    ]
+    return {
+        id: "realm",
+        version: `realm-${shortHash([...annotated].sort().join("\n"))}`,
+        shownAttributes: shown,
+        hiddenAttributes,
+        hidden: Array.from(new Set(hidden)),
+    }
+}
+
+/**
  * The `omit` list for the users table. Without a profile it is exactly what the
  * table always hid: `base` and every generic attribute column.
  */
