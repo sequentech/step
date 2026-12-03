@@ -1162,10 +1162,6 @@ const galegoTranslation: TranslationType = {
                         lead: "Precísase un receptor compatible",
                         text: "Precísase un receptor compatible — este receptor non pode aplicar «{{action}}». A regra mantense no libro e no plan. Para xerar unha entrega, utiliza un Architect e un receptor que admitan a sinatura da verificación manual.",
                     },
-                    "workbook-needs-current-architect": {
-                        lead: "O libro precisa un Architect actual",
-                        text: "O libro precisa un Architect actual — o libro garda esta política de sinatura en follas que un Architect anterior ignora. Reábreo desde blueprint.json ou o zip de entrega para conservala.",
-                    },
                 },
                 "threshold": {
                     "above-trustees": {

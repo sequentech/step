@@ -1159,10 +1159,6 @@ const dutchTranslation: TranslationType = {
                         lead: "Compatibele ontvanger vereist",
                         text: "Compatibele ontvanger vereist — deze ontvanger kan ‘{{action}}’ niet afdwingen. De regel blijft in de werkmap en het plan staan. Gebruik een Architect en ontvanger die ondertekening van handmatige verificatie ondersteunen om een levering te maken.",
                     },
-                    "workbook-needs-current-architect": {
-                        lead: "Werkmap vraagt een recente Architect",
-                        text: "Werkmap vraagt een recente Architect — de werkmap bewaart dit ondertekeningsbeleid in bladen die een oudere Architect negeert. Open haar opnieuw vanuit blueprint.json of de leveringszip om het te behouden.",
-                    },
                 },
                 "threshold": {
                     "above-trustees": {

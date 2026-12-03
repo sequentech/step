@@ -2021,22 +2021,6 @@ pub fn validate_plan(plan: &Blueprint, sources: &Sources) -> Report {
             .detail("member", member),
         );
     }
-    // The workbook is the one output an older Architect can still open: it
-    // ignores sheets it does not know, so it would drop these without a word.
-    if !plan.signing.is_policy_empty() {
-        report.push(
-            Problem::warning(
-                Code::InvalidValue,
-                "signing",
-                "election_workbook.xlsx carries this signing configuration in \
-                 its SigningRules, SigningChecks and ApprovalMatrix sheets, which \
-                 an Architect older than this one ignores. Reopen the plan from \
-                 blueprint.json or the delivery zip, or with an up-to-date \
-                 Architect, to keep it.",
-            )
-            .id("signing.workbook-needs-current-architect"),
-        );
-    }
 
     if plan.name.is_empty() {
         report.push(Problem::error(
