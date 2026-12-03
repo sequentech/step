@@ -22,6 +22,7 @@ import {
     currentElectionDates,
     formatBallotTime,
     votingClosedMessage,
+    withPlannedClose,
 } from "./ElectionTimeZones"
 
 const eventOf = (config: IZonedConfiguration) =>
@@ -317,5 +318,21 @@ describe("live voting dates", () => {
         )
         expect(JSON.stringify(published)).toBe(original)
         expect(currentElectionDates(published, undefined, false)).toBe(published)
+    })
+})
+
+describe("withPlannedClose (meta#15607)", () => {
+    const planned = {scheduled_at: "2026-12-11T19:00:00+08:00", timezone: "Asia/Manila"}
+
+    it("carries the election's planned close into the dates", () => {
+        expect(
+            withPlannedClose({first_started_at: "x"}, {planned_voting_close: planned})
+        ).toEqual({first_started_at: "x", planned_close: planned})
+    })
+
+    it("leaves the dates alone without one", () => {
+        const dates = {first_started_at: "x"}
+        expect(withPlannedClose(dates, {})).toBe(dates)
+        expect(withPlannedClose(dates, null)).toBe(dates)
     })
 })

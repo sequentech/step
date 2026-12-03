@@ -1175,6 +1175,12 @@ pub struct Schedule {
     #[serde(default)]
     pub voting_closes: Option<Timestamp>,
 
+    /// The closing date voters are told to expect, shown on the ballot list
+    /// when nothing closes voting on schedule (meta#15607). Display only: no
+    /// scheduled event is made from it, so closing stays manual.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planned_close: Option<Timestamp>,
+
     #[serde(default)]
     pub tally_ceremony: Option<Timestamp>,
 
@@ -4213,6 +4219,18 @@ fn elections_sheet(
     if annotated {
         columns.push(ANNOTATIONS_COLUMN.to_string());
     }
+    // The planned close, on every election: display only (meta#15607).
+    let planned_close = match &plan.schedule.planned_close {
+        Some(stamp) => Some((stamp.to_rfc3339()?, stamp.zone.clone())),
+        None => None,
+    };
+    if planned_close.is_some() {
+        columns.push(
+            "presentation.planned_voting_close.scheduled_at".to_string(),
+        );
+        columns
+            .push("presentation.planned_voting_close.timezone".to_string());
+    }
 
     let rows = plan
         .elections
@@ -4248,6 +4266,14 @@ fn elections_sheet(
             }
             if annotated {
                 row.push(annotations_cell(&election.annotations));
+            }
+            if let Some((at, zone)) = &planned_close {
+                row.push(Cell::text(at.clone()));
+                row.push(if zone.is_empty() {
+                    Cell::Blank
+                } else {
+                    Cell::text(zone.clone())
+                });
             }
             row
         })

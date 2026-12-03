@@ -80,6 +80,7 @@ fn sound() -> Blueprint {
             key_ceremony: Some(at("2027-02-01T10:00")),
             voting_opens: Some(at("2027-03-01T09:00")),
             voting_closes: Some(at("2027-03-15T17:00")),
+            planned_close: None,
             tally_ceremony: Some(at("2027-03-16T10:00")),
             milestones: Vec::new(),
         },

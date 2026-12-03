@@ -119,6 +119,7 @@ fn sound() -> Blueprint {
             key_ceremony: Some(at("2027-02-01T10:00")),
             voting_opens: Some(at("2027-03-01T09:00")),
             voting_closes: Some(at("2027-03-15T17:00")),
+            planned_close: None,
             tally_ceremony: Some(at("2027-03-16T10:00")),
             milestones: vec![Milestone {
                 event: "Candidate nominations close".to_string(),
@@ -8634,5 +8635,35 @@ fn a_report_design_and_its_page_setup_survive_workbook_plan_and_package() {
     assert_eq!(
         serde_json::to_string(&design.template["pdf_options"]).unwrap(),
         serde_json::to_string(&written["pdf_options"]).unwrap()
+    );
+}
+
+// -- a planned close, display only (meta#15607) --------------------------------
+
+/// A planned close reaches every election's presentation and schedules nothing.
+#[test]
+fn a_planned_close_is_shown_on_every_election_and_schedules_nothing() {
+    let mut plan = sound();
+    plan.schedule.planned_close = Some(at("2027-03-20T19:00"));
+    let workbook = workbook_of(&plan).expect("the plan compiles to rows");
+    let elections =
+        workbook.rows(crate::election_config::sheet::SHEET_ELECTIONS);
+    assert!(!elections.is_empty());
+    for row in elections.iter() {
+        let at = row
+            .get("presentation.planned_voting_close.scheduled_at")
+            .map(|cell| format!("{cell}"))
+            .unwrap_or_default();
+        assert!(at.contains("2027-03-20T19:00"), "planned close: {at}");
+    }
+    let without = {
+        let mut plan = plan.clone();
+        plan.schedule.planned_close = None;
+        workbook_of(&plan).expect("the plan compiles to rows")
+    };
+    assert_eq!(
+        workbook.rows(crate::election_config::sheet::SHEET_SCHEDULED_EVENTS),
+        without.rows(crate::election_config::sheet::SHEET_SCHEDULED_EVENTS),
+        "a planned close adds no scheduled event"
     );
 }
