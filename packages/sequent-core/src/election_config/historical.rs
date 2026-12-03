@@ -1310,8 +1310,8 @@ fn twin_label(election: &mut Row) -> Result<(), Problem> {
 /// Each election's schedule rows are copied to its twin, and a schedule row
 /// of no election is the event's: it stays once. Each twin is labelled
 /// `<LABEL>-TEST` ([`twin_label`]). No administrator is granted that label
-/// here: permission labels are tenant-wide, so who may see the TEST
-/// elections is the operator's Admin Users sheet's to say.
+/// here: the build gives it to the administrators who hold `<LABEL>`, the
+/// Post's own, and to nobody else (`build_realm::admin_labels`).
 fn add_test_twins(
     elections: &mut BTreeMap<String, Row>,
     contests: &mut BTreeMap<String, Row>,
@@ -1426,6 +1426,45 @@ fn add_test_twins(
         twinned.extend(twin);
     }
     *schedules = twinned;
+    Ok(())
+}
+
+/// An official voter's explicit restriction keeps the TEST election of each
+/// official election it names (meta#15602): the voter's area holds both
+/// elections of the Post, the official one and its test twin, and a
+/// restriction naming only the official one would hide the TEST one from
+/// the voter. Nothing else changes: a blank restriction stays blank (the
+/// area decides), an election without a twin gains nothing, and synthetic
+/// ERT voters, eligible for test twins only, are never passed here.
+fn twin_voter_restrictions(
+    voters: &mut [Row],
+    elections: &BTreeMap<String, Row>,
+) -> Result<(), Problem> {
+    for voter in voters.iter_mut() {
+        let Some(value) = voter.get("authorized-election-ids").cloned() else {
+            continue;
+        };
+        let keys = super::sheet::voter_election_keys(&value).map_err(|why| {
+            ert_problem(voter, "authorized-election-ids", why)
+        })?;
+        let mut restriction: Vec<String> =
+            keys.iter().map(|key| key.to_string()).collect();
+        for key in &keys {
+            let twin = twin_id(key);
+            let official = elections
+                .get(*key)
+                .is_some_and(|election| election.get(TEST_TWIN_OF).is_none());
+            if official
+                && elections.contains_key(&twin)
+                && !restriction.contains(&twin)
+            {
+                restriction.push(twin);
+            }
+        }
+        if restriction.len() > keys.len() {
+            set(voter, "authorized-election-ids", json!(restriction));
+        }
+    }
     Ok(())
 }
 
@@ -3153,6 +3192,7 @@ fn map(
             &mut output_links,
             &mut schedules,
         )?;
+        twin_voter_restrictions(&mut voter_rows, &output_elections)?;
     }
     if options.ert_test_elections && ert_voters.is_empty() {
         // The ERT event is never given the official roster instead.

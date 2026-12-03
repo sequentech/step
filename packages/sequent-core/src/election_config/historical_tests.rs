@@ -7649,3 +7649,63 @@ fn a_historical_events_presentation_opens_in_the_wizard_and_survives_its_build()
         json!(login_css)
     );
 }
+
+/// meta#15602: an official voter restricted to its Post's official election
+/// keeps that Post's TEST election too, since its area holds both; a voter
+/// without a restriction stays unrestricted, and the ERT voter is unchanged.
+#[test]
+fn an_official_voters_restriction_keeps_the_test_twin_of_each_election() {
+    let (sql, _) = overseas_voter_fixture("", "");
+    let (_, election, area) = ert_overlay(&sql, json!("twin"));
+    let twin = format!("{election}:test");
+    let xlsx = voter_overlay(vec![
+        row(
+            "Voters",
+            1,
+            vec![
+                ("username", json!("v-0000")),
+                ("authorized-election-ids", json!([election.clone()])),
+            ],
+        ),
+        ert_row(
+            2,
+            vec![
+                ("area_name", json!(area)),
+                ("authorized-election-ids", json!([twin.clone()])),
+            ],
+        ),
+    ]);
+    let paired = adapt(&sql, &xlsx, &with_twins()).unwrap().workbook;
+    let voter = |rows: &[Row], username: &str| {
+        rows.iter()
+            .find(|row| row.text("username") == Some(username))
+            .unwrap()
+            .get("authorized-election-ids")
+            .cloned()
+    };
+    let official = sheet_rows(&paired, "voters");
+    assert_eq!(
+        voter(official, "v-0000"),
+        Some(json!([election.clone(), twin.clone()]))
+    );
+    assert_eq!(voter(official, "v-0001"), None);
+    assert_eq!(
+        voter(sheet_rows(&paired, "ertvoters"), "ert-th-002"),
+        Some(json!([twin.clone()]))
+    );
+
+    // Without twins the restriction is carried exactly as written.
+    let plain_xlsx = voter_overlay(vec![row(
+        "Voters",
+        1,
+        vec![
+            ("username", json!("v-0000")),
+            ("authorized-election-ids", json!([election.clone()])),
+        ],
+    )]);
+    let plain = adapt(&sql, &plain_xlsx, &preserving()).unwrap().workbook;
+    assert_eq!(
+        voter(sheet_rows(&plain, "voters"), "v-0000"),
+        Some(json!([election]))
+    );
+}
