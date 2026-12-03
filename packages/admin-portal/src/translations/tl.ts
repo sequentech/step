@@ -6325,6 +6325,16 @@ const tagalogTranslation: TranslationType = {
                 transmit: "I-transmit ang mga resulta",
                 sendTo: "Ipadala sa {{count}} destinasyon",
                 awaiting: "{{item}}: naghihintay ng mga pirma",
+                awaitingProgress: "{{item}}: awaiting signatures ({{signatures}}/{{required}})",
+                downloadSignedItem: "Download signed {{item}} PDF",
+                reportTitle: {
+                    post: "{{report}} – {{post}}",
+                    area: "{{report}} – Area {{area}}",
+                    ELECTORAL_RESULTS: "Election Results (Election Return)",
+                    ELECTORAL_RESULTS_AREA: "Election Results",
+                    INITIALIZATION_REPORT: "Initialization Report",
+                    PARTICIPATION_REPORT: "Participation Report",
+                },
                 transmission: {
                     title: "Mga Pirma",
                     description:

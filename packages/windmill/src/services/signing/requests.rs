@@ -1426,6 +1426,25 @@ pub async fn stage_executed(
         ),
     };
     let user = last_signer(hasura_transaction, request).await?;
+    let mut extra =
+        json!({ "status": request.status.to_string(), "result": request.execution_result });
+    let released = match system {
+        SystemOutcome::Info => released_document_of(request),
+        SystemOutcome::Error => None,
+    };
+    let description = match released {
+        // A held report's release: what it released, who gave the final
+        // signature and the document it stored.
+        Some(document_id) => {
+            let title = super::actions::reports::request_report_title(hasura_transaction, request)
+                .await?
+                .unwrap_or_else(|| action_title(request.action).to_owned());
+            extra["released_document_id"] = json!(document_id);
+            extra["final_signer"] = json!(user.username);
+            release_log_description(&title, &request.code, &user.username, &document_id)
+        }
+        None => description,
+    };
     stage_request_step(
         hasura_transaction,
         request,
@@ -1433,9 +1452,37 @@ pub async fn stage_executed(
         user,
         system,
         description,
-        json!({ "status": request.status.to_string(), "result": request.execution_result }),
+        extra,
     )
     .await
+}
+
+/// The document an executed report request released, if it is one.
+fn released_document_of(request: &SigningRequestRow) -> Option<String> {
+    if !matches!(
+        request.action,
+        SigningAction::GenerateElectionReturns | SigningAction::GenerateReports
+    ) {
+        return None;
+    }
+    request
+        .execution_result
+        .as_ref()?
+        .get("document_id")?
+        .as_str()
+        .map(str::to_owned)
+}
+
+/// The log description of a held report's release.
+pub fn release_log_description(
+    title: &str,
+    code: &str,
+    final_signer: &str,
+    document_id: &str,
+) -> String {
+    format!(
+        "Released the signed {title} of signing request {code} (document {document_id}); final signature by {final_signer}"
+    )
 }
 
 // Export
