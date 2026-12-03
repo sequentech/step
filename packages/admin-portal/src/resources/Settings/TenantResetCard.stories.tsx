@@ -20,6 +20,8 @@ interface Scenario {
     preview: EResetStory
     /** The admin signed in with Gold less than a minute ago. */
     gold: boolean
+    /** The signed-in admin's profile has loaded: a reset waiting for Gold is saved for them. */
+    profile?: boolean
     reauthWithGold: (url: string, forceFresh?: boolean) => Promise<void>
 }
 
@@ -77,7 +79,12 @@ const PREVIEWS: Record<EResetStory, TenantResetPreview> = {
 const meta = {
     title: "Admin/Settings/TenantResetCard",
     component: TenantResetCard,
-    args: {preview: EResetStory.READY, gold: true, reauthWithGold: fn(async () => {})},
+    args: {
+        preview: EResetStory.READY,
+        gold: true,
+        profile: true,
+        reauthWithGold: fn(async () => {}),
+    },
     argTypes: {
         preview: {control: "inline-radio", options: Object.values(EResetStory)},
         reauthWithGold: {table: {disable: true}},
@@ -90,7 +97,11 @@ const meta = {
                 }),
             })}
             roles={[IPermissions.TENANT_RESET]}
-            auth={{isGoldUser: () => args.gold, reauthWithGold: args.reauthWithGold}}
+            auth={{
+                isGoldUser: () => args.gold,
+                reauthWithGold: args.reauthWithGold,
+                userId: args.profile ? "88888888-8888-4888-8888-888888888888" : "",
+            }}
         >
             <TenantResetCard tenantId={TENANT_ID} />
         </AdminStoryProvider>
@@ -130,7 +141,9 @@ export const VerifyWithGold: Story = {
             await dialog.findByText(/Resetting asks you to verify with Gold/)
         ).toBeInTheDocument()
         await userEvent.type(dialog.getByRole("textbox", {name: "Type acme to confirm"}), "acme")
-        await userEvent.click(dialog.getByRole("button", {name: "Verify with Gold and reset"}))
+        const verify = dialog.getByRole("button", {name: "Verify with Gold and reset"})
+        await expect(verify).toBeEnabled()
+        await userEvent.click(verify)
         await waitFor(() => expect(args.reauthWithGold).toHaveBeenCalledOnce())
         await expect(args.reauthWithGold).toHaveBeenCalledWith(
             expect.stringContaining("tabId=configuration-package"),
@@ -138,6 +151,24 @@ export const VerifyWithGold: Story = {
         )
         // The confirmation waits for the Gold return; no later story may find it.
         window.sessionStorage.removeItem(PENDING_RESET_KEY)
+    },
+}
+
+export const VerifyWithGoldWaitsForProfile: Story = {
+    parameters: {widgets: ["TenantResetCardFor"]},
+    args: {gold: false, profile: false},
+    play: async ({canvasElement, args}) => {
+        const dialog = await openDialog(canvasElement, "Reset tenant…")
+        await expect(
+            await dialog.findByText(/Resetting asks you to verify with Gold/)
+        ).toBeInTheDocument()
+        await userEvent.type(dialog.getByRole("textbox", {name: "Type acme to confirm"}), "acme")
+        // Until the admin is known, a reset waiting for Gold can't be saved for them.
+        await expect(
+            dialog.getByRole("button", {name: "Verify with Gold and reset"})
+        ).toBeDisabled()
+        expect(args.reauthWithGold).not.toHaveBeenCalled()
+        expect(window.sessionStorage.getItem(PENDING_RESET_KEY)).toBeNull()
     },
 }
 
