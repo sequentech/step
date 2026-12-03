@@ -141,7 +141,7 @@ services:
 
   graphql-engine:
     profiles: ["full", "base"]
-    image: hasura/graphql-engine:v2.33.1.cli-migrations-v3
+    image: hasura/graphql-engine:v2.51.9.cli-migrations-v3
     platform: linux/amd64
     container_name: hasura
     ports:
@@ -182,7 +182,7 @@ services:
   data-connector-agent:
     profiles: ["full", "base"]
     container_name: data-connector-agent
-    image: hasura/graphql-data-connector:v2.31.0
+    image: hasura/graphql-data-connector:v2.51.9
     platform: linux/amd64
     restart: always
     ports:
