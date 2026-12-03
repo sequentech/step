@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
+import {useHeldReportTitles} from "@/resources/Reports/heldReportRequests"
 import React, {useContext, useId, useState} from "react"
 import {useTranslation} from "react-i18next"
 import {
@@ -72,6 +73,8 @@ const WaitingList: React.FC<{
     const {timeZone} = useSigningEventInfo(electionEventId)
     const format = useSigningFormat(timeZone)
     const {postName, countryName} = useScopeNames(electionEventId, true)
+    // A held report's request says which report it holds.
+    const heldTitle = useHeldReportTitles(electionEventId)
     const [open, setOpen] = useState(false)
     const titleId = useId()
 
@@ -81,6 +84,7 @@ const WaitingList: React.FC<{
         request.approvals.some((approval) => approval.user_id === userId)
     const toSign = shown.filter((request) => !signedByMe(request)).length
     const title = (request: IWaitingSigningRequest) =>
+        heldTitle(request.id) ??
         [
             t(`signing.actions.${request.action}.short`),
             request.election_id ? postName(request.election_id) : null,

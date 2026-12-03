@@ -350,6 +350,142 @@ fn a_passport_matches_a_voter_without_a_middle_name() {
 }
 
 #[test]
+fn a_passport_with_the_middle_name_tells_apart_voters_who_differ_in_it() {
+    // An issuer that writes every given name in the machine-readable zone
+    // gives the middle name: only the voter who has it matches.
+    let voters = vec![
+        registry_voter("a", &[]),
+        registry_voter("b", &[("middleName", "Reyes")]),
+        registry_voter("c", &[("middleName", "")]),
+    ];
+    let (result, decision) = verify_passport(voters, "JUAN CARLOS SANTOS");
+
+    assert_eq!(result.application_status, ApplicationStatus::ACCEPTED);
+    assert_eq!(result.user_id.as_deref(), Some("a"));
+    assert_eq!(decision.accepted_candidates, 1);
+}
+
+#[test]
+fn a_passport_without_the_middle_name_cannot_tell_a_voter_without_one_apart() {
+    // The registry voter without a middle name and the one with it both
+    // match given names that leave it out.
+    let voters = vec![
+        registry_voter("a", &[]),
+        registry_voter("c", &[("middleName", "")]),
+    ];
+    let (result, decision) = verify_passport(voters, "JUAN CARLOS");
+
+    assert_eq!(result.application_status, ApplicationStatus::PENDING);
+    assert_eq!(result.user_id, None);
+    assert_eq!(decision.accepted_candidates, 2);
+}
+
+#[test]
+fn a_passport_matches_multi_word_first_and_middle_names() {
+    let voter = || {
+        registry_voter(
+            "a",
+            &[("firstName", "Maria Cristina"), ("middleName", "Dela Paz")],
+        )
+    };
+    for given_names in ["MARIA CRISTINA", "MARIA CRISTINA DELA PAZ"] {
+        let (result, _) = verify_passport(vec![voter()], given_names);
+        assert_eq!(
+            result.application_status,
+            ApplicationStatus::ACCEPTED,
+            "{given_names}"
+        );
+    }
+    // Part of either name isn't the voter's.
+    for given_names in ["MARIA", "MARIA CRISTINA DELA", "CRISTINA DELA PAZ"] {
+        let (result, _) = verify_passport(vec![voter()], given_names);
+        assert_ne!(
+            result.application_status,
+            ApplicationStatus::ACCEPTED,
+            "{given_names}"
+        );
+    }
+}
+
+fn updates(data: serde_json::Value, update_attributes: &str) -> HashMap<String, Vec<String>> {
+    let attributes: Vec<String> = update_attributes.split(',').map(str::to_string).collect();
+    voter_updates(data.as_object().unwrap(), &attributes)
+}
+
+#[test]
+fn approving_a_passport_keeps_the_registry_first_and_middle_names() {
+    // The passport gives the given names of its machine-readable zone, with
+    // or without the middle name: the voter keeps the registry's.
+    for given_names in ["JUAN CARLOS", "JUAN CARLOS SANTOS"] {
+        let written = updates(
+            json!({
+                "firstName": given_names,
+                "middleName": "",
+                "lastName": "DELA CRUZ",
+                "email": "voter@example.com",
+                ID_CARD_TYPE_FIELD: "philippinePassport",
+            }),
+            "firstName,middleName,lastName,email",
+        );
+        assert_eq!(written.get("firstName"), None);
+        assert_eq!(written.get("middleName"), None);
+        assert_eq!(
+            written.get("lastName"),
+            Some(&vec!["DELA CRUZ".to_string()])
+        );
+        assert_eq!(
+            written.get("email"),
+            Some(&vec!["voter@example.com".to_string()])
+        );
+    }
+}
+
+#[test]
+fn approving_an_enrollment_never_blanks_the_registry_middle_name() {
+    let written = updates(
+        json!({"firstName": "Juan Carlos", "middleName": " ", ID_CARD_TYPE_FIELD: "philSysID"}),
+        "firstName,middleName",
+    );
+    assert_eq!(written.get("middleName"), None);
+    assert_eq!(
+        written.get("firstName"),
+        Some(&vec!["Juan Carlos".to_string()])
+    );
+    // A middle name the document gives apart is written as before.
+    let written = updates(
+        json!({"middleName": "Santos", ID_CARD_TYPE_FIELD: "philSysID"}),
+        "middleName",
+    );
+    assert_eq!(written.get("middleName"), Some(&vec!["Santos".to_string()]));
+}
+
+#[test]
+fn the_default_enrollment_flow_never_writes_the_names() {
+    // The enrollment flows' `update-attributes` leave the names out, so the
+    // registry voter keeps them whatever the document read.
+    let written = updates(
+        json!({
+            "firstName": "JUAN CARLOS",
+            "middleName": "",
+            "lastName": "DELA CRUZ",
+            ID_CARD_TYPE_FIELD: "philippinePassport",
+            "sequent.read-only.id-card-number": "P1234567A",
+        }),
+        "sequent.read-only.id-card-number-validated,email,sequent.read-only.mobile-number,\
+         sequent.read-only.id-card-number,sequent.read-only.id-card-type",
+    );
+    let mut keys: Vec<&String> = written.keys().collect();
+    keys.sort();
+    assert_eq!(
+        keys,
+        [
+            "sequent.read-only.id-card-number",
+            "sequent.read-only.id-card-type"
+        ]
+    );
+}
+
+#[test]
 fn the_lookup_of_a_passport_does_not_search_an_empty_middle_name() {
     let filter = get_filter_from_applicant_data(
         "tenant".to_string(),

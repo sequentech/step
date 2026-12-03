@@ -52,7 +52,8 @@ use crate::postgres::signing::{
     lock_signing_request, SigningApprovalRow, SigningRequestRow,
 };
 use crate::postgres::signing_actions::{
-    insert_signed_action_task, set_signed_action_task_status, set_signing_effect_result,
+    annotate_signed_action_task, insert_signed_action_task, set_signed_action_task_status,
+    set_signing_effect_result,
 };
 use crate::services::consolidation::signed_transmission_package::StoredPackages;
 use crate::services::signing::pdf::S3RevisionStore;
@@ -251,6 +252,27 @@ impl SignedActionDispatcher for CeleryDispatcher {
     }
 }
 
+/// The task name of a held report's release.
+pub fn release_task_name(title: &str) -> String {
+    format!("Release signed {title}")
+}
+
+/// What the task of an executed report request adds to its annotations:
+/// the released document, which the task offers to download.
+pub fn released_task_annotations(action: SigningAction, result: &Value) -> Option<Value> {
+    if !matches!(
+        action,
+        SigningAction::GenerateElectionReturns | SigningAction::GenerateReports
+    ) {
+        return None;
+    }
+    let document_id = result.get("document_id").filter(|id| id.is_string())?;
+    Some(json!({
+        "document_id": document_id,
+        "protected": result.get("protected").cloned().unwrap_or(Value::Bool(false)),
+    }))
+}
+
 /// The executor of an action that reaches outside the database: it records
 /// the task in the approve transaction and leaves the effect to it.
 pub struct DispatchedExecutor {
@@ -276,6 +298,11 @@ impl SigningExecutor for DispatchedExecutor {
         request: &SigningRequestRow,
         _approvals: &[SigningApprovalRow],
     ) -> Result<ExecutionOutcome> {
+        // A held report's release is named for what it releases, so it is
+        // never released silently.
+        let name = reports::request_report_title(hasura_transaction, request)
+            .await?
+            .map(|title| release_task_name(&title));
         let task_execution_id = insert_signed_action_task(
             hasura_transaction,
             request.tenant_id,
@@ -286,6 +313,7 @@ impl SigningExecutor for DispatchedExecutor {
                 "action": request.action,
                 "code": request.code,
             }),
+            name.as_deref(),
         )
         .await?;
         Ok(ExecutionOutcome::Dispatched {
@@ -746,6 +774,11 @@ pub async fn run_claimed(
         )
         .await?;
     }
+    // The task of a released report downloads what it released.
+    if let Some(annotations) = released_task_annotations(request.action, &result) {
+        annotate_signed_action_task(&transaction, tenant_id, task_execution_id, &annotations)
+            .await?;
+    }
     set_signed_action_task_status(
         &transaction,
         tenant_id,
@@ -828,3 +861,36 @@ pub async fn run_dispatched(
 #[cfg(test)]
 #[path = "actions_tests.rs"]
 mod actions_tests;
+
+#[cfg(test)]
+mod release_task_tests {
+    use super::{release_task_name, released_task_annotations};
+    use sequent_core::signing::SigningAction;
+    use serde_json::json;
+
+    #[test]
+    fn a_released_report_s_task_downloads_it() {
+        assert_eq!(
+            release_task_name("Election Results (Election Return) – BANGKOK PCG"),
+            "Release signed Election Results (Election Return) – BANGKOK PCG"
+        );
+        let result = json!({"document_id": "4f1c", "protected": true, "sha256": "ab"});
+        assert_eq!(
+            released_task_annotations(SigningAction::GenerateElectionReturns, &result),
+            Some(json!({"document_id": "4f1c", "protected": true}))
+        );
+        assert_eq!(
+            released_task_annotations(SigningAction::GenerateReports, &json!({"document_id": "d"})),
+            Some(json!({"document_id": "d", "protected": false}))
+        );
+        // Another action's result, or none released: nothing to download.
+        assert_eq!(
+            released_task_annotations(SigningAction::OpenVoting, &result),
+            None
+        );
+        assert_eq!(
+            released_task_annotations(SigningAction::GenerateReports, &json!({})),
+            None
+        );
+    }
+}

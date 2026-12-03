@@ -1369,6 +1369,99 @@ pub struct HeldReportRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transmission_package: Option<Value>,
     pub status: sequent_core::signing::SigningRequestStatus,
+    /// Signatures given so far, of `required`.
+    pub signatures: i64,
+    pub required: i32,
+    /// The document its release stored, once released: an executed
+    /// request keeps its download.
+    pub released_document_id: Option<Uuid>,
+    pub released_name: Option<String>,
+    pub released_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// The English name of a report type, as its held request and task name it.
+fn report_type_title(report_type: &str, of_country: bool) -> String {
+    match report_type {
+        "ELECTORAL_RESULTS" if of_country => "Election Results".into(),
+        "ELECTORAL_RESULTS" => "Election Results (Election Return)".into(),
+        "INITIALIZATION_REPORT" => "Initialization Report".into(),
+        "PARTICIPATION_REPORT" => "Participation Report".into(),
+        other => other
+            .split('_')
+            .filter(|word| !word.is_empty())
+            .map(|word| {
+                let lower = word.to_lowercase();
+                let mut chars = lower.chars();
+                match chars.next() {
+                    Some(first) => first.to_uppercase().chain(chars).collect::<String>(),
+                    None => String::new(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
+    }
+}
+
+/// What a held report is, in English: "Election Results (Election Return)
+/// – BANGKOK PCG" for a Post's, "Election Results – Area BANGKOK PE" for a
+/// country's. The portal names it the same way in its own language.
+pub fn held_report_title(report_type: &str, post: Option<&str>, area: Option<&str>) -> String {
+    match (area, post) {
+        (Some(area), _) => format!("{} – Area {area}", report_type_title(report_type, true)),
+        (None, Some(post)) => format!("{} – {post}", report_type_title(report_type, false)),
+        (None, None) => report_type_title(report_type, false),
+    }
+}
+
+/// [`held_report_title`] of a report request: `None` for another action, or
+/// a request that holds no report.
+#[instrument(skip_all, fields(request_id = %request.id), err)]
+pub async fn request_report_title(
+    hasura_transaction: &Transaction<'_>,
+    request: &SigningRequestRow,
+) -> Result<Option<String>> {
+    if !matches!(
+        request.action,
+        SigningAction::GenerateElectionReturns | SigningAction::GenerateReports
+    ) {
+        return Ok(None);
+    }
+    let row = hasura_transaction
+        .query_opt(
+            "SELECT COALESCE(release.report_type,
+                     request.canonical_payload::jsonb #>> '{subject,report_type}') AS report_type,
+                 post.presentation #>> '{i18n,en,name}' AS post_name,
+                 country.name AS area_name
+             FROM sequent_backend.signing_request request
+             LEFT JOIN sequent_backend.signing_report_release release
+                 ON release.request_id = request.id AND release.tenant_id = request.tenant_id
+                 AND release.election_event_id = request.election_event_id
+             LEFT JOIN sequent_backend.election post
+                 ON post.id = request.election_id AND post.tenant_id = request.tenant_id
+                 AND post.election_event_id = request.election_event_id
+             LEFT JOIN sequent_backend.area country
+                 ON country.id = request.area_id AND country.tenant_id = request.tenant_id
+                 AND country.election_event_id = request.election_event_id
+             WHERE request.tenant_id = $1 AND request.election_event_id = $2
+                 AND request.id = $3",
+            &[&request.tenant_id, &request.election_event_id, &request.id],
+        )
+        .await
+        .context("Error reading the held report's name")?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let Some(report_type) = row.try_get::<_, Option<String>>("report_type")? else {
+        return Ok(None);
+    };
+    let named = |name: Option<String>| name.filter(|name| !name.trim().is_empty());
+    let post = named(row.try_get("post_name")?);
+    let area = named(row.try_get("area_name")?);
+    Ok(Some(held_report_title(
+        &report_type,
+        post.as_deref(),
+        area.as_deref(),
+    )))
 }
 
 /// Permissions that can discover report requests, still limited to the
@@ -1407,7 +1500,14 @@ pub async fn held_report_requests(
              execution.tally_session_id AS held_tally_session_id,
              execution.annotations AS held_tally_annotations,
              CASE WHEN release.area_id IS NULL THEN post_result.documents::jsonb->>'json'
-                 ELSE country_result.documents::jsonb->>'json' END AS held_results_document_id
+                 ELSE country_result.documents::jsonb->>'json' END AS held_results_document_id,
+             release.released_document_id AS held_released_document_id,
+             release.released_name AS held_released_name,
+             release.released_at AS held_released_at,
+             (SELECT count(*) FROM sequent_backend.signing_approval approval
+                 WHERE approval.tenant_id = request.tenant_id
+                     AND approval.election_event_id = request.election_event_id
+                     AND approval.request_id = request.id) AS held_signatures
          FROM sequent_backend.signing_request request
          JOIN sequent_backend.signing_report_release release ON release.request_id = request.id
              AND release.tenant_id = request.tenant_id
@@ -1489,6 +1589,11 @@ pub async fn held_report_requests(
             results_document_id: row.try_get("held_results_document_id")?,
             transmission_package,
             status: request.status,
+            signatures: row.try_get("held_signatures")?,
+            required: request.required,
+            released_document_id: row.try_get("held_released_document_id")?,
+            released_name: row.try_get("held_released_name")?,
+            released_at: row.try_get("held_released_at")?,
         });
     }
     Ok(found)
@@ -1575,4 +1680,29 @@ pub async fn sweep_held_mails(
         }
     }
     Ok(mailed)
+}
+
+#[cfg(test)]
+mod held_report_title_tests {
+    use super::held_report_title;
+
+    #[test]
+    fn names_the_post_s_and_the_country_s_return() {
+        assert_eq!(
+            held_report_title("ELECTORAL_RESULTS", Some("BANGKOK PCG"), None),
+            "Election Results (Election Return) – BANGKOK PCG"
+        );
+        assert_eq!(
+            held_report_title("ELECTORAL_RESULTS", Some("BANGKOK PCG"), Some("BANGKOK PE")),
+            "Election Results – Area BANGKOK PE"
+        );
+        assert_eq!(
+            held_report_title("INITIALIZATION_REPORT", Some("Post"), None),
+            "Initialization Report – Post"
+        );
+        assert_eq!(
+            held_report_title("BALLOT_IMAGES", None, None),
+            "Ballot Images"
+        );
+    }
 }

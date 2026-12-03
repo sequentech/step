@@ -4,7 +4,9 @@
 package sequent.keycloak.voter_enrollment;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
@@ -22,5 +24,16 @@ class GivenNamesTest {
     assertEquals("JUAN CARLOS SANTOS", LookupAndUpdateUser.givenNames("JUAN CARLOS SANTOS", " "));
     assertEquals("Santos", LookupAndUpdateUser.givenNames(null, "Santos"));
     assertNull(LookupAndUpdateUser.givenNames(null, ""));
+  }
+
+  /** The passport's given names never replace the registry voter's first and middle names. */
+  @Test
+  void enrollingWithAPassportKeepsTheRegistryNames() {
+    assertTrue(LookupAndUpdateUser.keepsRegistryName("firstName", "philippinePassport"));
+    assertTrue(LookupAndUpdateUser.keepsRegistryName("middleName", "philippinePassport"));
+    assertFalse(LookupAndUpdateUser.keepsRegistryName("lastName", "philippinePassport"));
+    assertFalse(LookupAndUpdateUser.keepsRegistryName("email", "philippinePassport"));
+    assertFalse(LookupAndUpdateUser.keepsRegistryName("middleName", "philSysID"));
+    assertFalse(LookupAndUpdateUser.keepsRegistryName("middleName", null));
   }
 }

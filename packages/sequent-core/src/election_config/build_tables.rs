@@ -908,8 +908,6 @@ impl Builder<'_> {
         self.check_csv_headers(&columns, "Admin Users");
 
         let mut rows: Vec<Vec<String>> = Vec::new();
-        // A Post's administrators see its TEST elections too (meta#15602).
-        let grants = self.test_label_grants();
 
         for row in &sheet.rows {
             if row.get("username").is_none() {
@@ -920,24 +918,10 @@ impl Builder<'_> {
                 );
                 continue;
             }
-            let labels = super::realm::admin_labels(
-                row.get("permission_labels"),
-                &grants,
-            );
             rows.push(
                 columns
                     .iter()
                     .map(|header| match row.get(header) {
-                        _ if header == "permission_labels"
-                            && labels.is_some() =>
-                        {
-                            labels
-                                .iter()
-                                .flatten()
-                                .cloned()
-                                .collect::<Vec<_>>()
-                                .join(MULTI_VALUE_SEPARATOR)
-                        }
                         // permission_labels arrives "||"-separated and leaves
                         // "|"-separated, like every multi-valued attribute.
                         Some(Value::Array(_)) => join_multi(row.get(header)),

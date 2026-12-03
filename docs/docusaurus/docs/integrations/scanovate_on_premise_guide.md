@@ -1028,7 +1028,51 @@ joined with the middle name (see
 A voter with a middle name in the registry is matched by either form, and given
 names with another middle name aren't. The middle name itself isn't checked
 when the passport leaves it out: registry voters who differ only in it both
-match, and the enrollment goes to manual review.
+match, and the enrollment goes to manual review. Approving the enrollment,
+automatically or by hand, never writes a passport's given names over the
+voter's first and middle names, nor a blank name over the registry's: the voter
+keeps the registry's middle name.
+
+The `passport` type returns only these MRZ fields: `document_type`,
+`document_number`, `issuing_country_code`, `nationality_code`,
+`last_name_english`, `first_name_english`, `date_of_birth`, `date_of_expiry`,
+`gender`, `personal_number`, `mrz_type` and `mrz_text`, the field names of its
+`passport` type in OCR's `locales` file. None of them is read from the visual
+zone. To check what a given passport returns without showing anyone's data,
+compare the field names, not the values, of a result: see
+[Checking a passport's fields](#checking-a-passports-fields).
+
+#### Checking a passport's fields
+
+Keycloak logs what each reading holds without any value: the sorted names of
+the fields and the number of words of each name, e.g. `capture: ocr fields of
+<case id>: [date_of_birth, ..., first_name_english=2w, last_name_english=2w,
+...]`. To check a passport, such as whether a Philippine passport gives a
+middle name:
+
+1. Enroll with it in the voting portal, choosing the passport as the document,
+   up to Keycloak's **Confirm your details** page (`scanovate-confirmation`)
+   after the capture. That page shows the first name Keycloak stored: the
+   given names of the MRZ.
+2. On the server, print only the summary lines of the last 30 minutes. They
+   hold no name, number or date:
+
+   ```bash
+   k3s kubectl -n step-infra logs -l app=keycloak --since=30m --tail=-1 \
+     | grep -oE 'capture: ocr fields of [^ ]+: \[[^]]*\]'
+   ```
+
+   In the dev container: `docker compose logs keycloak | grep -oE 'capture:
+   ocr fields of [^ ]+: \[[^]]*\]'`.
+3. A middle name field, or a visual zone field, would appear as a name
+   besides the twelve above. If `first_name_english` has more words than the
+   holder's given names on the passport's photo page, the MRZ also carries the
+   middle name.
+4. Finish or abandon the enrollment, then check in the admin portal, in the
+   election event's **Voters**, that the voter still has the registry's
+   middle name, and in **Approvals**, that the enrollment was approved or sent
+   to review as [Approvals](../02-election_managers/02-reference/02-election-event/14-election_management_election-event_approvals.md#what-we-compare)
+   says.
 
 The service reads the MRZ in the OCR-B typeface. With the `passport` type,
 `template_matching_valid` and `document_in_frame_valid` are always `true`: they

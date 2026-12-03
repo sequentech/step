@@ -399,3 +399,60 @@ fn registered_voters_without_a_cast_timestamp_still_render_in_the_voter_report()
         rendered.as_ref().err()
     );
 }
+
+/// The candidates print in three columns (sequentech/meta#15620): one small
+/// table per contest, headed by its name and a plain VOTES cell, inside
+/// `.candidate-columns`. An initialization report carries no ballots-counted
+/// total, which prints 0 rather than format_u64's "-".
+#[test]
+fn candidates_print_one_table_per_contest_in_the_column_block() {
+    let template = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.devcontainer/minio/public-assets/initialization_report_user.hbs"),
+    )
+    .unwrap();
+    let opening = instant_of("2028-04-09T00:00", post_zone(&DUBAI_POST));
+    let close = instant_of("2028-05-08T19:00", DUBAI_POST.primary);
+    let mut data = variables(&DUBAI_POST, &opening, &close);
+    let contest = |name: &str, candidates: &[&str]| {
+        json!({
+            "contest_result": {
+                "contest": {"name": name},
+                "candidate_result": candidates
+                    .iter()
+                    .map(|candidate| json!({"candidate": {"name": candidate}, "total_count": 0}))
+                    .collect::<Vec<_>>(),
+            },
+        })
+    };
+    let mut first = data["reports"][0].as_object().unwrap().clone();
+    first.extend(contest("Senator", &["Ana", "Ben"]).as_object().unwrap().clone());
+    data.insert(
+        "reports".into(),
+        json!([first, contest("Party-list", &["Uno", "Dos", "Tres"])]),
+    );
+    let rendered = render_template_text(&template, data.clone()).unwrap();
+    let text = rendered.split_whitespace().collect::<Vec<_>>().join(" ");
+
+    let columns = &rendered[rendered.find(r#"<div class="candidate-columns">"#).unwrap()..];
+    assert_eq!(columns.matches(r#"<table class="candidates">"#).count(), 2);
+    assert_eq!(columns.matches(r#"<td class="votes">VOTES</td>"#).count(), 2);
+    assert!(text.contains(r#"<td class="name">Senator</td>"#), "{text}");
+    assert!(text.contains(r#"<td class="name">Tres</td>"#), "{text}");
+    assert!(!text.contains("VOTES GARNERED"), "{text}");
+    assert!(
+        text.contains(r#"<strong>Number of Ballots Counted:</strong> </td> <td class="value"> 0 </td>"#),
+        "{text}"
+    );
+
+    data["reports"][0]["contest_result"]["total_votes"] = json!(1234);
+    let text = render_template_text(&template, data)
+        .unwrap()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        text.contains(r#"<td class="value"> 1,234 </td>"#),
+        "{text}"
+    );
+}
