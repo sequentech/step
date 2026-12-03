@@ -406,12 +406,10 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
             : []
     const closest = useMemo(
         () => rank(closestLookup.data),
-        // eslint-disable-next-line react-hooks/exhaustive-deps
         [task, closestLookup.data, comparedFields, unsetAttributes]
     )
     const candidates = useMemo(
         () => (lookedUp ? rank(searchLookup.data) : closest),
-        // eslint-disable-next-line react-hooks/exhaustive-deps
         [lookedUp, searchLookup.data, closest]
     )
     // What the registry says now, against what the rules saw when they decided.
@@ -1117,14 +1115,21 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
                                         {edit && editSeconds !== null && (
                                             <>
                                                 {" "}
-                                                {t("approvalsScreen.review.registryChanged.editedBy", {
-                                                    user:
-                                                        edit.username ||
-                                                        t("approvalsScreen.review.registryChanged.someone"),
-                                                    date: formatDate(
-                                                        new Date(editSeconds * 1000).toISOString()
-                                                    ),
-                                                })}
+                                                {t(
+                                                    "approvalsScreen.review.registryChanged.editedBy",
+                                                    {
+                                                        user:
+                                                            edit.username ||
+                                                            t(
+                                                                "approvalsScreen.review.registryChanged.someone"
+                                                            ),
+                                                        date: formatDate(
+                                                            new Date(
+                                                                editSeconds * 1000
+                                                            ).toISOString()
+                                                        ),
+                                                    }
+                                                )}
                                             </>
                                         )}
                                         <Box
@@ -1153,13 +1158,17 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
                                                     to={voterEditsLogTarget(electionEventId)}
                                                     color="inherit"
                                                 >
-                                                    {t("approvalsScreen.review.registryChanged.openLog")}
+                                                    {t(
+                                                        "approvalsScreen.review.registryChanged.openLog"
+                                                    )}
                                                 </Link>
                                             )}
                                         </Box>
                                         <Box sx={{marginTop: "8px"}}>
                                             <Muted>
-                                                {t("approvalsScreen.review.registryChanged.recheck")}
+                                                {t(
+                                                    "approvalsScreen.review.registryChanged.recheck"
+                                                )}
                                             </Muted>
                                         </Box>
                                     </div>
@@ -1168,23 +1177,23 @@ export const ViewApproval: React.FC<ViewApprovalProps> = ({
                             <Box component="h4" sx={{margin: "0 0 8px", fontSize: "15px"}}>
                                 {t("approvalsScreen.review.registryNow")}
                             </Box>
-                        <ApprovalVoterStep
-                            application={task}
-                            enrolledBecause={enrolledBecause}
-                            candidates={candidates}
-                            comparedFields={comparedFields}
-                            fieldLabel={fieldLabel}
-                            chosen={chosen}
-                            onChoose={(value) => {
-                                setChosen(value)
-                                setVerdict(null)
-                            }}
-                            search={search}
-                            onSearch={setSearch}
-                            loading={lookup.isLoading}
-                            failed={lookup.isError}
-                            jointNames={namesTogether}
-                        />
+                            <ApprovalVoterStep
+                                application={task}
+                                enrolledBecause={enrolledBecause}
+                                candidates={candidates}
+                                comparedFields={comparedFields}
+                                fieldLabel={fieldLabel}
+                                chosen={chosen}
+                                onChoose={(value) => {
+                                    setChosen(value)
+                                    setVerdict(null)
+                                }}
+                                search={search}
+                                onSearch={setSearch}
+                                loading={lookup.isLoading}
+                                failed={lookup.isError}
+                                jointNames={namesTogether}
+                            />
                         </>
                     )}
                     {section("decide", "", decideStep)}

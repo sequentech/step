@@ -4584,7 +4584,8 @@ const frenchTranslation: TranslationType = {
                 registryNow: "Registre actuel",
                 alreadyEnrolledBy: "Déjà inscrit · {{source}}",
                 sameWithoutMiddle: "Identique (pas de deuxième prénom sur le passeport)",
-                passportFirstName: "Le passeport n'a pas de deuxième prénom ; la comparaison porte donc sur le prénom seul : {{enrollment}} = {{registry}} (deuxième prénom {{middle}} non vérifié).",
+                passportFirstName:
+                    "Le passeport n'a pas de deuxième prénom ; la comparaison porte donc sur le prénom seul : {{enrollment}} = {{registry}} (deuxième prénom {{middle}} non vérifié).",
                 postWithArea: "{{post}} (zone {{area}})",
                 recorded: {
                     title: "À l'inscription ({{date}})",
@@ -4593,15 +4594,20 @@ const frenchTranslation: TranslationType = {
                 },
                 registryChanged: {
                     title: "Le registre a changé après la décision sur cette inscription",
-                    NOW_MATCHES: "{{voter}} a maintenant toutes les données comparées de cette inscription.",
-                    NO_LONGER_MATCHES: "{{voter}} n'a plus toutes les données comparées de cette inscription.",
-                    NO_LONGER_MATCHES_unknown: "Aucun électeur du registre n'a plus toutes les données comparées de cette inscription.",
-                    ENROLLED_CHANGED: "Le fait que {{voter}} soit déjà inscrit a changé depuis la décision des règles.",
+                    NOW_MATCHES:
+                        "{{voter}} a maintenant toutes les données comparées de cette inscription.",
+                    NO_LONGER_MATCHES:
+                        "{{voter}} n'a plus toutes les données comparées de cette inscription.",
+                    NO_LONGER_MATCHES_unknown:
+                        "Aucun électeur du registre n'a plus toutes les données comparées de cette inscription.",
+                    ENROLLED_CHANGED:
+                        "Le fait que {{voter}} soit déjà inscrit a changé depuis la décision des règles.",
                     nowEnrolled: "Il est maintenant déjà inscrit.",
                     editedBy: "Modifié pour la dernière fois par {{user}} le {{date}}.",
                     someone: "un administrateur",
                     openLog: "Voir les modifications d'électeurs dans les Journaux",
-                    recheck: "La décision ci-dessus a utilisé le registre tel qu'il était alors ; approuver ou rejeter maintenant utilise le registre tel qu'il est.",
+                    recheck:
+                        "La décision ci-dessus a utilisé le registre tel qu'il était alors ; approuver ou rejeter maintenant utilise le registre tel qu'il est.",
                 },
                 enrolledBy: {
                     attributes_one: "{{attributes}} renseigné",
@@ -4617,8 +4623,10 @@ const frenchTranslation: TranslationType = {
                 ruleLast: "Dernière règle de la version {{version}} de la matrice",
                 seeRule: "Voir la règle",
                 why: {
-                    policyNoVoter: "Les règles l'ont rejetée (aucun électeur correspondant). La politique de cet événement envoie ces inscriptions à une personne.",
-                    policyRejected: "Les règles l'ont rejetée ({{reason}}). La politique de cet événement l'envoie à une personne.",
+                    policyNoVoter:
+                        "Les règles l'ont rejetée (aucun électeur correspondant). La politique de cet événement envoie ces inscriptions à une personne.",
+                    policyRejected:
+                        "Les règles l'ont rejetée ({{reason}}). La politique de cet événement l'envoie à une personne.",
                     typedByHand:
                         "L'électeur a saisi ses données à la main au lieu de scanner une pièce d'identité. Ces inscriptions ne sont jamais approuvées automatiquement : un agent confirme d'abord son identité.",
                     differs_one:
@@ -4631,7 +4639,8 @@ const frenchTranslation: TranslationType = {
                         "{{count}} données ne correspondent pas au registre : {{fields}}. Les règles d'approbation demandent qu'une personne examine cette inscription.",
                     difference:
                         "pour {{field}}, l'inscription indique “{{enrollment}}” et le registre indique “{{registry}}”",
-                    noVoter: "Aucun électeur du registre n'avait ces données lorsque cette inscription a été décidée.",
+                    noVoter:
+                        "Aucun électeur du registre n'avait ces données lorsque cette inscription a été décidée.",
                     severalVoters:
                         "Plusieurs électeurs du registre correspondent à cette inscription. Une personne choisit le bon.",
                     pending:
@@ -4747,8 +4756,10 @@ const frenchTranslation: TranslationType = {
                 noVoterPolicy: {
                     title: "Quand aucun électeur du registre ne correspond",
                     REJECT: "L'inscription est rejetée automatiquement.",
-                    PENDING_APPROVAL: "L'inscription attend dans Approbations qu'une personne décide, même si les règles la rejettent.",
-                    unknown: "Aucune inscription n'a encore indiqué la politique de cet événement. Les paramètres du parcours d'inscription la déterminent.",
+                    PENDING_APPROVAL:
+                        "L'inscription attend dans Approbations qu'une personne décide, même si les règles la rejettent.",
+                    unknown:
+                        "Aucune inscription n'a encore indiqué la politique de cet événement. Les paramètres du parcours d'inscription la déterminent.",
                     source: "D'après la dernière inscription, {{date}}.",
                 },
                 button: "Matrice d'approbation",
@@ -4802,7 +4813,8 @@ const frenchTranslation: TranslationType = {
                 example: {
                     asRecorded: "tel qu'enregistré à l'inscription",
                     asEdited: "dans votre exemple",
-                    policyOverride: "Les règles l'ont rejetée ; la politique de cet événement envoie à une personne les inscriptions sans électeur correspondant.",
+                    policyOverride:
+                        "Les règles l'ont rejetée ; la politique de cet événement envoie à une personne les inscriptions sans électeur correspondant.",
                     stateSample: "Inscription type",
                     sampleText:
                         "Un électeur vérifié du registre, pas encore inscrit, dont les données comparées sont toutes identiques.",

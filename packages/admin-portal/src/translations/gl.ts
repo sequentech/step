@@ -4541,7 +4541,8 @@ const galegoTranslation: TranslationType = {
                 registryNow: "Rexistro agora",
                 alreadyEnrolledBy: "Xa inscrito · {{source}}",
                 sameWithoutMiddle: "Igual (o pasaporte non ten segundo nome)",
-                passportFirstName: "O pasaporte non ten segundo nome, así que se compara só co nome: {{enrollment}} = {{registry}} (o segundo nome {{middle}} non se comproba).",
+                passportFirstName:
+                    "O pasaporte non ten segundo nome, así que se compara só co nome: {{enrollment}} = {{registry}} (o segundo nome {{middle}} non se comproba).",
                 postWithArea: "{{post}} (área {{area}})",
                 recorded: {
                     title: "Ao inscribirse ({{date}})",
@@ -4551,14 +4552,18 @@ const galegoTranslation: TranslationType = {
                 registryChanged: {
                     title: "O rexistro cambiou despois de decidirse esta inscrición",
                     NOW_MATCHES: "{{voter}} ten agora todos os datos comparados desta inscrición.",
-                    NO_LONGER_MATCHES: "{{voter}} xa non ten todos os datos comparados desta inscrición.",
-                    NO_LONGER_MATCHES_unknown: "Ningún votante do rexistro ten xa todos os datos comparados desta inscrición.",
-                    ENROLLED_CHANGED: "Se {{voter}} xa está inscrito cambiou desde que decidiron as regras.",
+                    NO_LONGER_MATCHES:
+                        "{{voter}} xa non ten todos os datos comparados desta inscrición.",
+                    NO_LONGER_MATCHES_unknown:
+                        "Ningún votante do rexistro ten xa todos os datos comparados desta inscrición.",
+                    ENROLLED_CHANGED:
+                        "Se {{voter}} xa está inscrito cambiou desde que decidiron as regras.",
                     nowEnrolled: "Agora xa está inscrito.",
                     editedBy: "Editado por última vez por {{user}} o {{date}}.",
                     someone: "un administrador",
                     openLog: "Ver edicións de votantes en Rexistros",
-                    recheck: "A decisión de enriba usou o rexistro tal como era entón; aprobar ou rexeitar agora usa o rexistro tal como é.",
+                    recheck:
+                        "A decisión de enriba usou o rexistro tal como era entón; aprobar ou rexeitar agora usa o rexistro tal como é.",
                 },
                 enrolledBy: {
                     attributes_one: "{{attributes}} establecido",
@@ -4574,8 +4579,10 @@ const galegoTranslation: TranslationType = {
                 ruleLast: "Última regra da versión {{version}} da matriz",
                 seeRule: "Ver a regra",
                 why: {
-                    policyNoVoter: "As regras rexeitárona (ningún votante coincide). A política deste evento envía esas inscricións a unha persoa.",
-                    policyRejected: "As regras rexeitárona ({{reason}}). A política deste evento envíaa a unha persoa.",
+                    policyNoVoter:
+                        "As regras rexeitárona (ningún votante coincide). A política deste evento envía esas inscricións a unha persoa.",
+                    policyRejected:
+                        "As regras rexeitárona ({{reason}}). A política deste evento envíaa a unha persoa.",
                     typedByHand:
                         "O votante escribiu os seus datos á man en lugar de escanear un documento de identidade. Estas inscricións nunca se aproban automaticamente: antes, un funcionario confirma quen é.",
                     differs_one:
@@ -4588,7 +4595,8 @@ const galegoTranslation: TranslationType = {
                         "{{count}} datos non coinciden co rexistro: {{fields}}. As regras de aprobación piden que unha persoa revise esta inscrición.",
                     difference:
                         "en {{field}}, a inscrición di “{{enrollment}}” e o rexistro di “{{registry}}”",
-                    noVoter: "Ningún votante do rexistro tiña estes datos cando se decidiu esta inscrición.",
+                    noVoter:
+                        "Ningún votante do rexistro tiña estes datos cando se decidiu esta inscrición.",
                     severalVoters:
                         "Máis dun votante do rexistro encaixa con esta inscrición. Unha persoa escolle o correcto.",
                     pending:
@@ -4702,8 +4710,10 @@ const galegoTranslation: TranslationType = {
                 noVoterPolicy: {
                     title: "Cando ningún votante do rexistro coincide",
                     REJECT: "A inscrición rexéitase automaticamente.",
-                    PENDING_APPROVAL: "A inscrición agarda en Aprobacións a que unha persoa decida, aínda que as regras a rexeiten.",
-                    unknown: "Ningunha inscrición indicou aínda a política deste evento. Decídena os axustes do fluxo de inscrición.",
+                    PENDING_APPROVAL:
+                        "A inscrición agarda en Aprobacións a que unha persoa decida, aínda que as regras a rexeiten.",
+                    unknown:
+                        "Ningunha inscrición indicou aínda a política deste evento. Decídena os axustes do fluxo de inscrición.",
                     source: "Segundo a última inscrición, {{date}}.",
                 },
                 button: "Matriz de aprobación",
@@ -4757,7 +4767,8 @@ const galegoTranslation: TranslationType = {
                 example: {
                     asRecorded: "segundo se rexistrou ao inscribirse",
                     asEdited: "no teu exemplo",
-                    policyOverride: "As regras rexeitárona; a política deste evento envía a unha persoa as inscricións sen votante coincidente.",
+                    policyOverride:
+                        "As regras rexeitárona; a política deste evento envía a unha persoa as inscricións sen votante coincidente.",
                     stateSample: "Inscrición de mostra",
                     sampleText:
                         "Un votante verificado do rexistro, aínda sen inscribir, con todos os datos comparados iguais.",

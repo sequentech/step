@@ -4561,7 +4561,8 @@ const catalanTranslation: TranslationType = {
                 registryNow: "Registre ara",
                 alreadyEnrolledBy: "Ja inscrit · {{source}}",
                 sameWithoutMiddle: "Igual (el passaport no té segon nom)",
-                passportFirstName: "El passaport no té segon nom, així que es compara només amb el nom: {{enrollment}} = {{registry}} (el segon nom {{middle}} no es comprova).",
+                passportFirstName:
+                    "El passaport no té segon nom, així que es compara només amb el nom: {{enrollment}} = {{registry}} (el segon nom {{middle}} no es comprova).",
                 postWithArea: "{{post}} (àrea {{area}})",
                 recorded: {
                     title: "En inscriure's ({{date}})",
@@ -4570,15 +4571,20 @@ const catalanTranslation: TranslationType = {
                 },
                 registryChanged: {
                     title: "El registre va canviar després de decidir-se aquesta inscripció",
-                    NOW_MATCHES: "{{voter}} té ara totes les dades comparades d'aquesta inscripció.",
-                    NO_LONGER_MATCHES: "{{voter}} ja no té totes les dades comparades d'aquesta inscripció.",
-                    NO_LONGER_MATCHES_unknown: "Cap votant del registre té ja totes les dades comparades d'aquesta inscripció.",
-                    ENROLLED_CHANGED: "Si {{voter}} ja està inscrit ha canviat des que van decidir les regles.",
+                    NOW_MATCHES:
+                        "{{voter}} té ara totes les dades comparades d'aquesta inscripció.",
+                    NO_LONGER_MATCHES:
+                        "{{voter}} ja no té totes les dades comparades d'aquesta inscripció.",
+                    NO_LONGER_MATCHES_unknown:
+                        "Cap votant del registre té ja totes les dades comparades d'aquesta inscripció.",
+                    ENROLLED_CHANGED:
+                        "Si {{voter}} ja està inscrit ha canviat des que van decidir les regles.",
                     nowEnrolled: "Ara ja està inscrit.",
                     editedBy: "Editat per darrer cop per {{user}} el {{date}}.",
                     someone: "un administrador",
                     openLog: "Mostra les edicions de votants als Registres",
-                    recheck: "La decisió de dalt va fer servir el registre tal com era aleshores; aprovar o rebutjar ara fa servir el registre tal com és.",
+                    recheck:
+                        "La decisió de dalt va fer servir el registre tal com era aleshores; aprovar o rebutjar ara fa servir el registre tal com és.",
                 },
                 enrolledBy: {
                     attributes_one: "{{attributes}} establert",
@@ -4594,8 +4600,10 @@ const catalanTranslation: TranslationType = {
                 ruleLast: "Última regla de la versió {{version}} de la matriu",
                 seeRule: "Mostra la regla",
                 why: {
-                    policyNoVoter: "Les regles la van rebutjar (cap votant coincideix). La política d'aquest esdeveniment envia aquestes inscripcions a una persona.",
-                    policyRejected: "Les regles la van rebutjar ({{reason}}). La política d'aquest esdeveniment l'envia a una persona.",
+                    policyNoVoter:
+                        "Les regles la van rebutjar (cap votant coincideix). La política d'aquest esdeveniment envia aquestes inscripcions a una persona.",
+                    policyRejected:
+                        "Les regles la van rebutjar ({{reason}}). La política d'aquest esdeveniment l'envia a una persona.",
                     typedByHand:
                         "El votant va escriure les seves dades a mà en lloc d'escanejar un document d'identitat. Aquestes inscripcions mai s'aproven automàticament: abans, un funcionari confirma qui és.",
                     differs_one:
@@ -4608,7 +4616,8 @@ const catalanTranslation: TranslationType = {
                         "{{count}} dades no coincideixen amb el registre: {{fields}}. Les regles d'aprovació demanen que una persona revisi aquesta inscripció.",
                     difference:
                         "a {{field}}, la inscripció diu “{{enrollment}}” i el registre diu “{{registry}}”",
-                    noVoter: "Cap votant del registre tenia aquestes dades quan es va decidir aquesta inscripció.",
+                    noVoter:
+                        "Cap votant del registre tenia aquestes dades quan es va decidir aquesta inscripció.",
                     severalVoters:
                         "Més d'un votant del registre encaixa amb aquesta inscripció. Una persona tria el correcte.",
                     pending:
@@ -4722,8 +4731,10 @@ const catalanTranslation: TranslationType = {
                 noVoterPolicy: {
                     title: "Quan cap votant del registre coincideix",
                     REJECT: "La inscripció es rebutja automàticament.",
-                    PENDING_APPROVAL: "La inscripció espera a Aprovacions que una persona decideixi, encara que les regles la rebutgin.",
-                    unknown: "Cap inscripció ha indicat encara la política d'aquest esdeveniment. La decideixen els paràmetres del flux d'inscripció.",
+                    PENDING_APPROVAL:
+                        "La inscripció espera a Aprovacions que una persona decideixi, encara que les regles la rebutgin.",
+                    unknown:
+                        "Cap inscripció ha indicat encara la política d'aquest esdeveniment. La decideixen els paràmetres del flux d'inscripció.",
                     source: "Segons la darrera inscripció, {{date}}.",
                 },
                 button: "Matriu d'aprovació",
@@ -4777,7 +4788,8 @@ const catalanTranslation: TranslationType = {
                 example: {
                     asRecorded: "tal com es va registrar en inscriure's",
                     asEdited: "al teu exemple",
-                    policyOverride: "Les regles la van rebutjar; la política d'aquest esdeveniment envia a una persona les inscripcions sense votant coincident.",
+                    policyOverride:
+                        "Les regles la van rebutjar; la política d'aquest esdeveniment envia a una persona les inscripcions sense votant coincident.",
                     stateSample: "Inscripció de mostra",
                     sampleText:
                         "Un votant verificat del registre, encara no inscrit, amb totes les dades comparades iguals.",

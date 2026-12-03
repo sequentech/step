@@ -4579,7 +4579,8 @@ const tagalogTranslation: TranslationType = {
                 registryNow: "Talaan ngayon",
                 alreadyEnrolledBy: "Nakatala na · {{source}}",
                 sameWithoutMiddle: "Pareho (walang gitnang pangalan sa pasaporte)",
-                passportFirstName: "Walang gitnang pangalan ang pasaporte, kaya unang pangalan lang ang ikinukumpara: {{enrollment}} = {{registry}} (hindi sinuri ang gitnang pangalang {{middle}}).",
+                passportFirstName:
+                    "Walang gitnang pangalan ang pasaporte, kaya unang pangalan lang ang ikinukumpara: {{enrollment}} = {{registry}} (hindi sinuri ang gitnang pangalang {{middle}}).",
                 postWithArea: "{{post}} (area {{area}})",
                 recorded: {
                     title: "Noong nagpatala ({{date}})",
@@ -4588,15 +4589,20 @@ const tagalogTranslation: TranslationType = {
                 },
                 registryChanged: {
                     title: "Nagbago ang talaan pagkatapos mapagpasyahan ang pagpapatalang ito",
-                    NOW_MATCHES: "Nasa {{voter}} na ngayon ang lahat ng ikinumparang detalye ng pagpapatalang ito.",
-                    NO_LONGER_MATCHES: "Wala na kay {{voter}} ang lahat ng ikinumparang detalye ng pagpapatalang ito.",
-                    NO_LONGER_MATCHES_unknown: "Wala nang botante sa talaan na may lahat ng ikinumparang detalye ng pagpapatalang ito.",
-                    ENROLLED_CHANGED: "Nagbago kung nakatala na si {{voter}} mula nang magpasya ang mga panuntunan.",
+                    NOW_MATCHES:
+                        "Nasa {{voter}} na ngayon ang lahat ng ikinumparang detalye ng pagpapatalang ito.",
+                    NO_LONGER_MATCHES:
+                        "Wala na kay {{voter}} ang lahat ng ikinumparang detalye ng pagpapatalang ito.",
+                    NO_LONGER_MATCHES_unknown:
+                        "Wala nang botante sa talaan na may lahat ng ikinumparang detalye ng pagpapatalang ito.",
+                    ENROLLED_CHANGED:
+                        "Nagbago kung nakatala na si {{voter}} mula nang magpasya ang mga panuntunan.",
                     nowEnrolled: "Nakatala na siya ngayon.",
                     editedBy: "Huling binago ni {{user}} noong {{date}}.",
                     someone: "isang administrator",
                     openLog: "Ipakita ang mga pagbabago sa botante sa Logs",
-                    recheck: "Ginamit ng pasya sa itaas ang talaan noon; ang pag-apruba o pagtanggi ngayon ay gumagamit ng talaan sa kasalukuyan.",
+                    recheck:
+                        "Ginamit ng pasya sa itaas ang talaan noon; ang pag-apruba o pagtanggi ngayon ay gumagamit ng talaan sa kasalukuyan.",
                 },
                 enrolledBy: {
                     attributes_one: "may {{attributes}}",
@@ -4612,8 +4618,10 @@ const tagalogTranslation: TranslationType = {
                 ruleLast: "Huling panuntunan ng bersyon {{version}} ng matrix",
                 seeRule: "Tingnan ang panuntunan",
                 why: {
-                    policyNoVoter: "Tinanggihan ito ng mga panuntunan (walang tugmang botante). Ipinapadala ng patakaran ng event na ito ang ganitong mga pagpapatala sa isang tao.",
-                    policyRejected: "Tinanggihan ito ng mga panuntunan ({{reason}}). Ipinapadala ito ng patakaran ng event na ito sa isang tao.",
+                    policyNoVoter:
+                        "Tinanggihan ito ng mga panuntunan (walang tugmang botante). Ipinapadala ng patakaran ng event na ito ang ganitong mga pagpapatala sa isang tao.",
+                    policyRejected:
+                        "Tinanggihan ito ng mga panuntunan ({{reason}}). Ipinapadala ito ng patakaran ng event na ito sa isang tao.",
                     typedByHand:
                         "Mano-manong tinype ng botante ang kanyang mga detalye sa halip na mag-scan ng ID. Hindi kailanman awtomatikong inaaprubahan ang ganitong mga pagpapatala: kinukumpirma muna ng isang opisyal kung sino siya.",
                     differs_one:
@@ -4626,7 +4634,8 @@ const tagalogTranslation: TranslationType = {
                         "{{count}} detalye ang hindi tumutugma sa talaan: {{fields}}. Hinihiling ng mga panuntunan sa pag-apruba na suriin ng isang tao ang pagpapatalang ito.",
                     difference:
                         "ang {{field}} ay “{{enrollment}}” sa pagpapatala at “{{registry}}” sa talaan",
-                    noVoter: "Walang botante sa talaan na may ganitong mga detalye noong napagpasyahan ang pagpapatalang ito.",
+                    noVoter:
+                        "Walang botante sa talaan na may ganitong mga detalye noong napagpasyahan ang pagpapatalang ito.",
                     severalVoters:
                         "Higit sa isang botante sa talaan ang tumutugma sa pagpapatalang ito. Isang tao ang pipili ng tama.",
                     pending:
@@ -4742,8 +4751,10 @@ const tagalogTranslation: TranslationType = {
                 noVoterPolicy: {
                     title: "Kapag walang botante sa talaan na tumutugma",
                     REJECT: "Awtomatikong tinatanggihan ang pagpapatala.",
-                    PENDING_APPROVAL: "Naghihintay ang pagpapatala sa Approvals na magpasya ang isang tao, kahit tinanggihan ito ng mga panuntunan.",
-                    unknown: "Wala pang pagpapatalang nag-ulat ng patakaran ng event na ito. Ang mga setting ng daloy ng pagpapatala ang nagpapasya.",
+                    PENDING_APPROVAL:
+                        "Naghihintay ang pagpapatala sa Approvals na magpasya ang isang tao, kahit tinanggihan ito ng mga panuntunan.",
+                    unknown:
+                        "Wala pang pagpapatalang nag-ulat ng patakaran ng event na ito. Ang mga setting ng daloy ng pagpapatala ang nagpapasya.",
                     source: "Ayon sa pinakahuling pagpapatala, {{date}}.",
                 },
                 button: "Matrix ng pag-apruba",
@@ -4798,7 +4809,8 @@ const tagalogTranslation: TranslationType = {
                 example: {
                     asRecorded: "ayon sa naitala noong nagpatala",
                     asEdited: "sa iyong halimbawa",
-                    policyOverride: "Tinanggihan ito ng mga panuntunan; ipinapadala ng patakaran ng event na ito sa isang tao ang mga pagpapatalang walang tugmang botante.",
+                    policyOverride:
+                        "Tinanggihan ito ng mga panuntunan; ipinapadala ng patakaran ng event na ito sa isang tao ang mga pagpapatalang walang tugmang botante.",
                     stateSample: "Halimbawang pagpapatala",
                     sampleText:
                         "Isang beripikadong botante sa talaan, hindi pa nakatala, na pareho ang lahat ng inihahambing na detalye.",

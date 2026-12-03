@@ -4942,7 +4942,8 @@ const spanishTranslation: TranslationType = {
                 registryNow: "Registro ahora",
                 alreadyEnrolledBy: "Ya inscrito · {{source}}",
                 sameWithoutMiddle: "Igual (el pasaporte no tiene segundo nombre)",
-                passportFirstName: "El pasaporte no tiene segundo nombre, así que se compara solo con el nombre: {{enrollment}} = {{registry}} (el segundo nombre {{middle}} no se comprueba).",
+                passportFirstName:
+                    "El pasaporte no tiene segundo nombre, así que se compara solo con el nombre: {{enrollment}} = {{registry}} (el segundo nombre {{middle}} no se comprueba).",
                 postWithArea: "{{post}} (área {{area}})",
                 recorded: {
                     title: "Al inscribirse ({{date}})",
@@ -4951,15 +4952,20 @@ const spanishTranslation: TranslationType = {
                 },
                 registryChanged: {
                     title: "El registro cambió después de decidirse esta inscripción",
-                    NOW_MATCHES: "{{voter}} tiene ahora todos los datos comparados de esta inscripción.",
-                    NO_LONGER_MATCHES: "{{voter}} ya no tiene todos los datos comparados de esta inscripción.",
-                    NO_LONGER_MATCHES_unknown: "Ningún votante del registro tiene ya todos los datos comparados de esta inscripción.",
-                    ENROLLED_CHANGED: "Si {{voter}} ya está inscrito ha cambiado desde que decidieron las reglas.",
+                    NOW_MATCHES:
+                        "{{voter}} tiene ahora todos los datos comparados de esta inscripción.",
+                    NO_LONGER_MATCHES:
+                        "{{voter}} ya no tiene todos los datos comparados de esta inscripción.",
+                    NO_LONGER_MATCHES_unknown:
+                        "Ningún votante del registro tiene ya todos los datos comparados de esta inscripción.",
+                    ENROLLED_CHANGED:
+                        "Si {{voter}} ya está inscrito ha cambiado desde que decidieron las reglas.",
                     nowEnrolled: "Ahora ya está inscrito.",
                     editedBy: "Editado por última vez por {{user}} el {{date}}.",
                     someone: "un administrador",
                     openLog: "Ver ediciones de votantes en Registros",
-                    recheck: "La decisión de arriba usó el registro tal como era entonces; aprobar o rechazar ahora usa el registro tal como es.",
+                    recheck:
+                        "La decisión de arriba usó el registro tal como era entonces; aprobar o rechazar ahora usa el registro tal como es.",
                 },
                 enrolledBy: {
                     attributes_one: "{{attributes}} establecido",
@@ -4975,8 +4981,10 @@ const spanishTranslation: TranslationType = {
                 ruleLast: "Última regla de la versión {{version}} de la matriz",
                 seeRule: "Ver la regla",
                 why: {
-                    policyNoVoter: "Las reglas la rechazaron (ningún votante coincide). La política de este evento envía esas inscripciones a una persona.",
-                    policyRejected: "Las reglas la rechazaron ({{reason}}). La política de este evento la envía a una persona.",
+                    policyNoVoter:
+                        "Las reglas la rechazaron (ningún votante coincide). La política de este evento envía esas inscripciones a una persona.",
+                    policyRejected:
+                        "Las reglas la rechazaron ({{reason}}). La política de este evento la envía a una persona.",
                     typedByHand:
                         "El votante escribió sus datos a mano en lugar de escanear un documento de identidad. Estas inscripciones nunca se aprueban automáticamente: antes, un funcionario confirma quién es.",
                     differs_one:
@@ -4989,7 +4997,8 @@ const spanishTranslation: TranslationType = {
                         "{{count}} datos no coinciden con el registro: {{fields}}. Las reglas de aprobación piden que una persona revise esta inscripción.",
                     difference:
                         "en {{field}}, la inscripción dice “{{enrollment}}” y el registro dice “{{registry}}”",
-                    noVoter: "Ningún votante del registro tenía estos datos cuando se decidió esta inscripción.",
+                    noVoter:
+                        "Ningún votante del registro tenía estos datos cuando se decidió esta inscripción.",
                     severalVoters:
                         "Más de un votante del registro encaja con esta inscripción. Una persona elige el correcto.",
                     pending:
@@ -5105,8 +5114,10 @@ const spanishTranslation: TranslationType = {
                 noVoterPolicy: {
                     title: "Cuando ningún votante del registro coincide",
                     REJECT: "La inscripción se rechaza automáticamente.",
-                    PENDING_APPROVAL: "La inscripción espera en Aprobaciones a que una persona decida, aunque las reglas la rechacen.",
-                    unknown: "Ninguna inscripción ha indicado aún la política de este evento. La deciden los ajustes del flujo de inscripción.",
+                    PENDING_APPROVAL:
+                        "La inscripción espera en Aprobaciones a que una persona decida, aunque las reglas la rechacen.",
+                    unknown:
+                        "Ninguna inscripción ha indicado aún la política de este evento. La deciden los ajustes del flujo de inscripción.",
                     source: "Según la última inscripción, {{date}}.",
                 },
                 button: "Matriz de aprobación",
@@ -5160,7 +5171,8 @@ const spanishTranslation: TranslationType = {
                 example: {
                     asRecorded: "según se registró al inscribirse",
                     asEdited: "en tu ejemplo",
-                    policyOverride: "Las reglas la rechazaron; la política de este evento envía a una persona las inscripciones sin votante coincidente.",
+                    policyOverride:
+                        "Las reglas la rechazaron; la política de este evento envía a una persona las inscripciones sin votante coincidente.",
                     stateSample: "Inscripción de muestra",
                     sampleText:
                         "Un votante verificado del registro, aún sin inscribir, cuyos datos comparados son todos iguales.",
