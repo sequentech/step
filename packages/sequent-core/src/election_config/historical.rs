@@ -261,6 +261,15 @@ pub struct Summary {
     pub unresolved_affiliations: usize,
     /// Binary cells remain in the unmodified source; never coerced to text.
     pub opaque_binary_values: usize,
+    /// Official voters whose area holds elections of more than one Post and
+    /// whose supplemental `authorized-election-ids` was therefore kept; every
+    /// other official voter's is dropped, so the area decides (meta#15602).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub multi_post_restricted_voters: usize,
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 #[derive(Debug)]
 pub struct Adapted {
@@ -1310,8 +1319,8 @@ fn twin_label(election: &mut Row) -> Result<(), Problem> {
 /// Each election's schedule rows are copied to its twin, and a schedule row
 /// of no election is the event's: it stays once. Each twin is labelled
 /// `<LABEL>-TEST` ([`twin_label`]). No administrator is granted that label
-/// here: permission labels are tenant-wide, so who may see the TEST
-/// elections is the operator's Admin Users sheet's to say.
+/// here: the build gives it to the administrators who hold `<LABEL>`, the
+/// Post's own, and to nobody else (`build_realm::admin_labels`).
 fn add_test_twins(
     elections: &mut BTreeMap<String, Row>,
     contests: &mut BTreeMap<String, Row>,
@@ -1427,6 +1436,78 @@ fn add_test_twins(
     }
     *schedules = twinned;
     Ok(())
+}
+
+/// The Post an election belongs to: its permission label without the TEST
+/// suffix (windmill's `post_scope`), else, unlabelled, its own external id
+/// without the test twin's suffix. An official election and its test twin
+/// are always one Post.
+fn election_post(id: &str, election: Option<&Row>) -> String {
+    let label = election
+        .and_then(|row| row.get(ELECTION_LABEL))
+        .map(|value| match value {
+            Value::String(text) => text.trim().to_string(),
+            Value::Number(number) => number.to_string(),
+            _ => String::new(),
+        })
+        .filter(|label| !label.is_empty());
+    match label {
+        Some(label) => label
+            .strip_suffix(TEST_TWIN_LABEL_SUFFIX)
+            .filter(|post| !post.trim().is_empty())
+            .map(str::to_string)
+            .unwrap_or(label),
+        None => id.strip_suffix(TEST_TWIN_ID_SUFFIX).unwrap_or(id).to_string(),
+    }
+}
+
+/// An official voter of the source is never assigned an election
+/// (meta#15602): enrolling only verifies who they are, and their area gives
+/// them every election of its Post, the official one and its TEST twin. So
+/// the `authorized-election-ids` a supplemental Voters row would carry onto
+/// an official voter is dropped, unless the voter's area holds elections of
+/// more than one Post: there the restriction is what picks the Post, so it is
+/// kept as written and counted in [`Summary::multi_post_restricted_voters`].
+/// Synthetic ERT voters, eligible for test twins only, are never passed here.
+fn area_voter_restrictions(
+    voters: &mut [Row],
+    elections: &BTreeMap<String, Row>,
+    contests: &BTreeMap<String, Row>,
+    links: &BTreeMap<(String, String), Row>,
+    summary: &mut Summary,
+) {
+    let mut posts_of_area: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    for (area, contest) in links.keys() {
+        let Some(election) = contests
+            .get(contest)
+            .and_then(|row| row.text("election.external_id"))
+        else {
+            continue;
+        };
+        posts_of_area
+            .entry(area.as_str())
+            .or_default()
+            .insert(election_post(election, elections.get(election)));
+    }
+    for voter in voters.iter_mut() {
+        let Some(value) = voter.get("authorized-election-ids") else {
+            continue;
+        };
+        // A restriction naming an election this build has none of is kept,
+        // so the build refuses it rather than this dropping a mistake.
+        let known = super::sheet::voter_election_keys(value)
+            .is_ok_and(|keys| keys.iter().all(|key| elections.contains_key(*key)));
+        if !known {
+            continue;
+        }
+        let area = voter.text("area.external_id").unwrap_or_default();
+        let posts = posts_of_area.get(area).map_or(0, BTreeSet::len);
+        if posts > 1 {
+            summary.multi_post_restricted_voters += 1;
+            continue;
+        }
+        voter.cells.retain(|(column, _)| column != "authorized-election-ids");
+    }
 }
 
 /// Each synthetic ERT voter is eligible only for test twins, explicitly, and
@@ -3154,6 +3235,13 @@ fn map(
             &mut schedules,
         )?;
     }
+    area_voter_restrictions(
+        &mut voter_rows,
+        &output_elections,
+        &output_contests,
+        &output_links,
+        summary,
+    );
     if options.ert_test_elections && ert_voters.is_empty() {
         // The ERT event is never given the official roster instead.
         return Err(Problem::error(

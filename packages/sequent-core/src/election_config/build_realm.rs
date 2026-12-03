@@ -32,6 +32,7 @@ use crate::election_config::sheet::{
 };
 use serde_json::json;
 use serde_json::{Map, Value};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The parameter carrying the login page's stylesheet.
 pub const PARAM_LOGIN_CUSTOM_CSS: &str = "login_custom_css";
@@ -1021,9 +1022,12 @@ impl Builder<'_> {
             return;
         }
 
+        let grants = self.test_label_grants();
         let mut granted: Vec<String> = Vec::new();
         for row in self.workbook.rows(SHEET_ADMIN_USERS) {
-            for label in labels_of(row.get("permission_labels")) {
+            let labels = admin_labels(row.get("permission_labels"), &grants)
+                .unwrap_or_else(|| labels_of(row.get("permission_labels")));
+            for label in labels {
                 if !granted.contains(&label) {
                     granted.push(label);
                 }
@@ -1069,6 +1073,35 @@ impl Builder<'_> {
                 warning,
             ));
         }
+    }
+
+    /// Each Post's TEST label this document's elections use, by the Post's
+    /// own label: `<LABEL>` → `<LABEL>-TEST` when one election carries
+    /// `<LABEL>` and another `<LABEL>-TEST` (windmill's `post_scope`: the
+    /// two are one Post, the official election and its TEST one, meta#15602).
+    ///
+    /// An administrator of the Post (holding `<LABEL>`) is given the Post's
+    /// TEST label too ([`admin_labels`]): without it the TEST elections are
+    /// hidden from the very people who run the Post. Nothing else is granted:
+    /// a `-TEST` label whose `<LABEL>` no election of this document carries,
+    /// or an administrator without `<LABEL>`, gets nothing.
+    pub(super) fn test_label_grants(&self) -> BTreeMap<String, String> {
+        let labels: BTreeSet<String> = self
+            .workbook
+            .rows(SHEET_ELECTIONS)
+            .iter()
+            .filter_map(|row| row.get("permission_label"))
+            .map(|label| value_as_text(label).trim().to_string())
+            .filter(|label| !label.is_empty())
+            .collect();
+        labels
+            .iter()
+            .filter_map(|label| {
+                let post = label.strip_suffix(TEST_LABEL_SUFFIX)?;
+                (!post.trim().is_empty() && labels.contains(post))
+                    .then(|| (post.to_string(), label.clone()))
+            })
+            .collect()
     }
 
     /// Say out loud what a base export contributed to the voter's screen.
@@ -1301,6 +1334,41 @@ fn aliases_of(value: Option<&Value>, key: &str) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// What a Post's TEST label adds to the Post's: `<LABEL>-TEST`. Windmill's
+/// `post_scope::TEST_LABEL_SUFFIX` and the test twins' labels use the same.
+const TEST_LABEL_SUFFIX: &str = "-TEST";
+
+/// An administrator's labels with each held Post's TEST label
+/// ([`Builder::test_label_grants`]) added after them, or `None` when nothing
+/// is added, so a row that gains nothing is written exactly as before.
+pub(super) fn admin_labels(
+    value: Option<&Value>,
+    grants: &BTreeMap<String, String>,
+) -> Option<Vec<String>> {
+    if grants.is_empty() {
+        return None;
+    }
+    let mut labels: Vec<String> = labels_of(value)
+        .iter()
+        .flat_map(|label| label.split('|'))
+        .map(|label| label.trim().to_string())
+        .filter(|label| !label.is_empty())
+        .collect();
+    let added: Vec<String> = labels
+        .iter()
+        .filter_map(|label| grants.get(label))
+        .filter(|test| !labels.contains(test))
+        .cloned()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if added.is_empty() {
+        return None;
+    }
+    labels.extend(added);
+    Some(labels)
 }
 
 /// A cell that may hold one label or a list of them.
