@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::env;
-use tracing::instrument;
+use tracing::{instrument, warn};
 use voting_crypto::hash::hash_b64;
 // re-export for easy refactor:
 pub use crate::services::users::{VALIDATE_ID_ATTR_NAME, VALIDATE_ID_REGISTERED_VOTER};
@@ -123,12 +123,78 @@ pub fn stamp_template_data(data: &mut Map<String, Value>, stamp: &ConfigurationS
     annotate_template_data(data, configuration_annotations(stamp));
 }
 
-pub fn get_app_hash() -> String {
-    env::var(ENV_VAR_APP_HASH).unwrap_or("-".to_string())
+/// The installed release (e.g. `v11.0.0-rc.49`), where a deployment names
+/// one beside `APP_VERSION`, the release line imports and exports check.
+pub const ENV_VAR_APP_RELEASE: &str = "APP_RELEASE";
+/// What a report prints for a value the platform does not provide.
+pub const UNKNOWN_PLATFORM_VALUE: &str = "-";
+pub const SOFTWARE_VERSION: &str = "software_version";
+pub const APP_VERSION: &str = "app_version";
+pub const APP_HASH: &str = "app_hash";
+
+/// A value as a deployment gives it: none when unset, blank, or still a
+/// placeholder no deploy substituted.
+fn provided(value: Option<String>) -> Option<String> {
+    let value = value?.trim().to_string();
+    let placeholder = value.starts_with("__") && value.ends_with("__");
+    (!value.is_empty() && !placeholder).then_some(value)
 }
 
+/// The software version reports print: the installed release, or else the
+/// release line.
+pub fn software_version_from(release: Option<String>, version: Option<String>) -> Option<String> {
+    provided(release).or_else(|| provided(version))
+}
+
+/// The system hash reports print: the running image's hash.
+pub fn system_hash_from(hash: Option<String>) -> Option<String> {
+    provided(hash)
+}
+
+fn or_unknown(value: Option<String>, what: &str, variables: &str) -> String {
+    value.unwrap_or_else(|| {
+        warn!("The report prints {what} as {UNKNOWN_PLATFORM_VALUE}: the deployment sets none of {variables}");
+        UNKNOWN_PLATFORM_VALUE.to_string()
+    })
+}
+
+/// The running image's hash (`APP_HASH`), or "-", logged, when there is none.
+pub fn get_app_hash() -> String {
+    or_unknown(
+        system_hash_from(env::var(ENV_VAR_APP_HASH).ok()),
+        "the system hash",
+        ENV_VAR_APP_HASH,
+    )
+}
+
+/// The running release (`APP_RELEASE`, else `APP_VERSION`), or "-", logged,
+/// when there is none.
 pub fn get_app_version() -> String {
-    env::var(ENV_VAR_APP_VERSION).unwrap_or("-".to_string())
+    or_unknown(
+        software_version_from(
+            env::var(ENV_VAR_APP_RELEASE).ok(),
+            env::var(ENV_VAR_APP_VERSION).ok(),
+        ),
+        "the software version",
+        "APP_RELEASE, APP_VERSION",
+    )
+}
+
+/// What every report says about the platform that generated it, as its
+/// execution annotations name it.
+pub fn platform_annotations() -> [(&'static str, String); 3] {
+    let version = get_app_version();
+    [
+        (SOFTWARE_VERSION, version.clone()),
+        (APP_VERSION, version),
+        (APP_HASH, get_app_hash()),
+    ]
+}
+
+/// Adds the platform's version and hash to a template's data under
+/// `execution_annotations`, beside what the report already says there.
+pub fn platform_template_data(data: &mut Map<String, Value>) {
+    annotate_template_data(data, platform_annotations());
 }
 
 #[derive(Debug)]
@@ -681,5 +747,68 @@ mod area_data_tests {
             names,
             [DEFULT_CHAIRPERSON, DEFULT_POLL_CLERK, DEFULT_THIRD_MEMBER]
         );
+    }
+}
+
+/// meta#15598: every report prints the running release and image hash.
+#[cfg(test)]
+mod platform_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn some(value: &str) -> Option<String> {
+        Some(value.to_string())
+    }
+
+    #[test]
+    fn the_software_version_is_the_installed_release_before_the_release_line() {
+        assert_eq!(
+            software_version_from(some("v11.0.0-rc.49"), some("v11.0.0")),
+            some("v11.0.0-rc.49")
+        );
+        assert_eq!(
+            software_version_from(None, some("v11.0.0")),
+            some("v11.0.0")
+        );
+        assert_eq!(
+            software_version_from(some("  "), some("v11.0.0")),
+            some("v11.0.0")
+        );
+    }
+
+    #[test]
+    fn a_placeholder_no_deploy_substituted_is_no_value() {
+        assert_eq!(
+            software_version_from(some("__SITE_RELEASE_VERSION__"), some("v11.0.0")),
+            some("v11.0.0")
+        );
+        assert_eq!(system_hash_from(some("__SITE_RELEASE_HASH__")), None);
+    }
+
+    #[test]
+    fn a_missing_value_is_none_and_printed_as_unknown() {
+        assert_eq!(software_version_from(None, Some(String::new())), None);
+        assert_eq!(system_hash_from(None), None);
+        assert_eq!(system_hash_from(some(" ")), None);
+        assert_eq!(system_hash_from(some("abc123")), some("abc123"));
+        assert_eq!(
+            or_unknown(None, "the system hash", ENV_VAR_APP_HASH),
+            UNKNOWN_PLATFORM_VALUE
+        );
+    }
+
+    #[test]
+    fn the_platform_joins_what_the_report_already_says() {
+        let mut map = json!({"execution_annotations": {"report_hash": "hash"}})
+            .as_object()
+            .unwrap()
+            .clone();
+        platform_template_data(&mut map);
+        let annotations = map[EXECUTION_ANNOTATIONS].as_object().unwrap();
+        assert_eq!(annotations["report_hash"], "hash");
+        for name in [SOFTWARE_VERSION, APP_VERSION, APP_HASH] {
+            assert!(annotations[name].is_string(), "{name} is missing");
+        }
+        assert_eq!(annotations[SOFTWARE_VERSION], annotations[APP_VERSION]);
     }
 }

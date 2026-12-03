@@ -11,7 +11,7 @@ use super::generation::{
     ReportRequester,
 };
 use super::pdf_copies::merge_pdfs;
-use super::report_variables::{configuration_stamp, stamp_template_data};
+use super::report_variables::{configuration_stamp, platform_template_data, stamp_template_data};
 use super::template_time::{
     insert_template_time_variables, load_i18n_defaults, load_template_time_variables,
 };
@@ -571,6 +571,7 @@ pub trait TemplateRenderer: Debug {
             )
             .await?;
         }
+        platform_template_data(&mut user_data_map);
         if let Some(stamp) = stamp {
             stamp_template_data(&mut user_data_map, stamp);
         }
@@ -585,6 +586,7 @@ pub trait TemplateRenderer: Debug {
             .map_err(|e| anyhow!("Error preparing system data: {e:?}"))?
             .to_map()
             .map_err(|e| anyhow!("Error converting system data to map: {e:?}"))?;
+        platform_template_data(&mut system_data);
         if let Some(stamp) = stamp {
             stamp_template_data(&mut system_data, stamp);
         }
@@ -649,6 +651,7 @@ pub trait TemplateRenderer: Debug {
             )
             .await?;
         }
+        platform_template_data(&mut user_data_map);
         if let Some(stamp) = stamp {
             stamp_template_data(&mut user_data_map, stamp);
         }
@@ -680,6 +683,7 @@ pub trait TemplateRenderer: Debug {
             .map_err(|e| anyhow!("Error preparing system data: {e:?}"))?
             .to_map()
             .map_err(|e| anyhow!("Error converting system data to map: {e:?}"))?;
+        platform_template_data(&mut system_data);
         if let Some(stamp) = stamp {
             stamp_template_data(&mut system_data, stamp);
         }

@@ -18,7 +18,7 @@ use crate::services::database::get_hasura_pool;
 use crate::services::election_dates::{apply_display_voting_close, get_election_dates};
 use crate::services::reports::ballot_images::BallotImagesTemplate;
 use crate::services::reports::report_variables::{
-    configuration_annotations, configuration_stamp, get_app_hash, get_app_version, get_report_hash,
+    configuration_annotations, configuration_stamp, get_report_hash, platform_annotations,
 };
 use crate::services::reports::template_renderer::{
     ReportOriginatedFrom, ReportOrigins, TemplateRenderer,
@@ -540,6 +540,24 @@ fn tally_report_type(tally_type: &TallyType) -> ReportType {
 }
 
 /// The stamp as Velvet's execution annotations carry it.
+/// The platform's version and hash, as every report names them (meta#15598).
+fn platform_execution_annotations() -> HashMap<String, String> {
+    platform_annotations()
+        .into_iter()
+        .map(|(name, value)| (name.to_string(), value))
+        .collect()
+}
+
+/// What the ballot images' reports say about their generation: the platform
+/// and, where the event has one, its configuration.
+fn ballot_images_annotations(stamp: Option<&ConfigurationStamp>) -> HashMap<String, String> {
+    let mut annotations = platform_execution_annotations();
+    if let Some(stamp) = stamp {
+        annotations.extend(stamp_annotations(stamp));
+    }
+    annotations
+}
+
 fn stamp_annotations(stamp: &ConfigurationStamp) -> HashMap<String, String> {
     configuration_annotations(stamp)
         .into_iter()
@@ -629,7 +647,7 @@ pub async fn build_ballot_images_pipe_config(
         enable_pdfs: true,
         pdf_options: Some(ext_cfg.pdf_options),
         report_options: Some(ext_cfg.report_options),
-        execution_annotations: stamp.as_ref().map(stamp_annotations),
+        execution_annotations: Some(ballot_images_annotations(stamp.as_ref())),
         acm_key: Some(acm_key),
         configuration: stamp,
     };
@@ -711,11 +729,10 @@ async fn build_reports_pipe_config(
 
     let mut execution_annotations = HashMap::from([
         ("date_printed".to_string(), get_date_and_time()),
-        ("app_hash".to_string(), get_app_hash()),
-        ("app_version".to_string(), get_app_version()),
         ("report_hash".to_string(), report_hash),
         ("executer_username".to_string(), tally_executer_username),
     ]);
+    execution_annotations.extend(platform_execution_annotations());
     if let Some(stamp) = stamp {
         execution_annotations.extend(stamp_annotations(stamp));
     }
