@@ -121,10 +121,18 @@ pub(crate) fn add_channel_count(
     let Some(channel) = channel else {
         return Ok(());
     };
-    let total = counts.entry(channel.clone()).or_default();
-    *total = total
-        .checked_add(count)
-        .ok_or_else(|| anyhow!("Ballot channel {} count overflow", channel.as_str()))?;
+    // Looked up by reference first, so a channel is cloned only when it is
+    // first counted rather than once per ballot.
+    match counts.get_mut(channel) {
+        Some(total) => {
+            *total = total
+                .checked_add(count)
+                .ok_or_else(|| anyhow!("Ballot channel {} count overflow", channel.as_str()))?;
+        }
+        None => {
+            counts.insert(channel.clone(), count);
+        }
+    }
     Ok(())
 }
 
