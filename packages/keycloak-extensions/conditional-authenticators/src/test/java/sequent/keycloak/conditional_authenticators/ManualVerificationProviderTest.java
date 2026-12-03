@@ -215,6 +215,25 @@ class ManualVerificationProviderTest {
   }
 
   @Test
+  void publicUrlDropsOnlyTheSchemeDefaultPort() {
+    assertEquals(
+        URI.create("https://id.example/auth/"),
+        ManualVerificationProvider.publicBaseUri("https://id.example:443/auth"));
+    assertEquals(
+        URI.create("http://id.example/"),
+        ManualVerificationProvider.publicBaseUri("http://id.example:80"));
+    assertEquals(
+        URI.create("https://id.example:8443/auth/"),
+        ManualVerificationProvider.publicBaseUri("https://id.example:8443/auth"));
+    assertEquals(
+        URI.create("http://id.example:443/"),
+        ManualVerificationProvider.publicBaseUri("http://id.example:443"));
+    assertEquals(
+        URI.create("https://id.example:80/"),
+        ManualVerificationProvider.publicBaseUri("https://id.example:80"));
+  }
+
+  @Test
   void invalidPublicUrlFailsClosedBeforeLookupOrMint() {
     for (String invalid :
         Set.of(

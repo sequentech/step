@@ -165,6 +165,12 @@ public class ManualVerificationProvider extends AbstractAdminResource
         || !uri.normalize().equals(uri)) {
       throw invalidPublicUrl();
     }
+    // Like Keycloak's hostname provider (and the caller's URL parser), drop an
+    // explicit default port so the issuer and link match Keycloak's own.
+    int port = uri.getPort();
+    if (port == ("https".equalsIgnoreCase(scheme) ? 443 : 80)) {
+      uri = URI.create(scheme + "://" + uri.getHost() + uri.getRawPath());
+    }
     return uri.getRawPath().endsWith("/") ? uri : URI.create(uri + "/");
   }
 
