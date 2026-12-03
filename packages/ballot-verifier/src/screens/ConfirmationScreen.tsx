@@ -10,6 +10,7 @@ import {useTranslation} from "react-i18next"
 import {styled} from "@mui/material/styles"
 import Skeleton from "@mui/material/Skeleton"
 import {IConfirmationBallot} from "../services/BallotService"
+import {ReviewedBallot} from "../components/ReviewedBallot"
 import {
     faCircleQuestion,
     faTimesCircle,
@@ -27,7 +28,7 @@ import {
     StyledButton,
     PlaintextVoteContest,
 } from "@sequentech/ui-essentials"
-import {isMatchingBallotId, sortContestList} from "@sequentech/ui-core"
+import {isMatchingBallotId, sortContestList, type IContest} from "@sequentech/ui-core"
 import {keyBy} from "lodash"
 import {useElectionClassName} from "./hooks/useElectionClassName"
 import {SettingsContext} from "../providers/SettingsContextProvider"
@@ -335,27 +336,50 @@ const VerifySelectionsSection: React.FC<VerifySelectionsSectionProps> = ({
                 </>
             ) : (
                 <>
-                    {sortedPlaintextVoteQuestions.map((voteQuestion) => (
-                        <PlaintextVoteContest
-                            questionPlaintext={voteQuestion}
-                            question={questionsMap[voteQuestion.contest_id] ?? null}
-                            key={voteQuestion.contest_id}
-                            publicBucketUrl={globalSettings.PUBLIC_BUCKET_URL}
-                            contestNotFoundLabel={t("confirmationScreen.contestNotFound", {
-                                contestId: voteQuestion.contest_id,
-                            })}
-                            markedInvalidLabel={t("confirmationScreen.markedInvalid")}
-                            pointsLabel={(points) =>
-                                t("confirmationScreen.points", {count: points})
+                    {confirmationBallot ? (
+                        <ReviewedBallot
+                            ballotStyle={confirmationBallot.election_config}
+                            contests={sortedPlaintextVoteQuestions
+                                .map(({contest_id}) => questionsMap[contest_id])
+                                .filter((contest): contest is IContest => !!contest)}
+                            decodedContests={sortedPlaintextVoteQuestions}
+                            isDeclineToVote={
+                                isDeclineToVotePolicyEnabled &&
+                                plaintextVoteQuestions.some((c) => c.is_decline_to_vote)
                             }
-                            isDeclineToVotePolicyEnabled={isDeclineToVotePolicyEnabled}
-                            declineToVoteLabel={t("confirmationScreen.declineToVote")}
-                            isBlankBallotsPolicyEnabled={isBlankBallotsPolicyEnabled}
-                            blankBallotLabel={t("confirmationScreen.blankBallot")}
-                            acclamationDescription={t("confirmationScreen.acclamationDescription")}
-                            defaultLanguageCode={defaultLanguageCode}
+                            isBlankBallot={
+                                isBlankBallotsPolicyEnabled &&
+                                plaintextVoteQuestions.some((c) => c.is_blank_ballot)
+                            }
+                            imageBaseUrl={globalSettings.PUBLIC_BUCKET_URL ?? ""}
                         />
-                    ))}
+                    ) : null}
+                    {/* A decoded contest the ballot style does not define has no ballot face. */}
+                    {sortedPlaintextVoteQuestions
+                        .filter(({contest_id}) => !questionsMap[contest_id])
+                        .map((voteQuestion) => (
+                            <PlaintextVoteContest
+                                questionPlaintext={voteQuestion}
+                                question={null}
+                                key={voteQuestion.contest_id}
+                                publicBucketUrl={globalSettings.PUBLIC_BUCKET_URL}
+                                contestNotFoundLabel={t("confirmationScreen.contestNotFound", {
+                                    contestId: voteQuestion.contest_id,
+                                })}
+                                markedInvalidLabel={t("confirmationScreen.markedInvalid")}
+                                pointsLabel={(points) =>
+                                    t("confirmationScreen.points", {count: points})
+                                }
+                                isDeclineToVotePolicyEnabled={isDeclineToVotePolicyEnabled}
+                                declineToVoteLabel={t("confirmationScreen.declineToVote")}
+                                isBlankBallotsPolicyEnabled={isBlankBallotsPolicyEnabled}
+                                blankBallotLabel={t("confirmationScreen.blankBallot")}
+                                acclamationDescription={t(
+                                    "confirmationScreen.acclamationDescription"
+                                )}
+                                defaultLanguageCode={defaultLanguageCode}
+                            />
+                        ))}
                 </>
             )}
         </>
