@@ -4044,6 +4044,53 @@ fn templates_and_reports_pass_through_with_reports_named_by_alias() {
     assert_eq!(reports.rows[0][column], election["id"].as_str().unwrap());
 }
 
+/// A workbook with a MessageTemplates tab (meta#15596) converts, and its
+/// templates reach the build as they would from any workbook (meta#15610).
+#[test]
+fn message_templates_pass_through_the_conversion() {
+    let message = |number: usize, channel: &str, body: &str| {
+        let mut cells = vec![
+            ("alias", json!("historical_otp")),
+            ("name", json!("One-time code")),
+            ("type", json!("OTP")),
+            ("channel", json!(channel)),
+            ("language", json!("en")),
+            ("body", json!(body)),
+        ];
+        if channel == "email" {
+            cells.push(("subject", json!("Your OTP")));
+        }
+        row("MessageTemplates", number, cells)
+    };
+    let change = |sheets: &mut Vec<Sheet>| {
+        sheets.push(rows_sheet(
+            "MessageTemplates",
+            vec![
+                message(0, "email", "Your OTP is {{code}}"),
+                message(1, "sms", "OTP {{code}}"),
+            ],
+        ))
+    };
+    let adapted = adapt(
+        &post_qualification_overseas(),
+        &defaults_workbook_with(change),
+        &defaulted(),
+    )
+    .unwrap();
+    assert_eq!(
+        adapted
+            .workbook
+            .rows(crate::election_config::sheet::SHEET_MESSAGE_TEMPLATES)
+            .len(),
+        2
+    );
+    let built = built_with(change);
+    assert!(
+        built.templates.iter().any(|t| t.alias == "historical_otp"),
+        "the MessageTemplates tab reaches the build"
+    );
+}
+
 #[test]
 fn a_realm_in_the_workbook_is_the_one_its_settings_apply_to() {
     let source_event = "6ca52ac1-42f1-4f84-ba87-83f475b4e0d4";
