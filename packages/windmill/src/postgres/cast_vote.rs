@@ -12,7 +12,15 @@ use tokio_postgres::row::Row;
 use tracing::instrument;
 use uuid::Uuid;
 
-#[instrument(skip(hasura_transaction, content, cast_ballot_signature), err)]
+#[instrument(
+    skip(
+        hasura_transaction,
+        content,
+        cast_ballot_signature,
+        ciphertext_fingerprints
+    ),
+    err
+)]
 pub async fn insert_cast_vote(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &Uuid,
@@ -25,13 +33,14 @@ pub async fn insert_cast_vote(
     cast_ballot_signature: &[u8],
     voter_ip: &Option<String>,
     voter_country: &Option<String>,
+    ciphertext_fingerprints: &[String],
 ) -> Result<CastVote> {
     let statement = hasura_transaction
         .prepare(
             r#"
                 INSERT INTO
                     sequent_backend.cast_vote
-                (tenant_id, election_event_id, election_id, area_id, voter_id_string, ballot_id, content, cast_ballot_signature, annotations)
+                (tenant_id, election_event_id, election_id, area_id, voter_id_string, ballot_id, content, cast_ballot_signature, annotations, ciphertext_fingerprints)
                 VALUES(
                     $1,
                     $2,
@@ -41,7 +50,8 @@ pub async fn insert_cast_vote(
                     $6,
                     $7,
                     $8,
-                    COALESCE($9::jsonb, '{}')
+                    COALESCE($9::jsonb, '{}'),
+                    $10
                 )
                 RETURNING
                     id,
@@ -81,10 +91,11 @@ pub async fn insert_cast_vote(
                 &content,
                 &cast_ballot_signature,
                 &annotations,
+                &ciphertext_fingerprints,
             ],
         )
         .await
-        .map_err(|err| anyhow!("Error inserting cast vote: {}", err))?;
+        .map_err(|err| anyhow::Error::new(err).context("Error inserting cast vote"))?;
 
     let cast_votes: Vec<CastVote> = rows
         .into_iter()
