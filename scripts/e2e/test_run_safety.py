@@ -291,6 +291,17 @@ class RunSafety(unittest.TestCase):
         self.assertIn("cache_from", overlay)
         self.assertNotIn("cache_to", overlay)
 
+    def test_monitoring_renderer_is_built_and_started_by_default(self):
+        # Harvest's monitoring charts need it; without it every widget fails
+        # with RENDERER_UNAVAILABLE (meta#15612).
+        result = self.run_script("--skip-build")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        [build] = self.compose_calls("build")
+        self.assertIn("monitoring-renderer", build)
+        start = self.compose_calls("up")[0]
+        self.assertIn("harvest", start)
+        self.assertIn("monitoring-renderer", start)
+
     def test_invalid_build_cache_fails_before_docker(self):
         result = self.run_script(
             "--build-only", "--skip-build", STEP_E2E_BUILD_CACHE="GHCR.io/Owner cache"
