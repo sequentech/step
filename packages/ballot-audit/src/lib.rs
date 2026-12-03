@@ -123,6 +123,11 @@ pub struct ReceiptMatch {
     pub ballot_id: String,
     /// All matching input positions; identical ciphertexts are not uniquely attributable.
     pub locations: Vec<Location>,
+    /// The selected vote whose ciphertext the tally counted instead of this
+    /// one's: they share `gr` but differ otherwise, so this one's ciphertext
+    /// is not on the board and `locations` are the counted one's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub counted_as: Option<String>,
 }
 /// Why a stored cast vote row was or was not selected for the tally input.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -167,6 +172,8 @@ pub enum ReceiptLookup {
         ballot_id: String,
         cast_vote_id: String,
         locations: Vec<Location>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        counted_as: Option<String>,
     },
     Excluded {
         ballot_id: String,
@@ -629,7 +636,7 @@ pub fn audit_with_selection(
     // The tally enters a ciphertext that several ballots hold once, by its
     // `gr`: the first holder's ciphertext in voter order, with the smallest
     // multiplicity among them.
-    let mut multiplicities: BTreeMap<Vec<u8>, (&str, Vec<u8>, u64)> = BTreeMap::new();
+    let mut multiplicities: BTreeMap<Vec<u8>, (&str, &str, Vec<u8>, u64)> = BTreeMap::new();
     let mut projected = Vec::new();
     let mut votes_to_audit = Vec::new();
     let mut computed_batches = BTreeSet::new();
@@ -668,23 +675,25 @@ pub fn audit_with_selection(
         );
         ensure!(!row.voter_id.is_empty(), "missing cast vote voter ID");
         contributions(scope, selected.multiplicity)?;
-        let holder = multiplicities.entry(identity).or_insert((
+        let holder = multiplicities.entry(identity.clone()).or_insert((
             row.voter_id.as_str(),
+            row.cast_vote_id.as_str(),
             ciphertext.clone(),
             selected.multiplicity,
         ));
         if row.voter_id.as_str() < holder.0 {
             holder.0 = row.voter_id.as_str();
-            holder.1 = ciphertext.clone();
+            holder.1 = row.cast_vote_id.as_str();
+            holder.2 = ciphertext.clone();
         }
-        holder.2 = holder.2.min(selected.multiplicity);
+        holder.3 = holder.3.min(selected.multiplicity);
         let Some(log_sha512) = &selected.electoral_log_message_sha512 else {
             votes_to_audit.push(VoteToAudit {
                 cast_vote_id: row.cast_vote_id.clone(),
                 ballot_id: row.ballot_id.clone(),
                 reason: VoteToAuditReason::NoSignedCastVoteRecord,
             });
-            projected.push((row, ciphertext));
+            projected.push((row, ciphertext, identity));
             continue;
         };
         ensure!(
@@ -728,7 +737,7 @@ pub fn audit_with_selection(
             channel == row.voting_channel,
             "electoral-log voting channel mismatch"
         );
-        projected.push((row, ciphertext));
+        projected.push((row, ciphertext, identity));
     }
     ensure!(
         used_logs.len() == logs_by_hash.len(),
@@ -738,7 +747,17 @@ pub fn audit_with_selection(
         selected_ids.len() == rows_by_id.len(),
         "export contains unselected cast vote rows"
     );
-    for (_, ciphertext, multiplicity) in multiplicities.into_values() {
+    // The vote and ciphertext the tally counts for each `gr`, for receipts.
+    let counted: BTreeMap<Vec<u8>, (String, Vec<u8>)> = multiplicities
+        .iter()
+        .map(|(identity, (_, cast_vote_id, ciphertext, _))| {
+            (
+                identity.clone(),
+                (cast_vote_id.to_string(), ciphertext.clone()),
+            )
+        })
+        .collect();
+    for (_, _, ciphertext, multiplicity) in multiplicities.into_values() {
         for (batch, count) in contributions(scope, multiplicity)? {
             computed_batches.insert(batch);
             let total = expected.entry((batch, ciphertext.clone())).or_default();
@@ -822,17 +841,21 @@ pub fn audit_with_selection(
         MultiplicityPolicy::Unweighted | MultiplicityPolicy::Delegated => Vec::new(),
     };
     let mut matches = Vec::new();
-    for (row, ciphertext) in projected {
+    for (row, ciphertext, identity) in projected {
         if ballot_id.is_some_and(|id| id != row.ballot_id) {
             continue;
         }
+        let (counted_id, counted_ciphertext) = counted
+            .get(&identity)
+            .context("missing counted ciphertext")?;
         matches.push(ReceiptMatch {
             cast_vote_id: row.cast_vote_id.clone(),
             ballot_id: row.ballot_id.clone(),
             locations: locations
-                .get(&ciphertext)
+                .get(counted_ciphertext)
                 .context("missing ciphertext locations")?
                 .clone(),
+            counted_as: (*counted_ciphertext != ciphertext).then(|| counted_id.clone()),
         });
     }
     let lookup = ballot_id.map(|id| match matches.as_slice() {
@@ -840,6 +863,7 @@ pub fn audit_with_selection(
             ballot_id: id.to_owned(),
             cast_vote_id: single.cast_vote_id.clone(),
             locations: single.locations.clone(),
+            counted_as: single.counted_as.clone(),
         },
         [] => match selection {
             Some(selection) => {

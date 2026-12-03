@@ -198,6 +198,7 @@ An empty selection still needs its authenticated empty input batch.
 
 A receipt lookup displays matching encrypted input positions after the entire selected bundle is checked.
 Different receipts can carry identical ciphertexts; the report lists every matching position without assigning a unique origin to each copy.
+A receipt whose ciphertext shares its `gr` with an earlier holder's but differs otherwise is not on the board: its lookup lists the counted ciphertext's positions and names that vote in `counted_as`.
 Exclusion explanations use stored selection labels, which the lookup identifies as unverified labels.
 
 The input audit and Braid each read the signed `Ballots` message for every batch from the same restored board.
