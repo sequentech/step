@@ -182,6 +182,7 @@ exported, compare its SHA-256 with that entry's.
 ## Timezone for tenant logs
 
 Entries are stored in UTC. The tab shows them in the tenant log's timezone, set in **Settings** >
-**Languages** > **Timezone for tenant logs**. It is UTC until someone chooses another. The setting
+**Languages** > **Timezone for tenant logs**. It is UTC until someone chooses another, or until a
+configuration package sets it (its tenant settings' `logs_timezone`). The setting
 changes how times are shown and the default timezone of filters and exports; it does not change any
 entry. Changing it is itself logged, as a change to tenant settings.

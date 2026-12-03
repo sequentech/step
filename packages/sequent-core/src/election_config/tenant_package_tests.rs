@@ -549,3 +549,90 @@ fn portable_accounts_are_bound_to_nested_delivery_and_cannot_save_credentials()
         !format!("{:?}", read(&contaminated).unwrap_err()).contains("CANARY")
     );
 }
+
+fn tenant_package_row(document: &Value) -> super::super::sheet::Sheet {
+    use super::super::{paths::Cell, sheet::Sheet};
+    Sheet::from_grid(
+        "Parameters",
+        &[
+            vec![Cell::text("key"), Cell::text("value")],
+            vec![
+                Cell::text("tenant_package"),
+                Cell::text(document.to_string()),
+            ],
+        ],
+    )
+    .unwrap()
+}
+
+fn with_logs_timezone(zone: Value) -> Value {
+    json!({
+        "format": "sequent.tenant-package/1",
+        "tenantConfiguration": {
+            "settings": {
+                "language_conf": {"default_language_code": "en"},
+                "logs_timezone": zone
+            }
+        }
+    })
+}
+
+#[test]
+fn the_workbook_tenant_log_time_zone_reaches_the_tenant_settings() {
+    // meta#15630: the release Sheet's tenant_package sets the zone the tenant
+    // log is shown in, and the importer merges these settings into the
+    // tenant's.
+    let workbook =
+        tenant_package_row(&with_logs_timezone("Asia/Manila".into()));
+    let written = workbook_artifacts(&workbook.rows, "t1").unwrap();
+    let platform = written
+        .iter()
+        .find(|a| a.name == "tenant_platform-t1.json")
+        .unwrap();
+    let platform: Value = serde_json::from_slice(&platform.bytes).unwrap();
+    assert_eq!(platform["settings"]["logs_timezone"], "Asia/Manila");
+    assert_eq!(
+        platform["settings"]["language_conf"]["default_language_code"],
+        "en"
+    );
+    // The profile path reads the same document the same way.
+    assert!(read(&with_logs_timezone("Asia/Manila".into())).is_ok());
+}
+
+#[test]
+fn a_tenant_log_time_zone_is_an_iana_zone_name() {
+    for good in [
+        "UTC",
+        "Etc/UTC",
+        "Asia/Manila",
+        "America/Argentina/Buenos_Aires",
+        "Etc/GMT+8",
+        "America/Port-au-Prince",
+    ] {
+        assert!(read(&with_logs_timezone(good.into())).is_ok(), "{good}");
+    }
+    for bad in [
+        json!("(GMT+08:00) Manila"),
+        json!("GMT+08:00"),
+        json!("Manila"),
+        json!("asia/manila"),
+        json!("Asia//Manila"),
+        json!(""),
+        json!(8),
+        json!(null),
+    ] {
+        let report = read(&with_logs_timezone(bad.clone())).unwrap_err();
+        assert_eq!(
+            paths(&report),
+            vec![(
+                Code::InvalidValue,
+                "tenantConfiguration.settings.logs_timezone".to_string()
+            )],
+            "{bad}"
+        );
+        let workbook = tenant_package_row(&with_logs_timezone(bad.clone()));
+        let problem = workbook_artifacts(&workbook.rows, "t1").unwrap_err();
+        assert_eq!(problem.code, Code::InvalidValue, "{bad}");
+        assert_eq!(problem.path, "tenantConfiguration.settings.logs_timezone");
+    }
+}

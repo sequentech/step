@@ -190,6 +190,46 @@ fn blank(value: &str) -> bool {
     value.trim().is_empty()
 }
 
+/// The tenant setting naming the IANA zone the tenant log is shown in. The
+/// platform shows UTC when it is absent; a deployment sets its own here
+/// (OVCS: `Asia/Manila`).
+pub const LOGS_TIMEZONE_SETTING: &str = "logs_timezone";
+
+/// Whether `value` reads as an IANA zone name (`UTC`, `Asia/Manila`,
+/// `America/Argentina/Buenos_Aires`, `Etc/GMT+8`). The browser resolves the
+/// name; this only refuses what cannot be one, such as `GMT+08:00` or `Manila`.
+fn is_zone_name(value: &str) -> bool {
+    let segment = |part: &str| {
+        !part.is_empty()
+            && part.chars().all(|c| {
+                c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+')
+            })
+    };
+    let parts: Vec<&str> = value.split('/').collect();
+    value.len() <= 64
+        && parts.iter().all(|part| segment(part))
+        && parts[0].starts_with(|c: char| c.is_ascii_uppercase())
+        && (parts.len() > 1 || matches!(value, "UTC" | "GMT" | "Etc/UTC"))
+}
+
+/// A problem with the tenant log time zone the tenant settings carry, if any.
+fn logs_timezone_problem(
+    configuration: Option<&TenantConfiguration>,
+) -> Option<Problem> {
+    let value = configuration?
+        .settings
+        .as_ref()?
+        .get(LOGS_TIMEZONE_SETTING)?;
+    match value.as_str() {
+        Some(zone) if is_zone_name(zone) => None,
+        _ => Some(Problem::error(
+            Code::InvalidValue,
+            format!("tenantConfiguration.settings.{LOGS_TIMEZONE_SETTING}"),
+            "the tenant log time zone is an IANA zone name such as Asia/Manila or UTC",
+        )),
+    }
+}
+
 /// Every problem in the document's records, not only the first.
 pub fn check(package: &TenantPackage) -> Result<(), Report> {
     let mut report = Report::default();
@@ -197,6 +237,11 @@ pub fn check(package: &TenantPackage) -> Result<(), Report> {
         if accounts.validate().is_err() {
             report.push(super::portable_messaging::problem());
         }
+    }
+    if let Some(problem) =
+        logs_timezone_problem(package.tenant_configuration.as_ref())
+    {
+        report.push(problem);
     }
     let mut groups = BTreeSet::new();
     for (i, mapping) in package.role_mappings.iter().flatten().enumerate() {
@@ -521,6 +566,11 @@ pub(super) fn workbook_artifacts(
             WORKBOOK_TENANT_PARAMETER,
             "configuration signing trust is set on the installed system and cannot be supplied in a workbook",
         ).at(&origin));
+    }
+    if let Some(problem) =
+        logs_timezone_problem(parsed.tenant_configuration.as_ref())
+    {
+        return Err(problem.at(&origin));
     }
     artifacts(
         &TenantPackage {
