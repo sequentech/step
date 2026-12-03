@@ -7401,3 +7401,251 @@ fn twin_names_handles_every_presentation_shape() {
     assert_eq!(presentation["i18n"]["tl"], json!("not an object"));
     assert_eq!(presentation["language_conf"], json!({}));
 }
+
+/// meta#15584, meta#15585: a companion workbook keeps the event's presentation
+/// as one JSON cell and again, whole, in Parameters (`election_event.presentation`).
+/// Opened in the wizard, the languages, CSS, logo, portal wording and sign-in
+/// page come through as the plan's own fields, and the package the wizard
+/// builds keeps every one of them.
+#[test]
+fn a_historical_events_presentation_opens_in_the_wizard_and_survives_its_build()
+{
+    use crate::election_config::{
+        architect, plan_from_workbook::plan_from_workbook,
+    };
+
+    let presentation = json!({
+        "css": ".candidate { border-color: #0f054c; }",
+        "logo_url": "data:image/svg+xml;base64,PHN2Zy8+",
+        "i18n": {
+            "en": {
+                "name": "Synthetic Event",
+                "votingPortal:breadcrumbSteps.electionList": "Ballot List"
+            },
+            "tl": {"name": "Sintetikong Halalan"}
+        },
+        "language_conf": {
+            "default_language_code": "tl",
+            "enabled_language_codes": ["en", "tl"],
+            "language_detection_policy": "browser-detect"
+        },
+        "show_user_profile": false,
+        "skip_election_list": false,
+        "show_cast_vote_logs": "show-logs-tab",
+        "otp": "disabled",
+        "ballot_identity": "pseudonym"
+    });
+    let login_css = "html.login-pf '{' color: red; '}'";
+    let (sql, bytes) = fixture();
+    let workbook = read_xlsx(&bytes).unwrap();
+    let mut sheets = workbook.sheets().to_vec();
+    let event = sheets
+        .iter()
+        .position(|sheet| sheet.key == "electionevent")
+        .unwrap();
+    // A column the read sheet did not have, so its header too.
+    sheets[event].headers.push("presentation".into());
+    sheets[event].rows[0]
+        .cells
+        .push(("presentation".into(), presentation.clone()));
+    let parameter = |number, key: &str, value: Value| {
+        row(
+            "Parameters",
+            number,
+            vec![
+                ("type", json!("event")),
+                ("key", json!(key)),
+                ("value", value),
+            ],
+        )
+    };
+    sheets.push(rows_sheet(
+        "Parameters",
+        vec![
+            parameter(0, "election_event.presentation", presentation.clone()),
+            parameter(
+                1,
+                "keycloak_event_realm.localizationTexts.en.loginCustomCss",
+                json!(login_css),
+            ),
+        ],
+    ));
+    // Elections and contests keep their names in every language inside a
+    // `presentation` cell too, with the workbook's own `language_conf`.
+    let elections = sheets
+        .iter()
+        .position(|sheet| sheet.key == "elections")
+        .unwrap();
+    sheets[elections].headers.push("presentation".into());
+    sheets[elections].rows[0].cells.push((
+        "presentation".into(),
+        json!({
+            "language_conf": {
+                "default_language_code": "en",
+                "enabled_language_codes": ["en", "tl"]
+            },
+            "initialization_report_policy": "required",
+            "i18n": {
+                "en": {"name": "Example Election", "alias": "e1"},
+                "tl": {"name": "Halimbawang Halalan", "alias": "e1"}
+            }
+        }),
+    ));
+    sheets.push(rows_sheet(
+        "Contests",
+        vec![row(
+            "Contests",
+            0,
+            vec![
+                ("name", json!("Example Seat")),
+                (
+                    "presentation",
+                    json!({"i18n": {
+                        "en": {"name": "Example Seat", "description": "Vote for one"},
+                        "tl": {"name": "Halimbawang Puwesto", "description": "Bumoto ng isa"}
+                    }}),
+                ),
+            ],
+        )],
+    ));
+    // Step 4's points of contact come from the Contacts tab.
+    sheets.push(rows_sheet(
+        "Contacts",
+        vec![row(
+            "Contacts",
+            0,
+            vec![
+                ("name", json!("Returning Officer")),
+                ("role", json!("Election officer")),
+                ("email", json!("officer@example.test")),
+            ],
+        )],
+    ));
+    let xlsx = write_xlsx(&Workbook::new(sheets).unwrap()).unwrap();
+    let adapted = adapt(&sql, &xlsx, &reviewed()).unwrap();
+
+    let read = plan_from_workbook(&adapted.workbook)
+        .expect("the converted workbook opens in the wizard");
+    assert_eq!(
+        read.plan.contacts,
+        vec![architect::Contact {
+            name: "Returning Officer".into(),
+            role: "Election officer".into(),
+            email: "officer@example.test".into(),
+        }]
+    );
+    let plan =
+        architect::read_plan_value(serde_json::to_value(&read.plan).unwrap())
+            .unwrap()
+            .plan;
+    assert_eq!(plan.languages, vec!["en".to_string(), "tl".to_string()]);
+    assert_eq!(plan.default_language.as_deref(), Some("tl"));
+    assert_eq!(plan.css, ".candidate { border-color: #0f054c; }");
+    assert_eq!(
+        plan.logo_url.as_deref(),
+        Some("data:image/svg+xml;base64,PHN2Zy8+")
+    );
+    assert_eq!(plan.name.get("tl"), Some("Sintetikong Halalan"));
+    assert_eq!(
+        plan.i18n["en"]["votingPortal:breadcrumbSteps.electionList"],
+        "Ballot List"
+    );
+    assert_eq!(plan.show_cast_vote_logs, "show-logs-tab");
+    assert_eq!(plan.skip_election_list, Some(false));
+    assert_eq!(plan.show_user_profile, Some(false));
+    assert_eq!(
+        plan.keycloak_messages["en"]["loginCustomCss"],
+        "html.login-pf { color: red; }"
+    );
+    let report = architect::validate_plan(&plan, &read.sources);
+    assert!(report
+        .problems
+        .iter()
+        .all(|problem| problem.id.as_deref() != Some("languages.none")));
+
+    // Built from the plan, the package keeps all of it.
+    let mut plan = plan;
+    plan.trustees = ["trustee-a", "trustee-b"]
+        .map(|name| architect::Trustee {
+            name: name.into(),
+            email: format!("{name}@example.test"),
+        })
+        .to_vec();
+    plan.trustee_threshold = 2;
+    let templates = TemplateSet::builtin().unwrap();
+    let options = BuildOptions {
+        tenant_id: Some("00000000-0000-4000-8000-000000000042".into()),
+        ..BuildOptions::default()
+    };
+    let compiled = architect::compile_plan(architect::Compile {
+        plan: &plan,
+        templates: &templates,
+        options: &options,
+        profile: None,
+        sources: Some(&read.sources),
+    })
+    .expect("the wizard builds the converted event");
+    let built = &compiled.bundle.export["election_event"]["presentation"];
+    assert_eq!(built["css"], presentation["css"]);
+    assert_eq!(built["logo_url"], presentation["logo_url"]);
+    assert_eq!(built["language_conf"], presentation["language_conf"]);
+    assert_eq!(
+        built["i18n"]["en"]["votingPortal:breadcrumbSteps.electionList"],
+        json!("Ballot List")
+    );
+    assert_eq!(built["i18n"]["tl"]["name"], json!("Sintetikong Halalan"));
+    assert_eq!(built["otp"], json!("disabled"));
+    assert_eq!(built["show_cast_vote_logs"], json!("show-logs-tab"));
+    // Every election offers the event's languages, with the event's default,
+    // and every election and contest is named in both (meta#15584).
+    let export = &compiled.bundle.export;
+    let elections = export["elections"].as_array().unwrap();
+    assert!(!elections.is_empty());
+    for election in elections {
+        assert_eq!(
+            election["presentation"]["language_conf"],
+            json!({"default_language_code": "tl", "enabled_language_codes": ["en", "tl"]}),
+            "{election}"
+        );
+        assert_eq!(
+            election["presentation"]["i18n"]["tl"]["name"],
+            json!("Halimbawang Halalan")
+        );
+        assert_eq!(
+            election["presentation"]["i18n"]["en"]["name"],
+            json!("Example Election")
+        );
+        assert_eq!(
+            election["presentation"]["i18n"]["tl"]["alias"],
+            json!("e1")
+        );
+        assert_eq!(
+            election["presentation"]["initialization_report_policy"],
+            json!("required")
+        );
+    }
+    let contests = export["contests"].as_array().unwrap();
+    assert!(!contests.is_empty());
+    for contest in contests {
+        assert_eq!(
+            contest["presentation"]["i18n"]["en"]["name"],
+            json!("Example Seat"),
+            "{contest}"
+        );
+        assert_eq!(
+            contest["presentation"]["i18n"]["tl"]["name"],
+            json!("Halimbawang Puwesto")
+        );
+        assert_eq!(
+            contest["presentation"]["i18n"]["tl"]["description"],
+            json!("Bumoto ng isa")
+        );
+    }
+
+    // The sign-in page's CSS reaches the realm escaped, as the workbook had it.
+    assert_eq!(
+        compiled.bundle.realm_patch.patch["localizationTexts"]["en"]
+            ["loginCustomCss"],
+        json!(login_css)
+    );
+}

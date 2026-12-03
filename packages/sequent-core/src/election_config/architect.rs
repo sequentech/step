@@ -3863,27 +3863,15 @@ fn event_sheet(
     // A plan that chose no language leaves both blank: the event then takes
     // the template's, and the voter realm keeps the locales it already has,
     // where writing the English fallback would replace them with English alone.
-    if plan.languages.iter().all(|code| code.trim().is_empty()) {
-        row.push(Cell::Blank);
-        row.push(Cell::Blank);
-    } else {
-        // A JSON array in one cell: the reader parses bracketed text as JSON,
-        // which is how a list fits in a spreadsheet and therefore in a
-        // synthesised one too.
-        row.push(Cell::text(
-            serde_json::to_string(languages)
-                .unwrap_or_else(|_| "[]".to_string()),
-        ));
-        // The chosen default, or the first language when nobody chose. A
-        // default naming a language the ballot is not offered in is refused by
-        // `check_languages` rather than written here, so this cannot emit one.
-        row.push(Cell::text(
-            plan.default_language
-                .clone()
-                .filter(|chosen| languages.iter().any(|each| each == chosen))
-                .or_else(|| languages.first().cloned())
-                .unwrap_or_else(|| "en".to_string()),
-        ));
+    match language_cells(plan, languages) {
+        Some((enabled, default)) => {
+            row.push(enabled);
+            row.push(default);
+        }
+        None => {
+            row.push(Cell::Blank);
+            row.push(Cell::Blank);
+        }
     }
 
     for (column, cell) in plan.voting_channels.columns_for_sheet() {
@@ -4084,6 +4072,40 @@ fn materials_sheet(
     Some(sheet_of("Materials", columns, rows))
 }
 
+/// The event's `language_conf` cells, enabled codes then default, or `None`
+/// when the plan chose no language.
+///
+/// A plan that chose no language leaves them blank: the event then takes the
+/// template's, and the voter realm keeps the locales it already has, where
+/// writing the English fallback would replace them with English alone.
+fn language_cells(
+    plan: &Blueprint,
+    languages: &[String],
+) -> Option<(Cell, Cell)> {
+    if plan.languages.iter().all(|code| code.trim().is_empty()) {
+        return None;
+    }
+    Some((
+        // A JSON array in one cell: the reader parses bracketed text as JSON,
+        // which is how a list fits in a spreadsheet and therefore in a
+        // synthesised one too.
+        Cell::text(
+            serde_json::to_string(languages)
+                .unwrap_or_else(|_| "[]".to_string()),
+        ),
+        // The chosen default, or the first language when nobody chose. A
+        // default naming a language the ballot is not offered in is refused by
+        // `check_languages` rather than written here, so this cannot emit one.
+        Cell::text(
+            plan.default_language
+                .clone()
+                .filter(|chosen| languages.iter().any(|each| each == chosen))
+                .or_else(|| languages.first().cloned())
+                .unwrap_or_else(|| "en".to_string()),
+        ),
+    ))
+}
+
 fn elections_sheet(
     plan: &Blueprint,
     languages: &[String],
@@ -4099,6 +4121,21 @@ fn elections_sheet(
     columns.push("presentation.grace_period_secs".to_string());
     columns.push("presentation.start_screen_title_policy".to_string());
     columns.push("presentation.contests_order".to_string());
+    // The event's languages and default, on every election. The election
+    // template offers English alone, and the Admin Portal reads an election
+    // with no `language_conf` as offering none, so an election that says
+    // nothing is an English-only ballot inside a bilingual event. A plan has
+    // one set of languages, the event's, and every election follows it
+    // (meta#15584).
+    let spoken_in = language_cells(plan, languages);
+    if spoken_in.is_some() {
+        columns.push(
+            "presentation.language_conf.enabled_language_codes".to_string(),
+        );
+        columns.push(
+            "presentation.language_conf.default_language_code".to_string(),
+        );
+    }
     // The event's set, on every election. Named once here and filled from the
     // same method below so the two cannot drift apart.
     let channels = plan.voting_channels.columns_for_sheet();
@@ -4141,6 +4178,10 @@ fn elections_sheet(
             row.push(Cell::Int(election.grace_period_secs));
             row.push(Cell::text(election.start_screen_title_policy.clone()));
             row.push(Cell::text(election.contests_order.clone()));
+            if let Some((enabled, default)) = &spoken_in {
+                row.push(enabled.clone());
+                row.push(default.clone());
+            }
             row.extend(channels.iter().map(|(_, cell)| cell.clone()));
             if spoken {
                 row.push(
