@@ -52,6 +52,10 @@ minute, in the chosen timezone. **Add filter** offers **User Id**, **Username**,
 Timestamp from** and **to**, **Statement kind**, **Event Type** (`USER` or `SYSTEM`), **Log Type**
 (`INFO` or `ERROR`) and, for the messages sent to voters, **Channel** and **Status**.
 
+**Statement kind** lists each kind by name. The list prints the raw kind, so a signed approval is
+listed as **Approval signed (SigningRequestSigned)** and can be found under either. The filter
+matches the raw kind.
+
 ### The entry popup
 
 The popup is titled **Log entry** and the entry's number, and closes with **Close** or the Escape
@@ -60,6 +64,12 @@ log's timezone, your own time when it differs, and UTC), what changed with its *
 values**, and the **Log and signatures** section with the key that signed the entry. It is the same
 popup as in Settings > Logs; [The entry popup](../user-manual/settings/settings_logs.md#the-entry-popup)
 describes each section.
+
+For a signed approval (`SigningRequestSigned`) that recorded its signer's key, the section also shows
+**Approver's public key fingerprint (SHA-256)**: the SHA-256 of the signing key's public key
+(SPKI), as the approval recorded it. Both standard HSM or SoftHSM server-held approvals and direct
+HSM approvals record it. It is not the certificate's fingerprint, the signature, a key in use today
+or the log's system signature. An entry without a well-formed recorded key shows no fingerprint.
 
 ## Export
 

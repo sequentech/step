@@ -991,7 +991,10 @@ const dutchTranslation: TranslationType = {
                     adminKey: "Beheersleutel van {{name}}",
                     systemOnly: "Alleen de systeemsleutel van het log",
                     systemSignature: "Systeemhandtekening",
-                    approverKeyFingerprint: "Vingerafdruk van de sleutel van de goedkeurder",
+                    approverKeyFingerprint:
+                        "SHA-256-vingerafdruk van de publieke sleutel van de goedkeurder",
+                    approverKeyFingerprintDetail:
+                        "Zoals deze goedkeuring die vastlegde. Niet de vingerafdruk van het certificaat, de handtekening, een sleutel die nu in gebruik is of de systeemhandtekening van het logboek.",
                     publicKey: "Gepubliceerde beheersleutel",
                 },
             },

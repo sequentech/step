@@ -114,6 +114,16 @@ export const EVENT_LOG_STATEMENT_KINDS = [
     "BallotDatabaseSealed",
 ] as const
 
+/**
+ * The event log's kinds whose name in the Statement kind filter also shows
+ * the kind as the list prints it, so the entry is found by either.
+ */
+export const STATEMENT_KINDS_NAMED_WITH_THEIR_KIND: readonly string[] = ["SigningRequestSigned"]
+
+/** A kind's option in the Statement kind filter: its translated `name`, and the kind if above. */
+export const statementKindOptionName = (kind: string, name: string): string =>
+    STATEMENT_KINDS_NAMED_WITH_THEIR_KIND.includes(kind) ? `${name} (${kind})` : name
+
 export const LOG_EVENT_TYPES = ["USER", "SYSTEM"] as const
 export const LOG_TYPES = ["INFO", "ERROR"] as const
 

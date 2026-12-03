@@ -1063,7 +1063,9 @@ const catalanTranslation: TranslationType = {
                     adminKey: "Clau d'administració de {{name}}",
                     systemOnly: "Només la clau de sistema de la bitàcola",
                     systemSignature: "Signatura del sistema",
-                    approverKeyFingerprint: "Empremta de la clau de qui ha aprovat",
+                    approverKeyFingerprint: "Empremta SHA-256 de la clau pública de qui ha aprovat",
+                    approverKeyFingerprintDetail:
+                        "Tal com la va registrar aquesta aprovació. No és l'empremta del certificat, la signatura, una clau en ús avui ni la signatura del sistema del registre.",
                     publicKey: "Clau d'administració publicada",
                 },
             },
