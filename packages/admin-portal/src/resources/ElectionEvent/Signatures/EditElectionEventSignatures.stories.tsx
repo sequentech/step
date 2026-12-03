@@ -113,7 +113,10 @@ export const Ofov: Story = {
         await expect(
             await within(canvasElement).findByRole("button", {name: label("requests.exportCsv")})
         ).toBeVisible()
-        expect(reads()).toEqual(["GetSigningRequests"])
+        // The requests, and the held reports that title them.
+        await waitFor(() =>
+            expect([...reads()].sort()).toEqual(["GetHeldReportRequests", "GetSigningRequests"])
+        )
     },
 }
 
