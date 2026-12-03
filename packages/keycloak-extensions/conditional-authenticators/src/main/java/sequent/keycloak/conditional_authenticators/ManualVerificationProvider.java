@@ -22,10 +22,12 @@ import lombok.extern.jbosslog.JBossLog;
 import org.keycloak.common.util.Time;
 import org.keycloak.models.ClientModel;
 import org.keycloak.models.KeycloakSession;
+import org.keycloak.models.KeycloakUriInfo;
 import org.keycloak.models.UserModel;
 import org.keycloak.protocol.oidc.utils.RedirectUtils;
 import org.keycloak.services.resource.RealmResourceProvider;
 import org.keycloak.services.resources.LoginActionsService;
+import org.keycloak.urls.UrlType;
 import sequent.keycloak.authenticator.smart_link.AbstractAdminResource;
 
 @JBossLog
@@ -99,8 +101,13 @@ public class ManualVerificationProvider extends AbstractAdminResource
           new ManualVerificationToken(user.getId(), expiration, redirectUri);
       mvToken.bindAuthorization(initiation, proof);
       mvToken.issuedFor(client.getClientId());
-      UriBuilder builder = LoginActionsService.actionTokenProcessor(session.getContext().getUri());
-      builder.queryParam("key", mvToken.serialize(session, realm, session.getContext().getUri()));
+      // The link is opened by a scanning device, never by this backchannel
+      // caller: both the link and the token issuer use the configured
+      // browser-facing frontend (hostname / realm frontend URL), not the
+      // internal address the request arrived on.
+      KeycloakUriInfo frontend = session.getContext().getUri(UrlType.FRONTEND);
+      UriBuilder builder = LoginActionsService.actionTokenProcessor(frontend);
+      builder.queryParam("key", mvToken.serialize(session, realm, frontend));
       return builder.build(realm.getName()).toString();
     } else {
     }
