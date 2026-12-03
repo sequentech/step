@@ -742,3 +742,74 @@ async fn a_design_review_stays_within_the_reviewers_posts() {
     assert_ne!(response.status(), Status::Ok);
     assert!(services.ledger.tasks().is_empty());
 }
+
+async fn design_publish_as<'c>(
+    client: &'c Client,
+    claims: &Claims,
+    event: &Event,
+    ballot_publication_id: &str,
+) -> LocalResponse<'c> {
+    post(
+        client,
+        "/design-publish-ballot",
+        claims,
+        &json!({
+            "election_event_id": event.election_event_id,
+            "ballot_publication_id": ballot_publication_id,
+        }),
+    )
+    .await
+}
+
+/// Whether the publication was design published.
+async fn design_published(services: &Services, id: &str) -> bool {
+    rows::query(
+        &services.hasura,
+        "SELECT design_published_at IS NOT NULL
+         FROM sequent_backend.ballot_publication WHERE id = $1",
+        &[&uuid::Uuid::parse_str(id).unwrap()],
+    )
+    .await[0]
+        .get(0)
+}
+
+#[rocket::async_test]
+async fn design_publish_needs_a_signed_configuration_and_publishes_nothing() {
+    let services = Services::on_test_database().await;
+    let client = services.client().await;
+    let event = rows::event(&services.hasura).await;
+    let publication =
+        generated_publication(&services.hasura, &event, false).await;
+
+    let (status, body) = json(
+        design_publish_as(&client, &publisher(&event), &event, &publication)
+            .await,
+    )
+    .await;
+    assert_eq!(status, Status::BadRequest, "{body}");
+    assert!(
+        body.to_string().contains("signed"),
+        "a newly signed revision is asked for: {body}"
+    );
+    assert!(!design_published(&services, &publication).await);
+    assert!(still_a_draft(&services, &event, &publication).await);
+    assert!(services.ledger.tasks().is_empty());
+}
+
+#[rocket::async_test]
+async fn an_election_publisher_cannot_design_publish_another_posts_publication()
+{
+    let services = Services::on_test_database().await;
+    let client = services.client().await;
+    let event = rows::event(&services.hasura).await;
+    let other = event.labelled_election(&services.hasura, "post-b").await;
+    let publication =
+        election_publication(&services.hasura, &event, &other).await;
+
+    let claims = election_publisher(&event, "post-a");
+    let response =
+        design_publish_as(&client, &claims, &event, &publication).await;
+    assert_ne!(response.status(), Status::Ok);
+    assert!(!design_published(&services, &publication).await);
+    assert!(services.ledger.tasks().is_empty());
+}

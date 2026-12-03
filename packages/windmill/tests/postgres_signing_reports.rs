@@ -20,6 +20,8 @@ mod member_keys;
 mod schema;
 #[path = "support/signing.rs"]
 mod signing;
+#[path = "support/signing_service.rs"]
+mod signing_service;
 
 use async_trait::async_trait;
 use deadpool_postgres::Transaction;
@@ -35,6 +37,7 @@ use sequent_core::types::ceremonies::{TallyExecutionStatus, TallyType};
 use sequent_core::types::permissions::Permissions;
 use serde_json::{json, Value};
 use signing::*;
+use signing_service::SigningServiceDouble;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
@@ -66,7 +69,6 @@ use windmill::services::signing::guard::SigningRequestSummary;
 use windmill::services::signing::log::Actor;
 use windmill::services::signing::member_keys::{
     HttpMemberKeyService, IssuerKey, MemberKeyPurpose, MemberKeyService, NewMemberKey, StepUpToken,
-    SIGNING_HSM,
 };
 use windmill::services::signing::pades::{signature_fields, verify_cms, CmsTrust};
 use windmill::services::signing::pdf::{
@@ -756,6 +758,100 @@ async fn signed_by_keys_with(
     }
 }
 
+/// The `check` the refusals of `w` logged, in order.
+async fn refusal_checks(w: &World) -> Vec<String> {
+    w.pool
+        .get()
+        .await
+        .unwrap()
+        .query(
+            "SELECT body->'details'->>'check' FROM sequent_backend.signing_log_outbox
+             WHERE election_event_id = $1 AND statement_kind = 'SigningSignatureRefused'
+                 AND entry = 1 ORDER BY id",
+            &[&w.event],
+        )
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| row.get(0))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_report_signer_of_another_post_signs_nothing() {
+    let preset = &PRESETS[0];
+    let w = world(preset.label).await;
+    w.rule(ACTION, preset.required, RequesterSigning::NotAllowed, None)
+        .await;
+    let documents = Arc::new(Documents::default());
+    let base_id = Uuid::new_v4();
+    let base = {
+        let mut client = w.pool.get().await.unwrap();
+        let tx = client.transaction().await.unwrap();
+        report_signature_page(&tx, w.tenant, w.event, ACTION, &report_pdf("Test report"))
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    documents.put(base_id, &base);
+    let mut report = to_sign(&w, preset, base_id);
+    report.base.sha256 = sha256_hex(&base);
+    let summary = start(&w, &operator(&w), &report).await.unwrap();
+    let dispatcher = RecordingDispatcher::default();
+    let sent = dispatcher.0.clone();
+    let services = SigningServices {
+        documents: Arc::new(PdfDocumentSigner::with_titles(
+            documents.clone(),
+            Arc::new(NoSignerTitles),
+        )),
+        ..signing::services(FakeVerifier::knowing(&[]), executors(Arc::new(dispatcher)))
+    };
+    let keys = FakeKeys::default();
+    let now = at(0);
+
+    // The same member with the same sign permission, holding another Post's
+    // label: refused and logged, with no approval and no key.
+    let own = w.signer("sbei-0", ACTION);
+    let outsider = SigningCaller {
+        labels: vec!["other-post".to_owned()],
+        ..own.clone()
+    };
+    let refused = sign_server_held(
+        &w,
+        &services,
+        &keys,
+        &outsider,
+        summary.id,
+        signed_in(0, now),
+        now,
+    )
+    .await;
+    assert!(
+        matches!(refused, Err(SigningError::Forbidden(_))),
+        "{refused:?}"
+    );
+    assert_eq!(refusal_checks(&w).await, ["outside-post"]);
+    assert!(w.approvals(summary.id).await.is_empty());
+    assert!(keys.created().is_empty() && keys.signed().is_empty());
+
+    // Only the label differs: with their own, they sign.
+    let outcome = sign_server_held(
+        &w,
+        &services,
+        &keys,
+        &own,
+        summary.id,
+        signed_in(0, now),
+        now,
+    )
+    .await
+    .unwrap();
+    assert_eq!(outcome.count, 1);
+    assert_eq!(outcome.status, SigningRequestStatus::Waiting);
+    assert_eq!(w.approvals(summary.id).await.len(), 1);
+    assert!(sent.lock().unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn a_report_signed_by_server_held_keys_releases_all_embedded_signatures() {
     let _turn = HELD_MAILS.lock().await;
@@ -843,9 +939,10 @@ async fn a_report_signed_by_server_held_keys_releases_all_embedded_signatures() 
     }
 }
 
-/// Members' keys on the signing service that `SIGNING_HSM_*` names, so each
-/// signature goes through its PKCS#11 token. Staff certificates come from an
-/// issuer key in memory, as in the other tests.
+/// Members' keys on a signing service over its HTTPS client: the loopback
+/// double, or, in the opt-in integration test, the one `SIGNING_HSM_*` names,
+/// with its PKCS#11 token. Staff certificates come from an issuer key in
+/// memory, as in the other tests.
 struct ServiceKeys {
     members: HttpMemberKeyService,
     issuer: FakeKeys,
@@ -887,17 +984,14 @@ impl MemberKeyService for ServiceKeys {
     }
 }
 
-/// The release of a report its members signed on a signing service with a
-/// PKCS#11 token (SoftHSM, or a device). Each released PDF is written to the
-/// `SIGNED_REPORT_PDF_DIR` directory, when set, for a PDF verifier to check.
-#[tokio::test]
-#[ignore = "needs a signing service: SIGNING_HSM_URL, SIGNING_HSM_CA, SIGNING_HSM_CLIENT_CERT and SIGNING_HSM_CLIENT_KEY"]
-async fn a_report_signed_on_the_signing_service_releases_its_embedded_signatures() {
+/// Releases each preset's report, signed by members whose keys are on a
+/// signing service that `members`, the platform's HTTPS client, reaches. Each
+/// released PDF is written to the `SIGNED_REPORT_PDF_DIR` directory, when
+/// set, for a PDF verifier to check.
+async fn release_signed_on_the_service(members: HttpMemberKeyService) {
     let _turn = HELD_MAILS.lock().await;
     let keys = ServiceKeys {
-        members: HttpMemberKeyService::from_settings(&SIGNING_HSM)
-            .unwrap()
-            .expect("SIGNING_HSM_URL names the signing service"),
+        members,
         issuer: FakeKeys::default(),
     };
     for preset in &PRESETS {
@@ -923,6 +1017,58 @@ async fn a_report_signed_on_the_signing_service_releases_its_embedded_signatures
             std::fs::write(path, &published[0].1).unwrap();
         }
     }
+}
+
+/// The release of a report its members signed on a signing service, through
+/// the platform's HTTPS client with its client certificate. The service is
+/// always the loopback double, which requires mutual TLS but holds its keys
+/// in memory. The double ignores `SIGNING_HSM_*`, so this test never
+/// contacts a real signer, whatever the environment holds.
+#[tokio::test]
+async fn a_report_signed_on_the_signing_service_releases_its_embedded_signatures() {
+    let double = SigningServiceDouble::start();
+    release_signed_on_the_service(double.client()).await;
+    // The members' keys and signatures came over the wire.
+    let created = double.created();
+    let signed = double.signed();
+    assert!(!created.is_empty());
+    assert!(!signed.is_empty());
+    for (member, _, _) in &signed {
+        assert!(created.contains(member), "{member} has no key here");
+    }
+}
+
+/// The same release on the signing service that `SIGNING_HSM_*` names, with
+/// a PKCS#11 token (SoftHSM, or a device). It contacts that service, so it
+/// is built only with the `signing-service-integration-tests` feature and
+/// runs only on request:
+/// `cargo test -p windmill --features signing-service-integration-tests
+/// --test postgres_signing_reports -- --ignored configured_signing_service`.
+#[cfg(feature = "signing-service-integration-tests")]
+#[tokio::test]
+#[ignore = "contacts the signing service that SIGNING_HSM_* names"]
+async fn a_report_signed_on_the_configured_signing_service_releases_its_embedded_signatures() {
+    use windmill::services::signing::member_keys::SIGNING_HSM;
+    let members = HttpMemberKeyService::from_settings(&SIGNING_HSM)
+        .unwrap()
+        .expect("SIGNING_HSM_URL names the signing service");
+    release_signed_on_the_service(members).await;
+}
+
+/// The signing service takes only the platform's client certificate. The
+/// double requires mutual TLS, as the service does: a client whose
+/// certificate another CA issued is refused before any key is made.
+#[tokio::test]
+async fn the_signing_service_refuses_a_client_it_does_not_trust() {
+    let double = SigningServiceDouble::start();
+    let stranger = HttpMemberKeyService::from_settings(&double.stranger_settings())
+        .unwrap()
+        .expect("the double's URL is set");
+    assert!(stranger.create("stranger").await.is_err());
+    assert!(double.created().is_empty());
+
+    double.client().create("member").await.unwrap();
+    assert_eq!(double.created(), vec!["member".to_owned()]);
 }
 
 #[tokio::test]
@@ -1129,6 +1275,20 @@ async fn a_release_signed_by_server_held_keys_refuses_what_is_not_as_signed() {
         let mut changed = signed.clone();
         changed[0] ^= 1;
         s.documents.put(signed_id, &changed);
+        let error = release_in(&tx, &s, &publications, &request)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            code(error).as_deref(),
+            Some("revision-changed"),
+            "{rules:?}"
+        );
+        s.documents.put(signed_id, &signed);
+        // An incremental update appended after the last signature: every
+        // embedded CMS still verifies, but the file is no longer as signed.
+        let mut appended = signed.clone();
+        appended.extend_from_slice(b"\n1 0 obj\n(x)\nendobj\n%%EOF\n");
+        s.documents.put(signed_id, &appended);
         let error = release_in(&tx, &s, &publications, &request)
             .await
             .unwrap_err();

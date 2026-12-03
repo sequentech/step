@@ -281,6 +281,10 @@ const spanishTranslation: TranslationType = {
                     trustBlocked: {
                         title: "La importación no está disponible",
                         help: "La lista de firmantes no permite actualmente importaciones para esta organización. La lista de firmantes muestra lo que falta.",
+                        helpNoRoster:
+                            "Esta organización no tiene ninguna lista de firmantes activa: una organización nueva no la tiene y un restablecimiento la elimina. Activa la lista en Confianza de firma y después importa el paquete.",
+                        helpNoRosterLocked:
+                            "Esta organización no tiene ninguna lista de firmantes activa: una organización nueva no la tiene y un restablecimiento la elimina. Un administrador del grupo admin de esta organización debe activarla en Confianza de firma antes de importar un paquete.",
                     },
                     choose: {
                         title: "Sube un paquete para previsualizarlo",
@@ -913,6 +917,7 @@ const spanishTranslation: TranslationType = {
         driversLicense: "Licencia de conducir",
         loading: "Cargando...",
         loadingDataProvider: "Cargando proveedor de datos...",
+        loadingTenantLook: "Cargando...",
         tallySheetImport: {
             title: "Importaciones de actas de escrutinio",
             subtitle:
@@ -1369,7 +1374,9 @@ const spanishTranslation: TranslationType = {
                     adminKey: "Clave de administración de {{name}}",
                     systemOnly: "Solo la clave de sistema de la bitácora",
                     systemSignature: "Firma del sistema",
-                    approverKeyFingerprint: "Huella de la clave de quien aprobó",
+                    approverKeyFingerprint: "Huella SHA-256 de la clave pública de quien aprobó",
+                    approverKeyFingerprintDetail:
+                        "Tal como la registró esta aprobación. No es la huella del certificado, la firma, una clave en uso hoy ni la firma del sistema del registro.",
                     publicKey: "Clave de administración publicada",
                 },
             },
@@ -4350,6 +4357,14 @@ const spanishTranslation: TranslationType = {
                     "Este borrador es solo para revisar el diseño. Aún no tiene claves electorales oficiales: los votantes no pueden recibirlo y nada se puede emitir, abrir ni escrutar hasta que se publique tras la ceremonia de claves.",
                 notPublished:
                     "Este borrador no está publicado: los votantes no pueden recibirlo hasta que se publique.",
+                designPublish: "Publicar el diseño (no apto para votar)",
+                designPublishedTitle: "Diseño publicado — no apto para votar",
+                designPublished:
+                    "El diseño aprobado queda registrado como publicado antes de la ceremonia de claves. Los votantes no pueden recibirlo y nada se puede emitir, abrir ni escrutar hasta que se publique con claves verificadas.",
+                designPublishWaiting:
+                    "La publicación del diseño espera {{count}} firmas (solicitud {{code}}).",
+                designPublishFailed: "No se pudo publicar el diseño.",
+                listColumn: "Diseño",
             },
             skippedElections: {
                 dismiss: "Descartar",
@@ -6059,13 +6074,13 @@ const spanishTranslation: TranslationType = {
                         "Se inicia en Recuento, Transmisión. Genera el paquete de resultados firmado para sus destinos; las firmas completan su lista de firmas.",
                 },
                 "approve-voter": {
-                    label: "Aprobar una solicitud de inscripción",
+                    label: "Aprobar o rechazar una solicitud de inscripción",
                     short: "Aprobación de inscripción",
                     permissionName: "aprobar una solicitud de inscripción",
                     object: "aprobación de inscripción",
                     appliesTo: "El $t(signing.terms.post) del votante",
                     description:
-                        "En la pestaña Aprobaciones, aprueba la solicitud y emite las credenciales del votante.",
+                        "En la pestaña Aprobaciones, aprueba la solicitud y emite las credenciales del votante, o la rechaza y se lo comunica al solicitante.",
                 },
                 "authorize-manual-verification": {
                     label: "Autorizar la verificación manual de identidad",
@@ -6092,6 +6107,15 @@ const spanishTranslation: TranslationType = {
                     object: "versión de configuración",
                     appliesTo: "El evento electoral",
                     description: "Se inicia en Publicar. Publica la versión de configuración.",
+                },
+                "publish-design": {
+                    label: "Publicar el diseño aprobado (no apto para votar)",
+                    short: "Publicación del diseño",
+                    permissionName: "publicar el diseño aprobado",
+                    object: "publicación del diseño",
+                    appliesTo: "El evento electoral o un Puesto",
+                    description:
+                        "Se inicia en Publicar antes de la ceremonia de claves. Registra el diseño aprobado; los votantes no pueden recibirlo y nada se puede emitir, abrir ni escrutar hasta que se publique con claves verificadas.",
                 },
                 "key-ceremony": {
                     label: "Confirmar un fragmento de clave (ceremonia de claves)",
@@ -6305,6 +6329,17 @@ const spanishTranslation: TranslationType = {
                 exportFileName: "signing-requests.csv",
                 status: "Estado",
                 statusAll: "Todas",
+                view: "Mostrar",
+                views: {
+                    active: "Actuales",
+                    archived: "Archivadas",
+                    all: "Todas",
+                },
+                archivedOn: "Archivada {{time}}",
+                emptyArchived: "No hay solicitudes de firma archivadas.",
+                archive: "Archivar",
+                unarchive: "Restaurar",
+                archiveError: "No se pudo archivar ni restaurar la solicitud de firma.",
                 statusCount: "{{status}} · {{count}} de {{total}}",
                 expires: "Caduca {{time}}",
                 lastSignatureBy: "{{name}}, {{time}}",
@@ -6545,6 +6580,8 @@ const spanishTranslation: TranslationType = {
                 submitted_at: "Enviada",
                 reason: "Por qué requiere a una persona",
                 registry_record: "Registro del padrón",
+                rejection_reason: "Motivo del rechazo",
+                rejection_message: "Mensaje al solicitante",
                 status: "Estado de la solicitud de inscripción",
                 from: "Estado anterior",
             },
@@ -6601,6 +6638,7 @@ const spanishTranslation: TranslationType = {
                 ruleOff: "desactivada",
                 decision: {
                     approve: "Aprobar",
+                    reject: "Rechazar",
                 },
             },
             results: {
@@ -6641,6 +6679,8 @@ const spanishTranslation: TranslationType = {
             notes: {
                 afterApproval: "Tras la aprobación",
                 afterApprovalValue: "Se emiten las credenciales del votante y se le envían",
+                afterRejection: "Tras el rechazo",
+                afterRejectionValue: "Se rechaza la solicitud y se avisa al solicitante",
                 custodyProof: "Su prueba de custodia",
                 custodyProofChecked: "Comprobado: es su prueba de custodia para esta ceremonia",
                 recordedIn: "Se registra en",

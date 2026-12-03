@@ -148,30 +148,64 @@ test("event log details show the complete HSM approver fingerprint, separate fro
     portal,
 }) => {
     mockSigningEvent(portal)
-    // Synthetic rows with the actual two HSM proof shapes, using the entry numbers under review.
+    // Synthetic rows with the recorded approval shapes, using the entry numbers under review:
+    // the two direct demo HSM proofs and a standard HSM/SoftHSM server-held key (approve.rs).
     const [system, user] = entries().filter(
         (entry) => entry.statement_kind === "SigningRequestSigned"
     )
     const systemSignature = "f0".repeat(32)
+    const certificate = "3c".repeat(32)
     const fixtures = [
         {
             id: 106,
             entry: system,
-            proof: "direct-action-demo-pkcs11-v2",
+            details: {proof_kind: "direct-action-demo-pkcs11-v2", spki_sha256: "1e".repeat(32)},
             fingerprint: "1e".repeat(32),
         },
-        {id: 59, entry: user, proof: "initialize-voting-demo-pkcs11", fingerprint: "2f".repeat(32)},
-        {id: 58, entry: system, proof: "direct-action-demo-pkcs11-v2", fingerprint: "invalid"},
-        {id: 57, entry: user, proof: undefined, fingerprint: undefined},
+        {
+            id: 59,
+            entry: user,
+            details: {proof_kind: "initialize-voting-demo-pkcs11", spki_sha256: "2f".repeat(32)},
+            fingerprint: "2f".repeat(32),
+        },
+        {
+            id: 60,
+            entry: user,
+            details: {
+                server_held_key: {
+                    certificate_fingerprint_sha256: certificate,
+                    spki_sha256: "4d".repeat(32),
+                },
+                signature: "MEUCIQDsignature",
+            },
+            fingerprint: "4d".repeat(32),
+        },
+        {
+            id: 58,
+            entry: system,
+            details: {proof_kind: "direct-action-demo-pkcs11-v2", spki_sha256: "invalid"},
+            fingerprint: null,
+        },
+        {
+            id: 61,
+            entry: system,
+            details: {
+                proof_kind: "direct-action-demo-pkcs11-v2",
+                server_held_key: {spki_sha256: "5e".repeat(32)},
+            },
+            fingerprint: null,
+        },
+        {
+            id: 57,
+            entry: user,
+            details: {certificate: {spki_sha256: "00".repeat(32)}},
+            fingerprint: null,
+        },
     ]
-    const items = fixtures.map(({id, entry, proof, fingerprint}) => {
+    const items = fixtures.map(({id, entry, details}) => {
         const message = JSON.parse(entry.message)
         message.system_signature = systemSignature
-        message.statement.body.Signing.details_json = JSON.stringify(
-            proof
-                ? {proof_kind: proof, spki_sha256: fingerprint}
-                : {certificate: {spki_sha256: "00".repeat(32)}}
-        )
+        message.statement.body.Signing.details_json = JSON.stringify(details)
         return {...entry, id, message: JSON.stringify(message)}
     })
     portal.graphql.on("listElectoralLog", () => ({
@@ -179,15 +213,17 @@ test("event log details show the complete HSM approver fingerprint, separate fro
     }))
     await page.goto(`${portal.origin}${EVENT_URL}?lang=en`)
     await page.getByRole("tab", {name: "Logs", exact: true}).click()
-    await expect(page.getByText("Approver key fingerprint", {exact: true})).toHaveCount(0)
+    const label = "Approver's public key fingerprint (SHA-256)"
+    await expect(page.getByText(label, {exact: true})).toHaveCount(0)
 
     for (const {id, fingerprint} of fixtures) {
         await page.getByRole("cell", {name: String(id), exact: true}).click()
         const dialog = page.getByRole("dialog", {name: `Log entry ${id}`, exact: true})
         await expect(dialog.getByText("System signature", {exact: true})).toBeVisible()
         await expect(dialog.getByTitle(systemSignature, {exact: true})).toBeVisible()
-        const field = dialog.getByText("Approver key fingerprint", {exact: true})
-        if (fingerprint?.length === 64) {
+        const field = dialog.getByText(label, {exact: true})
+        await expect(dialog.getByText(certificate, {exact: true})).toHaveCount(0)
+        if (fingerprint) {
             await expect(field).toBeVisible()
             const value = dialog.getByText(fingerprint, {exact: true})
             await expect(value).toBeVisible()
@@ -234,6 +270,11 @@ test("Election Event > Logs filters by any statement kind under Add filter", asy
     ).toHaveCount(1)
     await expect(page.getByRole("option", {name: "Lockdown changed", exact: true})).toHaveCount(1)
     await expect(page.getByRole("option", {name: "SigningActionExecuted"})).toHaveCount(0)
+    // The list prints the raw kind: the approval's option names it too.
+    await expect(
+        page.getByRole("option", {name: "Approval signed (SigningRequestSigned)", exact: true})
+    ).toHaveCount(1)
+    await expect(page.getByRole("option", {name: "Approval signed", exact: true})).toHaveCount(0)
     await page.getByRole("option", {name: "Approval threshold reached", exact: true}).click()
 
     // The server filters by the exact kind; the page shows what it answers.
@@ -242,5 +283,17 @@ test("Election Event > Logs filters by any statement kind under Add filter", asy
     expect(portal.graphql.callsTo("listElectoralLog").at(-1)?.variables).toMatchObject({
         election_event_id: EVENT_ID,
         filter: {statement_kind: "SigningRequestCompleted"},
+    })
+
+    // The approval's option, named with the kind the list prints, filters by that raw kind.
+    // Once a kind is chosen, the combobox is also named by its value.
+    await page.getByRole("combobox", {name: /^Statement kind/}).click()
+    const signed = {name: "Approval signed (SigningRequestSigned)", exact: true}
+    await page.getByRole("option", signed).click()
+    await expect(rows).toHaveCount(4)
+    await expect(rows.filter({hasText: "SigningRequestSigned"})).toHaveCount(4)
+    expect(portal.graphql.callsTo("listElectoralLog").at(-1)?.variables).toMatchObject({
+        election_event_id: EVENT_ID,
+        filter: {statement_kind: "SigningRequestSigned"},
     })
 })

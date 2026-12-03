@@ -5644,3 +5644,61 @@ fn an_internet_image_is_a_warning() {
         .iter()
         .any(|p| p.id.as_deref() == Some("page.internet-image")));
 }
+
+/// meta#15602: an administrator of a Post (`<LABEL>`) also gets the Post's
+/// TEST label (`<LABEL>-TEST`) when this document has both, so the TEST
+/// elections are not hidden from them. Nobody else gains anything.
+#[test]
+fn a_posts_administrator_also_gets_its_test_label() {
+    let mut sheets: Vec<Sheet> = sound()
+        .sheets()
+        .iter()
+        .filter(|sheet| sheet.name != "Elections")
+        .cloned()
+        .collect();
+    sheets.push(
+        Sheet::from_grid(
+            "Elections",
+            &[
+                vec![text("external_id"), text("permission_label")],
+                vec![text("statewide"), text("BANGKOK PCG")],
+                vec![text("statewide:test"), text("BANGKOK PCG-TEST")],
+                vec![text("orphan:test"), text("TOKYO-TEST")],
+            ],
+        )
+        .unwrap(),
+    );
+    sheets.push(
+        Sheet::from_grid(
+            "Admin Users",
+            &[
+                vec![text("username"), text("permission_labels")],
+                vec![text("post-admin"), text("BANGKOK PCG")],
+                vec![text("both"), text("BANGKOK PCG || BANGKOK PCG-TEST")],
+                vec![text("other"), text("MANILA")],
+                vec![text("tokyo"), text("TOKYO")],
+                vec![text("none"), Cell::Blank],
+            ],
+        )
+        .unwrap(),
+    );
+    let bundle = built(&Workbook::new(sheets).unwrap());
+    let admins = bundle.admin_users.expect("an admin users table");
+    let labels: Vec<&str> =
+        admins.rows.iter().map(|row| row[1].as_str()).collect();
+    assert_eq!(
+        labels,
+        [
+            "BANGKOK PCG|BANGKOK PCG-TEST",
+            "BANGKOK PCG|BANGKOK PCG-TEST",
+            "MANILA",
+            // TOKYO-TEST names a Post no election of this document has.
+            "TOKYO",
+            "",
+        ]
+    );
+    // The TEST label is held now, so it is not reported as nobody's.
+    assert!(!bundle.warnings.warnings().any(|problem| problem
+        .message
+        .contains("'BANGKOK PCG-TEST'")));
+}

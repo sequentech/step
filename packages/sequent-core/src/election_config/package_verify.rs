@@ -1023,6 +1023,13 @@ pub(super) fn check_companions(manifest: &Manifest, report: &mut Report) {
     ) {
         report.push(problem);
     }
+    for problem in super::companion::companion_census_problems(
+        &manifest.content.companion_events,
+        &manifest.content.files,
+        "manifest.content.companion_events",
+    ) {
+        report.push(problem);
+    }
 }
 
 /// Whether `at` is later than `now` by more than [`CLOCK_SKEW_ALLOWANCE`].

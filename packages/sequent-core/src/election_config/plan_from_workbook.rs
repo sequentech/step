@@ -82,6 +82,10 @@ const PLATFORM_SHEETS: &[&str] = &[
     "permissions",
     "templates",
     "reports",
+    // The ERT event's synthetic roster, carried whole to the build, which
+    // writes it as the ERT census member. Whether there is an ERT event is the
+    // plan's companion policy, never this sheet.
+    super::sheet::SHEET_ERT_VOTERS,
 ];
 
 /// Read a workbook as a plan.
@@ -102,13 +106,18 @@ pub fn plan_from_workbook(workbook: &Workbook) -> Result<ReadPlan, Report> {
         ..Blueprint::default()
     };
 
-    read_event(workbook, &mut plan, &mut report);
+    // The event row as the build reads it, presentation whole and all.
+    let event = event_row(workbook);
+    read_event(workbook, event.as_ref(), &mut plan, &mut report);
+    plan.keycloak_messages = read_login_texts(workbook);
 
-    let areas = read_areas(workbook, &mut report);
-    let (mut elections, by_election) = read_elections(workbook, &mut report);
+    // The ballot's rows as the build reads them, presentations spread.
+    let entities = entity_sheets(workbook);
+    let areas = read_areas(&entities, &mut report);
+    let (mut elections, by_election) = read_elections(&entities, &mut report);
     let by_contest =
-        read_contests(workbook, &mut elections, &by_election, &mut report);
-    read_candidates(workbook, &mut elections, &by_contest, &mut report);
+        read_contests(&entities, &mut elections, &by_election, &mut report);
+    read_candidates(&entities, &mut elections, &by_contest, &mut report);
     read_area_contests(
         workbook,
         &areas,
@@ -126,6 +135,12 @@ pub fn plan_from_workbook(workbook: &Workbook) -> Result<ReadPlan, Report> {
     read_schedule(workbook, &mut plan, &mut report);
     read_ceremony(workbook, &mut plan, &mut report);
     plan.messages = read_messages(workbook, &mut report);
+    let (message_templates, problems) =
+        super::message_templates::read(workbook);
+    plan.message_templates = message_templates;
+    for problem in problems {
+        report.push(problem);
+    }
     plan.contacts = read_contacts(workbook);
     plan.trustees = read_trustees(workbook);
     plan.notes = read_notes(workbook);
@@ -142,7 +157,8 @@ pub fn plan_from_workbook(workbook: &Workbook) -> Result<ReadPlan, Report> {
             }
         }
     }
-    let (reports, platform) = lift_reports(carried(workbook));
+    let (reports, platform) =
+        lift_reports(without_read_parameters(carried(workbook)));
     plan.reports = reports;
     plan.platform.extend(platform);
     if let Err(problem) = super::messaging_config::from_plan(&plan) {
@@ -152,9 +168,9 @@ pub fn plan_from_workbook(workbook: &Workbook) -> Result<ReadPlan, Report> {
     if report.has_errors() {
         return Err(report);
     }
-    carry_unread_columns(workbook, &mut plan);
+    carry_unread_columns(&entities, event.as_ref(), &mut plan);
     // After, because carry_unread_columns replaces the event's columns.
-    carry_ballot_identity(workbook, &mut plan);
+    carry_ballot_identity(event.as_ref(), &mut plan);
     Ok(ReadPlan {
         sources: crate::election_config::sources::Sources {
             census: (!voters.is_empty()).then(|| {
@@ -340,11 +356,314 @@ fn portal_texts(row: &Row) -> BTreeMap<String, BTreeMap<String, String>> {
         .collect()
 }
 
+// -- the event's presentation --------------------------------------------------
+
+/// The Parameters key that replaces the event's whole presentation, and the
+/// prefix of the keys that set one path inside it (`build.rs`,
+/// `parameter_patches("election_event.")`).
+const PRESENTATION_PARAMETER: &str = "election_event.presentation";
+
+/// The Parameters prefix of the sign-in page's wording, one row per locale and
+/// key, which `keycloak_message_rows` writes from `Blueprint::keycloak_messages`.
+const LOGIN_TEXTS_PARAMETER: &str = "keycloak_event_realm.localizationTexts.";
+
+/// The Parameters sheet's rows as `(key, value)`, in sheet order.
+fn parameters(workbook: &Workbook) -> Vec<(String, Value)> {
+    workbook
+        .rows(super::sheet::SHEET_PARAMETERS)
+        .iter()
+        .filter_map(|row| {
+            let key = row.text("key")?.trim().to_string();
+            let value = row.get("value").filter(|value| !blank(value))?;
+            Some((key, value.clone()))
+        })
+        .collect()
+}
+
+/// The path inside the presentation a Parameters key sets: `Some("")` for the
+/// whole of it, `None` for a key about something else.
+fn presentation_path(key: &str) -> Option<&str> {
+    let rest = key.strip_prefix(PRESENTATION_PARAMETER)?;
+    if rest.is_empty() {
+        return Some("");
+    }
+    rest.strip_prefix('.').filter(|path| !path.is_empty())
+}
+
+/// A JSON object held as text, which is how a cell the reader did not coerce
+/// carries one.
+fn as_object(value: &Value) -> Option<Value> {
+    match value {
+        Value::Object(_) => Some(value.clone()),
+        Value::String(text) => serde_json::from_str::<Value>(text.trim())
+            .ok()
+            .filter(Value::is_object),
+        _ => None,
+    }
+}
+
+/// The event's row with its presentation in the dotted columns the plan reads.
+///
+/// A workbook keeps the event's display settings as one JSON `presentation`
+/// cell (the demo workbook's `ElectionEvent!B2:L2`), and may replace it whole
+/// from Parameters (`election_event.presentation`, applied after the row, see
+/// meta#15573). The readers below look up `presentation.language_conf.…`,
+/// `presentation.css` and the rest one column each, so an event whose
+/// presentation arrived as an object opened with no languages, no CSS, no logo
+/// and no portal wording, and the build then restored them from the carried
+/// cell. Spreading the presentation the build applies into those columns makes
+/// the wizard show what the build makes.
+///
+/// `presentation.i18n.<lang>` stays one object per language: its keys are
+/// dotted (`votingPortal:breadcrumbSteps.electionList`), and the readers take
+/// it whole. A column the row states on its own wins over the object, as it
+/// does in the build, which applies it later.
+fn event_row(workbook: &Workbook) -> Option<Row> {
+    let mut row = workbook.rows("electionevent").first()?.clone();
+
+    let mut whole: Option<Value> = None;
+    let mut at = row
+        .cells
+        .iter()
+        .position(|(header, _)| header == "presentation");
+    if let Some(index) = at {
+        whole = as_object(&row.cells[index].1);
+    }
+    let mut patches: Vec<(String, Value)> = Vec::new();
+    for (key, value) in parameters(workbook) {
+        match presentation_path(&key) {
+            None => {}
+            Some("") => {
+                // The build replaces the presentation the row made, its own
+                // dotted columns included, and any path set before this one.
+                let Some(object) = as_object(&value) else {
+                    continue;
+                };
+                whole = Some(object);
+                patches.clear();
+                row.cells
+                    .retain(|(header, _)| !header.starts_with("presentation."));
+                at = row
+                    .cells
+                    .iter()
+                    .position(|(header, _)| header == "presentation");
+            }
+            Some(path) => {
+                patches.push((format!("presentation.{path}"), value));
+            }
+        }
+    }
+
+    if let Some(whole) = whole {
+        spread_into(&mut row, at, &whole, Languages::Whole);
+    }
+    for (path, value) in patches {
+        row.cells.retain(|(header, _)| header != &path);
+        row.cells.push((path, value));
+    }
+    Some(row)
+}
+
+/// How a presentation's `i18n.<lang>` objects become columns.
+#[derive(Clone, Copy, PartialEq)]
+enum Languages {
+    /// One object per language. The event's: its portal keys are dotted
+    /// (`votingPortal:breadcrumbSteps.electionList`) and are read whole.
+    Whole,
+    /// One column per text, `presentation.i18n.<lang>.<field>`, when no key of
+    /// that language has a dot: an election's, contest's or candidate's
+    /// `name`, `alias` and `description`, which the plan reads, or carries,
+    /// one column each.
+    Spread,
+}
+
+/// Replace the row's `presentation` object cell, at `at`, by its leaves as
+/// dotted columns. A column the row states on its own is kept and wins, as it
+/// does in the build, which applies it after the object.
+fn spread_into(
+    row: &mut Row,
+    at: Option<usize>,
+    whole: &Value,
+    languages: Languages,
+) {
+    let mut spread = Vec::new();
+    spread_presentation("presentation", whole, languages, &mut spread);
+    spread.retain(|(path, _)| row.get(path).is_none());
+    let index = at.unwrap_or(row.cells.len());
+    row.cells.retain(|(header, _)| header != "presentation");
+    let index = index.min(row.cells.len());
+    row.cells.splice(index..index, spread);
+}
+
+/// An entity row with its `presentation` object cell spread into the dotted
+/// columns the plan reads; any other row as it was.
+fn spread_entity(row: &Row) -> Row {
+    let mut row = row.clone();
+    let at = row
+        .cells
+        .iter()
+        .position(|(header, _)| header == "presentation");
+    if let Some(whole) = at.and_then(|index| as_object(&row.cells[index].1)) {
+        spread_into(&mut row, at, &whole, Languages::Spread);
+    }
+    row
+}
+
+/// The ballot's sheets with each row's presentation spread, as
+/// [`event_row`] does for the event.
+///
+/// A companion workbook keeps an election's, contest's or candidate's display
+/// settings as one JSON `presentation` cell too: its names in every language
+/// among them. Read only from columns, an election came back with its English
+/// name alone and wrote the English one into every other language.
+///
+/// Only these sheets are copied: the census can be large, and is read from
+/// the workbook as it is.
+fn entity_sheets(workbook: &Workbook) -> Workbook {
+    let sheets = ["elections", "contests", "candidates", "areas"]
+        .into_iter()
+        .filter_map(|key| workbook.sheet(key))
+        .map(|sheet| Sheet {
+            rows: sheet.rows.iter().map(spread_entity).collect(),
+            ..sheet.clone()
+        })
+        .collect();
+    Workbook::new(sheets).unwrap_or_default()
+}
+
+/// One object's leaves as dotted columns, `prefix` first.
+///
+/// An object whose keys have dots of their own is kept whole, since no column
+/// could name its leaves; so is each language under `i18n` unless
+/// `languages` says to spread it.
+fn spread_presentation(
+    prefix: &str,
+    value: &Value,
+    languages: Languages,
+    out: &mut Vec<(String, Value)>,
+) {
+    let dotless = |map: &serde_json::Map<String, Value>| {
+        map.keys().all(|key| !key.contains('.'))
+    };
+    match value {
+        Value::Null => {}
+        Value::Object(map) if prefix.ends_with(".i18n") => {
+            for (language, texts) in map {
+                let column = format!("{prefix}.{language}");
+                match texts {
+                    Value::Null => {}
+                    Value::Object(keys)
+                        if languages == Languages::Spread && dotless(keys) =>
+                    {
+                        for (key, text) in keys {
+                            if !text.is_null() {
+                                out.push((
+                                    format!("{column}.{key}"),
+                                    text.clone(),
+                                ));
+                            }
+                        }
+                    }
+                    other => out.push((column, other.clone())),
+                }
+            }
+        }
+        Value::Object(map) if !map.is_empty() && dotless(map) => {
+            for (key, value) in map {
+                spread_presentation(
+                    &format!("{prefix}.{key}"),
+                    value,
+                    languages,
+                    out,
+                );
+            }
+        }
+        other => out.push((prefix.to_string(), other.clone())),
+    }
+}
+
+/// The sign-in page's wording, from the Parameters rows that set it.
+///
+/// The writer puts `Blueprint::keycloak_messages` there, so reading them back
+/// is what lets the wizard's Login Page tabs show the workbook's wording and
+/// its login CSS. The CSS is stored escaped for `MessageFormat`; the plan holds
+/// it as a browser receives it, and the writer escapes it again.
+fn read_login_texts(
+    workbook: &Workbook,
+) -> BTreeMap<String, BTreeMap<String, String>> {
+    let mut texts: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    for (key, value) in parameters(workbook) {
+        let Some((locale, name)) = key
+            .strip_prefix(LOGIN_TEXTS_PARAMETER)
+            .and_then(|rest| rest.split_once('.'))
+        else {
+            continue;
+        };
+        if locale.trim().is_empty() || name.trim().is_empty() {
+            continue;
+        }
+        let text = match &value {
+            Value::String(text) => text.clone(),
+            other => cell_text(other, false),
+        };
+        let text = if name.trim() == super::branding::LOGIN_CUSTOM_CSS_KEY {
+            super::branding::unescape_message_format(&text)
+        } else {
+            text
+        };
+        texts
+            .entry(locale.trim().to_string())
+            .or_default()
+            .insert(name.trim().to_string(), text);
+    }
+    texts
+}
+
+/// Whether a Parameters row says something the plan has read into fields of
+/// its own.
+fn read_parameter(key: &str) -> bool {
+    presentation_path(key).is_some()
+        || key
+            .strip_prefix(LOGIN_TEXTS_PARAMETER)
+            .and_then(|rest| rest.split_once('.'))
+            .is_some_and(|(locale, name)| {
+                !locale.trim().is_empty() && !name.trim().is_empty()
+            })
+}
+
+/// The carried sheets less the Parameters rows the plan now holds.
+///
+/// Kept, `election_event.presentation` would replace the presentation the
+/// wizard edited when the package is built, and the sign-in wording would be
+/// written twice. The plan writes both back, so nothing is lost.
+fn without_read_parameters(sheets: Vec<Sheet>) -> Vec<Sheet> {
+    sheets
+        .into_iter()
+        .filter_map(|mut sheet| {
+            if sheet.key != super::sheet::SHEET_PARAMETERS {
+                return Some(sheet);
+            }
+            sheet.rows.retain(|row| {
+                row.get("value").is_none_or(blank)
+                    || !row
+                        .text("key")
+                        .is_some_and(|key| read_parameter(key.trim()))
+            });
+            (!sheet.rows.is_empty()).then_some(sheet)
+        })
+        .collect()
+}
+
 // -- the sheets ----------------------------------------------------------------
 
-fn read_event(workbook: &Workbook, plan: &mut Blueprint, report: &mut Report) {
+fn read_event(
+    workbook: &Workbook,
+    event: Option<&Row>,
+    plan: &mut Blueprint,
+    report: &mut Report,
+) {
     let rows = workbook.rows("electionevent");
-    let Some(row) = rows.first() else {
+    let Some(row) = event else {
         // No row to point at, but there is a tab — which is what the screen
         // groups by, so a sheet-level complaint still belongs somewhere rather
         // than in a bucket labelled "somewhere".
@@ -478,11 +797,9 @@ const ENTITY_SHEETS: [&str; 5] = [
 /// when the writer refuses some other part of the plan, and the build would
 /// then make a legacy event pseudonymous. Identity is immutable, so this one
 /// column is kept on its own.
-fn carry_ballot_identity(workbook: &Workbook, plan: &mut Blueprint) {
+fn carry_ballot_identity(event: Option<&Row>, plan: &mut Blueprint) {
     const COLUMN: &str = "presentation.ballot_identity";
-    let Some(value) = workbook
-        .rows("electionevent")
-        .first()
+    let Some(value) = event
         .and_then(|row| row.get(COLUMN))
         .filter(|value| !blank(value))
     else {
@@ -504,7 +821,11 @@ fn carry_ballot_identity(workbook: &Workbook, plan: &mut Blueprint) {
 ///
 /// A plan the writer refuses carries nothing: it is opened as before and its
 /// problems are on the screens.
-fn carry_unread_columns(workbook: &Workbook, plan: &mut Blueprint) {
+fn carry_unread_columns(
+    workbook: &Workbook,
+    event: Option<&Row>,
+    plan: &mut Blueprint,
+) {
     let Ok(written) = crate::election_config::architect::to_workbook(
         plan,
         &crate::election_config::sources::Sources::default(),
@@ -525,10 +846,13 @@ fn carry_unread_columns(workbook: &Workbook, plan: &mut Blueprint) {
             .iter()
             .filter_map(|row| Some((key_of(sheet, row)?, row)))
             .collect();
-        for row in workbook.rows(sheet).iter().take(match sheet {
-            "electionevent" => 1,
-            _ => usize::MAX,
-        }) {
+        // The event's row as it was read: its presentation spread into the
+        // columns the plan reads, so only what the plan left is carried.
+        let rows: Vec<&Row> = match sheet {
+            "electionevent" => event.into_iter().collect(),
+            _ => workbook.rows(sheet).iter().collect(),
+        };
+        for row in rows {
             let Some(key) = key_of(sheet, row) else {
                 continue;
             };
@@ -1378,12 +1702,14 @@ fn is_voting_transition(kind: &str) -> bool {
 }
 
 /// What the carried sheet may hold: an election's voting transitions, the
-/// action that allows an initialization report, and enrollment's opening and
-/// close. Step closes enrollment for the whole event only.
-const CARRIED_ACTIONS: [EventProcessors; 5] = [
+/// actions that allow an initialization report and the voting period's end,
+/// and enrollment's opening and close. Step closes enrollment for the whole
+/// event only.
+const CARRIED_ACTIONS: [EventProcessors; 6] = [
     EventProcessors::START_VOTING_PERIOD,
     EventProcessors::END_VOTING_PERIOD,
     EventProcessors::ALLOW_INIT_REPORT,
+    EventProcessors::ALLOW_VOTING_PERIOD_END,
     EventProcessors::START_ENROLLMENT_PERIOD,
     EventProcessors::END_ENROLLMENT_PERIOD,
 ];

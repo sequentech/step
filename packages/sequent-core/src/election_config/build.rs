@@ -405,6 +405,11 @@ pub struct Bundle {
     /// `export_voters-<id>.csv`.
     pub voters: PlainTable,
 
+    /// The ERT event's census, `ert_census-<id>.csv`, from the synthetic
+    /// voters of the `ErtVoters` sheet; `None` without any. Never part of
+    /// `voters`, and named so the official import never reads it.
+    pub ert_voters: Option<PlainTable>,
+
     /// `export_scheduled_events-<id>.csv`, the JSON-in-CSV member.
     ///
     /// Where the voting window actually lives: `scheduled_events` in the JSON
@@ -888,11 +893,13 @@ impl<'a> Builder<'a> {
         // Built after the entities, because every one of these resolves an
         // external_id against them.
         let voters = self.build_voters();
+        let ert_voters = self.build_ert_voters();
         let scheduled_events = self.build_scheduled_events();
         let reports = self.build_reports();
         let admin_users = self.build_admin_users();
         let role_permissions = self.build_role_permissions();
-        let templates = self.build_templates();
+        let mut templates = self.build_templates();
+        self.add_message_templates(&mut templates);
         #[cfg(feature = "election_config_archive")]
         let workbook_tenant_artifacts =
             match super::tenant_package::workbook_artifacts(
@@ -926,6 +933,7 @@ impl<'a> Builder<'a> {
             event_external_id: self.event_external_id,
             export,
             voters,
+            ert_voters,
             scheduled_events,
             reports,
             admin_users,

@@ -284,19 +284,26 @@ pub async fn count_published_configuration_versions(
         .try_get(0)?)
 }
 
-/// The elections whose contests an area takes part in, with whether each
-/// carries `label`, by id.
+/// An election an area takes part in, with its permission label.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AreaElection {
+    pub id: Uuid,
+    pub permission_label: Option<String>,
+}
+
+/// The elections whose contests an area takes part in, by id. They may be
+/// one Post (an official and a TEST election) or several
+/// (`services::post_scope`).
 #[instrument(skip(hasura_transaction), err)]
 pub async fn posts_of_area(
     hasura_transaction: &Transaction<'_>,
     tenant_id: Uuid,
     election_event_id: Uuid,
     area_id: Uuid,
-    label: Option<&str>,
-) -> Result<Vec<(Uuid, bool)>> {
+) -> Result<Vec<AreaElection>> {
     hasura_transaction
         .query(
-            "SELECT DISTINCT el.id, (el.permission_label IS NOT DISTINCT FROM $4) AS labelled
+            "SELECT DISTINCT el.id, el.permission_label
              FROM sequent_backend.area_contest ac
                  JOIN sequent_backend.contest con
                      ON con.id = ac.contest_id AND con.tenant_id = ac.tenant_id
@@ -306,12 +313,17 @@ pub async fn posts_of_area(
                      AND el.election_event_id = con.election_event_id
              WHERE ac.tenant_id = $1 AND ac.election_event_id = $2 AND ac.area_id = $3
              ORDER BY el.id",
-            &[&tenant_id, &election_event_id, &area_id, &label],
+            &[&tenant_id, &election_event_id, &area_id],
         )
         .await
         .context("Error reading the area's Posts")?
         .into_iter()
-        .map(|row| Ok((row.try_get(0)?, row.try_get(1)?)))
+        .map(|row| {
+            Ok(AreaElection {
+                id: row.try_get(0)?,
+                permission_label: row.try_get(1)?,
+            })
+        })
         .collect()
 }
 

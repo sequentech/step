@@ -531,6 +531,7 @@ const tagalogTranslation: TranslationType = {
         seamanBook: "Libro ng Seaman",
         loading: "Naglo-load...",
         loadingDataProvider: "Naglo-load ng tagapagbigay ng datos...",
+        loadingTenantLook: "Naglo-load...",
         tallySheetImport: {
             title: "Mga import ng tally sheet",
             subtitle:
@@ -988,7 +989,9 @@ const tagalogTranslation: TranslationType = {
                     adminKey: "Admin key ni {{name}}",
                     systemOnly: "Ang system key lamang ng log",
                     systemSignature: "Lagda ng system",
-                    approverKeyFingerprint: "Fingerprint ng key ng nag-apruba",
+                    approverKeyFingerprint: "SHA-256 fingerprint ng public key ng nag-apruba",
+                    approverKeyFingerprintDetail:
+                        "Ayon sa itinala ng pag-aprubang ito. Hindi ito ang fingerprint ng certificate, ang lagda, isang key na ginagamit ngayon, o ang system signature ng log.",
                     publicKey: "Nai-publish na admin key",
                 },
             },
@@ -3992,6 +3995,14 @@ const tagalogTranslation: TranslationType = {
                     "Para lamang sa pagsusuri ng disenyo ang draft na ito. Wala pa itong opisyal na election key: hindi ito matatanggap ng mga botante at walang maiboboto, mabubuksan o mabibilang hangga't hindi ito nailalathala pagkatapos ng key ceremony.",
                 notPublished:
                     "Hindi pa nailalathala ang draft na ito: hindi ito matatanggap ng mga botante hangga't hindi ito nailalathala.",
+                designPublish: "Ilathala ang disenyo (hindi para sa pagboto)",
+                designPublishedTitle: "Nailathala ang disenyo — hindi para sa pagboto",
+                designPublished:
+                    "Naitala bilang nailathala ang inaprubahang disenyo bago ang key ceremony. Hindi ito matatanggap ng mga botante, at walang maiboboto, mabubuksan o mabibilang hangga't hindi ito nailalathala gamit ang mga beripikadong key.",
+                designPublishWaiting:
+                    "Naghihintay ang paglalathala ng disenyo ng {{count}} lagda (kahilingan {{code}}).",
+                designPublishFailed: "Hindi mailathala ang disenyo.",
+                listColumn: "Disenyo",
             },
             skippedElections: {
                 dismiss: "Isara",
@@ -5711,13 +5722,13 @@ const tagalogTranslation: TranslationType = {
                         "Sinisimulan sa Tally, Transmisyon. Binubuo ang pinirmahang results package para sa mga destinasyon nito; pinupunan ng mga pirma ang listahan ng pirma nito.",
                 },
                 "approve-voter": {
-                    label: "Aprubahan ang aplikasyon sa pagpaparehistro",
+                    label: "Aprubahan o tanggihan ang aplikasyon sa pagpaparehistro",
                     short: "Pag-apruba ng pagpaparehistro",
                     permissionName: "aprubahan ang aplikasyon sa pagpaparehistro",
                     object: "pag-apruba ng pagpaparehistro",
                     appliesTo: "Ang $t(signing.terms.post) ng botante",
                     description:
-                        "Sa tab na Mga Pag-apruba, inaaprubahan nito ang aplikasyon at ibinibigay ang mga kredensyal ng botante.",
+                        "Sa tab na Mga Pag-apruba, inaaprubahan nito ang aplikasyon at ibinibigay ang mga kredensyal ng botante, o tinatanggihan ito at inaabisuhan ang aplikante.",
                 },
                 "authorize-manual-verification": {
                     label: "Pahintulutan ang manwal na pagpapatunay ng pagkakakilanlan",
@@ -5745,6 +5756,15 @@ const tagalogTranslation: TranslationType = {
                     appliesTo: "Ang kaganapan sa halalan",
                     description:
                         "Sinisimulan sa I-publish. Ipina-publish ang bersyon ng configuration.",
+                },
+                "publish-design": {
+                    label: "Ilathala ang inaprubahang disenyo (hindi para sa pagboto)",
+                    short: "Paglalathala ng disenyo",
+                    permissionName: "ilathala ang inaprubahang disenyo",
+                    object: "paglalathala ng disenyo",
+                    appliesTo: "Ang election event o isang Post",
+                    description:
+                        "Sinisimulan sa Publish bago ang key ceremony. Itinatala ang inaprubahang disenyo; hindi ito matatanggap ng mga botante at walang maiboboto, mabubuksan o mabibilang hangga't hindi ito nailalathala gamit ang mga beripikadong key.",
                 },
                 "key-ceremony": {
                     label: "Kumpirmahin ang isang piraso ng susi (seremonya ng mga susi)",
@@ -5961,6 +5981,17 @@ const tagalogTranslation: TranslationType = {
                 exportFileName: "signing-requests.csv",
                 status: "Katayuan",
                 statusAll: "Lahat",
+                view: "Ipakita",
+                views: {
+                    active: "Kasalukuyan",
+                    archived: "Naka-archive",
+                    all: "Lahat",
+                },
+                archivedOn: "Naka-archive {{time}}",
+                emptyArchived: "Walang naka-archive na kahilingan sa paglagda.",
+                archive: "I-archive",
+                unarchive: "Ibalik",
+                archiveError: "Hindi ma-archive o maibalik ang kahilingan sa paglagda.",
                 statusCount: "{{status}} · {{count}} sa {{total}}",
                 expires: "Mag-e-expire {{time}}",
                 lastSignatureBy: "{{name}}, {{time}}",
@@ -6202,6 +6233,8 @@ const tagalogTranslation: TranslationType = {
                 submitted_at: "Isinumite",
                 reason: "Bakit kailangan ng tao",
                 registry_record: "Record sa registry",
+                rejection_reason: "Dahilan ng pagtanggi",
+                rejection_message: "Mensahe sa aplikante",
                 status: "Katayuan ng aplikasyon",
                 from: "Dating katayuan",
             },
@@ -6258,6 +6291,7 @@ const tagalogTranslation: TranslationType = {
                 ruleOff: "naka-off",
                 decision: {
                     approve: "Aprubahan",
+                    reject: "Tanggihan",
                 },
             },
             results: {
@@ -6300,6 +6334,8 @@ const tagalogTranslation: TranslationType = {
                 afterApproval: "Pagkatapos ng pag-apruba",
                 afterApprovalValue:
                     "Ibinibigay at ipinapadala sa botante ang kanyang mga credential",
+                afterRejection: "Pagkatapos ng pagtanggi",
+                afterRejectionValue: "Tinatanggihan ang aplikasyon at inaabisuhan ang aplikante",
                 custodyProof: "Ang iyong patunay ng pag-iingat",
                 custodyProofChecked:
                     "Nasuri: ito ang iyong patunay ng pag-iingat para sa seremonyang ito",

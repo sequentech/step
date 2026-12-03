@@ -52,6 +52,7 @@ import {
     selectConfirmationScreenData,
 } from "../store/castVotes/confirmationScreenDataSlice"
 import {selectReceivedBallot} from "../store/receivedBallots/receivedBallotsSlice"
+import {offBallotBoxBallotId} from "../services/sampleBallotId"
 
 /*
  * The spinner and the printer were here, with the row they belonged to.
@@ -330,6 +331,7 @@ const ActionButtons: React.FC<ActionButtonsProps> = ({
 
 const ConfirmationScreen: React.FC = () => {
     const {isKiosk} = useContext(AuthContext)
+    const {globalSettings} = useContext(SettingsContext)
     const {tenantId, eventId} = useParams<TenantEventType>()
     const {electionId} = useParams<{electionId?: string}>()
     const auditableBallot = useAppSelector(selectAuditableBallot(String(electionId)))
@@ -380,13 +382,17 @@ const ConfirmationScreen: React.FC = () => {
                 ? hashMultiBallot(auditableBallot as IAuditableMultiBallot)
                 : hashBallot(auditableBallot as IAuditableSingleBallot)
             const ballotHashStored = (auditableBallot && hashableBallot) || undefined
+            const isDemoStored = oneBallotStyle?.ballot_eml.public_key?.is_demo
             // A ballot the ballot box received at review is known by the
-            // Ballot ID the ballot box signed for it.
+            // Ballot ID the ballot box signed for it. One that never reaches
+            // the ballot box (a preview, a demo vote) shows a sample in the
+            // same format.
             const ballotIdStored =
                 receivedBallot && receivedBallot.ballot_hash === ballotHashStored
                     ? receivedBallot.ballot_id
-                    : ballotHashStored
-            const isDemoStored = oneBallotStyle?.ballot_eml.public_key?.is_demo
+                    : ballotHashStored && (isDemoStored || globalSettings.DISABLE_AUTH)
+                      ? offBallotBoxBallotId(electionBallotStyle, ballotHashStored)
+                      : ballotHashStored
             return {ballotIdStored, ballotHashStored, isDemoStored}
         }
     }

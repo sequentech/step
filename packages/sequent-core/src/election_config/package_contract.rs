@@ -206,9 +206,11 @@ pub fn nested_disposition(container: &str, path: &str) -> Disposition {
 /// the way it matches them (`process_document`: a name containing the
 /// family). Anything else in the event zip is ignored by the importer, so it
 /// is unknown here rather than applied.
-const EVENT_FAMILIES: [&str; 13] = [
+const EVENT_FAMILIES: [&str; 14] = [
     "export_election_event",
     "export_voters",
+    // The ERT companion's own census, applied to the ERT event alone.
+    super::companion::ERT_CENSUS_MEMBER_STEM,
     "export_scheduled_events",
     "export_reports",
     "export_bulletin_boards",

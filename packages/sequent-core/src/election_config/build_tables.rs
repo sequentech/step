@@ -137,7 +137,21 @@ impl Builder<'_> {
     /// The voters CSV, from the workbook's Voters sheet. Direct imports and
     /// plans both use this boundary for account defaults and election references.
     pub(super) fn build_voters(&mut self) -> PlainTable {
-        let Some(sheet) = self.workbook.sheet(SHEET_VOTERS).cloned() else {
+        self.build_census(SHEET_VOTERS, "Voters")
+    }
+
+    /// The ERT event's census, from the `ErtVoters` sheet, in exactly the
+    /// official census's shape. `None` without synthetic voters.
+    pub(super) fn build_ert_voters(&mut self) -> Option<PlainTable> {
+        let table = self.build_census(
+            crate::election_config::sheet::SHEET_ERT_VOTERS,
+            "ErtVoters",
+        );
+        (!table.rows.is_empty()).then_some(table)
+    }
+
+    fn build_census(&mut self, key: &str, label: &str) -> PlainTable {
+        let Some(sheet) = self.workbook.sheet(key).cloned() else {
             return PlainTable::default();
         };
 
@@ -159,7 +173,7 @@ impl Builder<'_> {
             .map(|column| (*column).to_string())
             .collect();
         columns.extend(passthrough.iter().cloned());
-        self.check_csv_headers(&columns, "Voters");
+        self.check_csv_headers(&columns, label);
 
         let mut rows: Vec<Vec<String>> = Vec::new();
         // An index, not a list: every voter is checked against all the earlier
@@ -627,6 +641,13 @@ impl Builder<'_> {
             ]
             .into_iter()
             .filter(|processor| !covered.contains(processor))
+            // A period that is allowed to end is not left open by mistake
+            // (Meta #15588): ALLOW_VOTING_PERIOD_END stands for the close.
+            .filter(|processor| {
+                *processor != EventProcessors::END_VOTING_PERIOD
+                    || !covered
+                        .contains(&EventProcessors::ALLOW_VOTING_PERIOD_END)
+            })
             .collect();
 
             if missing.is_empty() {
@@ -887,6 +908,8 @@ impl Builder<'_> {
         self.check_csv_headers(&columns, "Admin Users");
 
         let mut rows: Vec<Vec<String>> = Vec::new();
+        // A Post's administrators see its TEST elections too (meta#15602).
+        let grants = self.test_label_grants();
 
         for row in &sheet.rows {
             if row.get("username").is_none() {
@@ -897,10 +920,24 @@ impl Builder<'_> {
                 );
                 continue;
             }
+            let labels = super::realm::admin_labels(
+                row.get("permission_labels"),
+                &grants,
+            );
             rows.push(
                 columns
                     .iter()
                     .map(|header| match row.get(header) {
+                        _ if header == "permission_labels"
+                            && labels.is_some() =>
+                        {
+                            labels
+                                .iter()
+                                .flatten()
+                                .cloned()
+                                .collect::<Vec<_>>()
+                                .join(MULTI_VALUE_SEPARATOR)
+                        }
                         // permission_labels arrives "||"-separated and leaves
                         // "|"-separated, like every multi-valued attribute.
                         Some(Value::Array(_)) => join_multi(row.get(header)),
@@ -1026,7 +1063,7 @@ impl Builder<'_> {
                     .filter(|name| !name.is_empty())
                     .unwrap_or_else(|| alias.clone()),
                 alias,
-                document: unescape_document(&document),
+                document: document_text(&document),
                 communication_method: row
                     .get("communication_method")
                     .map(value_as_text),
@@ -1035,6 +1072,46 @@ impl Builder<'_> {
             });
         }
         templates
+    }
+
+    /// The MessageTemplates tab's templates, one platform template per
+    /// template and language, after the Templates sheet's. An alias the
+    /// Templates sheet already has is refused: two templates under one alias
+    /// is what applying a package refuses too.
+    pub(super) fn add_message_templates(
+        &mut self,
+        templates: &mut Vec<CommunicationTemplate>,
+    ) {
+        let (planned, problems) =
+            crate::election_config::message_templates::read(self.workbook);
+        for problem in problems {
+            self.report.push(problem);
+        }
+        for template in
+            crate::election_config::message_templates::communication_templates(
+                &planned,
+            )
+        {
+            if templates.iter().any(|each| each.alias == template.alias) {
+                let origin = crate::election_config::sheet::Origin {
+                    sheet:
+                        crate::election_config::message_templates::SHEET_TITLE
+                            .to_string(),
+                    row: 0,
+                    column: Some("alias".to_string()),
+                };
+                self.problem(
+                    origin,
+                    Code::DuplicateId,
+                    format!(
+                        "the Templates sheet already has a template '{}'",
+                        template.alias
+                    ),
+                );
+                continue;
+            }
+            templates.push(template);
+        }
     }
 
     // -- shared -----------------------------------------------------------
@@ -1196,6 +1273,21 @@ fn join_multi(value: Option<&Value>) -> String {
     }
 }
 
+/// The document as the package stores it.
+///
+/// A stored template — a JSON object such as the Election Architect's report
+/// design `{document, pdf_options}` — is already JSON, and its `\n` and `\"`
+/// are JSON's own escapes: un-escaping them would make it invalid and turn the
+/// whole object into one Handlebars document (Meta #15597). Anything else is
+/// a document pasted into a cell, un-escaped as before.
+fn document_text(document: &str) -> String {
+    if serde_json::from_str::<serde_json::Map<String, Value>>(document).is_ok()
+    {
+        return document.to_string();
+    }
+    unescape_document(document)
+}
+
 /// Un-escape a document pasted into a spreadsheet cell.
 ///
 /// The Templates sheet holds documents with literal `\n` and `\"`, because that
@@ -1299,6 +1391,16 @@ mod tests {
     fn an_escaped_backslash_before_an_n_is_not_a_newline() {
         // The bug a two-pass replace would have: "\\n" is a backslash and an n.
         assert_eq!(unescape_document(r"a\\nb"), r"a\nb");
+    }
+
+    #[test]
+    fn a_stored_template_keeps_its_json_escapes() {
+        let stored = r#"{"document":"<h1>{{t \"Title\"}}</h1>\n<p></p>","pdf_options":{"format":"A4"}}"#;
+        assert_eq!(document_text(stored), stored);
+        assert_eq!(
+            document_text(r#"Dear {{name}},\nhi"#),
+            "Dear {{name}},\nhi"
+        );
     }
 
     #[test]

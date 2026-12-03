@@ -1,7 +1,16 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-import {ELogListLayout, TENANT_LOG_STATEMENT_KINDS, logListLayout} from "./logScope"
+import en from "@/translations/en"
+import tl from "@/translations/tl"
+import {
+    ELogListLayout,
+    EVENT_LOG_STATEMENT_KINDS,
+    STATEMENT_KINDS_NAMED_WITH_THEIR_KIND,
+    TENANT_LOG_STATEMENT_KINDS,
+    logListLayout,
+    statementKindOptionName,
+} from "./logScope"
 
 describe("the layout a log list takes from its own width", () => {
     it.each([
@@ -25,4 +34,29 @@ it("names the statement kinds of the tenant log once each", () => {
     expect(TENANT_LOG_STATEMENT_KINDS).toContain("KeycloakUserEvent")
     // The requests Harvest records outside an election event.
     expect(TENANT_LOG_STATEMENT_KINDS).toContain("TenantAdminAction")
+})
+
+describe("the Statement kind filter's option names", () => {
+    const names = (language: typeof en) =>
+        (
+            language.translations.logsScreen as unknown as {
+                statementKind: Record<string, string>
+            }
+        ).statementKind
+
+    it.each([
+        ["en", en, "Approval signed (SigningRequestSigned)"],
+        ["tl", tl, "Nilagdaan ang pag-apruba (SigningRequestSigned)"],
+    ])("show the signing approval's kind as the list prints it, in %s", (_, language, shown) => {
+        const kind = "SigningRequestSigned"
+        expect(statementKindOptionName(kind, names(language)[kind])).toBe(shown)
+    })
+
+    it("keep every other kind's translated name as it is", () => {
+        expect(STATEMENT_KINDS_NAMED_WITH_THEIR_KIND).toEqual(["SigningRequestSigned"])
+        for (const kind of EVENT_LOG_STATEMENT_KINDS) {
+            if (kind === "SigningRequestSigned") continue
+            expect(statementKindOptionName(kind, names(en)[kind])).toBe(names(en)[kind])
+        }
+    })
 })

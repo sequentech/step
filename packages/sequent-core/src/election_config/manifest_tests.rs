@@ -1182,3 +1182,82 @@ fn a_legacy_content_and_manifest_keep_the_digests_they_had_before_companions() {
         MANIFEST_SHA256_BEFORE_COMPANIONS
     );
 }
+
+#[test]
+fn an_ert_companion_is_bound_to_the_revisions_own_ert_census_member() {
+    use super::super::companion::{
+        companion_census_problems, companion_problems, CompanionEventsPolicy,
+        CompanionRole,
+    };
+    let entry = |path: &str, sha: &str, members: Vec<FileEntry>| FileEntry {
+        path: path.to_string(),
+        size: 1,
+        sha256: sha.to_string(),
+        members,
+    };
+    let revision = |files: Vec<FileEntry>| RevisionContent {
+        delivery_name: "delivery.zip".to_string(),
+        members: delivery_members(),
+        content: Content { files, ..content() },
+    };
+    let digest = "ab".repeat(32);
+    let nested = vec![entry(
+        "event.zip",
+        &"cd".repeat(32),
+        vec![
+            entry("export_voters-e1.csv", &"ef".repeat(32), Vec::new()),
+            entry("ert_census-e1.csv", &digest, Vec::new()),
+        ],
+    )];
+
+    let paired = revision(nested).with_companion_events(
+        CompanionEventsPolicy::FinalTestAndRehearsal,
+        "ov-2028",
+    );
+    let companions = &paired.content.companion_events;
+    assert_eq!(
+        companions.iter().map(|c| c.role).collect::<Vec<_>>(),
+        vec![CompanionRole::FinalTest, CompanionRole::Rehearsal]
+    );
+    let ert = &companions[1];
+    assert_eq!(ert.external_id, "ov-2028-ert");
+    assert_eq!(ert.display_name_suffix.as_deref(), Some("ERT"));
+    let census = ert.census.as_ref().expect("its census");
+    assert_eq!(census.member, "ert_census-e1.csv");
+    assert_eq!(census.sha256, digest);
+    // It is the official census's member never: that one stays the official's.
+    assert_ne!(census.member, "export_voters-e1.csv");
+    // And every verifier's checks pass.
+    assert!(companion_problems("ov-2028", companions, "c").is_empty());
+    assert!(
+        companion_census_problems(companions, &paired.content.files, "c")
+            .is_empty()
+    );
+
+    // No ERT member, or two: no census is declared, so verification refuses
+    // the package rather than letting the official roster stand in.
+    for files in [
+        vec![entry("export_voters-e1.csv", &"ef".repeat(32), Vec::new())],
+        vec![
+            entry("ert_census-e1.csv", &digest, Vec::new()),
+            entry(
+                "x.zip",
+                &digest,
+                vec![entry("ert_census-e2.csv", &digest, Vec::new())],
+            ),
+        ],
+    ] {
+        let unbound = revision(files)
+            .with_companion_events(CompanionEventsPolicy::Rehearsal, "ov-2028");
+        let ert = &unbound.content.companion_events[0];
+        assert!(ert.census.is_none());
+        let problems = companion_problems(
+            "ov-2028",
+            &unbound.content.companion_events,
+            "c",
+        );
+        assert!(problems.iter().any(
+            |p| p.id.as_deref() == Some("package.companion-census-missing")
+        ));
+    }
+}

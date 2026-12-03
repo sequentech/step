@@ -24,10 +24,10 @@
 pub mod realm;
 
 use crate::postgres::tenant_reset::{
-    allow_tenant_reset, capture_rows, capture_tenant_row, claim_reset, count_tenant_rows,
-    get_baseline, has_baseline, has_imported, lifecycle_state, lock_tenant, other_tenants_exist,
-    purge_tenant_rows, restore_rows, restore_tenant_row, save_baseline, set_lifecycle_state,
-    try_application_lock, Baseline, LifecycleState, TableCounts,
+    allow_tenant_reset, apply_runs, capture_rows, capture_tenant_row, claim_reset,
+    count_tenant_rows, get_baseline, has_baseline, has_imported, lifecycle_state, lock_tenant,
+    other_tenants_exist, purge_tenant_rows, restore_rows, restore_tenant_row, save_baseline,
+    set_lifecycle_state, try_application_lock, Baseline, LifecycleState, TableCounts,
 };
 use crate::services::audit_log::{stage, AdminAction, AuditActor, AuditObject};
 use crate::services::database::get_hasura_pool;
@@ -40,7 +40,8 @@ use crate::services::task_audit;
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
 use realm::{
-    capture_realm, check_caller, event_realms, restore_realm, RealmBaseline, RealmRestoreSummary,
+    capture_realm, check_caller, event_realms, orphan_event_realms, restore_realm, RealmBaseline,
+    RealmRestoreSummary,
 };
 use sequent_core::services::keycloak::{get_event_realm, get_tenant_realm, KeycloakAdminClient};
 use sequent_core::services::s3;
@@ -124,6 +125,62 @@ pub struct Preview {
     pub sealed_ballots: u64,
     pub refusals: Vec<Refusal>,
     pub erase_ballots_phrase: &'static str,
+    /// What an import that stopped part-way left without a package or an
+    /// event row.
+    #[serde(default)]
+    pub leftovers: Leftovers,
+}
+
+/// What an import that stopped part-way leaves in a tenant that has no
+/// configuration package row and no row for some or all of its events: the
+/// Apply runs (their task rows are what the Import screen reads as an
+/// unfinished run) and the event realms with no event. A reset removes
+/// both, so either one is something to reset.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Leftovers {
+    pub apply_runs: Vec<String>,
+    pub event_realms: Vec<String>,
+}
+
+impl Leftovers {
+    pub fn is_empty(&self) -> bool {
+        self.apply_runs.is_empty() && self.event_realms.is_empty()
+    }
+}
+
+/// `refused`, where `NothingToReset` stands only when nothing an import
+/// left behind is found. Without a baseline, what the tenant was before is
+/// unknown, so the leftovers make it `NoBaseline` instead.
+pub fn settle_nothing_to_reset(
+    refused: Vec<Refusal>,
+    leftovers: &Leftovers,
+    has_baseline: bool,
+) -> Vec<Refusal> {
+    if leftovers.is_empty() {
+        return refused;
+    }
+    let mut settled = Vec::with_capacity(refused.len());
+    for refusal in refused {
+        match refusal {
+            Refusal::NothingToReset if has_baseline => {}
+            Refusal::NothingToReset => {
+                if !settled.contains(&Refusal::NoBaseline) {
+                    settled.push(Refusal::NoBaseline);
+                }
+            }
+            other => settled.push(other),
+        }
+    }
+    settled
+}
+
+/// The tenant's event realms in Keycloak that have no election event in
+/// `events`.
+async fn orphan_realms(tenant_id: &str, events: &[EventSummary]) -> Result<Vec<String>> {
+    let keycloak = KeycloakAdminClient::pub_new().await?;
+    let realms = event_realms(&keycloak, tenant_id).await?;
+    let events: BTreeSet<String> = events.iter().map(|event| event.id.clone()).collect();
+    Ok(orphan_event_realms(&realms, tenant_id, &events))
 }
 
 /// What the external cleanup needs, read before the rows that name it are
@@ -381,8 +438,16 @@ pub async fn preview(tenant_id: &str) -> Result<Preview> {
     let cast = cast_ballots(tenant_id).await?;
     let mut client = hasura_client().await?;
     let tx = client.build_transaction().read_only(true).start().await?;
-    let preview = preview_in(&tx, tenant_id, cast).await?;
+    let mut preview = preview_in(&tx, tenant_id, cast).await?;
     tx.commit().await?;
+    // Event realms are in Keycloak, not in the transaction: an import that
+    // stopped part-way can leave them with no row at all.
+    preview.leftovers.event_realms = orphan_realms(tenant_id, &preview.election_events).await?;
+    preview.refusals = settle_nothing_to_reset(
+        std::mem::take(&mut preview.refusals),
+        &preview.leftovers,
+        preview.has_baseline,
+    );
     Ok(preview)
 }
 
@@ -406,6 +471,11 @@ pub async fn preview_in(tx: &Transaction<'_>, tenant_id: &str, cast: u64) -> Res
         )
         .await?
         .map(|row| row.get(0));
+    let leftovers = Leftovers {
+        apply_runs: apply_runs(tx, tenant_id).await?,
+        event_realms: vec![],
+    };
+    let refused = settle_nothing_to_reset(refused, &leftovers, captured_at.is_some());
     let preview = Preview {
         enabled: enabled(),
         has_baseline: captured_at.is_some(),
@@ -419,6 +489,7 @@ pub async fn preview_in(tx: &Transaction<'_>, tenant_id: &str, cast: u64) -> Res
         // it when the deployment allows.
         refusals: refused,
         erase_ballots_phrase: ERASE_BALLOTS_PHRASE,
+        leftovers,
     };
     Ok(preview)
 }
@@ -698,6 +769,12 @@ pub async fn run_reset(
     }
     let cast = cast_ballots(tenant_id).await?;
     let mut summary = ResetSummary::default();
+    // Every event realm of the tenant, read before the claim: those of an
+    // import that stopped part-way have no event row to be found by.
+    let keycloak_realms = {
+        let keycloak = KeycloakAdminClient::pub_new().await?;
+        event_realms(&keycloak, tenant_id).await?
+    };
 
     // 1. Claim.
     let (manifest, retry) = {
@@ -705,6 +782,26 @@ pub async fn run_reset(
         let tx = client.transaction().await?;
         let retry = lock_tenant(&tx, tenant_id).await? == LifecycleState::Resetting;
         let (refused, _) = refusals(&tx, tenant_id, cast, options, Some(&task_id), retry).await?;
+        let events: BTreeSet<String> = tenant_events(&tx, &tenant)
+            .await?
+            .into_iter()
+            .map(|event| event.id)
+            .collect();
+        let leftovers = Leftovers {
+            apply_runs: apply_runs(&tx, tenant_id).await?,
+            event_realms: orphan_event_realms(&keycloak_realms, tenant_id, &events),
+        };
+        let mut refused =
+            settle_nothing_to_reset(refused, &leftovers, has_baseline(&tx, tenant_id).await?);
+        // `refusals` takes the Apply lock only when it found nothing to
+        // refuse; with the leftovers that may have changed. Taking it again
+        // in the same transaction is a no-op when it is already held.
+        if refused.is_empty() && !try_application_lock(&tx, tenant_id).await? {
+            refused.push(Refusal::TaskRunning {
+                task_id: String::new(),
+                name: "Apply configuration package".to_string(),
+            });
+        }
         if !refused.is_empty() {
             tx.rollback().await?;
             return Err(anyhow!(
@@ -894,6 +991,53 @@ mod tests {
         assert_eq!(a.created_after_ms, Some(10));
         a.merge(Manifest::default());
         assert_eq!(a.created_after_ms, Some(10));
+    }
+
+    #[test]
+    fn what_a_part_way_import_left_is_something_to_reset() {
+        let none = Leftovers::default();
+        let realm_only = Leftovers {
+            apply_runs: vec![],
+            event_realms: vec!["tenant-t-event-e".into()],
+        };
+        let run_only = Leftovers {
+            apply_runs: vec!["8715a31c-356a-4ca4-b7d0-2fda3dc25d77".into()],
+            event_realms: vec![],
+        };
+        let running = Refusal::TaskRunning {
+            task_id: "t".into(),
+            name: "n".into(),
+        };
+        // Nothing left behind: still nothing to reset.
+        assert_eq!(
+            settle_nothing_to_reset(vec![Refusal::NothingToReset], &none, true),
+            vec![Refusal::NothingToReset]
+        );
+        // A realm with no event, or an Apply run, is: with a baseline the
+        // refusal goes, and the others stay.
+        for leftovers in [&realm_only, &run_only] {
+            assert_eq!(
+                settle_nothing_to_reset(vec![Refusal::NothingToReset], leftovers, true),
+                vec![]
+            );
+            assert_eq!(
+                settle_nothing_to_reset(
+                    vec![Refusal::NothingToReset, running.clone()],
+                    leftovers,
+                    true
+                ),
+                vec![running.clone()]
+            );
+            // Without a baseline what the tenant was is unknown.
+            assert_eq!(
+                settle_nothing_to_reset(
+                    vec![Refusal::NoBaseline, Refusal::NothingToReset],
+                    leftovers,
+                    false
+                ),
+                vec![Refusal::NoBaseline]
+            );
+        }
     }
 
     #[test]

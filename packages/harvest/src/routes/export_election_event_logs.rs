@@ -4,6 +4,7 @@
 
 use crate::services::authorization::{
     authorize, authorize_election_permission_labels,
+    authorize_event_election_permission_labels,
 };
 use anyhow::Result;
 use deadpool_postgres::Client as DbClient;
@@ -106,6 +107,17 @@ impl ExportElectionEventInput {
     }
 }
 
+/// The elections an export's permission labels are checked against: the
+/// chosen election of an ELECTION-scoped export, or `None` (every election
+/// of the event) for the whole log, an area or an account, whose entries may
+/// be of any election.
+fn label_scope(request: Option<&AuditExportRequest>) -> Option<Vec<String>> {
+    request
+        .filter(|request| request.scope == AuditExportScope::Election)
+        .and_then(|request| request.election_id.as_deref())
+        .map(|election_id| vec![election_id.trim().to_string()])
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 pub struct ExportElectionEventOutput {
     document_id: String,
@@ -169,6 +181,7 @@ pub async fn export_election_event_logs_route(
     )?;
 
     let body = input.into_inner();
+    let audit_request = body.audit_export(&claims)?;
     {
         let mut hasura_db_client: DbClient = get_hasura_pool()
             .await
@@ -179,16 +192,29 @@ pub async fn export_election_event_logs_route(
             .transaction()
             .await
             .map_err(|e| (Status::InternalServerError, format!("{e:?}")))?;
-        authorize_election_permission_labels(
-            &hasura_transaction,
-            &claims,
-            &body.election_event_id,
-            None,
-        )
-        .await?;
+        match label_scope(audit_request.as_ref()) {
+            Some(election_ids) => {
+                authorize_event_election_permission_labels(
+                    &hasura_transaction,
+                    &claims,
+                    &body.election_event_id,
+                    &election_ids,
+                )
+                .await?
+            }
+            None => {
+                authorize_election_permission_labels(
+                    &hasura_transaction,
+                    &claims,
+                    &body.election_event_id,
+                    None,
+                )
+                .await?
+            }
+        }
     }
 
-    if let Some(request) = body.audit_export(&claims)? {
+    if let Some(request) = audit_request {
         return queue_audit_export(&claims, request).await.map(Json);
     }
 
@@ -270,4 +296,65 @@ pub async fn export_election_event_logs_route(
     };
 
     Ok(Json(output))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EVENT: &str = "5b0b0f4e-1c2d-4e3f-8a9b-0c1d2e3f4a5b";
+    const TENANT: &str = "4f1c6b38-9f5e-4a59-8d3b-2a7f0c1e5d61";
+    const ELECTION: &str = "9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d";
+
+    fn input(
+        scope: Option<&str>,
+        election_id: Option<&str>,
+    ) -> ExportElectionEventInput {
+        ExportElectionEventInput {
+            election_event_id: EVENT.to_string(),
+            format: "CSV".to_string(),
+            created_from: None,
+            created_to: None,
+            time_zone: None,
+            scope: scope.map(str::to_string),
+            election_id: election_id.map(str::to_string),
+            area_id: None,
+            username: None,
+        }
+    }
+
+    fn claims() -> jwt::JwtClaims {
+        crate::test_claims::Claims::new(TENANT, "admin")
+            .permission_labels(&["north"])
+            .build()
+    }
+
+    /// meta#15614: an ELECTION-scoped export is checked against the chosen
+    /// election only, not the whole event.
+    #[test]
+    fn an_election_scoped_export_checks_only_its_election() {
+        let request = input(Some("ELECTION"), Some(&format!(" {ELECTION} ")))
+            .audit_export(&claims())
+            .unwrap();
+        assert_eq!(
+            label_scope(request.as_ref()),
+            Some(vec![ELECTION.to_string()])
+        );
+    }
+
+    #[test]
+    fn other_scopes_check_every_election_of_the_event() {
+        for (scope, format) in
+            [(None, "CSV"), (Some("ALL"), "PDF"), (Some("ALL"), "SQL")]
+        {
+            let mut body = input(scope, Some(ELECTION));
+            body.format = format.to_string();
+            let request = body.audit_export(&claims()).unwrap();
+            assert_eq!(label_scope(request.as_ref()), None, "{scope:?}");
+        }
+        let mut area = input(Some("AREA"), Some(ELECTION));
+        area.area_id = Some(ELECTION.to_string());
+        let request = area.audit_export(&claims()).unwrap();
+        assert_eq!(label_scope(request.as_ref()), None);
+    }
 }

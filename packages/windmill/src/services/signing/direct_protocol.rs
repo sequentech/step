@@ -276,6 +276,8 @@ fn scope_matches(
         ConfirmCustodyProof | ContributeCustodyProof => {
             scope.election.is_none() && no_area && scope.trustee.is_some() && anchor_publication
         }
+        // Not offered through the direct HSM path.
+        PublishDesign => false,
     }
 }
 
@@ -401,6 +403,35 @@ mod tests {
             }
         )
         .is_none());
+    }
+
+    #[test]
+    fn design_publish_has_no_direct_hsm_shape() {
+        // Design Publish is non-voting and signed only through the ordinary
+        // approval path; no direct HSM operation exists for it in any scope.
+        let post = Some(anchor().post);
+        for scope in [
+            DirectRequestScope::default(),
+            DirectRequestScope {
+                election: post,
+                ..Default::default()
+            },
+            DirectRequestScope {
+                publication: Some(anchor().publication),
+                ..Default::default()
+            },
+            DirectRequestScope {
+                election: post,
+                publication: Some(anchor().publication),
+                ..Default::default()
+            },
+            DirectRequestScope {
+                publication: Some(ids(17)),
+                ..Default::default()
+            },
+        ] {
+            assert!(operation(PublishDesign, scope).is_none(), "{scope:?}");
+        }
     }
 
     #[test]

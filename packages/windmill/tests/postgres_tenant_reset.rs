@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use uuid::Uuid;
 use windmill::postgres::tenant::allow_configuration_signing_change;
+use windmill::postgres::tenant_reset::apply_runs;
 use windmill::postgres::tenant_reset::{
     allow_tenant_reset, capture_rows, capture_tenant_row, claim_application, claim_reset,
     get_baseline, hold_against_reset, lock_tenant, purge_tenant_rows, restore_rows,
@@ -921,4 +922,102 @@ async fn a_preview_says_why_a_reset_is_refused() {
         .await
         .unwrap();
     assert!(preview_in(&tx, &id, 0).await.unwrap().resetting);
+}
+
+/// A configuration package run of the tenant in `mode`, as the task row
+/// keeps it, stopped with `status`.
+async fn package_run(tx: &Transaction<'_>, tenant: Uuid, mode: &str, status: &str) -> Uuid {
+    let task = Uuid::new_v4();
+    let annotations = json!({
+        "claimed": true,
+        "application": {"mode": mode, "outcome": "failed", "tenantId": tenant.to_string()},
+    });
+    tx.execute(
+        "INSERT INTO sequent_backend.tasks_execution \
+         (id, tenant_id, name, type, execution_status, executed_by_user, annotations) \
+         VALUES ($1, $2, 'Apply configuration package', 'APPLY_CONFIGURATION_PACKAGE', $3, 'admin', $4)",
+        &[&task, &tenant, &status, &annotations],
+    )
+    .await
+    .unwrap();
+    task
+}
+
+/// sequentech/meta#15545: an Apply that stopped part-way writes no package
+/// row, and of a package's official, final-test and ERT events it may have
+/// written only some, or none (their realms are made first, in Keycloak).
+/// That is still something to reset, and the reset leaves none of it.
+#[tokio::test]
+async fn a_reset_removes_what_a_part_way_import_left() {
+    let pool = schema::pool().await;
+    let mut client = pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+
+    let target = tenant(&tx, "part-way").await;
+    let other = tenant(&tx, "part-way-other").await;
+    let id = target.to_string();
+    seed(&tx, target).await;
+    take_baseline(&tx, target).await;
+    let before = snapshot(&tx, target).await;
+
+    // A Preview changes nothing: still nothing to reset.
+    package_run(&tx, target, "preview", "SUCCESS").await;
+    let preview = preview_in(&tx, &id, 0).await.unwrap();
+    assert_eq!(preview.refusals, vec![Refusal::NothingToReset]);
+    assert!(preview.leftovers.is_empty());
+
+    // The Apply stopped after its trustee section, before any event row:
+    // only its realms (in Keycloak) and its task row are left.
+    let run = package_run(&tx, target, "apply", "FAILED").await;
+    tx.execute(
+        "INSERT INTO sequent_backend.trustee (tenant_id, name, public_key) VALUES ($1, 'part-way', 'pk')",
+        &[&target],
+    )
+    .await
+    .unwrap();
+    assert_eq!(apply_runs(&tx, &id).await.unwrap(), vec![run.to_string()]);
+    let preview = preview_in(&tx, &id, 0).await.unwrap();
+    assert_eq!(preview.refusals, vec![], "a part-way import resets");
+    assert!(preview.election_events.is_empty());
+    assert_eq!(preview.leftovers.apply_runs, vec![run.to_string()]);
+
+    // The half-created triple: official 'test' and final-test 'test-tfl'
+    // exist, ERT 'test-ert' is missing.
+    for external_id in ["test", "test-tfl"] {
+        tx.execute(
+            "INSERT INTO sequent_backend.election_event (id, tenant_id, encryption_protocol, external_id) \
+             VALUES ($1, $2, 'RSA', $3)",
+            &[&Uuid::new_v4(), &target, &external_id],
+        )
+        .await
+        .unwrap();
+    }
+    let preview = preview_in(&tx, &id, 0).await.unwrap();
+    assert_eq!(preview.refusals, vec![]);
+    assert_eq!(preview.election_events.len(), 2);
+
+    // Another tenant's part-way import is not this reset's.
+    let other_run = package_run(&tx, other, "apply", "FAILED").await;
+
+    reset(&tx, target, None).await;
+    assert_eq!(snapshot(&tx, target).await, before, "back to the baseline");
+    assert_eq!(
+        count(
+            &tx,
+            "SELECT count(*) FROM sequent_backend.election_event WHERE tenant_id = $1",
+            target
+        )
+        .await,
+        0
+    );
+    assert!(
+        apply_runs(&tx, &id).await.unwrap().is_empty(),
+        "no unfinished run is left"
+    );
+    assert_eq!(
+        apply_runs(&tx, &other.to_string()).await.unwrap(),
+        vec![other_run.to_string()]
+    );
+    let preview = preview_in(&tx, &id, 0).await.unwrap();
+    assert_eq!(preview.refusals, vec![Refusal::NothingToReset]);
 }

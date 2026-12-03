@@ -195,9 +195,13 @@ impl World {
 
     /// Requires every action's rule, with `signatures` each, as on an event
     /// whose Sheet requires every row; committed.
+    /// Design Publish has no rule of its own: it applies Publish's.
     pub async fn require_every_rule(&self, signatures: u16) {
-        for action in SigningAction::iter() {
-            self.rule(action, signatures, RequesterSigning::NotAllowed, None)
+        let ruled: Vec<SigningAction> = SigningAction::iter()
+            .filter(|action| action.rule_action() == *action)
+            .collect();
+        for action in &ruled {
+            self.rule(*action, signatures, RequesterSigning::NotAllowed, None)
                 .await;
         }
         let mut client = self.pool.get().await.unwrap();
@@ -209,7 +213,7 @@ impl World {
             .iter()
             .filter(|row| row.rule.requirement == SigningRequirement::Required)
             .count();
-        assert_eq!(required, SigningAction::iter().count());
+        assert_eq!(required, ruled.len());
     }
 
     /// Requires `action`'s rule, with `signatures`, or every action's;

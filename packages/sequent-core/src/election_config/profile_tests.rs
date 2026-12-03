@@ -189,6 +189,9 @@ fn a_profile_may_fix_a_field_an_empty_plan_leaves_out() {
         // the document was the thing being refused.
         "i18n",
         "keycloak_messages",
+        // An empty list skipped while serialising, so the release build's
+        // contract check found the catalogue's *Message templates* row refused.
+        "message_templates",
     ] {
         let document = ClientProfile {
             id: "acme".to_string(),

@@ -18,8 +18,11 @@ import {PublishStatus} from "./EPublishStatus"
 import {usePublishPermissions} from "./usePublishPermissions"
 import PublishExport from "./PublishExport"
 import {DesignReview} from "./DesignReview"
+import {designPublishOffered} from "@/lib/signing/operationalApprovalPolicy"
 import {
     CHECK_BALLOT_PUBLICATION_DESIGN,
+    DESIGN_PUBLISH_BALLOT,
+    type IDesignPublishResult,
     type IDesignReview,
 } from "@/queries/CheckBallotPublicationDesign"
 import {IChannelButtonInfo} from "@sequentech/ui-core"
@@ -131,6 +134,39 @@ export const PublishGenerate: React.FC<TPublishGenerate> = ({
     const [designReview, setDesignReview] = useState<IDesignReview | null>(null)
     const [designChecking, setDesignChecking] = useState(false)
     const [designFailed, setDesignFailed] = useState(false)
+    // Design Publish: records the signed design, never for voting.
+    const [designPublishBallot] = useMutation<{
+        design_publish_ballot: IDesignPublishResult | null
+    }>(DESIGN_PUBLISH_BALLOT)
+    const [designPublishing, setDesignPublishing] = useState(false)
+    const [designPublishResult, setDesignPublishResult] = useState<IDesignPublishResult | null>(
+        null
+    )
+    const [designPublishFailed, setDesignPublishFailed] = useState<string | null>(null)
+    const onDesignPublish = async () => {
+        if (!ballotPublicationId) return
+        setDesignPublishing(true)
+        setDesignPublishFailed(null)
+        try {
+            const {data: result} = await designPublishBallot({
+                variables: {
+                    ballotPublicationId: String(ballotPublicationId),
+                    electionEventId,
+                },
+            })
+            const published = result?.design_publish_ballot
+            if (!published) throw new Error(t("publish.designReview.designPublishFailed"))
+            setDesignPublishResult(published)
+        } catch (error) {
+            setDesignPublishFailed(
+                error instanceof Error && error.message
+                    ? error.message
+                    : t("publish.designReview.designPublishFailed")
+            )
+        } finally {
+            setDesignPublishing(false)
+        }
+    }
     const reviewedDesign =
         designReview && designReview.ballot_publication_id === String(ballotPublicationId)
             ? designReview
@@ -139,6 +175,8 @@ export const PublishGenerate: React.FC<TPublishGenerate> = ({
         if (!ballotPublicationId) return
         setDesignChecking(true)
         setDesignFailed(false)
+        setDesignPublishResult(null)
+        setDesignPublishFailed(null)
         try {
             const {data: result} = await checkDesign({
                 variables: {
@@ -202,6 +240,14 @@ export const PublishGenerate: React.FC<TPublishGenerate> = ({
                         loading={designChecking}
                         failed={designFailed}
                         onCheck={() => void onCheckDesign()}
+                        onDesignPublish={
+                            designPublishOffered(canWritePublish)
+                                ? () => void onDesignPublish()
+                                : undefined
+                        }
+                        designPublishing={designPublishing}
+                        designPublishResult={designPublishResult}
+                        designPublishFailed={designPublishFailed}
                     />
                 )}
 

@@ -1559,6 +1559,54 @@ async fn a_transmission_report_of_a_labelled_election_needs_the_label() {
 }
 
 #[rocket::async_test]
+async fn a_transmission_report_is_generated_for_the_callers_post_only() {
+    let services = Services::on_test_database().await;
+    let client = services.client().await;
+    let event = rows::event(&services.hasura).await;
+    let madrid = event.labelled_election(&services.hasura, "madrid").await;
+    event.labelled_election(&services.hasura, "cebu").await;
+    let session_id = event
+        .tally_session(
+            &services.hasura,
+            std::slice::from_ref(&madrid),
+            "SUCCESS",
+        )
+        .await;
+    let request =
+        transmission_request(&event, Some(&madrid), Some(&session_id));
+
+    // The same officer holding another Post's label, or none, is refused
+    // before any task row is written or any task is sent.
+    let other_post = transmission_officer(&event).permission_labels(&["cebu"]);
+    for claims in [other_post, transmission_officer(&event)] {
+        let response =
+            post(&client, "/generate-transmission-report", &claims, &request)
+                .await;
+        assert_eq!(response.status(), Status::Forbidden);
+    }
+    assert!(services.ledger.tasks().is_empty());
+    assert!(services.tasks.sent().is_empty());
+
+    // Holding the election's own label, the report is generated for it.
+    let own_post = transmission_officer(&event).permission_labels(&["madrid"]);
+    let (status, body) = json(
+        post(
+            &client,
+            "/generate-transmission-report",
+            &own_post,
+            &request,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, Status::Ok, "{body}");
+    assert_eq!(services.ledger.tasks().len(), 1);
+    let sent = services.tasks.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].kwargs["report"]["election_id"], madrid.as_str());
+}
+
+#[rocket::async_test]
 async fn a_transmission_report_the_task_queues_cannot_take_is_a_server_error() {
     let services = Services::on_test_database()
         .await
@@ -1762,11 +1810,10 @@ async fn a_posts_report_is_rendered_only_within_the_callers_posts() {
             &body,
         )
         .await;
-        assert_eq!(
-            text(response).await,
-            (Status::Forbidden, POST_DENIED.to_string()),
-            "{labels:?}"
-        );
+        let (status, message) = text(response).await;
+        assert_eq!(status, Status::Forbidden, "{labels:?}");
+        // The message may go on to name the unreachable elections.
+        assert!(message.starts_with(POST_DENIED), "{labels:?}: {message}");
     }
     assert!(services.ledger.tasks().is_empty());
     assert!(services.tasks.sent().is_empty());
@@ -1844,11 +1891,10 @@ async fn a_legacy_report_without_a_post_is_rendered_only_event_wide() {
             &render_request(&event, &html),
         )
         .await;
-        assert_eq!(
-            text(response).await,
-            (Status::Forbidden, POST_DENIED.to_string()),
-            "{labels:?}"
-        );
+        let (status, message) = text(response).await;
+        assert_eq!(status, Status::Forbidden, "{labels:?}");
+        // The message may go on to name the unreachable elections.
+        assert!(message.starts_with(POST_DENIED), "{labels:?}: {message}");
     }
     assert!(services.ledger.tasks().is_empty());
     assert!(services.tasks.sent().is_empty());

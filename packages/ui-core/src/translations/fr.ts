@@ -1008,6 +1008,48 @@ const frenchTranslation: TranslationType = {
                         lead: "Paquet au format 1 refusé",
                         text: "Paquet au format 1 refusé — ce tenant n'importe que des paquets au format 2.",
                     },
+                    "companion-display-name": {
+                        lead: "Suffixe de nom incorrect",
+                        text: "Suffixe de nom incorrect — le nom d'un événement ERT se termine par ERT, et celui d'un test final n'a pas de suffixe.",
+                    },
+                    "companion-census-missing": {
+                        lead: "L'événement ERT n'a pas de liste",
+                        text: "L'événement ERT n'a pas de liste — l'événement ERT a besoin de sa propre liste électorale synthétique dans le paquet ; il n'est jamais importé avec les électeurs officiels.",
+                    },
+                    "companion-census-unexpected": {
+                        lead: "Le test final nomme une liste",
+                        text: "Le test final nomme une liste — un événement de test final utilise la liste officielle, il ne peut donc pas en nommer une propre.",
+                    },
+                    "companion-census-member": {
+                        lead: "Chemin de la liste ERT invalide",
+                        text: "Chemin de la liste ERT invalide — la liste ERT doit être un chemin relatif vers un fichier du paquet.",
+                    },
+                    "companion-census-digest": {
+                        lead: "Empreinte de la liste ERT invalide",
+                        text: "Empreinte de la liste ERT invalide — l'empreinte de la liste ERT doit compter 64 chiffres hexadécimaux en minuscules.",
+                    },
+                    "companion-census-digest-mismatch": {
+                        lead: "L'empreinte de la liste ERT diffère",
+                        text: "L'empreinte de la liste ERT diffère — la liste ERT du paquet a une autre empreinte que celle signée pour l'événement ERT.",
+                    },
+                    "companion-census-absent": {
+                        lead: "Liste ERT absente du paquet",
+                        text: "Liste ERT absente du paquet — la liste de l'événement ERT n'est pas un fichier signé du paquet.",
+                    },
+                    "companion-census-ambiguous": {
+                        lead: "Liste ERT nommée deux fois",
+                        text: "Liste ERT nommée deux fois — la liste de l'événement ERT correspond à plus d'un fichier signé du paquet.",
+                    },
+                },
+                "ert": {
+                    "roster-missing": {
+                        lead: "Aucun électeur ERT synthétique",
+                        text: "Aucun électeur ERT synthétique — l'événement ERT a besoin de ses électeurs de test : des lignes Voters avec ert = TRUE, area_name et authorized-election-ids. Les vrais électeurs ne sont jamais sa liste.",
+                    },
+                    "roster-without-event": {
+                        lead: "Électeurs ERT sans événement ERT",
+                        text: "Électeurs ERT sans événement ERT — le plan contient des électeurs ERT synthétiques mais ne déclare aucun événement ERT ; ils sont refusés plutôt qu'importés avec l'événement officiel.",
+                    },
                 },
                 "plan": {
                     "not-a-plan": {
@@ -1121,10 +1163,6 @@ const frenchTranslation: TranslationType = {
                     "manual-verification-receiver-required": {
                         lead: "Un récepteur compatible est requis",
                         text: "Un récepteur compatible est requis — ce récepteur ne peut pas appliquer « {{action}} ». La règle reste dans le classeur et le plan. Pour générer une livraison, utilisez un Architect et un récepteur qui prennent en charge la signature de la vérification manuelle.",
-                    },
-                    "workbook-needs-current-architect": {
-                        lead: "Classeur pour un Architect récent",
-                        text: "Classeur pour un Architect récent — le classeur garde cette politique de signature dans des feuilles qu'un Architect plus ancien ignore. Rouvrez-le depuis blueprint.json ou le zip de livraison pour la conserver.",
                     },
                 },
                 "threshold": {

@@ -21,8 +21,11 @@ use super::configuration_package_sections::{
 };
 use super::configuration_package_sections::{
     admission_problem, carries_messaging, census_usernames, event_document, messaging_problem,
-    paired_event_changes, trustee_reference_problems, EventState, PairedEvent,
+    official_label_collision_problems, official_test_labels, paired_event_changes,
+    reserved_test_twin_labels, test_label_collision_problems, test_label_scope_problems,
+    test_twin_label_problems, trustee_reference_problems, EventState, PairedEvent,
 };
+use crate::postgres::election::{get_label_holders, LabelHolder};
 use crate::postgres::election_event::get_election_event_by_id_if_exist;
 use crate::postgres::keycloak_realm::{realm_usernames, user_groups};
 use crate::postgres::tasks_execution::get_task_by_id;
@@ -778,6 +781,11 @@ impl PlatformTarget {
                 // is applied rather than when the import runs last.
                 let document = String::from_utf8(event_document(event_zip)?)
                     .context("the event document is not UTF-8")?;
+                // Annex A's enrollment dates and the Post options' areas.
+                let package_checks =
+                    super::configuration_package_checks::event_package_checks(event_zip)?;
+                problems.extend(package_checks.blockers);
+                warnings.extend(package_checks.warnings);
                 match get_election_event_schema(
                     &document,
                     Some(event_id.clone()),
@@ -851,6 +859,38 @@ impl PlatformTarget {
                             &registered,
                             &self.context.package_trustees,
                         ));
+                        // The test twins' labels may not reach into another
+                        // scope of the tenant (meta#15555).
+                        let own_events: Vec<String> = event_members(
+                            &self.context.tenant_id,
+                            &self.context.package_sha256,
+                            self.context.verified.as_deref(),
+                        )
+                        .into_iter()
+                        .map(|member| member.event_id)
+                        .collect();
+                        let collisions = get_label_holders(
+                            &transaction,
+                            &self.context.tenant_id,
+                            &reserved_test_twin_labels(&schema.elections),
+                            &own_events,
+                            LabelHolder::NotTestTwin,
+                        )
+                        .await?;
+                        problems.extend(test_label_collision_problems(&collisions));
+                        // Nor may an official election join an existing
+                        // twin's TEST scope, with or without twins here.
+                        let twin_held = get_label_holders(
+                            &transaction,
+                            &self.context.tenant_id,
+                            &official_test_labels(&schema.elections),
+                            &own_events,
+                            LabelHolder::TestTwin,
+                        )
+                        .await?;
+                        problems.extend(official_label_collision_problems(&twin_held));
+                        problems.extend(test_twin_label_problems(&schema.elections));
+                        problems.extend(test_label_scope_problems(&schema.elections));
                     }
                     Err(error) => problems.push(format!("the event would be refused: {error:#}")),
                 }
@@ -921,16 +961,48 @@ impl PlatformTarget {
                                 ));
                             }
                         }
-                        let paired: Vec<PairedEvent> = members
-                            .iter()
-                            .zip(states)
-                            .map(|(member, state)| PairedEvent {
+                        // Each event is previewed with its own roster: the ERT
+                        // event with its signed census, kept apart from the
+                        // official one, never with the official census.
+                        let declared = self.context.verified.as_deref().and_then(|verified| {
+                            super::configuration_package::declared_ert_census(&verified.manifest)
+                                .map(str::to_string)
+                        });
+                        if let Some(declared) = &declared {
+                            problems.extend(
+                                super::configuration_package_sections::ert_roster_problems(
+                                    event_zip, declared,
+                                )?,
+                            );
+                        }
+                        let mut paired: Vec<PairedEvent> = Vec::with_capacity(members.len());
+                        for (member, state) in members.iter().zip(states) {
+                            let census = match member.member {
+                                PackageMember::Companion(
+                                    sequent_core::election_config::companion::CompanionRole::Rehearsal,
+                                ) => Some(
+                                    match super::configuration_package_sections::member_census_usernames(
+                                        event_zip,
+                                        member.member,
+                                        declared.as_deref(),
+                                    )? {
+                                        Ok(census) => census,
+                                        Err(problem) => {
+                                            problems.push(format!("the ERT census: {problem}"));
+                                            BTreeSet::new()
+                                        }
+                                    },
+                                ),
+                                _ => None,
+                            };
+                            paired.push(PairedEvent {
                                 event_id: member.event_id.clone(),
                                 external_id: member.external_id.clone().unwrap_or_default(),
                                 role: member.role(),
                                 state,
-                            })
-                            .collect();
+                                census,
+                            });
+                        }
                         paired_event_changes(&paired, &census, problems)
                     }
                 };
@@ -1388,6 +1460,22 @@ impl PackageTarget for PlatformTarget {
                 if self.context.package_messaging.is_some() {
                     self.require_portable_messaging().await?;
                 }
+                // Apply, and every retry of it, refuses an ERT roster the
+                // preview would refuse, before anything is staged.
+                if let Some(declared) = self.context.verified.as_deref().and_then(|verified| {
+                    super::configuration_package::declared_ert_census(&verified.manifest)
+                        .map(str::to_string)
+                }) {
+                    let event_zip = &one(files, "election event")?.bytes;
+                    let problems = super::configuration_package_sections::ert_roster_problems(
+                        event_zip, &declared,
+                    )?;
+                    anyhow::ensure!(
+                        problems.is_empty(),
+                        "the ERT roster is refused, nothing was applied: {}",
+                        problems.join("; ")
+                    );
+                }
                 let (document_id, protected_snapshot) = match (
                     &self.context.protected_document_id,
                     &self.context.signed_package,
@@ -1416,6 +1504,25 @@ impl PackageTarget for PlatformTarget {
                 );
                 let event_id =
                     derived_event_id(&self.context.tenant_id, &self.context.package_sha256);
+                // A realm that an earlier run left without its event is
+                // recreated, never adopted (sequentech/meta#15549).
+                let event_ids: Vec<String> = members
+                    .iter()
+                    .map(|member| member.event_id.clone())
+                    .collect();
+                let recreated = match super::event_realms::recreate_orphan_realms(
+                    &self.context.tenant_id,
+                    &event_ids,
+                )
+                .await
+                {
+                    Ok(recreated) => recreated,
+                    Err(error) => {
+                        let message = format!("{error:#}");
+                        let _ = update_fail(&task, &message).await;
+                        return Err(error);
+                    }
+                };
                 let mut body = self.context.event_import.clone();
                 body.tenant_id = self.context.tenant_id.clone();
                 body.document_id = document_id;
@@ -1438,6 +1545,9 @@ impl PackageTarget for PlatformTarget {
                 self.event_imported_by_this_run
                     .store(true, std::sync::atomic::Ordering::SeqCst);
                 submission.detail["electionEventId"] = json!(event_id);
+                if !recreated.is_empty() {
+                    submission.detail["recreatedRealms"] = json!(recreated);
+                }
                 let companions: Vec<Value> = members
                     .iter()
                     .filter(|member| matches!(member.member, PackageMember::Companion(_)))

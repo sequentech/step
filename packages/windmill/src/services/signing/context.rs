@@ -313,11 +313,12 @@ pub fn action_title(action: SigningAction) -> &'static str {
         SigningAction::GenerateElectionReturns => "Generate election returns",
         SigningAction::GenerateReports => "Generate reports",
         SigningAction::TransmitResults => "Transmit results",
-        SigningAction::ApproveVoter => "Approve an enrollment application",
+        SigningAction::ApproveVoter => "Approve or reject an enrollment application",
         SigningAction::AuthorizeManualVerification => "Authorize manual identity verification",
         SigningAction::ApproveConfiguration => "Approve configuration",
         SigningAction::ConfirmCustodyProof => "Confirm custody proof",
         SigningAction::ContributeCustodyProof => "Contribute custody proof",
+        SigningAction::PublishDesign => "Publish the approved design (not for voting)",
     }
 }
 

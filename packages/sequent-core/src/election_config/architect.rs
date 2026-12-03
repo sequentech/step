@@ -717,6 +717,13 @@ pub struct Blueprint {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub messages: Vec<PlannedMessage>,
 
+    /// The tenant's message templates: OTP, enrollment notices, approval and
+    /// rejection, per channel and language. The workbook's MessageTemplates
+    /// tab; each becomes a platform template per language in the package's
+    /// "Message templates" section. See `message_templates`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub message_templates: Vec<super::message_templates::PlannedTemplate>,
+
     /// Which of the four authentication flows this event uses.
     ///
     /// `None` leaves the environment's own configuration alone, which is the
@@ -1167,6 +1174,12 @@ pub struct Schedule {
 
     #[serde(default)]
     pub voting_closes: Option<Timestamp>,
+
+    /// The closing date voters are told to expect, shown on the ballot list
+    /// when nothing closes voting on schedule (meta#15607). Display only: no
+    /// scheduled event is made from it, so closing stays manual.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planned_close: Option<Timestamp>,
 
     #[serde(default)]
     pub tally_ceremony: Option<Timestamp>,
@@ -1933,6 +1946,8 @@ pub fn validate_plan(plan: &Blueprint, sources: &Sources) -> Report {
 
     // Refused here, where the wizard can point at it, as every verifier will
     // refuse the signed package: a final test can't have its own.
+    // The ERT census is bound when the revision is made, from the package's
+    // own member; here only the companions' identities are checked.
     for problem in super::companion::companion_problems(
         &plan.external_id,
         &super::companion::companion_events(
@@ -1940,8 +1955,47 @@ pub fn validate_plan(plan: &Blueprint, sources: &Sources) -> Report {
             &plan.external_id,
         ),
         "companion_events",
-    ) {
+    )
+    .into_iter()
+    .filter(|problem| {
+        problem.id.as_deref() != Some("package.companion-census-missing")
+    }) {
         report.push(problem);
+    }
+    let rehearses = plan
+        .companion_events
+        .roles()
+        .contains(&super::companion::CompanionRole::Rehearsal);
+    let ert_rows = plan
+        .platform
+        .iter()
+        .filter(|sheet| {
+            super::sheet::normalise_sheet_name(&sheet.name)
+                == super::sheet::SHEET_ERT_VOTERS
+        })
+        .map(|sheet| sheet.rows.len())
+        .sum::<usize>();
+    if rehearses && ert_rows == 0 {
+        report.push(
+            Problem::error(
+                Code::MissingField,
+                "companion_events",
+                "the ERT event needs its synthetic test voters (the Voters rows \
+                 marked ert = TRUE); real voters are never its roster",
+            )
+            .id("ert.roster-missing"),
+        );
+    }
+    if !rehearses && ert_rows > 0 {
+        report.push(
+            Problem::error(
+                Code::ConflictingColumns,
+                "companion_events",
+                "the plan carries ERT test voters but declares no ERT event; \
+                 they are refused rather than imported with the official event",
+            )
+            .id("ert.roster-without-event"),
+        );
     }
 
     if let Err(problem) = super::messaging_config::from_plan(plan) {
@@ -1978,22 +2032,6 @@ pub fn validate_plan(plan: &Blueprint, sources: &Sources) -> Report {
             )
             .id("signing.trust-not-carried")
             .detail("member", member),
-        );
-    }
-    // The workbook is the one output an older Architect can still open: it
-    // ignores sheets it does not know, so it would drop these without a word.
-    if !plan.signing.is_policy_empty() {
-        report.push(
-            Problem::warning(
-                Code::InvalidValue,
-                "signing",
-                "election_workbook.xlsx carries this signing configuration in \
-                 its SigningRules, SigningChecks and ApprovalMatrix sheets, which \
-                 an Architect older than this one ignores. Reopen the plan from \
-                 blueprint.json or the delivery zip, or with an up-to-date \
-                 Architect, to keep it.",
-            )
-            .id("signing.workbook-needs-current-architect"),
         );
     }
 
@@ -2131,6 +2169,15 @@ fn check_reports(plan: &Blueprint, report: &mut Report) {
             }
         }
 
+        if let Some(alias) = planned
+            .template
+            .as_deref()
+            .map(str::trim)
+            .filter(|alias| !alias.is_empty())
+        {
+            check_report_template(plan, &path, &kind, alias, report);
+        }
+
         let repeated = plan.reports[..index].iter().any(|earlier| {
             earlier.report_type == planned.report_type
                 && earlier.election == planned.election
@@ -2146,6 +2193,62 @@ fn check_reports(plan: &Blueprint, report: &mut Report) {
                 .detail("report", &kind),
             );
         }
+    }
+}
+
+/// Whether a report's design is a template the plan carries, made for it.
+///
+/// The Templates sheet travels in [`Blueprint::platform`]; `build` refuses a
+/// report whose alias has no row there, so saying so in the review rather than
+/// only at build is the same rule asked earlier (Meta #15597). A row whose
+/// `type` names another report is the platform's to refuse later: it prints
+/// the wrong report's layout, so it is a problem here too. A blank `type` says
+/// nothing, so it is not a mismatch.
+fn check_report_template(
+    plan: &Blueprint,
+    path: &str,
+    kind: &str,
+    alias: &str,
+    report: &mut Report,
+) {
+    let row = plan
+        .platform
+        .iter()
+        .filter(|sheet| sheet.key == super::sheet::SHEET_TEMPLATES)
+        .flat_map(|sheet| sheet.rows.iter())
+        .find(|row| row.text("alias").map(str::trim) == Some(alias));
+    let Some(row) = row else {
+        report.push(
+            Problem::error(
+                Code::DanglingReference,
+                format!("{path}.template"),
+                format!(
+                    "the {kind} report uses template '{alias}', which the \
+                     workbook's Templates sheet doesn't have"
+                ),
+            )
+            .id("reports.unknown-template")
+            .detail("report", kind)
+            .detail("template", alias),
+        );
+        return;
+    };
+    let template_type = row.text("type").map(str::trim).unwrap_or_default();
+    if !template_type.is_empty() && !template_type.eq_ignore_ascii_case(kind) {
+        report.push(
+            Problem::error(
+                Code::InvalidValue,
+                format!("{path}.template"),
+                format!(
+                    "the {kind} report uses template '{alias}', which is a \
+                     {template_type} template"
+                ),
+            )
+            .id("reports.template-type-mismatch")
+            .detail("report", kind)
+            .detail("template", alias)
+            .detail("template_type", template_type),
+        );
     }
 }
 
@@ -2660,6 +2763,53 @@ fn check_trustees(plan: &Blueprint, report: &mut Report) {
     // it once: the trustees section's own hint, and the reference page.
 }
 
+/// Whether every election both opens and ends on schedule, from the
+/// event-wide window or the carried ScheduledEvents rows (its own or an
+/// event-wide one). A voting period that is never stopped automatically but
+/// has ALLOW_VOTING_PERIOD_END scheduled counts as ending on schedule
+/// (Meta #15588): it is the platform's way to let the period end.
+fn every_window_is_scheduled(plan: &Blueprint) -> bool {
+    use crate::types::scheduled_event::EventProcessors;
+    let rows: Vec<(String, String)> = plan
+        .platform
+        .iter()
+        .filter(|sheet| sheet.key == "scheduledevents")
+        .flat_map(|sheet| sheet.rows.iter())
+        .map(|row| {
+            (
+                row.text("election.external_id")
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string(),
+                row.text("event_type")
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string(),
+            )
+        })
+        .collect();
+    let has = |election: &str, kinds: &[EventProcessors]| {
+        rows.iter().any(|(scope, kind)| {
+            (scope.is_empty() || scope == election)
+                && kinds.iter().any(|each| each.to_string() == *kind)
+        })
+    };
+    !plan.elections.is_empty()
+        && plan.elections.iter().all(|election| {
+            let id = election.external_id.as_str();
+            (plan.schedule.voting_opens.is_some()
+                || has(id, &[EventProcessors::START_VOTING_PERIOD]))
+                && (plan.schedule.voting_closes.is_some()
+                    || has(
+                        id,
+                        &[
+                            EventProcessors::END_VOTING_PERIOD,
+                            EventProcessors::ALLOW_VOTING_PERIOD_END,
+                        ],
+                    ))
+        })
+}
+
 fn check_schedule(plan: &Blueprint, report: &mut Report) {
     let schedule = &plan.schedule;
 
@@ -2695,13 +2845,14 @@ fn check_schedule(plan: &Blueprint, report: &mut Report) {
     }
 
     match (&schedule.voting_opens, &schedule.voting_closes) {
-        (None, _) | (_, None) => report.push(Problem::warning(
+        (None, _) | (_, None) if !every_window_is_scheduled(plan) => report.push(Problem::warning(
             Code::MissingSchedule,
             "schedule",
             "the voting window is incomplete, so the period will have to be opened \
              or closed by hand in the Admin Portal",
         )
 .id("schedule.window-incomplete")),
+        (None, _) | (_, None) => {}
         (Some(opens), Some(closes)) => {
             // By instant, not by text. Two moments in different zones sort by
             // their strings in whatever order the digits happen to fall.
@@ -3410,6 +3561,7 @@ fn to_workbook_with_base(
         ceremony_sheet(plan),
         milestones_sheet(plan),
         messages_sheet(plan, &languages),
+        message_templates_sheet(plan, &languages),
         notes_sheet(plan),
     ] {
         if let Some(sheet) = maybe {
@@ -3774,27 +3926,15 @@ fn event_sheet(
     // A plan that chose no language leaves both blank: the event then takes
     // the template's, and the voter realm keeps the locales it already has,
     // where writing the English fallback would replace them with English alone.
-    if plan.languages.iter().all(|code| code.trim().is_empty()) {
-        row.push(Cell::Blank);
-        row.push(Cell::Blank);
-    } else {
-        // A JSON array in one cell: the reader parses bracketed text as JSON,
-        // which is how a list fits in a spreadsheet and therefore in a
-        // synthesised one too.
-        row.push(Cell::text(
-            serde_json::to_string(languages)
-                .unwrap_or_else(|_| "[]".to_string()),
-        ));
-        // The chosen default, or the first language when nobody chose. A
-        // default naming a language the ballot is not offered in is refused by
-        // `check_languages` rather than written here, so this cannot emit one.
-        row.push(Cell::text(
-            plan.default_language
-                .clone()
-                .filter(|chosen| languages.iter().any(|each| each == chosen))
-                .or_else(|| languages.first().cloned())
-                .unwrap_or_else(|| "en".to_string()),
-        ));
+    match language_cells(plan, languages) {
+        Some((enabled, default)) => {
+            row.push(enabled);
+            row.push(default);
+        }
+        None => {
+            row.push(Cell::Blank);
+            row.push(Cell::Blank);
+        }
     }
 
     for (column, cell) in plan.voting_channels.columns_for_sheet() {
@@ -3995,6 +4135,40 @@ fn materials_sheet(
     Some(sheet_of("Materials", columns, rows))
 }
 
+/// The event's `language_conf` cells, enabled codes then default, or `None`
+/// when the plan chose no language.
+///
+/// A plan that chose no language leaves them blank: the event then takes the
+/// template's, and the voter realm keeps the locales it already has, where
+/// writing the English fallback would replace them with English alone.
+fn language_cells(
+    plan: &Blueprint,
+    languages: &[String],
+) -> Option<(Cell, Cell)> {
+    if plan.languages.iter().all(|code| code.trim().is_empty()) {
+        return None;
+    }
+    Some((
+        // A JSON array in one cell: the reader parses bracketed text as JSON,
+        // which is how a list fits in a spreadsheet and therefore in a
+        // synthesised one too.
+        Cell::text(
+            serde_json::to_string(languages)
+                .unwrap_or_else(|_| "[]".to_string()),
+        ),
+        // The chosen default, or the first language when nobody chose. A
+        // default naming a language the ballot is not offered in is refused by
+        // `check_languages` rather than written here, so this cannot emit one.
+        Cell::text(
+            plan.default_language
+                .clone()
+                .filter(|chosen| languages.iter().any(|each| each == chosen))
+                .or_else(|| languages.first().cloned())
+                .unwrap_or_else(|| "en".to_string()),
+        ),
+    ))
+}
+
 fn elections_sheet(
     plan: &Blueprint,
     languages: &[String],
@@ -4010,6 +4184,21 @@ fn elections_sheet(
     columns.push("presentation.grace_period_secs".to_string());
     columns.push("presentation.start_screen_title_policy".to_string());
     columns.push("presentation.contests_order".to_string());
+    // The event's languages and default, on every election. The election
+    // template offers English alone, and the Admin Portal reads an election
+    // with no `language_conf` as offering none, so an election that says
+    // nothing is an English-only ballot inside a bilingual event. A plan has
+    // one set of languages, the event's, and every election follows it
+    // (meta#15584).
+    let spoken_in = language_cells(plan, languages);
+    if spoken_in.is_some() {
+        columns.push(
+            "presentation.language_conf.enabled_language_codes".to_string(),
+        );
+        columns.push(
+            "presentation.language_conf.default_language_code".to_string(),
+        );
+    }
     // The event's set, on every election. Named once here and filled from the
     // same method below so the two cannot drift apart.
     let channels = plan.voting_channels.columns_for_sheet();
@@ -4029,6 +4218,18 @@ fn elections_sheet(
         .any(|election| !election.annotations.is_empty());
     if annotated {
         columns.push(ANNOTATIONS_COLUMN.to_string());
+    }
+    // The planned close, on every election: display only (meta#15607).
+    let planned_close = match &plan.schedule.planned_close {
+        Some(stamp) => Some((stamp.to_rfc3339()?, stamp.zone.clone())),
+        None => None,
+    };
+    if planned_close.is_some() {
+        columns.push(
+            "presentation.planned_voting_close.scheduled_at".to_string(),
+        );
+        columns
+            .push("presentation.planned_voting_close.timezone".to_string());
     }
 
     let rows = plan
@@ -4052,6 +4253,10 @@ fn elections_sheet(
             row.push(Cell::Int(election.grace_period_secs));
             row.push(Cell::text(election.start_screen_title_policy.clone()));
             row.push(Cell::text(election.contests_order.clone()));
+            if let Some((enabled, default)) = &spoken_in {
+                row.push(enabled.clone());
+                row.push(default.clone());
+            }
             row.extend(channels.iter().map(|(_, cell)| cell.clone()));
             if spoken {
                 row.push(
@@ -4061,6 +4266,14 @@ fn elections_sheet(
             }
             if annotated {
                 row.push(annotations_cell(&election.annotations));
+            }
+            if let Some((at, zone)) = &planned_close {
+                row.push(Cell::text(at.clone()));
+                row.push(if zone.is_empty() {
+                    Cell::Blank
+                } else {
+                    Cell::text(zone.clone())
+                });
             }
             row
         })
@@ -4631,6 +4844,22 @@ fn messages_sheet(
         .collect();
 
     Some(sheet_of("Messages", columns, rows))
+}
+
+/// The tenant's message templates, one row per template, channel and language.
+fn message_templates_sheet(
+    plan: &Blueprint,
+    languages: &[String],
+) -> Option<Result<Sheet, Problem>> {
+    use super::message_templates::{rows, COLUMNS, SHEET_TITLE};
+    if plan.message_templates.is_empty() {
+        return None;
+    }
+    Some(sheet_of(
+        SHEET_TITLE,
+        COLUMNS.iter().map(|column| column.to_string()).collect(),
+        rows(&plan.message_templates, languages),
+    ))
 }
 
 /// The sign-in page's wording, as realm parameters.

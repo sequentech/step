@@ -526,6 +526,7 @@ const catalanTranslation: TranslationType = {
         driversLicense: "Permís de conduir",
         loading: "Carregant...",
         loadingDataProvider: "Carregant proveïdor de dades...",
+        loadingTenantLook: "Carregant...",
         tallySheetImport: {
             title: "Importacions d'actes d'escrutini",
             subtitle:
@@ -1062,7 +1063,9 @@ const catalanTranslation: TranslationType = {
                     adminKey: "Clau d'administració de {{name}}",
                     systemOnly: "Només la clau de sistema de la bitàcola",
                     systemSignature: "Signatura del sistema",
-                    approverKeyFingerprint: "Empremta de la clau de qui ha aprovat",
+                    approverKeyFingerprint: "Empremta SHA-256 de la clau pública de qui ha aprovat",
+                    approverKeyFingerprintDetail:
+                        "Tal com la va registrar aquesta aprovació. No és l'empremta del certificat, la signatura, una clau en ús avui ni la signatura del sistema del registre.",
                     publicKey: "Clau d'administració publicada",
                 },
             },
@@ -3974,6 +3977,14 @@ const catalanTranslation: TranslationType = {
                     "Aquest esborrany només serveix per revisar el disseny. Encara no té claus electorals oficials: els votants no el poden rebre i no es pot emetre, obrir ni escrutar res fins que es publiqui després de la cerimònia de claus.",
                 notPublished:
                     "Aquest esborrany no està publicat: els votants no el poden rebre fins que es publiqui.",
+                designPublish: "Publica el disseny (no apte per votar)",
+                designPublishedTitle: "Disseny publicat — no apte per votar",
+                designPublished:
+                    "El disseny aprovat queda registrat com a publicat abans de la cerimònia de claus. Els votants no el poden rebre i no es pot emetre, obrir ni escrutar res fins que es publiqui amb claus verificades.",
+                designPublishWaiting:
+                    "La publicació del disseny espera {{count}} signatures (sol·licitud {{code}}).",
+                designPublishFailed: "No s'ha pogut publicar el disseny.",
+                listColumn: "Disseny",
             },
             skippedElections: {
                 dismiss: "Descartar",
@@ -5625,13 +5636,13 @@ const catalanTranslation: TranslationType = {
                         "S'inicia a Recompte, Transmissió. Genera el paquet de resultats signat per als seus destins; les signatures completen la seva llista de signatures.",
                 },
                 "approve-voter": {
-                    label: "Aprovar una sol·licitud d’inscripció",
+                    label: "Aprovar o rebutjar una sol·licitud d’inscripció",
                     short: "Aprovació d’inscripció",
                     permissionName: "aprovar una sol·licitud d’inscripció",
                     object: "aprovació d’inscripció",
                     appliesTo: "El $t(signing.terms.post) del votant",
                     description:
-                        "A la pestanya Aprovacions, aprova la sol·licitud i emet les credencials del votant.",
+                        "A la pestanya Aprovacions, aprova la sol·licitud i emet les credencials del votant, o la rebutja i ho comunica al sol·licitant.",
                 },
                 "authorize-manual-verification": {
                     label: "Autoritzar la verificació manual de la identitat",
@@ -5658,6 +5669,15 @@ const catalanTranslation: TranslationType = {
                     object: "versió de configuració",
                     appliesTo: "L'esdeveniment electoral",
                     description: "S'inicia a Publicar. Publica la versió de configuració.",
+                },
+                "publish-design": {
+                    label: "Publica el disseny aprovat (no apte per votar)",
+                    short: "Publicació del disseny",
+                    permissionName: "publicar el disseny aprovat",
+                    object: "publicació del disseny",
+                    appliesTo: "L'esdeveniment electoral o un Lloc",
+                    description:
+                        "S'inicia a Publica abans de la cerimònia de claus. Registra el disseny aprovat; els votants no el poden rebre i no es pot emetre, obrir ni escrutar res fins que es publiqui amb claus verificades.",
                 },
                 "key-ceremony": {
                     label: "Confirmar un fragment de clau (cerimònia de claus)",
@@ -5869,6 +5889,17 @@ const catalanTranslation: TranslationType = {
                 exportFileName: "signing-requests.csv",
                 status: "Estat",
                 statusAll: "Totes",
+                view: "Mostra",
+                views: {
+                    active: "Actuals",
+                    archived: "Arxivades",
+                    all: "Totes",
+                },
+                archivedOn: "Arxivada {{time}}",
+                emptyArchived: "No hi ha sol·licituds de signatura arxivades.",
+                archive: "Arxiva",
+                unarchive: "Restaura",
+                archiveError: "No s'ha pogut arxivar ni restaurar la sol·licitud de signatura.",
                 statusCount: "{{status}} · {{count}} de {{total}}",
                 expires: "Caduca {{time}}",
                 lastSignatureBy: "{{name}}, {{time}}",
@@ -6109,6 +6140,8 @@ const catalanTranslation: TranslationType = {
                 submitted_at: "Enviada",
                 reason: "Per què requereix una persona",
                 registry_record: "Registre del cens",
+                rejection_reason: "Motiu del rebuig",
+                rejection_message: "Missatge al sol·licitant",
                 status: "Estat de la sol·licitud d'inscripció",
                 from: "Estat anterior",
             },
@@ -6165,6 +6198,7 @@ const catalanTranslation: TranslationType = {
                 ruleOff: "desactivada",
                 decision: {
                     approve: "Aprovar",
+                    reject: "Rebutjar",
                 },
             },
             results: {
@@ -6206,6 +6240,8 @@ const catalanTranslation: TranslationType = {
             notes: {
                 afterApproval: "Després de l'aprovació",
                 afterApprovalValue: "S'emeten les credencials del votant i se li envien",
+                afterRejection: "Després del rebuig",
+                afterRejectionValue: "Es rebutja la sol·licitud i s'avisa el sol·licitant",
                 custodyProof: "El vostre prova de custòdia",
                 custodyProofChecked:
                     "Comprovat: és el vostre prova de custòdia per a aquesta cerimònia",

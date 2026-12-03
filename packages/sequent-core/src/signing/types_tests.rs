@@ -56,6 +56,7 @@ fn the_catalog_has_stable_ids() {
             "change-signing-rules",
             "key-ceremony",
             "tally-key",
+            "publish-design",
         ]
     );
     for action in SigningAction::iter() {
@@ -66,7 +67,10 @@ fn the_catalog_has_stable_ids() {
 
 #[test]
 fn each_action_is_signed_under_sign_and_its_id() {
-    for action in SigningAction::iter() {
+    // Design Publish is signed by Publish's signers (below).
+    for action in SigningAction::iter()
+        .filter(|action| *action != SigningAction::PublishDesign)
+    {
         let permission = action.sign_permission();
         assert_eq!(permission.to_string(), format!("sign-{action}"));
         assert_eq!(
@@ -74,6 +78,30 @@ fn each_action_is_signed_under_sign_and_its_id() {
             Ok(permission)
         );
     }
+}
+
+#[test]
+fn design_publish_is_signed_and_ruled_like_publish_but_is_its_own_action() {
+    let design = SigningAction::PublishDesign;
+    let publish = SigningAction::ApproveConfiguration;
+    assert_eq!(
+        design.sign_permission(),
+        Permissions::SIGN_APPROVE_CONFIGURATION
+    );
+    assert_eq!(design.rule_action(), publish);
+    assert_eq!(design.scope(), publish.scope());
+    assert_ne!(design, publish);
+    assert_ne!(design.to_string(), publish.to_string());
+    // Every other action has its own rule.
+    for action in SigningAction::iter().filter(|action| *action != design) {
+        assert_eq!(action.rule_action(), action, "{action}");
+    }
+    // The permission still names Publish when read back.
+    assert_eq!(
+        SigningAction::iter().find(|action| action.sign_permission()
+            == Permissions::SIGN_APPROVE_CONFIGURATION),
+        Some(publish)
+    );
 }
 
 #[test]
@@ -164,6 +192,13 @@ fn actions_map_to_their_scope_mode_document_and_group() {
             SigningAction::ContributeCustodyProof,
             S::Trustee,
             M::Gate,
+            D::NoDocument,
+            G::ConfigurationAndKeys,
+        ),
+        (
+            SigningAction::PublishDesign,
+            S::Event,
+            M::Deferred,
             D::NoDocument,
             G::ConfigurationAndKeys,
         ),
@@ -544,9 +579,32 @@ fn subjects_serialize_to_the_documented_shapes() {
             application_id: "a".into(),
             applicant_registry_id: "r".into(),
             decision: ApplicationDecision::Approve,
+            rejection_reason: None,
+            rejection_message: None,
         })
         .unwrap(),
         json!({"application_id": "a", "applicant_registry_id": "r", "decision": "approve"})
+    );
+    // A subject signed before rejections were gated still reads.
+    assert_eq!(
+        serde_json::from_value::<ApproveVoterSubject>(
+            json!({"application_id": "a", "applicant_registry_id": "r", "decision": "approve"})
+        )
+        .unwrap()
+        .rejection_reason,
+        None
+    );
+    assert_eq!(
+        serde_json::to_value(ApproveVoterSubject {
+            application_id: "a".into(),
+            applicant_registry_id: "".into(),
+            decision: ApplicationDecision::Reject,
+            rejection_reason: Some("other".into()),
+            rejection_message: Some("m".into()),
+        })
+        .unwrap(),
+        json!({"application_id": "a", "applicant_registry_id": "", "decision": "reject",
+            "rejection_reason": "other", "rejection_message": "m"})
     );
     assert_eq!(
         serde_json::to_value(TransmitResultsSubject::new(

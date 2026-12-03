@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import buildProfile from "./localInitializeProfile.json"
-import {approvalControl, signingExperience} from "./operationalApprovalPolicy"
+import {approvalControl, designPublishOffered, signingExperience} from "./operationalApprovalPolicy"
 import {SigningAction} from "./types"
 
 jest.mock("./localInitializeProfile.json", () => ({profile: "disabled"}))
@@ -15,7 +15,12 @@ afterEach(() => {
 describe("certificate-free approval build", () => {
     it("never offers P12, the ordinary managed provider, or a no-approval fallback", () => {
         buildProfile.profile = "comelec-demo-direct-hsm"
-        for (const action of Object.values(SigningAction)) {
+        expect(signingExperience("hsm-demo-direct-action", SigningAction.PublishDesign)).toBe(
+            "unavailable"
+        )
+        for (const action of Object.values(SigningAction).filter(
+            (action) => action !== SigningAction.PublishDesign
+        )) {
             expect(signingExperience("hsm-demo-direct-action", action)).toBe("direct")
             for (const mode of [
                 undefined,
@@ -31,6 +36,19 @@ describe("certificate-free approval build", () => {
         expect(signingExperience("hsm-demo-raw", SigningAction.InitializeVoting)).toBe("direct")
         expect(signingExperience("hsm-demo-raw", SigningAction.CloseVoting)).toBe("unavailable")
         expect(signingExperience("hsm-demo-direct-action", "wrong-action")).toBe("unavailable")
+    })
+})
+
+describe("Design Publish write", () => {
+    it("is offered with the publish write permission in the ordinary build", () => {
+        expect(designPublishOffered(true)).toBe(true)
+        expect(designPublishOffered(false)).toBe(false)
+    })
+
+    it("is never offered by the direct HSM build, which has no route for it", () => {
+        buildProfile.profile = "comelec-demo-direct-hsm"
+        expect(designPublishOffered(true)).toBe(false)
+        expect(designPublishOffered(false)).toBe(false)
     })
 })
 

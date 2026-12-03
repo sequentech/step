@@ -3,11 +3,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The Post an enrollment application belongs to. The application carries
-//! the permission label of that Post's election, so the Post's reviewers
-//! find it in Approvals.
+//! the permission label of that Post (`post_scope::post_label`: the label
+//! its elections share, or `<LABEL>` when its TEST election is labelled
+//! `<LABEL>-TEST`), so the Post's reviewers find it in Approvals.
 
 use crate::postgres::application::get_post_label_areas;
 use crate::services::enrollment_windows::{post_elections, PostArea, PostMatch};
+use crate::services::post_scope::post_label;
 use anyhow::Result;
 use deadpool_postgres::Transaction;
 use std::collections::BTreeSet;
@@ -24,22 +26,23 @@ pub struct PostLabelArea {
     pub permission_label: Option<String>,
 }
 
-/// The Post (election) an application belongs to, and what decided it.
+/// The Post (its elections) an application belongs to, and what decided it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ApplicationPost {
     /// The Post the application's `embassy` option maps to.
-    PostOption(String),
-    /// The only Post the application's area votes in.
-    Area(String),
+    PostOption(BTreeSet<String>),
+    /// The one Post the application's area votes in.
+    Area(BTreeSet<String>),
     /// Neither gives exactly one Post.
     NoPost,
 }
 
 impl ApplicationPost {
-    pub fn election_id(&self) -> Option<&str> {
+    /// The elections of the Post; none without a Post.
+    pub fn election_ids(&self) -> Option<&BTreeSet<String>> {
         match self {
-            ApplicationPost::PostOption(election_id) | ApplicationPost::Area(election_id) => {
-                Some(election_id)
+            ApplicationPost::PostOption(election_ids) | ApplicationPost::Area(election_ids) => {
+                Some(election_ids)
             }
             ApplicationPost::NoPost => None,
         }
@@ -50,8 +53,8 @@ impl ApplicationPost {
 /// value) and `area_id`. The option maps to a Post by the rule the enrollment
 /// windows use (`enrollment_windows::post_elections`), so an option names
 /// the Post that serves it even when the voter's own area is elsewhere.
-/// Without an option that maps to exactly one Post, the area decides when it
-/// votes in exactly one.
+/// Without an option that maps to exactly one Post, the area decides when
+/// the elections it votes in are one Post.
 pub fn application_post(
     post_option: Option<&str>,
     area_id: Option<&str>,
@@ -68,30 +71,35 @@ pub fn application_post(
                     name: area.name.clone(),
                     description: area.description.clone()?,
                     election_id: area.election_id.clone(),
+                    permission_label: area.permission_label.clone(),
                 })
             })
             .collect();
-        if let Some(PostMatch::Election(election_id)) =
+        if let Some(PostMatch::Post(election_ids)) =
             post_elections(&[option.to_string()], &post_areas)
                 .into_values()
                 .next()
         {
-            return ApplicationPost::PostOption(election_id);
+            return ApplicationPost::PostOption(election_ids);
         }
     }
 
     let Some(area_id) = area_id else {
         return ApplicationPost::NoPost;
     };
-    let elections: BTreeSet<&str> = areas
+    let of_area: Vec<&PostLabelArea> = areas
         .iter()
         .filter(|area| area.area_id == area_id)
-        .map(|area| area.election_id.as_str())
         .collect();
-    match elections.into_iter().collect::<Vec<_>>().as_slice() {
-        [election_id] => ApplicationPost::Area(election_id.to_string()),
-        _ => ApplicationPost::NoPost,
+    let elections: BTreeSet<String> = of_area
+        .iter()
+        .map(|area| area.election_id.clone())
+        .collect();
+    let one_post = post_label(of_area.iter().map(|area| area.permission_label.as_deref())).is_ok();
+    if elections.is_empty() || !one_post {
+        return ApplicationPost::NoPost;
     }
+    ApplicationPost::Area(elections)
 }
 
 /// The permission label of the application's Post (`application_post`).
@@ -105,12 +113,16 @@ pub fn application_post_label(
     areas: &[PostLabelArea],
 ) -> Option<String> {
     let post = application_post(post_option, area_id, areas);
-    let label = post.election_id().and_then(|election_id| {
-        areas
-            .iter()
-            .find(|area| area.election_id == election_id)
-            .and_then(|area| area.permission_label.clone())
-            .filter(|label| !label.trim().is_empty())
+    let label = post.election_ids().and_then(|election_ids| {
+        // `application_post` only returns elections of one Post.
+        post_label(
+            areas
+                .iter()
+                .filter(|area| election_ids.contains(&area.election_id))
+                .map(|area| area.permission_label.as_deref()),
+        )
+        .ok()
+        .flatten()
     });
     if label.is_none() && (post_option.is_some() || area_id.is_some()) {
         warn!(

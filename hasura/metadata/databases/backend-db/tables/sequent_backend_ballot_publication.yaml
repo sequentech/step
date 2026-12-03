@@ -130,6 +130,9 @@ select_permissions:
               - created_at
               - deleted_at
               - published_at
+              - design_published_at
+              - design_published_by
+              - design_signing_request_id
               - election_event_id
               - election_id
               - id
@@ -155,6 +158,9 @@ select_permissions:
               - id
               - is_generated
               - published_at
+              - design_published_at
+              - design_published_by
+              - design_signing_request_id
               - tenant_id
           filter:
               _and:
@@ -182,6 +188,9 @@ select_permissions:
               - created_at
               - deleted_at
               - published_at
+              - design_published_at
+              - design_published_by
+              - design_signing_request_id
               - election_event_id
               - election_id
               - id
@@ -212,6 +221,9 @@ select_permissions:
               - created_at
               - deleted_at
               - published_at
+              - design_published_at
+              - design_published_by
+              - design_signing_request_id
               - election_event_id
               - election_id
               - id
@@ -242,6 +254,9 @@ select_permissions:
               - created_at
               - deleted_at
               - published_at
+              - design_published_at
+              - design_published_by
+              - design_signing_request_id
               - election_event_id
               - election_id
               - id

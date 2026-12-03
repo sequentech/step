@@ -60,6 +60,8 @@ export function reviewedManualVerification(request: ISigningRequest, review: ISi
 /** The extended demo reuses the canonical reviewer and never a certificate prompt. */
 export function reviewedDirectAction(request: ISigningRequest, review: ISignedView | null) {
     if (review === null || review.payload.action !== request.action) return false
+    // Not offered through the direct HSM path (the server refuses it too).
+    if (request.action === SigningAction.PublishDesign) return false
     if (request.action === SigningAction.InitializeVoting) {
         return reviewedInitializePost(request, review)
     }
@@ -88,6 +90,14 @@ export function reviewedDirectAction(request: ISigningRequest, review: ISignedVi
 /** Baked into the independently built demo Portal, not a setting or API value. */
 export const directHsmApprovalBuild = () => buildProfile.profile === "comelec-demo-direct-hsm"
 
+/**
+ * Design Publish's write, for a caller with the publish write permission. The
+ * direct HSM build has no route for it (its server refuses the request before
+ * one exists), so there it stays a read-only design review.
+ */
+export const designPublishOffered = (canWritePublish: boolean) =>
+    canWritePublish && !directHsmApprovalBuild()
+
 export const signingExperience = (
     mode: unknown,
     action: string
@@ -95,6 +105,7 @@ export const signingExperience = (
     if (mode === "hsm-demo-raw" && action === SigningAction.InitializeVoting) return "direct"
     if (
         mode === "hsm-demo-direct-action" &&
+        action !== SigningAction.PublishDesign &&
         Object.values(SigningAction).some((id) => id === action)
     )
         return "direct"

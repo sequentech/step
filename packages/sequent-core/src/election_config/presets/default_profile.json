@@ -181,7 +181,7 @@
                 "auto-2fa": "true",
                 "auto-login": "false",
                 "messageCourierAttribute": "CHOSEN",
-                "no-matching-voter-policy": "PENDING_APPROVAL",
+                "no-matching-voter-policy": "REJECT",
                 "reply-by-hours": "72",
                 "search-attributes": "firstName,middleName,lastName,dateOfBirth",
                 "telUserAttribute": "sequent.read-only.mobile-number",

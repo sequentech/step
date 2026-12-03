@@ -525,6 +525,7 @@ const basqueTranslation: TranslationType = {
         driversLicense: "Gidabaimena",
         loading: "Kargatzen...",
         loadingDataProvider: "Datu hornitzailea kargatzen...",
+        loadingTenantLook: "Kargatzen...",
         tallySheetImport: {
             title: "Eskrutinio-akten inportazioak",
             subtitle:
@@ -981,7 +982,10 @@ const basqueTranslation: TranslationType = {
                     adminKey: "{{name}} erabiltzailearen administrazio gakoa",
                     systemOnly: "Egunkariaren sistema gakoa soilik",
                     systemSignature: "Sistemaren sinadura",
-                    approverKeyFingerprint: "Onarpena eman duenaren gakoaren hatz-marka",
+                    approverKeyFingerprint:
+                        "Onarpena eman duenaren gako publikoaren SHA-256 hatz-marka",
+                    approverKeyFingerprintDetail:
+                        "Onarpen honek erregistratu zuen bezala. Ez da ziurtagiriaren hatz-marka, sinadura, gaur erabiltzen den gako bat edo erregistroaren sistema-sinadura.",
                     publicKey: "Argitaratutako administrazio gakoa",
                 },
             },
@@ -3950,6 +3954,14 @@ const basqueTranslation: TranslationType = {
                     "Zirriborro hau diseinua berrikusteko baino ez da. Oraindik ez du hauteskunde-gako ofizialik: hautesleek ezin dute jaso, eta ezin da ezer eman, ireki edo zenbatu gakoen zeremoniaren ondoren argitaratu arte.",
                 notPublished:
                     "Zirriborro hau ez dago argitaratuta: hautesleek ezin dute jaso argitaratu arte.",
+                designPublish: "Argitaratu diseinua (ez da bozkatzeko)",
+                designPublishedTitle: "Diseinua argitaratuta — ez da bozkatzeko",
+                designPublished:
+                    "Onartutako diseinua argitaratutzat erregistratzen da gakoen zeremoniaren aurretik. Hautesleek ezin dute jaso, eta ezin da ezer eman, ireki edo zenbatu gako egiaztatuekin argitaratu arte.",
+                designPublishWaiting:
+                    "Diseinuaren argitalpenak {{count}} sinadura itxaroten ditu ({{code}} eskaera).",
+                designPublishFailed: "Ezin izan da diseinua argitaratu.",
+                listColumn: "Diseinua",
             },
             skippedElections: {
                 dismiss: "Baztertu",
@@ -5595,13 +5607,13 @@ const basqueTranslation: TranslationType = {
                         "Zenbaketa atalean hasten da, Transmisioa urratsean. Sinatutako emaitza-paketea sortzen du bere helburuetarako; sinadurek haren sinadura-zerrenda betetzen dute.",
                 },
                 "approve-voter": {
-                    label: "Inskripzio-eskaera bat onartu",
+                    label: "Inskripzio-eskaera bat onartu edo baztertu",
                     short: "Inskripzioaren onarpena",
                     permissionName: "inskripzio-eskaera bat onartu",
                     object: "inskripzioaren onarpena",
                     appliesTo: "Hauteslearen $t(signing.terms.post)a",
                     description:
-                        "Onarpenak fitxan, eskaera onartu eta hauteslearen kredentzialak ematen dira.",
+                        "Onarpenak fitxan, eskaera onartu eta hauteslearen kredentzialak ematen dira, edo baztertu eta eskatzaileari jakinarazten zaio.",
                 },
                 "authorize-manual-verification": {
                     label: "Identitatea eskuz egiaztatzea baimendu",
@@ -5629,6 +5641,15 @@ const basqueTranslation: TranslationType = {
                     appliesTo: "Hauteskunde-ekitaldia",
                     description:
                         "Argitaratu atalean hasten da. Konfigurazio-bertsioa argitaratzen du.",
+                },
+                "publish-design": {
+                    label: "Argitaratu onartutako diseinua (ez da bozkatzeko)",
+                    short: "Diseinuaren argitalpena",
+                    permissionName: "onartutako diseinua argitaratu",
+                    object: "diseinuaren argitalpena",
+                    appliesTo: "Hauteskunde-gertaera edo Postu bat",
+                    description:
+                        "Argitaratu atalean hasten da gakoen zeremoniaren aurretik. Onartutako diseinua erregistratzen du; hautesleek ezin dute jaso, eta ezin da ezer eman, ireki edo zenbatu gako egiaztatuekin argitaratu arte.",
                 },
                 "key-ceremony": {
                     label: "Giltza-zati bat berretsi (giltzen zeremonia)",
@@ -5843,6 +5864,17 @@ const basqueTranslation: TranslationType = {
                 exportFileName: "signing-requests.csv",
                 status: "Egoera",
                 statusAll: "Guztiak",
+                view: "Erakutsi",
+                views: {
+                    active: "Unekoak",
+                    archived: "Artxibatuak",
+                    all: "Guztiak",
+                },
+                archivedOn: "Artxibatua {{time}}",
+                emptyArchived: "Ez dago sinadura-eskaera artxibaturik.",
+                archive: "Artxibatu",
+                unarchive: "Leheneratu",
+                archiveError: "Ezin izan da sinadura-eskaera artxibatu edo leheneratu.",
                 statusCount: "{{status}} · {{count}} / {{total}}",
                 expires: "Iraungitzea: {{time}}",
                 lastSignatureBy: "{{name}}, {{time}}",
@@ -6083,6 +6115,8 @@ const basqueTranslation: TranslationType = {
                 submitted_at: "Bidalia",
                 reason: "Zergatik behar duen pertsona bat",
                 registry_record: "Erroldako erregistroa",
+                rejection_reason: "Baztertzeko arrazoia",
+                rejection_message: "Eskatzaileari mezua",
                 status: "Izen-emate eskaeraren egoera",
                 from: "Aurreko egoera",
             },
@@ -6139,6 +6173,7 @@ const basqueTranslation: TranslationType = {
                 ruleOff: "desaktibatuta",
                 decision: {
                     approve: "Onartu",
+                    reject: "Baztertu",
                 },
             },
             results: {
@@ -6179,6 +6214,8 @@ const basqueTranslation: TranslationType = {
             notes: {
                 afterApproval: "Onartu ondoren",
                 afterApprovalValue: "Hautesleari kredentzialak igorri eta bidaltzen zaizkio",
+                afterRejection: "Baztertu ondoren",
+                afterRejectionValue: "Eskaera baztertzen da eta eskatzaileari jakinarazten zaio",
                 custodyProof: "Zure zaintza-frogaa",
                 custodyProofChecked: "Egiaztatuta: zeremonia honetarako zure zaintza-frogaa da",
                 recordedIn: "Non jasotzen den",

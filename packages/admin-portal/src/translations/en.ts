@@ -264,6 +264,10 @@ const englishTranslation = {
                     trustBlocked: {
                         title: "Import is unavailable",
                         help: "The signer roster does not currently allow imports for this tenant. The signer roster shows what is missing.",
+                        helpNoRoster:
+                            "No signer roster is active for this tenant: a new tenant has none, and a tenant reset removes it. Activate the roster under Signing trust, then import the package.",
+                        helpNoRosterLocked:
+                            "No signer roster is active for this tenant: a new tenant has none, and a tenant reset removes it. An administrator in this tenant's admin group must activate it under Signing trust before a package can be imported.",
                     },
                     choose: {
                         title: "Upload a package to preview",
@@ -1045,6 +1049,7 @@ const englishTranslation = {
         driversLicense: "Driver's License",
         loading: "Loading...",
         loadingDataProvider: "Loading data provider...",
+        loadingTenantLook: "Loading...",
         tallySheetImport: {
             title: "Tally sheet imports",
             subtitle:
@@ -1509,7 +1514,9 @@ const englishTranslation = {
                     adminKey: "{{name}}'s admin key",
                     systemOnly: "The log's system key only",
                     systemSignature: "System signature",
-                    approverKeyFingerprint: "Approver key fingerprint",
+                    approverKeyFingerprint: "Approver's public key fingerprint (SHA-256)",
+                    approverKeyFingerprintDetail:
+                        "As this approval recorded it. Not the certificate fingerprint, the signature, a key in use today or the log's system signature.",
                     publicKey: "Published admin key",
                 },
             },
@@ -4466,6 +4473,14 @@ const englishTranslation = {
                     "This draft is for design review only. It has no official election keys yet: voters can't receive it and nothing can be cast, opened or tallied until it is published after the keys ceremony.",
                 notPublished:
                     "This draft isn't published: voters can't receive it until it is published.",
+                designPublish: "Design publish (not for voting)",
+                designPublishedTitle: "Design published — not for voting",
+                designPublished:
+                    "The approved design is recorded as published before the keys ceremony. Voters can't receive it, and nothing can be cast, opened or tallied until it is published with verified keys.",
+                designPublishWaiting:
+                    "Design Publish waits for {{count}} signatures (request {{code}}).",
+                designPublishFailed: "The design couldn't be published.",
+                listColumn: "Design",
             },
             skippedElections: {
                 dismiss: "Dismiss",
@@ -6150,13 +6165,13 @@ const englishTranslation = {
                         "Started in Tally, Transmission. Builds the signed results package for its destinations; the signatures fill its signature list.",
                 },
                 "approve-voter": {
-                    label: "Approve an enrollment application",
+                    label: "Approve or reject an enrollment application",
                     short: "Enrollment approval",
                     permissionName: "approve an enrollment application",
                     object: "enrollment approval",
                     appliesTo: "The voter's $t(signing.terms.post)",
                     description:
-                        "In the Approvals tab, this approves the application and issues the voter’s credentials.",
+                        "In the Approvals tab, this approves the application and issues the voter’s credentials, or rejects it and tells the applicant.",
                 },
                 "authorize-manual-verification": {
                     label: "Authorize manual identity verification",
@@ -6183,6 +6198,15 @@ const englishTranslation = {
                     object: "configuration version",
                     appliesTo: "The election event",
                     description: "Started in Publish. Publishes the configuration version.",
+                },
+                "publish-design": {
+                    label: "Publish the approved design (not for voting)",
+                    short: "Design publication",
+                    permissionName: "publish the approved design",
+                    object: "design publication",
+                    appliesTo: "The election event or a Post",
+                    description:
+                        "Started in Publish before the keys ceremony. Records the approved design; voters can't receive it and nothing can be cast, opened or tallied until it is published with verified keys.",
                 },
                 "key-ceremony": {
                     label: "Confirm custody (key ceremony)",
@@ -6392,6 +6416,17 @@ const englishTranslation = {
                 exportFileName: "signing-requests.csv",
                 status: "Status",
                 statusAll: "All",
+                view: "Show",
+                views: {
+                    active: "Current",
+                    archived: "Archived",
+                    all: "All",
+                },
+                archivedOn: "Archived {{time}}",
+                emptyArchived: "No archived signing requests.",
+                archive: "Archive",
+                unarchive: "Restore",
+                archiveError: "The signing request couldn't be archived or restored.",
                 statusCount: "{{status}} · {{count}} of {{total}}",
                 expires: "Expires {{time}}",
                 lastSignatureBy: "{{name}}, {{time}}",
@@ -6627,6 +6662,8 @@ const englishTranslation = {
                 submitted_at: "Submitted",
                 reason: "Why it needs a person",
                 registry_record: "Registry record",
+                rejection_reason: "Rejection reason",
+                rejection_message: "Message to the applicant",
                 status: "Application status",
                 from: "Status before",
             },
@@ -6683,6 +6720,7 @@ const englishTranslation = {
                 ruleOff: "off",
                 decision: {
                     approve: "Approve",
+                    reject: "Reject",
                 },
             },
             waiting: {
@@ -6703,6 +6741,8 @@ const englishTranslation = {
             notes: {
                 afterApproval: "After approval",
                 afterApprovalValue: "The voter's credentials are issued and sent to them",
+                afterRejection: "After rejection",
+                afterRejectionValue: "The application is rejected and the applicant is told",
                 custodyProof: "Your custody proof",
                 custodyProofChecked: "Checked: it is your custody proof for this ceremony",
                 recordedIn: "Recorded in",

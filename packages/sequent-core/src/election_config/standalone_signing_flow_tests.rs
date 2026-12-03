@@ -146,6 +146,8 @@ fn a_request_declaring_a_misnamed_companion_is_refused() {
     misnamed.content.companion_events = vec![CompanionEvent {
         role: CompanionRole::FinalTest,
         external_id: "somebody-else-tfl".to_string(),
+        display_name_suffix: None,
+        census: None,
     }];
     let request =
         approval_request(&installed, configuration(), &misnamed).unwrap();

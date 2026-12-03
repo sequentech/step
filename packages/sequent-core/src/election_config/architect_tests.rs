@@ -119,6 +119,7 @@ fn sound() -> Blueprint {
             key_ceremony: Some(at("2027-02-01T10:00")),
             voting_opens: Some(at("2027-03-01T09:00")),
             voting_closes: Some(at("2027-03-15T17:00")),
+            planned_close: None,
             tally_ceremony: Some(at("2027-03-16T10:00")),
             milestones: vec![Milestone {
                 event: "Candidate nominations close".to_string(),
@@ -7362,13 +7363,12 @@ fn trust_configuration_an_opened_archive_had_is_reported_on_every_validation() {
 }
 
 #[test]
-fn a_signing_bearing_plan_warns_that_its_workbook_needs_a_current_architect() {
+fn a_signing_bearing_plan_is_not_warned_about_older_architects() {
+    // Which Architect will reopen the workbook later is not something the
+    // plan can be wrong about, so the review never warns about it.
     let plan = opened(&native_export_with_signing());
+    assert!(!plan.signing.is_policy_empty());
     let report = validate_plan(&plan, &Sources::default());
-    assert!(report.problems.iter().any(|p| {
-        p.id.as_deref() == Some("signing.workbook-needs-current-architect")
-    }));
-    let report = validate_plan(&sound(), &Sources::default());
     assert!(!report.problems.iter().any(|p| {
         p.id.as_deref() == Some("signing.workbook-needs-current-architect")
     }));
@@ -8286,4 +8286,384 @@ fn an_elections_enrollment_close_is_refused_after_a_plan_edit_too() {
     assert!(checked(&plan)
         .errors()
         .any(|p| p.message.contains("names no election")));
+}
+
+// -- voting that opens on schedule and is allowed to end (Meta #15588) --------
+
+/// The window opens for the whole event and nothing stops it automatically:
+/// every election has an ALLOW_VOTING_PERIOD_END dated in the past instead.
+fn opens_and_allowed_to_end(
+    posts: &[&'static str],
+) -> (Blueprint, Vec<(&'static str, &'static str, &'static str)>) {
+    let mut plan = four_posts();
+    plan.schedule.voting_opens = sound().schedule.voting_opens;
+    let rows = posts
+        .iter()
+        .map(|post| (*post, "ALLOW_VOTING_PERIOD_END", INIT_REPORT_AT))
+        .collect();
+    (plan, rows)
+}
+
+fn window_warnings(report: &Report) -> Vec<String> {
+    report
+        .problems
+        .iter()
+        .filter(|p| {
+            p.message.contains("window is incomplete")
+                || p.message.contains("voting period will not")
+        })
+        .map(|p| p.message.clone())
+        .collect()
+}
+
+#[test]
+fn a_start_and_allow_voting_period_end_for_every_election_is_a_complete_window()
+{
+    let (plan, rows) = opens_and_allowed_to_end(&INIT_REPORT_POSTS);
+    let read = super::super::plan_from_workbook::plan_from_workbook(
+        &with_scheduled(&plan, &rows),
+    )
+    .unwrap_or_else(|report| panic!("the workbook opens:\n{report}"));
+    assert!(
+        !read
+            .report
+            .problems
+            .iter()
+            .any(|p| p.message.contains("ALLOW_VOTING_PERIOD_END")),
+        "ALLOW_VOTING_PERIOD_END is kept, not dropped: {}",
+        read.report
+    );
+    assert_eq!(window_warnings(&checked(&read.plan)), Vec::<String>::new());
+
+    let (_, compiled) = opened_and_compiled(&with_scheduled(&plan, &rows));
+    assert_eq!(window_warnings(&compiled.report), Vec::<String>::new());
+    let allowed: Vec<_> = scheduled_rows(&compiled)
+        .into_iter()
+        .filter(|(kind, ..)| kind == "ALLOW_VOTING_PERIOD_END")
+        .map(|(_, election, when)| (election, when))
+        .collect();
+    assert_eq!(allowed.len(), INIT_REPORT_POSTS.len(), "{allowed:?}");
+    for post in INIT_REPORT_POSTS {
+        assert!(
+            allowed.contains(&(post.to_string(), INIT_REPORT_AT.to_string()))
+        );
+    }
+}
+
+#[test]
+fn an_event_wide_allow_voting_period_end_completes_every_elections_window() {
+    let (plan, _) = opens_and_allowed_to_end(&[]);
+    let rows = [("", "ALLOW_VOTING_PERIOD_END", INIT_REPORT_AT)];
+    let (plan, compiled) = opened_and_compiled(&with_scheduled(&plan, &rows));
+    assert_eq!(window_warnings(&checked(&plan)), Vec::<String>::new());
+    assert_eq!(window_warnings(&compiled.report), Vec::<String>::new());
+}
+
+#[test]
+fn an_election_without_a_close_or_allow_voting_period_end_still_warns() {
+    let (plan, rows) = opens_and_allowed_to_end(&INIT_REPORT_POSTS[1..]);
+    let (plan, compiled) = opened_and_compiled(&with_scheduled(&plan, &rows));
+    assert!(!window_warnings(&checked(&plan)).is_empty());
+    let built = window_warnings(&compiled.report);
+    assert!(
+        built.iter().any(|w| w.contains(INIT_REPORT_POSTS[0])),
+        "{built:?}"
+    );
+    assert!(
+        !built.iter().any(|w| w.contains(INIT_REPORT_POSTS[1])),
+        "{built:?}"
+    );
+}
+
+/// The ERT roster policy both ways: an ERT event needs its synthetic test
+/// voters, and test voters need an ERT event.
+#[test]
+fn the_ert_roster_and_the_ert_event_come_together() {
+    use crate::election_config::companion::CompanionEventsPolicy;
+    const ROSTER_IDS: [&str; 2] =
+        ["ert.roster-missing", "ert.roster-without-event"];
+    let ert_voters = || {
+        platform_sheet(
+            "ERT Voters",
+            &[&["username", "area.external_id"], &["ert-1", "area-north"]],
+        )
+    };
+    for (policy, with_ert_rows, refused) in [
+        (
+            CompanionEventsPolicy::Rehearsal,
+            false,
+            Some("ert.roster-missing"),
+        ),
+        (
+            CompanionEventsPolicy::FinalTestAndRehearsal,
+            false,
+            Some("ert.roster-missing"),
+        ),
+        (
+            CompanionEventsPolicy::None,
+            true,
+            Some("ert.roster-without-event"),
+        ),
+        (
+            CompanionEventsPolicy::FinalTest,
+            true,
+            Some("ert.roster-without-event"),
+        ),
+        (CompanionEventsPolicy::Rehearsal, true, None),
+        (CompanionEventsPolicy::None, false, None),
+    ] {
+        let mut plan = sound();
+        plan.companion_events = policy;
+        if with_ert_rows {
+            plan.platform.push(ert_voters());
+        }
+        let ids: Vec<String> = checked(&plan)
+            .problems
+            .iter()
+            .filter_map(|problem| problem.id.clone())
+            .filter(|id| ROSTER_IDS.contains(&id.as_str()))
+            .collect();
+        let expected: Vec<String> =
+            refused.into_iter().map(String::from).collect();
+        assert_eq!(ids, expected, "{policy:?} with ERT rows: {with_ert_rows}");
+    }
+}
+
+/// A plan's message templates reach the package's "Message templates"
+/// section: one platform template per language, read back the way applying a
+/// package reads them (meta#15596).
+#[test]
+fn message_templates_reach_the_packages_templates_file() {
+    use crate::election_config::message_templates::PlannedTemplate;
+    let mut plan = sound();
+    let mut subject = Translated::new("Application approved");
+    subject
+        .by_language
+        .insert("tl".into(), "Naaprubahan".into());
+    plan.message_templates = vec![PlannedTemplate {
+        alias: "enrollment-approved".into(),
+        name: "Enrollment approved".into(),
+        template_type: "CREDENTIALS".into(),
+        subject,
+        body: Translated::new("You may vote at {{vote_url}}"),
+        sms: Translated::new("You may vote at {{vote_url}}"),
+        ..Default::default()
+    }];
+
+    let templates = TemplateSet::builtin().unwrap();
+    let compiled = compile_plan(Compile {
+        plan: &plan,
+        templates: &templates,
+        options: &BuildOptions::default(),
+        profile: None,
+        sources: None,
+    })
+    .expect("a sound plan compiles");
+    let csv = compiled
+        .layout
+        .auxiliary
+        .iter()
+        .find(|artifact| artifact.name.starts_with("export_templates-"))
+        .expect("a templates CSV");
+    let read = crate::election_config::package_templates::read(&csv.bytes)
+        .expect("it reads");
+    let aliases: Vec<&str> =
+        read.iter().map(|each| each.alias.as_str()).collect();
+    assert_eq!(aliases, ["enrollment-approved", "enrollment-approved-tl"]);
+    assert_eq!(read[0].template_type, "CREDENTIALS");
+    assert_eq!(read[0].communication_method, "EMAIL");
+    assert_eq!(read[0].template["email"]["subject"], "Application approved");
+    assert_eq!(
+        read[0].template["sms"]["message"],
+        "You may vote at {{vote_url}}"
+    );
+    assert_eq!(
+        read[0].template["selected_methods"],
+        serde_json::json!({"EMAIL": true, "SMS": true})
+    );
+    assert_eq!(read[1].template["name"], "Enrollment approved (TL)");
+    assert_eq!(read[1].template["email"]["subject"], "Naaprubahan");
+    assert!(read[1].template.get("sms").is_none());
+}
+
+// -- report designs (Meta #15597) ---------------------------------------------
+
+/// A report's design as the editor saves it: a stored template with the
+/// Handlebars and its page setup, in one Templates row. The editor writes it
+/// as compact JSON with sorted keys, the form a sheet cell holding JSON is
+/// read back as, so the cell is the same bytes after every round trip.
+const DESIGN_DOCUMENT: &str = r#"{"document":"<h1>{{t \"Electoral Results\"}}</h1>\n{{#each contests}}<p>{{this.name}}</p>{{/each}}","pdf_options":{"landscape":false,"margin_bottom":0.59,"margin_left":0.47,"margin_right":0.47,"margin_top":0.59,"paper_height":11.69,"paper_width":8.27,"print_background":true}}"#;
+
+fn templates_sheet(rows: &[(&str, &str)]) -> Sheet {
+    let mut grid: Vec<Vec<&str>> = vec![vec![
+        "alias",
+        "name",
+        "type",
+        "communication_method",
+        "template.document",
+    ]];
+    for (alias, kind) in rows {
+        grid.push(vec![alias, *alias, kind, "DOCUMENT", DESIGN_DOCUMENT]);
+    }
+    let grid: Vec<&[&str]> = grid.iter().map(Vec::as_slice).collect();
+    platform_sheet("Templates", &grid)
+}
+
+fn designed(alias: &str, sheet: Sheet) -> Blueprint {
+    let mut plan = with_reports(vec![PlannedReport {
+        template: Some(alias.to_string()),
+        ..election_returns()
+    }]);
+    plan.platform = vec![sheet];
+    plan
+}
+
+#[test]
+fn a_report_whose_design_is_on_the_templates_sheet_passes() {
+    let report = checked(&designed(
+        "comelec-results",
+        templates_sheet(&[("comelec-results", "ELECTORAL_RESULTS")]),
+    ));
+    assert!(
+        with_id(&report, "reports.unknown-template").is_empty(),
+        "{report}"
+    );
+    assert!(
+        with_id(&report, "reports.template-type-mismatch").is_empty(),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_report_whose_design_the_workbook_does_not_have_is_a_problem() {
+    let report = checked(&designed(
+        "comelec-result",
+        templates_sheet(&[("comelec-results", "ELECTORAL_RESULTS")]),
+    ));
+    let unknown = with_id(&report, "reports.unknown-template");
+    assert_eq!(unknown.len(), 1, "{report}");
+    assert_eq!(unknown[0].severity, Severity::Error);
+    assert_eq!(unknown[0].path, "reports[0].template");
+    assert_eq!(unknown[0].details["template"], "comelec-result");
+
+    // No Templates sheet at all is the same problem.
+    let mut bare = designed("comelec-results", templates_sheet(&[]));
+    bare.platform.clear();
+    assert_eq!(
+        with_id(&checked(&bare), "reports.unknown-template").len(),
+        1
+    );
+}
+
+#[test]
+fn a_report_drawn_with_another_reports_template_is_a_problem() {
+    let report = checked(&designed(
+        "results-compact",
+        templates_sheet(&[("results-compact", "INITIALIZATION_REPORT")]),
+    ));
+    let mismatch = with_id(&report, "reports.template-type-mismatch");
+    assert_eq!(mismatch.len(), 1, "{report}");
+    assert_eq!(
+        mismatch[0].details["template_type"],
+        "INITIALIZATION_REPORT"
+    );
+    assert_eq!(mismatch[0].details["report"], "ELECTORAL_RESULTS");
+}
+
+#[test]
+fn a_template_with_no_type_is_not_a_mismatch() {
+    let report = checked(&designed("plain", templates_sheet(&[("plain", "")])));
+    assert!(with_id(&report, "reports.template-type-mismatch").is_empty());
+    assert!(with_id(&report, "reports.unknown-template").is_empty());
+}
+
+#[test]
+fn a_report_with_no_design_is_not_checked_against_the_templates_sheet() {
+    let report = checked(&with_reports(vec![election_returns()]));
+    assert!(with_id(&report, "reports.unknown-template").is_empty());
+}
+
+/// UC16: the design and its page setup come back from the workbook and leave
+/// in the package exactly as they were written: workbook → plan → package.
+#[test]
+fn a_report_design_and_its_page_setup_survive_workbook_plan_and_package() {
+    let plan = designed(
+        "comelec-results",
+        templates_sheet(&[("comelec-results", "ELECTORAL_RESULTS")]),
+    );
+    let workbook = workbook_of(&plan).expect("the plan compiles to rows");
+    let back = crate::election_config::plan_from_workbook::plan_from_workbook(
+        &workbook,
+    )
+    .expect("the workbook reopens")
+    .plan;
+    assert_eq!(back.reports, plan.reports);
+    let carried: Vec<String> = back
+        .platform
+        .iter()
+        .filter(|sheet| sheet.key == sheet::SHEET_TEMPLATES)
+        .flat_map(|sheet| sheet.rows.iter())
+        .filter_map(|row| row.get("template.document"))
+        .map(|cell| match cell {
+            serde_json::Value::String(text) => text.clone(),
+            other => other.to_string(),
+        })
+        .collect();
+    assert_eq!(carried, vec![DESIGN_DOCUMENT.to_string()]);
+
+    let compiled = compiled_plan(&back);
+    let csv = compiled
+        .layout
+        .auxiliary
+        .iter()
+        .find(|artifact| artifact.name.starts_with("export_templates-"))
+        .expect("the templates CSV");
+    let packaged =
+        crate::election_config::package_templates::read(&csv.bytes).unwrap();
+    let design = packaged
+        .iter()
+        .find(|template| template.alias == "comelec-results")
+        .expect("the design is packaged");
+    assert_eq!(design.template_type, "ELECTORAL_RESULTS");
+    assert_eq!(design.communication_method, "DOCUMENT");
+    let written: serde_json::Value =
+        serde_json::from_str(DESIGN_DOCUMENT).unwrap();
+    assert_eq!(
+        design.template["document"].as_str().map(str::as_bytes),
+        written["document"].as_str().map(str::as_bytes)
+    );
+    assert_eq!(
+        serde_json::to_string(&design.template["pdf_options"]).unwrap(),
+        serde_json::to_string(&written["pdf_options"]).unwrap()
+    );
+}
+
+// -- a planned close, display only (meta#15607) --------------------------------
+
+/// A planned close reaches every election's presentation and schedules nothing.
+#[test]
+fn a_planned_close_is_shown_on_every_election_and_schedules_nothing() {
+    let mut plan = sound();
+    plan.schedule.planned_close = Some(at("2027-03-20T19:00"));
+    let workbook = workbook_of(&plan).expect("the plan compiles to rows");
+    let elections =
+        workbook.rows(crate::election_config::sheet::SHEET_ELECTIONS);
+    assert!(!elections.is_empty());
+    for row in elections.iter() {
+        let at = row
+            .get("presentation.planned_voting_close.scheduled_at")
+            .map(|cell| format!("{cell}"))
+            .unwrap_or_default();
+        assert!(at.contains("2027-03-20T19:00"), "planned close: {at}");
+    }
+    let without = {
+        let mut plan = plan.clone();
+        plan.schedule.planned_close = None;
+        workbook_of(&plan).expect("the plan compiles to rows")
+    };
+    assert_eq!(
+        workbook.rows(crate::election_config::sheet::SHEET_SCHEDULED_EVENTS),
+        without.rows(crate::election_config::sheet::SHEET_SCHEDULED_EVENTS),
+        "a planned close adds no scheduled event"
+    );
 }

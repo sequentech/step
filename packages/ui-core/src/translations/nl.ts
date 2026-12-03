@@ -1003,6 +1003,48 @@ const dutchTranslation: TranslationType = {
                         lead: "Pakket in formaat 1 geweigerd",
                         text: "Pakket in formaat 1 geweigerd — deze tenant importeert alleen pakketten in formaat 2.",
                     },
+                    "companion-display-name": {
+                        lead: "Naamachtervoegsel onjuist",
+                        text: "Naamachtervoegsel onjuist — de naam van een ERT-evenement eindigt op ERT, die van een eindtest heeft geen achtervoegsel.",
+                    },
+                    "companion-census-missing": {
+                        lead: "ERT-evenement zonder kiezerslijst",
+                        text: "ERT-evenement zonder kiezerslijst — het ERT-evenement heeft een eigen synthetische kiezerslijst in het pakket nodig; het wordt nooit met de officiële kiezers geïmporteerd.",
+                    },
+                    "companion-census-unexpected": {
+                        lead: "Eindtest noemt een kiezerslijst",
+                        text: "Eindtest noemt een kiezerslijst — een eindtestevenement gebruikt de officiële kiezerslijst en kan dus geen eigen lijst noemen.",
+                    },
+                    "companion-census-member": {
+                        lead: "Pad van ERT-kiezerslijst ongeldig",
+                        text: "Pad van ERT-kiezerslijst ongeldig — de ERT-kiezerslijst moet een relatief pad naar een bestand in het pakket zijn.",
+                    },
+                    "companion-census-digest": {
+                        lead: "Hash van ERT-kiezerslijst ongeldig",
+                        text: "Hash van ERT-kiezerslijst ongeldig — de hash van de ERT-kiezerslijst moet uit 64 hexadecimale tekens in kleine letters bestaan.",
+                    },
+                    "companion-census-digest-mismatch": {
+                        lead: "Hash van ERT-kiezerslijst wijkt af",
+                        text: "Hash van ERT-kiezerslijst wijkt af — de ERT-kiezerslijst in het pakket heeft een andere hash dan voor het ERT-evenement is ondertekend.",
+                    },
+                    "companion-census-absent": {
+                        lead: "ERT-kiezerslijst ontbreekt",
+                        text: "ERT-kiezerslijst ontbreekt — de kiezerslijst van het ERT-evenement is geen ondertekend bestand van het pakket.",
+                    },
+                    "companion-census-ambiguous": {
+                        lead: "ERT-kiezerslijst dubbel genoemd",
+                        text: "ERT-kiezerslijst dubbel genoemd — de kiezerslijst van het ERT-evenement komt overeen met meer dan één ondertekend bestand van het pakket.",
+                    },
+                },
+                "ert": {
+                    "roster-missing": {
+                        lead: "Geen synthetische ERT-kiezers",
+                        text: "Geen synthetische ERT-kiezers — het ERT-evenement heeft testkiezers nodig: Voters-rijen met ert = TRUE, area_name en authorized-election-ids. Echte kiezers zijn nooit de lijst ervan.",
+                    },
+                    "roster-without-event": {
+                        lead: "ERT-kiezers zonder ERT-evenement",
+                        text: "ERT-kiezers zonder ERT-evenement — het plan bevat synthetische ERT-kiezers maar declareert geen ERT-evenement; ze worden geweigerd in plaats van met het officiële evenement geïmporteerd.",
+                    },
                 },
                 "plan": {
                     "not-a-plan": {
@@ -1116,10 +1158,6 @@ const dutchTranslation: TranslationType = {
                     "manual-verification-receiver-required": {
                         lead: "Compatibele ontvanger vereist",
                         text: "Compatibele ontvanger vereist — deze ontvanger kan ‘{{action}}’ niet afdwingen. De regel blijft in de werkmap en het plan staan. Gebruik een Architect en ontvanger die ondertekening van handmatige verificatie ondersteunen om een levering te maken.",
-                    },
-                    "workbook-needs-current-architect": {
-                        lead: "Werkmap vraagt een recente Architect",
-                        text: "Werkmap vraagt een recente Architect — de werkmap bewaart dit ondertekeningsbeleid in bladen die een oudere Architect negeert. Open haar opnieuw vanuit blueprint.json of de leveringszip om het te behouden.",
                     },
                 },
                 "threshold": {

@@ -2765,21 +2765,78 @@ mod tests {
         );
     }
 
+    /// COMELEC Annex B: with REJECT (the OVCS preset's value) or no policy,
+    /// a matrix rejection is disapproved automatically (meta#15553).
     #[test]
     fn test_no_matching_voter_is_rejected_by_default() {
+        for policy in [None, Some(NoMatchingVoterPolicy::REJECT)] {
+            let (result, decision) = automatic_verification(
+                vec![],
+                &census_matrix(),
+                &census_annotations(policy.clone()),
+                &HashMap::new(),
+            )
+            .unwrap();
+            assert_eq!(decision.decision, ApplicationStatus::REJECTED, "{policy:?}");
+            assert_eq!(result.application_status, ApplicationStatus::REJECTED);
+            assert_eq!(result.application_type, ApplicationType::AUTOMATIC);
+            assert_eq!(
+                result.rejection_reason,
+                Some(ApplicationRejectReason::NO_VOTER)
+            );
+            assert_eq!(result.user_id, None);
+        }
+    }
+
+    /// The rc.46 report: every compared field differs from the registry
+    /// voter and the matrix rejects as NO_VOTER; with REJECT it stays so.
+    #[test]
+    fn test_every_field_differing_is_rejected_with_the_reject_policy() {
+        let mut applicant = census_applicant("1999-09-09");
+        applicant.insert("firstName".to_string(), "Juan".to_string());
+        applicant.insert("lastName".to_string(), "Cruz".to_string());
         let (result, decision) = automatic_verification(
-            vec![],
+            vec![census_voter()],
             &census_matrix(),
-            &census_annotations(None),
-            &HashMap::new(),
+            &census_annotations(Some(NoMatchingVoterPolicy::REJECT)),
+            &applicant,
         )
         .unwrap();
         assert_eq!(decision.decision, ApplicationStatus::REJECTED);
+        assert_eq!(decision.reason, Some(ApplicationRejectReason::NO_VOTER));
         assert_eq!(result.application_status, ApplicationStatus::REJECTED);
         assert_eq!(result.application_type, ApplicationType::AUTOMATIC);
+        assert_eq!(result.mismatches, Some(3));
+    }
+
+    /// What the matrix itself sends to review still goes there with REJECT:
+    /// a near miss and an identity entered by hand.
+    #[test]
+    fn test_matrix_reviews_stay_pending_with_the_reject_policy() {
+        let (near_miss, _) = automatic_verification(
+            vec![census_voter()],
+            &census_matrix(),
+            &census_annotations(Some(NoMatchingVoterPolicy::REJECT)),
+            &census_applicant("1990-02-02"),
+        )
+        .unwrap();
+        assert_eq!(near_miss.application_status, ApplicationStatus::PENDING);
+        assert_eq!(near_miss.application_type, ApplicationType::MANUAL);
+
+        let mut annotations = census_annotations(Some(NoMatchingVoterPolicy::REJECT));
+        annotations.identity_method = Some(IdentityMethod::MANUAL_ENTRY);
+        let (manual, decision) = automatic_verification(
+            vec![census_voter()],
+            &census_matrix(),
+            &annotations,
+            &census_applicant("1980-01-01"),
+        )
+        .unwrap();
+        assert_eq!(manual.application_status, ApplicationStatus::PENDING);
+        assert_eq!(manual.application_type, ApplicationType::MANUAL);
         assert_eq!(
-            result.rejection_reason,
-            Some(ApplicationRejectReason::NO_VOTER)
+            decision.reason,
+            Some(ApplicationRejectReason::IDENTITY_NOT_VERIFIED)
         );
     }
 

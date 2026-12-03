@@ -1005,6 +1005,48 @@ const spanishTranslation: TranslationType = {
                         lead: "Paquete de formato 1 rechazado",
                         text: "Paquete de formato 1 rechazado — este tenant solo importa paquetes de formato 2.",
                     },
+                    "companion-display-name": {
+                        lead: "Sufijo de nombre incorrecto",
+                        text: "Sufijo de nombre incorrecto — el nombre de un evento ERT termina en ERT, y el de una prueba final no lleva sufijo.",
+                    },
+                    "companion-census-missing": {
+                        lead: "El evento ERT no tiene censo",
+                        text: "El evento ERT no tiene censo — el evento ERT necesita su propio censo sintético en el paquete; nunca se importa con los votantes oficiales.",
+                    },
+                    "companion-census-unexpected": {
+                        lead: "La prueba final nombra un censo",
+                        text: "La prueba final nombra un censo — un evento de prueba final usa el censo oficial, así que no puede nombrar uno propio.",
+                    },
+                    "companion-census-member": {
+                        lead: "Ruta del censo ERT no válida",
+                        text: "Ruta del censo ERT no válida — el censo ERT debe ser una ruta relativa a un archivo dentro del paquete.",
+                    },
+                    "companion-census-digest": {
+                        lead: "Huella del censo ERT no válida",
+                        text: "Huella del censo ERT no válida — la huella del censo ERT debe tener 64 dígitos hexadecimales en minúscula.",
+                    },
+                    "companion-census-digest-mismatch": {
+                        lead: "La huella del censo ERT no coincide",
+                        text: "La huella del censo ERT no coincide — el censo ERT del paquete tiene otra huella que la firmada para el evento ERT.",
+                    },
+                    "companion-census-absent": {
+                        lead: "Censo ERT ausente del paquete",
+                        text: "Censo ERT ausente del paquete — el censo del evento ERT no es un archivo firmado del paquete.",
+                    },
+                    "companion-census-ambiguous": {
+                        lead: "Censo ERT nombrado dos veces",
+                        text: "Censo ERT nombrado dos veces — el censo del evento ERT coincide con más de un archivo firmado del paquete.",
+                    },
+                },
+                "ert": {
+                    "roster-missing": {
+                        lead: "Sin votantes ERT sintéticos",
+                        text: "Sin votantes ERT sintéticos — el evento ERT necesita sus votantes de prueba: filas de Voters con ert = TRUE, area_name y authorized-election-ids. Los votantes reales nunca son su censo.",
+                    },
+                    "roster-without-event": {
+                        lead: "Votantes ERT sin evento ERT",
+                        text: "Votantes ERT sin evento ERT — el plan incluye votantes ERT sintéticos pero no declara un evento ERT; se rechazan en lugar de importarse con el evento oficial.",
+                    },
                 },
                 "plan": {
                     "not-a-plan": {
@@ -1118,10 +1160,6 @@ const spanishTranslation: TranslationType = {
                     "manual-verification-receiver-required": {
                         lead: "Se necesita un receptor compatible",
                         text: "Se necesita un receptor compatible — este receptor no puede aplicar «{{action}}». La regla se conserva en el libro y en el plan. Para generar una entrega, usa un Architect y un receptor que admitan la firma de la verificación manual.",
-                    },
-                    "workbook-needs-current-architect": {
-                        lead: "El libro necesita un Architect actual",
-                        text: "El libro necesita un Architect actual — el libro guarda esta política de firmas en hojas que un Architect anterior ignora. Reábrelo desde blueprint.json o el zip de entrega para conservarla.",
                     },
                 },
                 "threshold": {

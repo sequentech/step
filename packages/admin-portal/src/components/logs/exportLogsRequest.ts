@@ -108,3 +108,24 @@ export const eventExportVariables = (
     username: usernameOf(choice),
     ...range,
 })
+
+/**
+ * Why the server refused an export, as it said it (for example, which
+ * elections are outside the admin's permission labels), or undefined when
+ * the error carries no message. Takes GraphQL errors as returned or thrown.
+ */
+export function exportFailureMessage(error: unknown): string | undefined {
+    const messageOf = (value: unknown): string | undefined => {
+        const message = (value as {message?: unknown} | null | undefined)?.message
+        return typeof message === "string" && message.trim() ? message.trim() : undefined
+    }
+    if (Array.isArray(error)) {
+        const messages = error.map(messageOf).filter((m): m is string => !!m)
+        return messages.length > 0 ? messages.join("; ") : undefined
+    }
+    const graphQLErrors = (error as {graphQLErrors?: unknown} | null | undefined)?.graphQLErrors
+    if (Array.isArray(graphQLErrors) && graphQLErrors.length > 0) {
+        return exportFailureMessage(graphQLErrors)
+    }
+    return messageOf(error)
+}

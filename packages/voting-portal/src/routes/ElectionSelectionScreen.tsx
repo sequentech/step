@@ -21,6 +21,7 @@ import {
     parseResultsWebsitePolicy,
     formatVotingPortalDateTime,
     ESupportMaterialsPolicy,
+    IElectionPresentation,
 } from "@sequentech/ui-core"
 import {AuthContext} from "../providers/AuthContextProvider"
 import {faCircleQuestion} from "@fortawesome/free-solid-svg-icons"
@@ -75,6 +76,7 @@ import {
     ballotTimeZones,
     currentElectionDates,
     votingClosedMessage,
+    withPlannedClose,
 } from "../services/ElectionTimeZones"
 
 // `StyledTitle`, `TitleSection`, `PageActions` and `ElectionContainer` were here.
@@ -270,10 +272,16 @@ const ElectionWrapper: React.FC<ElectionWrapperProps> = ({
             onClickToVote={canVote() ? onClickToVote : undefined}
             onClickBallotLocator={handleClickBallotLocator}
             resultsUrl={resultsUrl}
-            electionDates={currentElectionDates(
-                summary?.election_dates ?? ballotStyle?.ballot_eml?.election_dates,
-                electionStatus,
-                isKiosk
+            electionDates={withPlannedClose(
+                currentElectionDates(
+                    summary?.election_dates ?? ballotStyle?.ballot_eml?.election_dates,
+                    electionStatus,
+                    isKiosk
+                ),
+                (election?.presentation ?? ballotStyle?.ballot_eml?.election_presentation) as
+                    | IElectionPresentation
+                    | null
+                    | undefined
             )}
             isStarted={isVotingStarted()}
             className={electionClassName}

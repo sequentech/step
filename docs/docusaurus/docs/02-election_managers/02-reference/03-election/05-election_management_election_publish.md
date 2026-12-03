@@ -39,7 +39,7 @@ publication.
 ### Steps to Publish Changes
 
 1. Select **Publish Changes**.
-2. Confirm with your second factor, the code from your authenticator app or your passkey (sensitive operations ask for it again).
+2. Confirm with your second factor, your security key (YubiKey) (sensitive operations ask for it again).
 3. Review the changes.
 4. (Optional) Select **Preview** to open the Voting Portal changes in a separate tab (per Area).
 5. Select **Publish Changes** again to apply the changes.

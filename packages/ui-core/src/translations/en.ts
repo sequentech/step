@@ -1005,6 +1005,48 @@ const englishTranslation = {
                         lead: "Format-1 package refused",
                         text: "Format-1 package refused — this tenant imports format-2 packages only.",
                     },
+                    "companion-display-name": {
+                        lead: "Companion name suffix is wrong",
+                        text: "Companion name suffix is wrong — an ERT event's name is followed by ERT, and a final test's by nothing.",
+                    },
+                    "companion-census-missing": {
+                        lead: "ERT event has no census",
+                        text: "ERT event has no census — the ERT event needs its own synthetic census in the package; it is never imported with the official voters.",
+                    },
+                    "companion-census-unexpected": {
+                        lead: "Final test names a census",
+                        text: "Final test names a census — a final-test event uses the official census, so it can't name its own.",
+                    },
+                    "companion-census-member": {
+                        lead: "ERT census path is invalid",
+                        text: "ERT census path is invalid — the ERT census must be a relative path to a file inside the package.",
+                    },
+                    "companion-census-digest": {
+                        lead: "ERT census digest is invalid",
+                        text: "ERT census digest is invalid — the ERT census digest must be 64 lowercase hexadecimal digits.",
+                    },
+                    "companion-census-digest-mismatch": {
+                        lead: "ERT census digest differs",
+                        text: "ERT census digest differs — the ERT census in the package has another digest than the one signed for the ERT event.",
+                    },
+                    "companion-census-absent": {
+                        lead: "ERT census not in package",
+                        text: "ERT census not in package — the ERT event's census is not a signed file of the package.",
+                    },
+                    "companion-census-ambiguous": {
+                        lead: "ERT census named twice",
+                        text: "ERT census named twice — the ERT event's census matches more than one signed file of the package.",
+                    },
+                },
+                "ert": {
+                    "roster-missing": {
+                        lead: "No synthetic ERT voters",
+                        text: "No synthetic ERT voters — the ERT event needs its test voters: Voters rows marked ert = TRUE, with area_name and authorized-election-ids. Real voters are never its roster.",
+                    },
+                    "roster-without-event": {
+                        lead: "ERT voters without ERT event",
+                        text: "ERT voters without ERT event — the plan carries synthetic ERT voters but declares no ERT event; they are refused rather than imported with the official event.",
+                    },
                 },
                 "plan": {
                     "not-a-plan": {
@@ -1118,10 +1160,6 @@ const englishTranslation = {
                     "manual-verification-receiver-required": {
                         lead: "Compatible receiver required",
                         text: "Compatible receiver required — this receiver cannot enforce '{{action}}'. The rule stays in the workbook and plan. Use an Architect and receiver with manual-verification signing to build a delivery.",
-                    },
-                    "workbook-needs-current-architect": {
-                        lead: "Workbook needs current Architect",
-                        text: "Workbook needs current Architect — the workbook keeps this signing policy in sheets an older Architect ignores. Reopen it from blueprint.json or the delivery zip to keep it.",
                     },
                 },
                 "threshold": {

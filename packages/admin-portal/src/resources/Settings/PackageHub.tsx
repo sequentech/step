@@ -92,6 +92,8 @@ const PHASE_COLOR: Record<PackageImportPhase, ChipProps["color"]> = {
 /** Compact header: the phase, the signing trust summary and the page's actions. */
 export const PackageStatusHeader: React.FC<{
     phase: PackageImportPhase
+    /** The phase's help text key, when not its plain `help`. */
+    helpKey?: string
     trust: {label: string; detail?: string}
     /** Id for the trust line, so a disabled import can point at the reason. */
     trustTextId?: string
@@ -99,7 +101,7 @@ export const PackageStatusHeader: React.FC<{
     actions: React.ReactNode
     menu: {label: string; onClick: () => void; disabled?: boolean; testId?: string}[]
     children?: React.ReactNode
-}> = ({phase, trust, trustTextId, onTrust, actions, menu, children}) => {
+}> = ({phase, helpKey = "help", trust, trustTextId, onTrust, actions, menu, children}) => {
     const {t} = useTranslation()
     const titleId = useId()
     const menuId = useId()
@@ -129,7 +131,7 @@ export const PackageStatusHeader: React.FC<{
                     {t(`configurationPackage.workflow.phases.${phase}.title`)}
                 </Typography>
                 <Typography variant="body2" color="text.secondary">
-                    {t(`configurationPackage.workflow.phases.${phase}.help`)}
+                    {t(`configurationPackage.workflow.phases.${phase}.${helpKey}`)}
                 </Typography>
             </Box>
             <Divider orientation="vertical" flexItem sx={{display: {xs: "none", md: "block"}}} />

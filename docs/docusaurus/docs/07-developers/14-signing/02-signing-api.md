@@ -56,6 +56,7 @@ Check ids, in display order: `trusted-issuer`, `valid-now`, `signing-key-usage`,
 | `signingOpenFailure` | `POST /signing-requests/open-failures` | `request_id`, `file_name`, `reason` (`wrong-password`, `unreadable`, `no-key`) | `{request_id}` | `sign-<action>` |
 | `signingHandover` | `POST /signing-requests/handover` | `request_id` | `{request_id}` | `sign-<action>` or the requester |
 | `signingCancel` | `POST /signing-requests/cancel` | `request_id`, `reason?` | `{request_id}` | The requester or `signing-requests-cancel` |
+| `signingArchive` | `POST /signing-requests/archive` | `election_event_id`, `request_id`, `change` (`archive` or `unarchive`) | `{request_id, outcome}` (`changed` or `unchanged`) | `signing-requests-cancel`, reaching the request's Post; only an executed, cancelled, expired or failed request is archived, with one audit entry per change |
 
 `detail` per check: `trusted-issuer`, the anchor's name; `not-revoked`, the last good list
 download (RFC 3339); `registered`, the registration date, or null on first use;

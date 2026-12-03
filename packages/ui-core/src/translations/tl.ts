@@ -1007,6 +1007,48 @@ const tagalogTranslation: TranslationType = {
                         lead: "Tinanggihan ang format-1 package",
                         text: "Tinanggihan ang format-1 package — format-2 package lang ang ini-import ng tenant na ito.",
                     },
+                    "companion-display-name": {
+                        lead: "Mali ang hulapi ng pangalan",
+                        text: "Mali ang hulapi ng pangalan — ang pangalan ng ERT event ay nagtatapos sa ERT, at ang sa final test ay walang hulapi.",
+                    },
+                    "companion-census-missing": {
+                        lead: "Walang census ang ERT event",
+                        text: "Walang census ang ERT event — kailangan ng ERT event ang sarili nitong synthetic na census sa package; hindi ito kailanman ini-import kasama ang mga opisyal na botante.",
+                    },
+                    "companion-census-unexpected": {
+                        lead: "May census ang final test",
+                        text: "May census ang final test — ginagamit ng final test event ang opisyal na census, kaya hindi ito maaaring magtakda ng sariling census.",
+                    },
+                    "companion-census-member": {
+                        lead: "Mali ang path ng ERT census",
+                        text: "Mali ang path ng ERT census — ang ERT census ay dapat relative path sa isang file sa loob ng package.",
+                    },
+                    "companion-census-digest": {
+                        lead: "Mali ang digest ng ERT census",
+                        text: "Mali ang digest ng ERT census — ang digest ng ERT census ay dapat 64 na maliliit na hexadecimal digit.",
+                    },
+                    "companion-census-digest-mismatch": {
+                        lead: "Iba ang digest ng ERT census",
+                        text: "Iba ang digest ng ERT census — iba ang digest ng ERT census sa package kaysa sa nilagdaan para sa ERT event.",
+                    },
+                    "companion-census-absent": {
+                        lead: "Wala sa package ang ERT census",
+                        text: "Wala sa package ang ERT census — ang census ng ERT event ay hindi isang nilagdaang file ng package.",
+                    },
+                    "companion-census-ambiguous": {
+                        lead: "Dalawang beses ang ERT census",
+                        text: "Dalawang beses ang ERT census — tumutugma ang census ng ERT event sa higit sa isang nilagdaang file ng package.",
+                    },
+                },
+                "ert": {
+                    "roster-missing": {
+                        lead: "Walang synthetic na ERT voter",
+                        text: "Walang synthetic na ERT voter — kailangan ng ERT event ang mga test voter nito: mga Voters row na may ert = TRUE, area_name at authorized-election-ids. Hindi kailanman ang mga totoong botante ang roster nito.",
+                    },
+                    "roster-without-event": {
+                        lead: "May ERT voter pero walang ERT event",
+                        text: "May ERT voter pero walang ERT event — may mga synthetic na ERT voter ang plano pero walang idinedeklarang ERT event; tinatanggihan sila sa halip na i-import kasama ang opisyal na event.",
+                    },
                 },
                 "plan": {
                     "not-a-plan": {
@@ -1120,10 +1162,6 @@ const tagalogTranslation: TranslationType = {
                     "manual-verification-receiver-required": {
                         lead: "Kailangan ang katugmang receiver",
                         text: "Kailangan ang katugmang receiver — hindi maipapatupad ng receiver na ito ang ‘{{action}}’. Nananatili ang patakaran sa workbook at plano. Para gumawa ng delivery, gumamit ng Architect at receiver na sumusuporta sa pagpirma para sa manual na beripikasyon.",
-                    },
-                    "workbook-needs-current-architect": {
-                        lead: "Kailangan ng bagong Architect ang workbook",
-                        text: "Kailangan ng bagong Architect ang workbook — itinatago ng workbook ang signing policy na ito sa mga sheet na binabalewala ng mas lumang Architect. Buksan muli mula sa blueprint.json o sa delivery zip para mapanatili ito.",
                     },
                 },
                 "threshold": {

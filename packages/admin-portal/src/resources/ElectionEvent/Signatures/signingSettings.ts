@@ -122,8 +122,10 @@ export const isTrusteeAction = (action: SigningAction) =>
 export const actionGroups = (): Array<{group: SigningActionGroup; actions: SigningAction[]}> =>
     Object.values(SigningActionGroup).map((group) => ({
         group,
+        // An action that applies another's rule has no rule of its own to show.
         actions: Object.values(SigningAction).filter(
-            (action) => SIGNING_ACTIONS[action].group === group
+            (action) =>
+                SIGNING_ACTIONS[action].group === group && !SIGNING_ACTIONS[action].rulesFrom
         ),
     }))
 
@@ -418,11 +420,52 @@ export function toPem(bytes: Uint8Array): string {
 /** The status a request shows, as the signing panel shows it. */
 export const requestStatus = shownRequestStatus
 
-export const filterRequests = <R extends Pick<ISigningRequestListRow, "status" | "expires_at">>(
+/** Which requests the list shows: the current ones (the default), only the
+ * archived ones, or every one. */
+export enum RequestsView {
+    Active = "active",
+    Archived = "archived",
+    All = "all",
+}
+
+/**
+ * The stored statuses a request can no longer move on from. Only these may be
+ * archived (the database checks the same): a waiting request still needs
+ * signatures, and a completed one may still need dispatch.
+ */
+export const ARCHIVABLE_STATUSES: ReadonlySet<SigningRequestStatus> = new Set([
+    SigningRequestStatus.Executed,
+    SigningRequestStatus.Cancelled,
+    SigningRequestStatus.Expired,
+    SigningRequestStatus.Failed,
+])
+
+/** Whether the request may be archived, by its stored status. */
+export const isArchivable = (request: Pick<ISigningRequestListRow, "status">): boolean =>
+    ARCHIVABLE_STATUSES.has(request.status)
+
+/**
+ * Whether the request counts as archived. A row marked archived whose status
+ * is not final never does, so it can't drop out of the current list.
+ */
+export const isArchived = (
+    request: Pick<ISigningRequestListRow, "status" | "archived_at">
+): boolean => Boolean(request.archived_at) && isArchivable(request)
+
+export const filterRequests = <
+    R extends Pick<ISigningRequestListRow, "status" | "expires_at" | "archived_at">,
+>(
     requests: ReadonlyArray<R>,
     status: SigningRequestStatus | null,
-    now: Date
-): R[] => requests.filter((request) => !status || requestStatus(request, now) === status)
+    now: Date,
+    view: RequestsView = RequestsView.Active
+): R[] =>
+    requests.filter(
+        (request) =>
+            (view === RequestsView.All ||
+                isArchived(request) === (view === RequestsView.Archived)) &&
+            (!status || requestStatus(request, now) === status)
+    )
 
 export function lastSignature(
     request: Pick<ISigningRequestListRow, "approvals">

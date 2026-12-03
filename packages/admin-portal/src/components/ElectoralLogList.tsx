@@ -61,6 +61,7 @@ import {
     LOG_TYPES,
     EVENT_LOG_STATEMENT_KINDS,
     TENANT_LOG_STATEMENT_KINDS,
+    statementKindOptionName,
     logListLayout,
     type ILogTarget,
 } from "./logs/logScope"
@@ -379,7 +380,7 @@ export const ElectoralLogList: React.FC<ElectoralLogListProps> = ({
         () =>
             EVENT_LOG_STATEMENT_KINDS.map((kind) => ({
                 id: kind,
-                name: String(t(`logsScreen.statementKind.${kind}`)),
+                name: statementKindOptionName(kind, String(t(`logsScreen.statementKind.${kind}`))),
             })).sort((a, b) => a.name.localeCompare(b.name)),
         [t]
     )

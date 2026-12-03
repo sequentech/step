@@ -50,6 +50,14 @@ signing_enum! {
         #[serde(rename = "tally-key")]
         #[strum(serialize = "tally-key")]
         ContributeCustodyProof,
+        /// Design Publish: approves a generated publication's ballots as the
+        /// signed design, before the keys ceremony, not for voting. Signed
+        /// by those who sign Publish (`sign-approve-configuration`) under
+        /// Publish's rule ([`SigningAction::rule_action`]), but as its own
+        /// action over its own subject, so its signatures never authorize a
+        /// Publish. Last, so a permission names `approve-configuration`
+        /// first.
+        PublishDesign,
     }
 }
 
@@ -127,6 +135,20 @@ impl SigningAction {
             SigningAction::ContributeCustodyProof => {
                 Permissions::SIGN_TALLY_KEY
             }
+            // The same signers as Publish.
+            SigningAction::PublishDesign => {
+                Permissions::SIGN_APPROVE_CONFIGURATION
+            }
+        }
+    }
+
+    /// The action whose rule (requirement, signatures, requester signing,
+    /// expiry) this one applies. Only Design Publish has another's: it
+    /// applies Publish's, and has no rule of its own.
+    pub fn rule_action(&self) -> SigningAction {
+        match self {
+            SigningAction::PublishDesign => SigningAction::ApproveConfiguration,
+            other => *other,
         }
     }
 
@@ -144,7 +166,8 @@ impl SigningAction {
             SigningAction::InitializeVoting
             | SigningAction::GenerateElectionReturns
             | SigningAction::TransmitResults => SigningScope::PostAndCountry,
-            SigningAction::ApproveConfiguration => SigningScope::Event,
+            SigningAction::ApproveConfiguration
+            | SigningAction::PublishDesign => SigningScope::Event,
             SigningAction::ConfirmCustodyProof
             | SigningAction::ContributeCustodyProof => SigningScope::Trustee,
         }
@@ -192,6 +215,7 @@ impl SigningAction {
                 SigningActionGroup::Enrollment
             }
             SigningAction::ApproveConfiguration
+            | SigningAction::PublishDesign
             | SigningAction::ConfirmCustodyProof
             | SigningAction::ContributeCustodyProof => {
                 SigningActionGroup::ConfigurationAndKeys
@@ -447,6 +471,8 @@ pub const MAX_SIGNATURES: u16 = 100;
 pub const MAX_EXPIRES_MINUTES: u32 = 525_600;
 
 impl SigningRule {
+    /// The rule of an action nobody configured. Design Publish is always
+    /// read through [`SigningAction::rule_action`], so it gets Publish's.
     pub fn default_for(action: SigningAction) -> Self {
         // The settings gate is on until someone signs a stronger rule: one
         // signature, which its requester may give.
@@ -640,8 +666,13 @@ impl TransmitResultsSubject {
 }
 
 signing_enum! {
+    /// What a person decides about an enrollment application. Both
+    /// decisions are the one protected action [`SigningAction::ApproveVoter`]
+    /// (its id is kept for the requests and signatures already made), with
+    /// the same Post, signers and threshold.
     pub enum ApplicationDecision {
         Approve,
+        Reject,
     }
 }
 
@@ -650,6 +681,14 @@ pub struct ApproveVoterSubject {
     pub application_id: String,
     pub applicant_registry_id: String,
     pub decision: ApplicationDecision,
+    /// Why the application is rejected; only a rejection carries it, so an
+    /// approval's subject reads as it always did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rejection_reason: Option<String>,
+    /// The rejection's message to the applicant; only a rejection carries
+    /// it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rejection_message: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

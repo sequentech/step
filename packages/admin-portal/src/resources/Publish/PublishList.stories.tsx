@@ -173,9 +173,11 @@ export const Populated: Story = {
         const canvas = within(canvasElement)
         await expect(await canvas.findByText("Publish History")).toBeVisible()
         const latest = await row(canvasElement, PUBLICATION_IDS.latest)
-        // Not yet published; created at, with its zone label (the viewer's, outside the event).
-        expect(cells(latest).slice(0, 4)).toEqual([
+        // Not yet published nor design published; created at, with its zone
+        // label (the viewer's, outside the event).
+        expect(cells(latest).slice(0, 5)).toEqual([
             PUBLICATION_IDS.latest,
+            "",
             "",
             "",
             formatZoned("2026-01-15T11:00:00Z", browserTimeZone(), {

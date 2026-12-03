@@ -533,6 +533,7 @@ const dutchTranslation: TranslationType = {
         driversLicense: "Rijbewijs",
         loading: "Laden...",
         loadingDataProvider: "Gegevensprovider laden...",
+        loadingTenantLook: "Laden...",
         tallySheetImport: {
             title: "Importen van processen-verbaal",
             subtitle:
@@ -990,7 +991,10 @@ const dutchTranslation: TranslationType = {
                     adminKey: "Beheersleutel van {{name}}",
                     systemOnly: "Alleen de systeemsleutel van het log",
                     systemSignature: "Systeemhandtekening",
-                    approverKeyFingerprint: "Vingerafdruk van de sleutel van de goedkeurder",
+                    approverKeyFingerprint:
+                        "SHA-256-vingerafdruk van de publieke sleutel van de goedkeurder",
+                    approverKeyFingerprintDetail:
+                        "Zoals deze goedkeuring die vastlegde. Niet de vingerafdruk van het certificaat, de handtekening, een sleutel die nu in gebruik is of de systeemhandtekening van het logboek.",
                     publicKey: "Gepubliceerde beheersleutel",
                 },
             },
@@ -3972,6 +3976,14 @@ const dutchTranslation: TranslationType = {
                     "Dit concept is alleen voor het beoordelen van het ontwerp. Het heeft nog geen officiële verkiezingssleutels: kiezers kunnen het niet ontvangen en er kan niets worden uitgebracht, geopend of geteld tot het na de sleutelceremonie is gepubliceerd.",
                 notPublished:
                     "Dit concept is niet gepubliceerd: kiezers kunnen het pas ontvangen als het is gepubliceerd.",
+                designPublish: "Ontwerp publiceren (niet om te stemmen)",
+                designPublishedTitle: "Ontwerp gepubliceerd — niet om te stemmen",
+                designPublished:
+                    "Het goedgekeurde ontwerp is vóór de sleutelceremonie als gepubliceerd vastgelegd. Kiezers kunnen het niet ontvangen en er kan niets worden uitgebracht, geopend of geteld tot het met geverifieerde sleutels is gepubliceerd.",
+                designPublishWaiting:
+                    "De ontwerppublicatie wacht op {{count}} handtekeningen (verzoek {{code}}).",
+                designPublishFailed: "Het ontwerp kon niet worden gepubliceerd.",
+                listColumn: "Ontwerp",
             },
             skippedElections: {
                 dismiss: "Sluiten",
@@ -5634,13 +5646,13 @@ const dutchTranslation: TranslationType = {
                         "Gestart in Telling, Verzending. Stelt het ondertekende resultatenpakket samen voor de bestemmingen; de handtekeningen vullen de handtekeningenlijst.",
                 },
                 "approve-voter": {
-                    label: "Een inschrijvingsaanvraag goedkeuren",
+                    label: "Een inschrijvingsaanvraag goedkeuren of afwijzen",
                     short: "Goedkeuring van inschrijving",
                     permissionName: "een inschrijvingsaanvraag goedkeuren",
                     object: "goedkeuring van inschrijving",
                     appliesTo: "De $t(signing.terms.post) van de kiezer",
                     description:
-                        "Op het tabblad Goedkeuringen wordt de aanvraag goedgekeurd en krijgt de kiezer inloggegevens.",
+                        "Op het tabblad Goedkeuringen wordt de aanvraag goedgekeurd en krijgt de kiezer inloggegevens, of afgewezen en krijgt de aanvrager bericht.",
                 },
                 "authorize-manual-verification": {
                     label: "Handmatige identiteitsverificatie toestaan",
@@ -5667,6 +5679,15 @@ const dutchTranslation: TranslationType = {
                     object: "configuratieversie",
                     appliesTo: "Het verkiezingsevenement",
                     description: "Gestart in Publiceren. Publiceert de configuratieversie.",
+                },
+                "publish-design": {
+                    label: "Het goedgekeurde ontwerp publiceren (niet om te stemmen)",
+                    short: "Ontwerppublicatie",
+                    permissionName: "het goedgekeurde ontwerp publiceren",
+                    object: "ontwerppublicatie",
+                    appliesTo: "Het verkiezingsevenement of een Post",
+                    description:
+                        "Gestart in Publiceren vóór de sleutelceremonie. Legt het goedgekeurde ontwerp vast; kiezers kunnen het niet ontvangen en er kan niets worden uitgebracht, geopend of geteld tot het met geverifieerde sleutels is gepubliceerd.",
                 },
                 "key-ceremony": {
                     label: "Een sleutelfragment bevestigen (sleutelceremonie)",
@@ -5882,6 +5903,18 @@ const dutchTranslation: TranslationType = {
                 exportFileName: "signing-requests.csv",
                 status: "Status",
                 statusAll: "Alle",
+                view: "Tonen",
+                views: {
+                    active: "Huidige",
+                    archived: "Gearchiveerd",
+                    all: "Alle",
+                },
+                archivedOn: "Gearchiveerd {{time}}",
+                emptyArchived: "Geen gearchiveerde ondertekeningsverzoeken.",
+                archive: "Archiveren",
+                unarchive: "Terugzetten",
+                archiveError:
+                    "Het ondertekeningsverzoek kon niet worden gearchiveerd of teruggezet.",
                 statusCount: "{{status}} · {{count}} van {{total}}",
                 expires: "Verloopt {{time}}",
                 lastSignatureBy: "{{name}}, {{time}}",
@@ -6124,6 +6157,8 @@ const dutchTranslation: TranslationType = {
                 submitted_at: "Ingediend",
                 reason: "Waarom een persoon nodig is",
                 registry_record: "Registerrecord",
+                rejection_reason: "Reden van afwijzing",
+                rejection_message: "Bericht aan de aanvrager",
                 status: "Status van de aanvraag",
                 from: "Vorige status",
             },
@@ -6180,6 +6215,7 @@ const dutchTranslation: TranslationType = {
                 ruleOff: "uit",
                 decision: {
                     approve: "Goedkeuren",
+                    reject: "Afwijzen",
                 },
             },
             results: {
@@ -6223,6 +6259,8 @@ const dutchTranslation: TranslationType = {
             notes: {
                 afterApproval: "Na goedkeuring",
                 afterApprovalValue: "De inloggegevens van de kiezer worden uitgegeven en verzonden",
+                afterRejection: "Na afwijzing",
+                afterRejectionValue: "De aanvraag wordt afgewezen en de aanvrager krijgt bericht",
                 custodyProof: "Uw bewijs van bewaring",
                 custodyProofChecked:
                     "Gecontroleerd: het is uw bewijs van bewaring voor deze ceremonie",
