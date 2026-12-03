@@ -68,6 +68,10 @@ pub enum ErrorCode {
     ElectoralLogRecordNotFound,
     InvalidTaskQueuesRequest,
     InvalidReadinessCheck,
+    /// Refused before any lock or write: the caller's permission labels
+    /// don't reach every election of both events.
+    #[strum(serialize = "readiness-outside-permission-labels")]
+    ReadinessOutsidePermissionLabels,
     InvalidTrusteeAction,
     #[strum(serialize = "trustee-keys-step-up-required")]
     TrusteeKeysStepUpRequired,

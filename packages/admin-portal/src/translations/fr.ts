@@ -144,6 +144,18 @@ const frenchTranslation: TranslationType = {
             run: "Lancer la vérification",
             running: "Vérification en cours…",
             error: "La vérification n’a pas pu être terminée. Consultez le journal avant de réessayer ; la réponse peut avoir été perdue après l’enregistrement des preuves.",
+            refused: "La vérification a été refusée par le serveur avant tout enregistrement.",
+            labels: {
+                preflight:
+                    "Vous n’avez pas les étiquettes de permission : {{labels}}. La vérification serait refusée ; elle ne peut pas encore être lancée.",
+                list: "Élections inaccessibles",
+                election: "{{election}} ({{event}}) : étiquette {{label}}",
+                fix: "Demandez à un gestionnaire d’utilisateurs d’attribuer {{labels}} à cet administrateur (Utilisateurs, Étiquettes de permission), puis déconnectez-vous et reconnectez-vous.",
+                refused:
+                    "Vous n’avez pas les étiquettes de permission : {{labels}}. La vérification a été refusée avant tout enregistrement.",
+                refusedUnnamed:
+                    "Vous n’avez pas les étiquettes de permission de toutes les élections des deux événements. La vérification a été refusée avant tout enregistrement.",
+            },
             downloadError: "Impossible de télécharger le rapport. Réessayez.",
             success:
                 "Préparation vérifiée. Une preuve signée a été inscrite dans le journal de l’événement officiel.",

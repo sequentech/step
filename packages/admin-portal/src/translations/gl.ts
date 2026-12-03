@@ -140,6 +140,18 @@ const galegoTranslation: TranslationType = {
             run: "Executar verificación",
             running: "Verificando preparación…",
             error: "Non se puido completar a verificación. Revise o rexistro antes de tentalo de novo; a resposta pode terse perdido tras rexistrar a evidencia.",
+            refused: "O servidor rexeitou a verificación antes de rexistrar nada.",
+            labels: {
+                preflight:
+                    "Non ten as etiquetas de permiso: {{labels}}. A verificación sería rexeitada, así que aínda non se pode executar.",
+                list: "Eleccións ás que non ten acceso",
+                election: "{{election}} ({{event}}): etiqueta {{label}}",
+                fix: "Pida a un xestor de usuarios que conceda {{labels}} a este administrador (Usuarios, Etiquetas de permiso) e volva iniciar sesión.",
+                refused:
+                    "Non ten as etiquetas de permiso: {{labels}}. A verificación rexeitouse antes de rexistrar nada.",
+                refusedUnnamed:
+                    "Non ten as etiquetas de permiso de todas as eleccións dos dous eventos. A verificación rexeitouse antes de rexistrar nada.",
+            },
             downloadError: "Non se puido descargar o informe. Ténteo de novo.",
             success:
                 "Preparación verificada. Rexistrouse evidencia asinada no rexistro do evento oficial.",

@@ -5,7 +5,7 @@
 
 use crate::services::audit;
 use crate::services::authorization::{
-    authorize, authorize_election_permission_labels,
+    authorize, event_elections_outside_permission_labels, warn_label_refusal,
 };
 use crate::services::dependencies::HarvestServices;
 use crate::types::error_response::{ErrorCode, ErrorResponse, JsonError};
@@ -29,6 +29,43 @@ pub struct ReadinessInput {
     /// Absent or null is the strict production check.
     #[serde(default)]
     comparison: Option<ComparisonMode>,
+    /// Only list the elections of either event the caller's permission
+    /// labels don't reach, with the rule the check itself applies. Reads
+    /// only; never locks, compares or records anything.
+    /// Absent or null is the check itself.
+    #[serde(default)]
+    preflight: Option<bool>,
+}
+
+/// Which event of the request an election belongs to: the first
+/// (`official_event_id`) or the second (`tested_event_id`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EventPosition {
+    Official,
+    Tested,
+}
+
+/// An election the caller cannot reach, and the label that would reach it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct UnreachableElection {
+    event: EventPosition,
+    event_id: String,
+    election_id: String,
+    permission_label: String,
+    /// The election's presentation, for its alias in the dialog; the
+    /// caller's own reads hide the election.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    external_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    presentation: Option<serde_json::Value>,
+}
+
+/// The pre-flight answer: empty `unreachable` means the check may run.
+#[derive(Debug, Serialize)]
+pub struct ReadinessPreflight {
+    preflight: bool,
+    unreachable: Vec<UnreachableElection>,
 }
 
 /// The production report keeps its signed shape; a rehearsal report always
@@ -38,6 +75,7 @@ pub struct ReadinessInput {
 pub enum ReadinessResponse {
     Production(ReadinessReport),
     Rehearsal(RehearsalReport),
+    Preflight(ReadinessPreflight),
 }
 
 fn invalid(message: &str) -> JsonError {
@@ -89,15 +127,24 @@ fn validate(input: &ReadinessInput) -> Result<(), JsonError> {
     Ok(())
 }
 
-/// Check both events' tenant and permission labels before any lock or read.
-async fn authorize_events(
+const OUTSIDE_PERMISSION_LABELS: &str =
+    "Election outside the user's permission labels";
+
+/// The elections of both events (tenant-checked) that the caller's
+/// permission labels don't reach. The pre-flight lists them and
+/// [`authorize_events`] refuses on them, so the two never disagree.
+async fn unreachable_elections(
     tx: &deadpool_postgres::Transaction<'_>,
     claims: &JwtClaims,
     input: &ReadinessInput,
-) -> Result<(), JsonError> {
+) -> Result<Vec<UnreachableElection>, JsonError> {
     let tenant = &claims.hasura_claims.tenant_id;
-    for event in [&input.official_event_id, &input.tested_event_id] {
-        let row = windmill::postgres::election_event::get_election_event_by_id_if_exist(tx, tenant, event)
+    let mut unreachable = Vec::new();
+    for (event, event_id) in [
+        (EventPosition::Official, &input.official_event_id),
+        (EventPosition::Tested, &input.tested_event_id),
+    ] {
+        let row = windmill::postgres::election_event::get_election_event_by_id_if_exist(tx, tenant, event_id)
             .await.map_err(internal)?;
         if row.is_none() {
             return Err(ErrorResponse::new(
@@ -106,13 +153,104 @@ async fn authorize_events(
                 ErrorCode::ElectionEventNotFound,
             ));
         }
-        authorize_election_permission_labels(tx, claims, event, None)
-            .await
-            .map_err(|(status, message)| {
-                ErrorResponse::new(status, &message, ErrorCode::Unauthorized)
-            })?;
+        let outside =
+            event_elections_outside_permission_labels(tx, claims, event_id)
+                .await
+                .map_err(|(status, message)| {
+                    ErrorResponse::new(
+                        status,
+                        &message,
+                        ErrorCode::InternalServerError,
+                    )
+                })?;
+        unreachable.extend(outside.into_iter().filter_map(|election| {
+            Some(UnreachableElection {
+                event,
+                event_id: event_id.clone(),
+                election_id: election.election_id,
+                // An unlabelled election is open to every admin, so each
+                // unreachable one has a label.
+                permission_label: election.permission_label?,
+                external_id: None,
+                presentation: None,
+            })
+        }));
     }
-    Ok(())
+    Ok(unreachable)
+}
+
+/// The 403 of a check refused for permission labels, before any lock or
+/// write. It names the labels (never the elections) the caller lacks.
+fn outside_permission_labels(unreachable: &[UnreachableElection]) -> JsonError {
+    let labels: std::collections::BTreeSet<&str> = unreachable
+        .iter()
+        .map(|election| election.permission_label.as_str())
+        .collect();
+    ErrorResponse::new(
+        Status::Forbidden,
+        &format!(
+            "{OUTSIDE_PERMISSION_LABELS}: {}",
+            labels.into_iter().collect::<Vec<_>>().join(", ")
+        ),
+        ErrorCode::ReadinessOutsidePermissionLabels,
+    )
+}
+
+/// Check both events' tenant and permission labels before any lock or read.
+async fn authorize_events(
+    tx: &deadpool_postgres::Transaction<'_>,
+    claims: &JwtClaims,
+    input: &ReadinessInput,
+) -> Result<(), JsonError> {
+    let unreachable = unreachable_elections(tx, claims, input).await?;
+    if unreachable.is_empty() {
+        return Ok(());
+    }
+    let error = outside_permission_labels(&unreachable);
+    for event_id in [&input.official_event_id, &input.tested_event_id] {
+        if unreachable.iter().any(|gap| &gap.event_id == event_id) {
+            warn_label_refusal(claims, event_id, None, &error.1.message);
+        }
+    }
+    Err(error)
+}
+
+/// The pre-flight: what [`authorize_events`] would refuse, with each
+/// election's alias so the dialog can name it. Read-only.
+async fn preflight(
+    tx: &deadpool_postgres::Transaction<'_>,
+    claims: &JwtClaims,
+    input: &ReadinessInput,
+) -> Result<ReadinessPreflight, JsonError> {
+    let tenant = &claims.hasura_claims.tenant_id;
+    let mut unreachable = unreachable_elections(tx, claims, input).await?;
+    for event_id in [&input.official_event_id, &input.tested_event_id] {
+        let ids: Vec<String> = unreachable
+            .iter()
+            .filter(|election| &election.event_id == event_id)
+            .map(|election| election.election_id.clone())
+            .collect();
+        if ids.is_empty() {
+            continue;
+        }
+        let elections = windmill::postgres::election::get_elections_by_ids(
+            tx, tenant, event_id, &ids,
+        )
+        .await
+        .map_err(internal)?;
+        for election in elections {
+            if let Some(gap) = unreachable.iter_mut().find(|gap| {
+                &gap.event_id == event_id && gap.election_id == election.id
+            }) {
+                gap.external_id = election.external_id;
+                gap.presentation = election.presentation;
+            }
+        }
+    }
+    Ok(ReadinessPreflight {
+        preflight: true,
+        unreachable,
+    })
 }
 
 /// The strict check runs from the official event towards the one tested
@@ -181,6 +319,17 @@ pub async fn readiness_check(
     let tenant = &claims.hasura_claims.tenant_id;
     let pool = services.databases.hasura().await;
     let mut client = pool.get().await.map_err(internal)?;
+    if input.preflight == Some(true) {
+        let tx = client
+            .build_transaction()
+            .read_only(true)
+            .start()
+            .await
+            .map_err(internal)?;
+        let answer = preflight(&tx, &claims, &input).await?;
+        tx.rollback().await.map_err(internal)?;
+        return Ok(Json(ReadinessResponse::Preflight(answer)));
+    }
     if let Some(comparison) = input.comparison.unwrap_or_default().rehearsal() {
         // Hold the existing signing/voter advisory locks on a read-only
         // barrier transaction. Do not fix the evidence snapshot until locks
@@ -342,6 +491,63 @@ mod tests {
         assert_eq!(body, "Readiness check could not be completed");
     }
 
+    fn gap(event: EventPosition, label: &str) -> UnreachableElection {
+        UnreachableElection {
+            event,
+            event_id: uuid::Uuid::new_v4().to_string(),
+            election_id: uuid::Uuid::new_v4().to_string(),
+            permission_label: label.into(),
+            external_id: None,
+            presentation: None,
+        }
+    }
+
+    #[test]
+    fn a_label_refusal_is_a_403_naming_each_missing_label_once() {
+        let error = outside_permission_labels(&[
+            gap(EventPosition::Tested, "ROME-TEST"),
+            gap(EventPosition::Official, "ROME"),
+            gap(EventPosition::Tested, "ROME-TEST"),
+        ]);
+        let rocket::response::status::Custom(status, Json(body)) = error;
+        assert_eq!(status, Status::Forbidden);
+        assert_eq!(
+            body.message,
+            "Election outside the user's permission labels: ROME, ROME-TEST"
+        );
+        assert_eq!(body.extensions.code, "readiness-outside-permission-labels");
+    }
+
+    #[test]
+    fn the_preflight_answer_names_the_event_and_label_of_each_gap() {
+        let answer = serde_json::to_value(ReadinessResponse::Preflight(
+            ReadinessPreflight {
+                preflight: true,
+                unreachable: vec![gap(EventPosition::Tested, "ROME-TEST")],
+            },
+        ))
+        .unwrap();
+        assert_eq!(answer["preflight"], true);
+        assert_eq!(answer["unreachable"][0]["event"], "tested");
+        assert_eq!(answer["unreachable"][0]["permission_label"], "ROME-TEST");
+        assert!(answer["unreachable"][0].get("presentation").is_none());
+    }
+
+    #[test]
+    fn preflight_is_opt_in_and_never_the_signed_check() {
+        let (official, tested) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+        let input: ReadinessInput = serde_json::from_value(serde_json::json!({
+            "official_event_id": official, "tested_event_id": tested, "preflight": null
+        }))
+        .unwrap();
+        assert_ne!(input.preflight, Some(true));
+        let input: ReadinessInput = serde_json::from_value(serde_json::json!({
+            "official_event_id": official, "tested_event_id": tested, "preflight": true
+        }))
+        .unwrap();
+        assert_eq!(input.preflight, Some(true));
+    }
+
     #[test]
     fn the_two_events_must_be_distinct_real_ids() {
         let official = uuid::Uuid::new_v4().to_string();
@@ -350,18 +556,21 @@ mod tests {
             official_event_id: official.clone(),
             tested_event_id: tested,
             comparison: None,
+            preflight: None,
         })
         .is_ok());
         assert!(validate(&ReadinessInput {
             official_event_id: official.clone(),
             tested_event_id: official,
             comparison: Some(ComparisonMode::RehearsalErtStl),
+            preflight: None,
         })
         .is_err());
         assert!(validate(&ReadinessInput {
             official_event_id: "not-an-id".into(),
             tested_event_id: uuid::Uuid::new_v4().to_string(),
             comparison: None,
+            preflight: None,
         })
         .is_err());
     }

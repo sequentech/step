@@ -140,6 +140,18 @@ const catalanTranslation: TranslationType = {
             run: "Executa la verificació",
             running: "Verificant la preparació…",
             error: "No s’ha pogut completar la verificació. Reviseu el registre abans de tornar-ho a provar; la resposta es pot haver perdut després de registrar l’evidència.",
+            refused: "El servidor va rebutjar la verificació abans de registrar res.",
+            labels: {
+                preflight:
+                    "No teniu les etiquetes de permís: {{labels}}. La verificació seria rebutjada, així que encara no es pot executar.",
+                list: "Eleccions a les quals no teniu accés",
+                election: "{{election}} ({{event}}): etiqueta {{label}}",
+                fix: "Demaneu a un gestor d’usuaris que concedeixi {{labels}} a aquest administrador (Usuaris, Etiquetes de permís) i torneu a iniciar la sessió.",
+                refused:
+                    "No teniu les etiquetes de permís: {{labels}}. La verificació es va rebutjar abans de registrar res.",
+                refusedUnnamed:
+                    "No teniu les etiquetes de permís de totes les eleccions dels dos esdeveniments. La verificació es va rebutjar abans de registrar res.",
+            },
             downloadError: "No s’ha pogut descarregar l’informe. Torneu-ho a provar.",
             success:
                 "Preparació verificada. S’ha registrat evidència signada al registre de l’esdeveniment oficial.",

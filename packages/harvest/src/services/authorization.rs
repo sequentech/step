@@ -141,8 +141,9 @@ pub async fn authorize_document_elections(
     }
 }
 
-/// The elections the caller's permission labels do not reach.
-fn unreachable_elections<'a>(
+/// The elections the caller's permission labels do not reach: the one rule
+/// every permission-label refusal and the readiness pre-flight apply.
+pub fn elections_outside_permission_labels<'a>(
     permission_labels: &PermissionLabels,
     elections: &'a [ElectionPermissionLabel],
 ) -> Vec<&'a ElectionPermissionLabel> {
@@ -184,7 +185,7 @@ fn elections_outside_labels(
 
 /// Logs a permission-label refusal once, at warn level, with what it was
 /// about. Never the token: only the ids, the refusal and the caller's labels.
-fn warn_label_refusal(
+pub(crate) fn warn_label_refusal(
     claims: &JwtClaims,
     election_event_id: &str,
     requested_election_ids: Option<&[String]>,
@@ -202,11 +203,36 @@ fn warn_label_refusal(
     );
 }
 
+/// The elections of the event (every one of them) that the caller's
+/// permission labels do not reach. Empty exactly when
+/// [`authorize_election_permission_labels`] with `None` allows the event.
+pub async fn event_elections_outside_permission_labels(
+    hasura_transaction: &Transaction<'_>,
+    claims: &JwtClaims,
+    election_event_id: &str,
+) -> Result<Vec<ElectionPermissionLabel>, (Status, String)> {
+    let elections = event_elections_permission_labels(
+        hasura_transaction,
+        &claims.hasura_claims.tenant_id,
+        election_event_id,
+        None,
+    )
+    .await?;
+    Ok(elections_outside_permission_labels(
+        &PermissionLabels::from_claims(claims),
+        &elections,
+    )
+    .into_iter()
+    .cloned()
+    .collect())
+}
+
 pub(crate) fn ensure_elections_permitted(
     permission_labels: &PermissionLabels,
     elections: &[ElectionPermissionLabel],
 ) -> Result<(), (Status, String)> {
-    let unreachable = unreachable_elections(permission_labels, elections);
+    let unreachable =
+        elections_outside_permission_labels(permission_labels, elections);
     if unreachable.is_empty() {
         Ok(())
     } else {
@@ -755,6 +781,33 @@ mod permission_label_tests {
             election("north-1", Some("north")),
             election("south-1", Some("south")),
         ]
+    }
+
+    #[test]
+    fn the_preflight_lists_exactly_what_the_refusal_refuses() {
+        let elections = event();
+        for held in [r#"{}"#, r#"{"north"}"#, r#"{"north","south"}"#] {
+            let held = labels(held);
+            let outside =
+                elections_outside_permission_labels(&held, &elections);
+            assert_eq!(
+                outside.is_empty(),
+                ensure_elections_permitted(&held, &elections).is_ok()
+            );
+            // An unlabelled election is open to every admin.
+            assert!(outside.iter().all(|e| e.permission_label.is_some()));
+        }
+        let outside = elections_outside_permission_labels(
+            &labels(r#"{"north"}"#),
+            &elections,
+        );
+        assert_eq!(
+            outside
+                .iter()
+                .map(|e| e.election_id.as_str())
+                .collect::<Vec<_>>(),
+            ["south-1"]
+        );
     }
 
     #[test]
