@@ -314,6 +314,7 @@ impl SigningExecutor for DispatchedExecutor {
                 "code": request.code,
             }),
             name.as_deref(),
+            request.election_id,
         )
         .await?;
         Ok(ExecutionOutcome::Dispatched {

@@ -4,7 +4,7 @@
 
 use crate::services::access::document_extra_permissions;
 use crate::services::audit;
-use crate::services::authorization::authorize;
+use crate::services::authorization::{authorize, authorize_document_elections};
 use crate::types::error_response::{ErrorCode, ErrorResponse, JsonError};
 use deadpool_postgres::Client as DbClient;
 use rocket::http::Status;
@@ -97,6 +97,18 @@ pub async fn get_document_password(
     if !owner_access || document.is_ballot_receipt() {
         return Err(unavailable());
     }
+    // A Post's document (a signed Election Return of a task, meta#15628) is
+    // revealed only within the caller's Posts, as fetchDocument downloads it.
+    authorize_document_elections(&transaction, &claims, &document)
+        .await
+        .map_err(|(status, message)| {
+            if status == Status::Forbidden {
+                ErrorResponse::new(status, &message, ErrorCode::Unauthorized)
+            } else {
+                error!(document_id = %document.id, "Document Post check failed: {message}");
+                internal_error("Failed to read document access metadata")
+            }
+        })?;
     let annotations = document
         .annotations
         .map(serde_json::from_value::<DocumentAnnotations>)
