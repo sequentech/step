@@ -7,14 +7,17 @@ pub type Outcome = sequent::notifier::types::Outcome;
 #[doc(hidden)]
 #[allow(non_snake_case)]
 pub unsafe fn _export_name_cabi<T: Guest>() -> *mut u8 {
-    #[cfg(target_arch = "wasm32")] _rt::run_ctors_once();
+    #[cfg(target_arch = "wasm32")]
+    _rt::run_ctors_once();
     let result0 = T::name();
     let ptr1 = (&raw mut _RET_AREA.0).cast::<u8>();
     let vec2 = (result0.into_bytes()).into_boxed_slice();
     let ptr2 = vec2.as_ptr().cast::<u8>();
     let len2 = vec2.len();
     ::core::mem::forget(vec2);
-    *ptr1.add(::core::mem::size_of::<*const u8>()).cast::<usize>() = len2;
+    *ptr1
+        .add(::core::mem::size_of::<*const u8>())
+        .cast::<usize>() = len2;
     *ptr1.add(0).cast::<*mut u8>() = ptr2.cast_mut();
     ptr1
 }
@@ -22,7 +25,9 @@ pub unsafe fn _export_name_cabi<T: Guest>() -> *mut u8 {
 #[allow(non_snake_case)]
 pub unsafe fn __post_return_name<T: Guest>(arg0: *mut u8) {
     let l0 = *arg0.add(0).cast::<*mut u8>();
-    let l1 = *arg0.add(::core::mem::size_of::<*const u8>()).cast::<usize>();
+    let l1 = *arg0
+        .add(::core::mem::size_of::<*const u8>())
+        .cast::<usize>();
     _rt::cabi_dealloc(l0, l1, 1);
 }
 #[doc(hidden)]
@@ -33,35 +38,33 @@ pub unsafe fn _export_notification_key_cabi<T: Guest>(
     arg2: *mut u8,
     arg3: usize,
 ) -> *mut u8 {
-    #[cfg(target_arch = "wasm32")] _rt::run_ctors_once();
+    #[cfg(target_arch = "wasm32")]
+    _rt::run_ctors_once();
     let len0 = arg1;
     let bytes0 = _rt::Vec::from_raw_parts(arg0.cast(), len0, len0);
     let len1 = arg3;
     let bytes1 = _rt::Vec::from_raw_parts(arg2.cast(), len1, len1);
-    let result2 = T::notification_key(
-        _rt::string_lift(bytes0),
-        _rt::string_lift(bytes1),
-    );
+    let result2 = T::notification_key(_rt::string_lift(bytes0), _rt::string_lift(bytes1));
     let ptr3 = (&raw mut _RET_AREA.0).cast::<u8>();
     match result2 {
         Ok(e) => {
             *ptr3.add(0).cast::<u8>() = (0i32) as u8;
             match e {
                 Some(e) => {
-                    *ptr3.add(::core::mem::size_of::<*const u8>()).cast::<u8>() = (1i32)
-                        as u8;
+                    *ptr3.add(::core::mem::size_of::<*const u8>()).cast::<u8>() = (1i32) as u8;
                     let vec4 = (e.into_bytes()).into_boxed_slice();
                     let ptr4 = vec4.as_ptr().cast::<u8>();
                     let len4 = vec4.len();
                     ::core::mem::forget(vec4);
-                    *ptr3.add(3 * ::core::mem::size_of::<*const u8>()).cast::<usize>() = len4;
+                    *ptr3
+                        .add(3 * ::core::mem::size_of::<*const u8>())
+                        .cast::<usize>() = len4;
                     *ptr3
                         .add(2 * ::core::mem::size_of::<*const u8>())
                         .cast::<*mut u8>() = ptr4.cast_mut();
                 }
                 None => {
-                    *ptr3.add(::core::mem::size_of::<*const u8>()).cast::<u8>() = (0i32)
-                        as u8;
+                    *ptr3.add(::core::mem::size_of::<*const u8>()).cast::<u8>() = (0i32) as u8;
                 }
             };
         }
@@ -71,9 +74,12 @@ pub unsafe fn _export_notification_key_cabi<T: Guest>(
             let ptr5 = vec5.as_ptr().cast::<u8>();
             let len5 = vec5.len();
             ::core::mem::forget(vec5);
-            *ptr3.add(2 * ::core::mem::size_of::<*const u8>()).cast::<usize>() = len5;
-            *ptr3.add(::core::mem::size_of::<*const u8>()).cast::<*mut u8>() = ptr5
-                .cast_mut();
+            *ptr3
+                .add(2 * ::core::mem::size_of::<*const u8>())
+                .cast::<usize>() = len5;
+            *ptr3
+                .add(::core::mem::size_of::<*const u8>())
+                .cast::<*mut u8>() = ptr5.cast_mut();
         }
     };
     ptr3
@@ -84,9 +90,7 @@ pub unsafe fn __post_return_notification_key<T: Guest>(arg0: *mut u8) {
     let l0 = i32::from(*arg0.add(0).cast::<u8>());
     match l0 {
         0 => {
-            let l1 = i32::from(
-                *arg0.add(::core::mem::size_of::<*const u8>()).cast::<u8>(),
-            );
+            let l1 = i32::from(*arg0.add(::core::mem::size_of::<*const u8>()).cast::<u8>());
             match l1 {
                 0 => {}
                 _ => {
@@ -101,8 +105,12 @@ pub unsafe fn __post_return_notification_key<T: Guest>(arg0: *mut u8) {
             }
         }
         _ => {
-            let l4 = *arg0.add(::core::mem::size_of::<*const u8>()).cast::<*mut u8>();
-            let l5 = *arg0.add(2 * ::core::mem::size_of::<*const u8>()).cast::<usize>();
+            let l4 = *arg0
+                .add(::core::mem::size_of::<*const u8>())
+                .cast::<*mut u8>();
+            let l5 = *arg0
+                .add(2 * ::core::mem::size_of::<*const u8>())
+                .cast::<usize>();
             _rt::cabi_dealloc(l4, l5, 1);
         }
     }
@@ -117,7 +125,8 @@ pub unsafe fn _export_build_request_cabi<T: Guest>(
     arg4: *mut u8,
     arg5: usize,
 ) -> *mut u8 {
-    #[cfg(target_arch = "wasm32")] _rt::run_ctors_once();
+    #[cfg(target_arch = "wasm32")]
+    _rt::run_ctors_once();
     let len0 = arg1;
     let bytes0 = _rt::Vec::from_raw_parts(arg0.cast(), len0, len0);
     let len1 = arg3;
@@ -144,16 +153,22 @@ pub unsafe fn _export_build_request_cabi<T: Guest>(
             let ptr6 = vec6.as_ptr().cast::<u8>();
             let len6 = vec6.len();
             ::core::mem::forget(vec6);
-            *ptr4.add(2 * ::core::mem::size_of::<*const u8>()).cast::<usize>() = len6;
-            *ptr4.add(::core::mem::size_of::<*const u8>()).cast::<*mut u8>() = ptr6
-                .cast_mut();
+            *ptr4
+                .add(2 * ::core::mem::size_of::<*const u8>())
+                .cast::<usize>() = len6;
+            *ptr4
+                .add(::core::mem::size_of::<*const u8>())
+                .cast::<*mut u8>() = ptr6.cast_mut();
             let vec7 = (url5.into_bytes()).into_boxed_slice();
             let ptr7 = vec7.as_ptr().cast::<u8>();
             let len7 = vec7.len();
             ::core::mem::forget(vec7);
-            *ptr4.add(4 * ::core::mem::size_of::<*const u8>()).cast::<usize>() = len7;
-            *ptr4.add(3 * ::core::mem::size_of::<*const u8>()).cast::<*mut u8>() = ptr7
-                .cast_mut();
+            *ptr4
+                .add(4 * ::core::mem::size_of::<*const u8>())
+                .cast::<usize>() = len7;
+            *ptr4
+                .add(3 * ::core::mem::size_of::<*const u8>())
+                .cast::<*mut u8>() = ptr7.cast_mut();
             let vec11 = headers5;
             let len11 = vec11.len();
             let layout11 = _rt::alloc::Layout::from_size_align_unchecked(
@@ -177,30 +192,41 @@ pub unsafe fn _export_build_request_cabi<T: Guest>(
                     let ptr9 = vec9.as_ptr().cast::<u8>();
                     let len9 = vec9.len();
                     ::core::mem::forget(vec9);
-                    *base.add(::core::mem::size_of::<*const u8>()).cast::<usize>() = len9;
+                    *base
+                        .add(::core::mem::size_of::<*const u8>())
+                        .cast::<usize>() = len9;
                     *base.add(0).cast::<*mut u8>() = ptr9.cast_mut();
                     let vec10 = (t8_1.into_bytes()).into_boxed_slice();
                     let ptr10 = vec10.as_ptr().cast::<u8>();
                     let len10 = vec10.len();
                     ::core::mem::forget(vec10);
-                    *base.add(3 * ::core::mem::size_of::<*const u8>()).cast::<usize>() = len10;
+                    *base
+                        .add(3 * ::core::mem::size_of::<*const u8>())
+                        .cast::<usize>() = len10;
                     *base
                         .add(2 * ::core::mem::size_of::<*const u8>())
                         .cast::<*mut u8>() = ptr10.cast_mut();
                 }
             }
-            *ptr4.add(6 * ::core::mem::size_of::<*const u8>()).cast::<usize>() = len11;
-            *ptr4.add(5 * ::core::mem::size_of::<*const u8>()).cast::<*mut u8>() = result11;
+            *ptr4
+                .add(6 * ::core::mem::size_of::<*const u8>())
+                .cast::<usize>() = len11;
+            *ptr4
+                .add(5 * ::core::mem::size_of::<*const u8>())
+                .cast::<*mut u8>() = result11;
             let vec12 = (body5).into_boxed_slice();
             let ptr12 = vec12.as_ptr().cast::<u8>();
             let len12 = vec12.len();
             ::core::mem::forget(vec12);
-            *ptr4.add(8 * ::core::mem::size_of::<*const u8>()).cast::<usize>() = len12;
-            *ptr4.add(7 * ::core::mem::size_of::<*const u8>()).cast::<*mut u8>() = ptr12
-                .cast_mut();
-            *ptr4.add(9 * ::core::mem::size_of::<*const u8>()).cast::<i32>() = _rt::as_i32(
-                timeout_ms5,
-            );
+            *ptr4
+                .add(8 * ::core::mem::size_of::<*const u8>())
+                .cast::<usize>() = len12;
+            *ptr4
+                .add(7 * ::core::mem::size_of::<*const u8>())
+                .cast::<*mut u8>() = ptr12.cast_mut();
+            *ptr4
+                .add(9 * ::core::mem::size_of::<*const u8>())
+                .cast::<i32>() = _rt::as_i32(timeout_ms5);
         }
         Err(e) => {
             *ptr4.add(0).cast::<u8>() = (1i32) as u8;
@@ -208,9 +234,12 @@ pub unsafe fn _export_build_request_cabi<T: Guest>(
             let ptr13 = vec13.as_ptr().cast::<u8>();
             let len13 = vec13.len();
             ::core::mem::forget(vec13);
-            *ptr4.add(2 * ::core::mem::size_of::<*const u8>()).cast::<usize>() = len13;
-            *ptr4.add(::core::mem::size_of::<*const u8>()).cast::<*mut u8>() = ptr13
-                .cast_mut();
+            *ptr4
+                .add(2 * ::core::mem::size_of::<*const u8>())
+                .cast::<usize>() = len13;
+            *ptr4
+                .add(::core::mem::size_of::<*const u8>())
+                .cast::<*mut u8>() = ptr13.cast_mut();
         }
     };
     ptr4
@@ -221,18 +250,26 @@ pub unsafe fn __post_return_build_request<T: Guest>(arg0: *mut u8) {
     let l0 = i32::from(*arg0.add(0).cast::<u8>());
     match l0 {
         0 => {
-            let l1 = *arg0.add(::core::mem::size_of::<*const u8>()).cast::<*mut u8>();
-            let l2 = *arg0.add(2 * ::core::mem::size_of::<*const u8>()).cast::<usize>();
+            let l1 = *arg0
+                .add(::core::mem::size_of::<*const u8>())
+                .cast::<*mut u8>();
+            let l2 = *arg0
+                .add(2 * ::core::mem::size_of::<*const u8>())
+                .cast::<usize>();
             _rt::cabi_dealloc(l1, l2, 1);
             let l3 = *arg0
                 .add(3 * ::core::mem::size_of::<*const u8>())
                 .cast::<*mut u8>();
-            let l4 = *arg0.add(4 * ::core::mem::size_of::<*const u8>()).cast::<usize>();
+            let l4 = *arg0
+                .add(4 * ::core::mem::size_of::<*const u8>())
+                .cast::<usize>();
             _rt::cabi_dealloc(l3, l4, 1);
             let l5 = *arg0
                 .add(5 * ::core::mem::size_of::<*const u8>())
                 .cast::<*mut u8>();
-            let l6 = *arg0.add(6 * ::core::mem::size_of::<*const u8>()).cast::<usize>();
+            let l6 = *arg0
+                .add(6 * ::core::mem::size_of::<*const u8>())
+                .cast::<usize>();
             let base11 = l5;
             let len11 = l6;
             for i in 0..len11 {
@@ -260,14 +297,20 @@ pub unsafe fn __post_return_build_request<T: Guest>(arg0: *mut u8) {
             let l12 = *arg0
                 .add(7 * ::core::mem::size_of::<*const u8>())
                 .cast::<*mut u8>();
-            let l13 = *arg0.add(8 * ::core::mem::size_of::<*const u8>()).cast::<usize>();
+            let l13 = *arg0
+                .add(8 * ::core::mem::size_of::<*const u8>())
+                .cast::<usize>();
             let base14 = l12;
             let len14 = l13;
             _rt::cabi_dealloc(base14, len14 * 1, 1);
         }
         _ => {
-            let l15 = *arg0.add(::core::mem::size_of::<*const u8>()).cast::<*mut u8>();
-            let l16 = *arg0.add(2 * ::core::mem::size_of::<*const u8>()).cast::<usize>();
+            let l15 = *arg0
+                .add(::core::mem::size_of::<*const u8>())
+                .cast::<*mut u8>();
+            let l16 = *arg0
+                .add(2 * ::core::mem::size_of::<*const u8>())
+                .cast::<usize>();
             _rt::cabi_dealloc(l15, l16, 1);
         }
     }
@@ -281,7 +324,8 @@ pub unsafe fn _export_classify_response_cabi<T: Guest>(
     arg3: *mut u8,
     arg4: usize,
 ) -> *mut u8 {
-    #[cfg(target_arch = "wasm32")] _rt::run_ctors_once();
+    #[cfg(target_arch = "wasm32")]
+    _rt::run_ctors_once();
     let base6 = arg1;
     let len6 = arg2;
     let mut result6 = _rt::Vec::with_capacity(len6);
@@ -289,13 +333,17 @@ pub unsafe fn _export_classify_response_cabi<T: Guest>(
         let base = base6.add(i * (4 * ::core::mem::size_of::<*const u8>()));
         let e6 = {
             let l0 = *base.add(0).cast::<*mut u8>();
-            let l1 = *base.add(::core::mem::size_of::<*const u8>()).cast::<usize>();
+            let l1 = *base
+                .add(::core::mem::size_of::<*const u8>())
+                .cast::<usize>();
             let len2 = l1;
             let bytes2 = _rt::Vec::from_raw_parts(l0.cast(), len2, len2);
             let l3 = *base
                 .add(2 * ::core::mem::size_of::<*const u8>())
                 .cast::<*mut u8>();
-            let l4 = *base.add(3 * ::core::mem::size_of::<*const u8>()).cast::<usize>();
+            let l4 = *base
+                .add(3 * ::core::mem::size_of::<*const u8>())
+                .cast::<usize>();
             let len5 = l4;
             let bytes5 = _rt::Vec::from_raw_parts(l3.cast(), len5, len5);
             (_rt::string_lift(bytes2), _rt::string_lift(bytes5))
@@ -320,20 +368,20 @@ pub unsafe fn _export_classify_response_cabi<T: Guest>(
             *ptr9.add(0).cast::<u8>() = (0i32) as u8;
             match e {
                 Some(e) => {
-                    *ptr9.add(::core::mem::size_of::<*const u8>()).cast::<u8>() = (1i32)
-                        as u8;
+                    *ptr9.add(::core::mem::size_of::<*const u8>()).cast::<u8>() = (1i32) as u8;
                     let vec10 = (e.into_bytes()).into_boxed_slice();
                     let ptr10 = vec10.as_ptr().cast::<u8>();
                     let len10 = vec10.len();
                     ::core::mem::forget(vec10);
-                    *ptr9.add(3 * ::core::mem::size_of::<*const u8>()).cast::<usize>() = len10;
+                    *ptr9
+                        .add(3 * ::core::mem::size_of::<*const u8>())
+                        .cast::<usize>() = len10;
                     *ptr9
                         .add(2 * ::core::mem::size_of::<*const u8>())
                         .cast::<*mut u8>() = ptr10.cast_mut();
                 }
                 None => {
-                    *ptr9.add(::core::mem::size_of::<*const u8>()).cast::<u8>() = (0i32)
-                        as u8;
+                    *ptr9.add(::core::mem::size_of::<*const u8>()).cast::<u8>() = (0i32) as u8;
                 }
             };
         }
@@ -341,15 +389,13 @@ pub unsafe fn _export_classify_response_cabi<T: Guest>(
             *ptr9.add(0).cast::<u8>() = (1i32) as u8;
             match e {
                 Some(e) => {
-                    *ptr9.add(::core::mem::size_of::<*const u8>()).cast::<u8>() = (1i32)
-                        as u8;
+                    *ptr9.add(::core::mem::size_of::<*const u8>()).cast::<u8>() = (1i32) as u8;
                     *ptr9
                         .add(4 + 1 * ::core::mem::size_of::<*const u8>())
                         .cast::<i32>() = _rt::as_i32(e);
                 }
                 None => {
-                    *ptr9.add(::core::mem::size_of::<*const u8>()).cast::<u8>() = (0i32)
-                        as u8;
+                    *ptr9.add(::core::mem::size_of::<*const u8>()).cast::<u8>() = (0i32) as u8;
                 }
             };
         }
@@ -357,20 +403,20 @@ pub unsafe fn _export_classify_response_cabi<T: Guest>(
             *ptr9.add(0).cast::<u8>() = (2i32) as u8;
             match e {
                 Some(e) => {
-                    *ptr9.add(::core::mem::size_of::<*const u8>()).cast::<u8>() = (1i32)
-                        as u8;
+                    *ptr9.add(::core::mem::size_of::<*const u8>()).cast::<u8>() = (1i32) as u8;
                     let vec11 = (e.into_bytes()).into_boxed_slice();
                     let ptr11 = vec11.as_ptr().cast::<u8>();
                     let len11 = vec11.len();
                     ::core::mem::forget(vec11);
-                    *ptr9.add(3 * ::core::mem::size_of::<*const u8>()).cast::<usize>() = len11;
+                    *ptr9
+                        .add(3 * ::core::mem::size_of::<*const u8>())
+                        .cast::<usize>() = len11;
                     *ptr9
                         .add(2 * ::core::mem::size_of::<*const u8>())
                         .cast::<*mut u8>() = ptr11.cast_mut();
                 }
                 None => {
-                    *ptr9.add(::core::mem::size_of::<*const u8>()).cast::<u8>() = (0i32)
-                        as u8;
+                    *ptr9.add(::core::mem::size_of::<*const u8>()).cast::<u8>() = (0i32) as u8;
                 }
             };
         }
@@ -383,9 +429,7 @@ pub unsafe fn __post_return_classify_response<T: Guest>(arg0: *mut u8) {
     let l0 = i32::from(*arg0.add(0).cast::<u8>());
     match l0 {
         0 => {
-            let l1 = i32::from(
-                *arg0.add(::core::mem::size_of::<*const u8>()).cast::<u8>(),
-            );
+            let l1 = i32::from(*arg0.add(::core::mem::size_of::<*const u8>()).cast::<u8>());
             match l1 {
                 0 => {}
                 _ => {
@@ -401,9 +445,7 @@ pub unsafe fn __post_return_classify_response<T: Guest>(arg0: *mut u8) {
         }
         1 => {}
         _ => {
-            let l4 = i32::from(
-                *arg0.add(::core::mem::size_of::<*const u8>()).cast::<u8>(),
-            );
+            let l4 = i32::from(*arg0.add(::core::mem::size_of::<*const u8>()).cast::<u8>());
             match l4 {
                 0 => {}
                 _ => {
@@ -427,15 +469,13 @@ pub unsafe fn _export_build_reconciliation_cabi<T: Guest>(
     arg2: *mut u8,
     arg3: usize,
 ) -> *mut u8 {
-    #[cfg(target_arch = "wasm32")] _rt::run_ctors_once();
+    #[cfg(target_arch = "wasm32")]
+    _rt::run_ctors_once();
     let len0 = arg1;
     let bytes0 = _rt::Vec::from_raw_parts(arg0.cast(), len0, len0);
     let len1 = arg3;
     let bytes1 = _rt::Vec::from_raw_parts(arg2.cast(), len1, len1);
-    let result2 = T::build_reconciliation(
-        _rt::string_lift(bytes0),
-        _rt::string_lift(bytes1),
-    );
+    let result2 = T::build_reconciliation(_rt::string_lift(bytes0), _rt::string_lift(bytes1));
     let ptr3 = (&raw mut _RET_AREA.0).cast::<u8>();
     match result2 {
         Ok(e) => {
@@ -444,9 +484,12 @@ pub unsafe fn _export_build_reconciliation_cabi<T: Guest>(
             let ptr4 = vec4.as_ptr().cast::<u8>();
             let len4 = vec4.len();
             ::core::mem::forget(vec4);
-            *ptr3.add(2 * ::core::mem::size_of::<*const u8>()).cast::<usize>() = len4;
-            *ptr3.add(::core::mem::size_of::<*const u8>()).cast::<*mut u8>() = ptr4
-                .cast_mut();
+            *ptr3
+                .add(2 * ::core::mem::size_of::<*const u8>())
+                .cast::<usize>() = len4;
+            *ptr3
+                .add(::core::mem::size_of::<*const u8>())
+                .cast::<*mut u8>() = ptr4.cast_mut();
         }
         Err(e) => {
             *ptr3.add(0).cast::<u8>() = (1i32) as u8;
@@ -454,9 +497,12 @@ pub unsafe fn _export_build_reconciliation_cabi<T: Guest>(
             let ptr5 = vec5.as_ptr().cast::<u8>();
             let len5 = vec5.len();
             ::core::mem::forget(vec5);
-            *ptr3.add(2 * ::core::mem::size_of::<*const u8>()).cast::<usize>() = len5;
-            *ptr3.add(::core::mem::size_of::<*const u8>()).cast::<*mut u8>() = ptr5
-                .cast_mut();
+            *ptr3
+                .add(2 * ::core::mem::size_of::<*const u8>())
+                .cast::<usize>() = len5;
+            *ptr3
+                .add(::core::mem::size_of::<*const u8>())
+                .cast::<*mut u8>() = ptr5.cast_mut();
         }
     };
     ptr3
@@ -467,15 +513,23 @@ pub unsafe fn __post_return_build_reconciliation<T: Guest>(arg0: *mut u8) {
     let l0 = i32::from(*arg0.add(0).cast::<u8>());
     match l0 {
         0 => {
-            let l1 = *arg0.add(::core::mem::size_of::<*const u8>()).cast::<*mut u8>();
-            let l2 = *arg0.add(2 * ::core::mem::size_of::<*const u8>()).cast::<usize>();
+            let l1 = *arg0
+                .add(::core::mem::size_of::<*const u8>())
+                .cast::<*mut u8>();
+            let l2 = *arg0
+                .add(2 * ::core::mem::size_of::<*const u8>())
+                .cast::<usize>();
             let base3 = l1;
             let len3 = l2;
             _rt::cabi_dealloc(base3, len3 * 1, 1);
         }
         _ => {
-            let l4 = *arg0.add(::core::mem::size_of::<*const u8>()).cast::<*mut u8>();
-            let l5 = *arg0.add(2 * ::core::mem::size_of::<*const u8>()).cast::<usize>();
+            let l4 = *arg0
+                .add(::core::mem::size_of::<*const u8>())
+                .cast::<*mut u8>();
+            let l5 = *arg0
+                .add(2 * ::core::mem::size_of::<*const u8>())
+                .cast::<usize>();
             _rt::cabi_dealloc(l4, l5, 1);
         }
     }
@@ -546,12 +600,9 @@ macro_rules! __export_world_notifier_plugin_cabi {
 pub(crate) use __export_world_notifier_plugin_cabi;
 #[cfg_attr(target_pointer_width = "64", repr(align(8)))]
 #[cfg_attr(target_pointer_width = "32", repr(align(4)))]
-struct _RetArea(
-    [::core::mem::MaybeUninit<u8>; 10 * ::core::mem::size_of::<*const u8>()],
-);
-static mut _RET_AREA: _RetArea = _RetArea(
-    [::core::mem::MaybeUninit::uninit(); 10 * ::core::mem::size_of::<*const u8>()],
-);
+struct _RetArea([::core::mem::MaybeUninit<u8>; 10 * ::core::mem::size_of::<*const u8>()]);
+static mut _RET_AREA: _RetArea =
+    _RetArea([::core::mem::MaybeUninit::uninit(); 10 * ::core::mem::size_of::<*const u8>()]);
 #[rustfmt::skip]
 #[allow(dead_code, clippy::all)]
 pub mod sequent {
@@ -877,9 +928,7 @@ macro_rules! __export_notifier_plugin_impl {
 #[doc(inline)]
 pub(crate) use __export_notifier_plugin_impl as export;
 #[cfg(target_arch = "wasm32")]
-#[unsafe(
-    link_section = "component-type:wit-bindgen:0.41.0:sequent:notifier@0.1.0:notifier-plugin:encoded world"
-)]
+#[unsafe(link_section = "component-type:wit-bindgen:0.41.0:sequent:notifier@0.1.0:notifier-plugin:encoded world")]
 #[doc(hidden)]
 #[allow(clippy::octal_escapes)]
 pub static __WIT_BINDGEN_COMPONENT_TYPE: [u8; 760] = *b"\

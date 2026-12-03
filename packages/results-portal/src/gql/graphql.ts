@@ -1438,6 +1438,10 @@ export type Mutation_Root = {
   delete_sequent_backend_notification?: Maybe<Sequent_Backend_Notification_Mutation_Response>;
   /** delete single row from the table: "sequent_backend.notification" */
   delete_sequent_backend_notification_by_pk?: Maybe<Sequent_Backend_Notification>;
+  /** delete data from the table: "sequent_backend.notification_outbox" */
+  delete_sequent_backend_notification_outbox?: Maybe<Sequent_Backend_Notification_Outbox_Mutation_Response>;
+  /** delete single row from the table: "sequent_backend.notification_outbox" */
+  delete_sequent_backend_notification_outbox_by_pk?: Maybe<Sequent_Backend_Notification_Outbox>;
   /** delete data from the table: "sequent_backend.phone_blacklist" */
   delete_sequent_backend_phone_blacklist?: Maybe<Sequent_Backend_Phone_Blacklist_Mutation_Response>;
   /** delete single row from the table: "sequent_backend.phone_blacklist" */
@@ -1538,6 +1542,10 @@ export type Mutation_Root = {
   delete_sequent_backend_trustee?: Maybe<Sequent_Backend_Trustee_Mutation_Response>;
   /** delete single row from the table: "sequent_backend.trustee" */
   delete_sequent_backend_trustee_by_pk?: Maybe<Sequent_Backend_Trustee>;
+  /** delete data from the table: "sequent_backend.voter_event_outbox" */
+  delete_sequent_backend_voter_event_outbox?: Maybe<Sequent_Backend_Voter_Event_Outbox_Mutation_Response>;
+  /** delete single row from the table: "sequent_backend.voter_event_outbox" */
+  delete_sequent_backend_voter_event_outbox_by_pk?: Maybe<Sequent_Backend_Voter_Event_Outbox>;
   /** delete_tenant */
   delete_tenant?: Maybe<DeleteTenant>;
   delete_user?: Maybe<DeleteUserOutput>;
@@ -1666,6 +1674,10 @@ export type Mutation_Root = {
   insert_sequent_backend_notification?: Maybe<Sequent_Backend_Notification_Mutation_Response>;
   /** insert a single row into the table: "sequent_backend.notification" */
   insert_sequent_backend_notification_one?: Maybe<Sequent_Backend_Notification>;
+  /** insert data into the table: "sequent_backend.notification_outbox" */
+  insert_sequent_backend_notification_outbox?: Maybe<Sequent_Backend_Notification_Outbox_Mutation_Response>;
+  /** insert a single row into the table: "sequent_backend.notification_outbox" */
+  insert_sequent_backend_notification_outbox_one?: Maybe<Sequent_Backend_Notification_Outbox>;
   /** insert data into the table: "sequent_backend.phone_blacklist" */
   insert_sequent_backend_phone_blacklist?: Maybe<Sequent_Backend_Phone_Blacklist_Mutation_Response>;
   /** insert a single row into the table: "sequent_backend.phone_blacklist" */
@@ -1766,6 +1778,10 @@ export type Mutation_Root = {
   insert_sequent_backend_trustee?: Maybe<Sequent_Backend_Trustee_Mutation_Response>;
   /** insert a single row into the table: "sequent_backend.trustee" */
   insert_sequent_backend_trustee_one?: Maybe<Sequent_Backend_Trustee>;
+  /** insert data into the table: "sequent_backend.voter_event_outbox" */
+  insert_sequent_backend_voter_event_outbox?: Maybe<Sequent_Backend_Voter_Event_Outbox_Mutation_Response>;
+  /** insert a single row into the table: "sequent_backend.voter_event_outbox" */
+  insert_sequent_backend_voter_event_outbox_one?: Maybe<Sequent_Backend_Voter_Event_Outbox>;
   limit_access_by_countries?: Maybe<LimitAccessByCountriesOutput>;
   manage_election_dates?: Maybe<ManageElectionDatesOutput>;
   prepare_ballot_publication_preview?: Maybe<PrepareBallotPublicationPreviewOutput>;
@@ -1911,6 +1927,12 @@ export type Mutation_Root = {
   update_sequent_backend_notification_by_pk?: Maybe<Sequent_Backend_Notification>;
   /** update multiples rows of table: "sequent_backend.notification" */
   update_sequent_backend_notification_many?: Maybe<Array<Maybe<Sequent_Backend_Notification_Mutation_Response>>>;
+  /** update data of the table: "sequent_backend.notification_outbox" */
+  update_sequent_backend_notification_outbox?: Maybe<Sequent_Backend_Notification_Outbox_Mutation_Response>;
+  /** update single row of the table: "sequent_backend.notification_outbox" */
+  update_sequent_backend_notification_outbox_by_pk?: Maybe<Sequent_Backend_Notification_Outbox>;
+  /** update multiples rows of table: "sequent_backend.notification_outbox" */
+  update_sequent_backend_notification_outbox_many?: Maybe<Array<Maybe<Sequent_Backend_Notification_Outbox_Mutation_Response>>>;
   /** update data of the table: "sequent_backend.phone_blacklist" */
   update_sequent_backend_phone_blacklist?: Maybe<Sequent_Backend_Phone_Blacklist_Mutation_Response>;
   /** update single row of the table: "sequent_backend.phone_blacklist" */
@@ -2061,6 +2083,12 @@ export type Mutation_Root = {
   update_sequent_backend_trustee_by_pk?: Maybe<Sequent_Backend_Trustee>;
   /** update multiples rows of table: "sequent_backend.trustee" */
   update_sequent_backend_trustee_many?: Maybe<Array<Maybe<Sequent_Backend_Trustee_Mutation_Response>>>;
+  /** update data of the table: "sequent_backend.voter_event_outbox" */
+  update_sequent_backend_voter_event_outbox?: Maybe<Sequent_Backend_Voter_Event_Outbox_Mutation_Response>;
+  /** update single row of the table: "sequent_backend.voter_event_outbox" */
+  update_sequent_backend_voter_event_outbox_by_pk?: Maybe<Sequent_Backend_Voter_Event_Outbox>;
+  /** update multiples rows of table: "sequent_backend.voter_event_outbox" */
+  update_sequent_backend_voter_event_outbox_many?: Maybe<Array<Maybe<Sequent_Backend_Voter_Event_Outbox_Mutation_Response>>>;
   update_tally_ceremony?: Maybe<StartTallyOutput>;
   upload_signature?: Maybe<OptionalId>;
   upsert_area?: Maybe<UpsertAreaOutput>;
@@ -2520,6 +2548,18 @@ export type Mutation_RootDelete_Sequent_Backend_Notification_By_PkArgs = {
 
 
 /** mutation root */
+export type Mutation_RootDelete_Sequent_Backend_Notification_OutboxArgs = {
+  where: Sequent_Backend_Notification_Outbox_Bool_Exp;
+};
+
+
+/** mutation root */
+export type Mutation_RootDelete_Sequent_Backend_Notification_Outbox_By_PkArgs = {
+  id: Scalars['uuid']['input'];
+};
+
+
+/** mutation root */
 export type Mutation_RootDelete_Sequent_Backend_Phone_BlacklistArgs = {
   where: Sequent_Backend_Phone_Blacklist_Bool_Exp;
 };
@@ -2851,6 +2891,18 @@ export type Mutation_RootDelete_Sequent_Backend_TrusteeArgs = {
 
 /** mutation root */
 export type Mutation_RootDelete_Sequent_Backend_Trustee_By_PkArgs = {
+  id: Scalars['uuid']['input'];
+};
+
+
+/** mutation root */
+export type Mutation_RootDelete_Sequent_Backend_Voter_Event_OutboxArgs = {
+  where: Sequent_Backend_Voter_Event_Outbox_Bool_Exp;
+};
+
+
+/** mutation root */
+export type Mutation_RootDelete_Sequent_Backend_Voter_Event_Outbox_By_PkArgs = {
   id: Scalars['uuid']['input'];
 };
 
@@ -3463,6 +3515,20 @@ export type Mutation_RootInsert_Sequent_Backend_Notification_OneArgs = {
 
 
 /** mutation root */
+export type Mutation_RootInsert_Sequent_Backend_Notification_OutboxArgs = {
+  objects: Array<Sequent_Backend_Notification_Outbox_Insert_Input>;
+  on_conflict?: InputMaybe<Sequent_Backend_Notification_Outbox_On_Conflict>;
+};
+
+
+/** mutation root */
+export type Mutation_RootInsert_Sequent_Backend_Notification_Outbox_OneArgs = {
+  object: Sequent_Backend_Notification_Outbox_Insert_Input;
+  on_conflict?: InputMaybe<Sequent_Backend_Notification_Outbox_On_Conflict>;
+};
+
+
+/** mutation root */
 export type Mutation_RootInsert_Sequent_Backend_Phone_BlacklistArgs = {
   objects: Array<Sequent_Backend_Phone_Blacklist_Insert_Input>;
   on_conflict?: InputMaybe<Sequent_Backend_Phone_Blacklist_On_Conflict>;
@@ -3809,6 +3875,20 @@ export type Mutation_RootInsert_Sequent_Backend_TrusteeArgs = {
 export type Mutation_RootInsert_Sequent_Backend_Trustee_OneArgs = {
   object: Sequent_Backend_Trustee_Insert_Input;
   on_conflict?: InputMaybe<Sequent_Backend_Trustee_On_Conflict>;
+};
+
+
+/** mutation root */
+export type Mutation_RootInsert_Sequent_Backend_Voter_Event_OutboxArgs = {
+  objects: Array<Sequent_Backend_Voter_Event_Outbox_Insert_Input>;
+  on_conflict?: InputMaybe<Sequent_Backend_Voter_Event_Outbox_On_Conflict>;
+};
+
+
+/** mutation root */
+export type Mutation_RootInsert_Sequent_Backend_Voter_Event_Outbox_OneArgs = {
+  object: Sequent_Backend_Voter_Event_Outbox_Insert_Input;
+  on_conflict?: InputMaybe<Sequent_Backend_Voter_Event_Outbox_On_Conflict>;
 };
 
 
@@ -4560,6 +4640,38 @@ export type Mutation_RootUpdate_Sequent_Backend_Notification_By_PkArgs = {
 /** mutation root */
 export type Mutation_RootUpdate_Sequent_Backend_Notification_ManyArgs = {
   updates: Array<Sequent_Backend_Notification_Updates>;
+};
+
+
+/** mutation root */
+export type Mutation_RootUpdate_Sequent_Backend_Notification_OutboxArgs = {
+  _append?: InputMaybe<Sequent_Backend_Notification_Outbox_Append_Input>;
+  _delete_at_path?: InputMaybe<Sequent_Backend_Notification_Outbox_Delete_At_Path_Input>;
+  _delete_elem?: InputMaybe<Sequent_Backend_Notification_Outbox_Delete_Elem_Input>;
+  _delete_key?: InputMaybe<Sequent_Backend_Notification_Outbox_Delete_Key_Input>;
+  _inc?: InputMaybe<Sequent_Backend_Notification_Outbox_Inc_Input>;
+  _prepend?: InputMaybe<Sequent_Backend_Notification_Outbox_Prepend_Input>;
+  _set?: InputMaybe<Sequent_Backend_Notification_Outbox_Set_Input>;
+  where: Sequent_Backend_Notification_Outbox_Bool_Exp;
+};
+
+
+/** mutation root */
+export type Mutation_RootUpdate_Sequent_Backend_Notification_Outbox_By_PkArgs = {
+  _append?: InputMaybe<Sequent_Backend_Notification_Outbox_Append_Input>;
+  _delete_at_path?: InputMaybe<Sequent_Backend_Notification_Outbox_Delete_At_Path_Input>;
+  _delete_elem?: InputMaybe<Sequent_Backend_Notification_Outbox_Delete_Elem_Input>;
+  _delete_key?: InputMaybe<Sequent_Backend_Notification_Outbox_Delete_Key_Input>;
+  _inc?: InputMaybe<Sequent_Backend_Notification_Outbox_Inc_Input>;
+  _prepend?: InputMaybe<Sequent_Backend_Notification_Outbox_Prepend_Input>;
+  _set?: InputMaybe<Sequent_Backend_Notification_Outbox_Set_Input>;
+  pk_columns: Sequent_Backend_Notification_Outbox_Pk_Columns_Input;
+};
+
+
+/** mutation root */
+export type Mutation_RootUpdate_Sequent_Backend_Notification_Outbox_ManyArgs = {
+  updates: Array<Sequent_Backend_Notification_Outbox_Updates>;
 };
 
 
@@ -5330,6 +5442,26 @@ export type Mutation_RootUpdate_Sequent_Backend_Trustee_ManyArgs = {
 
 
 /** mutation root */
+export type Mutation_RootUpdate_Sequent_Backend_Voter_Event_OutboxArgs = {
+  _set?: InputMaybe<Sequent_Backend_Voter_Event_Outbox_Set_Input>;
+  where: Sequent_Backend_Voter_Event_Outbox_Bool_Exp;
+};
+
+
+/** mutation root */
+export type Mutation_RootUpdate_Sequent_Backend_Voter_Event_Outbox_By_PkArgs = {
+  _set?: InputMaybe<Sequent_Backend_Voter_Event_Outbox_Set_Input>;
+  pk_columns: Sequent_Backend_Voter_Event_Outbox_Pk_Columns_Input;
+};
+
+
+/** mutation root */
+export type Mutation_RootUpdate_Sequent_Backend_Voter_Event_Outbox_ManyArgs = {
+  updates: Array<Sequent_Backend_Voter_Event_Outbox_Updates>;
+};
+
+
+/** mutation root */
 export type Mutation_RootUpdate_Tally_CeremonyArgs = {
   election_event_id: Scalars['uuid']['input'];
   status: Scalars['String']['input'];
@@ -5549,6 +5681,12 @@ export type Query_Root = {
   sequent_backend_notification_aggregate: Sequent_Backend_Notification_Aggregate;
   /** fetch data from the table: "sequent_backend.notification" using primary key columns */
   sequent_backend_notification_by_pk?: Maybe<Sequent_Backend_Notification>;
+  /** fetch data from the table: "sequent_backend.notification_outbox" */
+  sequent_backend_notification_outbox: Array<Sequent_Backend_Notification_Outbox>;
+  /** fetch aggregated fields from the table: "sequent_backend.notification_outbox" */
+  sequent_backend_notification_outbox_aggregate: Sequent_Backend_Notification_Outbox_Aggregate;
+  /** fetch data from the table: "sequent_backend.notification_outbox" using primary key columns */
+  sequent_backend_notification_outbox_by_pk?: Maybe<Sequent_Backend_Notification_Outbox>;
   /** fetch data from the table: "sequent_backend.phone_blacklist" */
   sequent_backend_phone_blacklist: Array<Sequent_Backend_Phone_Blacklist>;
   /** fetch aggregated fields from the table: "sequent_backend.phone_blacklist" */
@@ -5699,6 +5837,12 @@ export type Query_Root = {
   sequent_backend_trustee_aggregate: Sequent_Backend_Trustee_Aggregate;
   /** fetch data from the table: "sequent_backend.trustee" using primary key columns */
   sequent_backend_trustee_by_pk?: Maybe<Sequent_Backend_Trustee>;
+  /** fetch data from the table: "sequent_backend.voter_event_outbox" */
+  sequent_backend_voter_event_outbox: Array<Sequent_Backend_Voter_Event_Outbox>;
+  /** fetch aggregated fields from the table: "sequent_backend.voter_event_outbox" */
+  sequent_backend_voter_event_outbox_aggregate: Sequent_Backend_Voter_Event_Outbox_Aggregate;
+  /** fetch data from the table: "sequent_backend.voter_event_outbox" using primary key columns */
+  sequent_backend_voter_event_outbox_by_pk?: Maybe<Sequent_Backend_Voter_Event_Outbox>;
 };
 
 
@@ -6302,6 +6446,29 @@ export type Query_RootSequent_Backend_Notification_AggregateArgs = {
 
 
 export type Query_RootSequent_Backend_Notification_By_PkArgs = {
+  id: Scalars['uuid']['input'];
+};
+
+
+export type Query_RootSequent_Backend_Notification_OutboxArgs = {
+  distinct_on?: InputMaybe<Array<Sequent_Backend_Notification_Outbox_Select_Column>>;
+  limit?: InputMaybe<Scalars['Int']['input']>;
+  offset?: InputMaybe<Scalars['Int']['input']>;
+  order_by?: InputMaybe<Array<Sequent_Backend_Notification_Outbox_Order_By>>;
+  where?: InputMaybe<Sequent_Backend_Notification_Outbox_Bool_Exp>;
+};
+
+
+export type Query_RootSequent_Backend_Notification_Outbox_AggregateArgs = {
+  distinct_on?: InputMaybe<Array<Sequent_Backend_Notification_Outbox_Select_Column>>;
+  limit?: InputMaybe<Scalars['Int']['input']>;
+  offset?: InputMaybe<Scalars['Int']['input']>;
+  order_by?: InputMaybe<Array<Sequent_Backend_Notification_Outbox_Order_By>>;
+  where?: InputMaybe<Sequent_Backend_Notification_Outbox_Bool_Exp>;
+};
+
+
+export type Query_RootSequent_Backend_Notification_Outbox_By_PkArgs = {
   id: Scalars['uuid']['input'];
 };
 
@@ -6913,6 +7080,29 @@ export type Query_RootSequent_Backend_Trustee_AggregateArgs = {
 
 
 export type Query_RootSequent_Backend_Trustee_By_PkArgs = {
+  id: Scalars['uuid']['input'];
+};
+
+
+export type Query_RootSequent_Backend_Voter_Event_OutboxArgs = {
+  distinct_on?: InputMaybe<Array<Sequent_Backend_Voter_Event_Outbox_Select_Column>>;
+  limit?: InputMaybe<Scalars['Int']['input']>;
+  offset?: InputMaybe<Scalars['Int']['input']>;
+  order_by?: InputMaybe<Array<Sequent_Backend_Voter_Event_Outbox_Order_By>>;
+  where?: InputMaybe<Sequent_Backend_Voter_Event_Outbox_Bool_Exp>;
+};
+
+
+export type Query_RootSequent_Backend_Voter_Event_Outbox_AggregateArgs = {
+  distinct_on?: InputMaybe<Array<Sequent_Backend_Voter_Event_Outbox_Select_Column>>;
+  limit?: InputMaybe<Scalars['Int']['input']>;
+  offset?: InputMaybe<Scalars['Int']['input']>;
+  order_by?: InputMaybe<Array<Sequent_Backend_Voter_Event_Outbox_Order_By>>;
+  where?: InputMaybe<Sequent_Backend_Voter_Event_Outbox_Bool_Exp>;
+};
+
+
+export type Query_RootSequent_Backend_Voter_Event_Outbox_By_PkArgs = {
   id: Scalars['uuid']['input'];
 };
 
@@ -13714,6 +13904,409 @@ export type Sequent_Backend_Notification_Order_By = {
   tenant_id?: InputMaybe<Order_By>;
   type?: InputMaybe<Order_By>;
   updated_at?: InputMaybe<Order_By>;
+};
+
+/** columns and relationships of "sequent_backend.notification_outbox" */
+export type Sequent_Backend_Notification_Outbox = {
+  __typename?: 'sequent_backend_notification_outbox';
+  attempts: Scalars['Int']['output'];
+  created_at: Scalars['timestamptz']['output'];
+  delivered_at?: Maybe<Scalars['timestamptz']['output']>;
+  election_event_id: Scalars['uuid']['output'];
+  event: Scalars['jsonb']['output'];
+  expires_at: Scalars['timestamptz']['output'];
+  id: Scalars['uuid']['output'];
+  key: Scalars['String']['output'];
+  last_code?: Maybe<Scalars['String']['output']>;
+  last_error?: Maybe<Scalars['String']['output']>;
+  last_http_status?: Maybe<Scalars['Int']['output']>;
+  next_attempt_at: Scalars['timestamptz']['output'];
+  plugin: Scalars['String']['output'];
+  status: Scalars['String']['output'];
+  tenant_id: Scalars['uuid']['output'];
+};
+
+
+/** columns and relationships of "sequent_backend.notification_outbox" */
+export type Sequent_Backend_Notification_OutboxEventArgs = {
+  path?: InputMaybe<Scalars['String']['input']>;
+};
+
+/** aggregated selection of "sequent_backend.notification_outbox" */
+export type Sequent_Backend_Notification_Outbox_Aggregate = {
+  __typename?: 'sequent_backend_notification_outbox_aggregate';
+  aggregate?: Maybe<Sequent_Backend_Notification_Outbox_Aggregate_Fields>;
+  nodes: Array<Sequent_Backend_Notification_Outbox>;
+};
+
+/** aggregate fields of "sequent_backend.notification_outbox" */
+export type Sequent_Backend_Notification_Outbox_Aggregate_Fields = {
+  __typename?: 'sequent_backend_notification_outbox_aggregate_fields';
+  avg?: Maybe<Sequent_Backend_Notification_Outbox_Avg_Fields>;
+  count: Scalars['Int']['output'];
+  max?: Maybe<Sequent_Backend_Notification_Outbox_Max_Fields>;
+  min?: Maybe<Sequent_Backend_Notification_Outbox_Min_Fields>;
+  stddev?: Maybe<Sequent_Backend_Notification_Outbox_Stddev_Fields>;
+  stddev_pop?: Maybe<Sequent_Backend_Notification_Outbox_Stddev_Pop_Fields>;
+  stddev_samp?: Maybe<Sequent_Backend_Notification_Outbox_Stddev_Samp_Fields>;
+  sum?: Maybe<Sequent_Backend_Notification_Outbox_Sum_Fields>;
+  var_pop?: Maybe<Sequent_Backend_Notification_Outbox_Var_Pop_Fields>;
+  var_samp?: Maybe<Sequent_Backend_Notification_Outbox_Var_Samp_Fields>;
+  variance?: Maybe<Sequent_Backend_Notification_Outbox_Variance_Fields>;
+};
+
+
+/** aggregate fields of "sequent_backend.notification_outbox" */
+export type Sequent_Backend_Notification_Outbox_Aggregate_FieldsCountArgs = {
+  columns?: InputMaybe<Array<Sequent_Backend_Notification_Outbox_Select_Column>>;
+  distinct?: InputMaybe<Scalars['Boolean']['input']>;
+};
+
+/** append existing jsonb value of filtered columns with new jsonb value */
+export type Sequent_Backend_Notification_Outbox_Append_Input = {
+  event?: InputMaybe<Scalars['jsonb']['input']>;
+};
+
+/** aggregate avg on columns */
+export type Sequent_Backend_Notification_Outbox_Avg_Fields = {
+  __typename?: 'sequent_backend_notification_outbox_avg_fields';
+  attempts?: Maybe<Scalars['Float']['output']>;
+  last_http_status?: Maybe<Scalars['Float']['output']>;
+};
+
+/** Boolean expression to filter rows from the table "sequent_backend.notification_outbox". All fields are combined with a logical 'AND'. */
+export type Sequent_Backend_Notification_Outbox_Bool_Exp = {
+  _and?: InputMaybe<Array<Sequent_Backend_Notification_Outbox_Bool_Exp>>;
+  _not?: InputMaybe<Sequent_Backend_Notification_Outbox_Bool_Exp>;
+  _or?: InputMaybe<Array<Sequent_Backend_Notification_Outbox_Bool_Exp>>;
+  attempts?: InputMaybe<Int_Comparison_Exp>;
+  created_at?: InputMaybe<Timestamptz_Comparison_Exp>;
+  delivered_at?: InputMaybe<Timestamptz_Comparison_Exp>;
+  election_event_id?: InputMaybe<Uuid_Comparison_Exp>;
+  event?: InputMaybe<Jsonb_Comparison_Exp>;
+  expires_at?: InputMaybe<Timestamptz_Comparison_Exp>;
+  id?: InputMaybe<Uuid_Comparison_Exp>;
+  key?: InputMaybe<String_Comparison_Exp>;
+  last_code?: InputMaybe<String_Comparison_Exp>;
+  last_error?: InputMaybe<String_Comparison_Exp>;
+  last_http_status?: InputMaybe<Int_Comparison_Exp>;
+  next_attempt_at?: InputMaybe<Timestamptz_Comparison_Exp>;
+  plugin?: InputMaybe<String_Comparison_Exp>;
+  status?: InputMaybe<String_Comparison_Exp>;
+  tenant_id?: InputMaybe<Uuid_Comparison_Exp>;
+};
+
+/** unique or primary key constraints on table "sequent_backend.notification_outbox" */
+export enum Sequent_Backend_Notification_Outbox_Constraint {
+  /** unique or primary key constraint on columns "key", "plugin", "election_event_id" */
+  NotificationOutboxKey = 'notification_outbox_key',
+  /** unique or primary key constraint on columns "id" */
+  NotificationOutboxPkey = 'notification_outbox_pkey'
+}
+
+/** delete the field or element with specified path (for JSON arrays, negative integers count from the end) */
+export type Sequent_Backend_Notification_Outbox_Delete_At_Path_Input = {
+  event?: InputMaybe<Array<Scalars['String']['input']>>;
+};
+
+/** delete the array element with specified index (negative integers count from the end). throws an error if top level container is not an array */
+export type Sequent_Backend_Notification_Outbox_Delete_Elem_Input = {
+  event?: InputMaybe<Scalars['Int']['input']>;
+};
+
+/** delete key/value pair or string element. key/value pairs are matched based on their key value */
+export type Sequent_Backend_Notification_Outbox_Delete_Key_Input = {
+  event?: InputMaybe<Scalars['String']['input']>;
+};
+
+/** input type for incrementing numeric columns in table "sequent_backend.notification_outbox" */
+export type Sequent_Backend_Notification_Outbox_Inc_Input = {
+  attempts?: InputMaybe<Scalars['Int']['input']>;
+  last_http_status?: InputMaybe<Scalars['Int']['input']>;
+};
+
+/** input type for inserting data into table "sequent_backend.notification_outbox" */
+export type Sequent_Backend_Notification_Outbox_Insert_Input = {
+  attempts?: InputMaybe<Scalars['Int']['input']>;
+  created_at?: InputMaybe<Scalars['timestamptz']['input']>;
+  delivered_at?: InputMaybe<Scalars['timestamptz']['input']>;
+  election_event_id?: InputMaybe<Scalars['uuid']['input']>;
+  event?: InputMaybe<Scalars['jsonb']['input']>;
+  expires_at?: InputMaybe<Scalars['timestamptz']['input']>;
+  id?: InputMaybe<Scalars['uuid']['input']>;
+  key?: InputMaybe<Scalars['String']['input']>;
+  last_code?: InputMaybe<Scalars['String']['input']>;
+  last_error?: InputMaybe<Scalars['String']['input']>;
+  last_http_status?: InputMaybe<Scalars['Int']['input']>;
+  next_attempt_at?: InputMaybe<Scalars['timestamptz']['input']>;
+  plugin?: InputMaybe<Scalars['String']['input']>;
+  status?: InputMaybe<Scalars['String']['input']>;
+  tenant_id?: InputMaybe<Scalars['uuid']['input']>;
+};
+
+/** aggregate max on columns */
+export type Sequent_Backend_Notification_Outbox_Max_Fields = {
+  __typename?: 'sequent_backend_notification_outbox_max_fields';
+  attempts?: Maybe<Scalars['Int']['output']>;
+  created_at?: Maybe<Scalars['timestamptz']['output']>;
+  delivered_at?: Maybe<Scalars['timestamptz']['output']>;
+  election_event_id?: Maybe<Scalars['uuid']['output']>;
+  expires_at?: Maybe<Scalars['timestamptz']['output']>;
+  id?: Maybe<Scalars['uuid']['output']>;
+  key?: Maybe<Scalars['String']['output']>;
+  last_code?: Maybe<Scalars['String']['output']>;
+  last_error?: Maybe<Scalars['String']['output']>;
+  last_http_status?: Maybe<Scalars['Int']['output']>;
+  next_attempt_at?: Maybe<Scalars['timestamptz']['output']>;
+  plugin?: Maybe<Scalars['String']['output']>;
+  status?: Maybe<Scalars['String']['output']>;
+  tenant_id?: Maybe<Scalars['uuid']['output']>;
+};
+
+/** aggregate min on columns */
+export type Sequent_Backend_Notification_Outbox_Min_Fields = {
+  __typename?: 'sequent_backend_notification_outbox_min_fields';
+  attempts?: Maybe<Scalars['Int']['output']>;
+  created_at?: Maybe<Scalars['timestamptz']['output']>;
+  delivered_at?: Maybe<Scalars['timestamptz']['output']>;
+  election_event_id?: Maybe<Scalars['uuid']['output']>;
+  expires_at?: Maybe<Scalars['timestamptz']['output']>;
+  id?: Maybe<Scalars['uuid']['output']>;
+  key?: Maybe<Scalars['String']['output']>;
+  last_code?: Maybe<Scalars['String']['output']>;
+  last_error?: Maybe<Scalars['String']['output']>;
+  last_http_status?: Maybe<Scalars['Int']['output']>;
+  next_attempt_at?: Maybe<Scalars['timestamptz']['output']>;
+  plugin?: Maybe<Scalars['String']['output']>;
+  status?: Maybe<Scalars['String']['output']>;
+  tenant_id?: Maybe<Scalars['uuid']['output']>;
+};
+
+/** response of any mutation on the table "sequent_backend.notification_outbox" */
+export type Sequent_Backend_Notification_Outbox_Mutation_Response = {
+  __typename?: 'sequent_backend_notification_outbox_mutation_response';
+  /** number of rows affected by the mutation */
+  affected_rows: Scalars['Int']['output'];
+  /** data from the rows affected by the mutation */
+  returning: Array<Sequent_Backend_Notification_Outbox>;
+};
+
+/** on_conflict condition type for table "sequent_backend.notification_outbox" */
+export type Sequent_Backend_Notification_Outbox_On_Conflict = {
+  constraint: Sequent_Backend_Notification_Outbox_Constraint;
+  update_columns?: Array<Sequent_Backend_Notification_Outbox_Update_Column>;
+  where?: InputMaybe<Sequent_Backend_Notification_Outbox_Bool_Exp>;
+};
+
+/** Ordering options when selecting data from "sequent_backend.notification_outbox". */
+export type Sequent_Backend_Notification_Outbox_Order_By = {
+  attempts?: InputMaybe<Order_By>;
+  created_at?: InputMaybe<Order_By>;
+  delivered_at?: InputMaybe<Order_By>;
+  election_event_id?: InputMaybe<Order_By>;
+  event?: InputMaybe<Order_By>;
+  expires_at?: InputMaybe<Order_By>;
+  id?: InputMaybe<Order_By>;
+  key?: InputMaybe<Order_By>;
+  last_code?: InputMaybe<Order_By>;
+  last_error?: InputMaybe<Order_By>;
+  last_http_status?: InputMaybe<Order_By>;
+  next_attempt_at?: InputMaybe<Order_By>;
+  plugin?: InputMaybe<Order_By>;
+  status?: InputMaybe<Order_By>;
+  tenant_id?: InputMaybe<Order_By>;
+};
+
+/** primary key columns input for table: sequent_backend.notification_outbox */
+export type Sequent_Backend_Notification_Outbox_Pk_Columns_Input = {
+  id: Scalars['uuid']['input'];
+};
+
+/** prepend existing jsonb value of filtered columns with new jsonb value */
+export type Sequent_Backend_Notification_Outbox_Prepend_Input = {
+  event?: InputMaybe<Scalars['jsonb']['input']>;
+};
+
+/** select columns of table "sequent_backend.notification_outbox" */
+export enum Sequent_Backend_Notification_Outbox_Select_Column {
+  /** column name */
+  Attempts = 'attempts',
+  /** column name */
+  CreatedAt = 'created_at',
+  /** column name */
+  DeliveredAt = 'delivered_at',
+  /** column name */
+  ElectionEventId = 'election_event_id',
+  /** column name */
+  Event = 'event',
+  /** column name */
+  ExpiresAt = 'expires_at',
+  /** column name */
+  Id = 'id',
+  /** column name */
+  Key = 'key',
+  /** column name */
+  LastCode = 'last_code',
+  /** column name */
+  LastError = 'last_error',
+  /** column name */
+  LastHttpStatus = 'last_http_status',
+  /** column name */
+  NextAttemptAt = 'next_attempt_at',
+  /** column name */
+  Plugin = 'plugin',
+  /** column name */
+  Status = 'status',
+  /** column name */
+  TenantId = 'tenant_id'
+}
+
+/** input type for updating data in table "sequent_backend.notification_outbox" */
+export type Sequent_Backend_Notification_Outbox_Set_Input = {
+  attempts?: InputMaybe<Scalars['Int']['input']>;
+  created_at?: InputMaybe<Scalars['timestamptz']['input']>;
+  delivered_at?: InputMaybe<Scalars['timestamptz']['input']>;
+  election_event_id?: InputMaybe<Scalars['uuid']['input']>;
+  event?: InputMaybe<Scalars['jsonb']['input']>;
+  expires_at?: InputMaybe<Scalars['timestamptz']['input']>;
+  id?: InputMaybe<Scalars['uuid']['input']>;
+  key?: InputMaybe<Scalars['String']['input']>;
+  last_code?: InputMaybe<Scalars['String']['input']>;
+  last_error?: InputMaybe<Scalars['String']['input']>;
+  last_http_status?: InputMaybe<Scalars['Int']['input']>;
+  next_attempt_at?: InputMaybe<Scalars['timestamptz']['input']>;
+  plugin?: InputMaybe<Scalars['String']['input']>;
+  status?: InputMaybe<Scalars['String']['input']>;
+  tenant_id?: InputMaybe<Scalars['uuid']['input']>;
+};
+
+/** aggregate stddev on columns */
+export type Sequent_Backend_Notification_Outbox_Stddev_Fields = {
+  __typename?: 'sequent_backend_notification_outbox_stddev_fields';
+  attempts?: Maybe<Scalars['Float']['output']>;
+  last_http_status?: Maybe<Scalars['Float']['output']>;
+};
+
+/** aggregate stddev_pop on columns */
+export type Sequent_Backend_Notification_Outbox_Stddev_Pop_Fields = {
+  __typename?: 'sequent_backend_notification_outbox_stddev_pop_fields';
+  attempts?: Maybe<Scalars['Float']['output']>;
+  last_http_status?: Maybe<Scalars['Float']['output']>;
+};
+
+/** aggregate stddev_samp on columns */
+export type Sequent_Backend_Notification_Outbox_Stddev_Samp_Fields = {
+  __typename?: 'sequent_backend_notification_outbox_stddev_samp_fields';
+  attempts?: Maybe<Scalars['Float']['output']>;
+  last_http_status?: Maybe<Scalars['Float']['output']>;
+};
+
+/** Streaming cursor of the table "sequent_backend_notification_outbox" */
+export type Sequent_Backend_Notification_Outbox_Stream_Cursor_Input = {
+  /** Stream column input with initial value */
+  initial_value: Sequent_Backend_Notification_Outbox_Stream_Cursor_Value_Input;
+  /** cursor ordering */
+  ordering?: InputMaybe<Cursor_Ordering>;
+};
+
+/** Initial value of the column from where the streaming should start */
+export type Sequent_Backend_Notification_Outbox_Stream_Cursor_Value_Input = {
+  attempts?: InputMaybe<Scalars['Int']['input']>;
+  created_at?: InputMaybe<Scalars['timestamptz']['input']>;
+  delivered_at?: InputMaybe<Scalars['timestamptz']['input']>;
+  election_event_id?: InputMaybe<Scalars['uuid']['input']>;
+  event?: InputMaybe<Scalars['jsonb']['input']>;
+  expires_at?: InputMaybe<Scalars['timestamptz']['input']>;
+  id?: InputMaybe<Scalars['uuid']['input']>;
+  key?: InputMaybe<Scalars['String']['input']>;
+  last_code?: InputMaybe<Scalars['String']['input']>;
+  last_error?: InputMaybe<Scalars['String']['input']>;
+  last_http_status?: InputMaybe<Scalars['Int']['input']>;
+  next_attempt_at?: InputMaybe<Scalars['timestamptz']['input']>;
+  plugin?: InputMaybe<Scalars['String']['input']>;
+  status?: InputMaybe<Scalars['String']['input']>;
+  tenant_id?: InputMaybe<Scalars['uuid']['input']>;
+};
+
+/** aggregate sum on columns */
+export type Sequent_Backend_Notification_Outbox_Sum_Fields = {
+  __typename?: 'sequent_backend_notification_outbox_sum_fields';
+  attempts?: Maybe<Scalars['Int']['output']>;
+  last_http_status?: Maybe<Scalars['Int']['output']>;
+};
+
+/** update columns of table "sequent_backend.notification_outbox" */
+export enum Sequent_Backend_Notification_Outbox_Update_Column {
+  /** column name */
+  Attempts = 'attempts',
+  /** column name */
+  CreatedAt = 'created_at',
+  /** column name */
+  DeliveredAt = 'delivered_at',
+  /** column name */
+  ElectionEventId = 'election_event_id',
+  /** column name */
+  Event = 'event',
+  /** column name */
+  ExpiresAt = 'expires_at',
+  /** column name */
+  Id = 'id',
+  /** column name */
+  Key = 'key',
+  /** column name */
+  LastCode = 'last_code',
+  /** column name */
+  LastError = 'last_error',
+  /** column name */
+  LastHttpStatus = 'last_http_status',
+  /** column name */
+  NextAttemptAt = 'next_attempt_at',
+  /** column name */
+  Plugin = 'plugin',
+  /** column name */
+  Status = 'status',
+  /** column name */
+  TenantId = 'tenant_id'
+}
+
+export type Sequent_Backend_Notification_Outbox_Updates = {
+  /** append existing jsonb value of filtered columns with new jsonb value */
+  _append?: InputMaybe<Sequent_Backend_Notification_Outbox_Append_Input>;
+  /** delete the field or element with specified path (for JSON arrays, negative integers count from the end) */
+  _delete_at_path?: InputMaybe<Sequent_Backend_Notification_Outbox_Delete_At_Path_Input>;
+  /** delete the array element with specified index (negative integers count from the end). throws an error if top level container is not an array */
+  _delete_elem?: InputMaybe<Sequent_Backend_Notification_Outbox_Delete_Elem_Input>;
+  /** delete key/value pair or string element. key/value pairs are matched based on their key value */
+  _delete_key?: InputMaybe<Sequent_Backend_Notification_Outbox_Delete_Key_Input>;
+  /** increments the numeric columns with given value of the filtered values */
+  _inc?: InputMaybe<Sequent_Backend_Notification_Outbox_Inc_Input>;
+  /** prepend existing jsonb value of filtered columns with new jsonb value */
+  _prepend?: InputMaybe<Sequent_Backend_Notification_Outbox_Prepend_Input>;
+  /** sets the columns of the filtered rows to the given values */
+  _set?: InputMaybe<Sequent_Backend_Notification_Outbox_Set_Input>;
+  /** filter the rows which have to be updated */
+  where: Sequent_Backend_Notification_Outbox_Bool_Exp;
+};
+
+/** aggregate var_pop on columns */
+export type Sequent_Backend_Notification_Outbox_Var_Pop_Fields = {
+  __typename?: 'sequent_backend_notification_outbox_var_pop_fields';
+  attempts?: Maybe<Scalars['Float']['output']>;
+  last_http_status?: Maybe<Scalars['Float']['output']>;
+};
+
+/** aggregate var_samp on columns */
+export type Sequent_Backend_Notification_Outbox_Var_Samp_Fields = {
+  __typename?: 'sequent_backend_notification_outbox_var_samp_fields';
+  attempts?: Maybe<Scalars['Float']['output']>;
+  last_http_status?: Maybe<Scalars['Float']['output']>;
+};
+
+/** aggregate variance on columns */
+export type Sequent_Backend_Notification_Outbox_Variance_Fields = {
+  __typename?: 'sequent_backend_notification_outbox_variance_fields';
+  attempts?: Maybe<Scalars['Float']['output']>;
+  last_http_status?: Maybe<Scalars['Float']['output']>;
 };
 
 /** primary key columns input for table: sequent_backend.notification */
@@ -24186,6 +24779,212 @@ export type Sequent_Backend_Trustee_Updates = {
   where: Sequent_Backend_Trustee_Bool_Exp;
 };
 
+/** columns and relationships of "sequent_backend.voter_event_outbox" */
+export type Sequent_Backend_Voter_Event_Outbox = {
+  __typename?: 'sequent_backend_voter_event_outbox';
+  area_id: Scalars['uuid']['output'];
+  created_at: Scalars['timestamptz']['output'];
+  election_event_id: Scalars['uuid']['output'];
+  election_id: Scalars['uuid']['output'];
+  id: Scalars['uuid']['output'];
+  tenant_id: Scalars['uuid']['output'];
+  username?: Maybe<Scalars['String']['output']>;
+  voter_id: Scalars['String']['output'];
+};
+
+/** aggregated selection of "sequent_backend.voter_event_outbox" */
+export type Sequent_Backend_Voter_Event_Outbox_Aggregate = {
+  __typename?: 'sequent_backend_voter_event_outbox_aggregate';
+  aggregate?: Maybe<Sequent_Backend_Voter_Event_Outbox_Aggregate_Fields>;
+  nodes: Array<Sequent_Backend_Voter_Event_Outbox>;
+};
+
+/** aggregate fields of "sequent_backend.voter_event_outbox" */
+export type Sequent_Backend_Voter_Event_Outbox_Aggregate_Fields = {
+  __typename?: 'sequent_backend_voter_event_outbox_aggregate_fields';
+  count: Scalars['Int']['output'];
+  max?: Maybe<Sequent_Backend_Voter_Event_Outbox_Max_Fields>;
+  min?: Maybe<Sequent_Backend_Voter_Event_Outbox_Min_Fields>;
+};
+
+
+/** aggregate fields of "sequent_backend.voter_event_outbox" */
+export type Sequent_Backend_Voter_Event_Outbox_Aggregate_FieldsCountArgs = {
+  columns?: InputMaybe<Array<Sequent_Backend_Voter_Event_Outbox_Select_Column>>;
+  distinct?: InputMaybe<Scalars['Boolean']['input']>;
+};
+
+/** Boolean expression to filter rows from the table "sequent_backend.voter_event_outbox". All fields are combined with a logical 'AND'. */
+export type Sequent_Backend_Voter_Event_Outbox_Bool_Exp = {
+  _and?: InputMaybe<Array<Sequent_Backend_Voter_Event_Outbox_Bool_Exp>>;
+  _not?: InputMaybe<Sequent_Backend_Voter_Event_Outbox_Bool_Exp>;
+  _or?: InputMaybe<Array<Sequent_Backend_Voter_Event_Outbox_Bool_Exp>>;
+  area_id?: InputMaybe<Uuid_Comparison_Exp>;
+  created_at?: InputMaybe<Timestamptz_Comparison_Exp>;
+  election_event_id?: InputMaybe<Uuid_Comparison_Exp>;
+  election_id?: InputMaybe<Uuid_Comparison_Exp>;
+  id?: InputMaybe<Uuid_Comparison_Exp>;
+  tenant_id?: InputMaybe<Uuid_Comparison_Exp>;
+  username?: InputMaybe<String_Comparison_Exp>;
+  voter_id?: InputMaybe<String_Comparison_Exp>;
+};
+
+/** unique or primary key constraints on table "sequent_backend.voter_event_outbox" */
+export enum Sequent_Backend_Voter_Event_Outbox_Constraint {
+  /** unique or primary key constraint on columns "id" */
+  VoterEventOutboxPkey = 'voter_event_outbox_pkey'
+}
+
+/** input type for inserting data into table "sequent_backend.voter_event_outbox" */
+export type Sequent_Backend_Voter_Event_Outbox_Insert_Input = {
+  area_id?: InputMaybe<Scalars['uuid']['input']>;
+  created_at?: InputMaybe<Scalars['timestamptz']['input']>;
+  election_event_id?: InputMaybe<Scalars['uuid']['input']>;
+  election_id?: InputMaybe<Scalars['uuid']['input']>;
+  id?: InputMaybe<Scalars['uuid']['input']>;
+  tenant_id?: InputMaybe<Scalars['uuid']['input']>;
+  username?: InputMaybe<Scalars['String']['input']>;
+  voter_id?: InputMaybe<Scalars['String']['input']>;
+};
+
+/** aggregate max on columns */
+export type Sequent_Backend_Voter_Event_Outbox_Max_Fields = {
+  __typename?: 'sequent_backend_voter_event_outbox_max_fields';
+  area_id?: Maybe<Scalars['uuid']['output']>;
+  created_at?: Maybe<Scalars['timestamptz']['output']>;
+  election_event_id?: Maybe<Scalars['uuid']['output']>;
+  election_id?: Maybe<Scalars['uuid']['output']>;
+  id?: Maybe<Scalars['uuid']['output']>;
+  tenant_id?: Maybe<Scalars['uuid']['output']>;
+  username?: Maybe<Scalars['String']['output']>;
+  voter_id?: Maybe<Scalars['String']['output']>;
+};
+
+/** aggregate min on columns */
+export type Sequent_Backend_Voter_Event_Outbox_Min_Fields = {
+  __typename?: 'sequent_backend_voter_event_outbox_min_fields';
+  area_id?: Maybe<Scalars['uuid']['output']>;
+  created_at?: Maybe<Scalars['timestamptz']['output']>;
+  election_event_id?: Maybe<Scalars['uuid']['output']>;
+  election_id?: Maybe<Scalars['uuid']['output']>;
+  id?: Maybe<Scalars['uuid']['output']>;
+  tenant_id?: Maybe<Scalars['uuid']['output']>;
+  username?: Maybe<Scalars['String']['output']>;
+  voter_id?: Maybe<Scalars['String']['output']>;
+};
+
+/** response of any mutation on the table "sequent_backend.voter_event_outbox" */
+export type Sequent_Backend_Voter_Event_Outbox_Mutation_Response = {
+  __typename?: 'sequent_backend_voter_event_outbox_mutation_response';
+  /** number of rows affected by the mutation */
+  affected_rows: Scalars['Int']['output'];
+  /** data from the rows affected by the mutation */
+  returning: Array<Sequent_Backend_Voter_Event_Outbox>;
+};
+
+/** on_conflict condition type for table "sequent_backend.voter_event_outbox" */
+export type Sequent_Backend_Voter_Event_Outbox_On_Conflict = {
+  constraint: Sequent_Backend_Voter_Event_Outbox_Constraint;
+  update_columns?: Array<Sequent_Backend_Voter_Event_Outbox_Update_Column>;
+  where?: InputMaybe<Sequent_Backend_Voter_Event_Outbox_Bool_Exp>;
+};
+
+/** Ordering options when selecting data from "sequent_backend.voter_event_outbox". */
+export type Sequent_Backend_Voter_Event_Outbox_Order_By = {
+  area_id?: InputMaybe<Order_By>;
+  created_at?: InputMaybe<Order_By>;
+  election_event_id?: InputMaybe<Order_By>;
+  election_id?: InputMaybe<Order_By>;
+  id?: InputMaybe<Order_By>;
+  tenant_id?: InputMaybe<Order_By>;
+  username?: InputMaybe<Order_By>;
+  voter_id?: InputMaybe<Order_By>;
+};
+
+/** primary key columns input for table: sequent_backend.voter_event_outbox */
+export type Sequent_Backend_Voter_Event_Outbox_Pk_Columns_Input = {
+  id: Scalars['uuid']['input'];
+};
+
+/** select columns of table "sequent_backend.voter_event_outbox" */
+export enum Sequent_Backend_Voter_Event_Outbox_Select_Column {
+  /** column name */
+  AreaId = 'area_id',
+  /** column name */
+  CreatedAt = 'created_at',
+  /** column name */
+  ElectionEventId = 'election_event_id',
+  /** column name */
+  ElectionId = 'election_id',
+  /** column name */
+  Id = 'id',
+  /** column name */
+  TenantId = 'tenant_id',
+  /** column name */
+  Username = 'username',
+  /** column name */
+  VoterId = 'voter_id'
+}
+
+/** input type for updating data in table "sequent_backend.voter_event_outbox" */
+export type Sequent_Backend_Voter_Event_Outbox_Set_Input = {
+  area_id?: InputMaybe<Scalars['uuid']['input']>;
+  created_at?: InputMaybe<Scalars['timestamptz']['input']>;
+  election_event_id?: InputMaybe<Scalars['uuid']['input']>;
+  election_id?: InputMaybe<Scalars['uuid']['input']>;
+  id?: InputMaybe<Scalars['uuid']['input']>;
+  tenant_id?: InputMaybe<Scalars['uuid']['input']>;
+  username?: InputMaybe<Scalars['String']['input']>;
+  voter_id?: InputMaybe<Scalars['String']['input']>;
+};
+
+/** Streaming cursor of the table "sequent_backend_voter_event_outbox" */
+export type Sequent_Backend_Voter_Event_Outbox_Stream_Cursor_Input = {
+  /** Stream column input with initial value */
+  initial_value: Sequent_Backend_Voter_Event_Outbox_Stream_Cursor_Value_Input;
+  /** cursor ordering */
+  ordering?: InputMaybe<Cursor_Ordering>;
+};
+
+/** Initial value of the column from where the streaming should start */
+export type Sequent_Backend_Voter_Event_Outbox_Stream_Cursor_Value_Input = {
+  area_id?: InputMaybe<Scalars['uuid']['input']>;
+  created_at?: InputMaybe<Scalars['timestamptz']['input']>;
+  election_event_id?: InputMaybe<Scalars['uuid']['input']>;
+  election_id?: InputMaybe<Scalars['uuid']['input']>;
+  id?: InputMaybe<Scalars['uuid']['input']>;
+  tenant_id?: InputMaybe<Scalars['uuid']['input']>;
+  username?: InputMaybe<Scalars['String']['input']>;
+  voter_id?: InputMaybe<Scalars['String']['input']>;
+};
+
+/** update columns of table "sequent_backend.voter_event_outbox" */
+export enum Sequent_Backend_Voter_Event_Outbox_Update_Column {
+  /** column name */
+  AreaId = 'area_id',
+  /** column name */
+  CreatedAt = 'created_at',
+  /** column name */
+  ElectionEventId = 'election_event_id',
+  /** column name */
+  ElectionId = 'election_id',
+  /** column name */
+  Id = 'id',
+  /** column name */
+  TenantId = 'tenant_id',
+  /** column name */
+  Username = 'username',
+  /** column name */
+  VoterId = 'voter_id'
+}
+
+export type Sequent_Backend_Voter_Event_Outbox_Updates = {
+  /** sets the columns of the filtered rows to the given values */
+  _set?: InputMaybe<Sequent_Backend_Voter_Event_Outbox_Set_Input>;
+  /** filter the rows which have to be updated */
+  where: Sequent_Backend_Voter_Event_Outbox_Bool_Exp;
+};
+
 export type Subscription_Root = {
   __typename?: 'subscription_root';
   /** fetch data from the table: "sequent_backend.applications" */
@@ -24338,6 +25137,14 @@ export type Subscription_Root = {
   sequent_backend_notification_aggregate: Sequent_Backend_Notification_Aggregate;
   /** fetch data from the table: "sequent_backend.notification" using primary key columns */
   sequent_backend_notification_by_pk?: Maybe<Sequent_Backend_Notification>;
+  /** fetch data from the table: "sequent_backend.notification_outbox" */
+  sequent_backend_notification_outbox: Array<Sequent_Backend_Notification_Outbox>;
+  /** fetch aggregated fields from the table: "sequent_backend.notification_outbox" */
+  sequent_backend_notification_outbox_aggregate: Sequent_Backend_Notification_Outbox_Aggregate;
+  /** fetch data from the table: "sequent_backend.notification_outbox" using primary key columns */
+  sequent_backend_notification_outbox_by_pk?: Maybe<Sequent_Backend_Notification_Outbox>;
+  /** fetch data from the table in a streaming manner: "sequent_backend.notification_outbox" */
+  sequent_backend_notification_outbox_stream: Array<Sequent_Backend_Notification_Outbox>;
   /** fetch data from the table in a streaming manner: "sequent_backend.notification" */
   sequent_backend_notification_stream: Array<Sequent_Backend_Notification>;
   /** fetch data from the table: "sequent_backend.phone_blacklist" */
@@ -24540,6 +25347,14 @@ export type Subscription_Root = {
   sequent_backend_trustee_by_pk?: Maybe<Sequent_Backend_Trustee>;
   /** fetch data from the table in a streaming manner: "sequent_backend.trustee" */
   sequent_backend_trustee_stream: Array<Sequent_Backend_Trustee>;
+  /** fetch data from the table: "sequent_backend.voter_event_outbox" */
+  sequent_backend_voter_event_outbox: Array<Sequent_Backend_Voter_Event_Outbox>;
+  /** fetch aggregated fields from the table: "sequent_backend.voter_event_outbox" */
+  sequent_backend_voter_event_outbox_aggregate: Sequent_Backend_Voter_Event_Outbox_Aggregate;
+  /** fetch data from the table: "sequent_backend.voter_event_outbox" using primary key columns */
+  sequent_backend_voter_event_outbox_by_pk?: Maybe<Sequent_Backend_Voter_Event_Outbox>;
+  /** fetch data from the table in a streaming manner: "sequent_backend.voter_event_outbox" */
+  sequent_backend_voter_event_outbox_stream: Array<Sequent_Backend_Voter_Event_Outbox>;
 };
 
 
@@ -25122,6 +25937,36 @@ export type Subscription_RootSequent_Backend_Notification_AggregateArgs = {
 
 export type Subscription_RootSequent_Backend_Notification_By_PkArgs = {
   id: Scalars['uuid']['input'];
+};
+
+
+export type Subscription_RootSequent_Backend_Notification_OutboxArgs = {
+  distinct_on?: InputMaybe<Array<Sequent_Backend_Notification_Outbox_Select_Column>>;
+  limit?: InputMaybe<Scalars['Int']['input']>;
+  offset?: InputMaybe<Scalars['Int']['input']>;
+  order_by?: InputMaybe<Array<Sequent_Backend_Notification_Outbox_Order_By>>;
+  where?: InputMaybe<Sequent_Backend_Notification_Outbox_Bool_Exp>;
+};
+
+
+export type Subscription_RootSequent_Backend_Notification_Outbox_AggregateArgs = {
+  distinct_on?: InputMaybe<Array<Sequent_Backend_Notification_Outbox_Select_Column>>;
+  limit?: InputMaybe<Scalars['Int']['input']>;
+  offset?: InputMaybe<Scalars['Int']['input']>;
+  order_by?: InputMaybe<Array<Sequent_Backend_Notification_Outbox_Order_By>>;
+  where?: InputMaybe<Sequent_Backend_Notification_Outbox_Bool_Exp>;
+};
+
+
+export type Subscription_RootSequent_Backend_Notification_Outbox_By_PkArgs = {
+  id: Scalars['uuid']['input'];
+};
+
+
+export type Subscription_RootSequent_Backend_Notification_Outbox_StreamArgs = {
+  batch_size: Scalars['Int']['input'];
+  cursor: Array<InputMaybe<Sequent_Backend_Notification_Outbox_Stream_Cursor_Input>>;
+  where?: InputMaybe<Sequent_Backend_Notification_Outbox_Bool_Exp>;
 };
 
 
@@ -25915,6 +26760,36 @@ export type Subscription_RootSequent_Backend_Trustee_StreamArgs = {
   batch_size: Scalars['Int']['input'];
   cursor: Array<InputMaybe<Sequent_Backend_Trustee_Stream_Cursor_Input>>;
   where?: InputMaybe<Sequent_Backend_Trustee_Bool_Exp>;
+};
+
+
+export type Subscription_RootSequent_Backend_Voter_Event_OutboxArgs = {
+  distinct_on?: InputMaybe<Array<Sequent_Backend_Voter_Event_Outbox_Select_Column>>;
+  limit?: InputMaybe<Scalars['Int']['input']>;
+  offset?: InputMaybe<Scalars['Int']['input']>;
+  order_by?: InputMaybe<Array<Sequent_Backend_Voter_Event_Outbox_Order_By>>;
+  where?: InputMaybe<Sequent_Backend_Voter_Event_Outbox_Bool_Exp>;
+};
+
+
+export type Subscription_RootSequent_Backend_Voter_Event_Outbox_AggregateArgs = {
+  distinct_on?: InputMaybe<Array<Sequent_Backend_Voter_Event_Outbox_Select_Column>>;
+  limit?: InputMaybe<Scalars['Int']['input']>;
+  offset?: InputMaybe<Scalars['Int']['input']>;
+  order_by?: InputMaybe<Array<Sequent_Backend_Voter_Event_Outbox_Order_By>>;
+  where?: InputMaybe<Sequent_Backend_Voter_Event_Outbox_Bool_Exp>;
+};
+
+
+export type Subscription_RootSequent_Backend_Voter_Event_Outbox_By_PkArgs = {
+  id: Scalars['uuid']['input'];
+};
+
+
+export type Subscription_RootSequent_Backend_Voter_Event_Outbox_StreamArgs = {
+  batch_size: Scalars['Int']['input'];
+  cursor: Array<InputMaybe<Sequent_Backend_Voter_Event_Outbox_Stream_Cursor_Input>>;
+  where?: InputMaybe<Sequent_Backend_Voter_Event_Outbox_Bool_Exp>;
 };
 
 export type TaskOutput = {
