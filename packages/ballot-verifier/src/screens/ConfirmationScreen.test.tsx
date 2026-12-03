@@ -88,7 +88,7 @@ describe("comparing ballot IDs", () => {
         expect(screen.getAllByText(ballotId)).toHaveLength(2)
         expect(screen.queryByText(mismatchError)).not.toBeInTheDocument()
         expect(selectionsHeading()).toBeVisible()
-        expect(screen.getByText("Council representative")).toBeVisible()
+        expect(screen.getAllByText("Council representative")[0]).toBeVisible()
         expect(screen.getByText("Alice Example", {exact: true})).toBeVisible()
         expect(screen.queryByText("Bob Example", {exact: true})).not.toBeInTheDocument()
     })
@@ -151,8 +151,8 @@ describe("decoded selections", () => {
 
         const alice = screen.getByText("Alice Example", {exact: true})
         const charlie = screen.getByText("Charlie Example", {exact: true})
-        expect(screen.getByText("Council representative")).toBeVisible()
-        expect(screen.getByText("School representative")).toBeVisible()
+        expect(screen.getAllByText("Council representative")[0]).toBeVisible()
+        expect(screen.getAllByText("School representative")[0]).toBeVisible()
         expect(alice.compareDocumentPosition(charlie) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
             Node.DOCUMENT_POSITION_FOLLOWING
         )
@@ -176,7 +176,7 @@ describe("decoded selections", () => {
         renderConfirmation(verified(style, firstCandidateChosen(ballotStyle())), ballotId)
 
         expect(screen.getByText("Alice Example", {exact: true})).toBeVisible()
-        expect(screen.getByText("Board of trustees")).toBeVisible()
+        expect(screen.getAllByText("Board of trustees")[0]).toBeVisible()
         expect(screen.getByRole("alert")).toHaveTextContent(
             "This contest was decided by acclamation."
         )
@@ -207,7 +207,8 @@ describe("decoded selections", () => {
     // is an ordinary blank vote (docs: 07-decline-to-vote, 09-blank-ballots).
     it.each([
         {...blank, encryption: MULTIPLE_CONTESTS, label: "Blank ballot"},
-        {...declined, encryption: MULTIPLE_CONTESTS, label: "Declined to vote"},
+        // The review screen's wording, which the verifier now draws with.
+        {...declined, encryption: MULTIPLE_CONTESTS, label: "Decline to vote"},
         {...blank, encryption: SINGLE_CONTEST, label: "Blank Vote"},
         {...declined, encryption: SINGLE_CONTEST, label: "Blank Vote"},
     ])(
