@@ -3437,7 +3437,7 @@ const englishTranslation = {
                 BALLOT_RECEIPT: "Ballot Receipt",
                 ELECTORAL_RESULTS: "Electoral Results",
                 MANUAL_VERIFICATION: "Manual Verification",
-                PARTICIPATION_REPORT: "Participation Report",
+                PARTICIPATION_REPORT: "Statistical Report (Participation)",
                 OV_WHO_VOTED: "List of Voters who Actually Voted",
                 STATISTICAL_REPORT: "Statistical Report",
                 OVCS_EVENTS: "Overseas Voting Monitoring - OVCS Events",
@@ -4826,7 +4826,7 @@ const englishTranslation = {
                 BALLOT_RECEIPT: "Ballot Receipt",
                 ACTIVITY_LOGS: "Activity Logs",
                 MANUAL_VERIFICATION: "Manual Verification",
-                PARTICIPATION_REPORT: "Participation Report",
+                PARTICIPATION_REPORT: "Statistical Report (Participation)",
                 OV_WHO_VOTED: "List of Voters who Actually Voted",
             },
             method: {
