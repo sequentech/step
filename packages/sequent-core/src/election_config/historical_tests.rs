@@ -8391,3 +8391,69 @@ fn an_official_voter_of_a_multi_post_area_keeps_its_restriction() {
     assert_eq!(voters[1].get("authorized-election-ids"), None);
     assert_eq!(summary.multi_post_restricted_voters, 1);
 }
+/// The fixture workbook with extra tabs, each a `field`/`value` preview sheet.
+fn with_extra_tabs(xlsx: &[u8], tabs: &[&str]) -> Vec<u8> {
+    let mut sheets =
+        read_workbook(xlsx, &Summary::default()).unwrap().sheets().to_vec();
+    for tab in tabs {
+        sheets.push(rows_sheet(
+            tab,
+            vec![row(
+                tab,
+                0,
+                vec![
+                    ("field", json!("ballot.id")),
+                    ("value", json!("synthetic-preview")),
+                ],
+            )],
+        ));
+    }
+    write_xlsx(&Workbook::new(sheets).unwrap()).unwrap()
+}
+#[test]
+fn template_sample_data_tabs_are_ignored_not_imported() {
+    let (sql, xlsx) = fixture();
+    let tabs = ["SampleData", "SampleData-ballot-marked", "sampledata-Senate"];
+    let xlsx = with_extra_tabs(&xlsx, &tabs);
+    let adapted = adapt(&sql, &xlsx, &reviewed()).unwrap();
+    for sheet in adapted.workbook.sheets() {
+        assert!(!sheet.key.starts_with("sampledata"), "{}", sheet.name);
+    }
+    assert!(!format!("{:?}", adapted.workbook).contains("synthetic-preview"));
+}
+#[test]
+fn unknown_or_misspelled_tabs_are_still_refused() {
+    let (sql, xlsx) = fixture();
+    for tab in [
+        "Notes2",
+        "SampleDatas",
+        "SampleDataBallot",
+        "SampleData-",
+        "Sample-Data",
+        "Samples",
+    ] {
+        let xlsx = with_extra_tabs(&xlsx, &[tab]);
+        let refused = adapt(&sql, &xlsx, &reviewed()).unwrap_err();
+        let problem = &refused.report.problems[0];
+        assert_eq!(problem.code, Code::InvalidValue, "{tab}");
+        assert_eq!(problem.path, format!("sheet {tab}"), "{tab}");
+        assert!(
+            problem.message.contains("unrecognized supplemental sheet"),
+            "{tab}"
+        );
+    }
+}
+#[test]
+fn template_sample_tab_names_match_the_editor_plain_and_suffixed_forms() {
+    for name in [
+        "SampleData",
+        "sampledata",
+        " SampleData ",
+        "SampleData-ballot-marked",
+    ] {
+        assert!(is_template_sample_tab(name), "{name}");
+    }
+    for name in ["SampleData-", "SampleData- ", "SampleDatas", "Sample Data"] {
+        assert!(!is_template_sample_tab(name), "{name}");
+    }
+}

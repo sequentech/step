@@ -1167,6 +1167,19 @@ fn historical_annotations(
     }
     Ok(())
 }
+/// A template editor preview tab (meta#15637): `SampleData`, or
+/// `SampleData-<suffix>` such as `SampleData-ballot-marked`, matched the way
+/// the editor names them (trimmed, any case). It holds preview values only, so
+/// the conversion neither refuses nor imports it; any other unknown tab,
+/// including a near miss like `SampleDatas`, is still refused.
+fn is_template_sample_tab(name: &str) -> bool {
+    let name = name.trim().to_lowercase();
+    name == "sampledata"
+        || name
+            .strip_prefix("sampledata-")
+            .is_some_and(|suffix| !suffix.trim().is_empty())
+}
+
 /// Sheets the dump has nothing to say about, carried to the build as they are:
 /// the same sheets, with the same columns, as any import workbook's.
 const PASSED_THROUGH: &[&str] = &[
@@ -2412,6 +2425,7 @@ fn map(
         ]
         .contains(&sheet.key.as_str())
             && !PASSED_THROUGH.contains(&sheet.key.as_str())
+            && !is_template_sample_tab(&sheet.name)
         {
             return Err(Problem::error(
                 Code::InvalidValue,
