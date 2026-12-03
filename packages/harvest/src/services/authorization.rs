@@ -658,6 +658,54 @@ mod permission_label_tests {
         assert_eq!(ensure_elections_permitted(&labels("{}"), &[]), Ok(()));
     }
 
+    /// One ovcs event (meta#15602): an official and a TEST election per
+    /// Post, the TEST one labelled `test_label(post)`.
+    fn posts_event(
+        event: &str,
+        test_label: impl Fn(&str) -> String,
+    ) -> Vec<ElectionPermissionLabel> {
+        ["BANGKOK", "CANBERRA", "HONGKONG", "MELBOURNE"]
+            .into_iter()
+            .flat_map(|post| {
+                [
+                    election(&format!("{event}-{post}"), Some(post)),
+                    election(
+                        &format!("{event}-{post}-test"),
+                        Some(&test_label(post)),
+                    ),
+                ]
+            })
+            .collect()
+    }
+
+    /// Readiness (`routes::readiness::authorize_events`) checks the official
+    /// and the tested event with this, each against the caller's labels. An
+    /// admin holding only the Posts' labels is authorized on both once the
+    /// TEST elections carry their Post's label (meta#15602); the legacy
+    /// `<LABEL>-TEST` labels were the 403 seen on ovcs-server.
+    #[test]
+    fn readiness_authorizes_a_posts_admin_on_both_events_with_same_label_tests()
+    {
+        let admin = labels(r#"{"BANGKOK","CANBERRA","HONGKONG","MELBOURNE"}"#);
+        for event in ["official", "final-test"] {
+            let same = posts_event(event, |post| post.to_string());
+            assert_eq!(ensure_elections_permitted(&admin, &same), Ok(()));
+            let legacy = posts_event(event, |post| format!("{post}-TEST"));
+            assert_eq!(
+                ensure_elections_permitted(&admin, &legacy),
+                Err((
+                    Status::Forbidden,
+                    ELECTION_OUTSIDE_PERMISSION_LABELS.to_string()
+                ))
+            );
+        }
+        // A user holding one Post's label (trustee3: BANGKOK) still may not
+        // run an event-wide check.
+        let one_post = labels(r#"{"BANGKOK"}"#);
+        let same = posts_event("official", |post| post.to_string());
+        assert!(ensure_elections_permitted(&one_post, &same).is_err());
+    }
+
     #[test]
     fn lists_permitted_elections_only_when_some_are_outside_the_labels() {
         assert_eq!(

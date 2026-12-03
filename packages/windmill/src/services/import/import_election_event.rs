@@ -1799,6 +1799,15 @@ pub async fn process_election_event_file(
     // In the task's log with the import's other notes, where the operator who
     // started it reads what it did not do.
     notes.extend(warnings.iter().map(ToString::to_string));
+    // A TEST election carries its Post's label (meta#15602): the package
+    // preview reports the same check as a blocker, and the importer refuses
+    // a package that never went through it.
+    let label_problems = super::configuration_package_checks::test_election_label_problems(
+        &serde_json::to_value(&data).context("reading the event's elections")?,
+    );
+    if !label_problems.is_empty() {
+        return Err(anyhow!(label_problems.join("; ")));
+    }
 
     let election_ids: Vec<String> = data
         .elections

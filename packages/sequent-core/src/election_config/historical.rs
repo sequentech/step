@@ -1192,9 +1192,10 @@ pub(crate) const TEST_TWIN_NAME_SUFFIX: &str = " TEST";
 /// The annotation naming the election a test twin copies: the machine-readable
 /// classification of a twin, never its name.
 pub(crate) const TEST_TWIN_OF: &str = "annotations.test_copy_of";
-/// What a test twin's permission label adds to its original's: Step reads
-/// `<LABEL>-TEST` as the same Post as `<LABEL>` (windmill's
-/// `post_scope::TEST_LABEL_SUFFIX`, which this must equal).
+/// The suffix of the legacy TEST label `<LABEL>-TEST` that test twins
+/// carried before meta#15602. Twins now carry their Post's own label; the
+/// suffix is only read, so a package built before still finds its Post
+/// (windmill's `post_scope::TEST_LABEL_SUFFIX`, which this must equal).
 pub(crate) const TEST_TWIN_LABEL_SUFFIX: &str = "-TEST";
 /// An election's permission label: one text, never a list.
 const ELECTION_LABEL: &str = "permission_label";
@@ -1273,12 +1274,12 @@ fn twin_names(election: &mut Row) -> Result<(), Problem> {
     Ok(())
 }
 
-/// A twin election's permission label: its original's `<LABEL>`, trimmed, as
-/// `<LABEL>-TEST`, so the TEST election stays in its official election's Post
-/// but under a label of its own. An unlabelled election's twin stays
-/// unlabelled. An official label that already ends in the suffix is refused:
-/// it would read as a TEST label of another Post; so is one that is not one
-/// atomic label ([`is_atomic_label`]), which its twin's could not be either.
+/// A twin election's permission label: its original's, trimmed, unchanged.
+/// A TEST election carries its Post's own label, never a label of its own,
+/// so whoever administers the Post sees both elections and no separate TEST
+/// label exists to grant (meta#15602). An unlabelled election's twin stays
+/// unlabelled. A label that is not one atomic label ([`is_atomic_label`]) is
+/// refused: it could be read back as several.
 fn twin_label(election: &mut Row) -> Result<(), Problem> {
     const ONE_TEXT: &str = "an election's permission label is one text";
     let origin = election.origin(Some(ELECTION_LABEL));
@@ -1300,13 +1301,7 @@ fn twin_label(election: &mut Row) -> Result<(), Problem> {
             "an election's permission label is one label: it may not hold '|', '\"' or '\\', which separate or quote labels, or a control character",
         ));
     }
-    if label.ends_with(TEST_TWIN_LABEL_SUFFIX) {
-        return Err(invalid(
-            "an official election's permission label may not end in -TEST: its test twin is labelled <LABEL>-TEST",
-        ));
-    }
-    let twin = format!("{label}{TEST_TWIN_LABEL_SUFFIX}");
-    set(election, ELECTION_LABEL, json!(twin));
+    set(election, ELECTION_LABEL, json!(label));
     Ok(())
 }
 
@@ -1317,10 +1312,9 @@ fn twin_label(election: &mut Row) -> Result<(), Problem> {
 /// annotated [`TEST_TWIN_OF`]; each of its contests `C` becomes `C:test`
 /// with the same area links, and each candidate moves with its contest.
 /// Each election's schedule rows are copied to its twin, and a schedule row
-/// of no election is the event's: it stays once. Each twin is labelled
-/// `<LABEL>-TEST` ([`twin_label`]). No administrator is granted that label
-/// here: the build gives it to the administrators who hold `<LABEL>`, the
-/// Post's own, and to nobody else (`build_realm::admin_labels`).
+/// of no election is the event's: it stays once. Each twin carries its
+/// original's label, the Post's ([`twin_label`]), so no administrator needs
+/// another label to see it (meta#15602).
 fn add_test_twins(
     elections: &mut BTreeMap<String, Row>,
     contests: &mut BTreeMap<String, Row>,
@@ -1457,7 +1451,10 @@ fn election_post(id: &str, election: Option<&Row>) -> String {
             .filter(|post| !post.trim().is_empty())
             .map(str::to_string)
             .unwrap_or(label),
-        None => id.strip_suffix(TEST_TWIN_ID_SUFFIX).unwrap_or(id).to_string(),
+        None => id
+            .strip_suffix(TEST_TWIN_ID_SUFFIX)
+            .unwrap_or(id)
+            .to_string(),
     }
 }
 
@@ -1495,8 +1492,10 @@ fn area_voter_restrictions(
         };
         // A restriction naming an election this build has none of is kept,
         // so the build refuses it rather than this dropping a mistake.
-        let known = super::sheet::voter_election_keys(value)
-            .is_ok_and(|keys| keys.iter().all(|key| elections.contains_key(*key)));
+        let known =
+            super::sheet::voter_election_keys(value).is_ok_and(|keys| {
+                keys.iter().all(|key| elections.contains_key(*key))
+            });
         if !known {
             continue;
         }
@@ -1506,7 +1505,9 @@ fn area_voter_restrictions(
             summary.multi_post_restricted_voters += 1;
             continue;
         }
-        voter.cells.retain(|(column, _)| column != "authorized-election-ids");
+        voter
+            .cells
+            .retain(|(column, _)| column != "authorized-election-ids");
     }
 }
 

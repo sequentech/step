@@ -119,3 +119,95 @@ fn the_event_archive_is_checked_member_by_member() {
         EventPackageChecks::default()
     );
 }
+
+/// An event document with one official election and its TEST election per
+/// `(post, official label, test label)`, each in the Post's own area.
+fn posts(rows: &[(&str, Option<&str>, Option<&str>)]) -> Value {
+    let mut elections = vec![];
+    let mut contests = vec![];
+    let mut links = vec![];
+    for (post, official, test) in rows {
+        for (id, label, annotations) in [
+            (post.to_string(), official, json!({})),
+            (format!("{post}:test"), test, json!({"test_copy_of": post})),
+        ] {
+            elections.push(json!({
+                "id": id, "alias": format!("{id} election"),
+                "permission_label": label, "annotations": annotations,
+            }));
+            contests.push(json!({"id": format!("{id}-c"), "election_id": id}));
+            links.push(json!({"area_id": format!("{post}-area"), "contest_id": format!("{id}-c")}));
+        }
+    }
+    json!({"elections": elections, "contests": contests, "area_contests": links})
+}
+
+#[test]
+fn a_test_election_with_its_posts_label_passes() {
+    let doc = posts(&[
+        ("bangkok", Some("BANGKOK"), Some("BANGKOK")),
+        ("canberra", Some("CANBERRA"), Some(" CANBERRA ")),
+        // An unlabelled Post names no label to differ from.
+        ("tokyo", None, None),
+    ]);
+    assert!(test_election_label_problems(&doc).is_empty());
+}
+
+#[test]
+fn a_test_election_with_a_label_of_its_own_is_a_blocker() {
+    let doc = posts(&[
+        // The legacy separate TEST label (meta#15602).
+        ("bangkok", Some("BANGKOK"), Some("BANGKOK-TEST")),
+        // Another Post's label.
+        ("canberra", Some("CANBERRA"), Some("BANGKOK")),
+        // No label: hidden from nobody the Post's admins expect.
+        ("hongkong", Some("HONGKONG"), None),
+        ("melbourne", Some("MELBOURNE"), Some("MELBOURNE")),
+    ]);
+    let problems = test_election_label_problems(&doc);
+    assert_eq!(problems.len(), 3, "{problems:?}");
+    assert!(
+        problems[0].contains("'bangkok:test election'"),
+        "{}",
+        problems[0]
+    );
+    assert!(problems[0].contains("'BANGKOK-TEST'"), "{}", problems[0]);
+    assert!(
+        problems[0].contains("Post's label is 'BANGKOK'"),
+        "{}",
+        problems[0]
+    );
+    assert!(
+        problems[1].contains("Post's label is 'CANBERRA'"),
+        "{}",
+        problems[1]
+    );
+    assert!(
+        problems[2].contains("no permission label"),
+        "{}",
+        problems[2]
+    );
+}
+
+#[test]
+fn only_a_test_election_is_held_to_its_posts_label() {
+    // Two official elections of one area with different labels are not
+    // TEST elections: this check leaves them alone.
+    let mut doc = posts(&[("bangkok", Some("BANGKOK"), Some("BANGKOK"))]);
+    doc["elections"][1]["annotations"] = json!({"test_copy_of": "  "});
+    doc["elections"][1]["permission_label"] = json!("OTHER");
+    assert!(test_election_label_problems(&doc).is_empty());
+    // A TEST election in no area of an official election names no Post.
+    let mut doc = posts(&[("bangkok", Some("BANGKOK"), Some("BANGKOK-TEST"))]);
+    doc["area_contests"][1]["area_id"] = json!("elsewhere");
+    assert!(test_election_label_problems(&doc).is_empty());
+}
+
+#[test]
+fn the_event_archive_check_blocks_a_test_election_label() {
+    let doc = posts(&[("bangkok", Some("BANGKOK"), Some("BANGKOK-TEST"))]);
+    let zip = event_zip(&[("export_election_event-e1.json", doc.to_string().as_bytes())]);
+    let checks = event_package_checks(&zip).unwrap();
+    assert_eq!(checks.blockers.len(), 1, "{checks:?}");
+    assert!(checks.warnings.is_empty(), "{checks:?}");
+}

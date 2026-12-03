@@ -1593,7 +1593,7 @@ fn twin_of(original: &str, label: Option<&str>) -> Election {
 }
 
 #[test]
-fn only_the_test_twins_labels_are_checked_against_the_tenant() {
+fn only_the_test_twins_labels_are_read_as_twin_labels() {
     // Named like a twin, but not one: never classified by its name.
     let not_a_twin = json!({"test_copy_of": ""});
     let elections = [
@@ -1612,108 +1612,15 @@ fn only_the_test_twins_labels_are_checked_against_the_tenant() {
 }
 
 #[test]
-fn a_legacy_twin_sharing_its_official_label_is_not_checked_against_the_tenant() {
-    // Packages signed before meta#15555 gave the twin its official label.
+fn a_twin_label_is_held_to_one_atomic_label() {
     let elections = [
         labelled_election("e1", json!({}), Some("BANGKOK")),
         twin_of("e1", Some("BANGKOK")),
-        labelled_election("e2", json!({}), Some("PARIS")),
-        twin_of("e2", Some("PARIS-TEST")),
     ];
-    assert_eq!(
-        test_twin_labels(&elections),
-        vec!["BANGKOK".to_string(), "PARIS-TEST".to_string()]
-    );
-    // Only the reserved TEST label is looked up, so another event's
-    // ordinary BANGKOK Post never blocks the legacy package.
-    assert_eq!(
-        reserved_test_twin_labels(&elections),
-        vec!["PARIS-TEST".to_string()]
-    );
-    // The legacy label is still held to one atomic label.
+    assert_eq!(test_twin_labels(&elections), vec!["BANGKOK".to_string()]);
     assert!(test_twin_label_problems(&elections).is_empty());
-    let legacy_list = [twin_of("e1", Some("BANGKOK|PARIS"))];
-    assert!(reserved_test_twin_labels(&legacy_list).is_empty());
-    assert_eq!(test_twin_label_problems(&legacy_list).len(), 1);
-}
-
-#[test]
-fn a_reserved_test_label_on_an_incoming_non_twin_is_a_blocker() {
-    // Named like a twin, but not one: never classified by its name.
-    let not_a_twin = json!({"test_copy_of": "\t"});
-    let elections = [
-        labelled_election("e1", json!({}), Some("BANGKOK")),
-        twin_of("e1", Some("BANGKOK-TEST")),
-        labelled_election("e2", json!({}), Some("BANGKOK-TEST")),
-        labelled_election("e3", not_a_twin, Some("BANGKOK-TEST")),
-    ];
-    let problems = test_label_scope_problems(&elections);
-    assert_eq!(problems.len(), 2, "{problems:?}");
-    assert!(problems[0].contains("'BANGKOK-TEST'"), "{}", problems[0]);
-    assert!(problems[0].contains("e2"), "{}", problems[0]);
-    assert!(problems[1].contains("e3"), "{}", problems[1]);
-}
-
-#[test]
-fn only_official_test_labels_are_checked_against_existing_twins() {
-    let elections = [
-        labelled_election("e1", json!({}), Some("BANGKOK")),
-        labelled_election("e2", json!({}), Some("PARIS-TEST")),
-        labelled_election("e3", json!({}), Some("PARIS-TEST")),
-        twin_of("e1", Some("BANGKOK-TEST")),
-        labelled_election("e4", json!({}), None),
-    ];
-    // An official-only package is checked too.
-    assert_eq!(
-        official_test_labels(&elections[..3]),
-        vec!["PARIS-TEST".to_string()]
-    );
-    // The twins' own labels are never official ones.
-    assert_eq!(
-        official_test_labels(&elections),
-        vec!["PARIS-TEST".to_string()]
-    );
-    assert!(official_test_labels(&elections[..1]).is_empty());
-}
-
-#[test]
-fn an_official_label_an_existing_twin_carries_is_a_blocker() {
-    assert!(official_label_collision_problems(&[]).is_empty());
-    let collision = ("PARIS-TEST".to_string(), "event-b".to_string());
-    let problems = official_label_collision_problems(&[collision]);
-    assert_eq!(problems.len(), 1);
-    assert!(problems[0].contains("'PARIS-TEST'"), "{}", problems[0]);
-    assert!(problems[0].contains("event-b"), "{}", problems[0]);
-}
-
-#[test]
-fn twins_alone_and_legacy_plain_labels_keep_their_scope() {
-    let paired = [
-        labelled_election("e1", json!({}), Some("BANGKOK")),
-        twin_of("e1", Some("BANGKOK-TEST")),
-        labelled_election("e2", json!({}), Some("PARIS")),
-        twin_of("e2", Some("PARIS-TEST")),
-    ];
-    assert!(test_label_scope_problems(&paired).is_empty());
-    // A legacy twin shares its official's plain label, as before.
-    let legacy = [
-        labelled_election("e1", json!({}), Some("BANGKOK")),
-        twin_of("e1", Some("BANGKOK")),
-    ];
-    assert!(test_label_scope_problems(&legacy).is_empty());
-    // A package without twins reserves nothing, whatever its labels.
-    let official = [labelled_election("e1", json!({}), Some("BANGKOK-TEST"))];
-    assert!(test_label_scope_problems(&official).is_empty());
-}
-
-#[test]
-fn a_test_twin_label_already_used_elsewhere_in_the_tenant_is_a_blocker() {
-    assert!(test_label_collision_problems(&[]).is_empty());
-    let collision = ("BANGKOK-TEST".to_string(), "event-b".to_string());
-    let problems = test_label_collision_problems(&[collision]);
-    assert_eq!(problems.len(), 1);
-    assert!(problems[0].contains("'BANGKOK-TEST'"), "{}", problems[0]);
-    assert!(problems[0].contains("event-b"), "{}", problems[0]);
+    let list = [twin_of("e1", Some("BANGKOK|PARIS"))];
+    assert_eq!(test_twin_label_problems(&list).len(), 1);
 }
 
 #[test]
