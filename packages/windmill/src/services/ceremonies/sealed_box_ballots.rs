@@ -825,14 +825,15 @@ fn count_manifest(
                     contents.get(&key).cloned()
                 }
                 .ok_or_else(not_stored)?;
-                ballot_contents.push((content, entry.weight));
+                let channel = ParticipationChannel::from(entry.channel.as_str());
                 casted_ballots += match weighted_voting_policy {
                     WeightedVotingPolicy::VOTERS_WEIGHTED_VOTING => 1,
                     _ => entry.weight,
                 };
                 *casted_ballots_by_channel
-                    .entry(ParticipationChannel::from(entry.channel.as_str()))
+                    .entry(channel.clone())
                     .or_default() += entry.weight;
+                ballot_contents.push((content, entry.weight, Some(channel)));
             }
             SealDisposition::NotEligible => {
                 ballots_without_voter += 1;

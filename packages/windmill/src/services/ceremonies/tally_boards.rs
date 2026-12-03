@@ -26,7 +26,7 @@ use crate::services::election::{get_election_event_elections, ElectionHead};
 use crate::services::initialization_record::initialization_area_filter;
 use crate::services::join::merge_join_csv;
 use crate::services::join::read_ballot_voter_ids;
-use crate::services::join::{MergeJoinResult, MultiplicitySource};
+use crate::services::join::{add_channel_count, MergeJoinResult, MultiplicitySource};
 use crate::services::users::{
     census_voters_from_ballot_identities, count_keycloak_enabled_voters_of_areas,
     list_keycloak_enabled_users_with_identity, CensusIdentity, VoterMultiplicityColumn,
@@ -48,6 +48,7 @@ use sequent_core::types::ceremonies::TallyType;
 use sequent_core::types::hasura::core::{BallotStyle, TallySession};
 use sequent_core::types::hasura::core::{TallySessionContest, TallySessionContestAnnotations};
 use sequent_core::types::keycloak::{MAX_TOTAL_VOTE_WEIGHT, VOTE_WEIGHT_BATCHES};
+use sequent_core::types::participation::{ParticipationChannel, VotesByChannel};
 use serde_json::Value;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -507,18 +508,30 @@ fn area_ballot(
     }
 }
 
+/// An area's ciphertexts for the tallied contest, each held once.
+#[derive(Debug, PartialEq)]
+struct AreaBallots {
+    /// `(ciphertext, multiplicity)`, in the order of the first ballot holding
+    /// each ciphertext.
+    ballots: Vec<(BallotCiphertext, u64)>,
+    /// What the repeats no longer add to the batch, by the channel of the
+    /// ballot they came from.
+    repeated_by_channel: VotesByChannel,
+}
+
 /// The ciphertext each ballot holds for the tallied contest, paired with the
 /// ballot's multiplicity. A ciphertext held by more than one ballot is kept
 /// once, at its first position, with the smallest multiplicity among those
 /// ballots, so repeating it neither counts it again nor adds weight to it.
 fn area_ballots(
-    ballot_contents: Vec<(String, u64)>,
+    ballot_contents: Vec<(String, u64, Option<ParticipationChannel>)>,
     contest_encryption_policy: &ContestEncryptionPolicy,
     tally_session_contest: &TallySessionContest,
-) -> Result<Vec<(BallotCiphertext, u64)>> {
-    let mut ballots: Vec<(BallotCiphertext, u64)> = Vec::new();
+) -> Result<AreaBallots> {
+    let mut ballots: Vec<(BallotCiphertext, u64, Option<ParticipationChannel>)> = Vec::new();
     let mut positions: HashMap<[u8; 32], usize> = HashMap::new();
-    for (ballot_str, multiplicity) in ballot_contents {
+    let mut repeated_by_channel = VotesByChannel::new();
+    for (ballot_str, multiplicity, channel) in ballot_contents {
         let ballot = area_ballot(
             &ballot_str,
             contest_encryption_policy,
@@ -532,17 +545,60 @@ fn area_ballots(
         })?;
         match positions.entry(ballot.fingerprint()) {
             Entry::Occupied(position) => {
-                if let Some((_, kept)) = ballots.get_mut(*position.get()) {
-                    *kept = (*kept).min(multiplicity);
+                if let Some((_, kept, kept_channel)) = ballots.get_mut(*position.get()) {
+                    // The kept ballot drops to the smallest multiplicity, and
+                    // the repeat adds nothing.
+                    let reduction = kept.saturating_sub(multiplicity);
+                    if reduction > 0 {
+                        *kept -= reduction;
+                        add_channel_count(
+                            &mut repeated_by_channel,
+                            kept_channel.as_ref(),
+                            reduction,
+                        )?;
+                    }
                 }
+                add_channel_count(&mut repeated_by_channel, channel.as_ref(), multiplicity)?;
             }
             Entry::Vacant(position) => {
                 position.insert(ballots.len());
-                ballots.push((ballot, multiplicity));
+                ballots.push((ballot, multiplicity, channel));
             }
         }
     }
-    Ok(ballots)
+    Ok(AreaBallots {
+        ballots: ballots
+            .into_iter()
+            .map(|(ballot, multiplicity, _)| (ballot, multiplicity))
+            .collect(),
+        repeated_by_channel,
+    })
+}
+
+/// The channel totals of the ballots the tally counts: those cast, less what
+/// repeated ciphertexts no longer add. A channel left with nothing is dropped.
+fn counted_votes_by_channel(
+    mut cast: VotesByChannel,
+    repeated: &VotesByChannel,
+) -> Result<VotesByChannel> {
+    for (channel, repeated) in repeated {
+        let total = cast.get_mut(channel).ok_or_else(|| {
+            anyhow!(
+                "Repeated ciphertexts of channel {} that has no ballots",
+                channel.as_str()
+            )
+        })?;
+        *total = total.checked_sub(*repeated).ok_or_else(|| {
+            anyhow!(
+                "Repeated ciphertexts exceed the ballots of channel {}",
+                channel.as_str()
+            )
+        })?;
+        if *total == 0 {
+            cast.remove(channel);
+        }
+    }
+    Ok(cast)
 }
 
 /// Every contest area's ballots, by batch, with the annotations the area gets.
@@ -830,10 +886,19 @@ pub async fn extract_tally_boards(
 
                     let ballot_contents = std::mem::take(&mut merge_result.ballot_contents);
                     let ballot_count = ballot_contents.len();
-                    let area_ballots = area_ballots(
+                    let AreaBallots {
+                        ballots: area_ballots,
+                        repeated_by_channel,
+                    } = area_ballots(
                         ballot_contents,
                         &contest_encryption_policy_clone,
                         &tally_session_contest,
+                    )?;
+                    // The channel totals must add up to the ballots the tally
+                    // counts, or Velvet refuses the area.
+                    merge_result.casted_ballots_by_channel = counted_votes_by_channel(
+                        std::mem::take(&mut merge_result.casted_ballots_by_channel),
+                        &repeated_by_channel,
                     )?;
                     let repeated_ciphertexts = ballot_count - area_ballots.len();
                     if repeated_ciphertexts > 0 {
@@ -1185,10 +1250,14 @@ mod tests {
     }
 
     mod repeated_ciphertexts {
-        use super::super::area_ballots;
+        use super::super::{area_ballots, counted_votes_by_channel, AreaBallots};
         use super::contest_area;
+        use crate::services::join::merge_join_csv;
         use protocol_board::BallotCiphertext;
-        use sequent_core::ballot::ContestEncryptionPolicy;
+        use sequent_core::ballot::{ContestEncryptionPolicy, VotingStatusChannel};
+        use sequent_core::types::participation::{ParticipationChannel, VotesByChannel};
+        use std::io::Write;
+        use tempfile::NamedTempFile;
         use voting_crypto::ballot::encrypt_payload;
         use voting_crypto::{Context as _, RistrettoCtx};
 
@@ -1211,7 +1280,15 @@ mod tests {
             .to_string()
         }
 
-        fn tallied(ballots: Vec<(String, u64)>) -> Vec<(BallotCiphertext, u64)> {
+        fn online() -> ParticipationChannel {
+            VotingStatusChannel::ONLINE.into()
+        }
+
+        fn kiosk() -> ParticipationChannel {
+            VotingStatusChannel::KIOSK.into()
+        }
+
+        fn tallied(ballots: Vec<(String, u64, Option<ParticipationChannel>)>) -> AreaBallots {
             area_ballots(
                 ballots,
                 &ContestEncryptionPolicy::SINGLE_CONTEST,
@@ -1225,12 +1302,19 @@ mod tests {
             let original = ciphertext(CONTEST_ID);
             let other = ciphertext(CONTEST_ID);
             let ballots = vec![
-                (ballot(&[&original]), 3),
-                (ballot(&[&original, &ciphertext("x")]), 1),
-                (ballot(&[&other]), 2),
+                (ballot(&[&original]), 3, Some(online())),
+                (ballot(&[&original, &ciphertext("x")]), 1, Some(kiosk())),
+                (ballot(&[&other]), 2, Some(online())),
             ];
 
-            assert_eq!(tallied(ballots), vec![(original, 1), (other, 2)]);
+            // The first ballot keeps 1 of its 3, and the repeat adds nothing.
+            assert_eq!(
+                tallied(ballots),
+                AreaBallots {
+                    ballots: vec![(original, 1), (other, 2)],
+                    repeated_by_channel: VotesByChannel::from([(online(), 2), (kiosk(), 1)]),
+                }
+            );
         }
 
         #[test]
@@ -1239,13 +1323,93 @@ mod tests {
             let ballots = entries
                 .iter()
                 .zip([1, 4, 2])
-                .map(|(entry, multiplicity)| (ballot(&[entry]), multiplicity))
+                .map(|(entry, multiplicity)| (ballot(&[entry]), multiplicity, Some(online())))
                 .collect();
 
             assert_eq!(
                 tallied(ballots),
-                entries.into_iter().zip([1, 4, 2]).collect::<Vec<_>>()
+                AreaBallots {
+                    ballots: entries.into_iter().zip([1, 4, 2]).collect(),
+                    repeated_by_channel: VotesByChannel::new(),
+                }
             );
+        }
+
+        /// Velvet refuses an area whose channel totals differ from its counted
+        /// and auditable ballots, so a repeat must leave the totals too.
+        #[test]
+        fn a_repeated_ciphertext_leaves_the_channel_totals() {
+            let original = ciphertext(CONTEST_ID);
+            let mut ballots_file = NamedTempFile::new().expect("creates the ballots file");
+            {
+                let mut writer = csv::WriterBuilder::new()
+                    .has_headers(false)
+                    .from_writer(&mut ballots_file);
+                for (voter, content) in [
+                    ("voter-a", ballot(&[&original])),
+                    ("voter-b", ballot(&[&original])),
+                    ("voter-z", ballot(&[&ciphertext(CONTEST_ID)])),
+                ] {
+                    writer
+                        .write_record([voter, content.as_str(), "ONLINE"])
+                        .expect("writes a ballot");
+                }
+                writer.flush().expect("flushes the ballots");
+            }
+            let mut voters_file = NamedTempFile::new().expect("creates the voters file");
+            write!(voters_file, "voter-a\nvoter-b\n").expect("writes the voters");
+            voters_file.flush().expect("flushes the voters");
+
+            let merge_result = merge_join_csv(
+                &ballots_file.reopen().expect("reopens the ballots"),
+                &voters_file.reopen().expect("reopens the voters"),
+                0,
+                0,
+                1,
+                Some(2),
+                None,
+            )
+            .expect("joins");
+            let area = tallied(merge_result.ballot_contents);
+            let votes_by_channel = counted_votes_by_channel(
+                merge_result.casted_ballots_by_channel,
+                &area.repeated_by_channel,
+            )
+            .expect("counts the channels");
+
+            let counted: u64 = area
+                .ballots
+                .iter()
+                .map(|(_, multiplicity)| *multiplicity)
+                .sum();
+            assert_eq!(counted, 1);
+            assert_eq!(merge_result.ballots_without_voter, 1);
+            assert_eq!(votes_by_channel, VotesByChannel::from([(online(), 2)]));
+        }
+
+        #[test]
+        fn a_channel_left_with_nothing_is_dropped() {
+            let counted = counted_votes_by_channel(
+                VotesByChannel::from([(online(), 3), (kiosk(), 1)]),
+                &VotesByChannel::from([(kiosk(), 1)]),
+            )
+            .expect("counts the channels");
+
+            assert_eq!(counted, VotesByChannel::from([(online(), 3)]));
+        }
+
+        #[test]
+        fn repeats_beyond_the_cast_ballots_are_an_error() {
+            assert!(counted_votes_by_channel(
+                VotesByChannel::from([(online(), 1)]),
+                &VotesByChannel::from([(online(), 2)]),
+            )
+            .is_err());
+            assert!(counted_votes_by_channel(
+                VotesByChannel::from([(online(), 1)]),
+                &VotesByChannel::from([(kiosk(), 1)]),
+            )
+            .is_err());
         }
     }
 
