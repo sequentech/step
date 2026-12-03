@@ -577,9 +577,9 @@ export const SignaturesColumnSaysWhatEachReportNeeds: Story = {
         await within(await reportRow(canvasElement, "Initialization Report")).findByText(
             needsText(2)
         )
-        await within(await reportRow(canvasElement, "Statistical Report (Participation)")).findByText(
-            needsText(2)
-        )
+        await within(
+            await reportRow(canvasElement, "Statistical Report (Participation)")
+        ).findByText(needsText(2))
         // Activity logs take no signatures.
         expect(cells(await reportRow(canvasElement, "Activity Logs"))).toContain("-")
         // The election returns and the initialization report are signed by the
