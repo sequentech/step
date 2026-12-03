@@ -228,7 +228,7 @@ pub struct AuditReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lookup: Option<ReceiptLookup>,
     /// Distinct selected cast votes carrying the same receipt: one encrypted
-    /// ballot accepted under several voters and counted once for each.
+    /// ballot accepted under several voters. The tally counts it once.
     pub duplicate_selected_receipts: Vec<DuplicateReceipt>,
     pub privacy_warnings: Vec<PrivacyWarning>,
     /// Selected votes without a signed CastVote record. They do not change
@@ -610,6 +610,9 @@ pub fn audit_with_selection(
     let mut selected_ids = BTreeSet::new();
     let mut votes_by_receipt: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     let mut expected: BTreeMap<(u32, Vec<u8>), u64> = BTreeMap::new();
+    // The tally enters a ciphertext that several ballots hold once, with the
+    // smallest multiplicity among them.
+    let mut multiplicities: BTreeMap<Vec<u8>, u64> = BTreeMap::new();
     let mut projected = Vec::new();
     let mut votes_to_audit = Vec::new();
     let mut computed_batches = BTreeSet::new();
@@ -646,11 +649,11 @@ pub fn audit_with_selection(
             row.cast_vote_id
         );
         ensure!(!row.voter_id.is_empty(), "missing cast vote voter ID");
-        for (batch, count) in contributions(scope, selected.multiplicity)? {
-            computed_batches.insert(batch);
-            let total = expected.entry((batch, ciphertext.clone())).or_default();
-            *total = total.checked_add(count).context("multiplicity overflow")?;
-        }
+        contributions(scope, selected.multiplicity)?;
+        multiplicities
+            .entry(ciphertext.clone())
+            .and_modify(|kept| *kept = (*kept).min(selected.multiplicity))
+            .or_insert(selected.multiplicity);
         let Some(log_sha512) = &selected.electoral_log_message_sha512 else {
             votes_to_audit.push(VoteToAudit {
                 cast_vote_id: row.cast_vote_id.clone(),
@@ -711,6 +714,13 @@ pub fn audit_with_selection(
         selected_ids.len() == rows_by_id.len(),
         "export contains unselected cast vote rows"
     );
+    for (ciphertext, multiplicity) in multiplicities {
+        for (batch, count) in contributions(scope, multiplicity)? {
+            computed_batches.insert(batch);
+            let total = expected.entry((batch, ciphertext.clone())).or_default();
+            *total = total.checked_add(count).context("multiplicity overflow")?;
+        }
+    }
     if computed_batches.is_empty() {
         computed_batches.insert(scope.base_batch);
     }
@@ -854,7 +864,7 @@ pub fn audit_with_selection(
         checked_electoral_log_messages: used_logs.len(),
         legacy_online_channel_inferences, receipts: matches, lookup, duplicate_selected_receipts, privacy_warnings,
         votes_to_audit,
-        assurance: "Signed electoral-log voter/event/election/full ballot hashes match every selected cast vote except the listed votes to audit, which have no signed CastVote record: their acceptance must be audited by hand. Channels match signed values except reported legacy ONLINE inferences. Exact pre-shuffle input multiset and receipt hashes match the pinned selected-set manifest. Full content bytes match its separate digest anchors. The manifest and configuration pins must come from outside the bundle: anchors.json inside it only restates the bundle's own digests, so it cannot protect content fields omitted from the receipt hash against a regenerated bundle. This selected-scope result does not reconcile every historical CastVote log to Hasura or detect accepted casts missing from both supplied history and tally inputs. ImmuDB append-only history, snapshot/selection provenance and mixnet/counting proofs must be verified separately." })
+        assurance: "Signed electoral-log voter/event/election/full ballot hashes match every selected cast vote except the listed votes to audit, which have no signed CastVote record: their acceptance must be audited by hand. Channels match signed values except reported legacy ONLINE inferences. Exact pre-shuffle input multiset (a ciphertext several selected votes hold counted once, at their smallest multiplicity, as the tally counts it) and receipt hashes match the pinned selected-set manifest. Full content bytes match its separate digest anchors. The manifest and configuration pins must come from outside the bundle: anchors.json inside it only restates the bundle's own digests, so it cannot protect content fields omitted from the receipt hash against a regenerated bundle. This selected-scope result does not reconcile every historical CastVote log to Hasura or detect accepted casts missing from both supplied history and tally inputs. ImmuDB append-only history, snapshot/selection provenance and mixnet/counting proofs must be verified separately." })
 }
 
 pub fn decode_message(value: &str) -> Result<Vec<u8>> {
