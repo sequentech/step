@@ -36,7 +36,8 @@ use crate::types::application::ApplicationRejectReason;
 use crate::types::application::NoMatchingVoterPolicy;
 use crate::{
     postgres::application::{
-        get_application_for_update, get_voters_with_accepted_application, insert_application,
+        get_application_credentials, get_application_for_update,
+        get_voters_with_accepted_application, insert_application,
         reject_accepted_automatic_application, update_application_status,
     },
     types::application::ApplicationStatus,
@@ -485,13 +486,31 @@ impl std::fmt::Debug for EnrollmentSession {
     }
 }
 
+/// The password and OTP credentials the enrollment flow sends with an
+/// application, which carry the applicant's password hash and salt. They are
+/// never stored in the annotations, which admin-portal roles read, only in
+/// the `credentials` column no Hasura role selects (meta#15627). Its `Debug`
+/// hides them.
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+#[serde(transparent)]
+pub struct ApplicantCredentials(pub Value);
+
+impl std::fmt::Debug for ApplicantCredentials {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("ApplicantCredentials(..)")
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 pub struct ApplicationAnnotations {
     /// The enrollment's Keycloak session, which Keycloak sends as
     /// `sessionId`. Stored only as its [`session_digest`].
     #[serde(alias = "sessionId")]
     session_id: Option<EnrollmentSession>,
-    credentials: Option<Value>,
+    /// Read from the enrollment flow, never written into the stored
+    /// annotations: see [`ApplicantCredentials`].
+    #[serde(default, skip_serializing)]
+    credentials: Option<ApplicantCredentials>,
     verified_by: Option<String>,
     rejection_reason: Option<ApplicationRejectReason>,
     rejection_message: Option<String>,
@@ -522,6 +541,20 @@ pub struct ApplicationAnnotations {
         skip_serializing_if = "Option::is_none"
     )]
     no_matching_voter_policy: Option<NoMatchingVoterPolicy>,
+}
+
+impl ApplicationAnnotations {
+    /// The credentials to keep for a later manual approval of an application
+    /// stored as `status`: none once it is accepted, since the enrollment
+    /// flow already set them on the voter (or an approval just did). A
+    /// pending or rejected application keeps them, as a reviewer may still
+    /// approve it and the approval sets the applicant's chosen password.
+    pub fn credentials_to_keep(&self, status: &ApplicationStatus) -> Option<&Value> {
+        match status {
+            ApplicationStatus::ACCEPTED => None,
+            _ => self.credentials.as_ref().map(|credentials| &credentials.0),
+        }
+    }
 }
 
 /// The fields the enrollment flow asks to compare with the registry.
@@ -1319,6 +1352,17 @@ pub async fn confirm_application(
     admin_name: &str,
     group_names: &Vec<String>,
 ) -> Result<(Application, User)> {
+    // The credentials to set on the voter, read before the acceptance
+    // clears them (meta#15627).
+    let credentials =
+        get_application_credentials(hasura_transaction, id, tenant_id, election_event_id)
+            .await?
+            .map(|value| {
+                deserialize_value::<Vec<CredentialRepresentation>>(value)
+                    .map_err(|err| anyhow!("Error parsing application credentials: {}", err))
+            })
+            .transpose()?;
+
     // Update the application to ACCEPTED
     let application = update_application_status(
         hasura_transaction,
@@ -1347,15 +1391,6 @@ pub async fn confirm_application(
         .as_object()
         .ok_or(anyhow!("Error parsing application annotations"))?
         .clone();
-
-    // Obtain application credentials
-    let credentials = annotations
-        .get("credentials")
-        .map(|value| {
-            deserialize_value::<Vec<CredentialRepresentation>>(value.clone())
-                .map_err(|err| anyhow!("Error parsing application credentials: {}", err))
-        })
-        .transpose()?;
 
     // Obtain voter attributes to update
     let attributes_to_store: Vec<String> = annotations
@@ -2589,6 +2624,35 @@ mod tests {
         assert!(!updates_email(Some("emailVerified")));
         assert!(!updates_email(Some("")));
         assert!(!updates_email(None));
+    }
+
+    /// The enrollment flow's credentials are read, kept for a pending or
+    /// rejected application only, and never written into the annotations
+    /// or the logs (meta#15627).
+    #[test]
+    fn credentials_never_reach_the_stored_annotations() {
+        let annotations: ApplicationAnnotations = serde_json::from_value(serde_json::json!({
+            "credentials": [{"type": "password", "secretData": "fixture-hash"}],
+            "search-attributes": "firstName",
+        }))
+        .unwrap();
+        let stored = serde_json::to_value(&annotations).unwrap();
+        assert!(stored.get("credentials").is_none(), "{stored}");
+        assert_eq!(stored["search-attributes"], "firstName");
+        assert!(!format!("{annotations:?}").contains("fixture-hash"));
+        let kept = serde_json::json!([{"type": "password", "secretData": "fixture-hash"}]);
+        assert_eq!(
+            annotations.credentials_to_keep(&ApplicationStatus::PENDING),
+            Some(&kept)
+        );
+        assert_eq!(
+            annotations.credentials_to_keep(&ApplicationStatus::REJECTED),
+            Some(&kept)
+        );
+        assert_eq!(
+            annotations.credentials_to_keep(&ApplicationStatus::ACCEPTED),
+            None
+        );
     }
 
     /// Keycloak sends the session as `sessionId`; it is kept only as a
