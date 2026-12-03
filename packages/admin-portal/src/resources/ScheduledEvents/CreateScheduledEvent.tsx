@@ -149,6 +149,11 @@ export const targetsElection = (eventProcessor: EventProcessors): boolean => {
     }
 }
 
+/** The lockdown period's start or end, which Step schedules for the whole event only. */
+export const isLockdownTransition = (eventProcessor: string | null | undefined): boolean =>
+    eventProcessor === EventProcessors.START_LOCKDOWN_PERIOD ||
+    eventProcessor === EventProcessors.END_LOCKDOWN_PERIOD
+
 /** Opening and closing voting: the transitions with a predicted outcome (design §5c). */
 export const isVotingTransition = (eventProcessor: string | null | undefined): boolean =>
     eventProcessor === EventProcessors.START_VOTING_PERIOD ||
@@ -330,7 +335,10 @@ const CreateEvent: FC<CreateEventProps> = ({
             setIsLoading(false)
             const refusal = data?.manage_election_dates?.error_msg
             if (refusal || errors) {
-                notify((fixedProcessor && refusal) || t("eventsScreen.messages.createError"), {
+                // A lockdown refusal (a past date, an ambiguous pending row) says
+                // what to change, so it is shown as the server gives it.
+                const explained = fixedProcessor || isLockdownTransition(eventType)
+                notify((explained && refusal) || t("eventsScreen.messages.createError"), {
                     type: "error",
                 })
             } else {
