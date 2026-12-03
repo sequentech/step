@@ -1183,6 +1183,23 @@ pub(crate) const TEST_TWIN_NAME_SUFFIX: &str = " TEST";
 /// The annotation naming the election a test twin copies: the machine-readable
 /// classification of a twin, never its name.
 pub(crate) const TEST_TWIN_OF: &str = "annotations.test_copy_of";
+/// What a test twin's permission label adds to its original's: Step reads
+/// `<LABEL>-TEST` as the same Post as `<LABEL>` (windmill's
+/// `post_scope::TEST_LABEL_SUFFIX`, which this must equal).
+pub(crate) const TEST_TWIN_LABEL_SUFFIX: &str = "-TEST";
+/// An election's permission label: one text, never a list.
+const ELECTION_LABEL: &str = "permission_label";
+
+/// Whether `label` is one permission label: no `|`, which separates an
+/// administrator's labels in a package, no `"` or `\`, which the Hasura
+/// claim's quoting of each label does not escape, and no control character.
+/// A label that is not one could be read back as several. Windmill's
+/// `post_scope::is_atomic_label` is the same rule at import.
+pub(crate) fn is_atomic_label(label: &str) -> bool {
+    !label
+        .chars()
+        .any(|c| matches!(c, '|' | '"' | '\\') || c.is_control())
+}
 
 fn twin_id(id: &str) -> String {
     format!("{id}{TEST_TWIN_ID_SUFFIX}")
@@ -1247,6 +1264,43 @@ fn twin_names(election: &mut Row) -> Result<(), Problem> {
     Ok(())
 }
 
+/// A twin election's permission label: its original's `<LABEL>`, trimmed, as
+/// `<LABEL>-TEST`, so the TEST election stays in its official election's Post
+/// but under a label of its own. An unlabelled election's twin stays
+/// unlabelled. An official label that already ends in the suffix is refused:
+/// it would read as a TEST label of another Post; so is one that is not one
+/// atomic label ([`is_atomic_label`]), which its twin's could not be either.
+fn twin_label(election: &mut Row) -> Result<(), Problem> {
+    const ONE_TEXT: &str = "an election's permission label is one text";
+    let origin = election.origin(Some(ELECTION_LABEL));
+    let invalid = |message: &str| {
+        Problem::error(Code::InvalidValue, origin.to_string(), message)
+            .at(&origin)
+    };
+    let label = match election.get(ELECTION_LABEL) {
+        None | Some(Value::Null) => None,
+        Some(Value::String(text)) => Some(text.trim().to_string()),
+        Some(Value::Number(number)) => Some(number.to_string()),
+        Some(_) => return Err(invalid(ONE_TEXT)),
+    };
+    let Some(label) = label.filter(|label| !label.is_empty()) else {
+        return Ok(());
+    };
+    if !is_atomic_label(&label) {
+        return Err(invalid(
+            "an election's permission label is one label: it may not hold '|', '\"' or '\\', which separate or quote labels, or a control character",
+        ));
+    }
+    if label.ends_with(TEST_TWIN_LABEL_SUFFIX) {
+        return Err(invalid(
+            "an official election's permission label may not end in -TEST: its test twin is labelled <LABEL>-TEST",
+        ));
+    }
+    let twin = format!("{label}{TEST_TWIN_LABEL_SUFFIX}");
+    set(election, ELECTION_LABEL, json!(twin));
+    Ok(())
+}
+
 /// Adds an ERT test twin of every resolved election, after the canonical
 /// Post, area and seat resolution so the source's raw rows are never
 /// duplicated. Each twin is the resolved graph again under deterministic ids:
@@ -1254,7 +1308,10 @@ fn twin_names(election: &mut Row) -> Result<(), Problem> {
 /// annotated [`TEST_TWIN_OF`]; each of its contests `C` becomes `C:test`
 /// with the same area links, and each candidate moves with its contest.
 /// Each election's schedule rows are copied to its twin, and a schedule row
-/// of no election is the event's: it stays once.
+/// of no election is the event's: it stays once. Each twin is labelled
+/// `<LABEL>-TEST` ([`twin_label`]). No administrator is granted that label
+/// here: permission labels are tenant-wide, so who may see the TEST
+/// elections is the operator's Admin Users sheet's to say.
 fn add_test_twins(
     elections: &mut BTreeMap<String, Row>,
     contests: &mut BTreeMap<String, Row>,
@@ -1291,6 +1348,7 @@ fn add_test_twins(
         let mut row = original.clone();
         set(&mut row, "external_id", json!(twin));
         twin_names(&mut row)?;
+        twin_label(&mut row)?;
         set(&mut row, TEST_TWIN_OF, json!(id));
         elections.insert(twin, row);
     }

@@ -21,8 +21,11 @@ use super::configuration_package_sections::{
 };
 use super::configuration_package_sections::{
     admission_problem, carries_messaging, census_usernames, event_document, messaging_problem,
-    paired_event_changes, trustee_reference_problems, EventState, PairedEvent,
+    official_label_collision_problems, official_test_labels, paired_event_changes,
+    reserved_test_twin_labels, test_label_collision_problems, test_label_scope_problems,
+    test_twin_label_problems, trustee_reference_problems, EventState, PairedEvent,
 };
+use crate::postgres::election::{get_label_holders, LabelHolder};
 use crate::postgres::election_event::get_election_event_by_id_if_exist;
 use crate::postgres::keycloak_realm::{realm_usernames, user_groups};
 use crate::postgres::tasks_execution::get_task_by_id;
@@ -856,6 +859,38 @@ impl PlatformTarget {
                             &registered,
                             &self.context.package_trustees,
                         ));
+                        // The test twins' labels may not reach into another
+                        // scope of the tenant (meta#15555).
+                        let own_events: Vec<String> = event_members(
+                            &self.context.tenant_id,
+                            &self.context.package_sha256,
+                            self.context.verified.as_deref(),
+                        )
+                        .into_iter()
+                        .map(|member| member.event_id)
+                        .collect();
+                        let collisions = get_label_holders(
+                            &transaction,
+                            &self.context.tenant_id,
+                            &reserved_test_twin_labels(&schema.elections),
+                            &own_events,
+                            LabelHolder::NotTestTwin,
+                        )
+                        .await?;
+                        problems.extend(test_label_collision_problems(&collisions));
+                        // Nor may an official election join an existing
+                        // twin's TEST scope, with or without twins here.
+                        let twin_held = get_label_holders(
+                            &transaction,
+                            &self.context.tenant_id,
+                            &official_test_labels(&schema.elections),
+                            &own_events,
+                            LabelHolder::TestTwin,
+                        )
+                        .await?;
+                        problems.extend(official_label_collision_problems(&twin_held));
+                        problems.extend(test_twin_label_problems(&schema.elections));
+                        problems.extend(test_label_scope_problems(&schema.elections));
                     }
                     Err(error) => problems.push(format!("the event would be refused: {error:#}")),
                 }

@@ -538,6 +538,45 @@ export const SigningActivity: Story = {
     },
 }
 
+/** An approval is found by its name or by the kind the list prints: the filter sends the kind. */
+export const SigningApprovalFoundByItsKind: Story = {
+    ...atViewport(1440),
+    args: {logs: "approval-activity"},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await canvas.findByText("Signature request created for Close voting")
+        await userEvent.click(canvas.getByRole("button", {name: "Add filter"}))
+        await userEvent.click(
+            await within(document.body).findByRole("menuitemcheckbox", {name: "Statement kind"})
+        )
+        await userEvent.click(await canvas.findByRole("combobox", {name: "Statement kind"}))
+        const options = within(await within(document.body).findByRole("listbox"))
+        const signed = await options.findByRole("option", {
+            name: "Approval signed (SigningRequestSigned)",
+        })
+        expect(options.queryByRole("option", {name: "Approval signed"})).toBeNull()
+        // Other kinds keep their name alone.
+        await waitFor(() =>
+            expect(options.getByRole("option", {name: "Approval threshold reached"})).toBeVisible()
+        )
+        await userEvent.click(signed)
+        await waitFor(() =>
+            expect(data.calls.at(-1)?.args).toMatchObject([
+                "electoral_log",
+                {filter: {election_event_id: EVENT_ID, statement_kind: "SigningRequestSigned"}},
+            ])
+        )
+        // Only the filtered answer drops the request's creation.
+        await waitFor(() =>
+            expect(canvas.queryByText("Signature request created for Close voting")).toBeNull()
+        )
+        expect(canvas.getByText("Approval signed for Close voting (1 of 2)")).toBeVisible()
+        expect(canvas.getByRole("combobox", {name: "Statement kind"})).toHaveTextContent(
+            "Approval signed (SigningRequestSigned)"
+        )
+    },
+}
+
 export const HistoricalRequester: Story = {
     ...atViewport(1440),
     args: {logs: "historical-requester"},

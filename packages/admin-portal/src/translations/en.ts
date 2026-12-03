@@ -1514,7 +1514,9 @@ const englishTranslation = {
                     adminKey: "{{name}}'s admin key",
                     systemOnly: "The log's system key only",
                     systemSignature: "System signature",
-                    approverKeyFingerprint: "Approver key fingerprint",
+                    approverKeyFingerprint: "Approver's public key fingerprint (SHA-256)",
+                    approverKeyFingerprintDetail:
+                        "As this approval recorded it. Not the certificate fingerprint, the signature, a key in use today or the log's system signature.",
                     publicKey: "Published admin key",
                 },
             },

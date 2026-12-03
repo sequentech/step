@@ -951,9 +951,14 @@ pub const TEST_COPY_OF_ANNOTATION: &str = "test_copy_of";
 /// Whether `election` is an ERT test twin, by its machine-readable
 /// annotation; never by its name.
 pub fn is_test_copy(election: &sequent_core::types::hasura::core::Election) -> bool {
-    election
-        .annotations
-        .as_ref()
+    is_test_copy_annotations(election.annotations.as_ref())
+}
+
+/// Whether an election's `annotations` mark it an ERT test twin: a
+/// `test_copy_of` text that is not blank. The one reading of the marker,
+/// for the package's elections and the tenant's stored rows alike.
+pub fn is_test_copy_annotations(annotations: Option<&Value>) -> bool {
+    annotations
         .and_then(|annotations| annotations.get(TEST_COPY_OF_ANNOTATION))
         .and_then(Value::as_str)
         .is_some_and(|original| !original.trim().is_empty())
