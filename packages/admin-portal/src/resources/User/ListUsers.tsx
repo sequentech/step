@@ -148,6 +148,7 @@ import {
     carryVoterColumnSelection,
     multivaluedSource,
     omittedColumns,
+    realmVoterColumns,
     voterColumnProfile,
     voterGridKey,
 } from "./voterDefaultColumns"
@@ -298,23 +299,6 @@ export const ListUsers: React.FC<ListUsersProps> = ({
     const [isOpenSidebar] = useSidebarState()
     const location = useLocation()
     const preferenceStore = useStoreContext()
-    // Opt-in per deployment; only an election event's Voters tab (sequentech/meta#15530).
-    const voterColumns = voterColumnProfile(
-        globalSettings.VOTER_COLUMNS_PROFILE,
-        Boolean(electionEventId)
-    )
-    const votersPreferenceKey = getPreferenceKey(location.pathname, "voters")
-    // The grid's own key under a profile (see voterDefaultColumns). The
-    // operator's own selection is carried over in a layout effect, and the grid
-    // and its column chooser mount only after that, so they never read the
-    // profile's key before it holds the selection.
-    const votersGridKey = voterGridKey(votersPreferenceKey, voterColumns)
-    const [carriedTo, setCarriedTo] = useState<string | undefined>(undefined)
-    useLayoutEffect(() => {
-        carryVoterColumnSelection(preferenceStore, votersPreferenceKey, voterColumns)
-        setCarriedTo(votersGridKey)
-    }, [preferenceStore, votersPreferenceKey, voterColumns, votersGridKey])
-    const votersGridReady = !voterColumns || carriedTo === votersGridKey
     const navigate = useNavigate()
     const editRoute = useMatch("/user/:id")
     const routeUserId = !electionEventId ? editRoute?.params.id : undefined
@@ -419,6 +403,32 @@ export const ListUsers: React.FC<ListUsersProps> = ({
             ? attributes
             : attributes.filter((attribute) => attribute.name !== VOTE_WEIGHT)
     }, [electionEventId, electionEventRecord?.presentation, userAttributes])
+
+    // Only an election event's Voters tab. The realm's user profile decides
+    // first: attributes annotated `voterListColumn: default` (sequentech/meta#15619).
+    // Without any, the deployment's opt-in setting (sequentech/meta#15530), else
+    // the table's own defaults.
+    const voterColumns = useMemo(
+        () =>
+            realmVoterColumns(visibleUserAttributes, Boolean(electionEventId)) ??
+            voterColumnProfile(globalSettings.VOTER_COLUMNS_PROFILE, Boolean(electionEventId)),
+        [visibleUserAttributes, electionEventId, globalSettings.VOTER_COLUMNS_PROFILE]
+    )
+    const votersPreferenceKey = getPreferenceKey(location.pathname, "voters")
+    // The grid's own key under a profile (see voterDefaultColumns). The
+    // operator's own selection is carried over in a layout effect, and the grid
+    // and its column chooser mount only after that, so they never read the
+    // profile's key before it holds the selection.
+    const votersGridKey = voterGridKey(votersPreferenceKey, voterColumns)
+    const [carriedTo, setCarriedTo] = useState<string | undefined>(undefined)
+    useLayoutEffect(() => {
+        carryVoterColumnSelection(preferenceStore, votersPreferenceKey, voterColumns)
+        setCarriedTo(votersGridKey)
+    }, [preferenceStore, votersPreferenceKey, voterColumns, votersGridKey])
+    // On the Voters tab, wait for the user profile: it decides the grid's key.
+    const votersGridReady =
+        (!electionEventId || visibleUserAttributes !== undefined) &&
+        (!voterColumns || carriedTo === votersGridKey)
 
     const Filters = useMemo(() => {
         let filters: ReactElement[] = []
