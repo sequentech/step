@@ -36,6 +36,17 @@ pub fn post_key(label: Option<&str>) -> Option<&str> {
     )
 }
 
+/// Whether `label` is one permission label: no `|`, which separates an
+/// administrator's labels in a package, no `"` or `\`, which the Hasura
+/// claim's quoting of each label does not escape, and no control character.
+/// A label that is not one could be read back as several, so as more
+/// authority. sequent-core's twin labels follow the same rule.
+pub fn is_atomic_label(label: &str) -> bool {
+    !label
+        .chars()
+        .any(|c| matches!(c, '|' | '"' | '\\') || c.is_control())
+}
+
 /// The labels of elections that name more than one Post.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SeveralPosts(pub BTreeSet<String>);
@@ -74,6 +85,15 @@ where
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_label_is_atomic_only_without_separators_quotes_or_controls() {
+        assert!(super::is_atomic_label("BANGKOK PCG"));
+        assert!(super::is_atomic_label("ROME-TEST"));
+        for label in ["A|B", "A\"B", "A\\B", "A\tB", "A\nB", "A\u{7}B"] {
+            assert!(!super::is_atomic_label(label), "{label:?}");
+        }
+    }
+
     use super::*;
 
     #[test]
