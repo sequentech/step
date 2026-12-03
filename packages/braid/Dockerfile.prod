@@ -71,11 +71,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
-# The AWS CLI bundles its own CA file; use the Debian system bundle instead,
-# which drops the compromised eMudhra roots from ca-certificates
-# 20250419~deb12u2 (https://github.com/sequentech/meta/issues/14445).
-ENV AWS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
-
 COPY --from=builder /app/target/release/main /usr/bin/trustee
 COPY --from=builder /app/target/release/verify /usr/bin/verify
 COPY --from=builder /app/target/release/gen_trustee_config /usr/bin/
