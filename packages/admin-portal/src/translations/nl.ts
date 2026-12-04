@@ -2963,6 +2963,7 @@ const dutchTranslation: TranslationType = {
                 OV_WHO_VOTED: "Lijst van kiezers die hebben gestemd",
                 ENROLLMENT_STATUS: "Lijst met inschrijvingsstatus",
                 CONFIGURATION_REPORT: "EMS-OV-configuratierapport",
+                TRANSMISSION_REPORT: "Transmissierapport",
                 STATISTICAL_REPORT: "Statistisch Rapport",
                 OVCS_EVENTS: "Monitoring Stemmen Buitenland - OVCS Gebeurtenissen",
                 AUDIT_LOGS: "Auditlogs",
@@ -4350,6 +4351,7 @@ const dutchTranslation: TranslationType = {
                 OV_WHO_VOTED: "Lijst van kiezers die hebben gestemd",
                 ENROLLMENT_STATUS: "Lijst met inschrijvingsstatus",
                 CONFIGURATION_REPORT: "EMS-OV-configuratierapport",
+                TRANSMISSION_REPORT: "Transmissierapport",
             },
             method: {
                 email: "E-mail",

@@ -2976,6 +2976,7 @@ const frenchTranslation: TranslationType = {
                 OV_WHO_VOTED: "Liste des électeurs ayant voté",
                 ENROLLMENT_STATUS: "Liste des statuts d'inscription",
                 CONFIGURATION_REPORT: "Rapport de configuration EMS-OV",
+                TRANSMISSION_REPORT: "Rapport de transmission",
                 STATISTICAL_REPORT: "Rapport Statistique",
                 OVCS_EVENTS: "Suivi du Vote à l'Étranger - Événements OVCS",
                 AUDIT_LOGS: "Journaux d'Audit",
@@ -4377,6 +4378,7 @@ const frenchTranslation: TranslationType = {
                 OV_WHO_VOTED: "Liste des électeurs ayant voté",
                 ENROLLMENT_STATUS: "Liste des statuts d'inscription",
                 CONFIGURATION_REPORT: "Rapport de configuration EMS-OV",
+                TRANSMISSION_REPORT: "Rapport de transmission",
             },
             method: {
                 email: "Email",
