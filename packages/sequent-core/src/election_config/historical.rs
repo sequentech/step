@@ -1610,8 +1610,9 @@ pub(crate) const ERT_IDENTITY_COLUMNS: &[&str] = &[
 /// the enrollment lookup reads.
 pub(crate) const ERT_OPTIONAL_IDENTITY_COLUMN: &str = "middleName";
 /// Account columns a synthetic ERT row may carry, besides the optional
-/// [`ERT_IDENTITY_COLUMNS`]. No ID card and no location: the embassy is the
-/// configured Post's, never stated by the row.
+/// [`ERT_IDENTITY_COLUMNS`]. No ID card and no free location: the embassy and
+/// country are derived from the area and its configured Post. A row may restate
+/// [`ERT_COUNTRY_COLUMN`], but only as exactly the derived value.
 const ERT_ROW_COLUMNS: &[&str] = &[
     "username",
     "email",
@@ -1620,7 +1621,11 @@ const ERT_ROW_COLUMNS: &[&str] = &[
     "authorized-election-ids",
     ERT_FLAG_COLUMN,
     ERT_AREA_COLUMN,
+    ERT_COUNTRY_COLUMN,
 ];
+/// The `country` attribute an ERT voter gets, derived from its area exactly as an
+/// official voter's (`voter_location`), so it matches the realm's country list.
+const ERT_COUNTRY_COLUMN: &str = "country";
 
 /// Whether `text` is a real calendar date written exactly `YYYY-MM-DD`, the
 /// form the Scanovate store and the approval matrix use.
@@ -1761,7 +1766,7 @@ fn ert_voter_rows(
                 return Err(ert_problem(
                     given,
                     column,
-                    "a synthetic ERT row carries only username, email, email_verified, enabled, authorized-election-ids, ert, area_name and the optional first_name, middleName, last_name and dateOfBirth",
+                    "a synthetic ERT row carries only username, email, email_verified, enabled, authorized-election-ids, ert, area_name, country and the optional first_name, middleName, last_name and dateOfBirth",
                 ));
             }
         }
@@ -1808,17 +1813,15 @@ fn ert_voter_rows(
                 ))
             }
         };
+        // Blank means the area decides, exactly as for an official voter: the
+        // area's contests put the ballots in front of the voter. A stated list
+        // narrows it further and must still be valid.
         let eligibility = given
             .get("authorized-election-ids")
-            .filter(|value| !value_is_blank(value))
-            .ok_or_else(|| {
-                ert_problem(
-                    given,
-                    "authorized-election-ids",
-                    "a synthetic ERT voter states its test elections in authorized-election-ids",
-                )
-            })?;
-        if super::sheet::voter_election_keys(eligibility).is_err() {
+            .filter(|value| !value_is_blank(value));
+        if eligibility.is_some_and(|eligibility| {
+            super::sheet::voter_election_keys(eligibility).is_err()
+        }) {
             return Err(ert_problem(
                 given,
                 "authorized-election-ids",
@@ -1850,9 +1853,11 @@ fn ert_voter_rows(
             vec![
                 ("username", json!(username)),
                 ("area.external_id", json!(area_id)),
-                ("authorized-election-ids", eligibility.clone()),
             ],
         );
+        if let Some(eligibility) = eligibility {
+            set(&mut voter, "authorized-election-ids", eligibility.clone());
+        }
         voter.sheet = given.sheet.clone();
         voter.number = given.number;
         for column in ["email", "email_verified", "enabled"] {
@@ -1862,12 +1867,46 @@ fn ert_voter_rows(
                 set(&mut voter, column, value.clone());
             }
         }
+        let post = areas
+            .get(&area_id)
+            .and_then(|area| area.text("description"))
+            .map(format_embassy)
+            .unwrap_or_default();
+        // The country is derived like an official voter's, never chosen by the
+        // row: a stated value must be exactly the derived one.
+        let country = areas
+            .get(&area_id)
+            .filter(|_| !post.is_empty())
+            .map(|area| voter_location(area).0);
+        if let Some(stated) = given
+            .get(ERT_COUNTRY_COLUMN)
+            .filter(|value| !value_is_blank(value))
+        {
+            let stated = stated.as_str().map(str::trim);
+            match &country {
+                None => {
+                    return Err(ert_problem(
+                        given,
+                        ERT_COUNTRY_COLUMN,
+                        "a synthetic ERT voter's country is derived from its area's configured Post (the area description), and this area has none",
+                    ))
+                }
+                Some(derived) if stated != Some(derived.as_str()) => {
+                    return Err(ert_problem(
+                        given,
+                        ERT_COUNTRY_COLUMN,
+                        &format!(
+                            "a synthetic ERT voter's country is derived from its area; leave it blank or state exactly '{derived}'"
+                        ),
+                    ))
+                }
+                Some(_) => {}
+            }
+        }
+        if let Some(country) = country {
+            set(&mut voter, ERT_COUNTRY_COLUMN, json!(country));
+        }
         if !identity.is_empty() {
-            let post = areas
-                .get(&area_id)
-                .and_then(|area| area.text("description"))
-                .map(format_embassy)
-                .unwrap_or_default();
             if post.is_empty() {
                 return Err(ert_problem(
                     given,
