@@ -110,7 +110,7 @@ pub struct GuardRequest {
 }
 
 /// What a guarded route answers instead of running the action.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct SigningRequestSummary {
     pub id: Uuid,
     pub code: String,

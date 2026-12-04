@@ -11,8 +11,9 @@ use crate::postgres::reports::ReportType;
 use anyhow::Result;
 use async_trait::async_trait;
 use deadpool_postgres::Transaction;
+use sequent_core::types::templates::ReportExtraConfig;
 use tracing::instrument;
-use velvet::config::ballot_images_config::DEFAULT_VVPAT_TEMPLATE;
+use velvet::config::ballot_images_config::{default_vvpat_pdf_options, DEFAULT_VVPAT_TEMPLATE};
 
 #[derive(Debug)]
 pub struct VvpatTemplate {
@@ -89,6 +90,14 @@ impl TemplateRenderer for VvpatTemplate {
         self.images.get_default_extra_config_file().await
     }
 
+    /// The ballot images' defaults with the VVPAT's A4 PDF options.
+    #[instrument(err, skip(self))]
+    async fn get_default_extra_config(&self) -> Result<ReportExtraConfig> {
+        let mut config = self.images.get_default_extra_config().await?;
+        config.pdf_options = default_vvpat_pdf_options();
+        Ok(config)
+    }
+
     #[instrument(err, skip(self))]
     async fn get_preview_data_file(&self) -> Result<String> {
         self.images.get_preview_data_file().await
@@ -104,8 +113,14 @@ impl TemplateRenderer for VvpatTemplate {
     }
 
     #[instrument(err, skip_all)]
-    async fn prepare_system_data(&self, rendered_user_template: String) -> Result<Self::SystemData> {
-        let mut data = self.images.prepare_system_data(rendered_user_template).await?;
+    async fn prepare_system_data(
+        &self,
+        rendered_user_template: String,
+    ) -> Result<Self::SystemData> {
+        let mut data = self
+            .images
+            .prepare_system_data(rendered_user_template)
+            .await?;
         data.title = "VVPAT - Sequentech".to_string();
         Ok(data)
     }

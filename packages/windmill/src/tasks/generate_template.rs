@@ -2,22 +2,22 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::postgres::area::get_event_areas;
 use crate::postgres::reports::get_reports_by_election_id;
 use crate::postgres::reports::ReportType;
 use crate::postgres::tally_session::get_tally_session_by_id;
 use crate::services::ceremonies::encrypter::encrypt_file;
-use crate::postgres::area::get_event_areas;
 use crate::services::ceremonies::velvet_tally::build_ballot_images_pipe_config;
 use crate::services::ceremonies::velvet_tally::build_vvpat_pipe_config;
-use crate::services::consolidation::eml_generator::ValidateAnnotations;
-use crate::services::reports::transmission_report::area_is_country;
 use crate::services::ceremonies::velvet_tally::call_velvet;
 use crate::services::ceremonies::velvet_tally::generate_initial_state;
 use crate::services::compress::extract_archive_to_temp_dir;
 use crate::services::consolidation::create_transmission_package_service::download_tally_tar_gz_to_file;
+use crate::services::consolidation::eml_generator::ValidateAnnotations;
 use crate::services::consolidation::zip::compress_folder_to_zip;
 use crate::services::database::get_hasura_pool;
 use crate::services::documents::upload_and_return_document;
+use crate::services::reports::transmission_report::area_is_country;
 use crate::services::reports::utils::get_public_assets_path_env_var;
 use crate::services::tasks_execution::{update, update_complete, update_fail};
 use crate::services::tasks_semaphore::acquire_semaphore;
@@ -289,15 +289,17 @@ pub async fn generate_template_document(
             .and_then(|options| options.country.clone())
     });
     let election_path = if vvpat {
-        let scoped = tally_path_path.join("output").join(format!("{pipe_name}-vvpat"));
+        let scoped = tally_path_path
+            .join("output")
+            .join(format!("{pipe_name}-vvpat"));
         if fs::metadata(&scoped).is_ok() {
             fs::remove_dir_all(&scoped)?;
         }
         fs::create_dir_all(&scoped)?;
         let areas = match country.as_deref() {
-            Some(_) => Some(
-                get_event_areas(hasura_transaction, tenant_id, &election_event_id).await?,
-            ),
+            Some(_) => {
+                Some(get_event_areas(hasura_transaction, tenant_id, &election_event_id).await?)
+            }
             None => None,
         };
         for folder in election_folders(&step_path, &election_id) {

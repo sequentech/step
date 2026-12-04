@@ -123,7 +123,10 @@ pub(super) fn comelec_election(contests: &[Contest]) -> InputElectionConfig {
     election
 }
 
-fn comelec_ballot(serial: &str, marks: &[(&Contest, Vec<String>)]) -> DecodedBallotChoices {
+pub(super) fn comelec_ballot(
+    serial: &str,
+    marks: &[(&Contest, Vec<String>)],
+) -> DecodedBallotChoices {
     DecodedBallotChoices {
         is_explicit_invalid: false,
         is_blank_ballot: false,

@@ -35,7 +35,7 @@ use tracing::{error, info, instrument};
 
 /// The permissions the migration adds, with the English label Users and
 /// Roles shows for each, which becomes the role's description.
-pub const MIGRATED_PERMISSIONS: [(Permissions, &str); 31] = [
+pub const MIGRATED_PERMISSIONS: [(Permissions, &str); 32] = [
     (
         Permissions::FORENSIC_READ,
         "Read isolated forensic network data",

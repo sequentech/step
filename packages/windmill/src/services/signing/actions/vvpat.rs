@@ -78,9 +78,10 @@ pub async fn start(
     let Some((election_event_id, subject)) = parts(input) else {
         return Ok(GuardOutcome::Proceed);
     };
-    let (Ok(tenant_id), Ok(election_event_id)) =
-        (Uuid::parse_str(tenant_id), Uuid::parse_str(&election_event_id))
-    else {
+    let (Ok(tenant_id), Ok(election_event_id)) = (
+        Uuid::parse_str(tenant_id),
+        Uuid::parse_str(&election_event_id),
+    ) else {
         return Err(SigningError::bad_input("The event id is not a UUID."));
     };
     gate(

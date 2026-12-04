@@ -4,13 +4,12 @@
 
 use crate::routes::signing::{signing_failure, SigningReply};
 use crate::services::audit;
-use crate::services::signing_gate::{caller, waiting, Guarded};
-use windmill::services::signing::guard::SigningRequestSummary;
 use crate::services::authorization::{
     authorize, authorize_document_elections,
     authorize_election_permission_labels,
 };
 use crate::services::dependencies::HarvestServices;
+use crate::services::signing_gate::{caller, waiting, Guarded};
 use crate::services::signing_http::SigningError as SigningFailure;
 use anyhow::{anyhow, Result};
 use deadpool_postgres::Client as DbClient;
@@ -31,6 +30,7 @@ use windmill::services::electoral_log::{
 use windmill::services::signing::actions::reports::{
     held_report_requests, reads_report_requests, HeldReportRequest,
 };
+use windmill::services::signing::guard::SigningRequestSummary;
 use windmill::services::signing::{SigningCaller, SigningError};
 use windmill::tasks::audit_log_outbox::kick_audit_log_outbox;
 
