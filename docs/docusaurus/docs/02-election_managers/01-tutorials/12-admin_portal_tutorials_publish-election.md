@@ -36,7 +36,7 @@ Before making changes live for voters, you can use the **Preview** function to v
 To synchronize the Admin Portal's state with the live voting environment:
 
 1.  Select the `Publish Changes` button.
-2.  **Authentication:** For security and to prevent accidental updates, you must confirm the action with your second factor: your security key (YubiKey).
+2.  **Authentication:** For security and to prevent accidental updates, you must confirm the action with your second factor: the code from your authenticator app, or your passkey.
 3.  Review the comparison view. The system highlights changes in **green** (newly added or modified data) compared to the current live state.
 4.  Confirm the final prompt. Once the task status reaches **Success**, the updates are live for all voters.
 
