@@ -40,7 +40,10 @@ const meta = {
 export default meta
 type Story = StoryObj<Scenario>
 
-/** Selecting a task opens its editor below the full-width timeline; moving it keeps the edit. */
+/**
+ * Selecting a task opens its editor in the timeline, right under its row; moving
+ * it keeps the edit. (The story name predates the editor moving into the chart.)
+ */
 export const EditBelowTheTimeline: Story = {
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)

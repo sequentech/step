@@ -304,6 +304,27 @@ export const nextOrder = (tasks: Array<{data: Task}>): number =>
         tasks.reduce((max, task) => Math.max(max, task.data.order + 1), 0)
     )
 
+/**
+ * Where a new task starts: 09:00 today, or on the project's first or last day
+ * when today is outside it, so adding never stretches the chart by years.
+ * `undefined` means today.
+ */
+export const defaultStart = (
+    tasks: Array<{data: Task}>,
+    timezone: string,
+    now: number = Date.now()
+): string | undefined => {
+    if (!tasks.length) return undefined
+    const first = Math.min(...tasks.map((task) => Date.parse(task.data.start)))
+    const last = Math.max(...tasks.map((task) => Date.parse(task.data.end ?? task.data.start)))
+    const at = (instant: number) =>
+        moment.tz(instant, timezone).startOf("day").hour(9).format(INSTANT_FORMAT)
+    const today = moment.tz(now, timezone).startOf("day").hour(9).valueOf()
+    if (today < moment.tz(first, timezone).startOf("day").valueOf()) return at(first)
+    if (today > last) return at(last)
+    return undefined
+}
+
 export const newTask = (
     timezone: string,
     order: number,

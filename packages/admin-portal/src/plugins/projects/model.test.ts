@@ -6,6 +6,7 @@ import {
     TaskStatus,
     adjustTask,
     clampDays,
+    defaultStart,
     duration,
     formatDate,
     fromLocalInput,
@@ -180,6 +181,17 @@ test("new tasks and milestones go after every existing order", () => {
     })
     expect(taskErrors({...milestone, title: "Go live"})).toEqual([])
     expect(taskErrors({...newTask("Asia/Manila", 0), title: "Plan"})).toEqual([])
+})
+
+test("a new task starts inside the project's dates", () => {
+    const tasks = [{data: task}, {data: {...task, start: "2026-10-20T08:00:00+08:00", end: null}}]
+    const before = Date.parse("2026-01-05T00:00:00Z")
+    const during = Date.parse("2026-10-18T00:00:00Z")
+    const after = Date.parse("2027-03-01T00:00:00Z")
+    expect(defaultStart(tasks, "Asia/Manila", before)).toBe("2026-10-17T09:00:00+08:00")
+    expect(defaultStart(tasks, "Asia/Manila", during)).toBeUndefined()
+    expect(defaultStart(tasks, "Asia/Manila", after)).toBe("2026-10-20T09:00:00+08:00")
+    expect(defaultStart([], "Asia/Manila", after)).toBeUndefined()
 })
 
 test("invalid dates, absent offsets and mismatched milestone ends are rejected", () => {
