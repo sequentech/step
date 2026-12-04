@@ -1583,6 +1583,17 @@ const englishTranslation = {
                 username: "Username",
                 election: "Election",
                 area: "Area",
+                filters: {
+                    all: "All",
+                    countries: "Countries",
+                    accountKind: "Account type",
+                    tallyAuthorization: "Only tally and closure authorizations (SBEI signatures)",
+                    kind: {
+                        SBEI: "SBEI",
+                        OFOV: "OFOV",
+                        VOTER: "Voters",
+                    },
+                },
                 withElectionEvents: "Include this account's entries in every election event",
                 rowsNameLog: "Rows from election events name their log.",
                 recorded: "The export itself is recorded in this log.",

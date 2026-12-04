@@ -526,6 +526,9 @@ type Mutation {
         election_id: String
         area_id: String
         username: String
+        area_ids: [String!]
+        account_kind: String
+        tally_authorization: Boolean
     ): ExportLogsOutput
 }
 

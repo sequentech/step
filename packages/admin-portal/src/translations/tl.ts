@@ -1058,6 +1058,17 @@ const tagalogTranslation: TranslationType = {
                 username: "Username",
                 election: "Halalan",
                 area: "Lugar",
+                filters: {
+                    all: "All",
+                    countries: "Countries",
+                    accountKind: "Account type",
+                    tallyAuthorization: "Only tally and closure authorizations (SBEI signatures)",
+                    kind: {
+                        SBEI: "SBEI",
+                        OFOV: "OFOV",
+                        VOTER: "Voters",
+                    },
+                },
                 withElectionEvents:
                     "Isama ang mga entry ng account na ito sa bawat kaganapan ng halalan",
                 rowsNameLog:

@@ -1057,6 +1057,17 @@ const frenchTranslation: TranslationType = {
                 username: "Nom d'utilisateur",
                 election: "Élection",
                 area: "Zone",
+                filters: {
+                    all: "All",
+                    countries: "Countries",
+                    accountKind: "Account type",
+                    tallyAuthorization: "Only tally and closure authorizations (SBEI signatures)",
+                    kind: {
+                        SBEI: "SBEI",
+                        OFOV: "OFOV",
+                        VOTER: "Voters",
+                    },
+                },
                 withElectionEvents:
                     "Inclure les entrées de ce compte dans chaque événement électoral",
                 rowsNameLog: "Les lignes des événements électoraux indiquent leur journal.",
