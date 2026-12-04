@@ -745,6 +745,11 @@ export const ConsentInPlaceWithTermsOfServiceField: Story = {
                     ...CHANNEL_CHOICE.profile.attributesByName,
                     termsOfService: attribute("termsOfService", "Synthetic terms", {
                         required: true,
+                        annotations: {
+                            inputType: "multiselect-checkboxes",
+                            inputOptionLabels: {agree: "Synthetic privacy acknowledgment"},
+                        },
+                        validators: {options: {options: ["agree"]}},
                     }),
                 },
             },
@@ -752,8 +757,11 @@ export const ConsentInPlaceWithTermsOfServiceField: Story = {
     },
     play: async (context) => {
         await fallbackPlay(context)
-        const terms = within(context.canvasElement).getByLabelText(/^Synthetic terms/)
+        const canvas = within(context.canvasElement)
+        const terms = canvas.getByRole("checkbox", {name: "Synthetic privacy acknowledgment"})
         await expect(terms).toBeRequired()
+        await expect(terms).not.toBeChecked()
+        await expect(canvas.getAllByRole("checkbox")).toHaveLength(2)
     },
 }
 
