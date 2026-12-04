@@ -117,6 +117,80 @@ pub fn installed() -> Result<Arc<dyn CastVoteOpener>> {
         })
 }
 
+/// The associated data of the publication self-test's probe. It is not the
+/// associated data of any ballot row ([`associated_data`]), so a probe can
+/// never be taken for, or replayed as, a stored ballot.
+const SELF_TEST_AAD_DOMAIN: &[u8] = b"step/cast-vote-seal/self-test/v1\0";
+/// The longest the publication self-test waits for the opener.
+pub const SELF_TEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Why a key failed its publication self-test.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "The cast vote key {key_id} failed its publication self-test (seal a probe, open it at once \
+     through the HSM): {reason}. It is not published and voting cannot open until the HSM opens \
+     values sealed to it"
+)]
+pub struct SelfTestFailed {
+    pub key_id: String,
+    pub reason: String,
+}
+
+/// Seals a fresh random probe to `key` in software, as a cast does, and
+/// opens it at once through `opener`, as the tally does. Any failure (no
+/// answer, a refusal, other bytes back) is [`SelfTestFailed`].
+pub async fn self_test_with(opener: &dyn CastVoteOpener, key: &SealKey) -> Result<()> {
+    let failed = |reason: String| -> anyhow::Error {
+        SelfTestFailed {
+            key_id: key.key_id.clone(),
+            reason,
+        }
+        .into()
+    };
+    let mut probe = [0u8; 32];
+    openssl::rand::rand_bytes(&mut probe).map_err(|error| failed(error.to_string()))?;
+    let aad = [SELF_TEST_AAD_DOMAIN, key.key_id.as_bytes()].concat();
+    let sealed = format::seal(
+        &key.public_key,
+        &key.key_id,
+        key.key_version,
+        &probe,
+        &aad,
+    )
+    .map_err(|error| failed(format!("sealing failed: {error:#}")))?;
+    let results = tokio::time::timeout(
+        SELF_TEST_TIMEOUT,
+        opener.open_batch(
+            &key.key_id,
+            key.key_version,
+            vec![OpenItem { sealed, aad }],
+        ),
+    )
+    .await
+    .map_err(|_| failed(format!("the opener did not answer in {} s", SELF_TEST_TIMEOUT.as_secs())))?
+    .map_err(|error| failed(format!("the opener failed: {error:#}")))?;
+    let [result]: [std::result::Result<Vec<u8>, String>; 1] = results
+        .try_into()
+        .map_err(|results: OpenResults| {
+            failed(format!("the opener returned {} results for 1 value", results.len()))
+        })?;
+    let opened = result.map_err(|reason| failed(format!("the probe did not open: {reason}")))?;
+    if opened != probe {
+        return Err(failed("the probe opened to other bytes".into()));
+    }
+    Ok(())
+}
+
+/// [`self_test_with`] through the installed opener; no installed opener is a
+/// failure.
+pub async fn self_test(key: &SealKey) -> Result<()> {
+    let opener = installed().map_err(|error| SelfTestFailed {
+        key_id: key.key_id.clone(),
+        reason: format!("{error:#}"),
+    })?;
+    self_test_with(opener.as_ref(), key).await
+}
+
 /// The first wait after the opener failed for a key; it doubles with each
 /// failure in a row, up to [`OPENER_MAX_BACKOFF`].
 pub const OPENER_BACKOFF: Duration = Duration::from_secs(30);

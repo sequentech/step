@@ -47,33 +47,57 @@ pub(crate) fn selected(tenant: &str) -> Result<bool> {
 }
 
 /// Only the importer calls this after recording a verified, new revision.
+///
+/// With active portal-managed receiver trust the request is bound to that
+/// roster. Without it, the request is recorded only if the installation's
+/// site registration opted in to sealing every new verified event without a
+/// roster (`verified_cast_key_site.roster_optional`, the OVCS airgap; see
+/// meta#15668). The package was already verified under the tenant's own
+/// package policy, which this never changes; a site without the opt-in still
+/// refuses the import, as before.
 pub(crate) async fn authorize_import(
     tx: &Transaction<'_>,
     tenant: &str,
     event: &str,
     package: &VerifiedPackage,
 ) -> Result<()> {
-    let BrowserPolicy::ManagedOnly(_, binding) = BrowserPolicy::load_with_db(tx, tenant).await
-    else {
-        anyhow::bail!(
-            "Verified cast vote publication requires active portal-managed receiver trust"
-        );
-    };
     let revision = i64::try_from(package.manifest.configuration.revision)?;
-    let accepted: bool = tx
-        .query_one(
-            "SELECT sequent_backend.verified_cast_key_authorize($1,$2,$3,$4,$5,$6)",
-            &[
-                &parse_uuid_v4(tenant)?,
-                &parse_uuid_v4(event)?,
-                &revision,
-                &package.manifest_sha256,
-                &binding.generation,
-                &binding.sha256,
-            ],
-        )
-        .await?
-        .try_get(0)?;
+    let accepted: bool = match BrowserPolicy::load_with_db(tx, tenant).await {
+        BrowserPolicy::ManagedOnly(_, binding) => tx
+            .query_one(
+                "SELECT sequent_backend.verified_cast_key_authorize($1,$2,$3,$4,$5,$6)",
+                &[
+                    &parse_uuid_v4(tenant)?,
+                    &parse_uuid_v4(event)?,
+                    &revision,
+                    &package.manifest_sha256,
+                    &binding.generation,
+                    &binding.sha256,
+                ],
+            )
+            .await?
+            .try_get(0)?,
+        _ => {
+            let unrostered: bool = tx
+                .query_one(
+                    "SELECT sequent_backend.verified_cast_key_authorize_unrostered($1,$2,$3,$4)",
+                    &[
+                        &parse_uuid_v4(tenant)?,
+                        &parse_uuid_v4(event)?,
+                        &revision,
+                        &package.manifest_sha256,
+                    ],
+                )
+                .await
+                .context("Verified cast vote publication requires active portal-managed receiver trust")?
+                .try_get(0)?;
+            ensure!(
+                unrostered,
+                "Verified cast vote publication requires active portal-managed receiver trust"
+            );
+            unrostered
+        }
+    };
     ensure!(
         accepted,
         "Verified cast vote key authorization was refused; check the receiver registration and new event status"
@@ -133,6 +157,10 @@ pub(crate) async fn complete_for_status_change(
             Sealing::Required(Some(existing)) if existing == key => {}
             _ => anyhow::bail!("The event's cast vote key authority does not match the staged key"),
         }
+        // Prove the device can open what voters will seal to this key
+        // before anything is published: a key that can be created but not
+        // opened must stop voting from opening, not fail at the tally.
+        super::self_test(&key).await?;
         pin_key(tx, tenant, &event.id, &key).await?;
         let published: bool = tx
             .query_one(

@@ -412,7 +412,7 @@ fn assert_lock_timeout(result: Result<impl std::fmt::Debug, tokio_postgres::Erro
 /// Exercise the verified receiver's real Rust status transition and signed
 /// board append. The receipt inputs stand in for an already admitted package;
 /// the public point is synthetic, not from a physical device.
-async fn verified_receiver_needs_the_signed_pin(pool: &Pool) -> Result<()> {
+async fn verified_receiver_needs_the_signed_pin(pool: &Pool, openers: &Openers) -> Result<()> {
     let tenant = Uuid::new_v4();
     let event = Uuid::new_v4();
     let election = Uuid::new_v4();
@@ -507,7 +507,7 @@ async fn verified_receiver_needs_the_signed_pin(pool: &Pool) -> Result<()> {
         .await?
         .is_none());
 
-    let (_, key) = SoftwareOpener::generate(&tenant_str, &event_str);
+    let (device, key) = SoftwareOpener::generate(&tenant_str, &event_str);
     tx.batch_execute(&format!("SET LOCAL SESSION AUTHORIZATION {publisher}"))
         .await?;
     let job = tx
@@ -533,7 +533,25 @@ async fn verified_receiver_needs_the_signed_pin(pool: &Pool) -> Result<()> {
         cast_vote_seal::sealing(&tx, &tenant_str, &event_str).await?,
         cast_vote_seal::Sealing::Required(None)
     );
+    // The publication self-test: the staged key can't be opened by the
+    // installed opener yet (a device that made the key but can't open), so
+    // nothing is published or pinned and voting stays closed.
+    let refused = open().await.unwrap_err();
+    assert!(
+        refused.chain().any(|cause| cause.is::<cast_vote_seal::SelfTestFailed>()),
+        "{refused:#}"
+    );
+    assert!(cast_vote_seal::read_pin(&store, &board, &system)
+        .await?
+        .is_none());
+    assert_eq!(
+        cast_vote_seal::sealing(&tx, &tenant_str, &event_str).await?,
+        cast_vote_seal::Sealing::Required(None)
+    );
+    let device = Arc::new(device);
+    openers.add(device.clone());
     assert!(open().await?);
+    assert_eq!(device.batches.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert_eq!(
         cast_vote_seal::sealing(&tx, &tenant_str, &event_str).await?,
         cast_vote_seal::Sealing::Required(Some(key.clone()))
@@ -569,6 +587,79 @@ async fn verified_receiver_needs_the_signed_pin(pool: &Pool) -> Result<()> {
     assert!(!open().await?, "retry must not create a second pin");
     tx.rollback().await?;
     databases.drop_event(&tenant_str, &event_str).await?;
+    Ok(())
+}
+
+/// meta#15668: a site registered with `roster_optional` records a verified
+/// import's cast-vote key request without a managed roster; a site without
+/// the opt-in still refuses it.
+async fn unrostered_receiver_records_the_request(pool: &Pool) -> Result<()> {
+    for roster_optional in [false, true] {
+        let (tenant, event) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut db = pool.get().await?;
+        let tx = db.transaction().await?;
+        windmill::postgres::trusted_write(&tx).await?;
+        tx.execute(
+            "INSERT INTO sequent_backend.tenant(id,slug) VALUES($1,$2)",
+            &[&tenant, &tenant.to_string()],
+        )
+        .await?;
+        tx.execute(
+            "INSERT INTO sequent_backend.election_event(id,tenant_id,encryption_protocol,voting_channels)
+             VALUES($1,$2,'RSA256',$3)",
+            &[&event, &tenant, &json!({"online":true})],
+        )
+        .await?;
+        let publisher = format!("synthetic_unrostered_{}", event.simple());
+        tx.batch_execute(&format!(
+            "CREATE ROLE {publisher} LOGIN;
+             GRANT sequent_os_verified_cast_key_publisher TO {publisher}"
+        ))
+        .await?;
+        tx.execute(
+            "INSERT INTO sequent_backend.verified_cast_key_site(tenant_id,publisher_login,roster_optional)
+             VALUES($1,$2::text::name,$3)",
+            &[&tenant, &publisher, &roster_optional],
+        )
+        .await?;
+        let manifest = "d".repeat(64);
+        tx.execute(
+            "INSERT INTO sequent_backend.configuration_package
+             (tenant_id,election_event_id,external_id,revision,manifest_sha256,manifest,signer_subject,signer_serial,signer_fingerprint,approvers)
+             VALUES($1,$2,$3,1,$4,'{}','synthetic','1','synthetic','[]')",
+            &[&tenant, &event, &event.to_string(), &manifest],
+        )
+        .await?;
+        let accepted: bool = tx
+            .query_one(
+                "SELECT sequent_backend.verified_cast_key_authorize_unrostered($1,$2,1,$3)",
+                &[&tenant, &event, &manifest],
+            )
+            .await?
+            .get(0);
+        assert_eq!(accepted, roster_optional);
+        if roster_optional {
+            let row = tx
+                .query_one(
+                    "SELECT roster_generation, roster_sha256 FROM sequent_backend.verified_cast_key_job
+                     WHERE tenant_id = $1 AND election_event_id = $2",
+                    &[&tenant, &event],
+                )
+                .await?;
+            assert_eq!(row.get::<_, Option<i64>>(0), None);
+            assert_eq!(row.get::<_, Option<String>>(1), None);
+            assert_eq!(
+                cast_vote_seal::sealing(&tx, &tenant.to_string(), &event.to_string()).await?,
+                cast_vote_seal::Sealing::Required(None)
+            );
+            // The registered-import guard is satisfied by the receipt.
+            tx.batch_execute(
+                "SET CONSTRAINTS sequent_backend.verified_cast_key_registered_import_guard IMMEDIATE",
+            )
+            .await?;
+        }
+        tx.rollback().await?;
+    }
     Ok(())
 }
 
@@ -851,6 +942,7 @@ async fn sealed_cast_votes_end_to_end() -> Result<()> {
             .drop_event(&fixture.tenant, &fixture.event)
             .await?;
     }
-    verified_receiver_needs_the_signed_pin(&pool).await?;
+    verified_receiver_needs_the_signed_pin(&pool, &openers).await?;
+    unrostered_receiver_records_the_request(&pool).await?;
     Ok(())
 }
