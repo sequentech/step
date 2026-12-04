@@ -3467,6 +3467,8 @@ const galegoTranslation: TranslationType = {
                 filterTrustees: "Filtrar Autoridades",
                 errorPermisionLabels:
                     "Non se pode crear a cerimonia de chaves: falta unha ou máis etiquetas de permisos.",
+                errorAllElectionsPermissionLabels:
+                    "Escolle unha elección: os usuarios con etiquetas de permisos non poden crear unha cerimonia de chaves para todas as eleccións.",
                 automaticCeremonyToggle: "Ceremonia automática",
             },
             // Native custody instructions use the English fallback until translated.

@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import React, {useEffect, useMemo, useState} from "react"
+import React, {useContext, useEffect, useMemo, useRef, useState} from "react"
 import {
     CircularProgress,
     Typography,
@@ -14,6 +14,7 @@ import {
     IconButton,
     Autocomplete,
     TextField,
+    Box,
 } from "@mui/material"
 import InputAdornment from "@mui/material/InputAdornment"
 import {
@@ -36,10 +37,11 @@ import {
     AutocompleteInput,
     ReferenceInput,
     BooleanInput,
+    required,
 } from "react-admin"
 import ArrowForwardIosIcon from "@mui/icons-material/ArrowForwardIos"
 import ArrowBackIosIcon from "@mui/icons-material/ArrowBackIos"
-import {FieldValues, SubmitHandler} from "react-hook-form"
+import {FieldValues, SubmitHandler, useFormContext} from "react-hook-form"
 import {useMutation} from "@apollo/client"
 import {useTranslation} from "react-i18next"
 import {CREATE_KEYS_CEREMONY} from "@/queries/CreateKeysCeremony"
@@ -56,6 +58,8 @@ import {IPermissions} from "@/types/keycloak"
 import {Clear} from "@mui/icons-material"
 import {CreateKeysError} from "@/types/ceremonies"
 import {electionSearchFilter} from "@/services/ElectionSearch"
+import {AuthContext} from "@/providers/AuthContextProvider"
+import {canChooseAllElections, defaultTrusteeNames} from "./configureStepRules"
 
 const ITEM_HEIGHT = 48
 const ITEM_PADDING_TOP = 8
@@ -77,6 +81,26 @@ const TRUSTEE_CHECKBOXES_SX = {
     },
 }
 
+/**
+ * Selects every trustee once the trustees are loaded, unless the user already
+ * changed the selection. Keeps the ceremony creatable when the trustees picker
+ * is hidden by custom CSS (`.keys-ceremony-trustees`).
+ */
+const SelectAllTrusteesByDefault: React.FC<{trusteeNames: string[]}> = ({trusteeNames}) => {
+    const {getFieldState, setValue} = useFormContext()
+    const applied = useRef(false)
+    useEffect(() => {
+        if (applied.current || trusteeNames.length === 0) {
+            return
+        }
+        applied.current = true
+        if (!getFieldState("trusteeNames").isDirty) {
+            setValue("trusteeNames", trusteeNames)
+        }
+    }, [trusteeNames, getFieldState, setValue])
+    return null
+}
+
 export interface ConfigureStepProps {
     currentCeremony: Sequent_Backend_Keys_Ceremony | null
     setCurrentCeremony: (keysCeremony: Sequent_Backend_Keys_Ceremony) => void
@@ -96,6 +120,8 @@ export const ConfigureStep: React.FC<ConfigureStepProps> = ({
     const [tenantId] = useTenantStore()
     const notify = useNotify()
     const translate = useTranslate()
+    const authContext = useContext(AuthContext)
+    const allElectionsAllowed = canChooseAllElections(authContext.permissionLabels)
     const [newId, setNewId] = useState<string | null>(null)
     const [isLoading, setIsLoading] = useState(false)
     const [openConfirmationModal, setOpenConfirmationModal] = useState(false)
@@ -168,6 +194,7 @@ export const ConfigureStep: React.FC<ConfigureStepProps> = ({
         () => [...(trusteeList ?? [])]?.sort((a, b) => (a.name ?? "").localeCompare(b.name ?? "")),
         [trusteeList]
     )
+    const allTrusteeNames = useMemo(() => defaultTrusteeNames(trusteeList), [trusteeList])
 
     useEffect(() => {
         setFilteredTrustees(
@@ -233,6 +260,8 @@ export const ConfigureStep: React.FC<ConfigureStepProps> = ({
             let error = error_message as CreateKeysError
             if (error == CreateKeysError.PERMISSION_LABELS) {
                 setErrors(t("keysGeneration.configureStep.errorPermisionLabels"))
+            } else if (error == CreateKeysError.ALL_ELECTIONS_WITH_PERMISSION_LABELS) {
+                setErrors(t("keysGeneration.configureStep.errorAllElectionsPermissionLabels"))
             }
         }
         if (errors) {
@@ -288,6 +317,11 @@ export const ConfigureStep: React.FC<ConfigureStepProps> = ({
         electionId,
         isAutomatic,
     }) => {
+        if (!electionId && !allElectionsAllowed) {
+            setErrors(t("keysGeneration.configureStep.errorAllElectionsPermissionLabels"))
+            return
+        }
+        setErrors(null)
         setThreshold(Number(threshold))
         setTrusteeNames(trusteeNames)
         setOpenConfirmationModal(true)
@@ -396,8 +430,12 @@ export const ConfigureStep: React.FC<ConfigureStepProps> = ({
                                 )}
                             />
                         )}
+                        <SelectAllTrusteesByDefault trusteeNames={allTrusteeNames} />
                         {trusteeList ? (
-                            <>
+                            <Box
+                                className="keys-ceremony-trustees"
+                                sx={{display: "flex", flexDirection: "column"}}
+                            >
                                 <InputLabel dir={i18n.dir(i18n.language)}>
                                     {t("keysGeneration.configureStep.trusteeList")}
                                 </InputLabel>
@@ -442,7 +480,7 @@ export const ConfigureStep: React.FC<ConfigureStepProps> = ({
                                     row={false}
                                     className="keys-trustees-input"
                                 />
-                            </>
+                            </Box>
                         ) : null}
                         <InputLabel dir={i18n.dir(i18n.language)}>
                             {t("electionScreen.common.title")}
@@ -471,7 +509,12 @@ export const ConfigureStep: React.FC<ConfigureStepProps> = ({
                                 optionText={aliasRenderer}
                                 filterToQuery={electionSearchFilter}
                                 debounce={100}
-                                emptyText={t("keysGeneration.configureStep.allElections")}
+                                emptyText={
+                                    allElectionsAllowed
+                                        ? t("keysGeneration.configureStep.allElections")
+                                        : undefined
+                                }
+                                validate={allElectionsAllowed ? undefined : required()}
                             />
                         </ReferenceInput>
 

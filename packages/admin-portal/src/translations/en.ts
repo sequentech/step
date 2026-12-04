@@ -3932,6 +3932,8 @@ const englishTranslation = {
                 filterTrustees: "Filter Trustees",
                 errorPermisionLabels:
                     "Cannot create Key Ceremony: one or more permission labels are missing.",
+                errorAllElectionsPermissionLabels:
+                    "Choose an election: users with permission labels can't create a Key Ceremony for all elections.",
                 automaticCeremonyToggle: "Automatic Ceremony",
             },
             ceremonyStep: {

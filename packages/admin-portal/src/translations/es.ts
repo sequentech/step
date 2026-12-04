@@ -3865,6 +3865,8 @@ const spanishTranslation: TranslationType = {
                 filterTrustees: "Filtrar Autoridades",
                 errorPermisionLabels:
                     "No se puede crear la ceremonia de claves: falta una o más etiquetas de permisos.",
+                errorAllElectionsPermissionLabels:
+                    "Elige una elección: los usuarios con etiquetas de permisos no pueden crear una ceremonia de claves para todas las elecciones.",
                 automaticCeremonyToggle: "Ceremonia automática",
             },
             // Native custody instructions use the English fallback until translated.

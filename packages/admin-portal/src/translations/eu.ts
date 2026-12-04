@@ -3459,6 +3459,8 @@ const basqueTranslation: TranslationType = {
                 filterTrustees: "Iragazi Fideikomisarioak",
                 errorPermisionLabels:
                     "Errorea Giltzen Zeremonia sortzerakoan: Gutxienez baimen-etiketa bat falta da.",
+                errorAllElectionsPermissionLabels:
+                    "Aukeratu hauteskunde bat: baimen-etiketak dituzten erabiltzaileek ezin dute Giltzen Zeremonia sortu hauteskunde guztietarako.",
                 automaticCeremonyToggle: "Zeremonia automatikoa",
             },
             // Native custody instructions use the English fallback until translated.

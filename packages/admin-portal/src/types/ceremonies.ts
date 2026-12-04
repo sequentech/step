@@ -118,4 +118,5 @@ export enum ETallyTypeCssClass {
 
 export enum CreateKeysError {
     PERMISSION_LABELS = "permission-labels",
+    ALL_ELECTIONS_WITH_PERMISSION_LABELS = "all-elections-permission-labels",
 }

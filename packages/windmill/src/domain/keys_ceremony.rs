@@ -192,6 +192,19 @@ pub fn covers_permission_labels(
         .all(|label| user_permission_labels.contains(label))
 }
 
+/// Whether the user may create a ceremony covering all the elections of the
+/// event (no election chosen). Users restricted by permission labels must pick
+/// one of their elections; only unrestricted admins may cover them all. A
+/// malformed labels claim is treated as restricted.
+pub fn may_create_all_elections_ceremony(user_permission_labels: Option<&str>) -> bool {
+    match user_permission_labels {
+        None => true,
+        Some(labels) => parse_user_permission_labels(Some(labels.to_string()))
+            .map(|labels| labels.is_empty())
+            .unwrap_or(false),
+    }
+}
+
 pub fn validate_custody_request_download(
     keys_ceremony: &KeysCeremony,
     trustee_name: &str,
@@ -631,6 +644,18 @@ mod tests {
         for claim in ["{label-a}", r#"{"label-a""#] {
             assert!(parse_user_permission_labels(Some(claim.to_string())).is_err());
         }
+    }
+
+    #[test]
+    fn only_users_without_permission_labels_may_create_an_all_elections_ceremony() {
+        assert!(may_create_all_elections_ceremony(None));
+        assert!(may_create_all_elections_ceremony(Some("{}")));
+        assert!(may_create_all_elections_ceremony(Some("  {}  ")));
+        assert!(!may_create_all_elections_ceremony(Some(r#"{"label-a"}"#)));
+        assert!(!may_create_all_elections_ceremony(Some(
+            r#"{"label-a","label-b"}"#
+        )));
+        assert!(!may_create_all_elections_ceremony(Some("{label-a}")));
     }
 
     #[test]

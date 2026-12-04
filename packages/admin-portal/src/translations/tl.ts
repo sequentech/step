@@ -3496,6 +3496,8 @@ const tagalogTranslation: TranslationType = {
                 filterTrustees: "I-filter ang mga trustee",
                 errorPermisionLabels:
                     "Hindi maipagawa ang Key Ceremony: may nawawala sa isa o higit pang permission label.",
+                errorAllElectionsPermissionLabels:
+                    "Pumili ng halalan: hindi makakagawa ng Key Ceremony para sa lahat ng halalan ang mga user na may permission label.",
                 automaticCeremonyToggle: "Awtomatikong Seremonya",
             },
             // Native custody instructions use the English fallback until translated.
