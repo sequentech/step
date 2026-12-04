@@ -552,9 +552,23 @@ export const SigningApprovalFoundByItsKind: Story = {
         await userEvent.click(await canvas.findByRole("combobox", {name: "Statement kind"}))
         const options = within(await within(document.body).findByRole("listbox"))
         const signed = await options.findByRole("option", {
-            name: "Approval signed (SigningRequestSigned)",
+            name: "Signing request signed (SigningRequestSigned)",
         })
-        expect(options.queryByRole("option", {name: "Approval signed"})).toBeNull()
+        expect(options.queryByRole("option", {name: "Signing request signed"})).toBeNull()
+        expect(options.queryByRole("option", {name: /^Approval signed/})).toBeNull()
+        // Sorted with the other signing requests, and the only option for the kind.
+        expect(
+            options
+                .getAllByRole("option")
+                .map((option) => option.textContent ?? "")
+                .filter((name) => name.startsWith("Signing request "))
+        ).toEqual([
+            "Signing request cancelled",
+            "Signing request created",
+            "Signing request expired",
+            "Signing request signed (SigningRequestSigned)",
+        ])
+        expect(options.getAllByRole("option", {name: /SigningRequestSigned/})).toHaveLength(1)
         // Other kinds keep their name alone.
         await waitFor(() =>
             expect(options.getByRole("option", {name: "Approval threshold reached"})).toBeVisible()
@@ -572,7 +586,7 @@ export const SigningApprovalFoundByItsKind: Story = {
         )
         expect(canvas.getByText("Approval signed for Close voting (1 of 2)")).toBeVisible()
         expect(canvas.getByRole("combobox", {name: "Statement kind"})).toHaveTextContent(
-            "Approval signed (SigningRequestSigned)"
+            "Signing request signed (SigningRequestSigned)"
         )
     },
 }

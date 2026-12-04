@@ -1128,7 +1128,7 @@ const dutchTranslation: TranslationType = {
                 MonitoringConfigChanged: "Monitoringinstellingen gewijzigd",
                 SigningRequestCreated: "Ondertekeningsverzoek aangemaakt",
                 SigningCertificateOpenFailed: "Ondertekeningscertificaat kon niet worden geopend",
-                SigningRequestSigned: "Goedkeuring ondertekend",
+                SigningRequestSigned: "Ondertekeningsverzoek ondertekend",
                 SigningSignatureRefused: "Handtekening geweigerd",
                 SigningCertificateRegistered: "Ondertekeningscertificaat geregistreerd",
                 SigningHandover: "Ondertekening overgedragen",

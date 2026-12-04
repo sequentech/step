@@ -1117,7 +1117,7 @@ const galegoTranslation: TranslationType = {
                 MonitoringConfigChanged: "Configuración da monitorización cambiada",
                 SigningRequestCreated: "Solicitude de sinatura creada",
                 SigningCertificateOpenFailed: "Non se puido abrir o certificado de sinatura",
-                SigningRequestSigned: "Aprobación asinada",
+                SigningRequestSigned: "Solicitude de sinatura asinada",
                 SigningSignatureRefused: "Sinatura rexeitada",
                 SigningCertificateRegistered: "Certificado de sinatura rexistrado",
                 SigningHandover: "Sinatura traspasada",

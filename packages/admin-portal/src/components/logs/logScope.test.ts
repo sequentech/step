@@ -1,7 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
+import cat from "@/translations/cat"
 import en from "@/translations/en"
+import es from "@/translations/es"
+import eu from "@/translations/eu"
+import fr from "@/translations/fr"
+import gl from "@/translations/gl"
+import nl from "@/translations/nl"
 import tl from "@/translations/tl"
 import {
     ELogListLayout,
@@ -37,19 +43,40 @@ it("names the statement kinds of the tenant log once each", () => {
 })
 
 describe("the Statement kind filter's option names", () => {
-    const names = (language: typeof en) =>
+    const names = (language: {translations: object}) =>
         (
-            language.translations.logsScreen as unknown as {
-                statementKind: Record<string, string>
+            language.translations as unknown as {
+                logsScreen: {statementKind: Record<string, string>}
             }
-        ).statementKind
+        ).logsScreen.statementKind
 
     it.each([
-        ["en", en, "Approval signed (SigningRequestSigned)"],
-        ["tl", tl, "Nilagdaan ang pag-apruba (SigningRequestSigned)"],
-    ])("show the signing approval's kind as the list prints it, in %s", (_, language, shown) => {
+        ["en", en, "Signing request signed (SigningRequestSigned)"],
+        ["cat", cat, "Sol·licitud de signatura signada (SigningRequestSigned)"],
+        ["es", es, "Solicitud de firma firmada (SigningRequestSigned)"],
+        ["eu", eu, "Sinadura-eskaera sinatuta (SigningRequestSigned)"],
+        ["fr", fr, "Demande de signature signée (SigningRequestSigned)"],
+        ["gl", gl, "Solicitude de sinatura asinada (SigningRequestSigned)"],
+        ["nl", nl, "Ondertekeningsverzoek ondertekend (SigningRequestSigned)"],
+        ["tl", tl, "Nilagdaan ang kahilingan sa paglagda (SigningRequestSigned)"],
+    ])("show the signing request's kind as the list prints it, in %s", (_, language, shown) => {
         const kind = "SigningRequestSigned"
         expect(statementKindOptionName(kind, names(language)[kind])).toBe(shown)
+    })
+
+    it("list the signed request once, among the other signing requests, in en", () => {
+        // As the filter builds its menu: every kind by its option name, sorted.
+        const options = EVENT_LOG_STATEMENT_KINDS.map((kind) =>
+            statementKindOptionName(kind, names(en)[kind])
+        ).sort((a, b) => a.localeCompare(b))
+        expect(options.filter((name) => name.startsWith("Signing request "))).toEqual([
+            "Signing request cancelled",
+            "Signing request created",
+            "Signing request expired",
+            "Signing request signed (SigningRequestSigned)",
+        ])
+        expect(options.filter((name) => name.includes("SigningRequestSigned"))).toHaveLength(1)
+        expect(options.filter((name) => /approval signed/i.test(name))).toEqual([])
     })
 
     it("keep every other kind's translated name as it is", () => {

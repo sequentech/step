@@ -1651,7 +1651,7 @@ const englishTranslation = {
                 MonitoringConfigChanged: "Monitoring settings changed",
                 SigningRequestCreated: "Signing request created",
                 SigningCertificateOpenFailed: "Signing certificate could not be opened",
-                SigningRequestSigned: "Approval signed",
+                SigningRequestSigned: "Signing request signed",
                 SigningSignatureRefused: "Signature refused",
                 SigningCertificateRegistered: "Signing certificate registered",
                 SigningHandover: "Signing handed over",

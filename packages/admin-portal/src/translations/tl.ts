@@ -1130,7 +1130,7 @@ const tagalogTranslation: TranslationType = {
                 MonitoringConfigChanged: "Binago ang mga setting ng pagsubaybay",
                 SigningRequestCreated: "Nalikha ang kahilingan sa paglagda",
                 SigningCertificateOpenFailed: "Hindi mabuksan ang sertipiko sa paglagda",
-                SigningRequestSigned: "Nilagdaan ang pag-apruba",
+                SigningRequestSigned: "Nilagdaan ang kahilingan sa paglagda",
                 SigningSignatureRefused: "Tinanggihan ang lagda",
                 SigningCertificateRegistered: "Nairehistro ang sertipiko sa paglagda",
                 SigningHandover: "Ipinasa ang paglagda",
