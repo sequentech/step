@@ -247,6 +247,37 @@ impl GenerateReports {
                     .transpose()
                     .unwrap_or(Some(default_area_annotations.clone()))
                     .unwrap_or(default_area_annotations.clone());
+                // "Number of Registered Voters" is the external registry figure
+                // stored on the area(s), not Step's census.
+                let mut area_annotations = area_annotations;
+                let covered_area_ids: Vec<String> = match report.area.as_ref() {
+                    Some(area) => vec![area.id.clone()],
+                    None => {
+                        let contest_id = report.contest.as_ref().map(|c| c.id.clone());
+                        match (election_input, contest_id) {
+                            (Some(election), Some(contest_id)) => election
+                                .contest_list
+                                .iter()
+                                .find(|contest| contest.id.to_string() == contest_id)
+                                .map(|contest| {
+                                    contest
+                                        .area_list
+                                        .iter()
+                                        .map(|area| area.id.to_string())
+                                        .collect()
+                                })
+                                .unwrap_or_default(),
+                            _ => areas_map.keys().cloned().collect(),
+                        }
+                    }
+                };
+                let registered_voters = sum_registry_registered_voters(
+                    covered_area_ids.iter().filter_map(|id| areas_map.get(id)),
+                );
+                area_annotations.insert(
+                    "registered_voters".to_string(),
+                    registered_voters.unwrap_or(0).to_string(),
+                );
                 let map_winners: HashMap<_, _> = report
                     .winners
                     .iter()
@@ -1503,6 +1534,42 @@ pub struct ReportData {
     pub winners: Vec<WinnerResult>,
     pub channel_type: Option<String>,
     pub election_results: Option<ElectionResultReport>,
+}
+
+/// Area annotation key holding the external registry figure of registered
+/// voters. Same key as windmill's `MIRU_AREA_REGISTERED_VOTERS` with the
+/// `miru:` prefix (windmill is not reachable from velvet).
+pub const MIRU_AREA_REGISTERED_VOTERS_KEY: &str = "miru:registered-voters";
+
+/// Sums `miru:registered-voters` over the given areas. Returns None when no
+/// area carries a parsable value. Unparsable values are skipped with a warning.
+pub fn sum_registry_registered_voters<'a>(
+    areas: impl Iterator<Item = &'a TreeNodeArea>,
+) -> Option<u64> {
+    let mut total: Option<u64> = None;
+    for area in areas {
+        let Some(value) = area
+            .annotations
+            .as_ref()
+            .and_then(|annotations| annotations.get(MIRU_AREA_REGISTERED_VOTERS_KEY))
+        else {
+            continue;
+        };
+        let parsed = match value {
+            Value::String(s) => s.trim().parse::<u64>().ok(),
+            Value::Number(n) => n.as_u64(),
+            _ => None,
+        };
+        match parsed {
+            Some(n) => total = Some(total.unwrap_or(0).saturating_add(n)),
+            None => warn!(
+                area_id = %area.id,
+                "Skipping unparsable {} annotation",
+                MIRU_AREA_REGISTERED_VOTERS_KEY
+            ),
+        }
+    }
+    total
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -2799,5 +2866,55 @@ mod configuration_and_copies_tests {
         );
         assert!(folder.join(OUTPUT_ALL_AREAS_HTML).is_file());
         assert!(!folder.join(REPORT_MANIFEST_NAME).exists());
+    }
+}
+
+#[cfg(test)]
+mod registry_registered_voters_tests {
+    use super::*;
+
+    fn registry_area(id: &str, value: Option<&str>) -> TreeNodeArea {
+        TreeNodeArea {
+            id: id.to_string(),
+            tenant_id: String::new(),
+            annotations: value.map(|v| serde_json::json!({ "miru:registered-voters": v })),
+            election_event_id: String::new(),
+            parent_id: None,
+        }
+    }
+
+    #[test]
+    fn registry_voters_area_report() {
+        let a = registry_area("a", Some("14"));
+        assert_eq!(sum_registry_registered_voters([&a].into_iter()), Some(14));
+    }
+
+    #[test]
+    fn registry_voters_post_report_sums_areas() {
+        let a = registry_area("a", Some("14"));
+        let b = registry_area("b", Some("6"));
+        assert_eq!(
+            sum_registry_registered_voters([&a, &b].into_iter()),
+            Some(20)
+        );
+    }
+
+    #[test]
+    fn registry_voters_missing_is_zero() {
+        let a = registry_area("a", None);
+        assert_eq!(
+            sum_registry_registered_voters([&a].into_iter()).unwrap_or(0),
+            0
+        );
+    }
+
+    #[test]
+    fn registry_voters_skips_malformed() {
+        let a = registry_area("a", Some("14"));
+        let b = registry_area("b", Some("abc"));
+        assert_eq!(
+            sum_registry_registered_voters([&a, &b].into_iter()),
+            Some(14)
+        );
     }
 }
