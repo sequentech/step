@@ -35,8 +35,16 @@ import {
     storedFacing,
     touchesFrameCamera,
     watchFrame,
+    type CameraUsed,
 } from "../scanovate/camera"
-import {ACTION_PARAM, CaptureAction} from "../scanovate/form"
+import {
+    ACTION_PARAM,
+    CAMERA_FACING_PARAM,
+    CAMERA_LABEL_PARAM,
+    CAMERA_REQUESTED_PARAM,
+    CAMERA_ZOOM_PARAM,
+    CaptureAction,
+} from "../scanovate/form"
 import type {ScanovatePageProps} from "../scanovate/pageProps"
 import {HoldingCamera} from "../scanovate/HoldingCamera"
 import {keepLaidOut} from "../scanovate/layout"
@@ -84,6 +92,8 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
     const [facing, setFacing] = useState(() =>
         storedFacing(deviceStorage(), startingFacing(scanovate.documentCamera))
     )
+    // The camera the document scan opened, when the page could see it.
+    const [camera, setCamera] = useState<CameraUsed | null>(null)
     const frameRef = useRef<HTMLIFrameElement | null>(null)
     const cameras = useCameraCount(state.stage === CaptureStage.Document, frameRef)
 
@@ -122,6 +132,22 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
                 <Checking text={text} />
                 <form ref={formRef} method="post" action={url.loginAction} hidden>
                     <input type="hidden" name={ACTION_PARAM} value={CaptureAction.Capture} />
+                    <input
+                        type="hidden"
+                        name={CAMERA_REQUESTED_PARAM}
+                        value={facing === CameraFacing.Front ? "front" : "back"}
+                    />
+                    <input
+                        type="hidden"
+                        name={CAMERA_FACING_PARAM}
+                        value={camera?.facing ?? "unknown"}
+                    />
+                    <input type="hidden" name={CAMERA_LABEL_PARAM} value={camera?.label ?? ""} />
+                    <input
+                        type="hidden"
+                        name={CAMERA_ZOOM_PARAM}
+                        value={String(camera?.zoomed ?? false)}
+                    />
                 </form>
             </Template>
         )
@@ -217,6 +243,7 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
                 title={text(frame.frame)}
                 dispatch={dispatch}
                 facing={cameraChoice ? facing : undefined}
+                onCamera={setCamera}
                 // The document page's layout does not always follow a turn of
                 // the device by itself. Only a page of this origin can be asked.
                 laidOutAgain={cameraChoice}
@@ -349,10 +376,12 @@ function ScanovateFrame(props: {
     dispatch: Dispatch<CaptureEvent>
     // The camera the page is to open, where this page can tell it.
     facing?: CameraFacing
+    // Hears which camera the document scan opened.
+    onCamera?: (used: CameraUsed) => void
     // Whether to have the page lay itself out again after the device is turned.
     laidOutAgain?: boolean
 }) {
-    const {frameRef: ref, url, title, dispatch, facing, laidOutAgain = false} = props
+    const {frameRef: ref, url, title, dispatch, facing, onCamera, laidOutAgain = false} = props
     // The page the frame starts with; later ones are opened in it.
     const [first] = useState(url)
     const shown = useRef({url, facing})
@@ -369,8 +398,8 @@ function ScanovateFrame(props: {
     // The rear camera is what the page opens by itself: nothing to tell it.
     useEffect(() => {
         if (facing !== CameraFacing.Front || ref.current === null) return
-        return watchFrame(ref.current, facing)
-    }, [facing, ref])
+        return watchFrame(ref.current, facing, undefined, onCamera)
+    }, [facing, ref, onCamera])
 
     useEffect(() => {
         if (!laidOutAgain || ref.current === null) return

@@ -364,6 +364,44 @@ describe("chooseCamera", () => {
         expect(getUserMedia).toHaveBeenLastCalledWith(scanovateOpen)
     })
 
+    it("tells which camera the scan opened: its side, its name and the zoom", async () => {
+        const applyConstraints = vi.fn(async (_constraints: MediaTrackConstraints) => {})
+        const track = {
+            label: "Front Ultra Wide Camera",
+            getSettings: () => ({zoom: 1}),
+            getCapabilities: () => ({zoom: {min: 1, max: 5}}),
+            getConstraints: () => ({}),
+            applyConstraints,
+        }
+        const getUserMedia = vi.fn(
+            async (_constraints?: MediaStreamConstraints) =>
+                ({getVideoTracks: () => [track]}) as unknown as MediaStream
+        )
+        const mediaDevices = {getUserMedia}
+        const target = {navigator: {mediaDevices}} as unknown as Window
+        const report = vi.fn()
+        expect(chooseCamera(target, CameraFacing.Front, report)).toBe(true)
+        await mediaDevices.getUserMedia(scanovateOpen)
+        expect(applyConstraints).toHaveBeenCalledTimes(1)
+        expect(report).toHaveBeenCalledWith({
+            facing: "front",
+            label: "Front Ultra Wide Camera",
+            zoomed: true,
+        })
+    })
+
+    it("caps the camera's name it tells", async () => {
+        const track = {label: "x".repeat(300), getSettings: () => ({facingMode: "environment"})}
+        const getUserMedia = vi.fn(
+            async () => ({getVideoTracks: () => [track]}) as unknown as MediaStream
+        )
+        const mediaDevices = {getUserMedia}
+        const report = vi.fn()
+        chooseCamera({navigator: {mediaDevices}} as unknown as Window, CameraFacing.Rear, report)
+        await mediaDevices.getUserMedia(scanovateOpen)
+        expect(report).toHaveBeenCalledWith({facing: "back", label: "x".repeat(100), zoomed: false})
+    })
+
     it("says so when the frame cannot be reached or has no camera access", () => {
         expect(chooseCamera(outOfReach, CameraFacing.Front)).toBe(false)
         expect(chooseCamera({navigator: {}} as unknown as Window, CameraFacing.Front)).toBe(false)

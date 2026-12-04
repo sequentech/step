@@ -251,28 +251,59 @@ export function normalFieldZoom(track: TrackLike): number | null {
  */
 export async function keepNormalField(
     track: TrackLike & Partial<Pick<MediaStreamTrack, "applyConstraints" | "getConstraints">>
-): Promise<void> {
+): Promise<boolean> {
     const zoom = normalFieldZoom(track)
-    if (zoom === null || track.applyConstraints === undefined) return
+    if (zoom === null || track.applyConstraints === undefined) return false
     try {
         const asked = track.getConstraints?.() ?? {}
         await track.applyConstraints({
             ...asked,
             advanced: [...(asked.advanced ?? []), {zoom} as MediaTrackConstraintSet],
         })
+        return true
     } catch {
         // The whole field, as before.
+        return false
+    }
+}
+
+/** The longest camera name sent to Keycloak; the server caps it again. */
+export const CAMERA_LABEL_MAX = 100
+
+/**
+ * Which camera the document scan opened, for Keycloak's log: the side, the
+ * browser's name for the camera (such as "Front Ultra Wide Camera") and
+ * whether it was zoomed to a normal field. Technical data, nothing of the voter.
+ */
+export type CameraUsed = {facing: "front" | "back" | "unknown"; label: string; zoomed: boolean}
+
+/** What the log is told of an open camera. */
+export function cameraUsed(track: TrackLike, zoomed: boolean): CameraUsed {
+    const side = trackFacing(track)
+    return {
+        facing: side === CameraFacing.Front ? "front" : side === CameraFacing.Rear ? "back" : "unknown",
+        label: (track.label ?? "").slice(0, CAMERA_LABEL_MAX),
+        zoomed,
     }
 }
 
 const CHOICE = "__sequentDocumentCamera"
-type ChoosingDevices = MediaDevices & {[CHOICE]?: CameraFacing}
+const REPORT = "__sequentDocumentCameraReport"
+type ChoosingDevices = MediaDevices & {
+    [CHOICE]?: CameraFacing
+    [REPORT]?: (used: CameraUsed) => void
+}
 
 /**
  * Has the page in `target` open the chosen camera from now on. False when the
- * window is out of reach (another origin) or has no camera access.
+ * window is out of reach (another origin) or has no camera access. `report`
+ * hears which camera each opening got.
  */
-export function chooseCamera(target: Window | null | undefined, facing: CameraFacing): boolean {
+export function chooseCamera(
+    target: Window | null | undefined,
+    facing: CameraFacing,
+    report?: (used: CameraUsed) => void
+): boolean {
     let devices: ChoosingDevices | undefined
     try {
         devices = target?.navigator.mediaDevices
@@ -289,13 +320,22 @@ export function chooseCamera(target: Window | null | undefined, facing: CameraFa
             const choice = chosen[CHOICE] ?? CameraFacing.Rear
             const stream = await open(withFacing(constraints, choice))
             const track = stream.getVideoTracks()[0]
+            let zoomed = false
             if (choice === CameraFacing.Front && track !== undefined) {
-                await keepNormalField(track)
+                zoomed = await keepNormalField(track)
+            }
+            if (track !== undefined) {
+                try {
+                    chosen[REPORT]?.(cameraUsed(track, zoomed))
+                } catch {
+                    // The log is not worth the camera.
+                }
             }
             return stream
         }
     }
     devices[CHOICE] = facing
+    devices[REPORT] = report
     return true
 }
 
@@ -445,10 +485,11 @@ const everyFrame: Repeat = (callback) => {
 export function watchFrame(
     frame: Pick<HTMLIFrameElement, "contentWindow">,
     facing: CameraFacing,
-    repeat: Repeat = everyFrame
+    repeat: Repeat = everyFrame,
+    report?: (used: CameraUsed) => void
 ): () => void {
     const apply = () => {
-        chooseCamera(frame.contentWindow, facing)
+        chooseCamera(frame.contentWindow, facing, report)
         mirrorFrontCamera(frame.contentWindow)
     }
     apply()
