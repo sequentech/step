@@ -145,9 +145,7 @@ export const PendingOneOfTwo: Story = {
         const canvas = within(canvasElement)
         await canvas.findByText(t("signing.results.awaitingChip", {signatures: 1, required: 2}))
         expect(canvas.getByRole("button", {name: t("signing.results.sign")})).toBeVisible()
-        expect(
-            canvas.queryByRole("button", {name: t("signing.results.downloadSigned")})
-        ).toBeNull()
+        expect(canvas.queryByRole("button", {name: t("signing.results.downloadSigned")})).toBeNull()
         expectOneLine(canvasElement)
     },
 }

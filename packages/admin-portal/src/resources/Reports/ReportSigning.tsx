@@ -666,8 +666,8 @@ const CompactRequestActions: React.FC<{
         heldReportTitle(
             t as (key: string, options?: Record<string, unknown>) => string,
             request.report_type,
-            request.election_id ? postName(request.election_id) ?? null : null,
-            request.area_id ? countryName(request.area_id) ?? null : null
+            request.election_id ? (postName(request.election_id) ?? null) : null,
+            request.area_id ? (countryName(request.area_id) ?? null) : null
         )
     const isReleased = (request: IHeldReportRequest) =>
         request.status === SigningRequestStatus.Executed && !!request.released_document_id
