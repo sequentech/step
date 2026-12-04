@@ -1557,10 +1557,15 @@ async fn build_reports_template_data(
         }
         _ => get_public_asset_template(PUBLIC_ASSETS_ELECTORAL_RESULTS_TEMPLATE_SYSTEM).await?,
     };
+    let mut pdf_options = pdf_options.unwrap_or_else(|| PrintToPdfOptionsLocal {
+        print_background: Some(true),
+        ..Default::default()
+    });
+    crate::services::reports::template_renderer::apply_page_header_footer(&mut pdf_options, true);
     Ok((
         report_content_template,
         report_system_template,
-        pdf_options,
+        Some(pdf_options),
         report_title,
     ))
 }

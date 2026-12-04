@@ -357,6 +357,10 @@ impl TemplateRenderer for VoterInformationLetterTemplate {
     type UserData = UserData;
     type SystemData = SystemData;
 
+    fn page_header_footer(&self) -> bool {
+        false
+    }
+
     fn base_name(&self) -> String {
         "credentials".to_string()
     }
