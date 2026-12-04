@@ -196,6 +196,53 @@ pub fn read(csv_bytes: &[u8]) -> Result<Vec<PackageTemplate>, String> {
     Ok(templates)
 }
 
+/// Keys [`read`] adds to a stored template when the cell doesn't carry
+/// them.
+const ADDED_KEYS: [&str; 3] = ["selected_methods", "alias", "name"];
+
+/// The `template.document` cells a stored document template can have been
+/// read from: the inverse of [`read`], so the template a report is drawn
+/// with is checked against the digest the configuration signed, the digest
+/// of the cell (`manifest::template_sha256`).
+///
+/// - A plain cell, such as Handlebars, is the template's `document`.
+/// - A stored-template JSON cell (`{"document":…,"pdf_options":…}`, as the
+///   Election Architect writes it) is that object as compact JSON with
+///   sorted keys, without the keys `read` added to it. Which of those the
+///   cell carried can't be told from the stored template, so each choice is
+///   a form; every form holds the whole stored document and page setup, so
+///   a template edited after it was read matches none.
+///
+/// A template without a text `document` has no form.
+pub fn signed_cells(stored: &Value) -> Vec<String> {
+    let Some(object) = stored.as_object() else {
+        return vec![];
+    };
+    let Some(document) = object.get("document").and_then(Value::as_str) else {
+        return vec![];
+    };
+    let mut cells = vec![document.to_string()];
+    let added: Vec<&str> = ADDED_KEYS
+        .iter()
+        .copied()
+        .filter(|key| object.contains_key(*key))
+        .collect();
+    for kept in 0..(1u32 << added.len()) {
+        let mut cell = object.clone();
+        for (index, key) in added.iter().enumerate() {
+            if kept & (1 << index) == 0 {
+                cell.remove(*key);
+            }
+        }
+        if let Ok(json) = super::canonical::compact(&Value::Object(cell)) {
+            if !cells.contains(&json) {
+                cells.push(json);
+            }
+        }
+    }
+    cells
+}
+
 /// The channel and provider language of each approved template the
 /// templates name for their WhatsApp, Viber and Messenger parts: the
 /// languages a package's accounts on those channels send notices in.
