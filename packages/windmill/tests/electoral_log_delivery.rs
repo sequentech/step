@@ -275,8 +275,8 @@ impl LogEventQueue for AcknowledgementLost {
         Err(anyhow!("connection lost before the acknowledgement"))
     }
 
-    async fn dead_letter(&mut self, delivery: &BasicGetMessage) -> Result<()> {
-        self.0.dead_letter(delivery).await
+    async fn dead_letter(&mut self, delivery: &BasicGetMessage, reason: &str) -> Result<()> {
+        self.0.dead_letter(delivery, reason).await
     }
 
     async fn ready_count(&mut self) -> Result<u32> {
