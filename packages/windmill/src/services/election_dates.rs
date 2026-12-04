@@ -381,6 +381,21 @@ fn checks_voting_rules(processor: &EventProcessors) -> bool {
     )
 }
 
+/// Lockdown freezes the event's setup only: an admin can still open, stop,
+/// close or extend voting while it is locked down.
+pub(crate) fn is_voting_window_processor(processor: &EventProcessors) -> bool {
+    matches!(
+        processor,
+        EventProcessors::START_VOTING_PERIOD
+            | EventProcessors::END_VOTING_PERIOD
+            | EventProcessors::ALLOW_VOTING_PERIOD_END
+    )
+}
+
+/// How far in the past a lockdown date may be and still count as "now":
+/// the portal's "Lock down now" / "End lockdown now" send the browser's now.
+const LOCKDOWN_NOW_GRACE_SECS: i64 = 120;
+
 fn schedule_presentation(value: Option<Value>) -> Result<Option<ElectionEventPresentation>> {
     value.map(deserialize_value).transpose().map_err(|err| {
         warn!("Unreadable election event presentation: {err}");
@@ -436,7 +451,11 @@ pub async fn save_schedule(
         .as_ref()
         .and_then(|p| p.locked_down.as_ref())
         == Some(&sequent_core::ballot::LockedDown::LOCKED_DOWN);
-    if locked && (event_processor != &EventProcessors::END_LOCKDOWN_PERIOD || event.is_archived) {
+    if locked
+        && (event.is_archived
+            || !(event_processor == &EventProcessors::END_LOCKDOWN_PERIOD
+                || is_voting_window_processor(event_processor)))
+    {
         return Err(invalid(
             "The election event is locked down. Its schedule is read-only.",
         ));
@@ -509,7 +528,9 @@ pub async fn save_schedule(
                         .as_deref()
                         .map(parse_instant)
                         .transpose()?
-                        .is_some_and(|at| at > Utc::now())
+                        .is_some_and(|at| {
+                            at > Utc::now() - chrono::Duration::seconds(LOCKDOWN_NOW_GRACE_SECS)
+                        })
                 {
                     return Err(invalid("Choose a future date for the lockdown schedule."));
                 }
