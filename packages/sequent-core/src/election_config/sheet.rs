@@ -423,10 +423,29 @@ impl Sheet {
             // text. The general workbook coercion would trim a title, collapse
             // a numeric-looking id, or invent UTC for a native Excel date.
             if project_text {
-                for (header, cell) in headers.iter().zip(cells) {
-                    if !header.is_empty()
-                        && !matches!(cell, Cell::Text(_) | Cell::Blank)
-                    {
+                for (index, cell) in cells.iter().enumerate() {
+                    let header =
+                        headers.get(index).filter(|header| !header.is_empty());
+                    let Some(header) = header else {
+                        if !matches!(cell, Cell::Blank)
+                            && !matches!(cell, Cell::Text(text) if text.is_empty())
+                        {
+                            let origin = Origin {
+                                sheet: name.clone(),
+                                row: number,
+                                column: None,
+                            };
+                            return Err(Problem::error(
+                                Code::InvalidValue,
+                                origin.to_string(),
+                                format!("ProjectTasks contains data without a header in column {}", index + 1),
+                            )
+                            .at(&origin)
+                            .id("project-tasks.unheaded-data"));
+                        }
+                        continue;
+                    };
+                    if !matches!(cell, Cell::Text(_) | Cell::Blank) {
                         let origin = Origin {
                             sheet: name.clone(),
                             row: number,

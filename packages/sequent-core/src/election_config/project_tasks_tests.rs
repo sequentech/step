@@ -202,6 +202,38 @@ fn no_tab_is_no_plan_and_a_header_only_tab_is_an_explicit_empty_one() {
 }
 
 #[test]
+fn blank_or_incomplete_project_tasks_tabs_are_not_explicit_removals() {
+    for grid in [vec![], vec![vec![Cell::Blank]], vec![texts(&["id"])]] {
+        let problems = from_workbook(&workbook_of(grid)).unwrap_err();
+        assert!(ids(&problems).contains(&"project-tasks.required-column"));
+    }
+}
+
+#[test]
+fn unheaded_data_cannot_disappear_into_an_empty_plan() {
+    let mut with_gap = header();
+    with_gap.insert(1, Cell::Blank);
+    for (headers, row) in [
+        (with_gap, vec![Cell::Blank, Cell::text("orphan")]),
+        (
+            header(),
+            vec![
+                Cell::Blank,
+                Cell::Blank,
+                Cell::Blank,
+                Cell::Blank,
+                Cell::Blank,
+                Cell::text("orphan"),
+            ],
+        ),
+    ] {
+        let failure =
+            Sheet::from_grid(SHEET_NAME, &[headers, row]).unwrap_err();
+        assert_eq!(failure.id.as_deref(), Some("project-tasks.unheaded-data"));
+    }
+}
+
+#[test]
 fn the_tab_reads_back_exactly_what_was_written() {
     for tasks in [sound(), Vec::new()] {
         let sheet = sheet(&tasks);
