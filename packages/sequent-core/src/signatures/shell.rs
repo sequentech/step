@@ -61,7 +61,8 @@ fn run_with_timeout(command: &str, timeout: Duration) -> Result<String> {
             Ok(None) => {}
             Err(err) => {
                 stop(&mut child);
-                return Err(err).context("Failed to wait for the shell command");
+                return Err(err)
+                    .context("Failed to wait for the shell command");
             }
         }
         let now = Instant::now();
@@ -82,7 +83,11 @@ fn run_with_timeout(command: &str, timeout: Duration) -> Result<String> {
 /// Unix nonblocking reads keep the pipe drain and its lifetime on this
 /// thread, even if a child outside the process group holds the pipe open.
 #[cfg(unix)]
-fn read_stdout(child: &mut Child, deadline: Instant, timeout: Duration) -> Result<Vec<u8>> {
+fn read_stdout(
+    child: &mut Child,
+    deadline: Instant,
+    timeout: Duration,
+) -> Result<Vec<u8>> {
     use std::io::{self, ErrorKind};
     use std::os::fd::AsRawFd;
 
@@ -94,8 +99,12 @@ fn read_stdout(child: &mut Child, deadline: Instant, timeout: Duration) -> Resul
     // SAFETY: stdout owns this valid fd for the entire call; fcntl only
     // reads and updates its flags.
     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    if flags == -1 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } == -1 {
-        return Err(io::Error::last_os_error()).context("Failed to configure shell command output");
+    if flags == -1
+        || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) }
+            == -1
+    {
+        return Err(io::Error::last_os_error())
+            .context("Failed to configure shell command output");
     }
 
     let mut output = Vec::new();
@@ -112,7 +121,10 @@ fn read_stdout(child: &mut Child, deadline: Instant, timeout: Duration) -> Resul
             Err(err) if err.kind() == ErrorKind::WouldBlock => {
                 thread::sleep(POLL_INTERVAL.min(deadline - now));
             }
-            Err(err) => return Err(err).context("Failed to read the shell command output"),
+            Err(err) => {
+                return Err(err)
+                    .context("Failed to read the shell command output")
+            }
         }
     }
 }
@@ -120,7 +132,11 @@ fn read_stdout(child: &mut Child, deadline: Instant, timeout: Duration) -> Resul
 /// Fallback for platforms without Unix pipe/process-group APIs: bound the
 /// caller's wait and stop the direct child.
 #[cfg(not(unix))]
-fn read_stdout(child: &mut Child, deadline: Instant, timeout: Duration) -> Result<Vec<u8>> {
+fn read_stdout(
+    child: &mut Child,
+    deadline: Instant,
+    timeout: Duration,
+) -> Result<Vec<u8>> {
     use std::sync::mpsc::{self, RecvTimeoutError};
     let mut stdout = child
         .stdout
@@ -135,7 +151,9 @@ fn read_stdout(child: &mut Child, deadline: Instant, timeout: Duration) -> Resul
             let _ = sender.send(read);
         })
         .context("Failed to start reading shell command output")?;
-    match receiver.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+    match receiver
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+    {
         Ok(read) => read.context("Failed to read the shell command output"),
         Err(RecvTimeoutError::Timeout) => Err(timed_out(timeout)),
         Err(RecvTimeoutError::Disconnected) => {
