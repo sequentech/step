@@ -385,6 +385,31 @@ pub fn from_workbook(
             );
         }
     }
+    for column in COLUMNS {
+        let occurrences = sheet
+            .headers
+            .iter()
+            .filter(|header| header.as_str() == column)
+            .count();
+        if occurrences != 1 {
+            let origin = Origin::column(sheet.name.clone(), column);
+            problems.push(
+                Problem::error(
+                    if occurrences == 0 {
+                        Code::MissingField
+                    } else {
+                        Code::InvalidValue
+                    },
+                    origin.to_string(),
+                    format!(
+                        "ProjectTasks requires exactly one '{column}' column"
+                    ),
+                )
+                .at(&origin)
+                .id("project-tasks.required-column"),
+            );
+        }
+    }
     let mut tasks = Vec::with_capacity(sheet.rows.len());
     let mut rows: Vec<&Row> = Vec::with_capacity(sheet.rows.len());
     for row in &sheet.rows {
