@@ -37,7 +37,8 @@ impl DecodedContestChoices {
 }
 
 /// Reports an implicit invalid error for each selected candidate that is
-/// disabled, as disabled candidates cannot be selected by voters.
+/// disabled, so the tally counts that contest ballot as implicitly invalid.
+/// This includes a ballot cast before the candidate was disabled.
 pub fn check_disabled_candidate_selections<'a>(
     selected_candidates: impl IntoIterator<Item = &'a Candidate>,
 ) -> CheckerResult {
