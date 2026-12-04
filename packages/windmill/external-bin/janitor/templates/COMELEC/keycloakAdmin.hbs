@@ -5891,71 +5891,18 @@
           "userSetupAllowed": false
         },
         {
-          "authenticatorFlow": true,
-          "requirement": "CONDITIONAL",
-          "priority": 1,
-          "autheticatorFlow": true,
-          "flowAlias": "advanced / gold - security key",
-          "userSetupAllowed": false
-        },
-        {
-          "authenticatorFlow": true,
-          "requirement": "CONDITIONAL",
-          "priority": 2,
-          "autheticatorFlow": true,
-          "flowAlias": "advanced / gold - deny absent security key",
-          "userSetupAllowed": false
-        }
-      ]
-    },
-    {
-      "id": "9493236b-8367-5ed5-8c78-668ebc1fd5ea",
-      "alias": "advanced / gold - security key",
-      "description": "The security key (YubiKey), for an account that has one.",
-      "providerId": "basic-flow",
-      "topLevel": false,
-      "builtIn": false,
-      "authenticationExecutions": [
-        {
-          "authenticator": "conditional-user-configured",
+          "authenticator": "auth-otp-form",
           "authenticatorFlow": false,
-          "requirement": "REQUIRED",
-          "priority": 0,
+          "requirement": "ALTERNATIVE",
+          "priority": 1,
           "autheticatorFlow": false,
           "userSetupAllowed": false
         },
         {
           "authenticator": "webauthn-authenticator-passwordless",
           "authenticatorFlow": false,
-          "requirement": "REQUIRED",
-          "priority": 1,
-          "autheticatorFlow": false,
-          "userSetupAllowed": false
-        }
-      ]
-    },
-    {
-      "id": "44f5e767-7949-50ea-a0bf-9442ec506666",
-      "alias": "advanced / gold - deny absent security key",
-      "description": "Refuses an account without a security key: it can't set one up during a step-up.",
-      "providerId": "basic-flow",
-      "topLevel": false,
-      "builtIn": false,
-      "authenticationExecutions": [
-        {
-          "authenticatorConfig": "advanced / gold - security key required",
-          "authenticator": "conditional-sub-flow-executed",
-          "authenticatorFlow": false,
-          "requirement": "REQUIRED",
-          "priority": 0,
-          "autheticatorFlow": false,
-          "userSetupAllowed": false
-        },
-        {
-          "authenticator": "deny-access-authenticator",
-          "authenticatorFlow": false,
-          "requirement": "REQUIRED",
-          "priority": 1,
+          "requirement": "ALTERNATIVE",
+          "priority": 2,
           "autheticatorFlow": false,
           "userSetupAllowed": false
         }
@@ -5979,68 +5926,7 @@
           "userSetupAllowed": false
         },
         {
-          "authenticatorFlow": true,
-          "requirement": "CONDITIONAL",
-          "priority": 1,
-          "autheticatorFlow": true,
-          "flowAlias": "advanced / gold-mfa - security key",
-          "userSetupAllowed": false
-        },
-        {
-          "authenticatorFlow": true,
-          "requirement": "CONDITIONAL",
-          "priority": 2,
-          "autheticatorFlow": true,
-          "flowAlias": "advanced / gold-mfa - deny absent security key",
-          "userSetupAllowed": false
-        }
-      ]
-    },
-    {
-      "id": "8ad04022-e5f9-59fb-864d-ecc15918bedf",
-      "alias": "advanced / gold-mfa - security key",
-      "description": "The security key (YubiKey), for an account that has one.",
-      "providerId": "basic-flow",
-      "topLevel": false,
-      "builtIn": false,
-      "authenticationExecutions": [
-        {
-          "authenticator": "conditional-user-configured",
-          "authenticatorFlow": false,
-          "requirement": "REQUIRED",
-          "priority": 0,
-          "autheticatorFlow": false,
-          "userSetupAllowed": false
-        },
-        {
-          "authenticator": "webauthn-authenticator-passwordless",
-          "authenticatorFlow": false,
-          "requirement": "REQUIRED",
-          "priority": 1,
-          "autheticatorFlow": false,
-          "userSetupAllowed": false
-        }
-      ]
-    },
-    {
-      "id": "04a04f66-28e8-529c-90a6-1b278977ea98",
-      "alias": "advanced / gold-mfa - deny absent security key",
-      "description": "Refuses an account without a security key: it can't set one up during a step-up.",
-      "providerId": "basic-flow",
-      "topLevel": false,
-      "builtIn": false,
-      "authenticationExecutions": [
-        {
-          "authenticatorConfig": "advanced / gold-mfa - security key required",
-          "authenticator": "conditional-sub-flow-executed",
-          "authenticatorFlow": false,
-          "requirement": "REQUIRED",
-          "priority": 0,
-          "autheticatorFlow": false,
-          "userSetupAllowed": false
-        },
-        {
-          "authenticator": "deny-access-authenticator",
+          "authenticator": "auth-otp-form",
           "authenticatorFlow": false,
           "requirement": "REQUIRED",
           "priority": 1,
@@ -6809,22 +6695,6 @@
       "config": {
         "negate": "false",
         "conditional-client": "admin-portal"
-      }
-    },
-    {
-      "id": "66135bf4-3f31-519c-82a8-c575d5b521af",
-      "alias": "advanced / gold - security key required",
-      "config": {
-        "flow_to_check": "advanced / gold - security key",
-        "check_result": "not-executed"
-      }
-    },
-    {
-      "id": "a70276da-fbef-55cd-b45c-85587f48560c",
-      "alias": "advanced / gold-mfa - security key required",
-      "config": {
-        "flow_to_check": "advanced / gold-mfa - security key",
-        "check_result": "not-executed"
       }
     }
   ],
