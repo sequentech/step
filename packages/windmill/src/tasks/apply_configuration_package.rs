@@ -461,12 +461,28 @@ fn explicitly_deselected(
 /// in progress, or with its event submission unsettled. Any finished
 /// successful receipt of the package on the tenant means the event import
 /// is settled history and nothing is adopted: a replay stays refused.
+#[cfg(test)]
 fn unfinished_event_submission(
     rows: &[TasksExecution],
     own_task: &str,
     tenant_id: &str,
     package_sha256: &str,
 ) -> anyhow::Result<Option<String>> {
+    Ok(
+        unfinished_event_application(rows, own_task, tenant_id, package_sha256)?
+            .map(|(task, _)| task),
+    )
+}
+
+/// That event import task together with the interrupted application's own
+/// record, whose scope (see [`same_recovery_scope`]) a run adopting its
+/// proof must repeat exactly.
+fn unfinished_event_application(
+    rows: &[TasksExecution],
+    own_task: &str,
+    tenant_id: &str,
+    package_sha256: &str,
+) -> anyhow::Result<Option<(String, ApplicationRecord)>> {
     let success = TasksExecutionStatus::SUCCESS.to_string();
     for row in rows {
         let Some(annotations) = row.annotations.as_ref() else {
@@ -534,13 +550,58 @@ fn unfinished_event_submission(
     if record.outcome != Outcome::Running && event.history.in_flight.is_none() {
         return Ok(None);
     }
-    Ok(event.history.in_flight.clone().or_else(|| {
+    let task = event.history.in_flight.clone().or_else(|| {
         event
             .history
             .submissions
             .last()
             .and_then(|s| s.task_id.clone())
-    }))
+    });
+    Ok(task.map(|task| (task, record)))
+}
+
+/// Whether this request asks exactly what the interrupted application
+/// `record` was applying, so it may adopt that application's committed event
+/// as its own: the same sections with the same carried members (a legacy
+/// `None` selection, every section carried, equals an explicit selection of
+/// every carried section; a section not carried is the same either way), the
+/// census with the event and the same census coverage, the same recorded
+/// requirements, and the same Projects choice and, when imported, timezone.
+fn same_recovery_scope(
+    record: &ApplicationRecord,
+    plan: &PackagePlan,
+    projects: ProjectsChoice,
+    timezone: Option<&str>,
+) -> bool {
+    let mut recorded = std::collections::BTreeMap::new();
+    for section in record.sections.iter().filter(|s| !s.members.is_empty()) {
+        if recorded
+            .insert(section.section, section.members.clone())
+            .is_some()
+        {
+            return false;
+        }
+    }
+    let requested: std::collections::BTreeMap<Section, Vec<String>> = plan
+        .payloads
+        .iter()
+        .map(|(section, files)| (*section, files.iter().map(|f| f.name.clone()).collect()))
+        .filter(|(_, members): &(Section, Vec<String>)| !members.is_empty())
+        .collect();
+    let (recorded_projects, recorded_timezone) = record
+        .projects
+        .as_ref()
+        .map_or((ProjectsChoice::Skip, None), |p| {
+            (p.choice, p.timezone.as_deref())
+        });
+    recorded == requested
+        && same_coverage(&record.coverage, &plan.coverage)
+        && record
+            .managed_requirements
+            .as_ref()
+            .is_none_or(|requirements| requirements == &plan.requirements)
+        && recorded_projects == projects
+        && (projects == ProjectsChoice::Skip || recorded_timezone == timezone)
 }
 
 /// Durable proof, read under the application claim and the tenant's import
@@ -561,14 +622,11 @@ async fn committed_by_unfinished_application(
     event: &str,
 ) -> anyhow::Result<bool> {
     let ctx = &target.context;
-    let Some(verified) = ctx.verified.as_deref() else {
+    let Some(verified) =
+        seeks_interrupted_event(ctx.verified.as_deref(), &ctx.tenant_id, plan, event)
+    else {
         return Ok(false);
     };
-    if event != derived_event_id(&ctx.tenant_id, &plan.package_sha256)
-        || !plan.payloads.contains_key(&Section::ElectionEvent)
-    {
-        return Ok(false);
-    }
     let rows = get_tasks_by_annotation(
         tx,
         &ctx.tenant_id,
@@ -577,8 +635,8 @@ async fn committed_by_unfinished_application(
         &plan.package_sha256,
     )
     .await?;
-    let Some(event_task) =
-        unfinished_event_submission(&rows, own_task, &ctx.tenant_id, &plan.package_sha256)?
+    let Some((event_task, interrupted)) =
+        unfinished_event_application(&rows, own_task, &ctx.tenant_id, &plan.package_sha256)?
     else {
         return Ok(false);
     };
@@ -590,11 +648,57 @@ async fn committed_by_unfinished_application(
     {
         return Ok(false);
     }
-    Ok(
-        event_chains_problem(tx, &ctx.tenant_id, &plan.package_sha256, verified)
-            .await?
-            .is_none(),
-    )
+    if event_chains_problem(tx, &ctx.tenant_id, &plan.package_sha256, verified)
+        .await?
+        .is_some()
+    {
+        return Ok(false);
+    }
+    require_recovery_scope(
+        &interrupted,
+        &event_task,
+        plan,
+        ctx.projects,
+        ctx.projects_timezone.as_deref(),
+    )?;
+    Ok(true)
+}
+
+/// The signed package when the committed `event` is this package's derived
+/// event on the tenant, so an interrupted application that committed it must
+/// be looked for. Deliberately NOT conditioned on this request selecting the
+/// event: a
+/// request that drops it (classic signed V1 admits the committed event
+/// without the browser anti-replay rule) must still meet the interrupted
+/// application and be refused by [`require_recovery_scope`], never pass as
+/// a fresh subset whose Projects step reads "no event" as no schedule.
+fn seeks_interrupted_event<'a>(
+    verified: Option<&'a sequent_core::election_config::package_verify::VerifiedPackage>,
+    tenant_id: &str,
+    plan: &PackagePlan,
+    event: &str,
+) -> Option<&'a sequent_core::election_config::package_verify::VerifiedPackage> {
+    verified.filter(|_| event == derived_event_id(tenant_id, &plan.package_sha256))
+}
+
+/// The proof is that application's: a request with other sections (the
+/// event dropped included), census or Projects never inherits it (it would
+/// apply what was never part of the interrupted application, or skip what
+/// was). Refused before any section is previewed or submitted; that record
+/// stays the newest.
+fn require_recovery_scope(
+    interrupted: &ApplicationRecord,
+    event_task: &str,
+    plan: &PackagePlan,
+    projects: ProjectsChoice,
+    timezone: Option<&str>,
+) -> anyhow::Result<()> {
+    if !same_recovery_scope(interrupted, plan, projects, timezone) {
+        return Err(anyhow!(
+            "this package's earlier application on this tenant was interrupted after its election event was imported (event import task {event_task}), with different selected sections, census, Projects choice or timezone than this request. Nothing was submitted. Preview and apply again with exactly that application's selection, Projects choice and timezone to finish it"
+        ));
+    }
+    Ok(())
 }
 
 fn historical_outcome(mode: ApplyMode, format: ManifestFormat, browser_signed: bool) -> Outcome {
@@ -2995,6 +3099,299 @@ mod tests {
         let mut early = running(Default::default());
         early.sections[1].status = SectionStatus::Pending;
         assert_eq!(find(&[in_progress("own", &early)], "own"), None);
+    }
+
+    #[test]
+    fn an_interrupted_applications_event_proof_binds_its_exact_scope() {
+        use crate::services::import::configuration_package_apply::SectionRecord;
+        use sequent_core::election_config::archive::Artifact;
+        use sequent_core::election_config::package_contract::{CensusRequirement, SectionState};
+        let carried = [
+            (Section::TenantSettings, "tenant_settings.json"),
+            (Section::Trustees, "trustees_public.json"),
+            (Section::ElectionEvent, "official_election_setup.zip"),
+        ];
+        let requirements = Requirements {
+            sections: vec![Section::ElectionEvent],
+            census: CensusRequirement::Required,
+        };
+        let mut coverage = record(Outcome::Running).coverage;
+        for (section, member) in carried {
+            coverage.sections.insert(
+                section,
+                SectionState::Present {
+                    members: vec![member.into()],
+                },
+            );
+        }
+        coverage.census = SectionState::Present {
+            members: vec!["export_voters-e1.csv".into()],
+        };
+        // The plan a request makes: the carried sections it selects.
+        let request = |sections: &[Section]| PackagePlan {
+            package_sha256: "p".into(),
+            requirements: requirements.clone(),
+            coverage: coverage.clone(),
+            payloads: carried
+                .iter()
+                .filter(|(section, _)| sections.contains(section))
+                .map(|(section, member)| {
+                    (
+                        *section,
+                        vec![Artifact {
+                            name: (*member).into(),
+                            bytes: vec![],
+                        }],
+                    )
+                })
+                .collect(),
+        };
+        // The first whole Apply skipped Tenant Settings, chose Projects with
+        // a timezone, and was killed after its event import committed.
+        let original = request(&[Section::Trustees, Section::ElectionEvent]);
+        let mut interrupted = record(Outcome::Running);
+        interrupted.coverage = coverage.clone();
+        interrupted.managed_requirements = Some(requirements.clone());
+        interrupted.selection =
+            Some(Selection::parse(&["trustees", "election-event", "census"]).unwrap());
+        interrupted.sections = Section::APPLY_ORDER
+            .iter()
+            .map(|section| SectionRecord {
+                section: *section,
+                members: original
+                    .payloads
+                    .get(section)
+                    .map(|files| files.iter().map(|f| f.name.clone()).collect())
+                    .unwrap_or_default(),
+                status: match section {
+                    Section::TenantSettings => SectionStatus::Skipped,
+                    Section::ElectionEvent => SectionStatus::Submitting {
+                        task_id: Some("event-import".into()),
+                    },
+                    Section::Trustees => applied_status(),
+                    _ => SectionStatus::NotIncluded,
+                },
+                history: if *section == Section::ElectionEvent {
+                    event_submitted(true)
+                } else {
+                    Default::default()
+                },
+            })
+            .collect();
+        interrupted.projects = Some(ProjectsRecord {
+            choice: ProjectsChoice::Import,
+            status: ProjectsStatus::Pending,
+            history: ProjectsHistory::default(),
+            timezone: Some("Asia/Manila".into()),
+            operator: Some("ada".into()),
+        });
+        let mut abandoned = row("abandoned", Some(&interrupted));
+        abandoned.execution_status = "IN_PROGRESS".into();
+        // A newer Preview that chose other sections is not the record the
+        // proof is bound to: the interrupted Apply's own is.
+        let mut wider = interrupted.clone();
+        wider.mode = ApplyMode::Preview;
+        wider.outcome = Outcome::Previewed;
+        wider.selection = Some(Selection::all());
+        let rows = [row("wider-preview", Some(&wider)), abandoned];
+        let (task, bound) = unfinished_event_application(&rows, "new-task", "t", "p")
+            .unwrap()
+            .expect("the interrupted application is found");
+        assert_eq!(task, "event-import");
+        assert_eq!(bound, interrupted);
+        let zone = Some("Asia/Manila");
+        let import = ProjectsChoice::Import;
+
+        // The same scope replays: the stored selector's sections over carried
+        // members, census with the event, Projects and timezone.
+        assert!(same_recovery_scope(&bound, &original, import, zone));
+        // A legacy record without a selector compares by what it carried.
+        let mut legacy = bound.clone();
+        legacy.selection = None;
+        assert!(same_recovery_scope(&legacy, &original, import, zone));
+        // An older record without the optional messaging key is the same.
+        let mut older = bound.clone();
+        older.coverage.sections.remove(&Section::MessagingAccounts);
+        let mut current = original.clone();
+        current
+            .coverage
+            .sections
+            .insert(Section::MessagingAccounts, SectionState::NotIncluded);
+        assert!(same_recovery_scope(&older, &current, import, zone));
+
+        // A changed scope never inherits the proof: previously skipped
+        // Tenant Settings newly selected, Trustees dropped, the event (and
+        // its census) dropped, Projects unchecked, another timezone, other
+        // requirements or census coverage.
+        let all = request(&[
+            Section::TenantSettings,
+            Section::Trustees,
+            Section::ElectionEvent,
+        ]);
+        assert!(!same_recovery_scope(&bound, &all, import, zone));
+        assert!(!same_recovery_scope(
+            &bound,
+            &request(&[Section::ElectionEvent]),
+            import,
+            zone
+        ));
+        assert!(!same_recovery_scope(
+            &bound,
+            &request(&[Section::Trustees]),
+            import,
+            zone
+        ));
+        assert!(!same_recovery_scope(
+            &bound,
+            &original,
+            ProjectsChoice::Skip,
+            None
+        ));
+        assert!(!same_recovery_scope(
+            &bound,
+            &original,
+            import,
+            Some("Europe/Madrid")
+        ));
+        let mut optional = original.clone();
+        optional.requirements.census = CensusRequirement::Optional;
+        assert!(!same_recovery_scope(&bound, &optional, import, zone));
+        let mut no_census = original.clone();
+        no_census.coverage.census = SectionState::NotIncluded;
+        assert!(!same_recovery_scope(&bound, &no_census, import, zone));
+        // ...including a legacy all-sections interruption retried with
+        // today's default, which leaves Trustees out.
+        let mut legacy_all = legacy.clone();
+        legacy_all.projects = None;
+        for section in legacy_all.sections.iter_mut() {
+            if section.section == Section::TenantSettings {
+                section.members = vec!["tenant_settings.json".into()];
+            }
+        }
+        assert!(same_recovery_scope(
+            &legacy_all,
+            &all,
+            ProjectsChoice::Skip,
+            None
+        ));
+        let default = request(&[Section::TenantSettings, Section::ElectionEvent]);
+        assert!(!same_recovery_scope(
+            &legacy_all,
+            &default,
+            ProjectsChoice::Skip,
+            None
+        ));
+    }
+
+    #[test]
+    fn a_legacy_signed_v1_subset_dropping_the_committed_event_still_meets_its_interrupted_application(
+    ) {
+        use crate::services::import::configuration_package_apply::SectionRecord;
+        use crate::services::import::configuration_package_target::tests::verified;
+        use sequent_core::election_config::archive::Artifact;
+        // Classic signed V1, no portable messaging member: admitted without
+        // the browser anti-replay rule.
+        let v1 = verified(json!([]));
+        assert!(v1.members.is_empty());
+        let carried = [
+            (Section::Trustees, "trustees_public.json"),
+            (Section::ElectionEvent, "official_election_setup.zip"),
+        ];
+        let coverage = record(Outcome::Running).coverage;
+        let request = |sections: &[Section]| PackagePlan {
+            package_sha256: "p".into(),
+            requirements: Requirements::default(),
+            coverage: coverage.clone(),
+            payloads: carried
+                .iter()
+                .filter(|(section, _)| sections.contains(section))
+                .map(|(section, member)| {
+                    (
+                        *section,
+                        vec![Artifact {
+                            name: (*member).into(),
+                            bytes: vec![],
+                        }],
+                    )
+                })
+                .collect(),
+        };
+        let whole = request(&[Section::Trustees, Section::ElectionEvent]);
+        let subset = request(&[Section::Trustees]);
+        let zone = Some("Asia/Manila");
+        // A whole Apply (Projects chosen) committed the event, then stopped:
+        // before its Projects write began, and after it began.
+        let interrupted = |projects_in_flight: bool| {
+            let mut stopped = record(Outcome::Running);
+            stopped.coverage = coverage.clone();
+            stopped.sections = Section::APPLY_ORDER
+                .iter()
+                .map(|section| SectionRecord {
+                    section: *section,
+                    members: whole
+                        .payloads
+                        .get(section)
+                        .map(|files| files.iter().map(|f| f.name.clone()).collect())
+                        .unwrap_or_default(),
+                    status: match section {
+                        Section::Trustees | Section::ElectionEvent => applied_status(),
+                        _ => SectionStatus::NotIncluded,
+                    },
+                    history: if *section == Section::ElectionEvent {
+                        event_submitted(false)
+                    } else {
+                        Default::default()
+                    },
+                })
+                .collect();
+            stopped.projects = Some(ProjectsRecord {
+                choice: ProjectsChoice::Import,
+                status: ProjectsStatus::Pending,
+                history: ProjectsHistory {
+                    in_flight: projects_in_flight,
+                    ..Default::default()
+                },
+                timezone: zone.map(str::to_owned),
+                operator: Some("ada".into()),
+            });
+            let mut row = row("abandoned", Some(&stopped));
+            row.execution_status = "IN_PROGRESS".into();
+            row
+        };
+        let event = derived_event_id("t", "p");
+        // The gate's own steps in its order (the task-type and chain reads
+        // between them are database lookups), with Projects still requested.
+        let gate = |rows: &[TasksExecution], plan: &PackagePlan| -> anyhow::Result<bool> {
+            if seeks_interrupted_event(Some(&v1), "t", plan, &event).is_none() {
+                return Ok(false);
+            }
+            let Some((task, stopped)) = unfinished_event_application(rows, "new-task", "t", "p")?
+            else {
+                return Ok(false);
+            };
+            require_recovery_scope(&stopped, &task, plan, ProjectsChoice::Import, zone)?;
+            Ok(true)
+        };
+
+        // The fresh request's lack of the event no longer short-circuits.
+        assert!(seeks_interrupted_event(Some(&v1), "t", &subset, &event).is_some());
+        for projects_in_flight in [false, true] {
+            let rows = [interrupted(projects_in_flight)];
+            // Dropping the event is refused, never a fresh subset whose
+            // Projects step could settle the marker as no schedule.
+            let refused = gate(&rows, &subset).unwrap_err().to_string();
+            assert!(refused.contains("interrupted after its election event was imported"));
+            assert!(refused.contains("event-import"));
+            // The consistent V1 request resumes it.
+            assert!(gate(&rows, &whole).unwrap());
+        }
+        // Without an interrupted application, a request without the event
+        // proceeds as before (nothing adopted, nothing refused here).
+        assert!(!gate(&[], &subset).unwrap());
+        // Unsigned deliveries never look.
+        assert!(seeks_interrupted_event(None, "t", &whole, &event).is_none());
+        // Nor for another event.
+        assert!(seeks_interrupted_event(Some(&v1), "t", &whole, "other").is_none());
     }
 
     #[test]

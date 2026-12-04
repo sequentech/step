@@ -48,6 +48,11 @@ export interface Task {
     status: TaskStatus
     notes: string
     order: number
+    /**
+     * Set by the server on tasks that a package schedule import created. A later
+     * import resets their title, type and dates. Never edited in the portal.
+     */
+    readonly source?: string
 }
 export interface Project {
     name: string
@@ -228,32 +233,111 @@ export const taskErrors = (task: Task): string[] => {
     return errors
 }
 
+/** Which part of a task a gesture changes: all of it, or one of its ends. */
+export type Edge = "move" | "start" | "end"
+/** The shortest task a resize may leave. Whole-day steps never land closer. */
+export const MIN_SPAN = 60000
+const MAX_ORDER = 1000000
+const DATE_ERRORS = ["offset", "range", "milestone"]
+
+/** Whether the dates alone are valid; a draft's blank title must not block a drag. */
+const datesValid = (task: Task): boolean =>
+    !taskErrors(task).some((error) => DATE_ERRORS.includes(error))
+
+/** The edge a gesture really changes: milestones, having no end, only move. */
+export const effectiveEdge = (task: Task, edge: Edge): Edge =>
+    task.type === TaskKind.Milestone || !task.end ? "move" : edge
+
 /**
- * Keyboard and pointer shifts are elapsed 24-hour increments, written with the
- * project's offset at the new instant. A shift that would make the task invalid
- * leaves it unchanged.
+ * The whole days of `days` that a resize may apply, clamped toward zero so the
+ * task keeps at least `MIN_SPAN`. Moves are never clamped.
  */
-export const moveTask = (task: Task, days: number, resize: boolean, timezone: string): Task => {
-    if (taskErrors(task).length) return task
-    const shift = (value: string): string =>
-        moment(Date.parse(value) + days * DAY)
-            .tz(timezone)
-            .format(INSTANT_FORMAT)
-    const changed = {
-        ...task,
-        start: resize && task.end ? task.start : shift(task.start),
-        end: task.end ? shift(task.end) : null,
-    }
-    return taskErrors(changed).length ? task : changed
+export const clampDays = (task: Task, edge: Edge, days: number): number => {
+    const real = effectiveEdge(task, edge)
+    if (real === "move" || !task.end || !days) return days
+    const span = Date.parse(task.end) - Date.parse(task.start)
+    const grow = real === "end" ? days : -days
+    if (span + grow * DAY >= MIN_SPAN) return days
+    const limit = Math.ceil((MIN_SPAN - span) / DAY)
+    const clamped = real === "end" ? limit : -limit
+    // Already shorter than the minimum: refuse rather than push the other way.
+    if (Math.sign(clamped) !== Math.sign(days)) return 0
+    return clamped
 }
 
-export const newTask = (timezone: string, order: number): Task => {
-    const start = moment().tz(timezone).startOf("day").hour(9)
+const shiftInstant = (value: string, days: number, timezone: string): string =>
+    moment(Date.parse(value) + days * DAY)
+        .tz(timezone)
+        .format(INSTANT_FORMAT)
+
+/**
+ * Keyboard and pointer shifts are elapsed 24-hour increments, written with the
+ * project's offset at the new instant. `start` and `end` move one end only,
+ * clamped so the task keeps `MIN_SPAN`; a milestone always moves. A change that
+ * would make the dates invalid, or no change at all, returns the same object.
+ */
+export const adjustTask = (task: Task, edge: Edge, days: number, timezone: string): Task => {
+    if (!days || !datesValid(task)) return task
+    const real = effectiveEdge(task, edge)
+    const applied = clampDays(task, real, days)
+    if (!applied) return task
+    const changed = {
+        ...task,
+        start: real === "end" ? task.start : shiftInstant(task.start, applied, timezone),
+        end: task.end
+            ? real === "start"
+                ? task.end
+                : shiftInstant(task.end, applied, timezone)
+            : null,
+    }
+    return datesValid(changed) ? changed : task
+}
+
+/** The original keyboard and pointer API: `resize` changes the end. */
+export const moveTask = (task: Task, days: number, resize: boolean, timezone: string): Task =>
+    adjustTask(task, resize ? "end" : "move", days, timezone)
+
+/** The order after every existing task; imported projects step by 10. */
+export const nextOrder = (tasks: Array<{data: Task}>): number =>
+    Math.min(
+        MAX_ORDER,
+        tasks.reduce((max, task) => Math.max(max, task.data.order + 1), 0)
+    )
+
+/**
+ * Where a new task starts: 09:00 today, or on the project's first or last day
+ * when today is outside it, so adding never stretches the chart by years.
+ * `undefined` means today.
+ */
+export const defaultStart = (
+    tasks: Array<{data: Task}>,
+    timezone: string,
+    now: number = Date.now()
+): string | undefined => {
+    if (!tasks.length) return undefined
+    const first = Math.min(...tasks.map((task) => Date.parse(task.data.start)))
+    const last = Math.max(...tasks.map((task) => Date.parse(task.data.end ?? task.data.start)))
+    const at = (instant: number) =>
+        moment.tz(instant, timezone).startOf("day").hour(9).format(INSTANT_FORMAT)
+    const today = moment.tz(now, timezone).startOf("day").hour(9).valueOf()
+    if (today < moment.tz(first, timezone).startOf("day").valueOf()) return at(first)
+    if (today > last) return at(last)
+    return undefined
+}
+
+export const newTask = (
+    timezone: string,
+    order: number,
+    kind: TaskKind = TaskKind.Task,
+    start?: string
+): Task => {
+    const begin = start ? moment(start).tz(timezone) : moment().tz(timezone).startOf("day").hour(9)
     return {
         title: "",
-        type: TaskKind.Task,
-        start: start.format(INSTANT_FORMAT),
-        end: start.clone().add(1, "day").format(INSTANT_FORMAT),
+        type: kind,
+        start: begin.format(INSTANT_FORMAT),
+        end:
+            kind === TaskKind.Milestone ? null : begin.clone().add(1, "day").format(INSTANT_FORMAT),
         status: TaskStatus.NotStarted,
         notes: "",
         order,

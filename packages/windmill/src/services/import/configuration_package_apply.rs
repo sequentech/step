@@ -871,6 +871,18 @@ pub async fn run(
             ));
         }
     }
+    // A Projects write an earlier run began and never settled is only ever
+    // settled by a run that imports Projects again. A run that skips them
+    // would carry the unresolved marker into a receipt reported as applied:
+    // refuse before anything is previewed, submitted or saved, so the
+    // interrupted record stays the newest receipt.
+    if prior.is_some_and(|prior| prior.projects_history().in_flight)
+        && target.projects_choice() != ProjectsChoice::Import
+    {
+        return Err(anyhow!(
+            "an earlier application of this package was stopped while importing Projects, and that import is unresolved. Nothing was changed. Preview and apply again with Import Projects selected, with the same sections and timezone as that application, to finish it"
+        ));
+    }
     let mut record = ApplicationRecord {
         format: APPLICATION_FORMAT.to_string(),
         tenant_id: tenant_id.to_string(),

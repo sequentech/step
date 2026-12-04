@@ -864,13 +864,17 @@ const spanishTranslation: TranslationType = {
                 deleted: "Se ha eliminado «{{title}}».",
                 archived: "Proyecto archivado.",
                 restored: "Proyecto restaurado.",
+                minSpan:
+                    "Una tarea no puede durar menos de un minuto. Su fin sigue después de su inicio.",
+                moveConflict:
+                    "«{{title}}» no se ha movido: {{actor}} la cambió mientras tanto. La línea de tiempo muestra ahora su versión.",
             },
             panel: {
                 details: "Detalles de la tarea",
                 edit: "Editar tarea",
                 add: "Añadir tarea",
                 close: "Cerrar los detalles de la tarea",
-                hint: "Selecciona una tarea en la línea de tiempo para ver aquí sus detalles.",
+                hint: "Selecciona una tarea en la línea de tiempo para ver sus detalles bajo su fila.",
                 noTasks: "Este proyecto aún no tiene tareas.",
             },
             conflict: {
@@ -936,6 +940,8 @@ const spanishTranslation: TranslationType = {
                 toFix_other: "{{count}} campos por corregir",
                 save: "Guardar",
                 delete: "Eliminar",
+                scheduleNote:
+                    "Esta tarea viene de la programación de un paquete. La próxima importación de la programación restablece su título, tipo y fechas.",
             },
             validation: {
                 title: "Introduce un título de como máximo 200 caracteres.",
@@ -968,16 +974,26 @@ const spanishTranslation: TranslationType = {
                 tasks_other: "{{count}} tareas",
                 empty: "Aún no hay tareas.",
                 editHelp:
-                    "Señala o enfoca una tarea para ver un resumen; selecciónala para editarla abajo. Arrastra una barra o usa ← → para moverla 24 horas; añade Mayús para cambiar el fin.",
+                    "Señala o enfoca una tarea para ver un resumen; selecciónala para editarla bajo su fila, o pulsa F2 para renombrarla. Arrastra una barra o usa ← → para moverla 24 horas; arrastra su borde de inicio o de fin, o añade Mayús a las flechas, para cambiar un extremo.",
                 viewHelp:
                     "Señala o enfoca una tarea para ver un resumen. Selecciónala para ver sus detalles abajo.",
                 touchEditHelp:
-                    "Toca una tarea para editarla abajo, o arrastra una barra para moverla días completos.",
+                    "Toca una tarea para editarla bajo su fila. Arrastra una barra para moverla días completos, o el borde de una barra seleccionada para cambiar su inicio o su fin.",
                 touchViewHelp: "Toca una tarea para ver sus detalles abajo.",
                 taskLabel: "{{title}}, de {{start}} a {{end}}, {{status}}",
                 milestoneLabel: "{{title}}, hito el {{at}}, {{status}}",
-                previewEdit: "Haz clic o pulsa Intro para editar",
+                previewEdit: "Haz clic o pulsa Intro para editar, F2 para renombrar",
                 previewView: "Haz clic o pulsa Intro para ver los detalles",
+                resizeStart: "Arrastra para cambiar el inicio",
+                resizeEnd: "Arrastra para cambiar el fin",
+                renameLabel: "Renombrar «{{title}}». Intro guarda, Escape cancela.",
+                addTask: "Nueva tarea",
+                addMilestone: "Nuevo hito",
+                untitled: "Sin título",
+                unsaved: "sin guardar",
+                unsavedLabel: "{{label}}; cambios sin guardar, título «{{title}}»",
+                fromSchedule: "De la programación",
+                dragReadout: "Suelta para guardar. Escape cancela.",
             },
         },
         philippinePassport: "Pasaporte filipino",
@@ -1565,7 +1581,7 @@ const spanishTranslation: TranslationType = {
                 MonitoringConfigChanged: "Configuración de monitorización cambiada",
                 SigningRequestCreated: "Solicitud de firma creada",
                 SigningCertificateOpenFailed: "No se pudo abrir el certificado de firma",
-                SigningRequestSigned: "Aprobación firmada",
+                SigningRequestSigned: "Solicitud de firma firmada",
                 SigningSignatureRefused: "Firma rechazada",
                 SigningCertificateRegistered: "Certificado de firma registrado",
                 SigningHandover: "Firma traspasada",
@@ -3928,6 +3944,24 @@ const spanishTranslation: TranslationType = {
                 errorAllElectionsPermissionLabels:
                     "Elige una elección: los usuarios con etiquetas de permisos no pueden crear una ceremonia de claves para todas las elecciones.",
                 automaticCeremonyToggle: "Ceremonia automática",
+                trusteeSelection: {
+                    selectedCount: "Autoridades seleccionadas: {{selected}} de {{total}}",
+                    needMore:
+                        "Selecciona al menos {{threshold}} autoridades, o reduce el umbral, para crear la Ceremonia de Claves.",
+                    loading: "Cargando autoridades…",
+                    loadError: "No se pudieron cargar las autoridades: {{error}}",
+                    empty: "Este tenant no tiene autoridades. Añade autoridades y vuelve a intentarlo.",
+                    retry: "Reintentar",
+                    needMoreMinimum:
+                        "Selecciona al menos {{threshold}} autoridades para crear la Ceremonia de Claves.",
+                    notEnoughTrustees:
+                        "Una Ceremonia de Claves necesita al menos {{min}} autoridades distintas, y este tenant tiene {{total}}. Añade autoridades o da a cada una un nombre único y vuelve a intentarlo.",
+                    unavailable:
+                        "Estas autoridades seleccionadas ya no están disponibles: {{names}}. Quítalas y vuelve a elegir las autoridades.",
+                    removeUnavailable: "Quitar autoridades no disponibles",
+                    notCurrent:
+                        "No se pudieron actualizar las autoridades, así que no se puede comprobar la selección. Vuelve a cargarlas antes de crear la Ceremonia de Claves.",
+                },
             },
             // Native custody instructions use the English fallback until translated.
             ceremonyStep: {

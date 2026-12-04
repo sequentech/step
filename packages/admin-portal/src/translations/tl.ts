@@ -453,13 +453,17 @@ const tagalogTranslation: TranslationType = {
                 deleted: "Binura ang “{{title}}”.",
                 archived: "Na-archive ang proyekto.",
                 restored: "Naibalik ang proyekto.",
+                minSpan:
+                    "Hindi puwedeng mas maikli sa isang minuto ang gawain. Nananatili ang wakas pagkatapos ng simula.",
+                moveConflict:
+                    "Hindi nailipat ang “{{title}}”: binago ito ni {{actor}} habang ginagawa mo ito. Ipinapakita na ngayon ng timeline ang kanilang bersyon.",
             },
             panel: {
                 details: "Mga detalye ng gawain",
                 edit: "I-edit ang gawain",
                 add: "Magdagdag ng gawain",
                 close: "Isara ang mga detalye ng gawain",
-                hint: "Pumili ng gawain sa timeline para makita rito ang mga detalye nito.",
+                hint: "Pumili ng gawain sa timeline para makita ang mga detalye nito sa ilalim ng hilera nito.",
                 noTasks: "Wala pang gawain ang proyektong ito.",
             },
             conflict: {
@@ -526,6 +530,8 @@ const tagalogTranslation: TranslationType = {
                 toFix_other: "{{count}} field na aayusin",
                 save: "I-save",
                 delete: "Burahin",
+                scheduleNote:
+                    "Galing ang gawaing ito sa iskedyul ng isang package. Ibabalik ng susunod na pag-import ng iskedyul ang pamagat, uri at mga petsa nito.",
             },
             validation: {
                 title: "Maglagay ng pamagat na hindi hihigit sa 200 character.",
@@ -558,16 +564,28 @@ const tagalogTranslation: TranslationType = {
                 tasks_other: "{{count}} gawain",
                 empty: "Wala pang gawain.",
                 editHelp:
-                    "Ituro o i-focus ang isang gawain para sa buod; piliin ito para i-edit sa ibaba. I-drag ang bar o gamitin ang ← → para ilipat ito nang 24 na oras; idagdag ang Shift para baguhin ang wakas.",
+                    "Ituro o i-focus ang isang gawain para sa buod; piliin ito para i-edit sa ilalim ng hilera nito, o pindutin ang F2 para palitan ang pangalan. I-drag ang bar o gamitin ang ← → para ilipat ito nang 24 na oras; i-drag ang gilid ng simula o wakas, o idagdag ang Shift sa mga arrow, para baguhin ang isang dulo.",
                 viewHelp:
                     "Ituro o i-focus ang isang gawain para sa buod. Piliin ito para makita ang mga detalye sa ibaba.",
                 touchEditHelp:
-                    "I-tap ang isang gawain para i-edit ito sa ibaba, o i-drag ang bar para ilipat ito nang buong araw.",
+                    "I-tap ang isang gawain para i-edit ito sa ilalim ng hilera nito. I-drag ang bar para ilipat ito nang buong araw, o ang gilid ng napiling bar para baguhin ang simula o wakas nito.",
                 touchViewHelp: "I-tap ang isang gawain para makita ang mga detalye nito sa ibaba.",
                 taskLabel: "{{title}}, mula {{start}} hanggang {{end}}, {{status}}",
                 milestoneLabel: "{{title}}, milestone sa {{at}}, {{status}}",
-                previewEdit: "I-click o pindutin ang Enter para i-edit",
+                previewEdit:
+                    "I-click o pindutin ang Enter para i-edit, F2 para palitan ang pangalan",
                 previewView: "I-click o pindutin ang Enter para sa mga detalye",
+                resizeStart: "I-drag para baguhin ang simula",
+                resizeEnd: "I-drag para baguhin ang wakas",
+                renameLabel:
+                    "Palitan ang pangalan ng “{{title}}”. Sine-save ng Enter, kinakansela ng Escape.",
+                addTask: "Bagong gawain",
+                addMilestone: "Bagong milestone",
+                untitled: "Walang pamagat",
+                unsaved: "hindi naka-save",
+                unsavedLabel: "{{label}}; may hindi naka-save na pagbabago, pamagat “{{title}}”",
+                fromSchedule: "Mula sa iskedyul",
+                dragReadout: "Bitawan para i-save. Kinakansela ng Escape.",
             },
         },
         philSysID: "PhilSys ID",
@@ -1152,7 +1170,7 @@ const tagalogTranslation: TranslationType = {
                 MonitoringConfigChanged: "Binago ang mga setting ng pagsubaybay",
                 SigningRequestCreated: "Nalikha ang kahilingan sa paglagda",
                 SigningCertificateOpenFailed: "Hindi mabuksan ang sertipiko sa paglagda",
-                SigningRequestSigned: "Nilagdaan ang pag-apruba",
+                SigningRequestSigned: "Nilagdaan ang kahilingan sa paglagda",
                 SigningSignatureRefused: "Tinanggihan ang lagda",
                 SigningCertificateRegistered: "Nairehistro ang sertipiko sa paglagda",
                 SigningHandover: "Ipinasa ang paglagda",
@@ -3536,6 +3554,24 @@ const tagalogTranslation: TranslationType = {
                 errorAllElectionsPermissionLabels:
                     "Pumili ng halalan: hindi makakagawa ng Key Ceremony para sa lahat ng halalan ang mga user na may permission label.",
                 automaticCeremonyToggle: "Awtomatikong Seremonya",
+                trusteeSelection: {
+                    selectedCount: "Mga trustee na napili: {{selected}} sa {{total}}",
+                    needMore:
+                        "Pumili ng hindi bababa sa {{threshold}} trustee, o babaan ang threshold, upang malikha ang Seremonya ng Mga Susi.",
+                    loading: "Nilo-load ang mga trustee…",
+                    loadError: "Hindi ma-load ang mga trustee: {{error}}",
+                    empty: "Walang trustee ang tenant na ito. Magdagdag ng mga trustee, pagkatapos ay subukang muli.",
+                    retry: "Subukang muli",
+                    needMoreMinimum:
+                        "Pumili ng hindi bababa sa {{threshold}} trustee upang malikha ang Seremonya ng Mga Susi.",
+                    notEnoughTrustees:
+                        "Kailangan ng Seremonya ng Mga Susi ng hindi bababa sa {{min}} magkakaibang trustee, at {{total}} lang ang mayroon ang tenant na ito. Magdagdag ng mga trustee o bigyan ang bawat trustee ng natatanging pangalan, pagkatapos ay subukang muli.",
+                    unavailable:
+                        "Hindi na available ang mga napiling trustee na ito: {{names}}. Alisin ang mga ito at pumiling muli ng mga trustee.",
+                    removeUnavailable: "Alisin ang mga hindi available na trustee",
+                    notCurrent:
+                        "Hindi ma-refresh ang mga trustee, kaya hindi masuri ang pinili. Subukang i-load muli ang mga trustee bago likhain ang Seremonya ng Mga Susi.",
+                },
             },
             // Native custody instructions use the English fallback until translated.
             ceremonyStep: {

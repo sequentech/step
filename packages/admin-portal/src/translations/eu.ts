@@ -447,13 +447,17 @@ const basqueTranslation: TranslationType = {
                 deleted: "«{{title}}» ezabatu da.",
                 archived: "Proiektua artxibatu da.",
                 restored: "Proiektua leheneratu da.",
+                minSpan:
+                    "Zeregin batek ezin du minutu bat baino gutxiago iraun. Amaiera hasieraren ondoren geratzen da.",
+                moveConflict:
+                    "«{{title}}» ez da mugitu: {{actor}}(e)k aldatu du bitartean. Denbora-lerroak haren bertsioa erakusten du orain.",
             },
             panel: {
                 details: "Zereginaren xehetasunak",
                 edit: "Editatu zeregina",
                 add: "Gehitu zeregina",
                 close: "Itxi zereginaren xehetasunak",
-                hint: "Hautatu zeregin bat denbora-lerroan bere xehetasunak hemen ikusteko.",
+                hint: "Hautatu zeregin bat denbora-lerroan bere xehetasunak bere errenkadaren azpian ikusteko.",
                 noTasks: "Proiektu honek ez du zereginik oraindik.",
             },
             conflict: {
@@ -520,6 +524,8 @@ const basqueTranslation: TranslationType = {
                 toFix_other: "{{count}} eremu zuzendu behar dira",
                 save: "Gorde",
                 delete: "Ezabatu",
+                scheduleNote:
+                    "Zeregin hau pakete baten programaziotik dator. Programazioaren hurrengo inportazioak bere izenburua, mota eta datak berrezartzen ditu.",
             },
             validation: {
                 title: "Sartu gehienez 200 karaktereko izenburu bat.",
@@ -552,16 +558,26 @@ const basqueTranslation: TranslationType = {
                 tasks_other: "{{count}} zeregin",
                 empty: "Oraindik ez dago zereginik.",
                 editHelp:
-                    "Seinalatu edo fokatu zeregin bat laburpen bat ikusteko; hautatu behean editatzeko. Arrastatu barra bat edo erabili ← → 24 ordu mugitzeko; gehitu Maius amaiera aldatzeko.",
+                    "Seinalatu edo fokatu zeregin bat laburpen bat ikusteko; hautatu bere errenkadaren azpian editatzeko, edo sakatu F2 izena aldatzeko. Arrastatu barra bat edo erabili ← → 24 ordu mugitzeko; arrastatu bere hasierako edo amaierako ertza, edo gehitu Maius geziei, mutur bat aldatzeko.",
                 viewHelp:
                     "Seinalatu edo fokatu zeregin bat laburpen bat ikusteko. Hautatu bere xehetasunak behean ikusteko.",
                 touchEditHelp:
-                    "Ukitu zeregin bat behean editatzeko, edo arrastatu barra bat egun osoak mugitzeko.",
+                    "Ukitu zeregin bat bere errenkadaren azpian editatzeko. Arrastatu barra bat egun osoak mugitzeko, edo hautatutako barra baten ertza hasiera edo amaiera aldatzeko.",
                 touchViewHelp: "Ukitu zeregin bat bere xehetasunak behean ikusteko.",
                 taskLabel: "{{title}}, {{start}} - {{end}}, {{status}}",
                 milestoneLabel: "{{title}}, mugarria {{at}}, {{status}}",
-                previewEdit: "Egin klik edo sakatu Sartu editatzeko",
+                previewEdit: "Egin klik edo sakatu Sartu editatzeko, F2 izena aldatzeko",
                 previewView: "Egin klik edo sakatu Sartu xehetasunak ikusteko",
+                resizeStart: "Arrastatu hasiera aldatzeko",
+                resizeEnd: "Arrastatu amaiera aldatzeko",
+                renameLabel: "Aldatu «{{title}}» izena. Sartu: gorde; Ihes: utzi.",
+                addTask: "Zeregin berria",
+                addMilestone: "Mugarri berria",
+                untitled: "Izenbururik gabe",
+                unsaved: "gorde gabe",
+                unsavedLabel: "{{label}}; gorde gabeko aldaketak, izenburua «{{title}}»",
+                fromSchedule: "Programaziotik",
+                dragReadout: "Askatu gordetzeko. Ihes: utzi.",
             },
         },
         philippinePassport: "Filipinetako Pasaportea",
@@ -1141,7 +1157,7 @@ const basqueTranslation: TranslationType = {
                 MonitoringConfigChanged: "Monitorizazio-ezarpenak aldatuta",
                 SigningRequestCreated: "Sinadura-eskaera sortuta",
                 SigningCertificateOpenFailed: "Ezin izan da sinadura-ziurtagiria ireki",
-                SigningRequestSigned: "Onespena sinatuta",
+                SigningRequestSigned: "Sinadura-eskaera sinatuta",
                 SigningSignatureRefused: "Sinadura ukatuta",
                 SigningCertificateRegistered: "Sinadura-ziurtagiria erregistratuta",
                 SigningHandover: "Sinadura eskualdatuta",
@@ -3497,6 +3513,8 @@ const basqueTranslation: TranslationType = {
                 errorAllElectionsPermissionLabels:
                     "Aukeratu hauteskunde bat: baimen-etiketak dituzten erabiltzaileek ezin dute Giltzen Zeremonia sortu hauteskunde guztietarako.",
                 automaticCeremonyToggle: "Zeremonia automatikoa",
+                trusteeSelection:
+                    englishTranslation.translations.keysGeneration.configureStep.trusteeSelection,
             },
             // Native custody instructions use the English fallback until translated.
             ceremonyStep: {

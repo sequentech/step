@@ -454,13 +454,17 @@ const frenchTranslation: TranslationType = {
                 deleted: "« {{title}} » supprimée.",
                 archived: "Projet archivé.",
                 restored: "Projet restauré.",
+                minSpan:
+                    "Une tâche ne peut pas durer moins d'une minute. Sa fin reste après son début.",
+                moveConflict:
+                    "« {{title}} » n'a pas été déplacée : {{actor}} l'a modifiée entre-temps. La frise affiche maintenant sa version.",
             },
             panel: {
                 details: "Détails de la tâche",
                 edit: "Modifier la tâche",
                 add: "Ajouter une tâche",
                 close: "Fermer les détails de la tâche",
-                hint: "Sélectionnez une tâche sur la frise pour voir ses détails ici.",
+                hint: "Sélectionnez une tâche sur la frise pour voir ses détails sous sa ligne.",
                 noTasks: "Ce projet n'a pas encore de tâches.",
             },
             conflict: {
@@ -526,6 +530,8 @@ const frenchTranslation: TranslationType = {
                 toFix_other: "{{count}} champs à corriger",
                 save: "Enregistrer",
                 delete: "Supprimer",
+                scheduleNote:
+                    "Cette tâche vient du calendrier d'un paquet. La prochaine importation du calendrier rétablit son titre, son type et ses dates.",
             },
             validation: {
                 title: "Saisissez un titre de 200 caractères au plus.",
@@ -558,16 +564,26 @@ const frenchTranslation: TranslationType = {
                 tasks_other: "{{count}} tâches",
                 empty: "Aucune tâche pour l'instant.",
                 editHelp:
-                    "Pointez ou ciblez une tâche pour un résumé ; sélectionnez-la pour la modifier en dessous. Faites glisser une barre ou utilisez ← → pour la déplacer de 24 heures ; ajoutez Maj pour changer la fin.",
+                    "Pointez ou ciblez une tâche pour un résumé ; sélectionnez-la pour la modifier sous sa ligne, ou appuyez sur F2 pour la renommer. Faites glisser une barre ou utilisez ← → pour la déplacer de 24 heures ; faites glisser son bord de début ou de fin, ou ajoutez Maj aux flèches, pour changer une extrémité.",
                 viewHelp:
                     "Pointez ou ciblez une tâche pour un résumé. Sélectionnez-la pour voir ses détails en dessous.",
                 touchEditHelp:
-                    "Touchez une tâche pour la modifier en dessous, ou faites glisser une barre pour la déplacer de jours entiers.",
+                    "Touchez une tâche pour la modifier sous sa ligne. Faites glisser une barre pour la déplacer de jours entiers, ou le bord d'une barre sélectionnée pour changer son début ou sa fin.",
                 touchViewHelp: "Touchez une tâche pour voir ses détails en dessous.",
                 taskLabel: "{{title}}, du {{start}} au {{end}}, {{status}}",
                 milestoneLabel: "{{title}}, jalon le {{at}}, {{status}}",
-                previewEdit: "Cliquez ou appuyez sur Entrée pour modifier",
+                previewEdit: "Cliquez ou appuyez sur Entrée pour modifier, F2 pour renommer",
                 previewView: "Cliquez ou appuyez sur Entrée pour voir les détails",
+                resizeStart: "Faites glisser pour changer le début",
+                resizeEnd: "Faites glisser pour changer la fin",
+                renameLabel: "Renommer « {{title}} ». Entrée enregistre, Échap annule.",
+                addTask: "Nouvelle tâche",
+                addMilestone: "Nouveau jalon",
+                untitled: "Sans titre",
+                unsaved: "non enregistrée",
+                unsavedLabel: "{{label}} ; modifications non enregistrées, titre « {{title}} »",
+                fromSchedule: "Du calendrier",
+                dragReadout: "Relâchez pour enregistrer. Échap annule.",
             },
         },
         philippinePassport: "Passeport philippin",
@@ -1149,7 +1165,7 @@ const frenchTranslation: TranslationType = {
                 MonitoringConfigChanged: "Paramètres de surveillance modifiés",
                 SigningRequestCreated: "Demande de signature créée",
                 SigningCertificateOpenFailed: "Impossible d'ouvrir le certificat de signature",
-                SigningRequestSigned: "Approbation signée",
+                SigningRequestSigned: "Demande de signature signée",
                 SigningSignatureRefused: "Signature refusée",
                 SigningCertificateRegistered: "Certificat de signature enregistré",
                 SigningHandover: "Signature transmise",
@@ -3541,6 +3557,8 @@ const frenchTranslation: TranslationType = {
                 errorAllElectionsPermissionLabels:
                     "Choisissez une élection : les utilisateurs avec des étiquettes d’autorisations ne peuvent pas créer de cérémonie de clés pour toutes les élections.",
                 automaticCeremonyToggle: "Cérémonie automatique",
+                trusteeSelection:
+                    englishTranslation.translations.keysGeneration.configureStep.trusteeSelection,
             },
             // Native custody instructions use the English fallback until translated.
             ceremonyStep: {
