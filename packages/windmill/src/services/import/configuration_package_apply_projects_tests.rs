@@ -767,6 +767,73 @@ async fn a_whole_apply_killed_before_its_projects_step_imports_them_once_on_rede
 }
 
 #[tokio::test]
+async fn an_unresolved_projects_write_is_never_applied_away_by_deselecting_projects() {
+    let target = std::sync::Arc::new(Fake::new(ProjectsChoice::Import));
+    let store = std::sync::Arc::new(Saved::default());
+    *target.crash.lock().unwrap() = Some(Crash::AfterCommit);
+    assert!(killed(&target, &store, None).await);
+    let interrupted = store.last();
+    assert_eq!(interrupted.outcome, Outcome::Running);
+    assert!(projects(&interrupted).history.in_flight);
+    let saves = store.0.lock().unwrap().len();
+    let sections = target.sections_submitted();
+
+    // A later Preview and Apply with Projects unchecked, on the same tenant
+    // state: refused before anything is previewed, submitted or saved, so
+    // no receipt claims success and the interrupted one stays the newest.
+    let unchecked = Fake::new(ProjectsChoice::Skip);
+    *unchecked.applied.lock().unwrap() = target.applied.lock().unwrap().clone();
+    for mode in [ApplyMode::Preview, ApplyMode::Apply] {
+        let error = run(
+            &plan(true),
+            "t1",
+            mode,
+            Some(&interrupted),
+            &unchecked,
+            &*store,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("Import Projects"), "{error}");
+        assert!(error.contains("unresolved"), "{error}");
+    }
+    // The same holds when the newest record is a Preview carrying it.
+    let mut preview = interrupted.clone();
+    preview.mode = ApplyMode::Preview;
+    preview.outcome = Outcome::Previewed;
+    assert!(run(
+        &plan(true),
+        "t1",
+        ApplyMode::Apply,
+        Some(&preview),
+        &unchecked,
+        &*store
+    )
+    .await
+    .is_err());
+    assert!(unchecked.submissions.lock().unwrap().is_empty());
+    assert_eq!(*unchecked.project_previews.lock().unwrap(), 0);
+    assert_eq!(store.0.lock().unwrap().len(), saves);
+    assert_eq!(store.last(), interrupted);
+
+    // The original selection with Import Projects still converges: no
+    // section or election submitted again, the plan the killed write left
+    // is found unchanged and not written twice.
+    assert!(!killed(&target, &store, Some(interrupted)).await);
+    let recovered = store.last();
+    assert_eq!(recovered.outcome, Outcome::Applied);
+    assert_eq!(target.sections_submitted(), sections);
+    assert_eq!(target.submitted(Section::ElectionEvent), 1);
+    assert_eq!(*target.imports.lock().unwrap(), 1);
+    assert!(matches!(
+        projects(&recovered).status,
+        ProjectsStatus::Unchanged { .. }
+    ));
+    assert!(!projects(&recovered).history.in_flight);
+}
+
+#[tokio::test]
 async fn a_kill_before_the_projects_commit_imports_once_on_the_next_run() {
     let target = std::sync::Arc::new(Fake::new(ProjectsChoice::Import));
     let store = std::sync::Arc::new(Saved::default());
