@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 import {useState} from "react"
+import {createPortal} from "react-dom"
 import Checkbox from "@mui/material/Checkbox"
 import FormControlLabel from "@mui/material/FormControlLabel"
 import ChannelIcon from "../../../../ui-essentials/src/components/ChannelIcon/ChannelIcon"
 import {messageLanguage} from "../i18n"
 import {MessageChannel, inChannelOrder, type KcContext} from "../KcContext"
+import {consentNoticeFor} from "./consentPlacement"
 import {FieldError, RequiredMark, optionLabel, type ProfileForm} from "./ProfileFields"
 
 type Register = Extract<KcContext, {pageId: "register.ftl"}>
@@ -55,9 +57,17 @@ function submitted(kcContext: Register, field: string): string | undefined {
  * The list follows the Post field. Only the chosen channel's number and consent are on the form,
  * so nothing typed for another channel is ever sent. There is no notification preference: codes
  * and notices go to the one channel.
+ *
+ * consentSlot: an element of the same form, before its submit button, where Email's consent moves
+ * with its approved notice when the page opts in (see consentPlacement). Without one, it never
+ * moves.
  */
-export default function ChannelChoice(props: {form: ProfileForm}) {
-    const {form} = props
+export default function ChannelChoice(props: {
+    form: ProfileForm
+    consentSlot?: HTMLElement | null
+    freshConsentAfterChannelChange?: boolean
+}) {
+    const {form, consentSlot, freshConsentAfterChannelChange = false} = props
     const {kcContext, i18n} = form
     const {msg, msgStr} = i18n
     const {messagesPerField} = kcContext
@@ -71,6 +81,11 @@ export default function ChannelChoice(props: {form: ProfileForm}) {
     const current =
         channels.find((channel) => channel === selected) ??
         (channels.length === 1 ? channels[0] : undefined)
+    // Error rendering can restore the consent once, but never after changing channel.
+    const [channelHistory, setChannelHistory] = useState({current, changed: false})
+    if (freshConsentAfterChannelChange && current !== channelHistory.current) {
+        setChannelHistory({current, changed: true})
+    }
     const postDefinition =
         postAttribute === undefined
             ? undefined
@@ -145,15 +160,28 @@ export default function ChannelChoice(props: {form: ProfileForm}) {
                     form={form}
                     channel={current}
                     organization={organization}
+                    consentSlot={consentSlot ?? null}
+                    restoreSubmittedConsent={
+                        !freshConsentAfterChannelChange || !channelHistory.changed
+                    }
                 />
             )}
         </div>
     )
 }
 
-/** The chosen channel's number, its Messenger help and the consent that names it. */
-function ChannelDetails(props: {form: ProfileForm; channel: MessageChannel; organization: string}) {
-    const {form, channel, organization} = props
+/**
+ * The chosen channel's number, its Messenger help and the consent that names it. Keyed by the
+ * channel, so another channel starts with the consent unchecked, wherever it is shown.
+ */
+function ChannelDetails(props: {
+    form: ProfileForm
+    channel: MessageChannel
+    organization: string
+    consentSlot: HTMLElement | null
+    restoreSubmittedConsent: boolean
+}) {
+    const {form, channel, organization, consentSlot, restoreSubmittedConsent} = props
     const {kcContext, i18n} = form
     const {msg, msgStr} = i18n
     const {messagesPerField} = kcContext
@@ -163,9 +191,61 @@ function ChannelDetails(props: {form: ProfileForm; channel: MessageChannel; orga
     const consentVersion = kcContext.messagingConsentVersion ?? ""
     const consentValue = `${consentVersion}:${channel}`
     const [consent, setConsent] = useState(
-        () => submitted(kcContext, CONSENT_FIELD) === consentValue
+        () => restoreSubmittedConsent && submitted(kcContext, CONSENT_FIELD) === consentValue
     )
     const channelLabel = msgStr(`messageChannel.${channel}`)
+    const effectiveConsentLabel = msgStr("messaging.consent", organization, channelLabel)
+    // Moves only into a slot the form has, and only with an approved notice for this channel.
+    const notice =
+        consentSlot === null
+            ? undefined
+            : consentNoticeFor(
+                  kcContext,
+                  i18n.currentLanguage.languageTag,
+                  channel,
+                  effectiveConsentLabel
+              )
+    const consentDescription =
+        [
+            notice !== undefined && "message-consent-notice",
+            consentInvalid && "input-error-message-consent",
+        ]
+            .filter(Boolean)
+            .join(" ") || undefined
+    // The same field either way: one name, value, state, requirement and error.
+    const consentField = (
+        <div
+            className="auth-channel-consent"
+            data-consent-placement={notice === undefined ? "inline" : "before-submit"}
+        >
+            <FormControlLabel
+                lang={messageLanguage(kcContext, i18n, "messaging.consent")}
+                label={effectiveConsentLabel}
+                control={
+                    <Checkbox
+                        id={`message-consent-${channel}`}
+                        name={CONSENT_FIELD}
+                        value={consentValue}
+                        checked={consent}
+                        onChange={(event) => setConsent(event.target.checked)}
+                        slotProps={{
+                            input: {
+                                required: true,
+                                "aria-invalid": consentInvalid || undefined,
+                                "aria-describedby": consentDescription,
+                            },
+                        }}
+                    />
+                }
+            />
+            {consentInvalid && (
+                <FieldError
+                    id="input-error-message-consent"
+                    html={messagesPerField.get(CONSENT_FIELD)}
+                />
+            )}
+        </div>
+    )
     return (
         <div className="auth-channel-details" data-messaging-for={channel}>
             {numberField !== undefined && (
@@ -222,36 +302,9 @@ function ChannelDetails(props: {form: ProfileForm; channel: MessageChannel; orga
                     {msg("messageOtp.messenger.connectHelp", kcContext.messagingPage)}
                 </div>
             )}
-            <div>
-                <FormControlLabel
-                    lang={messageLanguage(kcContext, i18n, "messaging.consent")}
-                    label={msgStr("messaging.consent", organization, channelLabel)}
-                    control={
-                        <Checkbox
-                            id={`message-consent-${channel}`}
-                            name={CONSENT_FIELD}
-                            value={consentValue}
-                            checked={consent}
-                            onChange={(event) => setConsent(event.target.checked)}
-                            slotProps={{
-                                input: {
-                                    required: true,
-                                    "aria-invalid": consentInvalid || undefined,
-                                    "aria-describedby": consentInvalid
-                                        ? "input-error-message-consent"
-                                        : undefined,
-                                },
-                            }}
-                        />
-                    }
-                />
-                {consentInvalid && (
-                    <FieldError
-                        id="input-error-message-consent"
-                        html={messagesPerField.get(CONSENT_FIELD)}
-                    />
-                )}
-            </div>
+            {notice === undefined || consentSlot === null
+                ? consentField
+                : createPortal(consentField, consentSlot)}
         </div>
     )
 }
