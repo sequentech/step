@@ -90,6 +90,25 @@ fn an_absent_task_list_is_none_and_an_empty_one_is_kept_empty() {
 }
 
 #[test]
+fn projects_task_kinds_keep_their_wire_names() {
+    let starts = "2026-12-18T09:00:00+08:00";
+    let ends = "2026-12-18T10:00:00+08:00";
+    let tasks = read(&[(
+        MEMBER,
+        document(json!([
+            {"id": "a", "kind": "task", "title": "Task", "start": starts, "end": ends},
+            {"id": "b", "kind": "milestone", "title": "Milestone", "start": starts}
+        ])),
+    )])
+    .unwrap()
+    .unwrap();
+    assert_eq!(tasks[0].kind, "task");
+    assert_eq!(tasks[0].end.as_deref(), Some(ends));
+    assert_eq!(tasks[1].kind, "milestone");
+    assert_eq!(tasks[1].end, None);
+}
+
+#[test]
 fn a_malformed_or_duplicated_task_list_is_refused_not_ignored() {
     for bytes in [
         b"not json".to_vec(),

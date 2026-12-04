@@ -249,26 +249,19 @@ pub fn tasks_from_members<'a>(
             "The package's {PROJECT_TASKS} has an unsupported version"
         )));
     }
-    document
-        .tasks
-        .into_iter()
-        .map(|task| {
-            if task.kind != "task" && task.kind != "milestone" {
-                return Err(refused(format!(
-                    "Task {} of the package's {PROJECT_TASKS} must be a task or a milestone",
-                    task.id
-                )));
-            }
-            Ok(PackageTask {
+    Ok(Some(
+        document
+            .tasks
+            .into_iter()
+            .map(|task| PackageTask {
                 id: task.id,
-                kind: task.kind,
+                kind: task.kind.as_str().to_owned(),
                 title: task.title,
                 start: task.start,
                 end: task.end,
             })
-        })
-        .collect::<Result<Vec<_>, _>>()
-        .map(Some)
+            .collect(),
+    ))
 }
 
 /// The workbook task list of a verified package (its signed members only).
