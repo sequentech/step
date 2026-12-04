@@ -423,6 +423,10 @@ public class ScanovateAuthenticator implements Authenticator {
       return;
     }
     recordOcrStatus(context, document.get());
+    log.infov(
+        "record: ocr camera of case {0}: {1}",
+        ScanovateDiagnostics.caseId(caseId),
+        ScanCamera.describe(context.getHttpRequest().getDecodedFormParameters()));
     if (!document.get().passed()) {
       log.warnv(
           "capture: the document of {0} could not be read, status={1}",
