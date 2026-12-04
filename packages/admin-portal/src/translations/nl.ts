@@ -6339,6 +6339,10 @@ const dutchTranslation: TranslationType = {
                 off: "Uit",
                 openRequest: "Het ondertekeningsverzoek openen",
                 downloadSigned: "Ondertekende pdf downloaden",
+                sign: "Ondertekenen",
+                awaitingChip: "Wacht {{signatures}}/{{required}}",
+                signed: "Ondertekend",
+                copyCode: "Code kopiëren",
                 downloadReportPdf: "Rapport als pdf downloaden",
                 print: "Afdrukken",
                 transmit: "Resultaten verzenden",
@@ -6375,6 +6379,11 @@ const dutchTranslation: TranslationType = {
                 loadError:
                     "De verzoeken die op handtekeningen wachten, konden niet worden geladen.",
                 signedByYou: "Door u ondertekend",
+                dismiss: "Verbergen",
+                dismissHint: "Uit mijn lijst verbergen. Het verzoek, de handtekeningen en de lijsten van andere ondertekenaars veranderen niet.",
+                showDismissed: "Verborgen tonen ({{count}})",
+                hideDismissed: "Verborgen niet tonen",
+                restore: "Terugzetten in mijn lijst",
                 open: "Openen",
                 postNotice:
                     "{{action}} wacht op handtekeningen ({{count}} van {{total}}, code {{code}}).",

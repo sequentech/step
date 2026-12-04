@@ -173,6 +173,20 @@ describe("normalFieldZoom", () => {
         expect(normalFieldZoom(camera("Front Ultra Wide Camera", "user"))).toBeNull()
         expect(normalFieldZoom(camera("Front Ultra Wide Camera", "user", {max: 10}, 2))).toBeNull()
     })
+
+    it("zooms any front camera that can zoom for the document scan, whatever its name", () => {
+        // Samsung's front camera, whose name says nothing of its field.
+        expect(normalFieldZoom(camera("camera2 1, facing front", "user", {max: 8}), true)).toBe(
+            NORMAL_FIELD_ZOOM
+        )
+        // An iPad's: the same factor as before, to be tuned on the device.
+        expect(normalFieldZoom(camera("Front Camera", "user", {min: 1, max: 10}), true)).toBe(2)
+        expect(normalFieldZoom(camera("camera2 1, facing front", "user"), true)).toBeNull()
+        expect(normalFieldZoom(camera("Front Camera", "user", {max: 1}), true)).toBeNull()
+        expect(
+            normalFieldZoom(camera("camera2 0, facing back", "environment", {max: 8}), true)
+        ).toBeNull()
+    })
 })
 
 describe("keepNormalField", () => {
@@ -203,7 +217,7 @@ describe("keepNormalField", () => {
                     throw new DOMException("No", "OverconstrainedError")
                 })
             )
-        ).resolves.toBeUndefined()
+        ).resolves.toBe(false)
     })
 
     it("doesn't touch any other camera", async () => {

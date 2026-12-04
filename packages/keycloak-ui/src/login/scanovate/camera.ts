@@ -153,13 +153,21 @@ export function touchesFrameCamera(
 }
 
 /**
+ * The size the document scan asks a front camera for, as a preference: the
+ * shape of Scanovate's 1280x720, so its guide is where it was, with more of
+ * the passport's detail. Tablets' fixed-focus front cameras gave too soft a
+ * passport at 1280x720 (sequentech/meta#15680).
+ */
+const FRONT_SIZE = {width: {ideal: 1920}, height: {ideal: 1080}}
+
+/**
  * What the embedded page asks the browser for, with the chosen camera.
  *
  * Only a request that names a side changes, and only for the front camera:
- * the side becomes the front, as a preference, and the one camera the page
- * picked (a rear one) is no longer required. The size asked for stays. The
- * page's earlier looks at each camera, which name a device and no side, pass
- * as they are.
+ * the side becomes the front, as a preference, the one camera the page
+ * picked (a rear one) is no longer required, and the size is 1920x1080 where
+ * the camera has it. The page's earlier looks at each camera, which name a
+ * device and no side, pass as they are.
  */
 export function withFacing(
     constraints: MediaStreamConstraints | undefined,
@@ -170,7 +178,7 @@ export function withFacing(
         return constraints
     }
     const {deviceId: _picked, ...asked} = video
-    return {...constraints, video: {...asked, facingMode: {ideal: "user"}}}
+    return {...constraints, video: {...asked, ...FRONT_SIZE, facingMode: {ideal: "user"}}}
 }
 
 /** The facing of a `facingMode` value; null for side cameras and anything else. */
@@ -230,11 +238,17 @@ export const NORMAL_FIELD_ZOOM = 2
 
 /**
  * The zoom that gives an open camera a normal field of view; null to leave
- * it as it is. Only a front camera the browser names an ultra wide one
- * (Safari: "Front Ultra Wide Camera"), and only where it can zoom.
+ * it as it is. Only a front camera, and only where it can zoom: for the
+ * document scan (`anyFront`) any such camera, as a passport held up to a
+ * tablet's front camera is small whatever the camera's name (Samsung's says
+ * "camera2 1, facing front"); otherwise only one the browser names an ultra
+ * wide one (Safari: "Front Ultra Wide Camera").
  */
-export function normalFieldZoom(track: TrackLike): number | null {
-    if (trackFacing(track) !== CameraFacing.Front || !/ultra[\s-]?wide/i.test(track.label)) {
+export function normalFieldZoom(track: TrackLike, anyFront = false): number | null {
+    if (
+        trackFacing(track) !== CameraFacing.Front ||
+        (!anyFront && !/ultra[\s-]?wide/i.test(track.label))
+    ) {
         return null
     }
     const range = (capabilitiesOf(track) as {zoom?: {min?: number; max?: number}}).zoom
@@ -250,9 +264,10 @@ export function normalFieldZoom(track: TrackLike): number | null {
  * and so is one the browser won't zoom.
  */
 export async function keepNormalField(
-    track: TrackLike & Partial<Pick<MediaStreamTrack, "applyConstraints" | "getConstraints">>
+    track: TrackLike & Partial<Pick<MediaStreamTrack, "applyConstraints" | "getConstraints">>,
+    anyFront = false
 ): Promise<boolean> {
-    const zoom = normalFieldZoom(track)
+    const zoom = normalFieldZoom(track, anyFront)
     if (zoom === null || track.applyConstraints === undefined) return false
     try {
         const asked = track.getConstraints?.() ?? {}
@@ -270,12 +285,76 @@ export async function keepNormalField(
 /** The longest camera name sent to Keycloak; the server caps it again. */
 export const CAMERA_LABEL_MAX = 100
 
+/** The longest account of the camera's size, zoom and focus sent; the server caps it again. */
+export const CAMERA_DETAIL_MAX = 160
+
 /**
  * Which camera the document scan opened, for Keycloak's log: the side, the
- * browser's name for the camera (such as "Front Ultra Wide Camera") and
- * whether it was zoomed to a normal field. Technical data, nothing of the voter.
+ * browser's name for the camera (such as "Front Ultra Wide Camera"), whether
+ * it was zoomed to a normal field, and the size, zoom and focus it opened
+ * with and could have. Technical data, nothing of the voter.
  */
-export type CameraUsed = {facing: "front" | "back" | "unknown"; label: string; zoomed: boolean}
+export type CameraUsed = {
+    facing: "front" | "back" | "unknown"
+    label: string
+    zoomed: boolean
+    detail: string
+}
+
+type Range = {min?: number; max?: number}
+
+function settingsOf(track: TrackLike): MediaTrackSettings {
+    try {
+        return track.getSettings?.() ?? {}
+    } catch {
+        return {}
+    }
+}
+
+const numberText = (value: unknown): string | null =>
+    typeof value === "number" && Number.isFinite(value)
+        ? String(Math.round(value * 100) / 100)
+        : null
+
+const rangeText = (value: unknown): string | null => {
+    const {min, max} = (value ?? {}) as Range
+    const low = numberText(min)
+    const high = numberText(max)
+    return low === null && high === null ? null : `${low ?? ""}-${high ?? ""}`
+}
+
+/**
+ * The size and zoom an open camera has, and the zoom and focus it could
+ * have, such as "1280x720 zoom=1 zooms=1-10 focus=continuous,manual
+ * focusDistance=0-1": what tells a fixed-focus or too wide camera apart.
+ */
+export function cameraDetail(track: TrackLike): string {
+    const settings = settingsOf(track) as MediaTrackSettings & {zoom?: number}
+    const capabilities = capabilitiesOf(track) as MediaTrackCapabilities & {
+        zoom?: Range
+        focusMode?: unknown
+        focusDistance?: Range
+    }
+    const width = numberText(settings.width)
+    const height = numberText(settings.height)
+    const focus = Array.isArray(capabilities.focusMode)
+        ? capabilities.focusMode.filter((mode) => typeof mode === "string").join(",")
+        : ""
+    const parts = [
+        width !== null || height !== null ? `${width ?? "?"}x${height ?? "?"}` : null,
+        numberText(settings.zoom) === null ? null : `zoom=${numberText(settings.zoom)}`,
+        rangeText(capabilities.zoom) === null ? null : `zooms=${rangeText(capabilities.zoom)}`,
+        focus === "" ? null : `focus=${focus}`,
+        rangeText(capabilities.focusDistance) === null
+            ? null
+            : `focusDistance=${rangeText(capabilities.focusDistance)}`,
+    ]
+    return parts
+        .filter((part) => part !== null)
+        .join(" ")
+        .replace(/[^\w .,=:-]/g, "?")
+        .slice(0, CAMERA_DETAIL_MAX)
+}
 
 /** What the log is told of an open camera. */
 export function cameraUsed(track: TrackLike, zoomed: boolean): CameraUsed {
@@ -285,6 +364,7 @@ export function cameraUsed(track: TrackLike, zoomed: boolean): CameraUsed {
             side === CameraFacing.Front ? "front" : side === CameraFacing.Rear ? "back" : "unknown",
         label: (track.label ?? "").slice(0, CAMERA_LABEL_MAX),
         zoomed,
+        detail: cameraDetail(track),
     }
 }
 
@@ -323,7 +403,7 @@ export function chooseCamera(
             const track = stream.getVideoTracks()[0]
             let zoomed = false
             if (choice === CameraFacing.Front && track !== undefined) {
-                zoomed = await keepNormalField(track)
+                zoomed = await keepNormalField(track, true)
             }
             if (track !== undefined) {
                 try {
@@ -356,6 +436,7 @@ const MIRROR_BOX = "data-sequent-mirror-box"
 const MIRROR_VIDEO = "data-sequent-mirror-video"
 const MIRROR_BACK = "data-sequent-mirror-back"
 const MIRROR_SELF = "data-sequent-mirrored"
+const UNMIRRORED = "data-sequent-unmirrored"
 const MIRROR_SHIFT = "--sequent-mirror-shift"
 const MIRROR_STYLE = "sequent-front-camera-mirror"
 const MIRROR_RULES = [
@@ -363,6 +444,7 @@ const MIRROR_RULES = [
     `[${MIRROR_VIDEO}] { transform: none !important; translate: var(${MIRROR_SHIFT}, 0px) 0 !important; }`,
     `[${MIRROR_BACK}] { scale: -1 1 !important; translate: var(${MIRROR_SHIFT}, 0px) 0 !important; }`,
     `[${MIRROR_SELF}] { transform: scaleX(-1) !important; }`,
+    `[${UNMIRRORED}] { transform: none !important; }`,
 ].join("\n")
 
 function mark(element: Element, name: string, on: boolean): void {
@@ -457,12 +539,41 @@ export function mirrorFrontCamera(target: Window | null | undefined): void {
             shiftBack(part, line, !video)
         }
     }
-    const any = boxes.size > 0 || shown.querySelector(`[${MIRROR_SELF}]`) !== null
-    if (!any || shown.getElementById(MIRROR_STYLE) !== null || shown.head === null) return
+    if (boxes.size > 0 || shown.querySelector(`[${MIRROR_SELF}]`) !== null) addMirrorStyle(shown)
+}
+
+/** Gives the page the mirror's style, once. */
+function addMirrorStyle(shown: Document): void {
+    if (shown.getElementById(MIRROR_STYLE) !== null || shown.head === null) return
     const style = shown.createElement("style")
     style.id = MIRROR_STYLE
     style.textContent = MIRROR_RULES
     shown.head.append(style)
+}
+
+/**
+ * Shows a rear camera as it sees, over Scanovate's own laptop mirror
+ * (sequent_video.json desktop.mirror_view, chosen by user agent; Chrome on a
+ * large Android tablet asks for desktop sites). Only a camera that says it is
+ * a rear one is set straight; a webcam of no side keeps the page's mirror.
+ * Only what is shown changes. `transform: none` also drops the page's
+ * `rotate_view`, which stays 0 (step#4548).
+ */
+export function unmirrorRearCamera(target: Window | null | undefined): void {
+    let shown: Document | undefined
+    try {
+        shown = target?.document
+    } catch {
+        return
+    }
+    if (shown === undefined) return
+    let any = false
+    for (const video of shown.querySelectorAll("video")) {
+        const rear = trackFacing(shownTrack(video)) === CameraFacing.Rear
+        mark(video, UNMIRRORED, rear)
+        any = any || rear
+    }
+    if (any) addMirrorStyle(shown)
 }
 
 /** Calls back again and again; returns how to stop. */
@@ -493,6 +604,19 @@ export function watchFrame(
         chooseCamera(frame.contentWindow, facing, report)
         mirrorFrontCamera(frame.contentWindow)
     }
+    apply()
+    return repeat(apply)
+}
+
+/**
+ * Keeps a rear camera unmirrored in whatever document the frame shows; its
+ * camera access is left as the page has it. Returns how to stop.
+ */
+export function watchRearCamera(
+    frame: Pick<HTMLIFrameElement, "contentWindow">,
+    repeat: Repeat = everyFrame
+): () => void {
+    const apply = () => unmirrorRearCamera(frame.contentWindow)
     apply()
     return repeat(apply)
 }

@@ -29,6 +29,11 @@ export const scanovateEnglish = {
     scanovateFaceStepLead:
         "Your ID is scanned. Follow the instructions on the screen so we can confirm it is you in front of the camera.",
     scanovateFaceFrameTitle: "Face check",
+    scanovateIPadTitle: "Use your phone for the face check",
+    scanovateIPadLead:
+        "The face check does not work on iPads yet. Scan this code with your phone and start your enrollment there. If you continue on this iPad, first turn off Center Stage in Control Center.",
+    scanovateIPadTryHere: "Try on this iPad anyway",
+    scanovateIPadQrLabel: "Code to start your enrollment on your phone",
     scanovateHoldingStepTitle: "Take a photo holding your ID",
     scanovateHoldingStepLead:
         "Hold your {0} open next to your face, with both your face and its photo in view, and keep still: the photo is taken by itself.",
@@ -142,6 +147,11 @@ export const scanovateSpanish: Record<keyof typeof scanovateEnglish, string> = {
     scanovateFaceStepLead:
         "Su documento está escaneado. Siga las instrucciones de la pantalla para confirmar que es usted quien está frente a la cámara.",
     scanovateFaceFrameTitle: "Comprobación facial",
+    scanovateIPadTitle: "Use su teléfono para la comprobación facial",
+    scanovateIPadLead:
+        "La comprobación facial todavía no funciona en iPad. Escanee este código con su teléfono y empiece allí su inscripción. Si continúa en este iPad, desactive antes Encuadre centrado en el Centro de control.",
+    scanovateIPadTryHere: "Intentarlo en este iPad",
+    scanovateIPadQrLabel: "Código para empezar su inscripción en su teléfono",
     scanovateHoldingStepTitle: "Hágase una foto con su documento",
     scanovateHoldingStepLead:
         "Sostenga su {0} abierto junto a su cara, con su cara y la foto del documento a la vista, y no se mueva: la foto se hace sola.",
