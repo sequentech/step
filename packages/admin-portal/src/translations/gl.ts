@@ -1064,6 +1064,7 @@ const galegoTranslation: TranslationType = {
             },
             filter: {
                 createdFrom: "Creado desde",
+                reference: "Código de referencia",
                 createdTo: "ata",
                 statementTimestampFrom: "Marca de tempo da declaración desde",
                 statementTimestampTo: "Marca de tempo da declaración ata",
