@@ -46,8 +46,18 @@ export const PREVIEW_PROJECT_SCHEDULE_IMPORT = gql`
     }
 `
 export const IMPORT_PROJECT_SCHEDULE = gql`
-    mutation ImportProjectSchedule($document_id: String!, $name: String!, $timezone: String) {
-        import_project_schedule(document_id: $document_id, name: $name, timezone: $timezone) {
+    mutation ImportProjectSchedule(
+        $document_id: String
+        $applied_task_id: String
+        $name: String!
+        $timezone: String
+    ) {
+        import_project_schedule(
+            document_id: $document_id
+            applied_task_id: $applied_task_id
+            name: $name
+            timezone: $timezone
+        ) {
             data
         }
     }
