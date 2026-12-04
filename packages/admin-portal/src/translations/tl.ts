@@ -2974,6 +2974,8 @@ const tagalogTranslation: TranslationType = {
                 MANUAL_VERIFICATION: "Manwal na Pag-verify",
                 PARTICIPATION_REPORT: "Ulat ng Pakikilahok",
                 OV_WHO_VOTED: "Listahan ng mga botanteng bumoto",
+                ENROLLMENT_STATUS: "Listahan ng katayuan ng pagpapatala",
+                CONFIGURATION_REPORT: "Ulat ng configuration ng EMS-OV",
                 STATISTICAL_REPORT: "Ulat ng Istatistika",
                 OVCS_EVENTS: "Pagsubaybay ng Botohan sa Ibang Bansa - Mga Kaganapan ng OVCS",
                 AUDIT_LOGS: "Mga Talaan ng Awdit",
@@ -4367,6 +4369,8 @@ const tagalogTranslation: TranslationType = {
                 MANUAL_VERIFICATION: "Manwal na Pag-verify",
                 PARTICIPATION_REPORT: "Ulat ng Pakikilahok",
                 OV_WHO_VOTED: "Listahan ng mga botanteng bumoto",
+                ENROLLMENT_STATUS: "Listahan ng katayuan ng pagpapatala",
+                CONFIGURATION_REPORT: "Ulat ng configuration ng EMS-OV",
             },
             method: {
                 email: "Email",

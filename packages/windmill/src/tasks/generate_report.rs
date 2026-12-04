@@ -204,6 +204,12 @@ pub async fn generate_report(
             let report = OVUsersWhoVotedTemplate::new(ids);
             execute_report!(report)
         }
+        // Scaffolding for meta#15660: their renderers land next.
+        Ok(ReportType::ENROLLMENT_STATUS) | Ok(ReportType::CONFIGURATION_REPORT) => {
+            return Err(anyhow!(
+                "The {report_type_str} report is not implemented yet (meta#15660)"
+            ));
+        }
         Ok(ReportType::CREDENTIALS) => {
             if report_mode != GenerateReportMode::PREVIEW {
                 return Err(anyhow!(
