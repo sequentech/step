@@ -719,8 +719,8 @@ impl Message {
     /// from the voter's account. Only the statements internal producers queue
     /// are accepted; any other statement is rejected, since its unsigned
     /// `user_id` and `username` could not be checked. A voter's statement must
-    /// name its voter, and the unsigned sender name must be empty or that
-    /// user, as the producers set it.
+    /// name its voter, and the unsigned sender name is set to the one the
+    /// producers give the statement.
     fn bind_metadata_to_statement(&mut self) -> Result<()> {
         self.ballot_id = None;
         self.username = None;
@@ -760,10 +760,17 @@ impl Message {
             ),
         }
         self.artifact = None;
-        ensure!(
-            self.sender.name.is_empty() || Some(&self.sender.name) == self.user_id.as_ref(),
-            "The sender name of the message is neither empty nor its user"
-        );
+        // Unsigned too: set to the name the producers give each statement:
+        // the voter for cast votes,
+        // which the voter's log sends, and empty otherwise.
+        self.sender.name = if matches!(
+            self.statement.body,
+            StatementBody::CastVote(..) | StatementBody::CastVoteWithChannel(..)
+        ) {
+            self.user_id.clone().unwrap_or_default()
+        } else {
+            String::new()
+        };
         Ok(())
     }
 
@@ -1273,24 +1280,45 @@ mod tests {
     }
 
     #[test]
-    fn rebuild_verified_accepts_only_an_empty_sender_name_or_the_user() -> Result<()> {
+    fn rebuild_verified_names_a_cast_vote_after_its_voter_whatever_the_queued_name() -> Result<()> {
         let system_sk = StrandSignatureSk::r#gen()?;
         let system_pk = StrandSignaturePk::from_sk(&system_sk)?;
-        let with_sender_name = |name: &str| {
-            row_with_edited_message(signed_cast_vote(EVENT_ID, &system_sk)?, |m| {
+        for name in ["voter-id", "", "admin"] {
+            let edited = row_with_edited_message(signed_cast_vote(EVENT_ID, &system_sk)?, |m| {
                 m.sender.name = name.to_string();
-            })
-        };
+            })?;
 
-        assert!(with_sender_name("voter-id")?
-            .rebuild_verified(&system_pk, EVENT_ID)
-            .is_ok());
-        assert!(with_sender_name("")?
-            .rebuild_verified(&system_pk, EVENT_ID)
-            .is_ok());
-        assert!(with_sender_name("admin")?
-            .rebuild_verified(&system_pk, EVENT_ID)
-            .is_err());
+            let rebuilt = edited.rebuild_verified(&system_pk, EVENT_ID)?;
+
+            let message = Message::strand_deserialize(&rebuilt.message)?;
+            assert_eq!(message.sender.name, "voter-id", "queued name {name:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rebuild_verified_leaves_a_voter_public_key_without_a_sender_name() -> Result<()> {
+        let system_sk = StrandSignatureSk::r#gen()?;
+        let system_pk = StrandSignaturePk::from_sk(&system_sk)?;
+        let signing_data = SigningData::new(system_sk.clone(), "", system_sk.clone());
+        let message = Message::voter_public_key_message(
+            TenantIdString("tenant-id".to_string()),
+            EventIdString(EVENT_ID.to_string()),
+            pseudonym("voter-id")?,
+            PublicKeyDerB64("pk".to_string()),
+            &signing_data,
+            Some("voter-id".to_string()),
+            None,
+            None,
+        )?;
+        let edited = row_with_edited_message(message, |m| {
+            m.sender.name = "voter-id".to_string();
+        })?;
+
+        let rebuilt = edited.rebuild_verified(&system_pk, EVENT_ID)?;
+
+        let message = Message::strand_deserialize(&rebuilt.message)?;
+        assert_eq!(message.sender.name, "");
         Ok(())
     }
 
