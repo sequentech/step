@@ -1917,37 +1917,43 @@ mod batch_pool_runtime_tests {
             }
         });
 
-        // Like GLOBAL_RT: a separate runtime each rayon thread blocks on.
-        let batch_rt = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .unwrap();
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(4)
-            .build()
-            .unwrap();
+        // A windmill task runs on a runtime worker (the test body itself
+        // would run on the test thread, outside the worker pool).
+        let results = tokio::spawn(async move {
+            // Like GLOBAL_RT: a separate runtime each rayon thread blocks on.
+            let batch_rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(4)
+                .build()
+                .unwrap();
 
-        let results: Vec<usize> = install_off_runtime(&pool, || {
-            (0..8usize)
-                .into_par_iter()
-                .map(|batch| {
-                    batch_rt.block_on(async {
-                        let (answer, answered) = oneshot::channel();
-                        requests.send((batch, answer)).unwrap();
-                        answered.await.unwrap()
+            let results: Vec<usize> = install_off_runtime(&pool, || {
+                (0..8usize)
+                    .into_par_iter()
+                    .map(|batch| {
+                        batch_rt.block_on(async {
+                            let (answer, answered) = oneshot::channel();
+                            requests.send((batch, answer)).unwrap();
+                            answered.await.unwrap()
+                        })
                     })
-                })
-                .collect()
-        });
+                    .collect()
+            });
+            tokio::task::spawn_blocking(move || drop(batch_rt))
+                .await
+                .unwrap();
+            results
+        })
+        .await
+        .unwrap();
 
         // The outer runtime keeps running after the batches.
         tokio::time::sleep(Duration::from_millis(10)).await;
         done.store(true, Ordering::SeqCst);
         assert_eq!(results, (0..8).map(|batch| batch * 10).collect::<Vec<_>>());
-        drop(requests);
-        tokio::task::spawn_blocking(move || drop(batch_rt))
-            .await
-            .unwrap();
     }
 }
