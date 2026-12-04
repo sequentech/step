@@ -275,6 +275,12 @@ mod tests {
             enrollment,
             ..Default::default()
         });
+        // As an imported package's election presentation: present, with no
+        // voting_period_end (the type's own default would say DISALLOWED).
+        style.election_presentation = Some(sequent_core::ballot::ElectionPresentation {
+            voting_period_end: None,
+            ..Default::default()
+        });
         style
     }
 
@@ -611,5 +617,363 @@ mod tests {
             assert_eq!(check.restored, None);
             assert_eq!(check.mismatches.len(), AREAS, "{algorithm:?}");
         }
+    }
+
+    fn with_voting_period_end(
+        mut style: BallotStyle,
+        voting_period_end: Option<VotingPeriodEnd>,
+    ) -> BallotStyle {
+        style
+            .election_presentation
+            .as_mut()
+            .expect("an election presentation")
+            .voting_period_end = voting_period_end;
+        style
+    }
+
+    /// One scheduled or lifecycle change that lands in the digest: what the
+    /// task writes, and the value a package is signed with.
+    type Change = fn(BallotStyle) -> BallotStyle;
+    fn scheduled_changes() -> Vec<(&'static str, Change)> {
+        let changes: [(&'static str, Change); 6] = [
+            ("START_ENROLLMENT_PERIOD", |style| {
+                with_enrollment(style, Some(Enrollment::ENABLED))
+            }),
+            ("END_ENROLLMENT_PERIOD", |style| {
+                with_enrollment(style, Some(Enrollment::DISABLED))
+            }),
+            ("START_LOCKDOWN_PERIOD", |style| {
+                with_lockdown(style, Some(LockedDown::LOCKED_DOWN))
+            }),
+            ("END_LOCKDOWN_PERIOD", |style| {
+                with_lockdown(style, Some(LockedDown::NOT_LOCKED_DOWN))
+            }),
+            ("ALLOW_VOTING_PERIOD_END allowed", |style| {
+                with_voting_period_end(style, Some(VotingPeriodEnd::ALLOWED))
+            }),
+            ("ALLOW_VOTING_PERIOD_END disallowed", |style| {
+                with_voting_period_end(style, Some(VotingPeriodEnd::DISALLOWED))
+            }),
+        ];
+        changes.to_vec()
+    }
+
+    fn all_scheduled_changes(style: BallotStyle) -> BallotStyle {
+        // The last write of each field wins, as on the event.
+        scheduled_changes()
+            .into_iter()
+            .fold(style, |style, (_, change)| change(style))
+    }
+
+    /// meta#15651: past-dated scheduled events ran at import, and
+    /// ALLOW_VOTING_PERIOD_END set every election's `voting_period_end` from
+    /// null to "allowed" after the package was signed.
+    #[test]
+    fn each_scheduled_change_and_all_together_still_match_the_approved_design() {
+        let keys = two_area_keys();
+        let signed = [
+            signed_style("s1", "a1", None),
+            signed_style("s2", "a2", None),
+        ];
+        let mut changes = scheduled_changes();
+        changes.push(("all of them", all_scheduled_changes));
+        for algorithm in [DesignDigestAlgorithm::V1, DesignDigestAlgorithm::V2] {
+            let approved = approved_of(&signed, &keys, algorithm);
+            for (name, change) in &changes {
+                let published: Vec<BallotStyle> = signed.iter().cloned().map(change).collect();
+                // The change lands in the digest.
+                assert!(
+                    !mismatches(
+                        &approved,
+                        &ballot_design_digests_with_algorithm(&published, &keys, algorithm)
+                            .unwrap()
+                    )
+                    .is_empty(),
+                    "{algorithm:?} {name}"
+                );
+                let check =
+                    check_approved_designs(&published, &keys, algorithm, &approved).unwrap();
+                assert!(
+                    check.mismatches.is_empty(),
+                    "{algorithm:?} {name}: {check:?}"
+                );
+                assert_eq!(
+                    check.restored,
+                    Some(RuntimeBaseline {
+                        enrollment: None,
+                        locked_down: None,
+                        voting_period_end: None,
+                    }),
+                    "{algorithm:?} {name}"
+                );
+                assert_eq!(
+                    check.digests.iter().map(|d| &d.sha256).collect::<Vec<_>>(),
+                    approved.iter().map(|d| &d.sha256).collect::<Vec<_>>(),
+                    "{algorithm:?} {name}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_voting_period_end_signed_with_a_value_is_restored_to_it() {
+        let keys = two_area_keys();
+        for algorithm in [DesignDigestAlgorithm::V1, DesignDigestAlgorithm::V2] {
+            for (signed_value, runtime) in [
+                (
+                    Some(VotingPeriodEnd::ALLOWED),
+                    Some(VotingPeriodEnd::DISALLOWED),
+                ),
+                (
+                    Some(VotingPeriodEnd::DISALLOWED),
+                    Some(VotingPeriodEnd::ALLOWED),
+                ),
+            ] {
+                let signed: Vec<BallotStyle> = [("s1", "a1"), ("s2", "a2")]
+                    .into_iter()
+                    .map(|(id, area)| {
+                        with_voting_period_end(signed_style(id, area, None), signed_value.clone())
+                    })
+                    .collect();
+                let approved = approved_of(&signed, &keys, algorithm);
+                let published: Vec<BallotStyle> = signed
+                    .iter()
+                    .cloned()
+                    .map(|style| with_voting_period_end(style, runtime.clone()))
+                    .collect();
+                let check =
+                    check_approved_designs(&published, &keys, algorithm, &approved).unwrap();
+                assert!(check.mismatches.is_empty(), "{algorithm:?} {check:?}");
+                assert_eq!(
+                    check
+                        .restored
+                        .and_then(|baseline| baseline.voting_period_end),
+                    signed_value
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_scheduled_change_does_not_cover_an_unsigned_edit() {
+        let keys = two_area_keys();
+        let signed = [signed_style("s1", "a1", None)];
+        let mut changes = scheduled_changes();
+        changes.push(("all of them", all_scheduled_changes));
+        for algorithm in [DesignDigestAlgorithm::V1, DesignDigestAlgorithm::V2] {
+            let approved = approved_of(&signed, &keys, algorithm);
+            for (name, change) in &changes {
+                let mut published = change(signed[0].clone());
+                // Another election presentation field than voting_period_end.
+                published
+                    .election_presentation
+                    .as_mut()
+                    .unwrap()
+                    .grace_period_secs = Some(600);
+                let check = check_approved_designs(
+                    std::slice::from_ref(&published),
+                    &keys,
+                    algorithm,
+                    &approved,
+                )
+                .unwrap();
+                assert_eq!(check.mismatches.len(), 1, "{algorithm:?} {name}");
+                assert_eq!(check.restored, None, "{algorithm:?} {name}");
+            }
+        }
+    }
+
+    #[test]
+    fn elections_signed_with_different_voting_period_ends_are_refused() {
+        // One value is probed for the whole publication: an event-wide one
+        // whose elections were signed differently fails, safely.
+        let keys = DesignKeys::of_entities(
+            &[row::<sequent_core::types::hasura::core::Area>(
+                "a1",
+                json!({"name": "North"}),
+            )],
+            &[
+                row("e1", json!({"external_id": "officers"})),
+                row("e2", json!({"external_id": "board"})),
+            ],
+            &[],
+            &[],
+        )
+        .unwrap();
+        let mut second = signed_style("s2", "a1", None);
+        second.election_id = "e2".into();
+        let signed = [
+            with_voting_period_end(signed_style("s1", "a1", None), None),
+            with_voting_period_end(second, Some(VotingPeriodEnd::DISALLOWED)),
+        ];
+        let approved = approved_of(&signed, &keys, DesignDigestAlgorithm::V2);
+        let published: Vec<BallotStyle> = signed
+            .iter()
+            .cloned()
+            .map(|style| with_voting_period_end(style, Some(VotingPeriodEnd::ALLOWED)))
+            .collect();
+        let check = check_approved_designs(&published, &keys, DesignDigestAlgorithm::V2, &approved)
+            .unwrap();
+        assert_eq!(check.restored, None);
+        assert_eq!(check.mismatches.len(), 2);
+    }
+
+    /// The presentation fields the baseline puts back.
+    const BASELINE_FIELDS: [&str; 3] = ["enrollment", "locked_down", "voting_period_end"];
+
+    /// The files of the tasks the schedule runs, and of the voting lifecycle
+    /// (start, pause, resume, stop, close).
+    fn scheduled_and_lifecycle_sources() -> Vec<(String, String)> {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir(src.join("tasks"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                let name = path.file_name().unwrap().to_string_lossy().to_string();
+                name.starts_with("manage_election")
+                    || name.starts_with("scheduled_events")
+                    || name == "recompute_schedule_instants.rs"
+            })
+            .collect();
+        for service in [
+            "voting_status.rs",
+            "election_event_status.rs",
+            "election_dates.rs",
+            "schedule_recompute.rs",
+        ] {
+            paths.push(src.join("services").join(service));
+        }
+        paths.sort();
+        assert!(paths.len() >= 14, "{paths:?}");
+        paths
+            .into_iter()
+            .map(|path| {
+                let text = std::fs::read_to_string(&path).unwrap();
+                (
+                    path.file_name().unwrap().to_string_lossy().to_string(),
+                    text,
+                )
+            })
+            .collect()
+    }
+
+    /// Presentation fields `text` assigns: `presentation.field = …` and the
+    /// fields of a `…Presentation { field: …, ..rest }` literal.
+    fn presentation_fields_written(text: &str) -> Vec<String> {
+        let assignment = regex::Regex::new(r"presentation\.([a-z_0-9]+)\s*=[^=]").unwrap();
+        let mut fields: Vec<String> = assignment
+            .captures_iter(text)
+            .map(|captures| captures[1].to_string())
+            .collect();
+        let lines: Vec<&str> = text.lines().collect();
+        let literal =
+            regex::Regex::new(r"=\s*(ElectionEvent|Election)Presentation\s*\{\s*$").unwrap();
+        let field = regex::Regex::new(r"^(\s*)([a-z_0-9]+)\s*:").unwrap();
+        for (index, line) in lines.iter().enumerate() {
+            if !literal.is_match(line) {
+                continue;
+            }
+            let mut indent = None;
+            for next in &lines[index + 1..] {
+                let trimmed = next.trim_start();
+                let depth = next.len() - trimmed.len();
+                if trimmed.starts_with("..")
+                    || (trimmed.starts_with('}') && indent.map_or(true, |i| depth < i))
+                {
+                    break;
+                }
+                if let Some(captures) = field.captures(next) {
+                    let at = captures[1].len();
+                    if indent.map_or(true, |i| i == at) {
+                        indent = Some(at);
+                        fields.push(captures[2].to_string());
+                    }
+                }
+            }
+        }
+        fields
+    }
+
+    /// Guard for meta#15651: a scheduled or lifecycle task that starts writing
+    /// another field a design digest covers would make every publication
+    /// signed before it run publication-invalid. Add the field to
+    /// [`RuntimeBaseline`] (or keep it out of the ballot style) and here.
+    #[test]
+    fn scheduled_and_lifecycle_tasks_write_no_other_design_field() {
+        // Writers of what a ballot style embeds (the presentations,
+        // annotations and descriptions of the event, elections, areas,
+        // contests and candidates), and the files allowed to call them.
+        let presentation_writers = [
+            "update_election_event_presentation",
+            "update_election_presentation",
+        ];
+        let allowed_presentation_writers = [
+            "manage_election_event_enrollment.rs",
+            "manage_election_event_lockdown.rs",
+            "manage_election_voting_period_end.rs",
+            "manage_election_event_date.rs",
+        ];
+        let other_writers = [
+            "update_election_event_annotations",
+            "update_area",
+            "update_contest",
+            "update_candidate",
+        ];
+        let digest_sql = regex::Regex::new(
+            r"(?is)UPDATE\s+sequent_backend\.(election_event|election|area|contest|candidate)\b[^;]*?\bSET\b[^;]*?\b(presentation|annotations|description|name|alias|num_allowed_revotes|external_id)\s*=",
+        )
+        .unwrap();
+        let sources = scheduled_and_lifecycle_sources();
+        for (file, text) in &sources {
+            for writer in other_writers {
+                assert!(
+                    !text.contains(&format!("{writer}(")),
+                    "{file} calls {writer}: a design digest covers what it writes"
+                );
+            }
+            for writer in presentation_writers {
+                if text.contains(&format!("{writer}(")) {
+                    assert!(
+                        allowed_presentation_writers.contains(&file.as_str()),
+                        "{file} calls {writer}: list what it writes in RuntimeBaseline"
+                    );
+                }
+            }
+            assert!(
+                !digest_sql.is_match(text),
+                "{file} updates a column a design digest covers"
+            );
+            for field in presentation_fields_written(text) {
+                assert!(
+                    BASELINE_FIELDS.contains(&field.as_str()),
+                    "{file} writes presentation.{field}, which a design digest covers \
+                     and RuntimeBaseline does not put back"
+                );
+            }
+        }
+        // The scan sees the writes it guards.
+        let written: Vec<String> = sources
+            .iter()
+            .flat_map(|(_, text)| presentation_fields_written(text))
+            .collect();
+        for field in BASELINE_FIELDS {
+            assert!(
+                written.iter().any(|w| w == field),
+                "{field} not found: {written:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_guard_scan_finds_assignments_and_literals() {
+        let text = "let p = ElectionEventPresentation {\n    css: Some(x),\n    i18n: Some(Inner {\n        nested: 1,\n    }),\n    ..rest\n};\npresentation.custom_urls = None;\nif presentation.locked_down == None {}\n";
+        assert_eq!(
+            presentation_fields_written(text),
+            vec![
+                "custom_urls".to_string(),
+                "css".to_string(),
+                "i18n".to_string()
+            ]
+        );
     }
 }
