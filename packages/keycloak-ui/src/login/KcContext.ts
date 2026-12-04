@@ -243,6 +243,8 @@ export type KcContextExtensionPerPage = {
     "scanovate-capture.ftl": {
         scanovate: ScanovateCaptureSettings
         stepBack?: boolean
+        // The client's base URL, for the public enrollment link of the iPad notice.
+        clientBaseUrl?: string
     }
     "scanovate-error.ftl": {
         error: string
@@ -250,6 +252,7 @@ export type KcContextExtensionPerPage = {
         code_id: string
         attemptsLeft?: number
         stepBack?: boolean
+        clientBaseUrl?: string
     }
     "scanovate-confirmation.ftl": {
         storedAttributes: ScanovateStoredAttribute[]

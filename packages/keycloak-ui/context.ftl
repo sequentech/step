@@ -40,6 +40,10 @@ window.kcContext.enrollmentOutcome = {
     mismatchedFields: [<#if mismatchedFields??><#list mismatchedFields?keys as name>{name: decodeHtmlEntities("${name?js_string}"), value: <#if mismatchedFields[name]??>decodeHtmlEntities("${mismatchedFields[name]?js_string}")<#else>null</#if>}<#sep>, </#list></#if>]
 };
 </#if>
+<#-- Where the client starts, for the public enrollment link of the iPad notice. -->
+<#if (scanovate?? || code_id??) && client?? && client.baseUrl?? && client.baseUrl?is_string>
+window.kcContext.clientBaseUrl = decodeHtmlEntities("${client.baseUrl?js_string}");
+</#if>
 <#-- Keys only known at run time: the voter's document type and the attributes read from it. -->
 <#assign scanovateKeys = []>
 <#if scanovate?? && scanovate.documentType??>
@@ -148,6 +152,7 @@ window.kcContext.enrollmentOutcome = {
     "scanovateDocumentStepTitle", "scanovateDocumentStepLead", "scanovateDocumentFrameTitle",
     "scanovateUseFrontCamera", "scanovateUseRearCamera",
     "scanovateFaceStepTitle", "scanovateFaceStepLead", "scanovateFaceFrameTitle",
+    "scanovateIPadTitle", "scanovateIPadLead", "scanovateIPadTryHere", "scanovateIPadQrLabel",
     "scanovateHoldingStepTitle", "scanovateHoldingStepLead", "scanovateHoldingCameraLabel",
     "scanovateHoldingPhotoLabel", "scanovateHoldingKeepStill", "scanovateHoldingCountdown",
     "scanovateHoldingProgress", "scanovateHoldingRetake", "scanovateHoldingUse",
