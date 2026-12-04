@@ -210,6 +210,19 @@ async fn active_lockdown_end_can_be_replaced_cancelled_and_run_once_with_audit()
         .unwrap_err();
         assert!(err.is::<InvalidSchedule>(), "{err:#}");
     }
+    // Lockdown freezes the setup only: an admin can still extend voting.
+    save_schedule(
+        &tx,
+        &e.t(),
+        &e.e(),
+        Some(&post.to_string()),
+        &EventProcessors::END_VOTING_PERIOD,
+        &future,
+        None,
+        &admin(),
+    )
+    .await
+    .unwrap();
     save_end(&tx, e, &future).await.unwrap();
     let pending_end = "SELECT id FROM sequent_backend.scheduled_event
         WHERE election_event_id=$1 AND event_processor='END_LOCKDOWN_PERIOD'
@@ -548,6 +561,35 @@ async fn direct_schedule_writes_check_both_events_and_allow_ordinary_unlocked_ro
         assert_eq!(error.code(), Some(&tokio_postgres::error::SqlState::INSUFFICIENT_PRIVILEGE));
         tx.batch_execute("ROLLBACK TO denied").await.unwrap();
     }
+    // The voting window stays editable during lockdown (meta#15671).
+    let voting = schedule(
+        &tx,
+        locked,
+        None,
+        EventProcessors::END_VOTING_PERIOD,
+        json!({}),
+        json!({}),
+    )
+    .await;
+    assert_eq!(
+        tx.execute(
+            "UPDATE sequent_backend.scheduled_event SET cron_config='{}' WHERE id=$1",
+            &[&voting]
+        )
+        .await
+        .unwrap(),
+        1
+    );
+    tx.batch_execute("SAVEPOINT denied").await.unwrap();
+    let error = tx
+        .execute(
+            "UPDATE sequent_backend.scheduled_event SET event_processor='ALLOW_TALLY' WHERE id=$1",
+            &[&voting],
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), Some(&tokio_postgres::error::SqlState::INSUFFICIENT_PRIVILEGE));
+    tx.batch_execute("ROLLBACK TO denied").await.unwrap();
     assert_eq!(
         tx.execute(
             "UPDATE sequent_backend.scheduled_event SET archived_at=now() WHERE id=$1",
