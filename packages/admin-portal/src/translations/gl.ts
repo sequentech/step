@@ -445,13 +445,17 @@ const galegoTranslation: TranslationType = {
                 deleted: "Eliminouse «{{title}}».",
                 archived: "Proxecto arquivado.",
                 restored: "Proxecto restaurado.",
+                minSpan:
+                    "Unha tarefa non pode durar menos dun minuto. O seu fin segue despois do inicio.",
+                moveConflict:
+                    "«{{title}}» non se moveu: {{actor}} cambiouna mentres tanto. A liña de tempo amosa agora a súa versión.",
             },
             panel: {
                 details: "Detalles da tarefa",
                 edit: "Editar tarefa",
                 add: "Engadir tarefa",
                 close: "Pechar os detalles da tarefa",
-                hint: "Selecciona unha tarefa na liña de tempo para ver aquí os seus detalles.",
+                hint: "Selecciona unha tarefa na liña de tempo para ver os seus detalles baixo a súa fila.",
                 noTasks: "Este proxecto aínda non ten tarefas.",
             },
             conflict: {
@@ -517,6 +521,8 @@ const galegoTranslation: TranslationType = {
                 toFix_other: "{{count}} campos por corrixir",
                 save: "Gardar",
                 delete: "Eliminar",
+                scheduleNote:
+                    "Esta tarefa vén da programación dun paquete. A próxima importación da programación restablece o seu título, tipo e datas.",
             },
             validation: {
                 title: "Introduce un título de como máximo 200 caracteres.",
@@ -549,16 +555,26 @@ const galegoTranslation: TranslationType = {
                 tasks_other: "{{count}} tarefas",
                 empty: "Aínda non hai tarefas.",
                 editHelp:
-                    "Sinala ou enfoca unha tarefa para ver un resumo; selecciónaa para editala abaixo. Arrastra unha barra ou usa ← → para movela 24 horas; engade Maiús para cambiar o fin.",
+                    "Sinala ou enfoca unha tarefa para ver un resumo; selecciónaa para editala baixo a súa fila, ou preme F2 para renomeala. Arrastra unha barra ou usa ← → para movela 24 horas; arrastra o seu bordo de inicio ou de fin, ou engade Maiús ás frechas, para cambiar un extremo.",
                 viewHelp:
                     "Sinala ou enfoca unha tarefa para ver un resumo. Selecciónaa para ver os seus detalles abaixo.",
                 touchEditHelp:
-                    "Toca unha tarefa para editala abaixo, ou arrastra unha barra para movela días enteiros.",
+                    "Toca unha tarefa para editala baixo a súa fila. Arrastra unha barra para movela días enteiros, ou o bordo dunha barra seleccionada para cambiar o seu inicio ou o seu fin.",
                 touchViewHelp: "Toca unha tarefa para ver os seus detalles abaixo.",
                 taskLabel: "{{title}}, de {{start}} a {{end}}, {{status}}",
                 milestoneLabel: "{{title}}, fito o {{at}}, {{status}}",
-                previewEdit: "Fai clic ou preme Intro para editar",
+                previewEdit: "Fai clic ou preme Intro para editar, F2 para renomear",
                 previewView: "Fai clic ou preme Intro para ver os detalles",
+                resizeStart: "Arrastra para cambiar o inicio",
+                resizeEnd: "Arrastra para cambiar o fin",
+                renameLabel: "Renomear «{{title}}». Intro garda, Escape cancela.",
+                addTask: "Nova tarefa",
+                addMilestone: "Novo fito",
+                untitled: "Sen título",
+                unsaved: "sen gardar",
+                unsavedLabel: "{{label}}; cambios sen gardar, título «{{title}}»",
+                fromSchedule: "Da programación",
+                dragReadout: "Solta para gardar. Escape cancela.",
             },
         },
         philippinePassport: "Pasaporte filipino",

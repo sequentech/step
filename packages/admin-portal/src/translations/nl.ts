@@ -455,13 +455,17 @@ const dutchTranslation: TranslationType = {
                 deleted: "“{{title}}” verwijderd.",
                 archived: "Project gearchiveerd.",
                 restored: "Project hersteld.",
+                minSpan:
+                    "Een taak kan niet korter dan een minuut duren. Het einde blijft na het begin.",
+                moveConflict:
+                    "“{{title}}” is niet verplaatst: {{actor}} heeft haar intussen gewijzigd. De tijdlijn toont nu hun versie.",
             },
             panel: {
                 details: "Taakgegevens",
                 edit: "Taak bewerken",
                 add: "Taak toevoegen",
                 close: "Taakgegevens sluiten",
-                hint: "Selecteer een taak op de tijdlijn om de gegevens hier te zien.",
+                hint: "Selecteer een taak op de tijdlijn om de gegevens onder haar rij te zien.",
                 noTasks: "Dit project heeft nog geen taken.",
             },
             conflict: {
@@ -527,6 +531,8 @@ const dutchTranslation: TranslationType = {
                 toFix_other: "{{count}} velden te corrigeren",
                 save: "Opslaan",
                 delete: "Verwijderen",
+                scheduleNote:
+                    "Deze taak komt uit de planning van een pakket. De volgende import van de planning zet de titel, het type en de datums terug.",
             },
             validation: {
                 title: "Voer een titel in van maximaal 200 tekens.",
@@ -559,16 +565,26 @@ const dutchTranslation: TranslationType = {
                 tasks_other: "{{count}} taken",
                 empty: "Nog geen taken.",
                 editHelp:
-                    "Wijs een taak aan of geef die focus voor een samenvatting; selecteer haar om eronder te bewerken. Sleep een balk of gebruik ← → om haar 24 uur te verplaatsen; voeg Shift toe om het einde te wijzigen.",
+                    "Wijs een taak aan of geef die focus voor een samenvatting; selecteer haar om haar onder haar rij te bewerken, of druk op F2 om haar te hernoemen. Sleep een balk of gebruik ← → om haar 24 uur te verplaatsen; sleep de begin- of eindrand, of voeg Shift toe aan de pijlen, om één uiteinde te wijzigen.",
                 viewHelp:
                     "Wijs een taak aan of geef die focus voor een samenvatting. Selecteer haar om de gegevens eronder te zien.",
                 touchEditHelp:
-                    "Tik op een taak om haar eronder te bewerken, of sleep een balk om haar hele dagen te verplaatsen.",
+                    "Tik op een taak om haar onder haar rij te bewerken. Sleep een balk om haar hele dagen te verplaatsen, of de rand van een geselecteerde balk om het begin of einde te wijzigen.",
                 touchViewHelp: "Tik op een taak om de gegevens eronder te zien.",
                 taskLabel: "{{title}}, van {{start}} tot {{end}}, {{status}}",
                 milestoneLabel: "{{title}}, mijlpaal op {{at}}, {{status}}",
-                previewEdit: "Klik of druk op Enter om te bewerken",
+                previewEdit: "Klik of druk op Enter om te bewerken, F2 om te hernoemen",
                 previewView: "Klik of druk op Enter voor de gegevens",
+                resizeStart: "Sleep om het begin te wijzigen",
+                resizeEnd: "Sleep om het einde te wijzigen",
+                renameLabel: "“{{title}}” hernoemen. Enter slaat op, Escape annuleert.",
+                addTask: "Nieuwe taak",
+                addMilestone: "Nieuwe mijlpaal",
+                untitled: "Zonder titel",
+                unsaved: "niet opgeslagen",
+                unsavedLabel: "{{label}}; niet-opgeslagen wijzigingen, titel “{{title}}”",
+                fromSchedule: "Uit planning",
+                dragReadout: "Loslaten om op te slaan. Escape annuleert.",
             },
         },
         philippinePassport: "Filipijns Paspoort",

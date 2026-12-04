@@ -453,13 +453,17 @@ const tagalogTranslation: TranslationType = {
                 deleted: "Binura ang “{{title}}”.",
                 archived: "Na-archive ang proyekto.",
                 restored: "Naibalik ang proyekto.",
+                minSpan:
+                    "Hindi puwedeng mas maikli sa isang minuto ang gawain. Nananatili ang wakas pagkatapos ng simula.",
+                moveConflict:
+                    "Hindi nailipat ang “{{title}}”: binago ito ni {{actor}} habang ginagawa mo ito. Ipinapakita na ngayon ng timeline ang kanilang bersyon.",
             },
             panel: {
                 details: "Mga detalye ng gawain",
                 edit: "I-edit ang gawain",
                 add: "Magdagdag ng gawain",
                 close: "Isara ang mga detalye ng gawain",
-                hint: "Pumili ng gawain sa timeline para makita rito ang mga detalye nito.",
+                hint: "Pumili ng gawain sa timeline para makita ang mga detalye nito sa ilalim ng hilera nito.",
                 noTasks: "Wala pang gawain ang proyektong ito.",
             },
             conflict: {
@@ -526,6 +530,8 @@ const tagalogTranslation: TranslationType = {
                 toFix_other: "{{count}} field na aayusin",
                 save: "I-save",
                 delete: "Burahin",
+                scheduleNote:
+                    "Galing ang gawaing ito sa iskedyul ng isang package. Ibabalik ng susunod na pag-import ng iskedyul ang pamagat, uri at mga petsa nito.",
             },
             validation: {
                 title: "Maglagay ng pamagat na hindi hihigit sa 200 character.",
@@ -558,16 +564,28 @@ const tagalogTranslation: TranslationType = {
                 tasks_other: "{{count}} gawain",
                 empty: "Wala pang gawain.",
                 editHelp:
-                    "Ituro o i-focus ang isang gawain para sa buod; piliin ito para i-edit sa ibaba. I-drag ang bar o gamitin ang ← → para ilipat ito nang 24 na oras; idagdag ang Shift para baguhin ang wakas.",
+                    "Ituro o i-focus ang isang gawain para sa buod; piliin ito para i-edit sa ilalim ng hilera nito, o pindutin ang F2 para palitan ang pangalan. I-drag ang bar o gamitin ang ← → para ilipat ito nang 24 na oras; i-drag ang gilid ng simula o wakas, o idagdag ang Shift sa mga arrow, para baguhin ang isang dulo.",
                 viewHelp:
                     "Ituro o i-focus ang isang gawain para sa buod. Piliin ito para makita ang mga detalye sa ibaba.",
                 touchEditHelp:
-                    "I-tap ang isang gawain para i-edit ito sa ibaba, o i-drag ang bar para ilipat ito nang buong araw.",
+                    "I-tap ang isang gawain para i-edit ito sa ilalim ng hilera nito. I-drag ang bar para ilipat ito nang buong araw, o ang gilid ng napiling bar para baguhin ang simula o wakas nito.",
                 touchViewHelp: "I-tap ang isang gawain para makita ang mga detalye nito sa ibaba.",
                 taskLabel: "{{title}}, mula {{start}} hanggang {{end}}, {{status}}",
                 milestoneLabel: "{{title}}, milestone sa {{at}}, {{status}}",
-                previewEdit: "I-click o pindutin ang Enter para i-edit",
+                previewEdit:
+                    "I-click o pindutin ang Enter para i-edit, F2 para palitan ang pangalan",
                 previewView: "I-click o pindutin ang Enter para sa mga detalye",
+                resizeStart: "I-drag para baguhin ang simula",
+                resizeEnd: "I-drag para baguhin ang wakas",
+                renameLabel:
+                    "Palitan ang pangalan ng “{{title}}”. Sine-save ng Enter, kinakansela ng Escape.",
+                addTask: "Bagong gawain",
+                addMilestone: "Bagong milestone",
+                untitled: "Walang pamagat",
+                unsaved: "hindi naka-save",
+                unsavedLabel: "{{label}}; may hindi naka-save na pagbabago, pamagat “{{title}}”",
+                fromSchedule: "Mula sa iskedyul",
+                dragReadout: "Bitawan para i-save. Kinakansela ng Escape.",
             },
         },
         philSysID: "PhilSys ID",
