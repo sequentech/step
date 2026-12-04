@@ -3,14 +3,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The publication check of an event imported from a signed configuration
-//! package compares the ballots it publishes with the approved designs. Two
-//! event presentation fields change after signing without a new approval;
-//! [`check_approved_designs`] allows for exactly those, and nothing else.
+//! package compares the ballots it publishes with the approved designs. Three
+//! presentation fields change after signing without a new approval (two of
+//! the event, one of each election); [`check_approved_designs`] allows for
+//! exactly those, and nothing else.
 //!
 //! It lives here, beside its only caller, rather than in sequent-core: the
 //! digest itself (V1 or V2) is sequent-core's and is used unchanged.
 
-use sequent_core::ballot::{BallotStyle, Enrollment, LockedDown};
+use sequent_core::ballot::{BallotStyle, Enrollment, LockedDown, VotingPeriodEnd};
 use sequent_core::election_config::design::{
     ballot_design_digest_with_algorithm, mismatches, BallotDesign, DesignDigest,
     DesignDigestAlgorithm, DesignKeys, DesignMismatch,
@@ -18,13 +19,24 @@ use sequent_core::election_config::design::{
 use sequent_core::election_config::problem::Problem;
 use serde::{Deserialize, Serialize};
 
-/// The event presentation fields the platform itself writes after a package
-/// is signed, with no new approval, and that every ballot style embeds:
+/// The presentation fields the platform itself writes after a package is
+/// signed, with no new approval, and that every ballot style embeds:
 ///
-/// - `enrollment`: a scheduled START_ENROLLMENT_PERIOD or END_ENROLLMENT_PERIOD
-///   (windmill `tasks::manage_election_event_enrollment`).
-/// - `locked_down`: a scheduled START_LOCKDOWN_PERIOD or END_LOCKDOWN_PERIOD
-///   (windmill `tasks::manage_election_event_lockdown`).
+/// - `enrollment` (event presentation): a scheduled START_ENROLLMENT_PERIOD or
+///   END_ENROLLMENT_PERIOD (windmill `tasks::manage_election_event_enrollment`).
+/// - `locked_down` (event presentation): a scheduled START_LOCKDOWN_PERIOD or
+///   END_LOCKDOWN_PERIOD (windmill `tasks::manage_election_event_lockdown`).
+/// - `voting_period_end` (election presentation): a scheduled
+///   ALLOW_VOTING_PERIOD_END, for one election
+///   (`tasks::manage_election_voting_period_end`) or for every election
+///   without its own row (`tasks::manage_election_event_date`) (meta#15651).
+///
+/// Every other scheduled or lifecycle task (voting start, pause, stop and
+/// close, init report, allow tally, test windows) writes only the election's
+/// or the event's `status`, Keycloak or the scheduled event rows, none of
+/// which a design digest covers (the dates a style carries are left out of
+/// it). The test `scheduled_and_lifecycle_tasks_write_no_other_design_field`
+/// fails when one starts writing another.
 ///
 /// Nothing else is: the signing and ceremony policies, the electoral options
 /// and the voter-facing design stay bound to the signed digest.
@@ -32,6 +44,10 @@ use serde::{Deserialize, Serialize};
 pub struct RuntimeBaseline {
     pub enrollment: Option<Enrollment>,
     pub locked_down: Option<LockedDown>,
+    /// One value for every election of the publication: a Post-scoped
+    /// publication has one election.
+    #[serde(default)]
+    pub voting_period_end: Option<VotingPeriodEnd>,
 }
 
 const ENROLLMENT_VALUES: [Option<Enrollment>; 3] =
@@ -41,17 +57,26 @@ const LOCKED_DOWN_VALUES: [Option<LockedDown>; 3] = [
     Some(LockedDown::LOCKED_DOWN),
     Some(LockedDown::NOT_LOCKED_DOWN),
 ];
+const VOTING_PERIOD_END_VALUES: [Option<VotingPeriodEnd>; 3] = [
+    None,
+    Some(VotingPeriodEnd::ALLOWED),
+    Some(VotingPeriodEnd::DISALLOWED),
+];
 
 impl RuntimeBaseline {
-    /// Every value the two fields can hold together.
+    /// Every value the three fields can hold together.
     fn candidates() -> impl Iterator<Item = RuntimeBaseline> {
         ENROLLMENT_VALUES.into_iter().flat_map(|enrollment| {
-            LOCKED_DOWN_VALUES
-                .into_iter()
-                .map(move |locked_down| RuntimeBaseline {
-                    enrollment: enrollment.clone(),
-                    locked_down,
-                })
+            LOCKED_DOWN_VALUES.into_iter().flat_map(move |locked_down| {
+                let enrollment = enrollment.clone();
+                VOTING_PERIOD_END_VALUES
+                    .into_iter()
+                    .map(move |voting_period_end| RuntimeBaseline {
+                        enrollment: enrollment.clone(),
+                        locked_down: locked_down.clone(),
+                        voting_period_end,
+                    })
+            })
         })
     }
 
@@ -65,6 +90,12 @@ impl RuntimeBaseline {
                 presentation.enrollment == self.enrollment
                     && presentation.locked_down == self.locked_down
             })
+            && style
+                .election_presentation
+                .as_ref()
+                .map_or(true, |presentation| {
+                    presentation.voting_period_end == self.voting_period_end
+                })
     }
 
     /// A copy of `style` with these values put in.
@@ -73,6 +104,9 @@ impl RuntimeBaseline {
         if let Some(presentation) = style.election_event_presentation.as_mut() {
             presentation.enrollment = self.enrollment.clone();
             presentation.locked_down = self.locked_down.clone();
+        }
+        if let Some(presentation) = style.election_presentation.as_mut() {
+            presentation.voting_period_end = self.voting_period_end.clone();
         }
         style
     }
@@ -97,10 +131,11 @@ pub struct ApprovedDesignCheck {
 ///
 /// The digests themselves (V1 or V2, as the manifest says) are computed as
 /// always. When they differ from the approved ones, the signed values of the
-/// two runtime fields are found on one style whose design the manifest
-/// approved: of the pairs the fields can hold, only the signed one makes its
-/// digest the approved one, since the digest covers both fields. Then every
-/// style, with that one pair put back (the event has one presentation), must
+/// three runtime fields are found on one style whose design the manifest
+/// approved: of the values the fields can hold together, only the signed ones
+/// make its digest the approved one, since the digest covers every field.
+/// Then every style, with those values put back (the event has one
+/// presentation; a Post publication has one election), must
 /// be exactly its approved design, and the styles pass. Nothing else can be
 /// made to match: a change to any other field, a ballot the manifest never
 /// approved, or styles that would need different values remain mismatches,
@@ -108,8 +143,12 @@ pub struct ApprovedDesignCheck {
 /// what is published, and every gate that reads the event's presentation
 /// (the lockdown among them), keep the event's actual values.
 ///
-/// For a publication of `n` ballot styles it computes at most `2n + 9`
+/// For a publication of `n` ballot styles it computes at most `2n + 27`
 /// digests and copies one style at a time.
+///
+/// An event-wide publication whose elections were signed with different
+/// `voting_period_end` values is refused (safely): one value is probed for
+/// all of them.
 pub fn check_approved_designs(
     styles: &[BallotStyle],
     keys: &DesignKeys,
@@ -309,6 +348,7 @@ mod tests {
                     Some(RuntimeBaseline {
                         enrollment: signed.clone(),
                         locked_down: None,
+                        voting_period_end: None,
                     })
                 );
                 // What the log records is exactly what the manifest approved.
@@ -457,6 +497,7 @@ mod tests {
                 Some(RuntimeBaseline {
                     enrollment: None,
                     locked_down: None,
+                    voting_period_end: None,
                 })
             );
             // The comparison works on copies: the styles to publish keep the
@@ -548,9 +589,10 @@ mod tests {
                 Some(RuntimeBaseline {
                     enrollment: None,
                     locked_down: None,
+                    voting_period_end: None,
                 })
             );
-            assert!(calls.get() <= 2 * AREAS + 9, "{} digests", calls.get());
+            assert!(calls.get() <= 2 * AREAS + 27, "{} digests", calls.get());
             // The same result as the public check.
             assert_eq!(
                 check,
