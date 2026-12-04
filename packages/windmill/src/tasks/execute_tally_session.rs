@@ -1453,7 +1453,15 @@ async fn build_reports_template_data(
     election_event_id: String,
     election_id: &str,
     hasura_transaction: &Transaction<'_>,
-) -> Result<(Option<String>, String, Option<PrintToPdfOptionsLocal>)> {
+) -> Result<(
+    Option<String>,
+    String,
+    Option<PrintToPdfOptionsLocal>,
+    Option<String>,
+)> {
+    // The results report's `report_options.report_title` (e.g. "Election
+    // Return"); unset for the initialization report.
+    let mut report_title: Option<String> = None;
     let (report_content_template, pdf_options): (Option<String>, Option<PrintToPdfOptionsLocal>) =
         match tally_type_enum {
             TallyType::INITIALIZATION_REPORT => {
@@ -1514,7 +1522,13 @@ async fn build_reports_template_data(
                     })?;
 
                 match template_data_opt {
-                    Some(template) => (template.document, template.pdf_options),
+                    Some(template) => {
+                        report_title = template
+                            .report_options
+                            .as_ref()
+                            .and_then(|options| options.report_title.clone());
+                        (template.document, template.pdf_options)
+                    }
                     None => {
                         let default_doc: String = renderer.get_default_user_template()
                     .await
@@ -1525,6 +1539,8 @@ async fn build_reports_template_data(
                             if let Ok(default_extra_config) =
                                 renderer.get_default_extra_config().await
                             {
+                                report_title =
+                                    default_extra_config.report_options.report_title.clone();
                                 Some(default_extra_config.pdf_options)
                             } else {
                                 None
@@ -1541,7 +1557,12 @@ async fn build_reports_template_data(
         }
         _ => get_public_asset_template(PUBLIC_ASSETS_ELECTORAL_RESULTS_TEMPLATE_SYSTEM).await?,
     };
-    Ok((report_content_template, report_system_template, pdf_options))
+    Ok((
+        report_content_template,
+        report_system_template,
+        pdf_options,
+        report_title,
+    ))
 }
 
 fn should_force_initial_results(
@@ -1591,7 +1612,7 @@ pub async fn execute_tally_session_wrapped(
     let election_id = election_ids_default.get(0).map_or("", |v| v.as_str());
 
     // Check the report type and create renderer according the report type
-    let (report_content_template, report_system_template, pdf_options) =
+    let (report_content_template, report_system_template, pdf_options, report_title) =
         build_reports_template_data(
             tally_type_enum.clone(),
             tenant_id.clone(),
@@ -1672,6 +1693,7 @@ pub async fn execute_tally_session_wrapped(
             &tally_session,
             tally_type_enum.clone(),
             tie_resolutions,
+            report_title.as_deref(),
         )
         .await
         {

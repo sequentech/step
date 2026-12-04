@@ -778,6 +778,7 @@ async fn the_tally_refuses_a_template_the_configuration_did_not_approve() {
             &tally_session,
             tally_type,
             HashMap::new(),
+            None,
         )
         .await
         .err()
