@@ -496,16 +496,25 @@ const ConfigureStepForEvent: React.FC<ConfigureStepProps> = ({
         })
 
         let error_message = data?.create_keys_ceremony?.error_message
+        let hasPermissionLabelError = false
         if (error_message) {
             let error = error_message as CreateKeysError
             if (error == CreateKeysError.PERMISSION_LABELS) {
                 setErrors(t("keysGeneration.configureStep.errorPermisionLabels"))
+                hasPermissionLabelError = true
             } else if (error == CreateKeysError.ALL_ELECTIONS_WITH_PERMISSION_LABELS) {
                 setErrors(t("keysGeneration.configureStep.errorAllElectionsPermissionLabels"))
+                hasPermissionLabelError = true
             }
         }
-        if (errors) {
-            setErrors(t("keysGeneration.configureStep.errorCreatingCeremony", {code: error + ""}))
+        if (errors && errors.length > 0) {
+            if (!hasPermissionLabelError) {
+                setErrors(
+                    t("keysGeneration.configureStep.errorCreatingCeremony", {
+                        error: errors.map((e) => e.message).join("; "),
+                    })
+                )
+            }
             return null
         }
         if (data) {
