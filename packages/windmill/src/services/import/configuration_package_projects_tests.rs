@@ -32,9 +32,11 @@ fn row(id: &str, processor: &str, at: &str) -> String {
 }
 
 fn voting() -> String {
-    HEADER.to_owned()
-        + &row("e1", "START_VOTING_PERIOD", "2028-04-10T08:00:00+08:00")
-        + &row("e2", "END_VOTING_PERIOD", "2028-05-09T18:00:00+08:00")
+    format!(
+        "{HEADER}{}{}",
+        row("e1", "START_VOTING_PERIOD", "2028-04-10T08:00:00+08:00"),
+        row("e2", "END_VOTING_PERIOD", "2028-05-09T18:00:00+08:00"),
+    )
 }
 
 fn event_zip(schedule: Option<&str>) -> Vec<u8> {
