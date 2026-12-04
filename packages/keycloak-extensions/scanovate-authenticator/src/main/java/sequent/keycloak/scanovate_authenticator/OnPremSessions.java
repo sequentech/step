@@ -317,6 +317,16 @@ public class OnPremSessions {
     }
   }
 
+  /**
+   * Whether the token's last session passed, if its result is in already, without waiting and
+   * without using anything up: the capture page asks it right after the face check, to fail fast
+   * instead of after the photo holding the document. Empty while the result is not in, or for an
+   * unknown token.
+   */
+  public Optional<Boolean> verdict(String token) {
+    return finalResult(token).map(SessionResult::passed);
+  }
+
   /** Invalidates the token. */
   public void discard(String token) {
     if (token != null) {

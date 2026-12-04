@@ -42,6 +42,7 @@ public class IdentityVerificationResource implements RealmResourceProvider {
   static final String CALLBACK_PATH = "{service}/callback";
   static final String SECRET_QUERY_PARAM = "secret";
   static final String HOLDING_PATH = "capture/holding";
+  static final String LIVENESS_RESULT_PATH = "capture/liveness";
   static final String CAPTURE_TOKEN_HEADER = "X-Capture-Token";
 
   private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -95,6 +96,28 @@ public class IdentityVerificationResource implements RealmResourceProvider {
       case TOO_LARGE -> json(Response.Status.REQUEST_ENTITY_TOO_LARGE);
       case INVALID_FORMAT -> json(Response.Status.UNSUPPORTED_MEDIA_TYPE);
     };
+  }
+
+  /**
+   * Whether the voter's face check passed, asked by the capture page right after it with the
+   * Liveness Plus token of its page in the {@value #CAPTURE_TOKEN_HEADER} header: {@code passed},
+   * {@code failed}, or {@code pending} while the result is not in (or for an unknown token). Only
+   * the page that holds the token learns its own verdict; the attempt is still only counted when
+   * the form is submitted, as before.
+   */
+  @GET
+  @Path(LIVENESS_RESULT_PATH)
+  public Response livenessResult(@HeaderParam(CAPTURE_TOKEN_HEADER) String token) {
+    String result =
+        sessionsFactory
+            .apply(OnPremService.LIVENESS, session)
+            .verdict(token)
+            .map(passed -> passed ? "passed" : "failed")
+            .orElse("pending");
+    return Response.ok("{\"result\":\"" + result + "\"}")
+        .type(MediaType.APPLICATION_JSON_TYPE)
+        .header("Cache-Control", "no-store")
+        .build();
   }
 
   /**

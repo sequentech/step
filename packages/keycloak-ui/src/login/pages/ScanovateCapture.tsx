@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
+    useCallback,
     useEffect,
     useReducer,
     useRef,
@@ -17,6 +18,7 @@ import {ArrowIcon, CameraOffIcon, CheckIcon} from "../icons"
 import type {MessageKey} from "../i18n"
 import {
     acceptsMessage,
+    askFaceVerdict,
     captureEvent,
     captureReducer,
     initialCaptureState,
@@ -79,6 +81,34 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
         initialCaptureState
     )
     const formRef = useRef<HTMLFormElement | null>(null)
+    // After the face check, while the page asks Keycloak whether it passed.
+    const [confirming, setConfirming] = useState(false)
+    const livenessResult = scanovate.holding?.livenessResult
+    const stage = state.stage
+    // A failed face check goes straight to Keycloak's verdict, and its retry,
+    // rather than after the photo holding the document, which can't change it.
+    const frameDispatch = useCallback(
+        (event: CaptureEvent) => {
+            if (
+                event.type !== "done" ||
+                stage !== CaptureStage.Face ||
+                livenessResult === undefined
+            ) {
+                dispatch(event)
+                return
+            }
+            setConfirming(true)
+            void askFaceVerdict(
+                (url, init) => window.fetch(url, init),
+                livenessResult.url,
+                livenessResult.token
+            ).then((passed) => {
+                setConfirming(false)
+                dispatch(passed === false ? {type: "faceFailed"} : {type: "done"})
+            })
+        },
+        [stage, livenessResult]
+    )
     // The camera of the document scan: as last chosen on this device, and
     // until then the one the realm starts with.
     const [facing, setFacing] = useState(() =>
@@ -109,7 +139,7 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
         back: stepBack(kcContext, text("enrollmentBack")),
     }
 
-    if (state.stage === CaptureStage.Checking) {
+    if (state.stage === CaptureStage.Checking || confirming) {
         const title = text("scanovateCheckingTitle")
         return (
             <Template
@@ -120,9 +150,11 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
                 titleLang={title.lang}
             >
                 <Checking text={text} />
-                <form ref={formRef} method="post" action={url.loginAction} hidden>
-                    <input type="hidden" name={ACTION_PARAM} value={CaptureAction.Capture} />
-                </form>
+                {state.stage === CaptureStage.Checking && (
+                    <form ref={formRef} method="post" action={url.loginAction} hidden>
+                        <input type="hidden" name={ACTION_PARAM} value={CaptureAction.Capture} />
+                    </form>
+                )}
             </Template>
         )
     }
@@ -215,7 +247,7 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
                 frameRef={frameRef}
                 url={service.url}
                 title={text(frame.frame)}
-                dispatch={dispatch}
+                dispatch={frameDispatch}
                 facing={cameraChoice ? facing : undefined}
                 // The document page's layout does not always follow a turn of
                 // the device by itself. Only a page of this origin can be asked.
