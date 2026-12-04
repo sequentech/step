@@ -207,8 +207,6 @@ pub fn generation_copies(report: Option<&Report>) -> u32 {
     report.map(Report::copy_count).unwrap_or(1)
 }
 
-/// Trait that defines the behavior for rendering templates
-#[async_trait]
 /// Default page header: the document title, inside the 0.6in side margins.
 pub const DEFAULT_PDF_HEADER_TEMPLATE: &str =
     r#"<div style="font:8pt Arial;width:100%;padding:0 0.6in"><span class="title"></span></div>"#;
@@ -232,6 +230,8 @@ pub fn apply_page_header_footer(pdf_options: &mut PrintToPdfOptionsLocal, opt_in
     }
 }
 
+/// Trait that defines the behavior for rendering templates
+#[async_trait]
 pub trait TemplateRenderer: Debug {
     type UserData: Serialize + ToMap + Send + for<'de> Deserialize<'de>;
     type SystemData: Serialize + ToMap + for<'de> Deserialize<'de>;
@@ -2065,6 +2065,9 @@ mod page_header_footer_tests {
         };
         apply_page_header_footer(&mut on, false);
         assert_eq!(on.header_template.as_deref(), Some("<span></span>"));
-        assert_eq!(on.footer_template.as_deref(), Some(DEFAULT_PDF_FOOTER_TEMPLATE));
+        assert_eq!(
+            on.footer_template.as_deref(),
+            Some(DEFAULT_PDF_FOOTER_TEMPLATE)
+        );
     }
 }

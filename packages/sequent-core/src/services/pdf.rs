@@ -1174,7 +1174,12 @@ mod tests {
     fn missing_margins_default_to_0_6in_and_explicit_ones_are_kept() {
         let none = with_default_paper_size(None);
         assert_eq!(
-            (none.margin_top, none.margin_bottom, none.margin_left, none.margin_right),
+            (
+                none.margin_top,
+                none.margin_bottom,
+                none.margin_left,
+                none.margin_right
+            ),
             (Some(0.6), Some(0.6), Some(0.6), Some(0.6))
         );
         let local = crate::types::templates::PrintToPdfOptionsLocal {
@@ -1225,9 +1230,8 @@ mod tests {
             paper_width: Some(8.5),
             ..Default::default()
         };
-        let kept = with_default_paper_size(Some(
-            width_only.to_print_to_pdf_options(),
-        ));
+        let kept =
+            with_default_paper_size(Some(width_only.to_print_to_pdf_options()));
         assert_eq!((kept.paper_width, kept.paper_height), (Some(8.5), None));
     }
 
