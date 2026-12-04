@@ -207,6 +207,29 @@ pub fn generation_copies(report: Option<&Report>) -> u32 {
     report.map(Report::copy_count).unwrap_or(1)
 }
 
+/// Default page header: the document title, inside the 0.6in side margins.
+pub const DEFAULT_PDF_HEADER_TEMPLATE: &str =
+    r#"<div style="font:8pt Arial;width:100%;padding:0 0.6in"><span class="title"></span></div>"#;
+/// Default page footer: "Page X of Y". Never Chrome's date/url fields.
+pub const DEFAULT_PDF_FOOTER_TEMPLATE: &str = r#"<div style="font:8pt Arial;width:100%;padding:0 0.6in;text-align:right">Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>"#;
+
+/// Turns the page header/footer on when the template leaves it unset and the
+/// renderer opts in, and fills any missing header/footer template whenever
+/// it is on, so Chrome never prints its own date and file URL.
+pub fn apply_page_header_footer(pdf_options: &mut PrintToPdfOptionsLocal, opt_in: bool) {
+    if pdf_options.display_header_footer.is_none() && opt_in {
+        pdf_options.display_header_footer = Some(true);
+    }
+    if pdf_options.display_header_footer == Some(true) {
+        pdf_options
+            .header_template
+            .get_or_insert_with(|| DEFAULT_PDF_HEADER_TEMPLATE.to_string());
+        pdf_options
+            .footer_template
+            .get_or_insert_with(|| DEFAULT_PDF_FOOTER_TEMPLATE.to_string());
+    }
+}
+
 /// Trait that defines the behavior for rendering templates
 #[async_trait]
 pub trait TemplateRenderer: Debug {
@@ -222,6 +245,12 @@ pub trait TemplateRenderer: Debug {
 
     fn contains_sensitive_data(&self) -> bool {
         false
+    }
+
+    /// Whether the PDF gets the default page header (title) and footer
+    /// ("Page X of Y") in the margin. Full-page layouts opt out.
+    fn page_header_footer(&self) -> bool {
+        true
     }
 
     /// The protected action whose signatures this report needs when the
@@ -840,6 +869,8 @@ pub trait TemplateRenderer: Debug {
             .fill_extra_config_with_default(tpl_pdf_options, tpl_report_options, tpl_email, tpl_sms)
             .await
             .map_err(|e| anyhow!("Error getting the extra config: {e:?}"))?;
+        let mut ext_cfg = ext_cfg;
+        apply_page_header_footer(&mut ext_cfg.pdf_options, self.page_header_footer());
         debug!("Extra config read: {ext_cfg:?}");
 
         // Get the default user template document if needed
@@ -1956,5 +1987,87 @@ mod batch_pool_runtime_tests {
         tokio::time::sleep(Duration::from_millis(10)).await;
         done.store(true, Ordering::SeqCst);
         assert_eq!(results, (0..8).map(|batch| batch * 10).collect::<Vec<_>>());
+    }
+}
+
+#[cfg(test)]
+mod page_header_footer_tests {
+    use super::*;
+    use crate::services::reports::{
+        ballot_images::BallotImagesTemplate, initialization::InitializationTemplate,
+        voter_information_letter::VoterInformationLetterTemplate, vvpat::VvpatTemplate,
+    };
+
+    fn ids() -> ReportOrigins {
+        ReportOrigins {
+            tenant_id: String::new(),
+            election_event_id: String::new(),
+            election_id: None,
+            template_alias: None,
+            voter_id: None,
+            report_origin: ReportOriginatedFrom::ReportsTab,
+            executer_username: None,
+            tally_session_id: None,
+        }
+    }
+
+    fn defaulted(opt_in: bool) -> PrintToPdfOptionsLocal {
+        let mut options = PrintToPdfOptionsLocal::default();
+        apply_page_header_footer(&mut options, opt_in);
+        options
+    }
+
+    #[test]
+    fn reports_get_the_default_header_and_footer() {
+        let options = defaulted(InitializationTemplate::new(ids()).page_header_footer());
+        assert_eq!(options.display_header_footer, Some(true));
+        let header = options.header_template.unwrap();
+        let footer = options.footer_template.unwrap();
+        assert!(header.contains(r#"class="title""#));
+        assert!(footer.contains(r#"class="pageNumber""#));
+        assert!(footer.contains(r#"class="totalPages""#));
+        for template in [&header, &footer] {
+            assert!(!template.contains(r#"class="date""#));
+            assert!(!template.contains(r#"class="url""#));
+        }
+    }
+
+    #[test]
+    fn full_page_layouts_get_no_header_or_footer() {
+        for opt_in in [
+            BallotImagesTemplate::new(ids()).page_header_footer(),
+            VvpatTemplate::new(ids()).page_header_footer(),
+            VoterInformationLetterTemplate::new_preview(ids()).page_header_footer(),
+        ] {
+            assert!(!opt_in);
+            let options = defaulted(opt_in);
+            assert_eq!(options.display_header_footer, None);
+            assert_eq!(options.header_template, None);
+            assert_eq!(options.footer_template, None);
+        }
+    }
+
+    #[test]
+    fn explicit_settings_are_kept() {
+        let mut off = PrintToPdfOptionsLocal {
+            display_header_footer: Some(false),
+            ..Default::default()
+        };
+        apply_page_header_footer(&mut off, true);
+        assert_eq!(off.display_header_footer, Some(false));
+        assert_eq!(off.footer_template, None);
+
+        // On without templates (electoral_results): never Chrome's date/url.
+        let mut on = PrintToPdfOptionsLocal {
+            display_header_footer: Some(true),
+            header_template: Some("<span></span>".to_string()),
+            ..Default::default()
+        };
+        apply_page_header_footer(&mut on, false);
+        assert_eq!(on.header_template.as_deref(), Some("<span></span>"));
+        assert_eq!(
+            on.footer_template.as_deref(),
+            Some(DEFAULT_PDF_FOOTER_TEMPLATE)
+        );
     }
 }

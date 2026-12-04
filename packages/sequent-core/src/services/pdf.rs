@@ -895,10 +895,14 @@ cfg_if::cfg_if! {
 pub const A4_PAPER_WIDTH_IN: f64 = 210.0 / 25.4;
 /// A4 paper height in inches (297 mm).
 pub const A4_PAPER_HEIGHT_IN: f64 = 297.0 / 25.4;
+/// Page margin in inches for each side a template leaves unset (Chrome's
+/// own default is 0.4in, too tight for the report header/footer).
+pub const DEFAULT_PAGE_MARGIN_IN: f64 = 0.6;
 
 /// The options a PDF is printed with: missing options print backgrounds on
-/// A4 when both paper width and height are missing. A paper size the
-/// template sets, even just one dimension, is left untouched. Applied at render time only, so template cells and
+/// A4 when both paper width and height are missing, and each missing margin
+/// is 0.6in. A paper size or margin the template sets (even 0, or just one
+/// dimension) is left untouched. Applied at render time only, so template cells and
 /// their digests don't change.
 pub fn with_default_paper_size(
     options: Option<PrintToPdfOptions>,
@@ -926,6 +930,14 @@ pub fn with_default_paper_size(
     if options.paper_width.is_none() && options.paper_height.is_none() {
         options.paper_width = Some(A4_PAPER_WIDTH_IN);
         options.paper_height = Some(A4_PAPER_HEIGHT_IN);
+    }
+    for margin in [
+        &mut options.margin_top,
+        &mut options.margin_bottom,
+        &mut options.margin_left,
+        &mut options.margin_right,
+    ] {
+        margin.get_or_insert(DEFAULT_PAGE_MARGIN_IN);
     }
     options
 }
@@ -1159,6 +1171,33 @@ mod tests {
     }
 
     #[test]
+    fn missing_margins_default_to_0_6in_and_explicit_ones_are_kept() {
+        let none = with_default_paper_size(None);
+        assert_eq!(
+            (
+                none.margin_top,
+                none.margin_bottom,
+                none.margin_left,
+                none.margin_right
+            ),
+            (Some(0.6), Some(0.6), Some(0.6), Some(0.6))
+        );
+        let local = crate::types::templates::PrintToPdfOptionsLocal {
+            margin_top: Some(0.0),
+            margin_bottom: Some(0.25),
+            margin_left: None,
+            margin_right: Some(1.0),
+            ..Default::default()
+        };
+        let filled =
+            with_default_paper_size(Some(local.to_print_to_pdf_options()));
+        assert_eq!(filled.margin_top, Some(0.0));
+        assert_eq!(filled.margin_bottom, Some(0.25));
+        assert_eq!(filled.margin_left, Some(0.6));
+        assert_eq!(filled.margin_right, Some(1.0));
+    }
+
+    #[test]
     fn an_explicit_paper_size_is_kept() {
         let letter = crate::types::templates::PrintToPdfOptionsLocal {
             paper_width: Some(8.5),
@@ -1191,9 +1230,8 @@ mod tests {
             paper_width: Some(8.5),
             ..Default::default()
         };
-        let kept = with_default_paper_size(Some(
-            width_only.to_print_to_pdf_options(),
-        ));
+        let kept =
+            with_default_paper_size(Some(width_only.to_print_to_pdf_options()));
         assert_eq!((kept.paper_width, kept.paper_height), (Some(8.5), None));
     }
 
