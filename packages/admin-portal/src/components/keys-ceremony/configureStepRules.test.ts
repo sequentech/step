@@ -19,7 +19,12 @@ describe("canChooseAllElections", () => {
 describe("defaultTrusteeNames", () => {
     it("selects every named trustee", () => {
         expect(
-            defaultTrusteeNames([{name: "trustee3"}, {name: "trustee1"}, {name: null}, {name: "trustee2"}])
+            defaultTrusteeNames([
+                {name: "trustee3"},
+                {name: "trustee1"},
+                {name: null},
+                {name: "trustee2"},
+            ])
         ).toEqual(["trustee1", "trustee2", "trustee3"])
     })
 
