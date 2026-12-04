@@ -40,9 +40,7 @@ fn ovcs_realm_sources() -> Vec<(String, String)> {
         ),
     ];
     for name in presets::names() {
-        let patch = presets::get(name)
-            .unwrap()
-            .build(&PresetInput::new(vec![]));
+        let patch = presets::get(name).unwrap().build(&PresetInput::new(vec![]));
         sources.push((
             format!("sequent-core preset {name}"),
             serde_json::to_string(&patch.patch).unwrap(),
@@ -56,7 +54,11 @@ fn every_ovcs_realm_source_takes_only_the_enrollment_marker_as_enrolled() {
     let mut configured = vec![];
     for (name, source) in ovcs_realm_sources() {
         for value in values_of(&source, "unset-attributes") {
-            assert_eq!(value.replace(char::is_whitespace, ""), VALIDATE_ID_ATTR_NAME, "{name}");
+            assert_eq!(
+                value.replace(char::is_whitespace, ""),
+                VALIDATE_ID_ATTR_NAME,
+                "{name}"
+            );
             configured.push(name.clone());
         }
     }

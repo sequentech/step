@@ -25,7 +25,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::Duration;
 use uuid::Uuid;
-use windmill::services::import::configuration_package_projects::{classify_plan, Availability};
+use windmill::services::import::configuration_package_projects::{
+    classify_plan, Availability,
+};
 use windmill::services::import::configuration_package_schedule::{
     applied_package_schedule, package_schedule, plan_input, PackagePlan,
     PackageScheduleError, ScheduleMember,
@@ -378,7 +380,11 @@ fn package_schedule_input(
     request: &PackageScheduleImport,
 ) -> Result<Value, PluginError> {
     if plan.tasks.is_some() {
-        return match classify_plan(Ok(plan), &request.name, request.timezone.as_deref()) {
+        return match classify_plan(
+            Ok(plan),
+            &request.name,
+            request.timezone.as_deref(),
+        ) {
             Availability::Ready(input) => Ok(input),
             Availability::Absent(message) | Availability::Invalid(message) => {
                 Err(PluginError::InvalidInput(message))
@@ -676,12 +682,17 @@ mod tests {
         .unwrap();
         assert_eq!(input["tasks"][0]["id"], "kickoff");
         assert!(input.get("schedule").is_none());
-        let Availability::Ready(settings) =
-            classify_plan(Ok(verified_plan(Some(vec![kickoff.clone()]))), "P", None)
-        else {
+        let Availability::Ready(settings) = classify_plan(
+            Ok(verified_plan(Some(vec![kickoff.clone()]))),
+            "P",
+            None,
+        ) else {
             panic!("Settings must accept these signed workbook rows")
         };
-        assert_eq!(input, settings, "Stand-alone and Settings agree before either commits");
+        assert_eq!(
+            input, settings,
+            "Stand-alone and Settings agree before either commits"
+        );
         // Explicitly empty is forwarded as empty, never dropped.
         let input =
             package_schedule_input(verified_plan(Some(vec![])), &request)

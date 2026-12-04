@@ -5,7 +5,6 @@
 pub mod activity_log;
 pub mod approved_templates;
 pub mod ballot_images;
-pub mod vvpat;
 pub mod ballot_receipt;
 mod ballot_tracker_url;
 pub mod configuration_report;
@@ -24,5 +23,6 @@ pub mod template_time;
 pub mod transmission_report;
 pub mod utils;
 pub mod voter_information_letter;
+pub mod vvpat;
 
 mod document_visibility;

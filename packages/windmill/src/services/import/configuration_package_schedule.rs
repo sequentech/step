@@ -242,8 +242,11 @@ pub fn tasks_from_members<'a>(
             )))
         }
     };
-    let document = project_tasks::parse_member(bytes)
-        .map_err(|error| refused(format!("The package's {PROJECT_TASKS} is malformed: {error}")))?;
+    let document = project_tasks::parse_member(bytes).map_err(|error| {
+        refused(format!(
+            "The package's {PROJECT_TASKS} is malformed: {error}"
+        ))
+    })?;
     if document.version != 1 {
         return Err(refused(format!(
             "The package's {PROJECT_TASKS} has an unsupported version"

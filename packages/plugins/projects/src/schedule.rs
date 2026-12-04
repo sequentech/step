@@ -572,9 +572,9 @@ pub fn map_plan(tasks: &[PlanTask], first: usize) -> Result<Vec<Planned>, Plugin
             source: Some(key.clone()),
         };
         task.validate().map_err(|error| match error {
-            PluginError::InvalidInput(message) => invalid(format!(
-                "Task {id} of the package's task list: {message}"
-            )),
+            PluginError::InvalidInput(message) => {
+                invalid(format!("Task {id} of the package's task list: {message}"))
+            }
             other => other,
         })?;
         planned.push(Planned {

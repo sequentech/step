@@ -6,9 +6,7 @@
 //! carries it, and what a Settings application forwards to Projects.
 
 use super::*;
-use crate::services::import::configuration_package_schedule::{
-    tasks_from_members, PackageTask,
-};
+use crate::services::import::configuration_package_schedule::{tasks_from_members, PackageTask};
 use serde_json::json;
 
 const MEMBER: &str = "projects_tasks.json";
@@ -21,7 +19,9 @@ fn one_event(zone: &str) -> String {
 }
 
 fn document(tasks: Value) -> Vec<u8> {
-    json!({"version": 1, "tasks": tasks}).to_string().into_bytes()
+    json!({"version": 1, "tasks": tasks})
+        .to_string()
+        .into_bytes()
 }
 
 fn kickoff() -> PackageTask {
@@ -71,13 +71,19 @@ fn ready(availability: Availability) -> Value {
 
 #[test]
 fn an_absent_task_list_is_none_and_an_empty_one_is_kept_empty() {
-    assert_eq!(read(&[("official_election_setup.zip", vec![1])]).unwrap(), None);
+    assert_eq!(
+        read(&[("official_election_setup.zip", vec![1])]).unwrap(),
+        None
+    );
     // Only the exact root name counts.
     assert_eq!(
         read(&[("extras/projects_tasks.json", document(json!([])))]).unwrap(),
         None
     );
-    assert_eq!(read(&[(MEMBER, document(json!([])))]).unwrap(), Some(vec![]));
+    assert_eq!(
+        read(&[(MEMBER, document(json!([])))]).unwrap(),
+        Some(vec![])
+    );
     let tasks = read(&[(
         MEMBER,
         document(json!([{
@@ -114,11 +120,16 @@ fn a_malformed_or_duplicated_task_list_is_refused_not_ignored() {
         b"not json".to_vec(),
         json!({"version": 2, "tasks": []}).to_string().into_bytes(),
         json!({"tasks": []}).to_string().into_bytes(),
-        document(json!([{"id": "a", "kind": "phase", "title": "A", "start": "2028-03-01T09:00:00+08:00"}])),
+        document(
+            json!([{"id": "a", "kind": "phase", "title": "A", "start": "2028-03-01T09:00:00+08:00"}]),
+        ),
         document(json!([{"id": "a", "kind": "task", "title": "A", "start": "1 March 2028"}])),
     ] {
         assert!(
-            matches!(read(&[(MEMBER, bytes)]), Err(PackageScheduleError::Refused(_))),
+            matches!(
+                read(&[(MEMBER, bytes)]),
+                Err(PackageScheduleError::Refused(_))
+            ),
             "a malformed task list was accepted"
         );
     }
@@ -213,7 +224,11 @@ fn a_timezone_is_never_guessed() {
     ));
     assert_eq!(input["timezone"], Value::Null);
     assert!(matches!(
-        classify_plan(Ok(plan(schedule(), Some(vec![kickoff()]))), "Plan", Some("Europe/Madrid")),
+        classify_plan(
+            Ok(plan(schedule(), Some(vec![kickoff()]))),
+            "Plan",
+            Some("Europe/Madrid")
+        ),
         Availability::Invalid(_)
     ));
 }

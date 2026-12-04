@@ -935,10 +935,9 @@ async fn replay_preserves_manual_title_and_date_edits_in_both_signed_sources() {
         .await
         .unwrap();
     let project_id = imported["project"]["id"].clone();
-    let detail =
-        run(&host, operations::GET_PROJECT, json!({ "id": project_id }))
-            .await
-            .unwrap();
+    let detail = run(&host, operations::GET_PROJECT, json!({ "id": project_id }))
+        .await
+        .unwrap();
     for (title, new_end) in [
         ("Voting — Post Madrid", "2028-05-10T22:00:00+08:00"),
         ("Print training pack", "2028-05-05T15:00:00+08:00"),
@@ -970,10 +969,9 @@ async fn replay_preserves_manual_title_and_date_edits_in_both_signed_sources() {
     // Both standalone and Settings consume this shared preview. Even a
     // standalone Apply, which does not bypass the commit call, must be inert.
     for _ in 0..2 {
-        let preview =
-            run(&host, operations::PREVIEW_SCHEDULE_IMPORT, package.clone())
-                .await
-                .unwrap();
+        let preview = run(&host, operations::PREVIEW_SCHEDULE_IMPORT, package.clone())
+            .await
+            .unwrap();
         assert_eq!(preview["valid"], true, "{preview}");
         let (_, updates, _, deletes, _) = counts(&preview);
         assert_eq!((updates, deletes), (0, 0), "{preview}");

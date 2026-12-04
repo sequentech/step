@@ -15,11 +15,11 @@
 //! is refused rather than applied silently (meta#15660): the operator gives
 //! the package's template its own alias instead.
 
+use crate::postgres::configuration_packages::manifest_of_event;
 use crate::services::import::configuration_package_apply::SectionPreview;
+use crate::services::reports::approved_templates::approved_templates_for;
 use anyhow::{anyhow, Result};
 use deadpool_postgres::Transaction;
-use crate::postgres::configuration_packages::manifest_of_event;
-use crate::services::reports::approved_templates::approved_templates_for;
 use sequent_core::election_config::manifest::template_sha256;
 use sequent_core::election_config::package_templates::{signed_cells, PackageTemplate};
 use serde::Serialize;

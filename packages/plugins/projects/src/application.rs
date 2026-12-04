@@ -693,8 +693,7 @@ async fn plan_schedule(
             "The package has no scheduled events or tasks to plan",
         ));
     }
-    if counts.kept + counts.preserved + counts.create + counts.update + counts.unchanged
-        > MAX_TASKS
+    if counts.kept + counts.preserved + counts.create + counts.update + counts.unchanged > MAX_TASKS
     {
         errors.push(problem("A project can contain at most 1000 tasks"));
     }
@@ -839,9 +838,9 @@ async fn commit_schedule(host: &dyn HostPorts, plan: SchedulePlan) -> Result<Val
     if plan.replay {
         // Exactly this package is planned already: the same answer, and not
         // a single write (no task, project version or history entry).
-        let (project, _) = plan.project.ok_or_else(|| {
-            PluginError::Storage("A schedule replay has no project".into())
-        })?;
+        let (project, _) = plan
+            .project
+            .ok_or_else(|| PluginError::Storage("A schedule replay has no project".into()))?;
         if preview
             .tasks
             .iter()
@@ -1019,7 +1018,10 @@ mod tests {
             project(),
             Vec::new(),
             Some(vec![scheduled("allow-tally/event", DAY_3)]),
-            workbook(&[item("kickoff", "Kick-off", DAY_1), item("training", "Training", DAY_2)]),
+            workbook(&[
+                item("kickoff", "Kick-off", DAY_1),
+                item("training", "Training", DAY_2),
+            ]),
         )
         .unwrap();
         let mut rows = committed(Vec::new(), &changes);
@@ -1107,17 +1109,18 @@ mod tests {
             .iter()
             .find(|change| change.key == "plan/allow-tally/event")
             .unwrap();
-        assert_eq!(plan.id, schedule::task_id(project(), "plan/allow-tally/event"));
+        assert_eq!(
+            plan.id,
+            schedule::task_id(project(), "plan/allow-tally/event")
+        );
         assert_eq!(plan.task.source.as_deref(), Some("plan/allow-tally/event"));
         // Ordered after the schedule's tasks, in the list's order.
-        let orders: Vec<i32> = schedule::map_plan(
-            &[item("a", "A", DAY_1), item("b", "B", DAY_1)],
-            2,
-        )
-        .unwrap()
-        .iter()
-        .map(|planned| planned.task.order)
-        .collect();
+        let orders: Vec<i32> =
+            schedule::map_plan(&[item("a", "A", DAY_1), item("b", "B", DAY_1)], 2)
+                .unwrap()
+                .iter()
+                .map(|planned| planned.task.order)
+                .collect();
         assert_eq!(orders, vec![20, 30]);
     }
 
@@ -1128,7 +1131,9 @@ mod tests {
         let (first, _) = reconcile(project(), Vec::new(), schedule(), list()).unwrap();
         let rows = committed(vec![manual(7)], &first);
         let (again, counts) = reconcile(project(), rows, schedule(), list()).unwrap();
-        assert!(again.iter().all(|change| change.change == Change::Unchanged));
+        assert!(again
+            .iter()
+            .all(|change| change.change == Change::Unchanged));
         assert_eq!(
             counts,
             Counts {
@@ -1180,7 +1185,10 @@ mod tests {
             project(),
             rows,
             Some(vec![scheduled("allow-tally/event", DAY_2)]),
-            workbook(&[item("training", "Training", DAY_2), item("dry-run", "Dry run", DAY_3)]),
+            workbook(&[
+                item("training", "Training", DAY_2),
+                item("dry-run", "Dry run", DAY_3),
+            ]),
         )
         .unwrap();
         assert_eq!(
@@ -1216,10 +1224,18 @@ mod tests {
         assert!(refused(&[with_end]));
 
         let task = |value: Value| serde_json::from_value::<PlanTask>(value).is_ok();
-        assert!(task(json!({"id": "a", "kind": "task", "title": "A", "start": DAY_1, "end": DAY_2})));
-        assert!(!task(json!({"id": "a", "kind": "phase", "title": "A", "start": DAY_1})));
-        assert!(!task(json!({"id": "a", "kind": "milestone", "title": "A", "start": DAY_1, "status": "done"})));
-        assert!(!task(json!({"id": "a", "kind": "milestone", "title": "A", "start": DAY_1, "source": "plan/b"})));
+        assert!(task(
+            json!({"id": "a", "kind": "task", "title": "A", "start": DAY_1, "end": DAY_2})
+        ));
+        assert!(!task(
+            json!({"id": "a", "kind": "phase", "title": "A", "start": DAY_1})
+        ));
+        assert!(!task(
+            json!({"id": "a", "kind": "milestone", "title": "A", "start": DAY_1, "status": "done"})
+        ));
+        assert!(!task(
+            json!({"id": "a", "kind": "milestone", "title": "A", "start": DAY_1, "source": "plan/b"})
+        ));
     }
 
     #[test]
@@ -1263,7 +1279,12 @@ mod tests {
     #[test]
     fn a_replay_plans_no_change_and_keeps_peoples_edits() {
         let schedule = || Some(vec![scheduled("allow-tally/event", DAY_3)]);
-        let list = || workbook(&[item("kickoff", "Kick-off", DAY_1), item("training", "Training", DAY_2)]);
+        let list = || {
+            workbook(&[
+                item("kickoff", "Kick-off", DAY_1),
+                item("training", "Training", DAY_2),
+            ])
+        };
         let (first, _) = reconcile(project(), Vec::new(), schedule(), list()).unwrap();
         let mut rows = committed(vec![manual(7)], &first);
         // A planner renames and moves both import-owned kinds of task, and
@@ -1279,7 +1300,9 @@ mod tests {
 
         let (changes, counts) =
             super::reconcile(project(), rows.clone_rows(), schedule(), list(), true).unwrap();
-        assert!(changes.iter().all(|change| change.change == Change::Unchanged));
+        assert!(changes
+            .iter()
+            .all(|change| change.change == Change::Unchanged));
         assert!(changes
             .iter()
             .all(|change| change.task.title == "Moved by a planner" && change.task.start == DAY_2));
