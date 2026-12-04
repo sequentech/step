@@ -2299,6 +2299,11 @@ const englishTranslation = {
             ceremonyTitle: "Elections to Tally",
             initializationTitle: "Elections for Initialization Report",
             ceremonySubTitle: "Choose the elections you want to tally",
+            inProgress: {
+                warning:
+                    "A tally session created on {{date}} is still in progress. Open it before creating a new one.",
+                open: "Open tally session",
+            },
             tallyTitle: "Elections Tally Progress",
             logsTitle: "Logs",
             resultsTitle: "Results & Participation",
