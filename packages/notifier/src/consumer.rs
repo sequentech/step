@@ -8,6 +8,7 @@
 //! message again and the notifications already stored are not duplicated.
 
 use crate::metrics::Metrics;
+use crate::plugin::Refused;
 use crate::registry::Registry;
 use crate::store::Store;
 use anyhow::{Context, Result};
@@ -18,6 +19,7 @@ use lapin::options::{
 use lapin::types::FieldTable;
 use lapin::{Connection, ConnectionProperties};
 use serde::Deserialize;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Notify;
@@ -25,6 +27,11 @@ use tracing::{error, info, warn};
 use uuid::Uuid;
 
 const CONSUMER_TAG: &str = "notifier";
+/// Times a message is taken before a plugin call that does not finish on it
+/// is given up. A plugin can be interrupted on a busy host through no fault
+/// of the event, so the event is taken again; a plugin that never finishes
+/// must not hold the queue for ever.
+pub const MAX_EVENT_ATTEMPTS: u32 = 5;
 /// Pause before a message that could not be stored is taken again.
 const REQUEUE_PAUSE: Duration = Duration::from_secs(1);
 
@@ -44,12 +51,15 @@ pub enum Handled {
 }
 
 /// Stores the notifications of one message. An error means nothing can be
-/// said about the message yet: it must be delivered again.
+/// said about the message yet: it must be delivered again. A plugin that
+/// refuses the event stores nothing for it. A plugin call that does not
+/// finish is an error, unless this is the message's `last_attempt`.
 pub async fn handle_event(
     body: &[u8],
     registry: &Registry,
     store: &Store,
     metrics: &Metrics,
+    last_attempt: bool,
 ) -> Result<Handled> {
     let (Ok(scope), Ok(event)) = (
         serde_json::from_slice::<EventScope>(body),
@@ -65,17 +75,25 @@ pub async fn handle_event(
         let key =
             tokio::task::spawn_blocking(move || plugin.notification_key(&event_text, &config))
                 .await
-                .context("The plugin call was interrupted")?;
+                .context("The plugin call was interrupted")
+                .and_then(|key| key);
         let key = match key {
             Ok(Some(key)) => key,
             Ok(None) => continue,
-            Err(err) => {
-                // A plugin that cannot read an event will not read it the
-                // next time either; the queue must not stop behind it.
+            // A plugin that refuses an event will refuse it the next time
+            // too, and one that never finishes has had its attempts; the
+            // queue must not stop behind either.
+            Err(err) if last_attempt || err.downcast_ref::<Refused>().is_some() => {
                 error!(plugin = bound.plugin.name(), error = %format!("{err:#}"),
                     "The plugin failed on a voter event; no notification is stored");
                 metrics.attempt(bound.plugin.name(), "plugin_error");
                 continue;
+            }
+            Err(err) => {
+                return Err(err.context(format!(
+                    "Plugin {} did not finish on a voter event",
+                    bound.plugin.name()
+                )))
             }
         };
         if store
@@ -136,10 +154,15 @@ pub async fn run(
         .await
         .with_context(|| format!("Error consuming queue {queue}"))?;
     info!(queue, "Consuming voter events");
+    // How often each message that failed has been taken, by its body.
+    let mut attempts: HashMap<Vec<u8>, u32> = HashMap::new();
     while let Some(delivery) = consumer.next().await {
         let delivery = delivery.context("Error receiving from RabbitMQ")?;
-        match handle_event(&delivery.data, &registry, &store, &metrics).await {
+        let attempt = attempts.get(&delivery.data).copied().unwrap_or(0) + 1;
+        let last_attempt = attempt >= MAX_EVENT_ATTEMPTS;
+        match handle_event(&delivery.data, &registry, &store, &metrics, last_attempt).await {
             Ok(Handled::Stored(stored)) => {
+                attempts.remove(&delivery.data);
                 metrics.event_consumed();
                 delivery.ack(BasicAckOptions::default()).await?;
                 if stored > 0 {
@@ -147,6 +170,7 @@ pub async fn run(
                 }
             }
             Ok(Handled::Unreadable) => {
+                attempts.remove(&delivery.data);
                 metrics.event_rejected();
                 warn!("Dropped a message that is not a voter event");
                 delivery
@@ -157,7 +181,9 @@ pub async fn run(
                     .await?;
             }
             Err(err) => {
-                error!(error = %format!("{err:#}"), "Error storing a voter event's notifications");
+                error!(error = %format!("{err:#}"), attempt,
+                    "Error storing a voter event's notifications");
+                attempts.insert(delivery.data.clone(), attempt);
                 tokio::time::sleep(REQUEUE_PAUSE).await;
                 delivery
                     .nack(BasicNackOptions {

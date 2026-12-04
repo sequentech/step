@@ -18,10 +18,10 @@ use notifier::consumer;
 use notifier::delivery::{http_client, Deliverer};
 use notifier::keys::{testing, KeyAlgorithm, KeyRing, PublicKey};
 use notifier::metrics::{self, Metrics};
-use notifier::plugin::{NotifierPlugin, Outcome, Request, Response, Signer};
+use notifier::plugin::{NotifierPlugin, Outcome, Refused, Request, Response, Signer};
 use notifier::reconcile::reconcile;
 use notifier::registry::{Bound, Registry};
-use notifier::store::{Status, Store};
+use notifier::store::{AttemptDetail, AttemptResult, Status, Store};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::net::SocketAddr;
@@ -50,7 +50,14 @@ impl NotifierPlugin for TestPlugin {
     fn notification_key(&self, event: &str, _config: &str) -> Result<Option<String>> {
         let event: Value = serde_json::from_str(event)?;
         if event["poison"] == json!(true) {
-            return Err(anyhow!("cannot read the event"));
+            return Err(Refused {
+                plugin: PLUGIN.to_string(),
+                reason: "cannot read the event".to_string(),
+            }
+            .into());
+        }
+        if event["stall"] == json!(true) {
+            return Err(anyhow!("the call was interrupted"));
         }
         Ok(event["all_ballots_cast"]
             .as_bool()
@@ -260,14 +267,18 @@ impl Fixture {
     }
 
     async fn handle(&self, event: &Value) -> consumer::Handled {
+        self.try_handle(event, false).await.unwrap()
+    }
+
+    async fn try_handle(&self, event: &Value, last_attempt: bool) -> Result<consumer::Handled> {
         consumer::handle_event(
             event.to_string().as_bytes(),
             &self.registry,
             &self.store,
             &self.metrics,
+            last_attempt,
         )
         .await
-        .unwrap()
     }
 
     fn deliverer(&self) -> Deliverer {
@@ -559,6 +570,101 @@ async fn an_attempt_that_never_reported_back_is_made_again() {
         )
     );
     assert_eq!(endpoint.bodies().len(), 1);
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL and RabbitMQ"]
+async fn an_unreported_attempt_is_not_repeated_after_the_window() {
+    let endpoint = MockEndpoint::start(&[]).await;
+    let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
+    fixture.handle(&fixture.voter_event("voter-1", true)).await;
+    // A second notification that was never attempted keeps its first attempt.
+    fixture.handle(&fixture.voter_event("voter-2", true)).await;
+    let claimed = fixture
+        .store
+        .claim(1, Duration::from_millis(100))
+        .await
+        .unwrap();
+    assert_eq!(claimed.len(), 1);
+    // The window of both ends while the first attempt is out.
+    fixture
+        .client
+        .execute(
+            "UPDATE sequent_backend.notification_outbox SET expires_at = now()",
+            &[],
+        )
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    fixture.deliver_all().await;
+    let attempted = claimed[0].event["voter_id"].as_str().unwrap();
+    let other = if attempted == "voter-1" {
+        "voter-2"
+    } else {
+        "voter-1"
+    };
+    assert_eq!(fixture.row(attempted).await.0, "expired");
+    assert_eq!(fixture.row(attempted).await.1, 1);
+    assert_eq!(fixture.row(other).await.0, "delivered");
+    assert_eq!(endpoint.bodies().len(), 1);
+    assert!(fixture
+        .metrics
+        .render(None)
+        .contains(r#"outcome="expired"} 1"#));
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL and RabbitMQ"]
+async fn a_late_report_of_a_settled_notification_is_not_recorded() {
+    let endpoint = MockEndpoint::start(&[]).await;
+    let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
+    fixture.handle(&fixture.voter_event("voter-1", true)).await;
+    let first = fixture
+        .store
+        .claim(10, Duration::from_millis(100))
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // A second attempt, after the first one's lease, delivers it.
+    fixture.deliver_all().await;
+
+    let late = fixture
+        .store
+        .record(
+            &first[0].id,
+            &AttemptResult::Failed,
+            &AttemptDetail::default(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(late, None);
+    assert_eq!(fixture.row("voter-1").await.0, "delivered");
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL and RabbitMQ"]
+async fn an_event_is_kept_while_a_plugin_call_does_not_finish() {
+    let endpoint = MockEndpoint::start(&[]).await;
+    let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
+    let mut stalled = fixture.voter_event("voter-1", true);
+    stalled["stall"] = json!(true);
+
+    // Not the last attempt: an error, so the message is delivered again.
+    assert!(fixture.try_handle(&stalled, false).await.is_err());
+    // The last attempt gives the event up instead of holding the queue.
+    assert_eq!(
+        fixture.try_handle(&stalled, true).await.unwrap(),
+        consumer::Handled::Stored(0)
+    );
+    // A plugin that refuses the event is never asked again.
+    let mut refused = fixture.voter_event("voter-2", true);
+    refused["poison"] = json!(true);
+    assert_eq!(
+        fixture.try_handle(&refused, false).await.unwrap(),
+        consumer::Handled::Stored(0)
+    );
+    assert_eq!(fixture.count().await, 0);
 }
 
 #[tokio::test]

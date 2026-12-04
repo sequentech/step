@@ -15,6 +15,11 @@ use uuid::Uuid;
 /// Retry window of a binding that sets none.
 pub const DEFAULT_RETRY_WINDOW_SECS: u64 = 24 * 60 * 60;
 
+/// Longest retry window a binding can ask for. The window is added to the
+/// current time when a notification is stored, and a value the database
+/// cannot add would fail on every voter event instead of at start.
+pub const MAX_RETRY_WINDOW_SECS: u64 = 10 * 365 * 24 * 60 * 60;
+
 fn default_retry_window_secs() -> u64 {
     DEFAULT_RETRY_WINDOW_SECS
 }
@@ -57,6 +62,13 @@ impl NotifierConfig {
     pub fn validate(&self) -> Result<()> {
         let mut seen = HashSet::new();
         for binding in &self.bindings {
+            if binding.retry_window_secs > MAX_RETRY_WINDOW_SECS {
+                bail!(
+                    "Plugin {}: retry_window_secs is {}, more than the {MAX_RETRY_WINDOW_SECS} allowed",
+                    binding.plugin,
+                    binding.retry_window_secs
+                );
+            }
             for election_event_id in &binding.election_event_ids {
                 if !seen.insert((binding.plugin.as_str(), election_event_id)) {
                     bail!(
@@ -112,5 +124,18 @@ mod tests {
         let binding = format!(r#"{{"plugin": "a", "election_event_ids": ["{event}"]}}"#);
         assert!(config(&format!(r#"{{"bindings": [{binding}, {binding}]}}"#)).is_err());
         assert!(config(r#"{"bindings": [], "extra": 1}"#).is_err());
+    }
+
+    #[test]
+    fn refuses_a_retry_window_the_store_could_not_keep() {
+        let binding = |window: u64| {
+            format!(
+                r#"{{"bindings": [{{"plugin": "a", "election_event_ids": [], "retry_window_secs": {window}}}]}}"#
+            )
+        };
+        assert!(config(&binding(MAX_RETRY_WINDOW_SECS)).is_ok());
+        let error = config(&binding(MAX_RETRY_WINDOW_SECS + 1)).unwrap_err();
+        assert!(format!("{error:#}").contains("Plugin a: retry_window_secs"));
+        assert!(config(&binding(u64::MAX)).is_err());
     }
 }

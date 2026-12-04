@@ -6,7 +6,25 @@
 //! native code.
 
 use anyhow::Result;
+use std::fmt;
 use std::sync::Arc;
+
+/// The error of a plugin that answered and refused its input. Asking again
+/// gives the same answer. Any other error of a plugin call (it was
+/// interrupted, or it stopped unexpectedly) says nothing about the input.
+#[derive(Debug)]
+pub struct Refused {
+    pub plugin: String,
+    pub reason: String,
+}
+
+impl fmt::Display for Refused {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "Plugin {}: {}", self.plugin, self.reason)
+    }
+}
+
+impl std::error::Error for Refused {}
 
 /// Signs for a plugin with the key the notifier holds for it.
 pub trait Signer: Send + Sync {

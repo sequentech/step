@@ -171,14 +171,36 @@ impl Store {
             .collect()
     }
 
-    /// Records how an attempt ended and returns the notification's status. A
-    /// retry that would start after the retry window expires it instead.
+    /// Expires the notifications that were attempted, are due again and
+    /// whose retry window has ended: an attempt that never reported back must
+    /// not be repeated after the window. A notification that was never
+    /// attempted is left for its first attempt. Returns each one's plugin.
+    pub async fn expire_overdue(&self) -> Result<Vec<String>> {
+        let rows = self
+            .client()
+            .await?
+            .query(
+                "UPDATE sequent_backend.notification_outbox SET status = $1 \
+                 WHERE status = $2 AND attempts > 0 \
+                   AND next_attempt_at <= now() AND expires_at <= now() \
+                 RETURNING plugin",
+                &[&Status::Expired.to_string(), &Status::Pending.to_string()],
+            )
+            .await
+            .context("Error expiring notifications")?;
+        rows.iter().map(|row| Ok(row.try_get(0)?)).collect()
+    }
+
+    /// Records how an attempt ended and returns the notification's status,
+    /// or nothing when another attempt, started after this one's lease
+    /// ended, already settled it. A retry that would start after the retry
+    /// window expires the notification instead.
     pub async fn record(
         &self,
         id: &Uuid,
         result: &AttemptResult,
         detail: &AttemptDetail,
-    ) -> Result<Status> {
+    ) -> Result<Option<Status>> {
         let (status, delay) = match result {
             AttemptResult::Delivered => (Status::Delivered, Duration::ZERO),
             AttemptResult::Failed => (Status::Failed, Duration::ZERO),
@@ -211,11 +233,8 @@ impl Store {
             )
             .await
             .context("Error recording a delivery attempt")?;
-        match row {
-            Some(row) => Ok(row.try_get::<_, String>(0)?.parse()?),
-            // Another attempt, after this one's lease ended, already settled it.
-            None => Ok(status),
-        }
+        row.map(|row| Ok(row.try_get::<_, String>(0)?.parse()?))
+            .transpose()
     }
 
     /// The notifications of a plugin for an election event, oldest first.

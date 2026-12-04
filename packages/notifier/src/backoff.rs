@@ -15,10 +15,11 @@ pub const MAX_DELAY: Duration = Duration::from_secs(15 * 60);
 /// [`BASE_DELAY`], capped at [`MAX_DELAY`], then reduced by up to half by
 /// `jitter` (0 to 1) so that notifications that failed together do not retry
 /// together. A delay the endpoint asked for replaces the exponential one and
-/// gets no jitter.
+/// gets no jitter, but is never shorter than [`BASE_DELAY`]: an endpoint that
+/// asks for no wait must not be sent a request on every poll.
 pub fn retry_delay(attempts: u32, requested: Option<Duration>, jitter: f64) -> Duration {
     if let Some(requested) = requested {
-        return requested.min(MAX_DELAY);
+        return requested.clamp(BASE_DELAY, MAX_DELAY);
     }
     let exponent = attempts.saturating_sub(1).min(31);
     let delay = BASE_DELAY
@@ -31,6 +32,14 @@ pub fn retry_delay(attempts: u32, requested: Option<Duration>, jitter: f64) -> D
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_requested_delay_stays_between_the_base_and_the_cap() {
+        let requested = |secs| retry_delay(3, Some(Duration::from_secs(secs)), 1.0);
+        assert_eq!(requested(0), BASE_DELAY);
+        assert_eq!(requested(30), Duration::from_secs(30));
+        assert_eq!(requested(86_400), MAX_DELAY);
+    }
 
     #[test]
     fn grows_from_one_second_and_stops_at_the_cap() {

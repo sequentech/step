@@ -18,7 +18,7 @@ use rand::Rng;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Notify;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 /// How long a claimed notification is hidden from other claims. Longer than
 /// the longest request, so an attempt in progress is never repeated.
@@ -29,6 +29,8 @@ pub const MAX_REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 pub const RESPONSE_BODY_LIMIT: usize = 64 * 1024;
 /// Longest delivery sleeps when nothing is due and nothing wakes it.
 pub const POLL_INTERVAL: Duration = Duration::from_secs(1);
+/// The metric label of a notification whose retry window ended.
+const OUTCOME_EXPIRED: &str = "expired";
 
 pub struct Deliverer {
     pub store: Store,
@@ -79,6 +81,13 @@ impl Deliverer {
     /// Claims the notifications that are due and attempts each once. Returns
     /// how many it attempted.
     pub async fn run_once(&self) -> Result<usize> {
+        for plugin in self.store.expire_overdue().await? {
+            self.metrics.attempt(&plugin, OUTCOME_EXPIRED);
+            warn!(
+                plugin,
+                "A notification expired with its last attempt unreported"
+            );
+        }
         let claimed = self.store.claim(self.batch, LEASE).await?;
         let attempted = claimed.len();
         futures::stream::iter(claimed)
@@ -172,7 +181,13 @@ impl Deliverer {
             .record(&claimed.id, &attempt.result, &attempt.detail)
             .await
         {
-            Ok(status) => status,
+            Ok(Some(status)) => status,
+            Ok(None) => {
+                // Counted and logged by the attempt that settled it.
+                info!(notification_id = %claimed.id, plugin = claimed.plugin,
+                    attempt = claimed.attempts, "Delivery attempt superseded by a later one");
+                return;
+            }
             Err(err) => {
                 // The lease ends and the notification is attempted again.
                 error!(notification_id = %claimed.id, error = %format!("{err:#}"),
@@ -181,7 +196,7 @@ impl Deliverer {
             }
         };
         let outcome = if status == Status::Expired {
-            "expired"
+            OUTCOME_EXPIRED
         } else {
             attempt.outcome
         };

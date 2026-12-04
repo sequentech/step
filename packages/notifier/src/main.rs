@@ -16,6 +16,7 @@ use notifier::secrets::SecretStore;
 use notifier::store::Store;
 use notifier::{consumer, metrics, reconcile, wasm};
 use std::net::SocketAddr;
+use std::num::{NonZeroU16, NonZeroUsize};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::Notify;
@@ -55,10 +56,10 @@ enum Command {
         metrics_addr: SocketAddr,
         /// Messages taken from the queue before the first is acknowledged.
         #[arg(long, env = "NOTIFIER_PREFETCH", default_value = "20")]
-        prefetch: u16,
+        prefetch: NonZeroU16,
         /// Requests in flight at once.
         #[arg(long, env = "NOTIFIER_CONCURRENCY", default_value = "16")]
-        concurrency: usize,
+        concurrency: NonZeroUsize,
     },
     /// Print the public key of every configured signing key, as JSON.
     Keys {
@@ -132,6 +133,7 @@ async fn main() -> Result<()> {
             concurrency,
         } => {
             let (registry, store) = load(&config, &plugins).await?;
+            let (prefetch, concurrency) = (prefetch.get(), concurrency.get());
             let metrics = Arc::new(Metrics::default());
             let wake = Arc::new(Notify::new());
             let deliverer = Deliverer {

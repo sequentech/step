@@ -6,7 +6,7 @@
 //! (`wit/notifier.wit`). Each call runs in a new instance with no network,
 //! file or environment access, and is interrupted if it runs too long.
 
-use crate::plugin::{NotifierPlugin, Outcome, Request, Response, Signer};
+use crate::plugin::{NotifierPlugin, Outcome, Refused, Request, Response, Signer};
 use anyhow::{anyhow, Context, Result};
 use std::path::Path;
 use std::sync::Arc;
@@ -149,6 +149,16 @@ pub fn load_directory(engine: &Engine, directory: &Path) -> Result<Vec<WasmPlugi
         .collect()
 }
 
+impl WasmPlugin {
+    fn refused(&self, reason: String) -> anyhow::Error {
+        Refused {
+            plugin: self.name.clone(),
+            reason,
+        }
+        .into()
+    }
+}
+
 impl NotifierPlugin for WasmPlugin {
     fn name(&self) -> &str {
         &self.name
@@ -158,7 +168,7 @@ impl NotifierPlugin for WasmPlugin {
         self.call(None, |guest, store| {
             guest.call_notification_key(store, event, config)
         })?
-        .map_err(|err| anyhow!("Plugin {}: {err}", self.name))
+        .map_err(|reason| self.refused(reason))
     }
 
     fn build_request(
@@ -172,7 +182,7 @@ impl NotifierPlugin for WasmPlugin {
             .call(Some(signer), |guest, store| {
                 guest.call_build_request(store, notification_id, event, config)
             })?
-            .map_err(|err| anyhow!("Plugin {}: {err}", self.name))?;
+            .map_err(|reason| self.refused(reason))?;
         Ok(Request {
             method: request.method,
             url: request.url,
@@ -208,6 +218,6 @@ impl NotifierPlugin for WasmPlugin {
         self.call(Some(signer), |guest, store| {
             guest.call_build_reconciliation(store, notifications, config)
         })?
-        .map_err(|err| anyhow!("Plugin {}: {err}", self.name))
+        .map_err(|reason| self.refused(reason))
     }
 }

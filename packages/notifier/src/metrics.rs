@@ -11,13 +11,21 @@ use std::fmt::Write as _;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Semaphore;
 use tracing::warn;
 
 /// Upper bounds, in seconds, of the delivery time histogram.
 const DELIVERY_BUCKETS: [f64; 9] = [1.0, 2.0, 5.0, 15.0, 60.0, 300.0, 1800.0, 7200.0, 86400.0];
 const REQUEST_HEAD_LIMIT: usize = 8192;
+/// Longest a client has to send its request.
+const REQUEST_HEAD_TIMEOUT: Duration = Duration::from_secs(5);
+/// Requests served at once. Further connections wait to be accepted.
+const MAX_CONNECTIONS: usize = 16;
+/// Pause after a connection could not be accepted.
+const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
 
 #[derive(Default)]
 struct Histogram {
@@ -159,41 +167,71 @@ fn label(value: &str) -> String {
         .replace('\n', "\\n")
 }
 
+/// Reads a request up to the end of its head.
+async fn read_head(stream: &mut TcpStream) -> Option<()> {
+    let mut head = Vec::new();
+    let mut chunk = [0u8; 1024];
+    while !head.windows(4).any(|window| window == b"\r\n\r\n") && head.len() < REQUEST_HEAD_LIMIT {
+        match stream.read(&mut chunk).await {
+            Ok(0) | Err(_) => return None,
+            Ok(read) => head.extend_from_slice(&chunk[..read]),
+        }
+    }
+    Some(())
+}
+
+async fn respond(mut stream: TcpStream, metrics: &Metrics, store: &Store) {
+    // A client that connects and sends nothing must not hold its place.
+    if !matches!(
+        tokio::time::timeout(REQUEST_HEAD_TIMEOUT, read_head(&mut stream)).await,
+        Ok(Some(()))
+    ) {
+        return;
+    }
+    let backlog = match store.backlog().await {
+        Ok(backlog) => Some(backlog),
+        Err(err) => {
+            warn!(error = ?err, "Error reading the backlog for the metrics");
+            None
+        }
+    };
+    let body = metrics.render(backlog);
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/plain; version=0.0.4\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = stream.write_all(response.as_bytes()).await;
+}
+
 /// Serves the metrics to every request, whatever its path, until the task is
-/// dropped.
+/// dropped. At most [`MAX_CONNECTIONS`] requests are served at once, and a
+/// connection that cannot be accepted is logged: the metrics must not stop
+/// the delivery they report on.
 pub async fn serve(address: SocketAddr, metrics: Arc<Metrics>, store: Store) -> Result<()> {
     let listener = TcpListener::bind(address)
         .await
         .with_context(|| format!("Error listening on {address}"))?;
+    let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     loop {
-        let (mut stream, _) = listener.accept().await?;
+        let permit = connections
+            .clone()
+            .acquire_owned()
+            .await
+            .context("The metrics connection limit was closed")?;
+        let stream = match listener.accept().await {
+            Ok((stream, _)) => stream,
+            Err(err) => {
+                warn!(error = ?err, "Error accepting a metrics connection");
+                tokio::time::sleep(ACCEPT_ERROR_PAUSE).await;
+                continue;
+            }
+        };
         let metrics = metrics.clone();
         let store = store.clone();
         tokio::spawn(async move {
-            let mut head = Vec::new();
-            let mut chunk = [0u8; 1024];
-            while !head.windows(4).any(|window| window == b"\r\n\r\n")
-                && head.len() < REQUEST_HEAD_LIMIT
-            {
-                match stream.read(&mut chunk).await {
-                    Ok(0) | Err(_) => return,
-                    Ok(read) => head.extend_from_slice(&chunk[..read]),
-                }
-            }
-            let backlog = match store.backlog().await {
-                Ok(backlog) => Some(backlog),
-                Err(err) => {
-                    warn!(error = ?err, "Error reading the backlog for the metrics");
-                    None
-                }
-            };
-            let body = metrics.render(backlog);
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/plain; version=0.0.4\r\n\
-                 Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            let _ = stream.write_all(response.as_bytes()).await;
+            respond(stream, &metrics, &store).await;
+            drop(permit);
         });
     }
 }
