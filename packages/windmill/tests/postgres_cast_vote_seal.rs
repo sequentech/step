@@ -538,7 +538,9 @@ async fn verified_receiver_needs_the_signed_pin(pool: &Pool, openers: &Openers) 
     // nothing is published or pinned and voting stays closed.
     let refused = open().await.unwrap_err();
     assert!(
-        refused.chain().any(|cause| cause.is::<cast_vote_seal::SelfTestFailed>()),
+        refused
+            .chain()
+            .any(|cause| cause.is::<cast_vote_seal::SelfTestFailed>()),
         "{refused:#}"
     );
     assert!(cast_vote_seal::read_pin(&store, &board, &system)

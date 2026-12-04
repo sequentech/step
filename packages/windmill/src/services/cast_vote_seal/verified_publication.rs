@@ -89,7 +89,9 @@ pub(crate) async fn authorize_import(
                     ],
                 )
                 .await
-                .context("Verified cast vote publication requires active portal-managed receiver trust")?
+                .context(
+                    "Verified cast vote publication requires active portal-managed receiver trust",
+                )?
                 .try_get(0)?;
             ensure!(
                 unrostered,

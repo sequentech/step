@@ -150,29 +150,26 @@ pub async fn self_test_with(opener: &dyn CastVoteOpener, key: &SealKey) -> Resul
     let mut probe = [0u8; 32];
     openssl::rand::rand_bytes(&mut probe).map_err(|error| failed(error.to_string()))?;
     let aad = [SELF_TEST_AAD_DOMAIN, key.key_id.as_bytes()].concat();
-    let sealed = format::seal(
-        &key.public_key,
-        &key.key_id,
-        key.key_version,
-        &probe,
-        &aad,
-    )
-    .map_err(|error| failed(format!("sealing failed: {error:#}")))?;
+    let sealed = format::seal(&key.public_key, &key.key_id, key.key_version, &probe, &aad)
+        .map_err(|error| failed(format!("sealing failed: {error:#}")))?;
     let results = tokio::time::timeout(
         SELF_TEST_TIMEOUT,
-        opener.open_batch(
-            &key.key_id,
-            key.key_version,
-            vec![OpenItem { sealed, aad }],
-        ),
+        opener.open_batch(&key.key_id, key.key_version, vec![OpenItem { sealed, aad }]),
     )
     .await
-    .map_err(|_| failed(format!("the opener did not answer in {} s", SELF_TEST_TIMEOUT.as_secs())))?
+    .map_err(|_| {
+        failed(format!(
+            "the opener did not answer in {} s",
+            SELF_TEST_TIMEOUT.as_secs()
+        ))
+    })?
     .map_err(|error| failed(format!("the opener failed: {error:#}")))?;
-    let [result]: [std::result::Result<Vec<u8>, String>; 1] = results
-        .try_into()
-        .map_err(|results: OpenResults| {
-            failed(format!("the opener returned {} results for 1 value", results.len()))
+    let [result]: [std::result::Result<Vec<u8>, String>; 1] =
+        results.try_into().map_err(|results: OpenResults| {
+            failed(format!(
+                "the opener returned {} results for 1 value",
+                results.len()
+            ))
         })?;
     let opened = result.map_err(|reason| failed(format!("the probe did not open: {reason}")))?;
     if opened != probe {

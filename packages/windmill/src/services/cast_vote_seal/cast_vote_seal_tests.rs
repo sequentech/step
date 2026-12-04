@@ -613,7 +613,10 @@ async fn the_publication_self_test_fails_when_the_device_cannot_open() {
 
     let unavailable = FixedOpener(|_| Err(anyhow!("the HSM does not answer")));
     let error = self_test_with(&unavailable, &key).await.unwrap_err();
-    assert!(format!("{error}").contains("the HSM does not answer"), "{error}");
+    assert!(
+        format!("{error}").contains("the HSM does not answer"),
+        "{error}"
+    );
 
     let wrong_bytes = FixedOpener(|n| Ok(vec![Ok(vec![0; 32]); n]));
     let error = self_test_with(&wrong_bytes, &key).await.unwrap_err();
