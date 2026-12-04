@@ -729,12 +729,10 @@ export const ProjectsResult: React.FC<{projects: ProjectsView; testId?: string}>
 }) => {
     const {t} = useTranslation()
     const counts = projects.counts
+    // Uncertain/pending states use text.primary: warning.main is below 4.5:1 for normal-size
+    // text. The state wording itself carries the warning.
     const severity =
-        projects.state === "blocked" || projects.state === "failed"
-            ? "error.main"
-            : projects.state === "unknown" || projects.state === "pending"
-              ? "warning.main"
-              : "text.primary"
+        projects.state === "blocked" || projects.state === "failed" ? "error.main" : "text.primary"
     return (
         <Box data-testid={testId ?? "package-projects-result"} data-state={projects.state}>
             <Typography variant="body2" sx={{fontWeight: 500, color: severity}}>
