@@ -393,7 +393,8 @@ impl Message {
     /// consumer reads them from the voter's account. Only the statements
     /// internal producers queue are accepted; any other statement is
     /// rejected, since its unsigned `user_id` and `username` could not be
-    /// checked.
+    /// checked. A voter's statement must name its voter, and the unsigned
+    /// sender name must be empty or that user, as the producers set it.
     fn bind_metadata_to_statement(&mut self) -> Result<()> {
         self.username = None;
         self.area_id = None;
@@ -413,16 +414,21 @@ impl Message {
             ),
         }
         self.artifact = None;
+        ensure!(
+            self.sender.name.is_empty() || Some(&self.sender.name) == self.user_id.as_ref(),
+            "The sender name of the message is neither empty nor its user"
+        );
         Ok(())
     }
 
     fn ensure_user_has_pseudonym(&self, pseudonym: &PseudonymHash) -> Result<()> {
-        if let Some(user_id) = &self.user_id {
-            ensure!(
-                &PseudonymHash(HashWrapper::new(hash_voter_id(user_id)?)) == pseudonym,
-                "The user of the message is not the voter of its statement"
-            );
-        }
+        let Some(user_id) = &self.user_id else {
+            bail!("The message names no voter for its statement");
+        };
+        ensure!(
+            &PseudonymHash(HashWrapper::new(hash_voter_id(user_id)?)) == pseudonym,
+            "The user of the message is not the voter of its statement"
+        );
         Ok(())
     }
 }
@@ -695,6 +701,40 @@ mod tests {
         })?;
 
         assert!(edited.rebuild_verified(&system_pk, EVENT_ID).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn rebuild_verified_rejects_a_cast_vote_without_its_user() -> Result<()> {
+        let system_sk = StrandSignatureSk::r#gen()?;
+        let system_pk = StrandSignaturePk::from_sk(&system_sk)?;
+        let edited = row_with_edited_message(signed_cast_vote(EVENT_ID, &system_sk)?, |m| {
+            m.user_id = None;
+        })?;
+
+        assert!(edited.rebuild_verified(&system_pk, EVENT_ID).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn rebuild_verified_accepts_only_an_empty_sender_name_or_the_user() -> Result<()> {
+        let system_sk = StrandSignatureSk::r#gen()?;
+        let system_pk = StrandSignaturePk::from_sk(&system_sk)?;
+        let with_sender_name = |name: &str| {
+            row_with_edited_message(signed_cast_vote(EVENT_ID, &system_sk)?, |m| {
+                m.sender.name = name.to_string();
+            })
+        };
+
+        assert!(with_sender_name("voter-id")?
+            .rebuild_verified(&system_pk, EVENT_ID)
+            .is_ok());
+        assert!(with_sender_name("")?
+            .rebuild_verified(&system_pk, EVENT_ID)
+            .is_ok());
+        assert!(with_sender_name("admin")?
+            .rebuild_verified(&system_pk, EVENT_ID)
+            .is_err());
         Ok(())
     }
 
