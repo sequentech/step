@@ -157,6 +157,16 @@ pub fn plan_from_workbook(workbook: &Workbook) -> Result<ReadPlan, Report> {
             }
         }
     }
+    // The delivery project plan: absent tab, absent plan; a header-only tab,
+    // an explicit empty one. Every bad row is reported against its cell.
+    match super::project_tasks::from_workbook(workbook) {
+        Ok(tasks) => plan.project_tasks = tasks,
+        Err(problems) => {
+            for problem in problems {
+                report.push(problem);
+            }
+        }
+    }
     let (reports, platform) =
         lift_reports(without_read_parameters(carried(workbook)));
     plan.reports = reports;

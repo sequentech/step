@@ -8593,3 +8593,135 @@ fn a_flagged_rows_country_column_is_refused_when_it_differs() {
         );
     }
 }
+
+/// A historical source's supplemental workbook may carry the delivery
+/// project plan in a `ProjectTasks` tab. Through a real `.xlsx`, the
+/// conversion carries it to the build, which writes `projects_tasks.json`
+/// loose at the delivery root, on the direct route and through the wizard
+/// (open, save as JSON, reopen, rebuild) alike. A header-only tab is an
+/// explicit empty list and still a member; no tab is no member. Neither
+/// changes the event or its scheduled events.
+#[test]
+fn a_supplemental_workbooks_project_tasks_reach_the_delivery_root_unchanged() {
+    use crate::election_config::project_tasks::{
+        self, ProjectTask, ProjectTaskKind,
+    };
+    use crate::election_config::{
+        architect, plan_from_workbook::plan_from_workbook, xlsx::read_xlsx,
+    };
+    let (sql, xlsx) = fixture();
+    let tasks = vec![
+        ProjectTask {
+            id: "proof-ballots".into(),
+            kind: ProjectTaskKind::Task,
+            title: "Proof the ballots".into(),
+            start: "2027-03-01T09:00:00+01:00".into(),
+            end: Some("2027-03-05T17:00:00+01:00".into()),
+        },
+        ProjectTask {
+            id: "sign-off".into(),
+            kind: ProjectTaskKind::Milestone,
+            title: "Client sign-off".into(),
+            start: "2027-03-08T12:00:00Z".into(),
+            end: None,
+        },
+    ];
+    // Both through the same `.xlsx` rewrite, so only the tab differs.
+    let rewritten = |tasks: Option<&[ProjectTask]>| {
+        let mut sheets = read_xlsx(&xlsx).unwrap().sheets().to_vec();
+        sheets.extend(tasks.map(project_tasks::sheet));
+        write_xlsx(&Workbook::new(sheets).unwrap()).unwrap()
+    };
+    let with = |tasks: &[ProjectTask]| rewritten(Some(tasks));
+    let templates = TemplateSet::builtin().unwrap();
+    let sources = Sources::default();
+    let run = |book: &Workbook| {
+        build(book, &templates, &BuildOptions::default(), &sources).unwrap()
+    };
+    let member = |bundle: &crate::election_config::Bundle| {
+        archive::layout(bundle)
+            .auxiliary
+            .into_iter()
+            .find(|artifact| artifact.name == project_tasks::MEMBER)
+            .map(|artifact| artifact.bytes)
+    };
+
+    let baseline =
+        run(&adapt(&sql, &rewritten(None), &reviewed()).unwrap().workbook);
+    assert_eq!(member(&baseline), None, "no tab, no member");
+
+    for stated in [tasks.clone(), Vec::new()] {
+        let adapted = adapt(&sql, &with(&stated), &reviewed()).unwrap();
+        assert_eq!(
+            project_tasks::from_workbook(&adapted.workbook).unwrap(),
+            Some(stated.clone()),
+            "the conversion carries the tab as written"
+        );
+
+        let direct = run(&adapted.workbook);
+        let expected = project_tasks::member_bytes(&stated);
+        assert_eq!(member(&direct).as_ref(), Some(&expected));
+        assert_eq!(
+            project_tasks::parse_member(&expected).unwrap().tasks,
+            stated
+        );
+        // Not an election schedule: the event and its scheduled events are
+        // exactly what the same source builds without the tab.
+        assert_eq!(direct.export, baseline.export);
+        assert_eq!(direct.scheduled_events, baseline.scheduled_events);
+
+        // The wizard route: opened as a plan, saved as JSON, reopened.
+        let read = plan_from_workbook(&adapted.workbook).unwrap();
+        assert_eq!(read.plan.project_tasks.as_ref(), Some(&stated));
+        let json =
+            serde_json::to_value(architect::as_written(&read.plan)).unwrap();
+        assert_eq!(json["version"], json!(architect::BLUEPRINT_VERSION));
+        assert_eq!(
+            json["project_tasks"],
+            serde_json::to_value(&stated).unwrap()
+        );
+        let saved = architect::read_plan_value(json).unwrap();
+        assert_eq!(saved.plan.project_tasks.as_ref(), Some(&stated));
+        let workbook = architect::to_workbook(&saved.plan, &sources).unwrap();
+        assert_eq!(member(&run(&workbook)).as_ref(), Some(&expected));
+    }
+}
+
+/// A bad `ProjectTasks` row is refused by the conversion's build with its
+/// cell, never dropped into an absent or shorter list.
+#[test]
+fn a_bad_project_task_row_refuses_the_historical_build_at_its_cell() {
+    use crate::election_config::project_tasks::{
+        self, ProjectTask, ProjectTaskKind,
+    };
+    use crate::election_config::xlsx::read_xlsx;
+    let (sql, xlsx) = fixture();
+    let mut sheets = read_xlsx(&xlsx).unwrap().sheets().to_vec();
+    sheets.push(project_tasks::sheet(&[ProjectTask {
+        id: "Kickoff".into(),
+        kind: ProjectTaskKind::Task,
+        title: "Kick-off".into(),
+        start: "2027-03-01T09:00:00".into(),
+        end: Some("2027-03-01T09:00:00Z".into()),
+    }]));
+    let bytes = write_xlsx(&Workbook::new(sheets).unwrap()).unwrap();
+    let adapted = adapt(&sql, &bytes, &reviewed()).unwrap();
+    let refused = build(
+        &adapted.workbook,
+        &TemplateSet::builtin().unwrap(),
+        &BuildOptions::default(),
+        &Sources::default(),
+    )
+    .unwrap_err();
+    let columns: Vec<_> = refused
+        .problems
+        .iter()
+        .filter(|p| {
+            p.id.as_deref()
+                .is_some_and(|id| id.starts_with("project-tasks."))
+        })
+        .filter_map(|p| p.at.as_ref().and_then(|at| at.column.clone()))
+        .collect();
+    assert!(columns.contains(&"id".to_string()), "{columns:?}");
+    assert!(columns.contains(&"start".to_string()), "{columns:?}");
+}

@@ -1202,6 +1202,10 @@ const PASSED_THROUGH: &[&str] = &[
     super::signing_sheet::SHEET_SIGNING_CHECKS,
     super::signing_sheet::SHEET_APPROVAL_MATRIX,
     super::signing_sheet::SHEET_SIGNING_NOTICES,
+    // The delivery project plan, carried as the author wrote it; the build
+    // validates it and emits `projects_tasks.json`. Never folded into the
+    // generated `ScheduledEvents`: it schedules nothing in the election.
+    super::project_tasks::SHEET_PROJECT_TASKS,
 ];
 /// What a test twin's external id adds to its original's.
 pub(crate) const TEST_TWIN_ID_SUFFIX: &str = ":test";
