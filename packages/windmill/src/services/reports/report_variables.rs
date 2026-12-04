@@ -12,6 +12,7 @@ use crate::postgres::results_election::{
 };
 use crate::postgres::tally_session::get_tally_sessions_by_election_event_id;
 use crate::postgres::tally_session_execution::get_tally_session_executions;
+use crate::postgres::template::get_template_by_alias;
 use crate::services::consolidation::eml_generator::ValidateAnnotations;
 use crate::services::election_dates::get_election_dates;
 use crate::services::election_event_status::get_election_event_status;
@@ -23,7 +24,9 @@ use crate::types::miru_plugin::MiruSbeiUser;
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
 use sequent_core::ballot::StringifiedPeriodDates;
-use sequent_core::election_config::manifest::{report_stamp, sha256_hex, ConfigurationStamp};
+use sequent_core::election_config::manifest::{
+    report_stamp_of_stored, sha256_hex, ConfigurationStamp,
+};
 use sequent_core::services::translations::{Alias, Name};
 use sequent_core::types::hasura::core::{Area, Election, ElectionEvent};
 use sequent_core::types::keycloak::AREA_ID_ATTR_NAME;
@@ -73,18 +76,31 @@ pub async fn configuration_stamp(
     report_type: &ReportType,
     template: &str,
 ) -> Result<Option<ConfigurationStamp>> {
-    manifest_of_event(hasura_transaction, tenant_id, election_event_id)
-        .await?
-        .map(|(manifest, manifest_sha256)| {
-            report_stamp(
-                &manifest,
-                &manifest_sha256,
-                &report_type.to_string(),
-                template,
-            )
-            .map_err(|problem| anyhow!(problem.message))
-        })
-        .transpose()
+    let Some((manifest, manifest_sha256)) =
+        manifest_of_event(hasura_transaction, tenant_id, election_event_id).await?
+    else {
+        return Ok(None);
+    };
+    let report_type = report_type.to_string();
+    // The templates the configuration names for this report, as stored: a
+    // design signed as a stored-template JSON cell is checked against that
+    // cell, rebuilt from the stored template (meta#15656).
+    let mut stored = Vec::new();
+    for alias in manifest
+        .content
+        .reports
+        .iter()
+        .filter(|setting| setting.report_type == report_type)
+        .filter_map(|setting| setting.template.as_deref())
+        .collect::<HashSet<_>>()
+    {
+        if let Some(row) = get_template_by_alias(hasura_transaction, tenant_id, alias).await? {
+            stored.push(row.template);
+        }
+    }
+    report_stamp_of_stored(&manifest, &manifest_sha256, &report_type, template, &stored)
+        .map(Some)
+        .map_err(|problem| anyhow!(problem.message))
 }
 
 /// The stamp of a report generated without a template, such as a CSV

@@ -1027,6 +1027,111 @@ async fn a_report_is_stamped_only_with_the_template_its_configuration_approved()
     tx.rollback().await.unwrap();
 }
 
+/// A Template Studio design: the templates-file cell the configuration
+/// signs, `{document, pdf_options, system_template}` as compact JSON with
+/// sorted keys.
+const STUDIO_CELL: &str = r##"{"document":"<h1>Initialization {{election_name}}</h1>\n<p>\"ok\"</p>","pdf_options":{"landscape":false,"margin_top":0.4,"paper_height":11.69,"paper_width":8.27,"print_background":true,"scale":1},"system_template":"<html><body class=\"wrap\">{{{content}}}</body></html>"}"##;
+
+/// meta#15656: a design signed as a JSON cell is stored with its inner
+/// document only; the tally's report, drawn with that document, is stamped,
+/// and refused once the stored template is edited.
+#[tokio::test]
+async fn an_init_report_drawn_with_a_design_signed_as_a_json_cell_is_stamped() {
+    use sequent_core::election_config::{manifest::template_sha256, package_templates};
+    use windmill::services::import::configuration_package_templates::apply;
+
+    let mut client = schema::pool().await.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let tenant = tenant(&tx, "required").await;
+    let event = Uuid::new_v4().to_string();
+    let reports = vec![ReportSetting {
+        report_type: ReportType::INITIALIZATION_REPORT.to_string(),
+        formats: vec![ReportFormat::Pdf],
+        copies: 1,
+        template: Some("studio-init".to_string()),
+        template_sha256: Some(template_sha256(STUDIO_CELL)),
+    }];
+    let (_, package) = admit_document(
+        &tx,
+        &tenant,
+        file_of(&signed_package_with_reports(5, reports)),
+    )
+    .await
+    .unwrap();
+    record(&tx, &tenant, &event, &package.expect("a verified package"))
+        .await
+        .unwrap();
+
+    let mut writer = csv::Writer::from_writer(vec![]);
+    writer.write_record(package_templates::COLUMNS).unwrap();
+    writer
+        .write_record([
+            "studio-init",
+            "",
+            "INITIALIZATION_REPORT",
+            "",
+            STUDIO_CELL,
+            "",
+        ])
+        .unwrap();
+    let templates = package_templates::read(&writer.into_inner().unwrap()).unwrap();
+    apply(&tx, &Uuid::parse_str(&tenant).unwrap(), &templates)
+        .await
+        .unwrap();
+    let document: String = tx
+        .query_one(
+            "SELECT template->>'document' FROM sequent_backend.template
+             WHERE tenant_id = $1 AND alias = 'studio-init'",
+            &[&Uuid::parse_str(&tenant).unwrap()],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert!(
+        !document.starts_with('{'),
+        "the row keeps the inner document"
+    );
+
+    let stamp = configuration_stamp(
+        &tx,
+        &tenant,
+        &event,
+        &ReportType::INITIALIZATION_REPORT,
+        &document,
+    )
+    .await
+    .unwrap()
+    .expect("the event's stamp");
+    assert_eq!(stamp.template_sha256, template_sha256(STUDIO_CELL));
+
+    tx.execute(
+        "UPDATE sequent_backend.template
+         SET template = jsonb_set(template, '{document}', '\"<h1>Edited</h1>\"')
+         WHERE tenant_id = $1 AND alias = 'studio-init'",
+        &[&Uuid::parse_str(&tenant).unwrap()],
+    )
+    .await
+    .unwrap();
+    for drawn in [document.as_str(), "<h1>Edited</h1>"] {
+        let refused = configuration_stamp(
+            &tx,
+            &tenant,
+            &event,
+            &ReportType::INITIALIZATION_REPORT,
+            drawn,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .contains("not the one the signed configuration approved"),
+            "{refused}"
+        );
+    }
+    tx.rollback().await.unwrap();
+}
+
 #[tokio::test]
 async fn an_event_without_a_package_has_no_stamp() {
     let mut client = schema::pool().await.get().await.unwrap();

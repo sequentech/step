@@ -396,4 +396,24 @@ mod tests {
         let unnamed = csv(&[["", "", "CREDENTIALS", "EMAIL", "{}", ""]]);
         assert!(read(&unnamed).unwrap_err().contains("no alias"));
     }
+
+    /// The signed cell is rebuilt byte for byte from the stored row, however
+    /// the row's keys come back (jsonb orders them by length) and whatever
+    /// the order of `pdf_options`' keys: `document`, `pdf_options`,
+    /// `system_template`, sorted all the way down, compact, numbers as
+    /// written (meta#15656).
+    #[test]
+    fn the_signed_cell_is_rebuilt_byte_for_byte_from_the_stored_row() {
+        let row: Value = serde_json::from_str(
+            r#"{"name":"Init","alias":"init","document":"<p>a</p>","pdf_options":{"scale":1,"landscape":false,"margin_top":0.4,"paper_width":8.27,"paper_height":11.69,"print_background":true},"selected_methods":{},"system_template":"<b>{{{content}}}</b>"}"#,
+        )
+        .unwrap();
+        let cells = signed_cells(&row);
+        assert_eq!(cells[0], "<p>a</p>");
+        assert!(cells.contains(
+            &r#"{"document":"<p>a</p>","pdf_options":{"landscape":false,"margin_top":0.4,"paper_height":11.69,"paper_width":8.27,"print_background":true,"scale":1},"system_template":"<b>{{{content}}}</b>"}"#
+                .to_string()
+        ));
+        assert!(signed_cells(&json!({"email": {}})).is_empty());
+    }
 }
