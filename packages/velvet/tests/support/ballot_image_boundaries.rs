@@ -369,6 +369,7 @@ fn file_image_pipe_with(
     config.report_options = Some(ReportOptions {
         max_items_per_report: Some(2),
         max_threads: Some(1),
+        ..Default::default()
     });
     pipe.pipe_inputs.stage.current_pipe = Some(PipeName::MCBallotImages);
     pipe.pipe_inputs.stage.pipeline = vec![PipeConfig {

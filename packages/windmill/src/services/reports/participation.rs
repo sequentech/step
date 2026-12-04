@@ -9,6 +9,7 @@ use super::report_variables::{
 };
 use super::template_renderer::*;
 use super::template_time::{election_presentation, event_presentation};
+use super::transmission_report::area_country;
 use crate::postgres::area::get_areas_by_election_id;
 use crate::postgres::election::{get_election_by_id, get_elections};
 use crate::postgres::election_event::get_election_event_by_id;
@@ -69,6 +70,42 @@ pub struct PostStatistics {
     pub turnout_percentage: f64,
     /// The totals of the Post's newest results; empty before its tally.
     pub contests: Vec<ContestTotals>,
+    /// The Post's figures per country, when the report asks for them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub countries: Vec<CountryStatistics>,
+}
+
+/// One country's figures within a Post on the Statistical Report.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct CountryStatistics {
+    pub country: String,
+    pub registered_voters: i64,
+    pub voted_voters: i64,
+    pub turnout_percentage: f64,
+}
+
+/// A Post's per-country figures from its areas' (country, registered,
+/// voted): areas of one country are added together, and the countries are
+/// ordered by name.
+pub fn country_breakdown(areas: Vec<(String, i64, i64)>) -> Result<Vec<CountryStatistics>> {
+    let mut totals: std::collections::BTreeMap<String, (i64, i64)> = Default::default();
+    for (country, registered, voted) in areas {
+        let entry = totals.entry(country).or_default();
+        entry.0 += registered;
+        entry.1 += voted;
+    }
+    totals
+        .into_iter()
+        .map(|(country, (registered_voters, voted_voters))| {
+            Ok(CountryStatistics {
+                country,
+                registered_voters,
+                voted_voters,
+                turnout_percentage: calc_voters_turnout(voted_voters, registered_voters)?
+                    .unwrap_or(0.0),
+            })
+        })
+        .collect()
 }
 
 /// A contest's totals in a Post's newest tally results.
@@ -103,6 +140,7 @@ impl PostStatistics {
             turnout_percentage: calc_voters_turnout(voted_voters, registered_voters)?
                 .unwrap_or(0.0),
             contests,
+            countries: vec![],
         })
     }
 }
@@ -256,6 +294,7 @@ impl ParticipationReportTemplate {
         keycloak_transaction: &Transaction<'_>,
         realm: &str,
         election: Option<&Election>,
+        by_country: bool,
     ) -> Result<Vec<PostStatistics>> {
         let tenant_id = &self.ids.tenant_id;
         let event_id = &self.ids.election_event_id;
@@ -277,13 +316,11 @@ impl ParticipationReportTemplate {
                 .get_alias(&language)
                 .unwrap_or_else(|| election.get_name(&language));
             let post = post_name(&extract_election_data(&election).await?.post, &title);
-            let areas: Vec<String> =
+            let election_areas =
                 get_areas_by_election_id(hasura_transaction, tenant_id, event_id, &election.id)
                     .await
-                    .context("Error reading the Post's areas")?
-                    .into_iter()
-                    .map(|area| area.id)
-                    .collect();
+                    .context("Error reading the Post's areas")?;
+            let areas: Vec<String> = election_areas.iter().map(|area| area.id.clone()).collect();
             // Keycloak names an election without an external ID by its ID.
             let authorization_alias = election
                 .external_id
@@ -311,13 +348,40 @@ impl ParticipationReportTemplate {
             let contests =
                 newest_contest_totals(hasura_transaction, tenant_id, event_id, &election.id)
                     .await?;
-            posts.push(PostStatistics::new(
+            let mut statistics = PostStatistics::new(
                 election.id.clone(),
                 post,
                 i64::try_from(registered)?,
                 voted,
                 contests,
-            )?);
+            )?;
+            if by_country {
+                // Each area's registered voters and the voters whose ballot
+                // in the area counts.
+                let mut rows = Vec::with_capacity(election_areas.len());
+                for area in &election_areas {
+                    let annotations = area.get_annotations_or_empty_values()?;
+                    let registered = count_keycloak_enabled_voters_of_areas(
+                        keycloak_transaction,
+                        realm,
+                        std::slice::from_ref(&area.id),
+                        &[],
+                        &authorization_alias,
+                    )
+                    .await?;
+                    let voted = store
+                        .participation(event_id, Some(election.id.as_str()), Some(area.id.as_str()))
+                        .await?
+                        .voters;
+                    rows.push((
+                        area_country(&annotations, area.name.as_deref()),
+                        i64::try_from(registered)?,
+                        voted,
+                    ));
+                }
+                statistics.countries = country_breakdown(rows)?;
+            }
+            posts.push(statistics);
         }
         posts.sort_by(|a, b| {
             a.post
@@ -436,6 +500,13 @@ impl TemplateRenderer for ParticipationReportTemplate {
             .as_ref()
             .and_then(|election| get_authorized_election_alias(election, &election_language));
 
+        let by_country = self
+            .user_tpl_and_extra_cfg_provider(hasura_transaction)
+            .await?
+            .1
+            .report_options
+            .by_country
+            .unwrap_or(false);
         let cast_vote_stats = self.get_cast_vote_stats(hasura_transaction).await?;
         let posts = self
             .get_post_statistics(
@@ -443,6 +514,7 @@ impl TemplateRenderer for ParticipationReportTemplate {
                 keycloak_transaction,
                 &realm,
                 election.as_ref(),
+                by_country,
             )
             .await?;
         let total_voters = self
@@ -578,5 +650,76 @@ mod tests {
         assert!(rendered.contains("PRESIDENT"));
         assert!(rendered.contains("Hong Kong PCG"));
         assert!(rendered.contains("No tally results yet."));
+    }
+
+    #[test]
+    fn a_posts_countries_add_their_areas_and_are_ordered_by_name() {
+        let countries = country_breakdown(vec![
+            ("Spain".into(), 10, 5),
+            ("Andorra".into(), 4, 1),
+            ("Spain".into(), 10, 0),
+            ("Empty".into(), 0, 0),
+        ])
+        .unwrap();
+        let rows: Vec<_> = countries
+            .iter()
+            .map(|c| {
+                (
+                    c.country.as_str(),
+                    c.registered_voters,
+                    c.voted_voters,
+                    c.turnout_percentage,
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("Andorra", 4, 1, 25.0),
+                ("Empty", 0, 0, 0.0),
+                ("Spain", 20, 5, 25.0)
+            ]
+        );
+    }
+
+    fn rendered(posts: Vec<PostStatistics>) -> String {
+        let template = include_str!(
+            "../../../../../.devcontainer/minio/public-assets/participation_report_user.hbs"
+        );
+        let mut data: Map<String, Value> = serde_json::from_str(include_str!(
+            "../../../../../.devcontainer/minio/public-assets/participation_report.json"
+        ))
+        .unwrap();
+        data["participation"]["posts"] = serde_json::to_value(posts).unwrap();
+        sequent_core::services::reports::render_template_text(template, data).unwrap()
+    }
+
+    #[test]
+    fn the_statistical_report_prints_a_posts_countries_only_when_asked() {
+        let post = PostStatistics::new(
+            "a".into(),
+            "Madrid PE".into(),
+            20,
+            6,
+            vec![contest("PRESIDENT", 6)],
+        )
+        .unwrap();
+        // Without the breakdown, the data and the report are as before.
+        let json = serde_json::to_value(&post).unwrap();
+        assert!(json.get("countries").is_none());
+        let plain = rendered(vec![post.clone()]);
+        assert!(!plain.contains("Turnout per country"), "{plain}");
+
+        let mut by_country = post;
+        by_country.countries =
+            country_breakdown(vec![("Spain".into(), 16, 5), ("Andorra".into(), 4, 1)]).unwrap();
+        let rendered = rendered(vec![by_country]);
+        assert!(
+            rendered.contains("Turnout per country: Madrid PE"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("Andorra"));
+        assert!(rendered.contains("Spain"));
+        assert!(rendered.contains("31.25"), "{rendered}");
     }
 }
