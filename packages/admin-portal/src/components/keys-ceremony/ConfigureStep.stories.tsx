@@ -213,6 +213,10 @@ const HIDE_TRUSTEES_CSS = ".keys-ceremony-trustees { display: none !important }"
 
 let boundary: ReturnType<typeof graphqlBoundary>
 let unexpectedReads: string[]
+/** While set by a play function, every read of the trustees fails. */
+let trusteesDown: boolean
+/** Set by a play function: the trustees later reads answer instead of the fixture. */
+let trusteesLater: typeof trustees | null
 let trusteeRead: ReturnType<typeof fn>
 let electionRead: ReturnType<typeof fn>
 let dataProvider: ReturnType<typeof testDataProvider>
@@ -247,6 +251,8 @@ const meta = {
     },
     beforeEach: ({args}) => {
         unexpectedReads = []
+        trusteesDown = false
+        trusteesLater = null
         trusteeRead = fn()
         electionRead = fn()
         let failures = args.trusteeFailures ?? 0
@@ -266,14 +272,16 @@ const meta = {
                 if (resource === "sequent_backend_trustee") {
                     trusteeRead(params)
                     if (args.trusteeDelayMs) await delay(args.trusteeDelayMs)
-                    if (failures > 0) {
-                        failures -= 1
+                    if (failures > 0 || trusteesDown) {
+                        failures = Math.max(0, failures - 1)
                         throw new Error("Trustees unavailable")
                     }
                     // Every read answers new records, as a refetch does.
-                    const list = (args.trusteeFixture ?? trustees).map((trustee) => ({
-                        ...trustee,
-                    }))
+                    const list = (trusteesLater ?? args.trusteeFixture ?? trustees).map(
+                        (trustee) => ({
+                            ...trustee,
+                        })
+                    )
                     return {data: list as unknown as RecordType[], total: list.length}
                 }
                 if (resource === "sequent_backend_election") {
@@ -451,7 +459,10 @@ async function refetchTrustees(canvasElement: HTMLElement) {
     const canvas = within(canvasElement)
     const answers = await settledAnswers(canvasElement, "sequent_backend_trustee", "getList")
     const reads = trusteeRead.mock.calls.length
-    await userEvent.click(canvas.getByRole("button", {name: "Story: refetch trustees"}))
+    // `hidden`: an open dialog hides the page from the accessibility tree.
+    await userEvent.click(
+        canvas.getByRole("button", {name: "Story: refetch trustees", hidden: true})
+    )
     await waitFor(() =>
         expect(canvas.getByTestId("query-sequent_backend_trustee-getList")).toHaveTextContent(
             `settled:${answers + 1}`
@@ -575,6 +586,12 @@ export const RaisedThresholdRequiresMoreTrustees: Story = {
         await expect(
             await canvas.findByText("You selected only 2 trustees, but you must select at least 3.")
         ).toBeVisible()
+        // Above the minimum, lowering the threshold is a way out too.
+        await expect(
+            canvas.getByText(
+                "Select at least 3 trustees, or lower the threshold, to create the Key Ceremony."
+            )
+        ).toBeVisible()
         expect(within(document.body).queryByRole("dialog")).not.toBeInTheDocument()
         assertNoRequests()
     },
@@ -668,9 +685,7 @@ export const HiddenPickerSelectsEveryTrustee: Story = {
         expect(canvasElement.querySelector(".keys-ceremony-trustees")).not.toBeVisible()
         expect(canvas.queryByRole("checkbox", {name: "Alice"})).not.toBeInTheDocument()
         expect(
-            canvas.queryByText(
-                "Select at least 2 trustees, or lower the threshold, to create the Key Ceremony."
-            )
+            canvas.queryByText("Select at least 2 trustees to create the Key Ceremony.")
         ).not.toBeInTheDocument()
 
         await chooseElection(canvasElement)
@@ -723,11 +738,11 @@ export const RefetchKeepsDeliberateSelection: Story = {
         await expectTrustees(canvasElement, ["Alice"])
         await refetchTrustees(canvasElement)
         await expectTrustees(canvasElement, ["Alice"])
+        // The threshold is already the minimum: only selecting more helps.
         await expect(
-            canvas.getByText(
-                "Select at least 2 trustees, or lower the threshold, to create the Key Ceremony."
-            )
+            canvas.getByText("Select at least 2 trustees to create the Key Ceremony.")
         ).toBeVisible()
+        expect(canvas.queryByText(/lower the threshold/)).not.toBeInTheDocument()
         await userEvent.click(canvas.getByRole("button", {name: "Create Key Ceremony"}))
         await expect(
             await canvas.findByText("You selected only 1 trustee, but you must select at least 2.")
@@ -867,6 +882,161 @@ export const TrusteesLoadFailure: Story = {
         await selectTrustees(canvasElement, ["Alice", "Bob", "Carol"])
         await userEvent.click(canvas.getByRole("button", {name: "Back"}))
         expect(args.goBack).toHaveBeenCalledTimes(1)
+        assertNoRequests()
+    },
+}
+
+const LOAD_ERROR = "The trustees could not be loaded: Trustees unavailable"
+const NOT_CURRENT =
+    "The trustees could not be refreshed, so the selection can't be checked. Retry loading the trustees before creating the Key Ceremony."
+/** Waits for a successful retry of the trustees to be rendered. */
+async function retryTrustees(canvasElement: HTMLElement) {
+    const canvas = within(canvasElement)
+    await userEvent.click(canvas.getByRole("button", {name: "Retry"}))
+    await waitFor(() => expect(canvas.queryByText(LOAD_ERROR)).not.toBeInTheDocument())
+}
+
+/**
+ * A refetch of the trustees fails after they were listed: the form and the
+ * user's exact choices stay, but neither submitting nor a confirmation opened
+ * before the failure sends anything until a retry succeeds.
+ */
+export const FailedRefetchBlocksCreation: Story = {
+    play: async ({canvasElement, args}) => {
+        const canvas = within(canvasElement)
+        const body = within(document.body)
+        await selectTrustees(canvasElement, ["Alice", "Carol"])
+
+        // Submitting is refused while the read is failed.
+        trusteesDown = true
+        await refetchTrustees(canvasElement)
+        await expect(await canvas.findByText(LOAD_ERROR)).toBeVisible()
+        await expect(canvas.getByRole("button", {name: "Retry"})).toBeVisible()
+        await expectTrustees(canvasElement, ["Alice", "Carol"])
+        await userEvent.click(canvas.getByRole("button", {name: "Create Key Ceremony"}))
+        await expect(await canvas.findByText(NOT_CURRENT)).toBeVisible()
+        expect(body.queryByRole("dialog")).not.toBeInTheDocument()
+        assertNoRequests()
+
+        // A successful retry lifts the block and keeps the exact choice.
+        trusteesDown = false
+        await retryTrustees(canvasElement)
+        expect(canvas.queryByText(NOT_CURRENT)).not.toBeInTheDocument()
+        await expectTrustees(canvasElement, ["Alice", "Carol"])
+
+        // A confirmation already open when a refetch fails says so, and is refused.
+        const dialog = await openConfirmation(canvasElement)
+        expect(dialog.queryByText(NOT_CURRENT)).not.toBeInTheDocument()
+        trusteesDown = true
+        await refetchTrustees(canvasElement)
+        await expect(await dialog.findByText(NOT_CURRENT)).toBeVisible()
+        await userEvent.click(dialog.getByRole("button", {name: "Yes, Create Key Ceremony"}))
+        await waitFor(() => expect(body.queryByRole("dialog")).not.toBeInTheDocument())
+        await expect(await canvas.findByText(NOT_CURRENT)).toBeVisible()
+        expect(args.openCeremonyStep).not.toHaveBeenCalled()
+        assertNoRequests()
+
+        // Once retried, the very same choice is created.
+        trusteesDown = false
+        await retryTrustees(canvasElement)
+        await expectTrustees(canvasElement, ["Alice", "Carol"])
+        expect(canvas.queryByText(NOT_CURRENT)).not.toBeInTheDocument()
+        const again = await openConfirmation(canvasElement)
+        expect(again.queryByText(NOT_CURRENT)).not.toBeInTheDocument()
+        await userEvent.click(again.getByRole("button", {name: "Yes, Create Key Ceremony"}))
+        await waitFor(() => expect(args.openCeremonyStep).toHaveBeenCalledTimes(1))
+        expect(boundary.calls).toEqual([
+            {
+                name: "CreateKeysCeremony",
+                variables: {
+                    electionEventId: EVENT_ID,
+                    threshold: 2,
+                    trusteeNames: ["Alice", "Carol"],
+                    electionId: null,
+                    name: "All Elections",
+                    isAutomaticCeremony: false,
+                },
+                headers: {"x-hasura-role": "admin-ceremony"},
+            },
+        ])
+        expect(unexpectedReads).toEqual([])
+    },
+}
+
+const CAROL_GONE =
+    "These selected trustees are no longer available: Carol. Remove them and choose the trustees again."
+/**
+ * A refetch no longer lists a selected trustee: the open confirmation is
+ * refused, the stale name is never sent, no other trustee is selected in its
+ * place, and the user removes it and chooses again.
+ */
+export const RemovedTrusteeRequiresReselection: Story = {
+    play: async ({canvasElement, args}) => {
+        const canvas = within(canvasElement)
+        const body = within(document.body)
+        await selectTrustees(canvasElement, ["Alice", "Carol"])
+        const dialog = await openConfirmation(canvasElement)
+        trusteesLater = trustees.filter(({name}) => name !== "Carol")
+        await refetchTrustees(canvasElement)
+        await expect(await dialog.findByText(CAROL_GONE)).toBeVisible()
+        await userEvent.click(dialog.getByRole("button", {name: "Yes, Create Key Ceremony"}))
+        await waitFor(() => expect(body.queryByRole("dialog")).not.toBeInTheDocument())
+        assertNoRequests()
+
+        // Nobody replaces Carol, and submitting is still refused.
+        expect(canvas.queryByRole("checkbox", {name: "Carol"})).not.toBeInTheDocument()
+        await expect(canvas.getByRole("checkbox", {name: "Alice"})).toBeChecked()
+        await expect(canvas.getByRole("checkbox", {name: "Bob"})).not.toBeChecked()
+        await expect(canvas.getByText("Trustees selected: 1 of 2")).toBeVisible()
+        expect(canvas.getAllByText(CAROL_GONE).length).toBeGreaterThan(0)
+        await userEvent.click(canvas.getByRole("button", {name: "Create Key Ceremony"}))
+        await delay(200)
+        expect(body.queryByRole("dialog")).not.toBeInTheDocument()
+        assertNoRequests()
+
+        // The user removes Carol, and must choose another trustee themselves.
+        await userEvent.click(canvas.getByRole("button", {name: "Remove unavailable trustees"}))
+        await waitFor(() => expect(canvas.queryAllByText(CAROL_GONE)).toEqual([]))
+        await expect(
+            canvas.getByText("Select at least 2 trustees to create the Key Ceremony.")
+        ).toBeVisible()
+        await expect(canvas.getByRole("checkbox", {name: "Bob"})).not.toBeChecked()
+        await userEvent.click(canvas.getByRole("checkbox", {name: "Bob"}))
+        const again = await openConfirmation(canvasElement)
+        await userEvent.click(again.getByRole("button", {name: "Yes, Create Key Ceremony"}))
+        await waitFor(() => expect(args.openCeremonyStep).toHaveBeenCalledTimes(1))
+        expect(boundary.calls).toHaveLength(1)
+        expect(boundary.calls[0].variables).toEqual({
+            electionEventId: EVENT_ID,
+            threshold: 2,
+            trusteeNames: ["Alice", "Bob"],
+            electionId: null,
+            name: "All Elections",
+            isAutomaticCeremony: false,
+        })
+        expect(unexpectedReads).toEqual([])
+    },
+}
+
+/**
+ * Fewer distinct trustees than any ceremony needs: the user is asked to add
+ * or fix trustees, never to lower the threshold below the minimum.
+ */
+export const TooFewEligibleTrustees: Story = {
+    args: {trusteeFixture: [trustees[0]]},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await expect(await canvas.findByText("Trustees selected: 1 of 1")).toBeVisible()
+        await expect(
+            canvas.getByText(
+                "A Key Ceremony needs at least 2 distinct trustees, and this tenant has 1. Add trustees or give each trustee a unique name, then retry."
+            )
+        ).toBeVisible()
+        await expect(canvas.getByRole("button", {name: "Retry"})).toBeVisible()
+        expect(canvas.queryByText(/lower the threshold/)).not.toBeInTheDocument()
+        await userEvent.click(canvas.getByRole("button", {name: "Create Key Ceremony"}))
+        await delay(200)
+        expect(within(document.body).queryByRole("dialog")).not.toBeInTheDocument()
         assertNoRequests()
     },
 }

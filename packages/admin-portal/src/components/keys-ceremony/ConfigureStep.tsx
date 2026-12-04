@@ -42,7 +42,7 @@ import {
 } from "react-admin"
 import ArrowForwardIosIcon from "@mui/icons-material/ArrowForwardIos"
 import ArrowBackIosIcon from "@mui/icons-material/ArrowBackIos"
-import {FieldValues, SubmitHandler, useWatch} from "react-hook-form"
+import {FieldValues, SubmitHandler, useFormContext, useWatch} from "react-hook-form"
 import {useMutation} from "@apollo/client"
 import {useTranslation} from "react-i18next"
 import {CREATE_KEYS_CEREMONY} from "@/queries/CreateKeysCeremony"
@@ -64,7 +64,15 @@ import {
     electionSearchText,
 } from "@/services/ElectionSearch"
 import {AuthContext} from "@/providers/AuthContextProvider"
-import {canChooseAllElections, defaultTrusteeNames, needsMoreTrustees} from "./configureStepRules"
+import {
+    MIN_THRESHOLD,
+    availableSelectedTrustees,
+    canChooseAllElections,
+    defaultTrusteeNames,
+    needsMoreTrustees,
+    trusteeShortfall,
+    unavailableTrustees,
+} from "./configureStepRules"
 
 const ITEM_HEIGHT = 48
 const ITEM_PADDING_TOP = 8
@@ -112,10 +120,24 @@ const enableElectionSearch = (filterValues?: {_or?: ElectionSearchQuery | null})
  * rendered outside `.keys-ceremony-trustees`, so it stays visible when a
  * tenant's custom CSS hides the trustees picker.
  */
-const TrusteeSelectionSummary: React.FC<{total: number}> = ({total}) => {
+const TrusteeSelectionSummary: React.FC<{available: string[]; retry: () => void}> = ({
+    available,
+    retry,
+}) => {
     const {t, i18n} = useTranslation()
+    const {setValue} = useFormContext()
     const [selected, threshold] = useWatch({name: ["trusteeNames", "threshold"]})
-    const count = Array.isArray(selected) ? selected.length : 0
+    const count = availableSelectedTrustees(selected, available).length
+    const unavailable = unavailableTrustees(selected, available)
+    const shortfall = trusteeShortfall(selected, threshold, available)
+    // Only the user's own choices are kept: unavailable trustees are dropped
+    // on request, and no other trustee is selected in their place.
+    const removeUnavailable = () =>
+        setValue(
+            "trusteeNames",
+            (selected as string[]).filter((name) => available.includes(name)),
+            {shouldDirty: true, shouldValidate: true}
+        )
     return (
         <Box
             className="keys-ceremony-trustee-summary"
@@ -124,15 +146,62 @@ const TrusteeSelectionSummary: React.FC<{total: number}> = ({total}) => {
             dir={i18n.dir(i18n.language)}
         >
             <Typography variant="body2">
-                {t(`${SELECTION_KEY}.selectedCount`, {selected: count, total})}
+                {t(`${SELECTION_KEY}.selectedCount`, {selected: count, total: available.length})}
             </Typography>
-            {needsMoreTrustees(selected, threshold) ? (
+            {unavailable.length > 0 ? (
+                <>
+                    <WizardStyles.ErrorMessage variant="body2">
+                        {t(`${SELECTION_KEY}.unavailable`, {names: unavailable.join(", ")})}
+                    </WizardStyles.ErrorMessage>
+                    <Button variant="outlined" onClick={removeUnavailable}>
+                        {t(`${SELECTION_KEY}.removeUnavailable`)}
+                    </Button>
+                </>
+            ) : null}
+            {shortfall === "addTrustees" ? (
+                <>
+                    <WizardStyles.ErrorMessage variant="body2">
+                        {t(`${SELECTION_KEY}.notEnoughTrustees`, {
+                            min: MIN_THRESHOLD,
+                            total: available.length,
+                        })}
+                    </WizardStyles.ErrorMessage>
+                    <Button variant="outlined" onClick={retry}>
+                        {t(`${SELECTION_KEY}.retry`)}
+                    </Button>
+                </>
+            ) : shortfall === "selectMore" ? (
+                <WizardStyles.ErrorMessage variant="body2">
+                    {t(`${SELECTION_KEY}.needMoreMinimum`, {threshold: Number(threshold)})}
+                </WizardStyles.ErrorMessage>
+            ) : shortfall === "selectMoreOrLowerThreshold" ? (
                 <WizardStyles.ErrorMessage variant="body2">
                     {t(`${SELECTION_KEY}.needMore`, {threshold: Number(threshold)})}
                 </WizardStyles.ErrorMessage>
             ) : null}
         </Box>
     )
+}
+
+/**
+ * Shown after an attempt to create the ceremony was refused because of the
+ * trustees: why the current selection still can't be used, if it can't. It
+ * goes away once the trustees are read again or the selection is fixed.
+ */
+const RefusedTrustees: React.FC<{
+    blockReason: (names: string[], threshold: unknown) => string | null
+}> = ({blockReason}) => {
+    const [selected, threshold] = useWatch({name: ["trusteeNames", "threshold"]})
+    const reason = blockReason(Array.isArray(selected) ? selected : [], threshold)
+    return reason ? (
+        <WizardStyles.ErrorMessage
+            variant="body2"
+            className="keys-error keys-trustees-refused"
+            role="alert"
+        >
+            {reason}
+        </WizardStyles.ErrorMessage>
+    ) : null
 }
 
 /** Why the trustees cannot be listed, with a retry. */
@@ -263,6 +332,39 @@ const ConfigureStepForEvent: React.FC<ConfigureStepProps> = ({
         [trusteeList]
     )
     const allTrusteeNames = useMemo(() => defaultTrusteeNames(trusteeList), [trusteeList])
+    // The trustees as last read are only trusted while that read stands: a
+    // failed refetch (also while it is retried) leaves the form and the user's
+    // choices in place, but nothing may be created from the stale list.
+    const trusteesCurrent = !!trusteeList && !trusteesError && !isTrusteesPlaceholder
+    // Whether an attempt to create the ceremony was refused because of the
+    // trustees. Why is worked out again from the form on every render, so the
+    // message goes away once the trustees are read again or the selection is fixed.
+    const [refused, setRefused] = useState(false)
+    /** Why a ceremony cannot be created for these trustees now, if it can't. */
+    const trusteesBlockReason = (names: string[], requiredThreshold: unknown): string | null => {
+        if (!trusteesCurrent) {
+            return t(`${SELECTION_KEY}.notCurrent`)
+        }
+        const unavailable = unavailableTrustees(names, allTrusteeNames)
+        if (unavailable.length > 0) {
+            return t(`${SELECTION_KEY}.unavailable`, {names: unavailable.join(", ")})
+        }
+        if (allTrusteeNames.length < MIN_THRESHOLD) {
+            return t(`${SELECTION_KEY}.notEnoughTrustees`, {
+                min: MIN_THRESHOLD,
+                total: allTrusteeNames.length,
+            })
+        }
+        const selected = availableSelectedTrustees(names, allTrusteeNames)
+        if (needsMoreTrustees(selected, requiredThreshold)) {
+            return t("keysGeneration.configureStep.errorMinTrustees", {
+                selected: selected.length,
+                threshold: Number(requiredThreshold),
+                count: selected.length,
+            })
+        }
+        return null
+    }
 
     // The first successful read of the trustees becomes the form's default
     // selection: every trustee. It is taken once, so a refetch or a re-render
@@ -417,6 +519,13 @@ const ConfigureStepForEvent: React.FC<ConfigureStepProps> = ({
         if (isLoading) {
             return
         }
+        // The dialog may have been opened before the trustees were refetched:
+        // what is confirmed is checked against the list as it stands now.
+        if (trusteesBlockReason(trusteeNames, threshold)) {
+            setRefused(true)
+            return
+        }
+        setRefused(false)
         setErrors(null)
         setIsLoading(true)
         let electionName = electionId
@@ -462,6 +571,11 @@ const ConfigureStepForEvent: React.FC<ConfigureStepProps> = ({
             setErrors(t("keysGeneration.configureStep.errorAllElectionsPermissionLabels"))
             return
         }
+        if (trusteesBlockReason(trusteeNames, threshold)) {
+            setRefused(true)
+            return
+        }
+        setRefused(false)
         setErrors(null)
         setThreshold(Number(threshold))
         setTrusteeNames(trusteeNames)
@@ -491,6 +605,10 @@ const ConfigureStepForEvent: React.FC<ConfigureStepProps> = ({
         value: string[],
         values: FieldValues
     ): ValidationErrorMessage | null => {
+        const unavailable = unavailableTrustees(value, allTrusteeNames)
+        if (unavailable.length > 0) {
+            return t(`${SELECTION_KEY}.unavailable`, {names: unavailable.join(", ")})
+        }
         const length = value && value ? value.length : 0
         const requiredTrustees = Number(values.threshold)
         if (length < requiredTrustees) {
@@ -506,6 +624,11 @@ const ConfigureStepForEvent: React.FC<ConfigureStepProps> = ({
 
     const validateTrusteeList = [trusteeListValidator]
     const validateThreshold = [thresholdValidator]
+
+    // An open confirmation tells, before it is accepted, that it will be refused.
+    const confirmationBlock = openConfirmationModal
+        ? trusteesBlockReason(trusteeNames, threshold)
+        : null
 
     const isElectionEventAutomatedCeremonyPolicy =
         electionEvent.presentation?.ceremonies_policy ===
@@ -623,7 +746,10 @@ const ConfigureStepForEvent: React.FC<ConfigureStepProps> = ({
                                 />
                             </Box>
                         ) : null}
-                        <TrusteeSelectionSummary total={allTrusteeNames.length} />
+                        <TrusteeSelectionSummary
+                            available={allTrusteeNames}
+                            retry={() => refetchTrustees()}
+                        />
                         <InputLabel dir={i18n.dir(i18n.language)}>
                             {t("electionScreen.common.title")}
                         </InputLabel>
@@ -660,6 +786,7 @@ const ConfigureStepForEvent: React.FC<ConfigureStepProps> = ({
                             />
                         </ReferenceInput>
 
+                        {refused ? <RefusedTrustees blockReason={trusteesBlockReason} /> : null}
                         {errors ? (
                             <WizardStyles.ErrorMessage variant="body2" className="keys-error">
                                 {errors}
@@ -692,6 +819,15 @@ const ConfigureStepForEvent: React.FC<ConfigureStepProps> = ({
                               "keysGeneration.configureStep.confirmdDialog.automaticCeremonyDescription"
                           )
                         : t("keysGeneration.configureStep.confirmdDialog.description")}
+                    {confirmationBlock ? (
+                        <WizardStyles.ErrorMessage
+                            variant="body2"
+                            className="keys-confirmation-blocked"
+                            role="alert"
+                        >
+                            {confirmationBlock}
+                        </WizardStyles.ErrorMessage>
+                    ) : null}
                 </Dialog>
             </WizardStyles.ContentBox>
         </>

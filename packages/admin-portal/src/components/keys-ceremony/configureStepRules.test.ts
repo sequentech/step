@@ -1,7 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-import {canChooseAllElections, defaultTrusteeNames, needsMoreTrustees} from "./configureStepRules"
+import {
+    availableSelectedTrustees,
+    canChooseAllElections,
+    defaultTrusteeNames,
+    needsMoreTrustees,
+    trusteeShortfall,
+    unavailableTrustees,
+} from "./configureStepRules"
 
 describe("canChooseAllElections", () => {
     it("is allowed for users without permission labels", () => {
@@ -56,5 +63,47 @@ describe("needsMoreTrustees", () => {
         expect(needsMoreTrustees([], "")).toBe(false)
         expect(needsMoreTrustees([], "1")).toBe(false)
         expect(needsMoreTrustees([], "2.5")).toBe(false)
+    })
+})
+
+describe("unavailableTrustees", () => {
+    it("lists the selected names the latest list no longer has", () => {
+        expect(unavailableTrustees(["Alice", "Carol"], ["Alice", "Bob"])).toEqual(["Carol"])
+        expect(unavailableTrustees(["Alice", "Bob"], ["Alice", "Bob"])).toEqual([])
+        expect(unavailableTrustees(undefined, ["Alice"])).toEqual([])
+    })
+})
+
+describe("availableSelectedTrustees", () => {
+    it("keeps only listed names, each once, and adds none", () => {
+        expect(availableSelectedTrustees(["Carol", "Alice", "Alice"], ["Alice", "Bob"])).toEqual([
+            "Alice",
+        ])
+        expect(availableSelectedTrustees(null, ["Alice", "Bob"])).toEqual([])
+    })
+})
+
+describe("trusteeShortfall", () => {
+    it("asks to add trustees when fewer than two distinct ones exist", () => {
+        expect(trusteeShortfall(["Alice"], 2, ["Alice"])).toBe("addTrustees")
+        expect(trusteeShortfall([], "3", [])).toBe("addTrustees")
+    })
+
+    it("does not suggest lowering a threshold that is already the minimum", () => {
+        expect(trusteeShortfall(["Alice"], "2", ["Alice", "Bob"])).toBe("selectMore")
+    })
+
+    it("suggests either way out above the minimum", () => {
+        expect(trusteeShortfall(["Alice", "Bob"], "3", ["Alice", "Bob", "Carol"])).toBe(
+            "selectMoreOrLowerThreshold"
+        )
+    })
+
+    it("does not count unavailable trustees", () => {
+        expect(trusteeShortfall(["Alice", "Carol"], 2, ["Alice", "Bob"])).toBe("selectMore")
+    })
+
+    it("is satisfied by enough available trustees", () => {
+        expect(trusteeShortfall(["Alice", "Bob"], 2, ["Alice", "Bob"])).toBeNull()
     })
 })

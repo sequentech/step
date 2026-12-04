@@ -3954,6 +3954,15 @@ const englishTranslation = {
                     loadError: "The trustees could not be loaded: {{error}}",
                     empty: "This tenant has no trustees. Add trustees, then retry.",
                     retry: "Retry",
+                    needMoreMinimum:
+                        "Select at least {{threshold}} trustees to create the Key Ceremony.",
+                    notEnoughTrustees:
+                        "A Key Ceremony needs at least {{min}} distinct trustees, and this tenant has {{total}}. Add trustees or give each trustee a unique name, then retry.",
+                    unavailable:
+                        "These selected trustees are no longer available: {{names}}. Remove them and choose the trustees again.",
+                    removeUnavailable: "Remove unavailable trustees",
+                    notCurrent:
+                        "The trustees could not be refreshed, so the selection can't be checked. Retry loading the trustees before creating the Key Ceremony.",
                 },
             },
             ceremonyStep: {
