@@ -4,7 +4,7 @@
 //! The built-in default ballot_images template (meta#15683): every contest
 //! page of every ballot gets a QR target the script finds, and the election
 //! name and area print.
-#![cfg(feature = "reports")]
+#![cfg(all(feature = "reports", feature = "default_features"))]
 
 use sequent_core::services::reports::render_template_text;
 use serde_json::{json, Map, Value};
