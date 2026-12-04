@@ -2630,6 +2630,7 @@ const frenchTranslation: TranslationType = {
                 "sign-close-voting": "Signer : clôturer le vote",
                 "sign-generate-election-returns": "Signer : générer les procès-verbaux électoraux",
                 "sign-generate-reports": "Signer : générer d'autres rapports électoraux",
+                "sign-generate-vvpat": "Signer : générer le VVPAT",
                 "sign-transmit-results": "Signer : transmettre les résultats",
                 "sign-approve-voter": "Signer : approuver une demande d’inscription",
                 "sign-authorize-manual-verification":
@@ -3742,6 +3743,7 @@ const frenchTranslation: TranslationType = {
                 "Téléchargez votre signature pour signer le paquet des Résultats Électoraux. Cette opération est optionnelle.",
             exportElectionArea: "Envoyer le paquet de transmission pour la zone '{{name}}'",
             generateReport: "Générer {{name}}",
+            downloadVvpat: "Télécharger VVPAT",
             templateTitle: "Modèle de Résultats",
             templateSubTitle: "Éventuellement écraser le modèle de résultats.",
             keysCeremonyTitle: "Cérémonie des Clés",
@@ -4387,6 +4389,7 @@ const frenchTranslation: TranslationType = {
                 INITIALIZATION_REPORT: "Rapport d'Initialisation",
                 ELECTORAL_RESULTS: "Résultats Électoraux",
                 BALLOT_IMAGES: "Images des Bulletins",
+                VVPAT: "VVPAT (trace papier vérifiée par l'électeur)",
                 BALLOT_RECEIPT: "Reçu de Vote",
                 ACTIVITY_LOGS: "Journaux d'Activité",
                 MANUAL_VERIFICATION: "Vérification Manuelle",
@@ -5753,6 +5756,15 @@ const frenchTranslation: TranslationType = {
                     description:
                         "Lancée par le dépouillement pour le Rapport d'Initialisation et dans Rapports pour le rapport de participation. Libère le rapport signé.",
                 },
+                "generate-vvpat": {
+                    label: "Générer le VVPAT",
+                    short: "VVPAT",
+                    permissionName: "générer le VVPAT",
+                    object: "VVPAT",
+                    appliesTo: "Chaque événement électoral",
+                    description:
+                        "Lancé depuis Résultats > Actions > Télécharger le VVPAT. Génère le VVPAT (un justificatif papier par bulletin) à télécharger.",
+                },
                 "transmit-results": {
                     label: "Transmettre les résultats",
                     short: "Transmission",
@@ -6302,6 +6314,7 @@ const frenchTranslation: TranslationType = {
                     "generate-election-returns":
                         "$t(signing.actions.generate-election-returns.label)",
                     "generate-reports": "$t(signing.actions.generate-reports.label)",
+                    "generate-vvpat": "$t(signing.actions.generate-vvpat.label)",
                     "transmit-results": "$t(signing.actions.transmit-results.label)",
                     "approve-voter": "$t(signing.actions.approve-voter.label)",
                     "authorize-manual-verification":

@@ -347,6 +347,13 @@ export const ExportElectionMenu: React.FC<ExportElectionMenuProps> = (props) => 
                                 electionId={electionId}
                                 tallySessionId={tallySessionId}
                             />
+                            <GenerateReport
+                                handleClose={handleClose}
+                                reportType={ETemplateType.VVPAT}
+                                electionEventId={electionEventId}
+                                electionId={electionId}
+                                tallySessionId={tallySessionId}
+                            />
                         </>
                     ) : null}
                     {tenantId &&

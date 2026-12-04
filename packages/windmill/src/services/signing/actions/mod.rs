@@ -39,6 +39,7 @@ pub mod reports;
 pub mod transmission;
 pub mod voter;
 pub mod voting;
+pub mod vvpat;
 
 use super::executors::{ExecutionOutcome, PostCommit, PostCommitTask, SigningExecutor};
 use super::guard::{effective_rule, effective_rule_in_mode, guard, GuardOutcome, GuardRequest};
@@ -74,7 +75,7 @@ use tracing::{error, instrument, warn};
 use uuid::Uuid;
 
 /// The actions this module runs.
-pub const ACTIONS: [SigningAction; 10] = [
+pub const ACTIONS: [SigningAction; 11] = [
     SigningAction::InitializeVoting,
     SigningAction::OpenVoting,
     SigningAction::CloseVoting,
@@ -85,6 +86,7 @@ pub const ACTIONS: [SigningAction; 10] = [
     SigningAction::GenerateElectionReturns,
     SigningAction::GenerateReports,
     SigningAction::PublishDesign,
+    SigningAction::GenerateVvpat,
 ];
 
 /// The code of a failure after a call outside the database.
@@ -262,7 +264,9 @@ pub fn release_task_name(title: &str) -> String {
 pub fn released_task_annotations(action: SigningAction, result: &Value) -> Option<Value> {
     if !matches!(
         action,
-        SigningAction::GenerateElectionReturns | SigningAction::GenerateReports
+        SigningAction::GenerateElectionReturns
+            | SigningAction::GenerateReports
+            | SigningAction::GenerateVvpat
     ) {
         return None;
     }
@@ -497,6 +501,7 @@ impl SignedActionEffects for ProductionEffects {
                     result => result,
                 }
             }
+            SigningAction::GenerateVvpat => vvpat::generate(hasura_transaction, request).await,
             other => Err(refuse(
                 "no-effect",
                 format!("{other} is not run by a signed action task"),

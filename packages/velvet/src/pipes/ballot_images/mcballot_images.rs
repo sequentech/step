@@ -45,6 +45,10 @@ mod boundary_tests;
 #[path = "../../../tests/support/comelec_ballot_images.rs"]
 mod comelec_tests;
 
+#[cfg(test)]
+#[path = "../../../tests/support/vvpat_ballot_images.rs"]
+mod vvpat_tests;
+
 pub const BALLOT_IMAGES_OUTPUT_FILE: &str = "ballots";
 
 pub struct MCBallotImages {

@@ -16,14 +16,17 @@ import pathlib
 import subprocess
 
 SOURCE_COMMIT = "5fe8a90822f940985052679d1351fe34edddf689"
+# The VVPAT default template (sequentech/meta#15669): the velvet ballot-images
+# pipe's second template, wrapped in the ballot images' system template.
+VVPAT_COMMIT = "a0dee4a899c83525cc9befc7d02dcc6f9bb9f9d1"
 ASSETS = ".devcontainer/minio/public-assets"
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent.parent
 
 
-def show(path):
+def show(path, commit=SOURCE_COMMIT):
     return subprocess.run(
-        ["git", "-C", str(ROOT), "show", f"{SOURCE_COMMIT}:{path}"],
+        ["git", "-C", str(ROOT), "show", f"{commit}:{path}"],
         check=True, capture_output=True, text=True,
     ).stdout
 
@@ -149,6 +152,143 @@ CONFIGURATION_SCHEMA = schema({
     "execution_annotations": {"type": "object"},
 })
 
+# VVPAT slips: velvet's ballot-images TemplateData, one record per ballot.
+# Synthetic: no voter, tracker or receipt data exists in this shape.
+def candidate(cid, name):
+    return {"id": cid, "name": name}
+
+
+def contest(cid, name, max_votes, candidates):
+    return {"id": cid, "name": name, "max_votes": max_votes, "min_votes": 0,
+            "candidates": [candidate(*c) for c in candidates]}
+
+
+PRESIDENT = contest("c-pres", "PRESIDENT", 1,
+                    [("p-1", "1. SAMPLE, ALEX"), ("p-2", "2. TESTING, BLAIR")])
+SENATOR = contest("c-sen", "SENATOR", 2,
+                  [("s-1", "1. FIXTURE, CASEY"), ("s-2", "2. DEMO, DANA"),
+                   ("s-3", "3. MOCK, EMERY")])
+
+
+def choices(c, selected_ids, signature):
+    return {
+        "contest": c,
+        "decoded_choices": [
+            {"choice": {"id": cand["id"], "selected": 0 if cand["id"] in selected_ids else -1,
+                        "write_in_text": ""},
+             "candidate": cand}
+            for cand in c["candidates"]
+        ],
+        "undervotes": c["max_votes"] - len(selected_ids), "overvotes": 0,
+        "is_undervote": len(selected_ids) < c["max_votes"], "is_overvote": False,
+        "digital_signature": signature, "sign_data": f"{c['id']}|{'+'.join(selected_ids) or '-'}",
+        "page_number": 1,
+    }
+
+
+def ballot(serial, marks, blank=False, invalid=False):
+    return {
+        "id": serial, "encoded_vote": "SYNTHETIC-" + serial, "is_invalid": invalid, "is_blank": blank,
+        "contest_choices": [choices(c, ids, ("9c" * 32)[: 16 + n])
+                            for n, (c, ids) in enumerate(marks)],
+    }
+
+
+def vvpat_ballots(prefix):
+    return [
+        ballot(f"{prefix}-0001", [(PRESIDENT, ["p-1"]), (SENATOR, ["s-1", "s-3"])]),
+        # NO VOTE in one contest.
+        ballot(f"{prefix}-0002", [(PRESIDENT, []), (SENATOR, ["s-2"])]),
+        ballot(f"{prefix}-0003", [(PRESIDENT, []), (SENATOR, [])], blank=True),
+        ballot(f"{prefix}-0004", [(PRESIDENT, ["p-1", "p-2"]), (SENATOR, [])], invalid=True),
+    ]
+
+
+def vvpat(election_name, area_name, country, prefix, precinct, post):
+    return {
+        "extra_data": {"title": "VVPAT", "file_qrcode_lib": "/assets/qrcode.min.js"},
+        "report_options": {"country": country},
+        "data": {
+            "election_name": election_name, "election_alias": election_name,
+            "area": area_name,
+            "election_annotations": {
+                "clustered_precint_id": precinct + "A", "pollcenter_code": "PP-" + precinct,
+                "geographical_region": "Example Region", "post": post,
+            },
+            "execution_annotations": {
+                **{k: v for k, v in ANNOTATIONS.items() if v is not None},
+                "app_version": "0.0.0-synthetic",
+                "software_version": "0.0.0-synthetic",
+                "app_hash": "be" * 20,
+                "configuration_revision": "7",
+                "report_hash": "ad" * 32,
+                "configuration_manifest_sha256": "6f" * 32,
+            },
+            "ballot_data": vvpat_ballots(prefix),
+        },
+    }
+
+
+VVPAT_CHOICE = O({"choice": O({"id": S, "selected": N, "write_in_text": S}),
+                  "candidate": O({"id": S, "name": S})})
+VVPAT_SCHEMA = schema({
+    "extra_data": O({"title": S, "file_qrcode_lib": S}),
+    "report_options": O({"country": {"type": ["string", "null"]}}),
+    "data": O({
+        "election_name": S, "election_alias": S, "area": S,
+        "election_annotations": O({"clustered_precint_id": S, "pollcenter_code": S,
+                                   "geographical_region": S, "post": S}),
+        "execution_annotations": O({"date_printed": S, "software_version": S, "app_version": S,
+                                    "app_hash": S, "configuration_revision": S,
+                                    "report_hash": S, "configuration_manifest_sha256": S}),
+        "ballot_data": A(O({
+            "id": S, "encoded_vote": S, "is_invalid": B, "is_blank": B,
+            "contest_choices": A(O({
+                "contest": O({"name": S, "max_votes": N}),
+                "decoded_choices": A(VVPAT_CHOICE),
+                "undervotes": N, "overvotes": N, "is_undervote": B, "is_overvote": B,
+                "digital_signature": S, "sign_data": S,
+            })),
+        })),
+    }),
+})
+
+# The slip variables the template may use (for Studio slip templates).
+VVPAT_VARIABLES = [
+    "extra_data.title", "extra_data.file_qrcode_lib", "report_options.country",
+    "data.election_name", "data.area",
+    "data.election_annotations.clustered_precint_id", "data.election_annotations.pollcenter_code",
+    "data.election_annotations.geographical_region", "data.election_annotations.post",
+    "data.execution_annotations.date_printed", "data.execution_annotations.software_version",
+    "data.execution_annotations.app_version", "data.execution_annotations.app_hash",
+    "data.execution_annotations.configuration_revision",
+    "data.execution_annotations.report_hash",
+    "data.execution_annotations.configuration_manifest_sha256",
+    "data.ballot_data[].id", "data.ballot_data[].encoded_vote",
+    "data.ballot_data[].is_invalid", "data.ballot_data[].is_blank",
+    "data.ballot_data[].contest_choices[].contest.name",
+    "data.ballot_data[].contest_choices[].contest.max_votes",
+    "data.ballot_data[].contest_choices[].undervotes",
+    "data.ballot_data[].contest_choices[].overvotes",
+    "data.ballot_data[].contest_choices[].decoded_choices[].choice.selected",
+    "data.ballot_data[].contest_choices[].decoded_choices[].candidate.name",
+    "data.ballot_data[].contest_choices[].is_undervote",
+    "data.ballot_data[].contest_choices[].is_overvote",
+    "data.ballot_data[].contest_choices[].digital_signature",
+    "data.ballot_data[].contest_choices[].sign_data",
+]
+
+VVPAT_PATHS = {
+    "user": "packages/velvet/src/resources/vvpat_user.hbs",
+    "system": f"{ASSETS}/ballot_images_system.hbs",
+    "extraConfig": f"{ASSETS}/ballot_images_extra_config.json",
+}
+# Condensed A4, six slips a page: velvet's default_vvpat_pdf_options.
+VVPAT_PDF = {"paper_width": 8.27, "paper_height": 11.69, "margin_top": 0.6,
+             "margin_bottom": 0.6, "margin_left": 0.5, "margin_right": 0.5,
+             "display_header_footer": True, "print_background": True, "scale": 1,
+             "landscape": False, "prefer_css_page_size": False}
+
 FAMILIES = [
     ("enrollment_status", "Enrollment status list (OVCS)",
      "Enrollment Status List of overseas voter applications, for one Post or All Posts, "
@@ -162,6 +302,17 @@ FAMILIES = [
      "every package file with its SHA-256. RFP: Annex A D.1 3.3; TOR 2.5.2.1.",
      CONFIGURATION_SCHEMA,
      [("Revision 7", configuration(7, True)), ("First revision", configuration(1, False))]),
+    ("vvpat", "VVPAT slips (OVCS)",
+     "Voter Verified Paper Audit Trail: the second type of ballot images, one slip per ballot "
+     "in ballot order with each contest's voted choices, NO VOTE or ABSTENTION, a QR and the "
+     "ballot images' digital signature as security markings, and no tracker or voter linkage. "
+     "Per Post, All Posts (no election) or per country (report_options.country). "
+     "RFP: Annex A D.5 5.2; TOR 6.6.2.",
+     VVPAT_SCHEMA,
+     [("One Post", vvpat("Example Post A", "Region North", None, "PA-RN", "APTH0001", "Example Post A")),
+      ("All Posts", vvpat("All Posts", "All areas", None, "ALL", "-", "All Posts")),
+      ("Per country", vvpat("Example Post B", "Region East", "Example Country", "PB-RE",
+                            "APTH0002", "Example Post B"))]),
 ]
 
 
@@ -170,22 +321,31 @@ def main():
     shared = next(r for r in v1["reports"] if r["id"] == "manual_verification")
     reports = []
     for report_id, label, description, data_schema, scenarios in FAMILIES:
-        paths = {
+        commit = VVPAT_COMMIT if report_id == "vvpat" else SOURCE_COMMIT
+        paths = VVPAT_PATHS if report_id == "vvpat" else {
             "user": f"{ASSETS}/{report_id}_user.hbs",
             "system": f"{ASSETS}/{report_id}_system.hbs",
             "data": f"{ASSETS}/{report_id}.json",
             "extraConfig": f"{ASSETS}/{report_id}_extra_config.json",
         }
-        source, wrapper, sample = show(paths["user"]), show(paths["system"]), show(paths["data"])
-        extra = json.loads(show(paths["extraConfig"]))
+        source, wrapper = show(paths["user"], commit), show(paths["system"], commit)
+        source_sha = sha(source)
+        # VVPAT has no step sample file: its scenarios are the samples.
+        sample = show(paths["data"], commit) if "data" in paths else json.dumps(scenarios[0][1])
+        extra = json.loads(show(paths["extraConfig"], commit))
+        if report_id == "vvpat":
+            extra["pdf_options"] = {**extra["pdf_options"], **VVPAT_PDF}
+            for channel in ("email_config",):
+                extra["communication_templates"][channel]["subject"] = "Sequent Online Voting - VVPAT"
         reports.append({
             "id": report_id, "label": label, "description": description,
-            "baseName": report_id, "release": "ovcs", "sourceCommit": SOURCE_COMMIT,
+            "baseName": report_id, "release": "ovcs", "sourceCommit": commit,
             "exportTarget": "database", "templateType": report_id.upper(),
             "sourcePaths": paths,
-            "sourceSha256": sha(source), "wrapperSha256": sha(wrapper), "sampleSha256": sha(sample),
+            "sourceSha256": source_sha, "wrapperSha256": sha(wrapper), "sampleSha256": sha(sample),
             "sourceExact": True, "wrapperExact": True, "sampleExact": False,
-            "compatibilityNotes": ["Synthetic Studio scenarios replace the step sample data."],
+            "compatibilityNotes": ["Synthetic Studio scenarios replace the step sample data."]
+            + (["Variables: " + ", ".join(VVPAT_VARIABLES)] if report_id == "vvpat" else []),
             "source": source, "wrapper": wrapper,
             "systemData": shared["systemData"], "communicationData": shared["communicationData"],
             "previewAssets": shared["previewAssets"],

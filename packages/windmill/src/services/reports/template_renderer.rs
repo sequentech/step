@@ -149,7 +149,7 @@ pub enum GenerateReportMode {
     REAL,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ReportOrigins {
     pub tenant_id: String,
     pub election_event_id: String,

@@ -260,6 +260,7 @@ export enum IPermissions {
     SIGN_CLOSE_VOTING = "sign-close-voting",
     SIGN_GENERATE_ELECTION_RETURNS = "sign-generate-election-returns",
     SIGN_GENERATE_REPORTS = "sign-generate-reports",
+    SIGN_GENERATE_VVPAT = "sign-generate-vvpat",
     SIGN_TRANSMIT_RESULTS = "sign-transmit-results",
     SIGN_APPROVE_VOTER = "sign-approve-voter",
     SIGN_AUTHORIZE_MANUAL_VERIFICATION = "sign-authorize-manual-verification",

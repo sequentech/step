@@ -2620,6 +2620,7 @@ const catalanTranslation: TranslationType = {
                 "sign-close-voting": "Signar: tancar la votació",
                 "sign-generate-election-returns": "Signar: generar actes electorals",
                 "sign-generate-reports": "Signar: generar altres informes electorals",
+                "sign-generate-vvpat": "Signar: generar el VVPAT",
                 "sign-transmit-results": "Signar: transmetre resultats",
                 "sign-approve-voter": "Signar: aprovar una sol·licitud d’inscripció",
                 "sign-authorize-manual-verification":
@@ -3725,6 +3726,7 @@ const catalanTranslation: TranslationType = {
                 "Carrega la teva signatura per signar el paquet de Resultats Electorals. Aquesta operació és opcional.",
             exportElectionArea: "Envia paquet de transmissió per a l'àrea '{{name}}'",
             generateReport: "Genera {{name}}",
+            downloadVvpat: "Descarrega VVPAT",
             templateTitle: "Plantilla de Resultats",
             initializationTitle: "Eleccions per a l'informe d'inicialització",
             templateSubTitle: "Opcionalment sobreescriure la plantilla de resultats.",
@@ -4366,6 +4368,7 @@ const catalanTranslation: TranslationType = {
                 INITIALIZATION_REPORT: "Informe d'Inicialització",
                 ELECTORAL_RESULTS: "Resultats Electorals",
                 BALLOT_IMAGES: "Imatges de Butlleta",
+                VVPAT: "VVPAT (rastre d'auditoria en paper)",
                 BALLOT_RECEIPT: "Rebut de Vot",
                 ACTIVITY_LOGS: "Registres d'Activitats",
                 MANUAL_VERIFICATION: "Verificació Manual",
@@ -5718,6 +5721,15 @@ const catalanTranslation: TranslationType = {
                     description:
                         "L'inicia el recompte per a l'Informe d'Inicialització i Informes per a l'informe de participació. Allibera l'informe signat.",
                 },
+                "generate-vvpat": {
+                    label: "Generar el VVPAT",
+                    short: "VVPAT",
+                    permissionName: "generar el VVPAT",
+                    object: "VVPAT",
+                    appliesTo: "Cada esdeveniment electoral",
+                    description:
+                        "S'inicia a Resultats > Accions > Descarregar VVPAT. Genera el VVPAT (un comprovant en paper per papereta) per descarregar-lo.",
+                },
                 "transmit-results": {
                     label: "Transmetre resultats",
                     short: "Transmissió",
@@ -6263,6 +6275,7 @@ const catalanTranslation: TranslationType = {
                     "generate-election-returns":
                         "$t(signing.actions.generate-election-returns.label)",
                     "generate-reports": "$t(signing.actions.generate-reports.label)",
+                    "generate-vvpat": "$t(signing.actions.generate-vvpat.label)",
                     "transmit-results": "$t(signing.actions.transmit-results.label)",
                     "approve-voter": "$t(signing.actions.approve-voter.label)",
                     "authorize-manual-verification":

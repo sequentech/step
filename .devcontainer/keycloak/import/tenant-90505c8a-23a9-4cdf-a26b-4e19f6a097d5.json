@@ -2319,6 +2319,15 @@
         "attributes": {}
       },
       {
+        "id": "590bb915-cefa-46ed-8003-5bab3330255c",
+        "name": "sign-generate-vvpat",
+        "description": "Sign: generate the VVPAT",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "9c67adb8-ae12-43ad-a3f4-2bc275fc888a",
+        "attributes": {}
+      },
+      {
         "id": "92ae7717-e221-4563-a8db-d271002ad4ce",
         "name": "sign-transmit-results",
         "description": "Sign: transmit results",
@@ -3084,6 +3093,7 @@
         "sign-close-voting",
         "sign-generate-election-returns",
         "sign-generate-reports",
+        "sign-generate-vvpat",
         "sign-transmit-results",
         "sign-approve-voter",
         "sign-authorize-manual-verification",

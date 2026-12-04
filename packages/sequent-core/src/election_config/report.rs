@@ -143,7 +143,7 @@ pub fn parse_output_formats(
 
 impl ReportType {
     /// Every report type, in the order a screen lists them.
-    pub const ALL: [ReportType; 12] = [
+    pub const ALL: [ReportType; 13] = [
         ReportType::ELECTORAL_RESULTS,
         ReportType::PARTICIPATION_REPORT,
         ReportType::ACTIVITY_LOGS,
@@ -156,6 +156,7 @@ impl ReportType {
         ReportType::OV_WHO_VOTED,
         ReportType::ENROLLMENT_STATUS,
         ReportType::CONFIGURATION_REPORT,
+        ReportType::VVPAT,
     ];
 
     /// The formats a report of this type can be generated in, the first
@@ -178,6 +179,7 @@ impl ReportType {
             }
             ReportType::INITIALIZATION_REPORT
             | ReportType::BALLOT_IMAGES
+            | ReportType::VVPAT
             | ReportType::BALLOT_RECEIPT
             | ReportType::MANUAL_VERIFICATION
             | ReportType::PARTICIPATION_REPORT
@@ -285,6 +287,10 @@ pub enum ReportType {
     INITIALIZATION_REPORT,
     ELECTORAL_RESULTS,
     BALLOT_IMAGES,
+    /// Voter Verified Paper Audit Trail: the second type of ballot images,
+    /// the same pipe with its own template, one slip per ballot
+    /// (meta#15669). Last in `ALL`, so earlier positions keep their place.
+    VVPAT,
     BALLOT_RECEIPT,
     ACTIVITY_LOGS,
     MANUAL_VERIFICATION,
@@ -613,6 +619,7 @@ mod tests {
             "OV_WHO_VOTED",
             "ENROLLMENT_STATUS",
             "CONFIGURATION_REPORT",
+            "VVPAT",
         ] {
             let parsed = ReportType::from_str(name)
                 .unwrap_or_else(|_| panic!("{name} should be a ReportType"));

@@ -36,6 +36,9 @@ const signingCompletionActions = {
     [SigningAction.GenerateReports]: (data: ISigningPanelData) => (
         <ReportCompletionActions data={data} />
     ),
+    [SigningAction.GenerateVvpat]: (data: ISigningPanelData) => (
+        <ReportCompletionActions data={data} />
+    ),
 }
 
 const SequentSidebar = (props: any) => {

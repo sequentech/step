@@ -750,6 +750,1870 @@
    "translations": {
     "en": {}
    }
+  },
+  {
+   "id": "vvpat",
+   "label": "VVPAT slips (OVCS)",
+   "description": "Voter Verified Paper Audit Trail: the second type of ballot images, one slip per ballot in ballot order with each contest's voted choices, NO VOTE or ABSTENTION, a QR and the ballot images' digital signature as security markings, and no tracker or voter linkage. Per Post, All Posts (no election) or per country (report_options.country). RFP: Annex A D.5 5.2; TOR 6.6.2.",
+   "baseName": "vvpat",
+   "release": "ovcs",
+   "sourceCommit": "a0dee4a899c83525cc9befc7d02dcc6f9bb9f9d1",
+   "exportTarget": "database",
+   "templateType": "VVPAT",
+   "sourcePaths": {
+    "user": "packages/velvet/src/resources/vvpat_user.hbs",
+    "system": ".devcontainer/minio/public-assets/ballot_images_system.hbs",
+    "extraConfig": ".devcontainer/minio/public-assets/ballot_images_extra_config.json"
+   },
+   "sourceSha256": "3bd8e749b1597d7c69fc325dc7f1fb456cba9a15bd5f3f1b336375029f752ea6",
+   "wrapperSha256": "8e2f04bb76e47b727bfa2adb11f8d7bcdfd993cfa57be8ceebb45620247759fe",
+   "sampleSha256": "f7c08ea98c892d162de885f459dfa1d68e50e893fc417342f976366f4da5188a",
+   "sourceExact": true,
+   "wrapperExact": true,
+   "sampleExact": false,
+   "compatibilityNotes": [
+    "Synthetic Studio scenarios replace the step sample data.",
+    "Variables: extra_data.title, extra_data.file_qrcode_lib, report_options.country, data.election_name, data.area, data.election_annotations.clustered_precint_id, data.election_annotations.pollcenter_code, data.election_annotations.geographical_region, data.election_annotations.post, data.execution_annotations.date_printed, data.execution_annotations.software_version, data.execution_annotations.app_version, data.execution_annotations.app_hash, data.execution_annotations.configuration_revision, data.execution_annotations.report_hash, data.execution_annotations.configuration_manifest_sha256, data.ballot_data[].id, data.ballot_data[].encoded_vote, data.ballot_data[].is_invalid, data.ballot_data[].is_blank, data.ballot_data[].contest_choices[].contest.name, data.ballot_data[].contest_choices[].contest.max_votes, data.ballot_data[].contest_choices[].undervotes, data.ballot_data[].contest_choices[].overvotes, data.ballot_data[].contest_choices[].decoded_choices[].choice.selected, data.ballot_data[].contest_choices[].decoded_choices[].candidate.name, data.ballot_data[].contest_choices[].is_undervote, data.ballot_data[].contest_choices[].is_overvote, data.ballot_data[].contest_choices[].digital_signature, data.ballot_data[].contest_choices[].sign_data"
+   ],
+   "source": "{{!--\n SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>\n\nSPDX-License-Identifier: AGPL-3.0-only\n--}}\n{{!-- Voter Verified Paper Audit Trail (sequentech/meta#15669, Annex A D.5\n5.2 / TOR 6.6.2), on A4 like the other reports: several compact slips per\npage, one slip per ballot, in ballot order, with the voted choices in the\nballot images' contest order, NO VOTE / ABSTENTION where applicable, a QR of\nthe choices and the ballot images' per-contest digital signatures as\nsecurity markings. No tracker and nothing that links a voter. --}}\n<style>\n  @page { size: A4; }\n  .vvpat-header { font-family: Arial, Helvetica, sans-serif; font-size: 8pt; display: flex; justify-content: space-between; border-bottom: 1px solid #000; margin-bottom: 2mm; padding-bottom: 1mm; }\n  .vvpat-sheet { display: grid; grid-template-columns: repeat(2, 1fr); grid-auto-rows: 80mm; gap: 2mm; }\n  .vvpat-record {\n    box-sizing: border-box;\n    overflow: hidden;\n    border: 1px dashed #000;\n    padding: 1.5mm 2mm;\n    font-family: \"Courier New\", Courier, monospace;\n    font-size: 6.5pt;\n    line-height: 1.15;\n    break-inside: avoid;\n    page-break-inside: avoid;\n  }\n  .vvpat-record:nth-child(6n) { break-after: page; page-break-after: always; }\n  .vvpat-record h1 { font-size: 7pt; text-align: center; margin: 0 0 1mm 0; }\n  .vvpat-meta { border-bottom: 1px dashed #000; padding-bottom: 0.5mm; margin-bottom: 0.5mm; }\n  .vvpat-body { display: flex; gap: 2mm; }\n  .vvpat-choices { flex: 1; }\n  .vvpat-contest { margin: 0.5mm 0; }\n  .vvpat-contest-name { font-weight: bold; text-transform: uppercase; }\n  .vvpat-choice { padding-left: 2mm; }\n  .vvpat-qr { width: 26mm; height: 26mm; flex: none; }\n  .vvpat-qr img, .vvpat-qr canvas { width: 26mm !important; height: 26mm !important; }\n  .vvpat-security { font-size: 4.5pt; word-break: break-all; border-top: 1px dashed #000; padding-top: 0.5mm; margin-top: 0.5mm; }\n</style>\n{{#with data}}\n<div class=\"vvpat-header\">\n  <span>{{sanitize_html (expr election_name)}} &middot; Area: {{sanitize_html (expr area)}}{{#if election_annotations.geographical_region}} &middot; {{sanitize_html (expr election_annotations.geographical_region)}}{{/if}}{{#if election_annotations.post}} &middot; {{sanitize_html (expr election_annotations.post)}}{{/if}}</span>\n  <span>VVPAT &middot; {{datetime from_rfc3339=execution_annotations.date_printed output_format=\"%B %d, %Y %H:%M\" with_timezone=\"Asia/Manila\"}}</span>\n</div>\n<div class=\"vvpat-sheet\">\n{{#each ballot_data}}\n<div class=\"vvpat-record\" data-ballot-id=\"{{id}}\">\n  <h1>VOTER VERIFIED PAPER AUDIT TRAIL</h1>\n  <div class=\"vvpat-meta\">\n    {{#if ../election_annotations.clustered_precint_id}}<div>Clustered Precinct ID: {{sanitize_html (expr ../election_annotations.clustered_precint_id)}}</div>{{/if}}\n    {{#if ../election_annotations.pollcenter_code}}<div>Polling Place Code: {{sanitize_html (expr ../election_annotations.pollcenter_code)}}</div>{{/if}}\n    <div>Slip: {{id}}</div>\n  </div>\n  <div class=\"vvpat-body\">\n    <div class=\"vvpat-choices\">\n    {{#if is_invalid}}\n    {{!-- Wording choice, as Studio's: COMELEC may change it here. --}}\n    <div class=\"vvpat-contest\"><strong>NULL BALLOT</strong></div>\n    {{else}}{{#if is_blank}}\n    <div class=\"vvpat-contest\"><strong>ABSTENTION</strong></div>\n    {{else}}\n    {{#each contest_choices}}\n    <div class=\"vvpat-contest\">\n      <div class=\"vvpat-contest-name\">{{contest.name}}</div>\n      {{#if (gte undervotes contest.max_votes)}}\n      <div class=\"vvpat-choice\">NO VOTE</div>\n      {{else}}\n      {{#each decoded_choices}}\n      {{#if (gte this.choice.selected 0)}}\n      <div class=\"vvpat-choice\">&#10003; {{this.candidate.name}}</div>\n      {{/if}}\n      {{/each}}\n      {{#if overvotes}}<div class=\"vvpat-choice\">OVERVOTE</div>{{/if}}\n      {{/if}}\n    </div>\n    {{/each}}\n    {{/if}}{{/if}}\n    </div>\n    <div class=\"vvpat-qr qrcode\" id=\"vvpat-qrcode-{{@index}}\" data-qr=\"{{encoded_vote}}\"></div>\n  </div>\n  <div class=\"vvpat-security\">\n    {{#each contest_choices}}{{#if digital_signature}}<div>SIG {{@index}}: {{digital_signature}}</div>{{/if}}{{/each}}\n    {{#if ../execution_annotations.report_hash}}<div>Report hash: {{sanitize_html (expr ../execution_annotations.report_hash)}}</div>{{/if}}\n    {{#if ../execution_annotations.configuration_revision}}<div>Config revision {{sanitize_html ../execution_annotations.configuration_revision}}, SHA-256 {{sanitize_html ../execution_annotations.configuration_manifest_sha256}}</div>{{/if}}\n    {{#if ../execution_annotations.app_hash}}<div>System hash: {{sanitize_html (expr ../execution_annotations.app_hash)}}</div>{{/if}}\n    <div>Version {{#if ../execution_annotations.software_version}}{{sanitize_html (expr ../execution_annotations.software_version)}}{{else}}{{sanitize_html (expr ../execution_annotations.app_version)}}{{/if}}</div>\n  </div>\n</div>\n{{/each}}\n</div>\n{{/with}}\n<script>\n  window.addEventListener(\"load\", function () {\n    document.querySelectorAll(\".vvpat-record .qrcode\").forEach(function (div) {\n      if (typeof QRCode === \"undefined\") return;\n      // 26 mm: legible by a phone or a handheld scanner.\n      new QRCode(div, {\n        text: div.getAttribute(\"data-qr\") || \"\",\n        width: 98,\n        height: 98,\n        colorDark: \"#000000\",\n        colorLight: \"#ffffff\",\n        correctLevel: QRCode.CorrectLevel.M,\n      });\n    });\n  });\n</script>\n",
+   "wrapper": "{{!--\n SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>\n    SPDX-License-Identifier: AGPL-3.0-only\n    --}}\n    <html lang=\"en-US\">\n\n    <head>\n        <meta charset=\"utf-8\" />\n        <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\" />\n        <title>SEQUENT ONLINE VOTING</title>\n        <script>\n            const fileQrCodeLibUrl = \"{{file_qrcode_lib}}\";\n        </script>\n        <script class=\"qr-code-lib\" src=\"{{file_qrcode_lib}}\"></script>\n        <style>\n            body,\n            .content {\n                margin: 0;\n            }\n\n            .ballot {\n                display: flex;\n                justify-content: center;\n                align-items: flex-start;\n                overflow: hidden;\n                box-sizing: border-box;\n            }\n\n            .inner-ballot {\n                border: 16px solid transparent;\n                border-image: url('{{file_qrcode_lib}}/../ballot-background.jpg');\n\n                /* width: 8 Container width */\n\n                border-image-slice: 25 fill;\n                /*Adjust slice values for your design*/\n                /* border-image-width: 6%; */\n                /* border-image-repeat: stretch; Stretches border */\n\n                /* transform-origin: top left; */\n                /* transform: scale(0.8); */\n                height: 100%;\n                /* height:max-content; */\n                page-break-inside: avoid;\n                padding: 20px;\n                width: 900px;\n            }\n\n            .ballot-data {\n                height: 29in;\n                display: flex;\n                flex-direction: column;\n                width: 900px;\n                transform: scale(0.94);\n            }\n\n            @media print {\n\n                html,\n                body,\n                .content {\n                    height: 100%;\n                }\n\n                .ballot {\n                    height: 100%;\n                    width: 900px;\n                    overflow-y: hidden;\n                }\n\n                .summary-page {\n                    height: 100%;\n                    width: 900px;\n                    overflow-y: hidden;\n                    text-align: center;\n                }\n\n                .inner-ballot {\n                    page-break-before: avoid;\n                    page-break-after: avoid;\n                    width: 900px;\n                    transform-origin: top center;\n                    transform: scale(0.47);\n                }\n            }\n\n            .header {\n                display: flex;\n                justify-content: space-between;\n                font-size: 12px;\n                position: relative;\n                height: 295px;\n            }\n\n            .header .left {\n                text-align: left;\n                flex: 1;\n                display: flex;\n                flex-direction: column;\n                align-items: flex-start;\n                justify-content: space-between;\n                height: 300px;\n            }\n\n            .image-url {\n                width: 100px;\n            }\n\n            .header .center {\n                text-align: center;\n                flex: 1;\n            }\n\n            .header .right {\n                position: absolute;\n                top: 0;\n                right: 0;\n                text-align: right;\n                display: flex;\n                flex-direction: column;\n                align-items: flex-end;\n                justify-content: space-between;\n                gap: 35px;\n            }\n\n            .header h2 {\n                font-size: 16px;\n                margin: 20px 0 0 0;\n            }\n\n            .header p {\n                margin: 2px 0;\n                font-size: 12px;\n            }\n\n            .header ol {\n                margin: 0;\n                font-size: 14px;\n                padding-inline-start: 18px;\n                display: flex;\n                flex-direction: column;\n                gap: 4px;\n            }\n\n            .header .instructions-header {\n                font-size: 16px;\n            }\n\n            .header .election-name {\n                font-weight: bold;\n                text-transform: uppercase;\n            }\n\n            .header .qr-code {\n                flex: 1\n            }\n\n            .header .qr-code img {\n                width: 165px;\n            }\n\n            .header img {\n                width: 240px;\n            }\n\n            .election-info {\n                font-size: 18px !important;\n            }\n\n            .instruction {\n                display: flex;\n                align-items: center;\n            }\n\n\n            .header .signature {\n                display: block;\n                float: right;\n                border: 1px solid black;\n                text-align: center;\n                vertical-align: bottom;\n                width: 250px;\n                height: 50px;\n                margin-top: 10px;\n                display: flex;\n                align-items: end;\n                justify-content: center;\n            }\n\n            .ballot-content {\n                margin-top: 20px;\n                font-size: 10px;\n                flex: 1;\n            }\n\n            .section {}\n\n            .section-title {\n                border: 1px solid black;\n                background-color: #007bff;\n                color: white;\n                padding: 10px;\n                text-align: center;\n            }\n\n            .section-title.green {\n                background-color: #d1e3d1;\n                color: black\n            }\n\n            .section-title.blue {\n                background-color: #007bff;\n            }\n\n            .candidates {\n                display: block;\n                columns: 4;\n                column-count: 4;\n                -webkit-column-count: 4;\n                -moz-column-count: 4;\n                column-gap: 0;\n                width: 100%;\n            }\n\n            .candidate {\n                border: 1px solid black;\n                box-sizing: border-box;\n                width: 100%;\n                padding: 2px;\n                height: 32px;\n                display: inline-block;\n            }\n\n            .candidate div {\n                display: flex;\n                align-items: center;\n            }\n\n            .circle {\n                display: block;\n                position: relative;\n                width: 94px;\n                height: auto;\n            }\n\n            .is-blank,\n            .is-invalid {\n                padding: 5px 0 5px 5px;\n                box-sizing: border-box;\n                display: flex;\n                align-items: center;\n            }\n\n            .is-blank .candidate-name,\n            .is-invalid .candidate-name {\n                margin-right: 10px;\n            }\n\n            .is-blank input[type=\"checkbox\"],\n            .is-invalid input[type=\"checkbox\"] {\n                margin-right: 0;\n            }\n\n            input[type=\"checkbox\"] {\n                -webkit-appearance: none;\n                -moz-appearance: none;\n                appearance: none;\n                width: 15px;\n                height: 15px;\n                min-width: 15px;\n\n                border: 2px solid #ff4620;\n                border-radius: 50%;\n                margin-right: 10px;\n                cursor: pointer;\n                position: relative;\n            }\n\n            input[type=\"checkbox\"]:checked {\n                background-color: black;\n            }\n\n            .candidate-name {\n                font-size: 10px;\n            }\n\n            .footer {\n                text-align: center;\n                font-size: 12px;\n                color: #fe4a22;\n                margin-top: 20px;\n                display: grid;\n                grid-template-columns: 1fr 4fr 1fr;\n                width: 100%;\n                align-items: end;\n            }\n\n            .row {\n                display: flex;\n                flex-direction: row;\n                align-items: start;\n                gap: 12px;\n            }\n\n            .summary-page {\n                padding: 48px 120px;\n                margin: 0 auto;\n                box-sizing: border-box;\n            }\n\n            .summary-title {\n                font-weight: bold;\n                font-size: 18px;\n            }\n\n            .summary-content {\n                margin-inline-start: 8px;\n                margin-top: 10px;\n                margin-bottom: 10px;\n            }\n\n            .summary-inner-content {\n                margin-inline-start: 8px;\n            }\n\n            .summary-text {\n                font-size: 14px;\n            }\n\n            .summary-candidates-section {\n                margin-top: 10px;\n            }\n\n            @media print {\n                @page {\n                    margin: 0;\n                    /* Remove default margins for full page */\n                }\n\n                .next-page {\n                    page-break-after: always;\n                    /* Ensure new page for each ballot */\n                }\n\n            }\n        </style>\n    </head>\n\n    <body>\n        {{{rendered_user_template}}}\n    </body>\n\n    </html>",
+   "systemData": {
+    "file_qrcode_lib": "/assets/qrcode.min.js",
+    "file_logo": "/assets/sequent-logo.svg"
+   },
+   "communicationData": {
+    "user": {
+     "first_name": "María",
+     "last_name": "O’Connor",
+     "username": "voter-001",
+     "email": "voter@example.org",
+     "reference": "001234",
+     "attributes": {
+      "reference": [
+       "001234"
+      ],
+      "groups": [
+       "North",
+       "Community"
+      ]
+     }
+    },
+    "tenant_id": "00000000-0000-4000-8000-000000000001",
+    "election_event": {
+     "id": "00000000-0000-4000-8000-000000000002",
+     "name": "Community election"
+    },
+    "vote_url": "https://vote.example.org/tenant/demo/event/community/login"
+   },
+   "previewAssets": {
+    "qrcode.min.js": {
+     "mime": "text/javascript",
+     "base64": "dmFyIFFSQ29kZTshZnVuY3Rpb24oKXtmdW5jdGlvbiBhKGEpe3RoaXMubW9kZT1jLk1PREVfOEJJVF9CWVRFLHRoaXMuZGF0YT1hLHRoaXMucGFyc2VkRGF0YT1bXTtmb3IodmFyIGI9W10sZD0wLGU9dGhpcy5kYXRhLmxlbmd0aDtlPmQ7ZCsrKXt2YXIgZj10aGlzLmRhdGEuY2hhckNvZGVBdChkKTtmPjY1NTM2PyhiWzBdPTI0MHwoMTgzNTAwOCZmKT4+PjE4LGJbMV09MTI4fCgyNTgwNDgmZik+Pj4xMixiWzJdPTEyOHwoNDAzMiZmKT4+PjYsYlszXT0xMjh8NjMmZik6Zj4yMDQ4PyhiWzBdPTIyNHwoNjE0NDAmZik+Pj4xMixiWzFdPTEyOHwoNDAzMiZmKT4+PjYsYlsyXT0xMjh8NjMmZik6Zj4xMjg/KGJbMF09MTkyfCgxOTg0JmYpPj4+NixiWzFdPTEyOHw2MyZmKTpiWzBdPWYsdGhpcy5wYXJzZWREYXRhPXRoaXMucGFyc2VkRGF0YS5jb25jYXQoYil9dGhpcy5wYXJzZWREYXRhLmxlbmd0aCE9dGhpcy5kYXRhLmxlbmd0aCYmKHRoaXMucGFyc2VkRGF0YS51bnNoaWZ0KDE5MSksdGhpcy5wYXJzZWREYXRhLnVuc2hpZnQoMTg3KSx0aGlzLnBhcnNlZERhdGEudW5zaGlmdCgyMzkpKX1mdW5jdGlvbiBiKGEsYil7dGhpcy50eXBlTnVtYmVyPWEsdGhpcy5lcnJvckNvcnJlY3RMZXZlbD1iLHRoaXMubW9kdWxlcz1udWxsLHRoaXMubW9kdWxlQ291bnQ9MCx0aGlzLmRhdGFDYWNoZT1udWxsLHRoaXMuZGF0YUxpc3Q9W119ZnVuY3Rpb24gaShhLGIpe2lmKHZvaWQgMD09YS5sZW5ndGgpdGhyb3cgbmV3IEVycm9yKGEubGVuZ3RoKyIvIitiKTtmb3IodmFyIGM9MDtjPGEubGVuZ3RoJiYwPT1hW2NdOyljKys7dGhpcy5udW09bmV3IEFycmF5KGEubGVuZ3RoLWMrYik7Zm9yKHZhciBkPTA7ZDxhLmxlbmd0aC1jO2QrKyl0aGlzLm51bVtkXT1hW2QrY119ZnVuY3Rpb24gaihhLGIpe3RoaXMudG90YWxDb3VudD1hLHRoaXMuZGF0YUNvdW50PWJ9ZnVuY3Rpb24gaygpe3RoaXMuYnVmZmVyPVtdLHRoaXMubGVuZ3RoPTB9ZnVuY3Rpb24gbSgpe3JldHVybiJ1bmRlZmluZWQiIT10eXBlb2YgQ2FudmFzUmVuZGVyaW5nQ29udGV4dDJEfWZ1bmN0aW9uIG4oKXt2YXIgYT0hMSxiPW5hdmlnYXRvci51c2VyQWdlbnQ7cmV0dXJuL2FuZHJvaWQvaS50ZXN0KGIpJiYoYT0hMCxhTWF0PWIudG9TdHJpbmcoKS5tYXRjaCgvYW5kcm9pZCAoWzAtOV1cLlswLTldKS9pKSxhTWF0JiZhTWF0WzFdJiYoYT1wYXJzZUZsb2F0KGFNYXRbMV0pKSksYX1mdW5jdGlvbiByKGEsYil7Zm9yKHZhciBjPTEsZT1zKGEpLGY9MCxnPWwubGVuZ3RoO2c+PWY7ZisrKXt2YXIgaD0wO3N3aXRjaChiKXtjYXNlIGQuTDpoPWxbZl1bMF07YnJlYWs7Y2FzZSBkLk06aD1sW2ZdWzFdO2JyZWFrO2Nhc2UgZC5ROmg9bFtmXVsyXTticmVhaztjYXNlIGQuSDpoPWxbZl1bM119aWYoaD49ZSlicmVhaztjKyt9aWYoYz5sLmxlbmd0aCl0aHJvdyBuZXcgRXJyb3IoIlRvbyBsb25nIGRhdGEiKTtyZXR1cm4gY31mdW5jdGlvbiBzKGEpe3ZhciBiPWVuY29kZVVSSShhKS50b1N0cmluZygpLnJlcGxhY2UoL1wlWzAtOWEtZkEtRl17Mn0vZywiYSIpO3JldHVybiBiLmxlbmd0aCsoYi5sZW5ndGghPWE/MzowKX1hLnByb3RvdHlwZT17Z2V0TGVuZ3RoOmZ1bmN0aW9uKCl7cmV0dXJuIHRoaXMucGFyc2VkRGF0YS5sZW5ndGh9LHdyaXRlOmZ1bmN0aW9uKGEpe2Zvcih2YXIgYj0wLGM9dGhpcy5wYXJzZWREYXRhLmxlbmd0aDtjPmI7YisrKWEucHV0KHRoaXMucGFyc2VkRGF0YVtiXSw4KX19LGIucHJvdG90eXBlPXthZGREYXRhOmZ1bmN0aW9uKGIpe3ZhciBjPW5ldyBhKGIpO3RoaXMuZGF0YUxpc3QucHVzaChjKSx0aGlzLmRhdGFDYWNoZT1udWxsfSxpc0Rhcms6ZnVuY3Rpb24oYSxiKXtpZigwPmF8fHRoaXMubW9kdWxlQ291bnQ8PWF8fDA+Ynx8dGhpcy5tb2R1bGVDb3VudDw9Yil0aHJvdyBuZXcgRXJyb3IoYSsiLCIrYik7cmV0dXJuIHRoaXMubW9kdWxlc1thXVtiXX0sZ2V0TW9kdWxlQ291bnQ6ZnVuY3Rpb24oKXtyZXR1cm4gdGhpcy5tb2R1bGVDb3VudH0sbWFrZTpmdW5jdGlvbigpe3RoaXMubWFrZUltcGwoITEsdGhpcy5nZXRCZXN0TWFza1BhdHRlcm4oKSl9LG1ha2VJbXBsOmZ1bmN0aW9uKGEsYyl7dGhpcy5tb2R1bGVDb3VudD00KnRoaXMudHlwZU51bWJlcisxNyx0aGlzLm1vZHVsZXM9bmV3IEFycmF5KHRoaXMubW9kdWxlQ291bnQpO2Zvcih2YXIgZD0wO2Q8dGhpcy5tb2R1bGVDb3VudDtkKyspe3RoaXMubW9kdWxlc1tkXT1uZXcgQXJyYXkodGhpcy5tb2R1bGVDb3VudCk7Zm9yKHZhciBlPTA7ZTx0aGlzLm1vZHVsZUNvdW50O2UrKyl0aGlzLm1vZHVsZXNbZF1bZV09bnVsbH10aGlzLnNldHVwUG9zaXRpb25Qcm9iZVBhdHRlcm4oMCwwKSx0aGlzLnNldHVwUG9zaXRpb25Qcm9iZVBhdHRlcm4odGhpcy5tb2R1bGVDb3VudC03LDApLHRoaXMuc2V0dXBQb3NpdGlvblByb2JlUGF0dGVybigwLHRoaXMubW9kdWxlQ291bnQtNyksdGhpcy5zZXR1cFBvc2l0aW9uQWRqdXN0UGF0dGVybigpLHRoaXMuc2V0dXBUaW1pbmdQYXR0ZXJuKCksdGhpcy5zZXR1cFR5cGVJbmZvKGEsYyksdGhpcy50eXBlTnVtYmVyPj03JiZ0aGlzLnNldHVwVHlwZU51bWJlcihhKSxudWxsPT10aGlzLmRhdGFDYWNoZSYmKHRoaXMuZGF0YUNhY2hlPWIuY3JlYXRlRGF0YSh0aGlzLnR5cGVOdW1iZXIsdGhpcy5lcnJvckNvcnJlY3RMZXZlbCx0aGlzLmRhdGFMaXN0KSksdGhpcy5tYXBEYXRhKHRoaXMuZGF0YUNhY2hlLGMpfSxzZXR1cFBvc2l0aW9uUHJvYmVQYXR0ZXJuOmZ1bmN0aW9uKGEsYil7Zm9yKHZhciBjPS0xOzc+PWM7YysrKWlmKCEoLTE+PWErY3x8dGhpcy5tb2R1bGVDb3VudDw9YStjKSlmb3IodmFyIGQ9LTE7Nz49ZDtkKyspLTE+PWIrZHx8dGhpcy5tb2R1bGVDb3VudDw9YitkfHwodGhpcy5tb2R1bGVzW2ErY11bYitkXT1jPj0wJiY2Pj1jJiYoMD09ZHx8Nj09ZCl8fGQ+PTAmJjY+PWQmJigwPT1jfHw2PT1jKXx8Yz49MiYmND49YyYmZD49MiYmND49ZD8hMDohMSl9LGdldEJlc3RNYXNrUGF0dGVybjpmdW5jdGlvbigpe2Zvcih2YXIgYT0wLGI9MCxjPTA7OD5jO2MrKyl7dGhpcy5tYWtlSW1wbCghMCxjKTt2YXIgZD1mLmdldExvc3RQb2ludCh0aGlzKTsoMD09Y3x8YT5kKSYmKGE9ZCxiPWMpfXJldHVybiBifSxjcmVhdGVNb3ZpZUNsaXA6ZnVuY3Rpb24oYSxiLGMpe3ZhciBkPWEuY3JlYXRlRW1wdHlNb3ZpZUNsaXAoYixjKSxlPTE7dGhpcy5tYWtlKCk7Zm9yKHZhciBmPTA7Zjx0aGlzLm1vZHVsZXMubGVuZ3RoO2YrKylmb3IodmFyIGc9ZiplLGg9MDtoPHRoaXMubW9kdWxlc1tmXS5sZW5ndGg7aCsrKXt2YXIgaT1oKmUsaj10aGlzLm1vZHVsZXNbZl1baF07aiYmKGQuYmVnaW5GaWxsKDAsMTAwKSxkLm1vdmVUbyhpLGcpLGQubGluZVRvKGkrZSxnKSxkLmxpbmVUbyhpK2UsZytlKSxkLmxpbmVUbyhpLGcrZSksZC5lbmRGaWxsKCkpfXJldHVybiBkfSxzZXR1cFRpbWluZ1BhdHRlcm46ZnVuY3Rpb24oKXtmb3IodmFyIGE9ODthPHRoaXMubW9kdWxlQ291bnQtODthKyspbnVsbD09dGhpcy5tb2R1bGVzW2FdWzZdJiYodGhpcy5tb2R1bGVzW2FdWzZdPTA9PWElMik7Zm9yKHZhciBiPTg7Yjx0aGlzLm1vZHVsZUNvdW50LTg7YisrKW51bGw9PXRoaXMubW9kdWxlc1s2XVtiXSYmKHRoaXMubW9kdWxlc1s2XVtiXT0wPT1iJTIpfSxzZXR1cFBvc2l0aW9uQWRqdXN0UGF0dGVybjpmdW5jdGlvbigpe2Zvcih2YXIgYT1mLmdldFBhdHRlcm5Qb3NpdGlvbih0aGlzLnR5cGVOdW1iZXIpLGI9MDtiPGEubGVuZ3RoO2IrKylmb3IodmFyIGM9MDtjPGEubGVuZ3RoO2MrKyl7dmFyIGQ9YVtiXSxlPWFbY107aWYobnVsbD09dGhpcy5tb2R1bGVzW2RdW2VdKWZvcih2YXIgZz0tMjsyPj1nO2crKylmb3IodmFyIGg9LTI7Mj49aDtoKyspdGhpcy5tb2R1bGVzW2QrZ11bZStoXT0tMj09Z3x8Mj09Z3x8LTI9PWh8fDI9PWh8fDA9PWcmJjA9PWg/ITA6ITF9fSxzZXR1cFR5cGVOdW1iZXI6ZnVuY3Rpb24oYSl7Zm9yKHZhciBiPWYuZ2V0QkNIVHlwZU51bWJlcih0aGlzLnR5cGVOdW1iZXIpLGM9MDsxOD5jO2MrKyl7dmFyIGQ9IWEmJjE9PSgxJmI+PmMpO3RoaXMubW9kdWxlc1tNYXRoLmZsb29yKGMvMyldW2MlMyt0aGlzLm1vZHVsZUNvdW50LTgtM109ZH1mb3IodmFyIGM9MDsxOD5jO2MrKyl7dmFyIGQ9IWEmJjE9PSgxJmI+PmMpO3RoaXMubW9kdWxlc1tjJTMrdGhpcy5tb2R1bGVDb3VudC04LTNdW01hdGguZmxvb3IoYy8zKV09ZH19LHNldHVwVHlwZUluZm86ZnVuY3Rpb24oYSxiKXtmb3IodmFyIGM9dGhpcy5lcnJvckNvcnJlY3RMZXZlbDw8M3xiLGQ9Zi5nZXRCQ0hUeXBlSW5mbyhjKSxlPTA7MTU+ZTtlKyspe3ZhciBnPSFhJiYxPT0oMSZkPj5lKTs2PmU/dGhpcy5tb2R1bGVzW2VdWzhdPWc6OD5lP3RoaXMubW9kdWxlc1tlKzFdWzhdPWc6dGhpcy5tb2R1bGVzW3RoaXMubW9kdWxlQ291bnQtMTUrZV1bOF09Z31mb3IodmFyIGU9MDsxNT5lO2UrKyl7dmFyIGc9IWEmJjE9PSgxJmQ+PmUpOzg+ZT90aGlzLm1vZHVsZXNbOF1bdGhpcy5tb2R1bGVDb3VudC1lLTFdPWc6OT5lP3RoaXMubW9kdWxlc1s4XVsxNS1lLTErMV09Zzp0aGlzLm1vZHVsZXNbOF1bMTUtZS0xXT1nfXRoaXMubW9kdWxlc1t0aGlzLm1vZHVsZUNvdW50LThdWzhdPSFhfSxtYXBEYXRhOmZ1bmN0aW9uKGEsYil7Zm9yKHZhciBjPS0xLGQ9dGhpcy5tb2R1bGVDb3VudC0xLGU9NyxnPTAsaD10aGlzLm1vZHVsZUNvdW50LTE7aD4wO2gtPTIpZm9yKDY9PWgmJmgtLTs7KXtmb3IodmFyIGk9MDsyPmk7aSsrKWlmKG51bGw9PXRoaXMubW9kdWxlc1tkXVtoLWldKXt2YXIgaj0hMTtnPGEubGVuZ3RoJiYoaj0xPT0oMSZhW2ddPj4+ZSkpO3ZhciBrPWYuZ2V0TWFzayhiLGQsaC1pKTtrJiYoaj0haiksdGhpcy5tb2R1bGVzW2RdW2gtaV09aixlLS0sLTE9PWUmJihnKyssZT03KX1pZihkKz1jLDA+ZHx8dGhpcy5tb2R1bGVDb3VudDw9ZCl7ZC09YyxjPS1jO2JyZWFrfX19fSxiLlBBRDA9MjM2LGIuUEFEMT0xNyxiLmNyZWF0ZURhdGE9ZnVuY3Rpb24oYSxjLGQpe2Zvcih2YXIgZT1qLmdldFJTQmxvY2tzKGEsYyksZz1uZXcgayxoPTA7aDxkLmxlbmd0aDtoKyspe3ZhciBpPWRbaF07Zy5wdXQoaS5tb2RlLDQpLGcucHV0KGkuZ2V0TGVuZ3RoKCksZi5nZXRMZW5ndGhJbkJpdHMoaS5tb2RlLGEpKSxpLndyaXRlKGcpfWZvcih2YXIgbD0wLGg9MDtoPGUubGVuZ3RoO2grKylsKz1lW2hdLmRhdGFDb3VudDtpZihnLmdldExlbmd0aEluQml0cygpPjgqbCl0aHJvdyBuZXcgRXJyb3IoImNvZGUgbGVuZ3RoIG92ZXJmbG93LiAoIitnLmdldExlbmd0aEluQml0cygpKyI+Iis4KmwrIikiKTtmb3IoZy5nZXRMZW5ndGhJbkJpdHMoKSs0PD04KmwmJmcucHV0KDAsNCk7MCE9Zy5nZXRMZW5ndGhJbkJpdHMoKSU4OylnLnB1dEJpdCghMSk7Zm9yKDs7KXtpZihnLmdldExlbmd0aEluQml0cygpPj04KmwpYnJlYWs7aWYoZy5wdXQoYi5QQUQwLDgpLGcuZ2V0TGVuZ3RoSW5CaXRzKCk+PTgqbClicmVhaztnLnB1dChiLlBBRDEsOCl9cmV0dXJuIGIuY3JlYXRlQnl0ZXMoZyxlKX0sYi5jcmVhdGVCeXRlcz1mdW5jdGlvbihhLGIpe2Zvcih2YXIgYz0wLGQ9MCxlPTAsZz1uZXcgQXJyYXkoYi5sZW5ndGgpLGg9bmV3IEFycmF5KGIubGVuZ3RoKSxqPTA7ajxiLmxlbmd0aDtqKyspe3ZhciBrPWJbal0uZGF0YUNvdW50LGw9YltqXS50b3RhbENvdW50LWs7ZD1NYXRoLm1heChkLGspLGU9TWF0aC5tYXgoZSxsKSxnW2pdPW5ldyBBcnJheShrKTtmb3IodmFyIG09MDttPGdbal0ubGVuZ3RoO20rKylnW2pdW21dPTI1NSZhLmJ1ZmZlclttK2NdO2MrPWs7dmFyIG49Zi5nZXRFcnJvckNvcnJlY3RQb2x5bm9taWFsKGwpLG89bmV3IGkoZ1tqXSxuLmdldExlbmd0aCgpLTEpLHA9by5tb2Qobik7aFtqXT1uZXcgQXJyYXkobi5nZXRMZW5ndGgoKS0xKTtmb3IodmFyIG09MDttPGhbal0ubGVuZ3RoO20rKyl7dmFyIHE9bStwLmdldExlbmd0aCgpLWhbal0ubGVuZ3RoO2hbal1bbV09cT49MD9wLmdldChxKTowfX1mb3IodmFyIHI9MCxtPTA7bTxiLmxlbmd0aDttKyspcis9YlttXS50b3RhbENvdW50O2Zvcih2YXIgcz1uZXcgQXJyYXkociksdD0wLG09MDtkPm07bSsrKWZvcih2YXIgaj0wO2o8Yi5sZW5ndGg7aisrKW08Z1tqXS5sZW5ndGgmJihzW3QrK109Z1tqXVttXSk7Zm9yKHZhciBtPTA7ZT5tO20rKylmb3IodmFyIGo9MDtqPGIubGVuZ3RoO2orKyltPGhbal0ubGVuZ3RoJiYoc1t0KytdPWhbal1bbV0pO3JldHVybiBzfTtmb3IodmFyIGM9e01PREVfTlVNQkVSOjEsTU9ERV9BTFBIQV9OVU06MixNT0RFXzhCSVRfQllURTo0LE1PREVfS0FOSkk6OH0sZD17TDoxLE06MCxROjMsSDoyfSxlPXtQQVRURVJOMDAwOjAsUEFUVEVSTjAwMToxLFBBVFRFUk4wMTA6MixQQVRURVJOMDExOjMsUEFUVEVSTjEwMDo0LFBBVFRFUk4xMDE6NSxQQVRURVJOMTEwOjYsUEFUVEVSTjExMTo3fSxmPXtQQVRURVJOX1BPU0lUSU9OX1RBQkxFOltbXSxbNiwxOF0sWzYsMjJdLFs2LDI2XSxbNiwzMF0sWzYsMzRdLFs2LDIyLDM4XSxbNiwyNCw0Ml0sWzYsMjYsNDZdLFs2LDI4LDUwXSxbNiwzMCw1NF0sWzYsMzIsNThdLFs2LDM0LDYyXSxbNiwyNiw0Niw2Nl0sWzYsMjYsNDgsNzBdLFs2LDI2LDUwLDc0XSxbNiwzMCw1NCw3OF0sWzYsMzAsNTYsODJdLFs2LDMwLDU4LDg2XSxbNiwzNCw2Miw5MF0sWzYsMjgsNTAsNzIsOTRdLFs2LDI2LDUwLDc0LDk4XSxbNiwzMCw1NCw3OCwxMDJdLFs2LDI4LDU0LDgwLDEwNl0sWzYsMzIsNTgsODQsMTEwXSxbNiwzMCw1OCw4NiwxMTRdLFs2LDM0LDYyLDkwLDExOF0sWzYsMjYsNTAsNzQsOTgsMTIyXSxbNiwzMCw1NCw3OCwxMDIsMTI2XSxbNiwyNiw1Miw3OCwxMDQsMTMwXSxbNiwzMCw1Niw4MiwxMDgsMTM0XSxbNiwzNCw2MCw4NiwxMTIsMTM4XSxbNiwzMCw1OCw4NiwxMTQsMTQyXSxbNiwzNCw2Miw5MCwxMTgsMTQ2XSxbNiwzMCw1NCw3OCwxMDIsMTI2LDE1MF0sWzYsMjQsNTAsNzYsMTAyLDEyOCwxNTRdLFs2LDI4LDU0LDgwLDEwNiwxMzIsMTU4XSxbNiwzMiw1OCw4NCwxMTAsMTM2LDE2Ml0sWzYsMjYsNTQsODIsMTEwLDEzOCwxNjZdLFs2LDMwLDU4LDg2LDExNCwxNDIsMTcwXV0sRzE1OjEzMzUsRzE4Ojc5NzMsRzE1X01BU0s6MjE1MjIsZ2V0QkNIVHlwZUluZm86ZnVuY3Rpb24oYSl7Zm9yKHZhciBiPWE8PDEwO2YuZ2V0QkNIRGlnaXQoYiktZi5nZXRCQ0hEaWdpdChmLkcxNSk+PTA7KWJePWYuRzE1PDxmLmdldEJDSERpZ2l0KGIpLWYuZ2V0QkNIRGlnaXQoZi5HMTUpO3JldHVybihhPDwxMHxiKV5mLkcxNV9NQVNLfSxnZXRCQ0hUeXBlTnVtYmVyOmZ1bmN0aW9uKGEpe2Zvcih2YXIgYj1hPDwxMjtmLmdldEJDSERpZ2l0KGIpLWYuZ2V0QkNIRGlnaXQoZi5HMTgpPj0wOyliXj1mLkcxODw8Zi5nZXRCQ0hEaWdpdChiKS1mLmdldEJDSERpZ2l0KGYuRzE4KTtyZXR1cm4gYTw8MTJ8Yn0sZ2V0QkNIRGlnaXQ6ZnVuY3Rpb24oYSl7Zm9yKHZhciBiPTA7MCE9YTspYisrLGE+Pj49MTtyZXR1cm4gYn0sZ2V0UGF0dGVyblBvc2l0aW9uOmZ1bmN0aW9uKGEpe3JldHVybiBmLlBBVFRFUk5fUE9TSVRJT05fVEFCTEVbYS0xXX0sZ2V0TWFzazpmdW5jdGlvbihhLGIsYyl7c3dpdGNoKGEpe2Nhc2UgZS5QQVRURVJOMDAwOnJldHVybiAwPT0oYitjKSUyO2Nhc2UgZS5QQVRURVJOMDAxOnJldHVybiAwPT1iJTI7Y2FzZSBlLlBBVFRFUk4wMTA6cmV0dXJuIDA9PWMlMztjYXNlIGUuUEFUVEVSTjAxMTpyZXR1cm4gMD09KGIrYyklMztjYXNlIGUuUEFUVEVSTjEwMDpyZXR1cm4gMD09KE1hdGguZmxvb3IoYi8yKStNYXRoLmZsb29yKGMvMykpJTI7Y2FzZSBlLlBBVFRFUk4xMDE6cmV0dXJuIDA9PWIqYyUyK2IqYyUzO2Nhc2UgZS5QQVRURVJOMTEwOnJldHVybiAwPT0oYipjJTIrYipjJTMpJTI7Y2FzZSBlLlBBVFRFUk4xMTE6cmV0dXJuIDA9PShiKmMlMysoYitjKSUyKSUyO2RlZmF1bHQ6dGhyb3cgbmV3IEVycm9yKCJiYWQgbWFza1BhdHRlcm46IithKX19LGdldEVycm9yQ29ycmVjdFBvbHlub21pYWw6ZnVuY3Rpb24oYSl7Zm9yKHZhciBiPW5ldyBpKFsxXSwwKSxjPTA7YT5jO2MrKyliPWIubXVsdGlwbHkobmV3IGkoWzEsZy5nZXhwKGMpXSwwKSk7cmV0dXJuIGJ9LGdldExlbmd0aEluQml0czpmdW5jdGlvbihhLGIpe2lmKGI+PTEmJjEwPmIpc3dpdGNoKGEpe2Nhc2UgYy5NT0RFX05VTUJFUjpyZXR1cm4gMTA7Y2FzZSBjLk1PREVfQUxQSEFfTlVNOnJldHVybiA5O2Nhc2UgYy5NT0RFXzhCSVRfQllURTpyZXR1cm4gODtjYXNlIGMuTU9ERV9LQU5KSTpyZXR1cm4gODtkZWZhdWx0OnRocm93IG5ldyBFcnJvcigibW9kZToiK2EpfWVsc2UgaWYoMjc+Yilzd2l0Y2goYSl7Y2FzZSBjLk1PREVfTlVNQkVSOnJldHVybiAxMjtjYXNlIGMuTU9ERV9BTFBIQV9OVU06cmV0dXJuIDExO2Nhc2UgYy5NT0RFXzhCSVRfQllURTpyZXR1cm4gMTY7Y2FzZSBjLk1PREVfS0FOSkk6cmV0dXJuIDEwO2RlZmF1bHQ6dGhyb3cgbmV3IEVycm9yKCJtb2RlOiIrYSl9ZWxzZXtpZighKDQxPmIpKXRocm93IG5ldyBFcnJvcigidHlwZToiK2IpO3N3aXRjaChhKXtjYXNlIGMuTU9ERV9OVU1CRVI6cmV0dXJuIDE0O2Nhc2UgYy5NT0RFX0FMUEhBX05VTTpyZXR1cm4gMTM7Y2FzZSBjLk1PREVfOEJJVF9CWVRFOnJldHVybiAxNjtjYXNlIGMuTU9ERV9LQU5KSTpyZXR1cm4gMTI7ZGVmYXVsdDp0aHJvdyBuZXcgRXJyb3IoIm1vZGU6IithKX19fSxnZXRMb3N0UG9pbnQ6ZnVuY3Rpb24oYSl7Zm9yKHZhciBiPWEuZ2V0TW9kdWxlQ291bnQoKSxjPTAsZD0wO2I+ZDtkKyspZm9yKHZhciBlPTA7Yj5lO2UrKyl7Zm9yKHZhciBmPTAsZz1hLmlzRGFyayhkLGUpLGg9LTE7MT49aDtoKyspaWYoISgwPmQraHx8ZCtoPj1iKSlmb3IodmFyIGk9LTE7MT49aTtpKyspMD5lK2l8fGUraT49Ynx8KDAhPWh8fDAhPWkpJiZnPT1hLmlzRGFyayhkK2gsZStpKSYmZisrO2Y+NSYmKGMrPTMrZi01KX1mb3IodmFyIGQ9MDtiLTE+ZDtkKyspZm9yKHZhciBlPTA7Yi0xPmU7ZSsrKXt2YXIgaj0wO2EuaXNEYXJrKGQsZSkmJmorKyxhLmlzRGFyayhkKzEsZSkmJmorKyxhLmlzRGFyayhkLGUrMSkmJmorKyxhLmlzRGFyayhkKzEsZSsxKSYmaisrLCgwPT1qfHw0PT1qKSYmKGMrPTMpfWZvcih2YXIgZD0wO2I+ZDtkKyspZm9yKHZhciBlPTA7Yi02PmU7ZSsrKWEuaXNEYXJrKGQsZSkmJiFhLmlzRGFyayhkLGUrMSkmJmEuaXNEYXJrKGQsZSsyKSYmYS5pc0RhcmsoZCxlKzMpJiZhLmlzRGFyayhkLGUrNCkmJiFhLmlzRGFyayhkLGUrNSkmJmEuaXNEYXJrKGQsZSs2KSYmKGMrPTQwKTtmb3IodmFyIGU9MDtiPmU7ZSsrKWZvcih2YXIgZD0wO2ItNj5kO2QrKylhLmlzRGFyayhkLGUpJiYhYS5pc0RhcmsoZCsxLGUpJiZhLmlzRGFyayhkKzIsZSkmJmEuaXNEYXJrKGQrMyxlKSYmYS5pc0RhcmsoZCs0LGUpJiYhYS5pc0RhcmsoZCs1LGUpJiZhLmlzRGFyayhkKzYsZSkmJihjKz00MCk7Zm9yKHZhciBrPTAsZT0wO2I+ZTtlKyspZm9yKHZhciBkPTA7Yj5kO2QrKylhLmlzRGFyayhkLGUpJiZrKys7dmFyIGw9TWF0aC5hYnMoMTAwKmsvYi9iLTUwKS81O3JldHVybiBjKz0xMCpsfX0sZz17Z2xvZzpmdW5jdGlvbihhKXtpZigxPmEpdGhyb3cgbmV3IEVycm9yKCJnbG9nKCIrYSsiKSIpO3JldHVybiBnLkxPR19UQUJMRVthXX0sZ2V4cDpmdW5jdGlvbihhKXtmb3IoOzA+YTspYSs9MjU1O2Zvcig7YT49MjU2OylhLT0yNTU7cmV0dXJuIGcuRVhQX1RBQkxFW2FdfSxFWFBfVEFCTEU6bmV3IEFycmF5KDI1NiksTE9HX1RBQkxFOm5ldyBBcnJheSgyNTYpfSxoPTA7OD5oO2grKylnLkVYUF9UQUJMRVtoXT0xPDxoO2Zvcih2YXIgaD04OzI1Nj5oO2grKylnLkVYUF9UQUJMRVtoXT1nLkVYUF9UQUJMRVtoLTRdXmcuRVhQX1RBQkxFW2gtNV1eZy5FWFBfVEFCTEVbaC02XV5nLkVYUF9UQUJMRVtoLThdO2Zvcih2YXIgaD0wOzI1NT5oO2grKylnLkxPR19UQUJMRVtnLkVYUF9UQUJMRVtoXV09aDtpLnByb3RvdHlwZT17Z2V0OmZ1bmN0aW9uKGEpe3JldHVybiB0aGlzLm51bVthXX0sZ2V0TGVuZ3RoOmZ1bmN0aW9uKCl7cmV0dXJuIHRoaXMubnVtLmxlbmd0aH0sbXVsdGlwbHk6ZnVuY3Rpb24oYSl7Zm9yKHZhciBiPW5ldyBBcnJheSh0aGlzLmdldExlbmd0aCgpK2EuZ2V0TGVuZ3RoKCktMSksYz0wO2M8dGhpcy5nZXRMZW5ndGgoKTtjKyspZm9yKHZhciBkPTA7ZDxhLmdldExlbmd0aCgpO2QrKyliW2MrZF1ePWcuZ2V4cChnLmdsb2codGhpcy5nZXQoYykpK2cuZ2xvZyhhLmdldChkKSkpO3JldHVybiBuZXcgaShiLDApfSxtb2Q6ZnVuY3Rpb24oYSl7aWYodGhpcy5nZXRMZW5ndGgoKS1hLmdldExlbmd0aCgpPDApcmV0dXJuIHRoaXM7Zm9yKHZhciBiPWcuZ2xvZyh0aGlzLmdldCgwKSktZy5nbG9nKGEuZ2V0KDApKSxjPW5ldyBBcnJheSh0aGlzLmdldExlbmd0aCgpKSxkPTA7ZDx0aGlzLmdldExlbmd0aCgpO2QrKyljW2RdPXRoaXMuZ2V0KGQpO2Zvcih2YXIgZD0wO2Q8YS5nZXRMZW5ndGgoKTtkKyspY1tkXV49Zy5nZXhwKGcuZ2xvZyhhLmdldChkKSkrYik7cmV0dXJuIG5ldyBpKGMsMCkubW9kKGEpfX0sai5SU19CTE9DS19UQUJMRT1bWzEsMjYsMTldLFsxLDI2LDE2XSxbMSwyNiwxM10sWzEsMjYsOV0sWzEsNDQsMzRdLFsxLDQ0LDI4XSxbMSw0NCwyMl0sWzEsNDQsMTZdLFsxLDcwLDU1XSxbMSw3MCw0NF0sWzIsMzUsMTddLFsyLDM1LDEzXSxbMSwxMDAsODBdLFsyLDUwLDMyXSxbMiw1MCwyNF0sWzQsMjUsOV0sWzEsMTM0LDEwOF0sWzIsNjcsNDNdLFsyLDMzLDE1LDIsMzQsMTZdLFsyLDMzLDExLDIsMzQsMTJdLFsyLDg2LDY4XSxbNCw0MywyN10sWzQsNDMsMTldLFs0LDQzLDE1XSxbMiw5OCw3OF0sWzQsNDksMzFdLFsyLDMyLDE0LDQsMzMsMTVdLFs0LDM5LDEzLDEsNDAsMTRdLFsyLDEyMSw5N10sWzIsNjAsMzgsMiw2MSwzOV0sWzQsNDAsMTgsMiw0MSwxOV0sWzQsNDAsMTQsMiw0MSwxNV0sWzIsMTQ2LDExNl0sWzMsNTgsMzYsMiw1OSwzN10sWzQsMzYsMTYsNCwzNywxN10sWzQsMzYsMTIsNCwzNywxM10sWzIsODYsNjgsMiw4Nyw2OV0sWzQsNjksNDMsMSw3MCw0NF0sWzYsNDMsMTksMiw0NCwyMF0sWzYsNDMsMTUsMiw0NCwxNl0sWzQsMTAxLDgxXSxbMSw4MCw1MCw0LDgxLDUxXSxbNCw1MCwyMiw0LDUxLDIzXSxbMywzNiwxMiw4LDM3LDEzXSxbMiwxMTYsOTIsMiwxMTcsOTNdLFs2LDU4LDM2LDIsNTksMzddLFs0LDQ2LDIwLDYsNDcsMjFdLFs3LDQyLDE0LDQsNDMsMTVdLFs0LDEzMywxMDddLFs4LDU5LDM3LDEsNjAsMzhdLFs4LDQ0LDIwLDQsNDUsMjFdLFsxMiwzMywxMSw0LDM0LDEyXSxbMywxNDUsMTE1LDEsMTQ2LDExNl0sWzQsNjQsNDAsNSw2NSw0MV0sWzExLDM2LDE2LDUsMzcsMTddLFsxMSwzNiwxMiw1LDM3LDEzXSxbNSwxMDksODcsMSwxMTAsODhdLFs1LDY1LDQxLDUsNjYsNDJdLFs1LDU0LDI0LDcsNTUsMjVdLFsxMSwzNiwxMl0sWzUsMTIyLDk4LDEsMTIzLDk5XSxbNyw3Myw0NSwzLDc0LDQ2XSxbMTUsNDMsMTksMiw0NCwyMF0sWzMsNDUsMTUsMTMsNDYsMTZdLFsxLDEzNSwxMDcsNSwxMzYsMTA4XSxbMTAsNzQsNDYsMSw3NSw0N10sWzEsNTAsMjIsMTUsNTEsMjNdLFsyLDQyLDE0LDE3LDQzLDE1XSxbNSwxNTAsMTIwLDEsMTUxLDEyMV0sWzksNjksNDMsNCw3MCw0NF0sWzE3LDUwLDIyLDEsNTEsMjNdLFsyLDQyLDE0LDE5LDQzLDE1XSxbMywxNDEsMTEzLDQsMTQyLDExNF0sWzMsNzAsNDQsMTEsNzEsNDVdLFsxNyw0NywyMSw0LDQ4LDIyXSxbOSwzOSwxMywxNiw0MCwxNF0sWzMsMTM1LDEwNyw1LDEzNiwxMDhdLFszLDY3LDQxLDEzLDY4LDQyXSxbMTUsNTQsMjQsNSw1NSwyNV0sWzE1LDQzLDE1LDEwLDQ0LDE2XSxbNCwxNDQsMTE2LDQsMTQ1LDExN10sWzE3LDY4LDQyXSxbMTcsNTAsMjIsNiw1MSwyM10sWzE5LDQ2LDE2LDYsNDcsMTddLFsyLDEzOSwxMTEsNywxNDAsMTEyXSxbMTcsNzQsNDZdLFs3LDU0LDI0LDE2LDU1LDI1XSxbMzQsMzcsMTNdLFs0LDE1MSwxMjEsNSwxNTIsMTIyXSxbNCw3NSw0NywxNCw3Niw0OF0sWzExLDU0LDI0LDE0LDU1LDI1XSxbMTYsNDUsMTUsMTQsNDYsMTZdLFs2LDE0NywxMTcsNCwxNDgsMTE4XSxbNiw3Myw0NSwxNCw3NCw0Nl0sWzExLDU0LDI0LDE2LDU1LDI1XSxbMzAsNDYsMTYsMiw0NywxN10sWzgsMTMyLDEwNiw0LDEzMywxMDddLFs4LDc1LDQ3LDEzLDc2LDQ4XSxbNyw1NCwyNCwyMiw1NSwyNV0sWzIyLDQ1LDE1LDEzLDQ2LDE2XSxbMTAsMTQyLDExNCwyLDE0MywxMTVdLFsxOSw3NCw0Niw0LDc1LDQ3XSxbMjgsNTAsMjIsNiw1MSwyM10sWzMzLDQ2LDE2LDQsNDcsMTddLFs4LDE1MiwxMjIsNCwxNTMsMTIzXSxbMjIsNzMsNDUsMyw3NCw0Nl0sWzgsNTMsMjMsMjYsNTQsMjRdLFsxMiw0NSwxNSwyOCw0NiwxNl0sWzMsMTQ3LDExNywxMCwxNDgsMTE4XSxbMyw3Myw0NSwyMyw3NCw0Nl0sWzQsNTQsMjQsMzEsNTUsMjVdLFsxMSw0NSwxNSwzMSw0NiwxNl0sWzcsMTQ2LDExNiw3LDE0NywxMTddLFsyMSw3Myw0NSw3LDc0LDQ2XSxbMSw1MywyMywzNyw1NCwyNF0sWzE5LDQ1LDE1LDI2LDQ2LDE2XSxbNSwxNDUsMTE1LDEwLDE0NiwxMTZdLFsxOSw3NSw0NywxMCw3Niw0OF0sWzE1LDU0LDI0LDI1LDU1LDI1XSxbMjMsNDUsMTUsMjUsNDYsMTZdLFsxMywxNDUsMTE1LDMsMTQ2LDExNl0sWzIsNzQsNDYsMjksNzUsNDddLFs0Miw1NCwyNCwxLDU1LDI1XSxbMjMsNDUsMTUsMjgsNDYsMTZdLFsxNywxNDUsMTE1XSxbMTAsNzQsNDYsMjMsNzUsNDddLFsxMCw1NCwyNCwzNSw1NSwyNV0sWzE5LDQ1LDE1LDM1LDQ2LDE2XSxbMTcsMTQ1LDExNSwxLDE0NiwxMTZdLFsxNCw3NCw0NiwyMSw3NSw0N10sWzI5LDU0LDI0LDE5LDU1LDI1XSxbMTEsNDUsMTUsNDYsNDYsMTZdLFsxMywxNDUsMTE1LDYsMTQ2LDExNl0sWzE0LDc0LDQ2LDIzLDc1LDQ3XSxbNDQsNTQsMjQsNyw1NSwyNV0sWzU5LDQ2LDE2LDEsNDcsMTddLFsxMiwxNTEsMTIxLDcsMTUyLDEyMl0sWzEyLDc1LDQ3LDI2LDc2LDQ4XSxbMzksNTQsMjQsMTQsNTUsMjVdLFsyMiw0NSwxNSw0MSw0NiwxNl0sWzYsMTUxLDEyMSwxNCwxNTIsMTIyXSxbNiw3NSw0NywzNCw3Niw0OF0sWzQ2LDU0LDI0LDEwLDU1LDI1XSxbMiw0NSwxNSw2NCw0NiwxNl0sWzE3LDE1MiwxMjIsNCwxNTMsMTIzXSxbMjksNzQsNDYsMTQsNzUsNDddLFs0OSw1NCwyNCwxMCw1NSwyNV0sWzI0LDQ1LDE1LDQ2LDQ2LDE2XSxbNCwxNTIsMTIyLDE4LDE1MywxMjNdLFsxMyw3NCw0NiwzMiw3NSw0N10sWzQ4LDU0LDI0LDE0LDU1LDI1XSxbNDIsNDUsMTUsMzIsNDYsMTZdLFsyMCwxNDcsMTE3LDQsMTQ4LDExOF0sWzQwLDc1LDQ3LDcsNzYsNDhdLFs0Myw1NCwyNCwyMiw1NSwyNV0sWzEwLDQ1LDE1LDY3LDQ2LDE2XSxbMTksMTQ4LDExOCw2LDE0OSwxMTldLFsxOCw3NSw0NywzMSw3Niw0OF0sWzM0LDU0LDI0LDM0LDU1LDI1XSxbMjAsNDUsMTUsNjEsNDYsMTZdXSxqLmdldFJTQmxvY2tzPWZ1bmN0aW9uKGEsYil7dmFyIGM9ai5nZXRSc0Jsb2NrVGFibGUoYSxiKTtpZih2b2lkIDA9PWMpdGhyb3cgbmV3IEVycm9yKCJiYWQgcnMgYmxvY2sgQCB0eXBlTnVtYmVyOiIrYSsiL2Vycm9yQ29ycmVjdExldmVsOiIrYik7Zm9yKHZhciBkPWMubGVuZ3RoLzMsZT1bXSxmPTA7ZD5mO2YrKylmb3IodmFyIGc9Y1szKmYrMF0saD1jWzMqZisxXSxpPWNbMypmKzJdLGs9MDtnPms7aysrKWUucHVzaChuZXcgaihoLGkpKTtyZXR1cm4gZX0sai5nZXRSc0Jsb2NrVGFibGU9ZnVuY3Rpb24oYSxiKXtzd2l0Y2goYil7Y2FzZSBkLkw6cmV0dXJuIGouUlNfQkxPQ0tfVEFCTEVbNCooYS0xKSswXTtjYXNlIGQuTTpyZXR1cm4gai5SU19CTE9DS19UQUJMRVs0KihhLTEpKzFdO2Nhc2UgZC5ROnJldHVybiBqLlJTX0JMT0NLX1RBQkxFWzQqKGEtMSkrMl07Y2FzZSBkLkg6cmV0dXJuIGouUlNfQkxPQ0tfVEFCTEVbNCooYS0xKSszXTtkZWZhdWx0OnJldHVybiB2b2lkIDB9fSxrLnByb3RvdHlwZT17Z2V0OmZ1bmN0aW9uKGEpe3ZhciBiPU1hdGguZmxvb3IoYS84KTtyZXR1cm4gMT09KDEmdGhpcy5idWZmZXJbYl0+Pj43LWElOCl9LHB1dDpmdW5jdGlvbihhLGIpe2Zvcih2YXIgYz0wO2I+YztjKyspdGhpcy5wdXRCaXQoMT09KDEmYT4+PmItYy0xKSl9LGdldExlbmd0aEluQml0czpmdW5jdGlvbigpe3JldHVybiB0aGlzLmxlbmd0aH0scHV0Qml0OmZ1bmN0aW9uKGEpe3ZhciBiPU1hdGguZmxvb3IodGhpcy5sZW5ndGgvOCk7dGhpcy5idWZmZXIubGVuZ3RoPD1iJiZ0aGlzLmJ1ZmZlci5wdXNoKDApLGEmJih0aGlzLmJ1ZmZlcltiXXw9MTI4Pj4+dGhpcy5sZW5ndGglOCksdGhpcy5sZW5ndGgrK319O3ZhciBsPVtbMTcsMTQsMTEsN10sWzMyLDI2LDIwLDE0XSxbNTMsNDIsMzIsMjRdLFs3OCw2Miw0NiwzNF0sWzEwNiw4NCw2MCw0NF0sWzEzNCwxMDYsNzQsNThdLFsxNTQsMTIyLDg2LDY0XSxbMTkyLDE1MiwxMDgsODRdLFsyMzAsMTgwLDEzMCw5OF0sWzI3MSwyMTMsMTUxLDExOV0sWzMyMSwyNTEsMTc3LDEzN10sWzM2NywyODcsMjAzLDE1NV0sWzQyNSwzMzEsMjQxLDE3N10sWzQ1OCwzNjIsMjU4LDE5NF0sWzUyMCw0MTIsMjkyLDIyMF0sWzU4Niw0NTAsMzIyLDI1MF0sWzY0NCw1MDQsMzY0LDI4MF0sWzcxOCw1NjAsMzk0LDMxMF0sWzc5Miw2MjQsNDQyLDMzOF0sWzg1OCw2NjYsNDgyLDM4Ml0sWzkyOSw3MTEsNTA5LDQwM10sWzEwMDMsNzc5LDU2NSw0MzldLFsxMDkxLDg1Nyw2MTEsNDYxXSxbMTE3MSw5MTEsNjYxLDUxMV0sWzEyNzMsOTk3LDcxNSw1MzVdLFsxMzY3LDEwNTksNzUxLDU5M10sWzE0NjUsMTEyNSw4MDUsNjI1XSxbMTUyOCwxMTkwLDg2OCw2NThdLFsxNjI4LDEyNjQsOTA4LDY5OF0sWzE3MzIsMTM3MCw5ODIsNzQyXSxbMTg0MCwxNDUyLDEwMzAsNzkwXSxbMTk1MiwxNTM4LDExMTIsODQyXSxbMjA2OCwxNjI4LDExNjgsODk4XSxbMjE4OCwxNzIyLDEyMjgsOTU4XSxbMjMwMywxODA5LDEyODMsOTgzXSxbMjQzMSwxOTExLDEzNTEsMTA1MV0sWzI1NjMsMTk4OSwxNDIzLDEwOTNdLFsyNjk5LDIwOTksMTQ5OSwxMTM5XSxbMjgwOSwyMjEzLDE1NzksMTIxOV0sWzI5NTMsMjMzMSwxNjYzLDEyNzNdXSxvPWZ1bmN0aW9uKCl7dmFyIGE9ZnVuY3Rpb24oYSxiKXt0aGlzLl9lbD1hLHRoaXMuX2h0T3B0aW9uPWJ9O3JldHVybiBhLnByb3RvdHlwZS5kcmF3PWZ1bmN0aW9uKGEpe2Z1bmN0aW9uIGcoYSxiKXt2YXIgYz1kb2N1bWVudC5jcmVhdGVFbGVtZW50TlMoImh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIixhKTtmb3IodmFyIGQgaW4gYiliLmhhc093blByb3BlcnR5KGQpJiZjLnNldEF0dHJpYnV0ZShkLGJbZF0pO3JldHVybiBjfXZhciBiPXRoaXMuX2h0T3B0aW9uLGM9dGhpcy5fZWwsZD1hLmdldE1vZHVsZUNvdW50KCk7TWF0aC5mbG9vcihiLndpZHRoL2QpLE1hdGguZmxvb3IoYi5oZWlnaHQvZCksdGhpcy5jbGVhcigpO3ZhciBoPWcoInN2ZyIse3ZpZXdCb3g6IjAgMCAiK1N0cmluZyhkKSsiICIrU3RyaW5nKGQpLHdpZHRoOiIxMDAlIixoZWlnaHQ6IjEwMCUiLGZpbGw6Yi5jb2xvckxpZ2h0fSk7aC5zZXRBdHRyaWJ1dGVOUygiaHR0cDovL3d3dy53My5vcmcvMjAwMC94bWxucy8iLCJ4bWxuczp4bGluayIsImh0dHA6Ly93d3cudzMub3JnLzE5OTkveGxpbmsiKSxjLmFwcGVuZENoaWxkKGgpLGguYXBwZW5kQ2hpbGQoZygicmVjdCIse2ZpbGw6Yi5jb2xvckRhcmssd2lkdGg6IjEiLGhlaWdodDoiMSIsaWQ6InRlbXBsYXRlIn0pKTtmb3IodmFyIGk9MDtkPmk7aSsrKWZvcih2YXIgaj0wO2Q+ajtqKyspaWYoYS5pc0RhcmsoaSxqKSl7dmFyIGs9ZygidXNlIix7eDpTdHJpbmcoaSkseTpTdHJpbmcoail9KTtrLnNldEF0dHJpYnV0ZU5TKCJodHRwOi8vd3d3LnczLm9yZy8xOTk5L3hsaW5rIiwiaHJlZiIsIiN0ZW1wbGF0ZSIpLGguYXBwZW5kQ2hpbGQoayl9fSxhLnByb3RvdHlwZS5jbGVhcj1mdW5jdGlvbigpe2Zvcig7dGhpcy5fZWwuaGFzQ2hpbGROb2RlcygpOyl0aGlzLl9lbC5yZW1vdmVDaGlsZCh0aGlzLl9lbC5sYXN0Q2hpbGQpfSxhfSgpLHA9InN2ZyI9PT1kb2N1bWVudC5kb2N1bWVudEVsZW1lbnQudGFnTmFtZS50b0xvd2VyQ2FzZSgpLHE9cD9vOm0oKT9mdW5jdGlvbigpe2Z1bmN0aW9uIGEoKXt0aGlzLl9lbEltYWdlLnNyYz10aGlzLl9lbENhbnZhcy50b0RhdGFVUkwoImltYWdlL3BuZyIpLHRoaXMuX2VsSW1hZ2Uuc3R5bGUuZGlzcGxheT0iYmxvY2siLHRoaXMuX2VsQ2FudmFzLnN0eWxlLmRpc3BsYXk9Im5vbmUifWZ1bmN0aW9uIGQoYSxiKXt2YXIgYz10aGlzO2lmKGMuX2ZGYWlsPWIsYy5fZlN1Y2Nlc3M9YSxudWxsPT09Yy5fYlN1cHBvcnREYXRhVVJJKXt2YXIgZD1kb2N1bWVudC5jcmVhdGVFbGVtZW50KCJpbWciKSxlPWZ1bmN0aW9uKCl7Yy5fYlN1cHBvcnREYXRhVVJJPSExLGMuX2ZGYWlsJiZfZkZhaWwuY2FsbChjKX0sZj1mdW5jdGlvbigpe2MuX2JTdXBwb3J0RGF0YVVSST0hMCxjLl9mU3VjY2VzcyYmYy5fZlN1Y2Nlc3MuY2FsbChjKX07cmV0dXJuIGQub25hYm9ydD1lLGQub25lcnJvcj1lLGQub25sb2FkPWYsZC5zcmM9ImRhdGE6aW1hZ2UvZ2lmO2Jhc2U2NCxpVkJPUncwS0dnb0FBQUFOU1VoRVVnQUFBQVVBQUFBRkNBWUFBQUNOYnlibEFBQUFIRWxFUVZRSTEyUDQvLzgvdzM4R0lBWERJQktFMERIeGdsak5CQUFPOVRYTDBZNE9Id0FBQUFCSlJVNUVya0pnZ2c9PSIsdm9pZCAwfWMuX2JTdXBwb3J0RGF0YVVSST09PSEwJiZjLl9mU3VjY2Vzcz9jLl9mU3VjY2Vzcy5jYWxsKGMpOmMuX2JTdXBwb3J0RGF0YVVSST09PSExJiZjLl9mRmFpbCYmYy5fZkZhaWwuY2FsbChjKX1pZih0aGlzLl9hbmRyb2lkJiZ0aGlzLl9hbmRyb2lkPD0yLjEpe3ZhciBiPTEvd2luZG93LmRldmljZVBpeGVsUmF0aW8sYz1DYW52YXNSZW5kZXJpbmdDb250ZXh0MkQucHJvdG90eXBlLmRyYXdJbWFnZTtDYW52YXNSZW5kZXJpbmdDb250ZXh0MkQucHJvdG90eXBlLmRyYXdJbWFnZT1mdW5jdGlvbihhLGQsZSxmLGcsaCxpLGope2lmKCJub2RlTmFtZSJpbiBhJiYvaW1nL2kudGVzdChhLm5vZGVOYW1lKSlmb3IodmFyIGw9YXJndW1lbnRzLmxlbmd0aC0xO2w+PTE7bC0tKWFyZ3VtZW50c1tsXT1hcmd1bWVudHNbbF0qYjtlbHNlInVuZGVmaW5lZCI9PXR5cGVvZiBqJiYoYXJndW1lbnRzWzFdKj1iLGFyZ3VtZW50c1syXSo9Yixhcmd1bWVudHNbM10qPWIsYXJndW1lbnRzWzRdKj1iKTtjLmFwcGx5KHRoaXMsYXJndW1lbnRzKX19dmFyIGU9ZnVuY3Rpb24oYSxiKXt0aGlzLl9iSXNQYWludGVkPSExLHRoaXMuX2FuZHJvaWQ9bigpLHRoaXMuX2h0T3B0aW9uPWIsdGhpcy5fZWxDYW52YXM9ZG9jdW1lbnQuY3JlYXRlRWxlbWVudCgiY2FudmFzIiksdGhpcy5fZWxDYW52YXMud2lkdGg9Yi53aWR0aCx0aGlzLl9lbENhbnZhcy5oZWlnaHQ9Yi5oZWlnaHQsYS5hcHBlbmRDaGlsZCh0aGlzLl9lbENhbnZhcyksdGhpcy5fZWw9YSx0aGlzLl9vQ29udGV4dD10aGlzLl9lbENhbnZhcy5nZXRDb250ZXh0KCIyZCIpLHRoaXMuX2JJc1BhaW50ZWQ9ITEsdGhpcy5fZWxJbWFnZT1kb2N1bWVudC5jcmVhdGVFbGVtZW50KCJpbWciKSx0aGlzLl9lbEltYWdlLnN0eWxlLmRpc3BsYXk9Im5vbmUiLHRoaXMuX2VsLmFwcGVuZENoaWxkKHRoaXMuX2VsSW1hZ2UpLHRoaXMuX2JTdXBwb3J0RGF0YVVSST1udWxsfTtyZXR1cm4gZS5wcm90b3R5cGUuZHJhdz1mdW5jdGlvbihhKXt2YXIgYj10aGlzLl9lbEltYWdlLGM9dGhpcy5fb0NvbnRleHQsZD10aGlzLl9odE9wdGlvbixlPWEuZ2V0TW9kdWxlQ291bnQoKSxmPWQud2lkdGgvZSxnPWQuaGVpZ2h0L2UsaD1NYXRoLnJvdW5kKGYpLGk9TWF0aC5yb3VuZChnKTtiLnN0eWxlLmRpc3BsYXk9Im5vbmUiLHRoaXMuY2xlYXIoKTtmb3IodmFyIGo9MDtlPmo7aisrKWZvcih2YXIgaz0wO2U+aztrKyspe3ZhciBsPWEuaXNEYXJrKGosayksbT1rKmYsbj1qKmc7Yy5zdHJva2VTdHlsZT1sP2QuY29sb3JEYXJrOmQuY29sb3JMaWdodCxjLmxpbmVXaWR0aD0xLGMuZmlsbFN0eWxlPWw/ZC5jb2xvckRhcms6ZC5jb2xvckxpZ2h0LGMuZmlsbFJlY3QobSxuLGYsZyksYy5zdHJva2VSZWN0KE1hdGguZmxvb3IobSkrLjUsTWF0aC5mbG9vcihuKSsuNSxoLGkpLGMuc3Ryb2tlUmVjdChNYXRoLmNlaWwobSktLjUsTWF0aC5jZWlsKG4pLS41LGgsaSl9dGhpcy5fYklzUGFpbnRlZD0hMH0sZS5wcm90b3R5cGUubWFrZUltYWdlPWZ1bmN0aW9uKCl7dGhpcy5fYklzUGFpbnRlZCYmZC5jYWxsKHRoaXMsYSl9LGUucHJvdG90eXBlLmlzUGFpbnRlZD1mdW5jdGlvbigpe3JldHVybiB0aGlzLl9iSXNQYWludGVkfSxlLnByb3RvdHlwZS5jbGVhcj1mdW5jdGlvbigpe3RoaXMuX29Db250ZXh0LmNsZWFyUmVjdCgwLDAsdGhpcy5fZWxDYW52YXMud2lkdGgsdGhpcy5fZWxDYW52YXMuaGVpZ2h0KSx0aGlzLl9iSXNQYWludGVkPSExfSxlLnByb3RvdHlwZS5yb3VuZD1mdW5jdGlvbihhKXtyZXR1cm4gYT9NYXRoLmZsb29yKDFlMyphKS8xZTM6YX0sZX0oKTpmdW5jdGlvbigpe3ZhciBhPWZ1bmN0aW9uKGEsYil7dGhpcy5fZWw9YSx0aGlzLl9odE9wdGlvbj1ifTtyZXR1cm4gYS5wcm90b3R5cGUuZHJhdz1mdW5jdGlvbihhKXtmb3IodmFyIGI9dGhpcy5faHRPcHRpb24sYz10aGlzLl9lbCxkPWEuZ2V0TW9kdWxlQ291bnQoKSxlPU1hdGguZmxvb3IoYi53aWR0aC9kKSxmPU1hdGguZmxvb3IoYi5oZWlnaHQvZCksZz1bJzx0YWJsZSBzdHlsZT0iYm9yZGVyOjA7Ym9yZGVyLWNvbGxhcHNlOmNvbGxhcHNlOyI+J10saD0wO2Q+aDtoKyspe2cucHVzaCgiPHRyPiIpO2Zvcih2YXIgaT0wO2Q+aTtpKyspZy5wdXNoKCc8dGQgc3R5bGU9ImJvcmRlcjowO2JvcmRlci1jb2xsYXBzZTpjb2xsYXBzZTtwYWRkaW5nOjA7bWFyZ2luOjA7d2lkdGg6JytlKyJweDtoZWlnaHQ6IitmKyJweDtiYWNrZ3JvdW5kLWNvbG9yOiIrKGEuaXNEYXJrKGgsaSk/Yi5jb2xvckRhcms6Yi5jb2xvckxpZ2h0KSsnOyI+PC90ZD4nKTtnLnB1c2goIjwvdHI+Iil9Zy5wdXNoKCI8L3RhYmxlPiIpLGMuaW5uZXJIVE1MPWcuam9pbigiIik7dmFyIGo9Yy5jaGlsZE5vZGVzWzBdLGs9KGIud2lkdGgtai5vZmZzZXRXaWR0aCkvMixsPShiLmhlaWdodC1qLm9mZnNldEhlaWdodCkvMjtrPjAmJmw+MCYmKGouc3R5bGUubWFyZ2luPWwrInB4ICIraysicHgiKX0sYS5wcm90b3R5cGUuY2xlYXI9ZnVuY3Rpb24oKXt0aGlzLl9lbC5pbm5lckhUTUw9IiJ9LGF9KCk7UVJDb2RlPWZ1bmN0aW9uKGEsYil7aWYodGhpcy5faHRPcHRpb249e3dpZHRoOjI1NixoZWlnaHQ6MjU2LHR5cGVOdW1iZXI6NCxjb2xvckRhcms6IiMwMDAwMDAiLGNvbG9yTGlnaHQ6IiNmZmZmZmYiLGNvcnJlY3RMZXZlbDpkLkh9LCJzdHJpbmciPT10eXBlb2YgYiYmKGI9e3RleHQ6Yn0pLGIpZm9yKHZhciBjIGluIGIpdGhpcy5faHRPcHRpb25bY109YltjXTsic3RyaW5nIj09dHlwZW9mIGEmJihhPWRvY3VtZW50LmdldEVsZW1lbnRCeUlkKGEpKSx0aGlzLl9hbmRyb2lkPW4oKSx0aGlzLl9lbD1hLHRoaXMuX29RUkNvZGU9bnVsbCx0aGlzLl9vRHJhd2luZz1uZXcgcSh0aGlzLl9lbCx0aGlzLl9odE9wdGlvbiksdGhpcy5faHRPcHRpb24udGV4dCYmdGhpcy5tYWtlQ29kZSh0aGlzLl9odE9wdGlvbi50ZXh0KX0sUVJDb2RlLnByb3RvdHlwZS5tYWtlQ29kZT1mdW5jdGlvbihhKXt0aGlzLl9vUVJDb2RlPW5ldyBiKHIoYSx0aGlzLl9odE9wdGlvbi5jb3JyZWN0TGV2ZWwpLHRoaXMuX2h0T3B0aW9uLmNvcnJlY3RMZXZlbCksdGhpcy5fb1FSQ29kZS5hZGREYXRhKGEpLHRoaXMuX29RUkNvZGUubWFrZSgpLHRoaXMuX2VsLnRpdGxlPWEsdGhpcy5fb0RyYXdpbmcuZHJhdyh0aGlzLl9vUVJDb2RlKSx0aGlzLm1ha2VJbWFnZSgpfSxRUkNvZGUucHJvdG90eXBlLm1ha2VJbWFnZT1mdW5jdGlvbigpeyJmdW5jdGlvbiI9PXR5cGVvZiB0aGlzLl9vRHJhd2luZy5tYWtlSW1hZ2UmJighdGhpcy5fYW5kcm9pZHx8dGhpcy5fYW5kcm9pZD49MykmJnRoaXMuX29EcmF3aW5nLm1ha2VJbWFnZSgpfSxRUkNvZGUucHJvdG90eXBlLmNsZWFyPWZ1bmN0aW9uKCl7dGhpcy5fb0RyYXdpbmcuY2xlYXIoKX0sUVJDb2RlLkNvcnJlY3RMZXZlbD1kfSgpOw=="
+    },
+    "assets/qrcode.min.js": {
+     "mime": "text/javascript",
+     "base64": "dmFyIFFSQ29kZTshZnVuY3Rpb24oKXtmdW5jdGlvbiBhKGEpe3RoaXMubW9kZT1jLk1PREVfOEJJVF9CWVRFLHRoaXMuZGF0YT1hLHRoaXMucGFyc2VkRGF0YT1bXTtmb3IodmFyIGI9W10sZD0wLGU9dGhpcy5kYXRhLmxlbmd0aDtlPmQ7ZCsrKXt2YXIgZj10aGlzLmRhdGEuY2hhckNvZGVBdChkKTtmPjY1NTM2PyhiWzBdPTI0MHwoMTgzNTAwOCZmKT4+PjE4LGJbMV09MTI4fCgyNTgwNDgmZik+Pj4xMixiWzJdPTEyOHwoNDAzMiZmKT4+PjYsYlszXT0xMjh8NjMmZik6Zj4yMDQ4PyhiWzBdPTIyNHwoNjE0NDAmZik+Pj4xMixiWzFdPTEyOHwoNDAzMiZmKT4+PjYsYlsyXT0xMjh8NjMmZik6Zj4xMjg/KGJbMF09MTkyfCgxOTg0JmYpPj4+NixiWzFdPTEyOHw2MyZmKTpiWzBdPWYsdGhpcy5wYXJzZWREYXRhPXRoaXMucGFyc2VkRGF0YS5jb25jYXQoYil9dGhpcy5wYXJzZWREYXRhLmxlbmd0aCE9dGhpcy5kYXRhLmxlbmd0aCYmKHRoaXMucGFyc2VkRGF0YS51bnNoaWZ0KDE5MSksdGhpcy5wYXJzZWREYXRhLnVuc2hpZnQoMTg3KSx0aGlzLnBhcnNlZERhdGEudW5zaGlmdCgyMzkpKX1mdW5jdGlvbiBiKGEsYil7dGhpcy50eXBlTnVtYmVyPWEsdGhpcy5lcnJvckNvcnJlY3RMZXZlbD1iLHRoaXMubW9kdWxlcz1udWxsLHRoaXMubW9kdWxlQ291bnQ9MCx0aGlzLmRhdGFDYWNoZT1udWxsLHRoaXMuZGF0YUxpc3Q9W119ZnVuY3Rpb24gaShhLGIpe2lmKHZvaWQgMD09YS5sZW5ndGgpdGhyb3cgbmV3IEVycm9yKGEubGVuZ3RoKyIvIitiKTtmb3IodmFyIGM9MDtjPGEubGVuZ3RoJiYwPT1hW2NdOyljKys7dGhpcy5udW09bmV3IEFycmF5KGEubGVuZ3RoLWMrYik7Zm9yKHZhciBkPTA7ZDxhLmxlbmd0aC1jO2QrKyl0aGlzLm51bVtkXT1hW2QrY119ZnVuY3Rpb24gaihhLGIpe3RoaXMudG90YWxDb3VudD1hLHRoaXMuZGF0YUNvdW50PWJ9ZnVuY3Rpb24gaygpe3RoaXMuYnVmZmVyPVtdLHRoaXMubGVuZ3RoPTB9ZnVuY3Rpb24gbSgpe3JldHVybiJ1bmRlZmluZWQiIT10eXBlb2YgQ2FudmFzUmVuZGVyaW5nQ29udGV4dDJEfWZ1bmN0aW9uIG4oKXt2YXIgYT0hMSxiPW5hdmlnYXRvci51c2VyQWdlbnQ7cmV0dXJuL2FuZHJvaWQvaS50ZXN0KGIpJiYoYT0hMCxhTWF0PWIudG9TdHJpbmcoKS5tYXRjaCgvYW5kcm9pZCAoWzAtOV1cLlswLTldKS9pKSxhTWF0JiZhTWF0WzFdJiYoYT1wYXJzZUZsb2F0KGFNYXRbMV0pKSksYX1mdW5jdGlvbiByKGEsYil7Zm9yKHZhciBjPTEsZT1zKGEpLGY9MCxnPWwubGVuZ3RoO2c+PWY7ZisrKXt2YXIgaD0wO3N3aXRjaChiKXtjYXNlIGQuTDpoPWxbZl1bMF07YnJlYWs7Y2FzZSBkLk06aD1sW2ZdWzFdO2JyZWFrO2Nhc2UgZC5ROmg9bFtmXVsyXTticmVhaztjYXNlIGQuSDpoPWxbZl1bM119aWYoaD49ZSlicmVhaztjKyt9aWYoYz5sLmxlbmd0aCl0aHJvdyBuZXcgRXJyb3IoIlRvbyBsb25nIGRhdGEiKTtyZXR1cm4gY31mdW5jdGlvbiBzKGEpe3ZhciBiPWVuY29kZVVSSShhKS50b1N0cmluZygpLnJlcGxhY2UoL1wlWzAtOWEtZkEtRl17Mn0vZywiYSIpO3JldHVybiBiLmxlbmd0aCsoYi5sZW5ndGghPWE/MzowKX1hLnByb3RvdHlwZT17Z2V0TGVuZ3RoOmZ1bmN0aW9uKCl7cmV0dXJuIHRoaXMucGFyc2VkRGF0YS5sZW5ndGh9LHdyaXRlOmZ1bmN0aW9uKGEpe2Zvcih2YXIgYj0wLGM9dGhpcy5wYXJzZWREYXRhLmxlbmd0aDtjPmI7YisrKWEucHV0KHRoaXMucGFyc2VkRGF0YVtiXSw4KX19LGIucHJvdG90eXBlPXthZGREYXRhOmZ1bmN0aW9uKGIpe3ZhciBjPW5ldyBhKGIpO3RoaXMuZGF0YUxpc3QucHVzaChjKSx0aGlzLmRhdGFDYWNoZT1udWxsfSxpc0Rhcms6ZnVuY3Rpb24oYSxiKXtpZigwPmF8fHRoaXMubW9kdWxlQ291bnQ8PWF8fDA+Ynx8dGhpcy5tb2R1bGVDb3VudDw9Yil0aHJvdyBuZXcgRXJyb3IoYSsiLCIrYik7cmV0dXJuIHRoaXMubW9kdWxlc1thXVtiXX0sZ2V0TW9kdWxlQ291bnQ6ZnVuY3Rpb24oKXtyZXR1cm4gdGhpcy5tb2R1bGVDb3VudH0sbWFrZTpmdW5jdGlvbigpe3RoaXMubWFrZUltcGwoITEsdGhpcy5nZXRCZXN0TWFza1BhdHRlcm4oKSl9LG1ha2VJbXBsOmZ1bmN0aW9uKGEsYyl7dGhpcy5tb2R1bGVDb3VudD00KnRoaXMudHlwZU51bWJlcisxNyx0aGlzLm1vZHVsZXM9bmV3IEFycmF5KHRoaXMubW9kdWxlQ291bnQpO2Zvcih2YXIgZD0wO2Q8dGhpcy5tb2R1bGVDb3VudDtkKyspe3RoaXMubW9kdWxlc1tkXT1uZXcgQXJyYXkodGhpcy5tb2R1bGVDb3VudCk7Zm9yKHZhciBlPTA7ZTx0aGlzLm1vZHVsZUNvdW50O2UrKyl0aGlzLm1vZHVsZXNbZF1bZV09bnVsbH10aGlzLnNldHVwUG9zaXRpb25Qcm9iZVBhdHRlcm4oMCwwKSx0aGlzLnNldHVwUG9zaXRpb25Qcm9iZVBhdHRlcm4odGhpcy5tb2R1bGVDb3VudC03LDApLHRoaXMuc2V0dXBQb3NpdGlvblByb2JlUGF0dGVybigwLHRoaXMubW9kdWxlQ291bnQtNyksdGhpcy5zZXR1cFBvc2l0aW9uQWRqdXN0UGF0dGVybigpLHRoaXMuc2V0dXBUaW1pbmdQYXR0ZXJuKCksdGhpcy5zZXR1cFR5cGVJbmZvKGEsYyksdGhpcy50eXBlTnVtYmVyPj03JiZ0aGlzLnNldHVwVHlwZU51bWJlcihhKSxudWxsPT10aGlzLmRhdGFDYWNoZSYmKHRoaXMuZGF0YUNhY2hlPWIuY3JlYXRlRGF0YSh0aGlzLnR5cGVOdW1iZXIsdGhpcy5lcnJvckNvcnJlY3RMZXZlbCx0aGlzLmRhdGFMaXN0KSksdGhpcy5tYXBEYXRhKHRoaXMuZGF0YUNhY2hlLGMpfSxzZXR1cFBvc2l0aW9uUHJvYmVQYXR0ZXJuOmZ1bmN0aW9uKGEsYil7Zm9yKHZhciBjPS0xOzc+PWM7YysrKWlmKCEoLTE+PWErY3x8dGhpcy5tb2R1bGVDb3VudDw9YStjKSlmb3IodmFyIGQ9LTE7Nz49ZDtkKyspLTE+PWIrZHx8dGhpcy5tb2R1bGVDb3VudDw9YitkfHwodGhpcy5tb2R1bGVzW2ErY11bYitkXT1jPj0wJiY2Pj1jJiYoMD09ZHx8Nj09ZCl8fGQ+PTAmJjY+PWQmJigwPT1jfHw2PT1jKXx8Yz49MiYmND49YyYmZD49MiYmND49ZD8hMDohMSl9LGdldEJlc3RNYXNrUGF0dGVybjpmdW5jdGlvbigpe2Zvcih2YXIgYT0wLGI9MCxjPTA7OD5jO2MrKyl7dGhpcy5tYWtlSW1wbCghMCxjKTt2YXIgZD1mLmdldExvc3RQb2ludCh0aGlzKTsoMD09Y3x8YT5kKSYmKGE9ZCxiPWMpfXJldHVybiBifSxjcmVhdGVNb3ZpZUNsaXA6ZnVuY3Rpb24oYSxiLGMpe3ZhciBkPWEuY3JlYXRlRW1wdHlNb3ZpZUNsaXAoYixjKSxlPTE7dGhpcy5tYWtlKCk7Zm9yKHZhciBmPTA7Zjx0aGlzLm1vZHVsZXMubGVuZ3RoO2YrKylmb3IodmFyIGc9ZiplLGg9MDtoPHRoaXMubW9kdWxlc1tmXS5sZW5ndGg7aCsrKXt2YXIgaT1oKmUsaj10aGlzLm1vZHVsZXNbZl1baF07aiYmKGQuYmVnaW5GaWxsKDAsMTAwKSxkLm1vdmVUbyhpLGcpLGQubGluZVRvKGkrZSxnKSxkLmxpbmVUbyhpK2UsZytlKSxkLmxpbmVUbyhpLGcrZSksZC5lbmRGaWxsKCkpfXJldHVybiBkfSxzZXR1cFRpbWluZ1BhdHRlcm46ZnVuY3Rpb24oKXtmb3IodmFyIGE9ODthPHRoaXMubW9kdWxlQ291bnQtODthKyspbnVsbD09dGhpcy5tb2R1bGVzW2FdWzZdJiYodGhpcy5tb2R1bGVzW2FdWzZdPTA9PWElMik7Zm9yKHZhciBiPTg7Yjx0aGlzLm1vZHVsZUNvdW50LTg7YisrKW51bGw9PXRoaXMubW9kdWxlc1s2XVtiXSYmKHRoaXMubW9kdWxlc1s2XVtiXT0wPT1iJTIpfSxzZXR1cFBvc2l0aW9uQWRqdXN0UGF0dGVybjpmdW5jdGlvbigpe2Zvcih2YXIgYT1mLmdldFBhdHRlcm5Qb3NpdGlvbih0aGlzLnR5cGVOdW1iZXIpLGI9MDtiPGEubGVuZ3RoO2IrKylmb3IodmFyIGM9MDtjPGEubGVuZ3RoO2MrKyl7dmFyIGQ9YVtiXSxlPWFbY107aWYobnVsbD09dGhpcy5tb2R1bGVzW2RdW2VdKWZvcih2YXIgZz0tMjsyPj1nO2crKylmb3IodmFyIGg9LTI7Mj49aDtoKyspdGhpcy5tb2R1bGVzW2QrZ11bZStoXT0tMj09Z3x8Mj09Z3x8LTI9PWh8fDI9PWh8fDA9PWcmJjA9PWg/ITA6ITF9fSxzZXR1cFR5cGVOdW1iZXI6ZnVuY3Rpb24oYSl7Zm9yKHZhciBiPWYuZ2V0QkNIVHlwZU51bWJlcih0aGlzLnR5cGVOdW1iZXIpLGM9MDsxOD5jO2MrKyl7dmFyIGQ9IWEmJjE9PSgxJmI+PmMpO3RoaXMubW9kdWxlc1tNYXRoLmZsb29yKGMvMyldW2MlMyt0aGlzLm1vZHVsZUNvdW50LTgtM109ZH1mb3IodmFyIGM9MDsxOD5jO2MrKyl7dmFyIGQ9IWEmJjE9PSgxJmI+PmMpO3RoaXMubW9kdWxlc1tjJTMrdGhpcy5tb2R1bGVDb3VudC04LTNdW01hdGguZmxvb3IoYy8zKV09ZH19LHNldHVwVHlwZUluZm86ZnVuY3Rpb24oYSxiKXtmb3IodmFyIGM9dGhpcy5lcnJvckNvcnJlY3RMZXZlbDw8M3xiLGQ9Zi5nZXRCQ0hUeXBlSW5mbyhjKSxlPTA7MTU+ZTtlKyspe3ZhciBnPSFhJiYxPT0oMSZkPj5lKTs2PmU/dGhpcy5tb2R1bGVzW2VdWzhdPWc6OD5lP3RoaXMubW9kdWxlc1tlKzFdWzhdPWc6dGhpcy5tb2R1bGVzW3RoaXMubW9kdWxlQ291bnQtMTUrZV1bOF09Z31mb3IodmFyIGU9MDsxNT5lO2UrKyl7dmFyIGc9IWEmJjE9PSgxJmQ+PmUpOzg+ZT90aGlzLm1vZHVsZXNbOF1bdGhpcy5tb2R1bGVDb3VudC1lLTFdPWc6OT5lP3RoaXMubW9kdWxlc1s4XVsxNS1lLTErMV09Zzp0aGlzLm1vZHVsZXNbOF1bMTUtZS0xXT1nfXRoaXMubW9kdWxlc1t0aGlzLm1vZHVsZUNvdW50LThdWzhdPSFhfSxtYXBEYXRhOmZ1bmN0aW9uKGEsYil7Zm9yKHZhciBjPS0xLGQ9dGhpcy5tb2R1bGVDb3VudC0xLGU9NyxnPTAsaD10aGlzLm1vZHVsZUNvdW50LTE7aD4wO2gtPTIpZm9yKDY9PWgmJmgtLTs7KXtmb3IodmFyIGk9MDsyPmk7aSsrKWlmKG51bGw9PXRoaXMubW9kdWxlc1tkXVtoLWldKXt2YXIgaj0hMTtnPGEubGVuZ3RoJiYoaj0xPT0oMSZhW2ddPj4+ZSkpO3ZhciBrPWYuZ2V0TWFzayhiLGQsaC1pKTtrJiYoaj0haiksdGhpcy5tb2R1bGVzW2RdW2gtaV09aixlLS0sLTE9PWUmJihnKyssZT03KX1pZihkKz1jLDA+ZHx8dGhpcy5tb2R1bGVDb3VudDw9ZCl7ZC09YyxjPS1jO2JyZWFrfX19fSxiLlBBRDA9MjM2LGIuUEFEMT0xNyxiLmNyZWF0ZURhdGE9ZnVuY3Rpb24oYSxjLGQpe2Zvcih2YXIgZT1qLmdldFJTQmxvY2tzKGEsYyksZz1uZXcgayxoPTA7aDxkLmxlbmd0aDtoKyspe3ZhciBpPWRbaF07Zy5wdXQoaS5tb2RlLDQpLGcucHV0KGkuZ2V0TGVuZ3RoKCksZi5nZXRMZW5ndGhJbkJpdHMoaS5tb2RlLGEpKSxpLndyaXRlKGcpfWZvcih2YXIgbD0wLGg9MDtoPGUubGVuZ3RoO2grKylsKz1lW2hdLmRhdGFDb3VudDtpZihnLmdldExlbmd0aEluQml0cygpPjgqbCl0aHJvdyBuZXcgRXJyb3IoImNvZGUgbGVuZ3RoIG92ZXJmbG93LiAoIitnLmdldExlbmd0aEluQml0cygpKyI+Iis4KmwrIikiKTtmb3IoZy5nZXRMZW5ndGhJbkJpdHMoKSs0PD04KmwmJmcucHV0KDAsNCk7MCE9Zy5nZXRMZW5ndGhJbkJpdHMoKSU4OylnLnB1dEJpdCghMSk7Zm9yKDs7KXtpZihnLmdldExlbmd0aEluQml0cygpPj04KmwpYnJlYWs7aWYoZy5wdXQoYi5QQUQwLDgpLGcuZ2V0TGVuZ3RoSW5CaXRzKCk+PTgqbClicmVhaztnLnB1dChiLlBBRDEsOCl9cmV0dXJuIGIuY3JlYXRlQnl0ZXMoZyxlKX0sYi5jcmVhdGVCeXRlcz1mdW5jdGlvbihhLGIpe2Zvcih2YXIgYz0wLGQ9MCxlPTAsZz1uZXcgQXJyYXkoYi5sZW5ndGgpLGg9bmV3IEFycmF5KGIubGVuZ3RoKSxqPTA7ajxiLmxlbmd0aDtqKyspe3ZhciBrPWJbal0uZGF0YUNvdW50LGw9YltqXS50b3RhbENvdW50LWs7ZD1NYXRoLm1heChkLGspLGU9TWF0aC5tYXgoZSxsKSxnW2pdPW5ldyBBcnJheShrKTtmb3IodmFyIG09MDttPGdbal0ubGVuZ3RoO20rKylnW2pdW21dPTI1NSZhLmJ1ZmZlclttK2NdO2MrPWs7dmFyIG49Zi5nZXRFcnJvckNvcnJlY3RQb2x5bm9taWFsKGwpLG89bmV3IGkoZ1tqXSxuLmdldExlbmd0aCgpLTEpLHA9by5tb2Qobik7aFtqXT1uZXcgQXJyYXkobi5nZXRMZW5ndGgoKS0xKTtmb3IodmFyIG09MDttPGhbal0ubGVuZ3RoO20rKyl7dmFyIHE9bStwLmdldExlbmd0aCgpLWhbal0ubGVuZ3RoO2hbal1bbV09cT49MD9wLmdldChxKTowfX1mb3IodmFyIHI9MCxtPTA7bTxiLmxlbmd0aDttKyspcis9YlttXS50b3RhbENvdW50O2Zvcih2YXIgcz1uZXcgQXJyYXkociksdD0wLG09MDtkPm07bSsrKWZvcih2YXIgaj0wO2o8Yi5sZW5ndGg7aisrKW08Z1tqXS5sZW5ndGgmJihzW3QrK109Z1tqXVttXSk7Zm9yKHZhciBtPTA7ZT5tO20rKylmb3IodmFyIGo9MDtqPGIubGVuZ3RoO2orKyltPGhbal0ubGVuZ3RoJiYoc1t0KytdPWhbal1bbV0pO3JldHVybiBzfTtmb3IodmFyIGM9e01PREVfTlVNQkVSOjEsTU9ERV9BTFBIQV9OVU06MixNT0RFXzhCSVRfQllURTo0LE1PREVfS0FOSkk6OH0sZD17TDoxLE06MCxROjMsSDoyfSxlPXtQQVRURVJOMDAwOjAsUEFUVEVSTjAwMToxLFBBVFRFUk4wMTA6MixQQVRURVJOMDExOjMsUEFUVEVSTjEwMDo0LFBBVFRFUk4xMDE6NSxQQVRURVJOMTEwOjYsUEFUVEVSTjExMTo3fSxmPXtQQVRURVJOX1BPU0lUSU9OX1RBQkxFOltbXSxbNiwxOF0sWzYsMjJdLFs2LDI2XSxbNiwzMF0sWzYsMzRdLFs2LDIyLDM4XSxbNiwyNCw0Ml0sWzYsMjYsNDZdLFs2LDI4LDUwXSxbNiwzMCw1NF0sWzYsMzIsNThdLFs2LDM0LDYyXSxbNiwyNiw0Niw2Nl0sWzYsMjYsNDgsNzBdLFs2LDI2LDUwLDc0XSxbNiwzMCw1NCw3OF0sWzYsMzAsNTYsODJdLFs2LDMwLDU4LDg2XSxbNiwzNCw2Miw5MF0sWzYsMjgsNTAsNzIsOTRdLFs2LDI2LDUwLDc0LDk4XSxbNiwzMCw1NCw3OCwxMDJdLFs2LDI4LDU0LDgwLDEwNl0sWzYsMzIsNTgsODQsMTEwXSxbNiwzMCw1OCw4NiwxMTRdLFs2LDM0LDYyLDkwLDExOF0sWzYsMjYsNTAsNzQsOTgsMTIyXSxbNiwzMCw1NCw3OCwxMDIsMTI2XSxbNiwyNiw1Miw3OCwxMDQsMTMwXSxbNiwzMCw1Niw4MiwxMDgsMTM0XSxbNiwzNCw2MCw4NiwxMTIsMTM4XSxbNiwzMCw1OCw4NiwxMTQsMTQyXSxbNiwzNCw2Miw5MCwxMTgsMTQ2XSxbNiwzMCw1NCw3OCwxMDIsMTI2LDE1MF0sWzYsMjQsNTAsNzYsMTAyLDEyOCwxNTRdLFs2LDI4LDU0LDgwLDEwNiwxMzIsMTU4XSxbNiwzMiw1OCw4NCwxMTAsMTM2LDE2Ml0sWzYsMjYsNTQsODIsMTEwLDEzOCwxNjZdLFs2LDMwLDU4LDg2LDExNCwxNDIsMTcwXV0sRzE1OjEzMzUsRzE4Ojc5NzMsRzE1X01BU0s6MjE1MjIsZ2V0QkNIVHlwZUluZm86ZnVuY3Rpb24oYSl7Zm9yKHZhciBiPWE8PDEwO2YuZ2V0QkNIRGlnaXQoYiktZi5nZXRCQ0hEaWdpdChmLkcxNSk+PTA7KWJePWYuRzE1PDxmLmdldEJDSERpZ2l0KGIpLWYuZ2V0QkNIRGlnaXQoZi5HMTUpO3JldHVybihhPDwxMHxiKV5mLkcxNV9NQVNLfSxnZXRCQ0hUeXBlTnVtYmVyOmZ1bmN0aW9uKGEpe2Zvcih2YXIgYj1hPDwxMjtmLmdldEJDSERpZ2l0KGIpLWYuZ2V0QkNIRGlnaXQoZi5HMTgpPj0wOyliXj1mLkcxODw8Zi5nZXRCQ0hEaWdpdChiKS1mLmdldEJDSERpZ2l0KGYuRzE4KTtyZXR1cm4gYTw8MTJ8Yn0sZ2V0QkNIRGlnaXQ6ZnVuY3Rpb24oYSl7Zm9yKHZhciBiPTA7MCE9YTspYisrLGE+Pj49MTtyZXR1cm4gYn0sZ2V0UGF0dGVyblBvc2l0aW9uOmZ1bmN0aW9uKGEpe3JldHVybiBmLlBBVFRFUk5fUE9TSVRJT05fVEFCTEVbYS0xXX0sZ2V0TWFzazpmdW5jdGlvbihhLGIsYyl7c3dpdGNoKGEpe2Nhc2UgZS5QQVRURVJOMDAwOnJldHVybiAwPT0oYitjKSUyO2Nhc2UgZS5QQVRURVJOMDAxOnJldHVybiAwPT1iJTI7Y2FzZSBlLlBBVFRFUk4wMTA6cmV0dXJuIDA9PWMlMztjYXNlIGUuUEFUVEVSTjAxMTpyZXR1cm4gMD09KGIrYyklMztjYXNlIGUuUEFUVEVSTjEwMDpyZXR1cm4gMD09KE1hdGguZmxvb3IoYi8yKStNYXRoLmZsb29yKGMvMykpJTI7Y2FzZSBlLlBBVFRFUk4xMDE6cmV0dXJuIDA9PWIqYyUyK2IqYyUzO2Nhc2UgZS5QQVRURVJOMTEwOnJldHVybiAwPT0oYipjJTIrYipjJTMpJTI7Y2FzZSBlLlBBVFRFUk4xMTE6cmV0dXJuIDA9PShiKmMlMysoYitjKSUyKSUyO2RlZmF1bHQ6dGhyb3cgbmV3IEVycm9yKCJiYWQgbWFza1BhdHRlcm46IithKX19LGdldEVycm9yQ29ycmVjdFBvbHlub21pYWw6ZnVuY3Rpb24oYSl7Zm9yKHZhciBiPW5ldyBpKFsxXSwwKSxjPTA7YT5jO2MrKyliPWIubXVsdGlwbHkobmV3IGkoWzEsZy5nZXhwKGMpXSwwKSk7cmV0dXJuIGJ9LGdldExlbmd0aEluQml0czpmdW5jdGlvbihhLGIpe2lmKGI+PTEmJjEwPmIpc3dpdGNoKGEpe2Nhc2UgYy5NT0RFX05VTUJFUjpyZXR1cm4gMTA7Y2FzZSBjLk1PREVfQUxQSEFfTlVNOnJldHVybiA5O2Nhc2UgYy5NT0RFXzhCSVRfQllURTpyZXR1cm4gODtjYXNlIGMuTU9ERV9LQU5KSTpyZXR1cm4gODtkZWZhdWx0OnRocm93IG5ldyBFcnJvcigibW9kZToiK2EpfWVsc2UgaWYoMjc+Yilzd2l0Y2goYSl7Y2FzZSBjLk1PREVfTlVNQkVSOnJldHVybiAxMjtjYXNlIGMuTU9ERV9BTFBIQV9OVU06cmV0dXJuIDExO2Nhc2UgYy5NT0RFXzhCSVRfQllURTpyZXR1cm4gMTY7Y2FzZSBjLk1PREVfS0FOSkk6cmV0dXJuIDEwO2RlZmF1bHQ6dGhyb3cgbmV3IEVycm9yKCJtb2RlOiIrYSl9ZWxzZXtpZighKDQxPmIpKXRocm93IG5ldyBFcnJvcigidHlwZToiK2IpO3N3aXRjaChhKXtjYXNlIGMuTU9ERV9OVU1CRVI6cmV0dXJuIDE0O2Nhc2UgYy5NT0RFX0FMUEhBX05VTTpyZXR1cm4gMTM7Y2FzZSBjLk1PREVfOEJJVF9CWVRFOnJldHVybiAxNjtjYXNlIGMuTU9ERV9LQU5KSTpyZXR1cm4gMTI7ZGVmYXVsdDp0aHJvdyBuZXcgRXJyb3IoIm1vZGU6IithKX19fSxnZXRMb3N0UG9pbnQ6ZnVuY3Rpb24oYSl7Zm9yKHZhciBiPWEuZ2V0TW9kdWxlQ291bnQoKSxjPTAsZD0wO2I+ZDtkKyspZm9yKHZhciBlPTA7Yj5lO2UrKyl7Zm9yKHZhciBmPTAsZz1hLmlzRGFyayhkLGUpLGg9LTE7MT49aDtoKyspaWYoISgwPmQraHx8ZCtoPj1iKSlmb3IodmFyIGk9LTE7MT49aTtpKyspMD5lK2l8fGUraT49Ynx8KDAhPWh8fDAhPWkpJiZnPT1hLmlzRGFyayhkK2gsZStpKSYmZisrO2Y+NSYmKGMrPTMrZi01KX1mb3IodmFyIGQ9MDtiLTE+ZDtkKyspZm9yKHZhciBlPTA7Yi0xPmU7ZSsrKXt2YXIgaj0wO2EuaXNEYXJrKGQsZSkmJmorKyxhLmlzRGFyayhkKzEsZSkmJmorKyxhLmlzRGFyayhkLGUrMSkmJmorKyxhLmlzRGFyayhkKzEsZSsxKSYmaisrLCgwPT1qfHw0PT1qKSYmKGMrPTMpfWZvcih2YXIgZD0wO2I+ZDtkKyspZm9yKHZhciBlPTA7Yi02PmU7ZSsrKWEuaXNEYXJrKGQsZSkmJiFhLmlzRGFyayhkLGUrMSkmJmEuaXNEYXJrKGQsZSsyKSYmYS5pc0RhcmsoZCxlKzMpJiZhLmlzRGFyayhkLGUrNCkmJiFhLmlzRGFyayhkLGUrNSkmJmEuaXNEYXJrKGQsZSs2KSYmKGMrPTQwKTtmb3IodmFyIGU9MDtiPmU7ZSsrKWZvcih2YXIgZD0wO2ItNj5kO2QrKylhLmlzRGFyayhkLGUpJiYhYS5pc0RhcmsoZCsxLGUpJiZhLmlzRGFyayhkKzIsZSkmJmEuaXNEYXJrKGQrMyxlKSYmYS5pc0RhcmsoZCs0LGUpJiYhYS5pc0RhcmsoZCs1LGUpJiZhLmlzRGFyayhkKzYsZSkmJihjKz00MCk7Zm9yKHZhciBrPTAsZT0wO2I+ZTtlKyspZm9yKHZhciBkPTA7Yj5kO2QrKylhLmlzRGFyayhkLGUpJiZrKys7dmFyIGw9TWF0aC5hYnMoMTAwKmsvYi9iLTUwKS81O3JldHVybiBjKz0xMCpsfX0sZz17Z2xvZzpmdW5jdGlvbihhKXtpZigxPmEpdGhyb3cgbmV3IEVycm9yKCJnbG9nKCIrYSsiKSIpO3JldHVybiBnLkxPR19UQUJMRVthXX0sZ2V4cDpmdW5jdGlvbihhKXtmb3IoOzA+YTspYSs9MjU1O2Zvcig7YT49MjU2OylhLT0yNTU7cmV0dXJuIGcuRVhQX1RBQkxFW2FdfSxFWFBfVEFCTEU6bmV3IEFycmF5KDI1NiksTE9HX1RBQkxFOm5ldyBBcnJheSgyNTYpfSxoPTA7OD5oO2grKylnLkVYUF9UQUJMRVtoXT0xPDxoO2Zvcih2YXIgaD04OzI1Nj5oO2grKylnLkVYUF9UQUJMRVtoXT1nLkVYUF9UQUJMRVtoLTRdXmcuRVhQX1RBQkxFW2gtNV1eZy5FWFBfVEFCTEVbaC02XV5nLkVYUF9UQUJMRVtoLThdO2Zvcih2YXIgaD0wOzI1NT5oO2grKylnLkxPR19UQUJMRVtnLkVYUF9UQUJMRVtoXV09aDtpLnByb3RvdHlwZT17Z2V0OmZ1bmN0aW9uKGEpe3JldHVybiB0aGlzLm51bVthXX0sZ2V0TGVuZ3RoOmZ1bmN0aW9uKCl7cmV0dXJuIHRoaXMubnVtLmxlbmd0aH0sbXVsdGlwbHk6ZnVuY3Rpb24oYSl7Zm9yKHZhciBiPW5ldyBBcnJheSh0aGlzLmdldExlbmd0aCgpK2EuZ2V0TGVuZ3RoKCktMSksYz0wO2M8dGhpcy5nZXRMZW5ndGgoKTtjKyspZm9yKHZhciBkPTA7ZDxhLmdldExlbmd0aCgpO2QrKyliW2MrZF1ePWcuZ2V4cChnLmdsb2codGhpcy5nZXQoYykpK2cuZ2xvZyhhLmdldChkKSkpO3JldHVybiBuZXcgaShiLDApfSxtb2Q6ZnVuY3Rpb24oYSl7aWYodGhpcy5nZXRMZW5ndGgoKS1hLmdldExlbmd0aCgpPDApcmV0dXJuIHRoaXM7Zm9yKHZhciBiPWcuZ2xvZyh0aGlzLmdldCgwKSktZy5nbG9nKGEuZ2V0KDApKSxjPW5ldyBBcnJheSh0aGlzLmdldExlbmd0aCgpKSxkPTA7ZDx0aGlzLmdldExlbmd0aCgpO2QrKyljW2RdPXRoaXMuZ2V0KGQpO2Zvcih2YXIgZD0wO2Q8YS5nZXRMZW5ndGgoKTtkKyspY1tkXV49Zy5nZXhwKGcuZ2xvZyhhLmdldChkKSkrYik7cmV0dXJuIG5ldyBpKGMsMCkubW9kKGEpfX0sai5SU19CTE9DS19UQUJMRT1bWzEsMjYsMTldLFsxLDI2LDE2XSxbMSwyNiwxM10sWzEsMjYsOV0sWzEsNDQsMzRdLFsxLDQ0LDI4XSxbMSw0NCwyMl0sWzEsNDQsMTZdLFsxLDcwLDU1XSxbMSw3MCw0NF0sWzIsMzUsMTddLFsyLDM1LDEzXSxbMSwxMDAsODBdLFsyLDUwLDMyXSxbMiw1MCwyNF0sWzQsMjUsOV0sWzEsMTM0LDEwOF0sWzIsNjcsNDNdLFsyLDMzLDE1LDIsMzQsMTZdLFsyLDMzLDExLDIsMzQsMTJdLFsyLDg2LDY4XSxbNCw0MywyN10sWzQsNDMsMTldLFs0LDQzLDE1XSxbMiw5OCw3OF0sWzQsNDksMzFdLFsyLDMyLDE0LDQsMzMsMTVdLFs0LDM5LDEzLDEsNDAsMTRdLFsyLDEyMSw5N10sWzIsNjAsMzgsMiw2MSwzOV0sWzQsNDAsMTgsMiw0MSwxOV0sWzQsNDAsMTQsMiw0MSwxNV0sWzIsMTQ2LDExNl0sWzMsNTgsMzYsMiw1OSwzN10sWzQsMzYsMTYsNCwzNywxN10sWzQsMzYsMTIsNCwzNywxM10sWzIsODYsNjgsMiw4Nyw2OV0sWzQsNjksNDMsMSw3MCw0NF0sWzYsNDMsMTksMiw0NCwyMF0sWzYsNDMsMTUsMiw0NCwxNl0sWzQsMTAxLDgxXSxbMSw4MCw1MCw0LDgxLDUxXSxbNCw1MCwyMiw0LDUxLDIzXSxbMywzNiwxMiw4LDM3LDEzXSxbMiwxMTYsOTIsMiwxMTcsOTNdLFs2LDU4LDM2LDIsNTksMzddLFs0LDQ2LDIwLDYsNDcsMjFdLFs3LDQyLDE0LDQsNDMsMTVdLFs0LDEzMywxMDddLFs4LDU5LDM3LDEsNjAsMzhdLFs4LDQ0LDIwLDQsNDUsMjFdLFsxMiwzMywxMSw0LDM0LDEyXSxbMywxNDUsMTE1LDEsMTQ2LDExNl0sWzQsNjQsNDAsNSw2NSw0MV0sWzExLDM2LDE2LDUsMzcsMTddLFsxMSwzNiwxMiw1LDM3LDEzXSxbNSwxMDksODcsMSwxMTAsODhdLFs1LDY1LDQxLDUsNjYsNDJdLFs1LDU0LDI0LDcsNTUsMjVdLFsxMSwzNiwxMl0sWzUsMTIyLDk4LDEsMTIzLDk5XSxbNyw3Myw0NSwzLDc0LDQ2XSxbMTUsNDMsMTksMiw0NCwyMF0sWzMsNDUsMTUsMTMsNDYsMTZdLFsxLDEzNSwxMDcsNSwxMzYsMTA4XSxbMTAsNzQsNDYsMSw3NSw0N10sWzEsNTAsMjIsMTUsNTEsMjNdLFsyLDQyLDE0LDE3LDQzLDE1XSxbNSwxNTAsMTIwLDEsMTUxLDEyMV0sWzksNjksNDMsNCw3MCw0NF0sWzE3LDUwLDIyLDEsNTEsMjNdLFsyLDQyLDE0LDE5LDQzLDE1XSxbMywxNDEsMTEzLDQsMTQyLDExNF0sWzMsNzAsNDQsMTEsNzEsNDVdLFsxNyw0NywyMSw0LDQ4LDIyXSxbOSwzOSwxMywxNiw0MCwxNF0sWzMsMTM1LDEwNyw1LDEzNiwxMDhdLFszLDY3LDQxLDEzLDY4LDQyXSxbMTUsNTQsMjQsNSw1NSwyNV0sWzE1LDQzLDE1LDEwLDQ0LDE2XSxbNCwxNDQsMTE2LDQsMTQ1LDExN10sWzE3LDY4LDQyXSxbMTcsNTAsMjIsNiw1MSwyM10sWzE5LDQ2LDE2LDYsNDcsMTddLFsyLDEzOSwxMTEsNywxNDAsMTEyXSxbMTcsNzQsNDZdLFs3LDU0LDI0LDE2LDU1LDI1XSxbMzQsMzcsMTNdLFs0LDE1MSwxMjEsNSwxNTIsMTIyXSxbNCw3NSw0NywxNCw3Niw0OF0sWzExLDU0LDI0LDE0LDU1LDI1XSxbMTYsNDUsMTUsMTQsNDYsMTZdLFs2LDE0NywxMTcsNCwxNDgsMTE4XSxbNiw3Myw0NSwxNCw3NCw0Nl0sWzExLDU0LDI0LDE2LDU1LDI1XSxbMzAsNDYsMTYsMiw0NywxN10sWzgsMTMyLDEwNiw0LDEzMywxMDddLFs4LDc1LDQ3LDEzLDc2LDQ4XSxbNyw1NCwyNCwyMiw1NSwyNV0sWzIyLDQ1LDE1LDEzLDQ2LDE2XSxbMTAsMTQyLDExNCwyLDE0MywxMTVdLFsxOSw3NCw0Niw0LDc1LDQ3XSxbMjgsNTAsMjIsNiw1MSwyM10sWzMzLDQ2LDE2LDQsNDcsMTddLFs4LDE1MiwxMjIsNCwxNTMsMTIzXSxbMjIsNzMsNDUsMyw3NCw0Nl0sWzgsNTMsMjMsMjYsNTQsMjRdLFsxMiw0NSwxNSwyOCw0NiwxNl0sWzMsMTQ3LDExNywxMCwxNDgsMTE4XSxbMyw3Myw0NSwyMyw3NCw0Nl0sWzQsNTQsMjQsMzEsNTUsMjVdLFsxMSw0NSwxNSwzMSw0NiwxNl0sWzcsMTQ2LDExNiw3LDE0NywxMTddLFsyMSw3Myw0NSw3LDc0LDQ2XSxbMSw1MywyMywzNyw1NCwyNF0sWzE5LDQ1LDE1LDI2LDQ2LDE2XSxbNSwxNDUsMTE1LDEwLDE0NiwxMTZdLFsxOSw3NSw0NywxMCw3Niw0OF0sWzE1LDU0LDI0LDI1LDU1LDI1XSxbMjMsNDUsMTUsMjUsNDYsMTZdLFsxMywxNDUsMTE1LDMsMTQ2LDExNl0sWzIsNzQsNDYsMjksNzUsNDddLFs0Miw1NCwyNCwxLDU1LDI1XSxbMjMsNDUsMTUsMjgsNDYsMTZdLFsxNywxNDUsMTE1XSxbMTAsNzQsNDYsMjMsNzUsNDddLFsxMCw1NCwyNCwzNSw1NSwyNV0sWzE5LDQ1LDE1LDM1LDQ2LDE2XSxbMTcsMTQ1LDExNSwxLDE0NiwxMTZdLFsxNCw3NCw0NiwyMSw3NSw0N10sWzI5LDU0LDI0LDE5LDU1LDI1XSxbMTEsNDUsMTUsNDYsNDYsMTZdLFsxMywxNDUsMTE1LDYsMTQ2LDExNl0sWzE0LDc0LDQ2LDIzLDc1LDQ3XSxbNDQsNTQsMjQsNyw1NSwyNV0sWzU5LDQ2LDE2LDEsNDcsMTddLFsxMiwxNTEsMTIxLDcsMTUyLDEyMl0sWzEyLDc1LDQ3LDI2LDc2LDQ4XSxbMzksNTQsMjQsMTQsNTUsMjVdLFsyMiw0NSwxNSw0MSw0NiwxNl0sWzYsMTUxLDEyMSwxNCwxNTIsMTIyXSxbNiw3NSw0NywzNCw3Niw0OF0sWzQ2LDU0LDI0LDEwLDU1LDI1XSxbMiw0NSwxNSw2NCw0NiwxNl0sWzE3LDE1MiwxMjIsNCwxNTMsMTIzXSxbMjksNzQsNDYsMTQsNzUsNDddLFs0OSw1NCwyNCwxMCw1NSwyNV0sWzI0LDQ1LDE1LDQ2LDQ2LDE2XSxbNCwxNTIsMTIyLDE4LDE1MywxMjNdLFsxMyw3NCw0NiwzMiw3NSw0N10sWzQ4LDU0LDI0LDE0LDU1LDI1XSxbNDIsNDUsMTUsMzIsNDYsMTZdLFsyMCwxNDcsMTE3LDQsMTQ4LDExOF0sWzQwLDc1LDQ3LDcsNzYsNDhdLFs0Myw1NCwyNCwyMiw1NSwyNV0sWzEwLDQ1LDE1LDY3LDQ2LDE2XSxbMTksMTQ4LDExOCw2LDE0OSwxMTldLFsxOCw3NSw0NywzMSw3Niw0OF0sWzM0LDU0LDI0LDM0LDU1LDI1XSxbMjAsNDUsMTUsNjEsNDYsMTZdXSxqLmdldFJTQmxvY2tzPWZ1bmN0aW9uKGEsYil7dmFyIGM9ai5nZXRSc0Jsb2NrVGFibGUoYSxiKTtpZih2b2lkIDA9PWMpdGhyb3cgbmV3IEVycm9yKCJiYWQgcnMgYmxvY2sgQCB0eXBlTnVtYmVyOiIrYSsiL2Vycm9yQ29ycmVjdExldmVsOiIrYik7Zm9yKHZhciBkPWMubGVuZ3RoLzMsZT1bXSxmPTA7ZD5mO2YrKylmb3IodmFyIGc9Y1szKmYrMF0saD1jWzMqZisxXSxpPWNbMypmKzJdLGs9MDtnPms7aysrKWUucHVzaChuZXcgaihoLGkpKTtyZXR1cm4gZX0sai5nZXRSc0Jsb2NrVGFibGU9ZnVuY3Rpb24oYSxiKXtzd2l0Y2goYil7Y2FzZSBkLkw6cmV0dXJuIGouUlNfQkxPQ0tfVEFCTEVbNCooYS0xKSswXTtjYXNlIGQuTTpyZXR1cm4gai5SU19CTE9DS19UQUJMRVs0KihhLTEpKzFdO2Nhc2UgZC5ROnJldHVybiBqLlJTX0JMT0NLX1RBQkxFWzQqKGEtMSkrMl07Y2FzZSBkLkg6cmV0dXJuIGouUlNfQkxPQ0tfVEFCTEVbNCooYS0xKSszXTtkZWZhdWx0OnJldHVybiB2b2lkIDB9fSxrLnByb3RvdHlwZT17Z2V0OmZ1bmN0aW9uKGEpe3ZhciBiPU1hdGguZmxvb3IoYS84KTtyZXR1cm4gMT09KDEmdGhpcy5idWZmZXJbYl0+Pj43LWElOCl9LHB1dDpmdW5jdGlvbihhLGIpe2Zvcih2YXIgYz0wO2I+YztjKyspdGhpcy5wdXRCaXQoMT09KDEmYT4+PmItYy0xKSl9LGdldExlbmd0aEluQml0czpmdW5jdGlvbigpe3JldHVybiB0aGlzLmxlbmd0aH0scHV0Qml0OmZ1bmN0aW9uKGEpe3ZhciBiPU1hdGguZmxvb3IodGhpcy5sZW5ndGgvOCk7dGhpcy5idWZmZXIubGVuZ3RoPD1iJiZ0aGlzLmJ1ZmZlci5wdXNoKDApLGEmJih0aGlzLmJ1ZmZlcltiXXw9MTI4Pj4+dGhpcy5sZW5ndGglOCksdGhpcy5sZW5ndGgrK319O3ZhciBsPVtbMTcsMTQsMTEsN10sWzMyLDI2LDIwLDE0XSxbNTMsNDIsMzIsMjRdLFs3OCw2Miw0NiwzNF0sWzEwNiw4NCw2MCw0NF0sWzEzNCwxMDYsNzQsNThdLFsxNTQsMTIyLDg2LDY0XSxbMTkyLDE1MiwxMDgsODRdLFsyMzAsMTgwLDEzMCw5OF0sWzI3MSwyMTMsMTUxLDExOV0sWzMyMSwyNTEsMTc3LDEzN10sWzM2NywyODcsMjAzLDE1NV0sWzQyNSwzMzEsMjQxLDE3N10sWzQ1OCwzNjIsMjU4LDE5NF0sWzUyMCw0MTIsMjkyLDIyMF0sWzU4Niw0NTAsMzIyLDI1MF0sWzY0NCw1MDQsMzY0LDI4MF0sWzcxOCw1NjAsMzk0LDMxMF0sWzc5Miw2MjQsNDQyLDMzOF0sWzg1OCw2NjYsNDgyLDM4Ml0sWzkyOSw3MTEsNTA5LDQwM10sWzEwMDMsNzc5LDU2NSw0MzldLFsxMDkxLDg1Nyw2MTEsNDYxXSxbMTE3MSw5MTEsNjYxLDUxMV0sWzEyNzMsOTk3LDcxNSw1MzVdLFsxMzY3LDEwNTksNzUxLDU5M10sWzE0NjUsMTEyNSw4MDUsNjI1XSxbMTUyOCwxMTkwLDg2OCw2NThdLFsxNjI4LDEyNjQsOTA4LDY5OF0sWzE3MzIsMTM3MCw5ODIsNzQyXSxbMTg0MCwxNDUyLDEwMzAsNzkwXSxbMTk1MiwxNTM4LDExMTIsODQyXSxbMjA2OCwxNjI4LDExNjgsODk4XSxbMjE4OCwxNzIyLDEyMjgsOTU4XSxbMjMwMywxODA5LDEyODMsOTgzXSxbMjQzMSwxOTExLDEzNTEsMTA1MV0sWzI1NjMsMTk4OSwxNDIzLDEwOTNdLFsyNjk5LDIwOTksMTQ5OSwxMTM5XSxbMjgwOSwyMjEzLDE1NzksMTIxOV0sWzI5NTMsMjMzMSwxNjYzLDEyNzNdXSxvPWZ1bmN0aW9uKCl7dmFyIGE9ZnVuY3Rpb24oYSxiKXt0aGlzLl9lbD1hLHRoaXMuX2h0T3B0aW9uPWJ9O3JldHVybiBhLnByb3RvdHlwZS5kcmF3PWZ1bmN0aW9uKGEpe2Z1bmN0aW9uIGcoYSxiKXt2YXIgYz1kb2N1bWVudC5jcmVhdGVFbGVtZW50TlMoImh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIixhKTtmb3IodmFyIGQgaW4gYiliLmhhc093blByb3BlcnR5KGQpJiZjLnNldEF0dHJpYnV0ZShkLGJbZF0pO3JldHVybiBjfXZhciBiPXRoaXMuX2h0T3B0aW9uLGM9dGhpcy5fZWwsZD1hLmdldE1vZHVsZUNvdW50KCk7TWF0aC5mbG9vcihiLndpZHRoL2QpLE1hdGguZmxvb3IoYi5oZWlnaHQvZCksdGhpcy5jbGVhcigpO3ZhciBoPWcoInN2ZyIse3ZpZXdCb3g6IjAgMCAiK1N0cmluZyhkKSsiICIrU3RyaW5nKGQpLHdpZHRoOiIxMDAlIixoZWlnaHQ6IjEwMCUiLGZpbGw6Yi5jb2xvckxpZ2h0fSk7aC5zZXRBdHRyaWJ1dGVOUygiaHR0cDovL3d3dy53My5vcmcvMjAwMC94bWxucy8iLCJ4bWxuczp4bGluayIsImh0dHA6Ly93d3cudzMub3JnLzE5OTkveGxpbmsiKSxjLmFwcGVuZENoaWxkKGgpLGguYXBwZW5kQ2hpbGQoZygicmVjdCIse2ZpbGw6Yi5jb2xvckRhcmssd2lkdGg6IjEiLGhlaWdodDoiMSIsaWQ6InRlbXBsYXRlIn0pKTtmb3IodmFyIGk9MDtkPmk7aSsrKWZvcih2YXIgaj0wO2Q+ajtqKyspaWYoYS5pc0RhcmsoaSxqKSl7dmFyIGs9ZygidXNlIix7eDpTdHJpbmcoaSkseTpTdHJpbmcoail9KTtrLnNldEF0dHJpYnV0ZU5TKCJodHRwOi8vd3d3LnczLm9yZy8xOTk5L3hsaW5rIiwiaHJlZiIsIiN0ZW1wbGF0ZSIpLGguYXBwZW5kQ2hpbGQoayl9fSxhLnByb3RvdHlwZS5jbGVhcj1mdW5jdGlvbigpe2Zvcig7dGhpcy5fZWwuaGFzQ2hpbGROb2RlcygpOyl0aGlzLl9lbC5yZW1vdmVDaGlsZCh0aGlzLl9lbC5sYXN0Q2hpbGQpfSxhfSgpLHA9InN2ZyI9PT1kb2N1bWVudC5kb2N1bWVudEVsZW1lbnQudGFnTmFtZS50b0xvd2VyQ2FzZSgpLHE9cD9vOm0oKT9mdW5jdGlvbigpe2Z1bmN0aW9uIGEoKXt0aGlzLl9lbEltYWdlLnNyYz10aGlzLl9lbENhbnZhcy50b0RhdGFVUkwoImltYWdlL3BuZyIpLHRoaXMuX2VsSW1hZ2Uuc3R5bGUuZGlzcGxheT0iYmxvY2siLHRoaXMuX2VsQ2FudmFzLnN0eWxlLmRpc3BsYXk9Im5vbmUifWZ1bmN0aW9uIGQoYSxiKXt2YXIgYz10aGlzO2lmKGMuX2ZGYWlsPWIsYy5fZlN1Y2Nlc3M9YSxudWxsPT09Yy5fYlN1cHBvcnREYXRhVVJJKXt2YXIgZD1kb2N1bWVudC5jcmVhdGVFbGVtZW50KCJpbWciKSxlPWZ1bmN0aW9uKCl7Yy5fYlN1cHBvcnREYXRhVVJJPSExLGMuX2ZGYWlsJiZfZkZhaWwuY2FsbChjKX0sZj1mdW5jdGlvbigpe2MuX2JTdXBwb3J0RGF0YVVSST0hMCxjLl9mU3VjY2VzcyYmYy5fZlN1Y2Nlc3MuY2FsbChjKX07cmV0dXJuIGQub25hYm9ydD1lLGQub25lcnJvcj1lLGQub25sb2FkPWYsZC5zcmM9ImRhdGE6aW1hZ2UvZ2lmO2Jhc2U2NCxpVkJPUncwS0dnb0FBQUFOU1VoRVVnQUFBQVVBQUFBRkNBWUFBQUNOYnlibEFBQUFIRWxFUVZRSTEyUDQvLzgvdzM4R0lBWERJQktFMERIeGdsak5CQUFPOVRYTDBZNE9Id0FBQUFCSlJVNUVya0pnZ2c9PSIsdm9pZCAwfWMuX2JTdXBwb3J0RGF0YVVSST09PSEwJiZjLl9mU3VjY2Vzcz9jLl9mU3VjY2Vzcy5jYWxsKGMpOmMuX2JTdXBwb3J0RGF0YVVSST09PSExJiZjLl9mRmFpbCYmYy5fZkZhaWwuY2FsbChjKX1pZih0aGlzLl9hbmRyb2lkJiZ0aGlzLl9hbmRyb2lkPD0yLjEpe3ZhciBiPTEvd2luZG93LmRldmljZVBpeGVsUmF0aW8sYz1DYW52YXNSZW5kZXJpbmdDb250ZXh0MkQucHJvdG90eXBlLmRyYXdJbWFnZTtDYW52YXNSZW5kZXJpbmdDb250ZXh0MkQucHJvdG90eXBlLmRyYXdJbWFnZT1mdW5jdGlvbihhLGQsZSxmLGcsaCxpLGope2lmKCJub2RlTmFtZSJpbiBhJiYvaW1nL2kudGVzdChhLm5vZGVOYW1lKSlmb3IodmFyIGw9YXJndW1lbnRzLmxlbmd0aC0xO2w+PTE7bC0tKWFyZ3VtZW50c1tsXT1hcmd1bWVudHNbbF0qYjtlbHNlInVuZGVmaW5lZCI9PXR5cGVvZiBqJiYoYXJndW1lbnRzWzFdKj1iLGFyZ3VtZW50c1syXSo9Yixhcmd1bWVudHNbM10qPWIsYXJndW1lbnRzWzRdKj1iKTtjLmFwcGx5KHRoaXMsYXJndW1lbnRzKX19dmFyIGU9ZnVuY3Rpb24oYSxiKXt0aGlzLl9iSXNQYWludGVkPSExLHRoaXMuX2FuZHJvaWQ9bigpLHRoaXMuX2h0T3B0aW9uPWIsdGhpcy5fZWxDYW52YXM9ZG9jdW1lbnQuY3JlYXRlRWxlbWVudCgiY2FudmFzIiksdGhpcy5fZWxDYW52YXMud2lkdGg9Yi53aWR0aCx0aGlzLl9lbENhbnZhcy5oZWlnaHQ9Yi5oZWlnaHQsYS5hcHBlbmRDaGlsZCh0aGlzLl9lbENhbnZhcyksdGhpcy5fZWw9YSx0aGlzLl9vQ29udGV4dD10aGlzLl9lbENhbnZhcy5nZXRDb250ZXh0KCIyZCIpLHRoaXMuX2JJc1BhaW50ZWQ9ITEsdGhpcy5fZWxJbWFnZT1kb2N1bWVudC5jcmVhdGVFbGVtZW50KCJpbWciKSx0aGlzLl9lbEltYWdlLnN0eWxlLmRpc3BsYXk9Im5vbmUiLHRoaXMuX2VsLmFwcGVuZENoaWxkKHRoaXMuX2VsSW1hZ2UpLHRoaXMuX2JTdXBwb3J0RGF0YVVSST1udWxsfTtyZXR1cm4gZS5wcm90b3R5cGUuZHJhdz1mdW5jdGlvbihhKXt2YXIgYj10aGlzLl9lbEltYWdlLGM9dGhpcy5fb0NvbnRleHQsZD10aGlzLl9odE9wdGlvbixlPWEuZ2V0TW9kdWxlQ291bnQoKSxmPWQud2lkdGgvZSxnPWQuaGVpZ2h0L2UsaD1NYXRoLnJvdW5kKGYpLGk9TWF0aC5yb3VuZChnKTtiLnN0eWxlLmRpc3BsYXk9Im5vbmUiLHRoaXMuY2xlYXIoKTtmb3IodmFyIGo9MDtlPmo7aisrKWZvcih2YXIgaz0wO2U+aztrKyspe3ZhciBsPWEuaXNEYXJrKGosayksbT1rKmYsbj1qKmc7Yy5zdHJva2VTdHlsZT1sP2QuY29sb3JEYXJrOmQuY29sb3JMaWdodCxjLmxpbmVXaWR0aD0xLGMuZmlsbFN0eWxlPWw/ZC5jb2xvckRhcms6ZC5jb2xvckxpZ2h0LGMuZmlsbFJlY3QobSxuLGYsZyksYy5zdHJva2VSZWN0KE1hdGguZmxvb3IobSkrLjUsTWF0aC5mbG9vcihuKSsuNSxoLGkpLGMuc3Ryb2tlUmVjdChNYXRoLmNlaWwobSktLjUsTWF0aC5jZWlsKG4pLS41LGgsaSl9dGhpcy5fYklzUGFpbnRlZD0hMH0sZS5wcm90b3R5cGUubWFrZUltYWdlPWZ1bmN0aW9uKCl7dGhpcy5fYklzUGFpbnRlZCYmZC5jYWxsKHRoaXMsYSl9LGUucHJvdG90eXBlLmlzUGFpbnRlZD1mdW5jdGlvbigpe3JldHVybiB0aGlzLl9iSXNQYWludGVkfSxlLnByb3RvdHlwZS5jbGVhcj1mdW5jdGlvbigpe3RoaXMuX29Db250ZXh0LmNsZWFyUmVjdCgwLDAsdGhpcy5fZWxDYW52YXMud2lkdGgsdGhpcy5fZWxDYW52YXMuaGVpZ2h0KSx0aGlzLl9iSXNQYWludGVkPSExfSxlLnByb3RvdHlwZS5yb3VuZD1mdW5jdGlvbihhKXtyZXR1cm4gYT9NYXRoLmZsb29yKDFlMyphKS8xZTM6YX0sZX0oKTpmdW5jdGlvbigpe3ZhciBhPWZ1bmN0aW9uKGEsYil7dGhpcy5fZWw9YSx0aGlzLl9odE9wdGlvbj1ifTtyZXR1cm4gYS5wcm90b3R5cGUuZHJhdz1mdW5jdGlvbihhKXtmb3IodmFyIGI9dGhpcy5faHRPcHRpb24sYz10aGlzLl9lbCxkPWEuZ2V0TW9kdWxlQ291bnQoKSxlPU1hdGguZmxvb3IoYi53aWR0aC9kKSxmPU1hdGguZmxvb3IoYi5oZWlnaHQvZCksZz1bJzx0YWJsZSBzdHlsZT0iYm9yZGVyOjA7Ym9yZGVyLWNvbGxhcHNlOmNvbGxhcHNlOyI+J10saD0wO2Q+aDtoKyspe2cucHVzaCgiPHRyPiIpO2Zvcih2YXIgaT0wO2Q+aTtpKyspZy5wdXNoKCc8dGQgc3R5bGU9ImJvcmRlcjowO2JvcmRlci1jb2xsYXBzZTpjb2xsYXBzZTtwYWRkaW5nOjA7bWFyZ2luOjA7d2lkdGg6JytlKyJweDtoZWlnaHQ6IitmKyJweDtiYWNrZ3JvdW5kLWNvbG9yOiIrKGEuaXNEYXJrKGgsaSk/Yi5jb2xvckRhcms6Yi5jb2xvckxpZ2h0KSsnOyI+PC90ZD4nKTtnLnB1c2goIjwvdHI+Iil9Zy5wdXNoKCI8L3RhYmxlPiIpLGMuaW5uZXJIVE1MPWcuam9pbigiIik7dmFyIGo9Yy5jaGlsZE5vZGVzWzBdLGs9KGIud2lkdGgtai5vZmZzZXRXaWR0aCkvMixsPShiLmhlaWdodC1qLm9mZnNldEhlaWdodCkvMjtrPjAmJmw+MCYmKGouc3R5bGUubWFyZ2luPWwrInB4ICIraysicHgiKX0sYS5wcm90b3R5cGUuY2xlYXI9ZnVuY3Rpb24oKXt0aGlzLl9lbC5pbm5lckhUTUw9IiJ9LGF9KCk7UVJDb2RlPWZ1bmN0aW9uKGEsYil7aWYodGhpcy5faHRPcHRpb249e3dpZHRoOjI1NixoZWlnaHQ6MjU2LHR5cGVOdW1iZXI6NCxjb2xvckRhcms6IiMwMDAwMDAiLGNvbG9yTGlnaHQ6IiNmZmZmZmYiLGNvcnJlY3RMZXZlbDpkLkh9LCJzdHJpbmciPT10eXBlb2YgYiYmKGI9e3RleHQ6Yn0pLGIpZm9yKHZhciBjIGluIGIpdGhpcy5faHRPcHRpb25bY109YltjXTsic3RyaW5nIj09dHlwZW9mIGEmJihhPWRvY3VtZW50LmdldEVsZW1lbnRCeUlkKGEpKSx0aGlzLl9hbmRyb2lkPW4oKSx0aGlzLl9lbD1hLHRoaXMuX29RUkNvZGU9bnVsbCx0aGlzLl9vRHJhd2luZz1uZXcgcSh0aGlzLl9lbCx0aGlzLl9odE9wdGlvbiksdGhpcy5faHRPcHRpb24udGV4dCYmdGhpcy5tYWtlQ29kZSh0aGlzLl9odE9wdGlvbi50ZXh0KX0sUVJDb2RlLnByb3RvdHlwZS5tYWtlQ29kZT1mdW5jdGlvbihhKXt0aGlzLl9vUVJDb2RlPW5ldyBiKHIoYSx0aGlzLl9odE9wdGlvbi5jb3JyZWN0TGV2ZWwpLHRoaXMuX2h0T3B0aW9uLmNvcnJlY3RMZXZlbCksdGhpcy5fb1FSQ29kZS5hZGREYXRhKGEpLHRoaXMuX29RUkNvZGUubWFrZSgpLHRoaXMuX2VsLnRpdGxlPWEsdGhpcy5fb0RyYXdpbmcuZHJhdyh0aGlzLl9vUVJDb2RlKSx0aGlzLm1ha2VJbWFnZSgpfSxRUkNvZGUucHJvdG90eXBlLm1ha2VJbWFnZT1mdW5jdGlvbigpeyJmdW5jdGlvbiI9PXR5cGVvZiB0aGlzLl9vRHJhd2luZy5tYWtlSW1hZ2UmJighdGhpcy5fYW5kcm9pZHx8dGhpcy5fYW5kcm9pZD49MykmJnRoaXMuX29EcmF3aW5nLm1ha2VJbWFnZSgpfSxRUkNvZGUucHJvdG90eXBlLmNsZWFyPWZ1bmN0aW9uKCl7dGhpcy5fb0RyYXdpbmcuY2xlYXIoKX0sUVJDb2RlLkNvcnJlY3RMZXZlbD1kfSgpOw=="
+    },
+    "sequent-logo.svg": {
+     "mime": "image/svg+xml",
+     "base64": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNTEiIGhlaWdodD0iNDciIHZpZXdCb3g9IjAgMCAyNTEgNDciIGZpbGw9Im5vbmUiPjxnIGNsaXAtcGF0aD0idXJsKCNjbGlwMF8xMzhfMzEwMykiPjxwYXRoIGQ9Ik04OC4zOTk4IDI4LjEwOTlDODguMzk5OCAxNy4zMDk5IDY4LjE4OTggMjUuNDY5OSA2OC4xODk4IDExLjc4OTlDNjguMTg5OCA2Ljg5OTk0IDcyLjE4OTggMi4xODk5NCA3OS44NTk4IDIuMTg5OTRDODcuNTI5OCAyLjE4OTk0IDkxLjQ2OTggNi45ODk5NCA5MS42MTk4IDEzLjE4OTlIODguMjA5OEM4OC4wNjk4IDguNTI5OTQgODQuOTk5OCA1LjM1OTk0IDc5Ljg5OTggNS4zNTk5NEM3NC43OTk4IDUuMzU5OTQgNzEuNjk5OCA3Ljg1OTk0IDcxLjY5OTggMTEuNjQ5OUM3MS42OTk4IDIxLjU4OTkgOTEuOTk5OCAxNC4xMzk5IDkxLjk5OTggMjcuODY5OUM5MS45OTk4IDMzLjc3OTkgODYuODY5OCAzNy42Njk5IDc5LjIyOTggMzcuNjY5OUM3MC40NDk4IDM3LjY2OTkgNjYuNzQ5OCAzMi41Mjk5IDY2LjUwOTggMjYuNjY5OUg2OS45Njk4QzcwLjM0OTggMzEuODA5OSA3My45Njk4IDM0LjQ5OTkgNzkuMzI5OCAzNC40OTk5Qzg0Ljg0OTggMzQuNDk5OSA4OC4zOTk4IDMyLjI4OTkgODguMzk5OCAyOC4xMDk5WiIgZmlsbD0iIzBGMDU0QyI+PC9wYXRoPjxwYXRoIGQ9Ik0xMDAuMjEgMjUuNzZDMTAwLjU0IDMwLjcxIDEwMy43NiAzNC41IDEwOC45IDM0LjVDMTEwLjU1NyAzNC41NTY0IDExMi4xOSAzNC4wOTA1IDExMy41NjggMzMuMTY4MkMxMTQuOTQ2IDMyLjI0NTggMTE2IDMwLjkxMzcgMTE2LjU4IDI5LjM2SDEyMC4xM0MxMTkuNDIzIDMxLjc4MzYgMTE3LjkzMiAzMy45MDQyIDExNS44OTEgMzUuMzg5OUMxMTMuODQ5IDM2Ljg3NTUgMTExLjM3MyAzNy42NDIzIDEwOC44NSAzNy41N0MxMDEuMTIgMzcuNTcgOTYuODQ5NiAzMS42MiA5Ni44NDk2IDI0Ljc1Qzk2Ljg0OTYgMTcuODggMTAxLjQ2IDEyIDEwOC44IDEyQzExNi4xNCAxMiAxMjAuNTYgMTcuNTcgMTIwLjU2IDI0LjQ5QzEyMC41NiAyNS4wMSAxMjAuNTYgMjUuNzggMTIwLjU2IDI1Ljc4TDEwMC4yMSAyNS43NlpNMTAwLjMgMjNIMTE3LjE1QzExNi43MiAxOC4yOSAxMTMuNiAxNS4wOCAxMDguOCAxNS4wOEMxMDQgMTUuMDggMTAwLjg4IDE4LjQ2IDEwMC4zIDIzWiIgZmlsbD0iIzBGMDU0QyI+PC9wYXRoPjxwYXRoIGQ9Ik0xMzYuMjk5IDM3LjU3QzEyOC44MTkgMzcuNTcgMTI0Ljc3OSAzMS41MiAxMjQuNzc5IDI0LjhDMTI0Ljc3OSAxOC4wOCAxMjguODE5IDEyIDEzNi4yOTkgMTJDMTQwLjc2OSAxMiAxNDMuODg5IDE0IDE0NS41NjkgMTcuMDlWMTIuNTZIMTQ4LjgyOVY0N0gxNDUuNDE5VjMyLjU4QzE0My43ODkgMzUuNTUgMTQwLjc2OSAzNy41NyAxMzYuMjk5IDM3LjU3Wk0xMzYuOTk5IDE1LjA2QzEzMS41MTkgMTUuMDYgMTI4LjI1OSAxOS4zOCAxMjguMjU5IDI0LjhDMTI4LjI1OSAzMC4yMiAxMzEuNTE5IDM0LjU1IDEzNi45OTkgMzQuNTVDMTQyLjQ3OSAzNC41NSAxNDUuNTg5IDMwLjE4IDE0NS41ODkgMjQuOEMxNDUuNTg5IDE5LjQyIDE0Mi40NDkgMTUuMDYgMTM2Ljk5OSAxNS4wNloiIGZpbGw9IiMwRjA1NEMiPjwvcGF0aD48cGF0aCBkPSJNMTU2LjUxIDI3LjczMDFWMTIuNTYwMUgxNTkuOTJWMjcuNDkwMUMxNTkuOTIgMzEuOTEwMSAxNjIuMjcgMzQuNTkwMSAxNjYuNjQgMzQuNTkwMUMxNzEuMDEgMzQuNTkwMSAxNzMuMzYgMzEuOTEwMSAxNzMuMzYgMjcuNDkwMVYxMi41NjAxSDE3Ni43N1YyNy43MzAxQzE3Ni43NyAzMy4xNTAxIDE3My41NSAzNy41NzAxIDE2Ni42NCAzNy41NzAxQzE1OS43MyAzNy41NzAxIDE1Ni41MSAzMy4xNTAxIDE1Ni41MSAyNy43MzAxWiIgZmlsbD0iIzBGMDU0QyI+PC9wYXRoPjxwYXRoIGQ9Ik0xODYgMjUuNzZDMTg2LjM0IDMwLjcxIDE4OS41NSAzNC41IDE5NC42OSAzNC41QzE5Ni4zNDggMzQuNTU4IDE5Ny45ODEgMzQuMDkyNyAxOTkuMzYgMzMuMTcwMUMyMDAuNzM4IDMyLjI0NzYgMjAxLjc5MSAzMC45MTQ1IDIwMi4zNyAyOS4zNkgyMDUuOTJDMjA1LjIxMyAzMS43ODM2IDIwMy43MjIgMzMuOTA0MiAyMDEuNjgxIDM1LjM4OTlDMTk5LjY0IDM2Ljg3NTUgMTk3LjE2MyAzNy42NDIzIDE5NC42NCAzNy41N0MxODYuOTEgMzcuNTcgMTgyLjU5IDMxLjYyIDE4Mi41OSAyNC43NUMxODIuNTkgMTcuODggMTg3LjIzIDEyIDE5NC41NyAxMkMyMDEuOTEgMTIgMjA2LjM0IDE3LjU3IDIwNi4zNCAyNC40OUMyMDYuMzQgMjUuMDEgMjA2LjI5IDI1Ljc4IDIwNi4yOSAyNS43OEwxODYgMjUuNzZaTTE4Ni4xIDIyLjk4SDIwMi45NUMyMDIuNTIgMTguMjcgMTk5LjM5IDE1LjA2IDE5NC41OSAxNS4wNkMxODkuNzkgMTUuMDYgMTg2LjY1IDE4LjQ2IDE4Ni4wOCAyM0wxODYuMSAyMi45OFoiIGZpbGw9IiMwRjA1NEMiPjwvcGF0aD48cGF0aCBkPSJNMjE1LjY0OSAxNi4zQzIxNi40NzYgMTQuOTE5NSAyMTcuNjYzIDEzLjc5MDEgMjE5LjA4MyAxMy4wMzI2QzIyMC41MDMgMTIuMjc1MSAyMjIuMTAyIDExLjkxODIgMjIzLjcwOSAxMkMyMjkuNzA5IDEyIDIzMi45NjkgMTYgMjMyLjk2OSAyMS40MVYzN0gyMjkuNTY5VjIyLjA3QzIyOS41NjkgMTcuNjUgMjI3LjQ5OSAxNC45NiAyMjMuMTI5IDE0Ljk2QzIxOS4wMDkgMTQuOTYgMjE1Ljc4OSAxNy41NSAyMTUuNzg5IDIyLjQ1VjM3SDIxMi4zNzlWMTIuNTZIMjE1LjY0OVYxNi4zWiIgZmlsbD0iIzBGMDU0QyI+PC9wYXRoPjxwYXRoIGQ9Ik0yNDUgMzcuMDAwMUgyNDEuNTlWMTUuNDQwMUgyMzdWMTIuNTYwMUgyNDEuNjVWNS41NjAwNkgyNDVWMTIuNTYwMUgyNTBWMTUuNDQwMUgyNDVWMzcuMDAwMVoiIGZpbGw9IiMwRjA1NEMiPjwvcGF0aD48cGF0aCBkPSJNNDkuNzgwMSAxNi40QzU0LjMwODggMTYuNCA1Ny45ODAxIDEyLjcyODcgNTcuOTgwMSA4LjJDNTcuOTgwMSAzLjY3MTI2IDU0LjMwODggMCA0OS43ODAxIDBDNDUuMjUxMyAwIDQxLjU4MDEgMy42NzEyNiA0MS41ODAxIDguMkM0MS41ODAxIDEyLjcyODcgNDUuMjUxMyAxNi40IDQ5Ljc4MDEgMTYuNFoiIGZpbGw9IiMwRjA1NEMiPjwvcGF0aD48cGF0aCBkPSJNOC4yIDE2LjRDMTIuNzI4NyAxNi40IDE2LjQgMTIuNzI4NyAxNi40IDguMkMxNi40IDMuNjcxMjYgMTIuNzI4NyAwIDguMiAwQzMuNjcxMjYgMCAwIDMuNjcxMjYgMCA4LjJDMCAxMi43Mjg3IDMuNjcxMjYgMTYuNCA4LjIgMTYuNFoiIGZpbGw9IiMwRjA1NEMiPjwvcGF0aD48cGF0aCBkPSJNOC4yIDM2LjI1QzEyLjcyODcgMzYuMjUgMTYuNCAzMi41Nzg3IDE2LjQgMjguMDVDMTYuNCAyMy41MjEyIDEyLjcyODcgMTkuODUgOC4yIDE5Ljg1QzMuNjcxMjYgMTkuODUgMCAyMy41MjEyIDAgMjguMDVDMCAzMi41Nzg3IDMuNjcxMjYgMzYuMjUgOC4yIDM2LjI1WiIgZmlsbD0iIzBGMDU0QyI+PC9wYXRoPjxwYXRoIGQ9Ik0yOC45ODkxIDM2LjI1MDFDMzMuNTE3OCAzNi4yNTAxIDM3LjE4OTEgMzIuNTc4OCAzNy4xODkxIDI4LjA1MDFDMzcuMTg5MSAyMy41MjE0IDMzLjUxNzggMTkuODUwMSAyOC45ODkxIDE5Ljg1MDFDMjQuNDYwMyAxOS44NTAxIDIwLjc4OTEgMjMuNTIxNCAyMC43ODkxIDI4LjA1MDFDMjAuNzg5MSAzMi41Nzg4IDI0LjQ2MDMgMzYuMjUwMSAyOC45ODkxIDM2LjI1MDFaIiBmaWxsPSIjMEYwNTRDIj48L3BhdGg+PHBhdGggZD0iTTI4Ljk4OTEgMTYuNEMzMy41MTc4IDE2LjQgMzcuMTg5MSAxMi43Mjg3IDM3LjE4OTEgOC4yQzM3LjE4OTEgMy42NzEyNiAzMy41MTc4IDAgMjguOTg5MSAwQzI0LjQ2MDMgMCAyMC43ODkxIDMuNjcxMjYgMjAuNzg5MSA4LjJDMjAuNzg5MSAxMi43Mjg3IDI0LjQ2MDMgMTYuNCAyOC45ODkxIDE2LjRaIiBmaWxsPSIjNDNFM0ExIj48L3BhdGg+PC9nPjxkZWZzPjxjbGlwUGF0aCBpZD0iY2xpcDBfMTM4XzMxMDMiPjxyZWN0IHdpZHRoPSIyNTAuMDEiIGhlaWdodD0iNDYuOTgiIGZpbGw9IndoaXRlIj48L3JlY3Q+PC9jbGlwUGF0aD48L2RlZnM+PC9zdmc+"
+    },
+    "assets/sequent-logo.svg": {
+     "mime": "image/svg+xml",
+     "base64": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNTEiIGhlaWdodD0iNDciIHZpZXdCb3g9IjAgMCAyNTEgNDciIGZpbGw9Im5vbmUiPjxnIGNsaXAtcGF0aD0idXJsKCNjbGlwMF8xMzhfMzEwMykiPjxwYXRoIGQ9Ik04OC4zOTk4IDI4LjEwOTlDODguMzk5OCAxNy4zMDk5IDY4LjE4OTggMjUuNDY5OSA2OC4xODk4IDExLjc4OTlDNjguMTg5OCA2Ljg5OTk0IDcyLjE4OTggMi4xODk5NCA3OS44NTk4IDIuMTg5OTRDODcuNTI5OCAyLjE4OTk0IDkxLjQ2OTggNi45ODk5NCA5MS42MTk4IDEzLjE4OTlIODguMjA5OEM4OC4wNjk4IDguNTI5OTQgODQuOTk5OCA1LjM1OTk0IDc5Ljg5OTggNS4zNTk5NEM3NC43OTk4IDUuMzU5OTQgNzEuNjk5OCA3Ljg1OTk0IDcxLjY5OTggMTEuNjQ5OUM3MS42OTk4IDIxLjU4OTkgOTEuOTk5OCAxNC4xMzk5IDkxLjk5OTggMjcuODY5OUM5MS45OTk4IDMzLjc3OTkgODYuODY5OCAzNy42Njk5IDc5LjIyOTggMzcuNjY5OUM3MC40NDk4IDM3LjY2OTkgNjYuNzQ5OCAzMi41Mjk5IDY2LjUwOTggMjYuNjY5OUg2OS45Njk4QzcwLjM0OTggMzEuODA5OSA3My45Njk4IDM0LjQ5OTkgNzkuMzI5OCAzNC40OTk5Qzg0Ljg0OTggMzQuNDk5OSA4OC4zOTk4IDMyLjI4OTkgODguMzk5OCAyOC4xMDk5WiIgZmlsbD0iIzBGMDU0QyI+PC9wYXRoPjxwYXRoIGQ9Ik0xMDAuMjEgMjUuNzZDMTAwLjU0IDMwLjcxIDEwMy43NiAzNC41IDEwOC45IDM0LjVDMTEwLjU1NyAzNC41NTY0IDExMi4xOSAzNC4wOTA1IDExMy41NjggMzMuMTY4MkMxMTQuOTQ2IDMyLjI0NTggMTE2IDMwLjkxMzcgMTE2LjU4IDI5LjM2SDEyMC4xM0MxMTkuNDIzIDMxLjc4MzYgMTE3LjkzMiAzMy45MDQyIDExNS44OTEgMzUuMzg5OUMxMTMuODQ5IDM2Ljg3NTUgMTExLjM3MyAzNy42NDIzIDEwOC44NSAzNy41N0MxMDEuMTIgMzcuNTcgOTYuODQ5NiAzMS42MiA5Ni44NDk2IDI0Ljc1Qzk2Ljg0OTYgMTcuODggMTAxLjQ2IDEyIDEwOC44IDEyQzExNi4xNCAxMiAxMjAuNTYgMTcuNTcgMTIwLjU2IDI0LjQ5QzEyMC41NiAyNS4wMSAxMjAuNTYgMjUuNzggMTIwLjU2IDI1Ljc4TDEwMC4yMSAyNS43NlpNMTAwLjMgMjNIMTE3LjE1QzExNi43MiAxOC4yOSAxMTMuNiAxNS4wOCAxMDguOCAxNS4wOEMxMDQgMTUuMDggMTAwLjg4IDE4LjQ2IDEwMC4zIDIzWiIgZmlsbD0iIzBGMDU0QyI+PC9wYXRoPjxwYXRoIGQ9Ik0xMzYuMjk5IDM3LjU3QzEyOC44MTkgMzcuNTcgMTI0Ljc3OSAzMS41MiAxMjQuNzc5IDI0LjhDMTI0Ljc3OSAxOC4wOCAxMjguODE5IDEyIDEzNi4yOTkgMTJDMTQwLjc2OSAxMiAxNDMuODg5IDE0IDE0NS41NjkgMTcuMDlWMTIuNTZIMTQ4LjgyOVY0N0gxNDUuNDE5VjMyLjU4QzE0My43ODkgMzUuNTUgMTQwLjc2OSAzNy41NyAxMzYuMjk5IDM3LjU3Wk0xMzYuOTk5IDE1LjA2QzEzMS41MTkgMTUuMDYgMTI4LjI1OSAxOS4zOCAxMjguMjU5IDI0LjhDMTI4LjI1OSAzMC4yMiAxMzEuNTE5IDM0LjU1IDEzNi45OTkgMzQuNTVDMTQyLjQ3OSAzNC41NSAxNDUuNTg5IDMwLjE4IDE0NS41ODkgMjQuOEMxNDUuNTg5IDE5LjQyIDE0Mi40NDkgMTUuMDYgMTM2Ljk5OSAxNS4wNloiIGZpbGw9IiMwRjA1NEMiPjwvcGF0aD48cGF0aCBkPSJNMTU2LjUxIDI3LjczMDFWMTIuNTYwMUgxNTkuOTJWMjcuNDkwMUMxNTkuOTIgMzEuOTEwMSAxNjIuMjcgMzQuNTkwMSAxNjYuNjQgMzQuNTkwMUMxNzEuMDEgMzQuNTkwMSAxNzMuMzYgMzEuOTEwMSAxNzMuMzYgMjcuNDkwMVYxMi41NjAxSDE3Ni43N1YyNy43MzAxQzE3Ni43NyAzMy4xNTAxIDE3My41NSAzNy41NzAxIDE2Ni42NCAzNy41NzAxQzE1OS43MyAzNy41NzAxIDE1Ni41MSAzMy4xNTAxIDE1Ni41MSAyNy43MzAxWiIgZmlsbD0iIzBGMDU0QyI+PC9wYXRoPjxwYXRoIGQ9Ik0xODYgMjUuNzZDMTg2LjM0IDMwLjcxIDE4OS41NSAzNC41IDE5NC42OSAzNC41QzE5Ni4zNDggMzQuNTU4IDE5Ny45ODEgMzQuMDkyNyAxOTkuMzYgMzMuMTcwMUMyMDAuNzM4IDMyLjI0NzYgMjAxLjc5MSAzMC45MTQ1IDIwMi4zNyAyOS4zNkgyMDUuOTJDMjA1LjIxMyAzMS43ODM2IDIwMy43MjIgMzMuOTA0MiAyMDEuNjgxIDM1LjM4OTlDMTk5LjY0IDM2Ljg3NTUgMTk3LjE2MyAzNy42NDIzIDE5NC42NCAzNy41N0MxODYuOTEgMzcuNTcgMTgyLjU5IDMxLjYyIDE4Mi41OSAyNC43NUMxODIuNTkgMTcuODggMTg3LjIzIDEyIDE5NC41NyAxMkMyMDEuOTEgMTIgMjA2LjM0IDE3LjU3IDIwNi4zNCAyNC40OUMyMDYuMzQgMjUuMDEgMjA2LjI5IDI1Ljc4IDIwNi4yOSAyNS43OEwxODYgMjUuNzZaTTE4Ni4xIDIyLjk4SDIwMi45NUMyMDIuNTIgMTguMjcgMTk5LjM5IDE1LjA2IDE5NC41OSAxNS4wNkMxODkuNzkgMTUuMDYgMTg2LjY1IDE4LjQ2IDE4Ni4wOCAyM0wxODYuMSAyMi45OFoiIGZpbGw9IiMwRjA1NEMiPjwvcGF0aD48cGF0aCBkPSJNMjE1LjY0OSAxNi4zQzIxNi40NzYgMTQuOTE5NSAyMTcuNjYzIDEzLjc5MDEgMjE5LjA4MyAxMy4wMzI2QzIyMC41MDMgMTIuMjc1MSAyMjIuMTAyIDExLjkxODIgMjIzLjcwOSAxMkMyMjkuNzA5IDEyIDIzMi45NjkgMTYgMjMyLjk2OSAyMS40MVYzN0gyMjkuNTY5VjIyLjA3QzIyOS41NjkgMTcuNjUgMjI3LjQ5OSAxNC45NiAyMjMuMTI5IDE0Ljk2QzIxOS4wMDkgMTQuOTYgMjE1Ljc4OSAxNy41NSAyMTUuNzg5IDIyLjQ1VjM3SDIxMi4zNzlWMTIuNTZIMjE1LjY0OVYxNi4zWiIgZmlsbD0iIzBGMDU0QyI+PC9wYXRoPjxwYXRoIGQ9Ik0yNDUgMzcuMDAwMUgyNDEuNTlWMTUuNDQwMUgyMzdWMTIuNTYwMUgyNDEuNjVWNS41NjAwNkgyNDVWMTIuNTYwMUgyNTBWMTUuNDQwMUgyNDVWMzcuMDAwMVoiIGZpbGw9IiMwRjA1NEMiPjwvcGF0aD48cGF0aCBkPSJNNDkuNzgwMSAxNi40QzU0LjMwODggMTYuNCA1Ny45ODAxIDEyLjcyODcgNTcuOTgwMSA4LjJDNTcuOTgwMSAzLjY3MTI2IDU0LjMwODggMCA0OS43ODAxIDBDNDUuMjUxMyAwIDQxLjU4MDEgMy42NzEyNiA0MS41ODAxIDguMkM0MS41ODAxIDEyLjcyODcgNDUuMjUxMyAxNi40IDQ5Ljc4MDEgMTYuNFoiIGZpbGw9IiMwRjA1NEMiPjwvcGF0aD48cGF0aCBkPSJNOC4yIDE2LjRDMTIuNzI4NyAxNi40IDE2LjQgMTIuNzI4NyAxNi40IDguMkMxNi40IDMuNjcxMjYgMTIuNzI4NyAwIDguMiAwQzMuNjcxMjYgMCAwIDMuNjcxMjYgMCA4LjJDMCAxMi43Mjg3IDMuNjcxMjYgMTYuNCA4LjIgMTYuNFoiIGZpbGw9IiMwRjA1NEMiPjwvcGF0aD48cGF0aCBkPSJNOC4yIDM2LjI1QzEyLjcyODcgMzYuMjUgMTYuNCAzMi41Nzg3IDE2LjQgMjguMDVDMTYuNCAyMy41MjEyIDEyLjcyODcgMTkuODUgOC4yIDE5Ljg1QzMuNjcxMjYgMTkuODUgMCAyMy41MjEyIDAgMjguMDVDMCAzMi41Nzg3IDMuNjcxMjYgMzYuMjUgOC4yIDM2LjI1WiIgZmlsbD0iIzBGMDU0QyI+PC9wYXRoPjxwYXRoIGQ9Ik0yOC45ODkxIDM2LjI1MDFDMzMuNTE3OCAzNi4yNTAxIDM3LjE4OTEgMzIuNTc4OCAzNy4xODkxIDI4LjA1MDFDMzcuMTg5MSAyMy41MjE0IDMzLjUxNzggMTkuODUwMSAyOC45ODkxIDE5Ljg1MDFDMjQuNDYwMyAxOS44NTAxIDIwLjc4OTEgMjMuNTIxNCAyMC43ODkxIDI4LjA1MDFDMjAuNzg5MSAzMi41Nzg4IDI0LjQ2MDMgMzYuMjUwMSAyOC45ODkxIDM2LjI1MDFaIiBmaWxsPSIjMEYwNTRDIj48L3BhdGg+PHBhdGggZD0iTTI4Ljk4OTEgMTYuNEMzMy41MTc4IDE2LjQgMzcuMTg5MSAxMi43Mjg3IDM3LjE4OTEgOC4yQzM3LjE4OTEgMy42NzEyNiAzMy41MTc4IDAgMjguOTg5MSAwQzI0LjQ2MDMgMCAyMC43ODkxIDMuNjcxMjYgMjAuNzg5MSA4LjJDMjAuNzg5MSAxMi43Mjg3IDI0LjQ2MDMgMTYuNCAyOC45ODkxIDE2LjRaIiBmaWxsPSIjNDNFM0ExIj48L3BhdGg+PC9nPjxkZWZzPjxjbGlwUGF0aCBpZD0iY2xpcDBfMTM4XzMxMDMiPjxyZWN0IHdpZHRoPSIyNTAuMDEiIGhlaWdodD0iNDYuOTgiIGZpbGw9IndoaXRlIj48L3JlY3Q+PC9jbGlwUGF0aD48L2RlZnM+PC9zdmc+"
+    }
+   },
+   "configuration": {
+    "pdf_options": {
+     "landscape": false,
+     "display_header_footer": true,
+     "print_background": true,
+     "scale": 1,
+     "paper_width": 8.27,
+     "paper_height": 11.69,
+     "margin_top": 0.6,
+     "margin_bottom": 0.6,
+     "margin_left": 0.5,
+     "margin_right": 0.5,
+     "page_ranges": null,
+     "ignore_invalid_page_ranges": null,
+     "header_template": null,
+     "footer_template": null,
+     "prefer_css_page_size": false,
+     "transfer_mode": null
+    },
+    "report_options": {
+     "max_items_per_report": 100,
+     "max_threads": 3
+    },
+    "communication_templates": {
+     "email_config": {
+      "subject": "Sequent Online Voting - VVPAT",
+      "plaintext_body": "",
+      "html_body": null
+     },
+     "sms_config": {
+      "message": ""
+     }
+    },
+    "email": {
+     "subject": "Sequent Online Voting - VVPAT",
+     "plaintext_body": "",
+     "html_body": null
+    },
+    "sms": {
+     "message": ""
+    }
+   },
+   "schema": {
+    "type": "object",
+    "properties": {
+     "extra_data": {
+      "type": "object",
+      "properties": {
+       "title": {
+        "type": "string"
+       },
+       "file_qrcode_lib": {
+        "type": "string"
+       }
+      },
+      "additionalProperties": true
+     },
+     "report_options": {
+      "type": "object",
+      "properties": {
+       "country": {
+        "type": [
+         "string",
+         "null"
+        ]
+       }
+      },
+      "additionalProperties": true
+     },
+     "data": {
+      "type": "object",
+      "properties": {
+       "election_name": {
+        "type": "string"
+       },
+       "election_alias": {
+        "type": "string"
+       },
+       "area": {
+        "type": "string"
+       },
+       "election_annotations": {
+        "type": "object",
+        "properties": {
+         "clustered_precint_id": {
+          "type": "string"
+         },
+         "pollcenter_code": {
+          "type": "string"
+         },
+         "geographical_region": {
+          "type": "string"
+         },
+         "post": {
+          "type": "string"
+         }
+        },
+        "additionalProperties": true
+       },
+       "execution_annotations": {
+        "type": "object",
+        "properties": {
+         "date_printed": {
+          "type": "string"
+         },
+         "software_version": {
+          "type": "string"
+         },
+         "app_version": {
+          "type": "string"
+         },
+         "app_hash": {
+          "type": "string"
+         },
+         "configuration_revision": {
+          "type": "string"
+         },
+         "report_hash": {
+          "type": "string"
+         },
+         "configuration_manifest_sha256": {
+          "type": "string"
+         }
+        },
+        "additionalProperties": true
+       },
+       "ballot_data": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "encoded_vote": {
+           "type": "string"
+          },
+          "is_invalid": {
+           "type": "boolean"
+          },
+          "is_blank": {
+           "type": "boolean"
+          },
+          "contest_choices": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "contest": {
+              "type": "object",
+              "properties": {
+               "name": {
+                "type": "string"
+               },
+               "max_votes": {
+                "type": "number"
+               }
+              },
+              "additionalProperties": true
+             },
+             "decoded_choices": {
+              "type": "array",
+              "items": {
+               "type": "object",
+               "properties": {
+                "choice": {
+                 "type": "object",
+                 "properties": {
+                  "id": {
+                   "type": "string"
+                  },
+                  "selected": {
+                   "type": "number"
+                  },
+                  "write_in_text": {
+                   "type": "string"
+                  }
+                 },
+                 "additionalProperties": true
+                },
+                "candidate": {
+                 "type": "object",
+                 "properties": {
+                  "id": {
+                   "type": "string"
+                  },
+                  "name": {
+                   "type": "string"
+                  }
+                 },
+                 "additionalProperties": true
+                }
+               },
+               "additionalProperties": true
+              }
+             },
+             "undervotes": {
+              "type": "number"
+             },
+             "overvotes": {
+              "type": "number"
+             },
+             "is_undervote": {
+              "type": "boolean"
+             },
+             "is_overvote": {
+              "type": "boolean"
+             },
+             "digital_signature": {
+              "type": "string"
+             },
+             "sign_data": {
+              "type": "string"
+             }
+            },
+            "additionalProperties": true
+           }
+          }
+         },
+         "additionalProperties": true
+        }
+       }
+      },
+      "additionalProperties": true
+     }
+    },
+    "additionalProperties": true
+   },
+   "scenarios": [
+    {
+     "name": "One Post",
+     "data": {
+      "extra_data": {
+       "title": "VVPAT",
+       "file_qrcode_lib": "/assets/qrcode.min.js"
+      },
+      "report_options": {
+       "country": null
+      },
+      "data": {
+       "election_name": "Example Post A",
+       "election_alias": "Example Post A",
+       "area": "Region North",
+       "election_annotations": {
+        "clustered_precint_id": "APTH0001A",
+        "pollcenter_code": "PP-APTH0001",
+        "geographical_region": "Example Region",
+        "post": "Example Post A"
+       },
+       "execution_annotations": {
+        "date_printed": "2028-05-02T09:00:00Z",
+        "report_hash": "adadadadadadadadadadadadadadadadadadadadadadadadadadadadadadadad",
+        "app_version": "0.0.0-synthetic",
+        "software_version": "0.0.0-synthetic",
+        "app_hash": "bebebebebebebebebebebebebebebebebebebebe",
+        "configuration_revision": "7",
+        "configuration_manifest_sha256": "6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f"
+       },
+       "ballot_data": [
+        {
+         "id": "PA-RN-0001",
+         "encoded_vote": "SYNTHETIC-PA-RN-0001",
+         "is_invalid": false,
+         "is_blank": false,
+         "contest_choices": [
+          {
+           "contest": {
+            "id": "c-pres",
+            "name": "PRESIDENT",
+            "max_votes": 1,
+            "min_votes": 0,
+            "candidates": [
+             {
+              "id": "p-1",
+              "name": "1. SAMPLE, ALEX"
+             },
+             {
+              "id": "p-2",
+              "name": "2. TESTING, BLAIR"
+             }
+            ]
+           },
+           "decoded_choices": [
+            {
+             "choice": {
+              "id": "p-1",
+              "selected": 0,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "p-1",
+              "name": "1. SAMPLE, ALEX"
+             }
+            },
+            {
+             "choice": {
+              "id": "p-2",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "p-2",
+              "name": "2. TESTING, BLAIR"
+             }
+            }
+           ],
+           "undervotes": 0,
+           "overvotes": 0,
+           "is_undervote": false,
+           "is_overvote": false,
+           "digital_signature": "9c9c9c9c9c9c9c9c",
+           "sign_data": "c-pres|p-1",
+           "page_number": 1
+          },
+          {
+           "contest": {
+            "id": "c-sen",
+            "name": "SENATOR",
+            "max_votes": 2,
+            "min_votes": 0,
+            "candidates": [
+             {
+              "id": "s-1",
+              "name": "1. FIXTURE, CASEY"
+             },
+             {
+              "id": "s-2",
+              "name": "2. DEMO, DANA"
+             },
+             {
+              "id": "s-3",
+              "name": "3. MOCK, EMERY"
+             }
+            ]
+           },
+           "decoded_choices": [
+            {
+             "choice": {
+              "id": "s-1",
+              "selected": 0,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-1",
+              "name": "1. FIXTURE, CASEY"
+             }
+            },
+            {
+             "choice": {
+              "id": "s-2",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-2",
+              "name": "2. DEMO, DANA"
+             }
+            },
+            {
+             "choice": {
+              "id": "s-3",
+              "selected": 0,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-3",
+              "name": "3. MOCK, EMERY"
+             }
+            }
+           ],
+           "undervotes": 0,
+           "overvotes": 0,
+           "is_undervote": false,
+           "is_overvote": false,
+           "digital_signature": "9c9c9c9c9c9c9c9c9",
+           "sign_data": "c-sen|s-1+s-3",
+           "page_number": 1
+          }
+         ]
+        },
+        {
+         "id": "PA-RN-0002",
+         "encoded_vote": "SYNTHETIC-PA-RN-0002",
+         "is_invalid": false,
+         "is_blank": false,
+         "contest_choices": [
+          {
+           "contest": {
+            "id": "c-pres",
+            "name": "PRESIDENT",
+            "max_votes": 1,
+            "min_votes": 0,
+            "candidates": [
+             {
+              "id": "p-1",
+              "name": "1. SAMPLE, ALEX"
+             },
+             {
+              "id": "p-2",
+              "name": "2. TESTING, BLAIR"
+             }
+            ]
+           },
+           "decoded_choices": [
+            {
+             "choice": {
+              "id": "p-1",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "p-1",
+              "name": "1. SAMPLE, ALEX"
+             }
+            },
+            {
+             "choice": {
+              "id": "p-2",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "p-2",
+              "name": "2. TESTING, BLAIR"
+             }
+            }
+           ],
+           "undervotes": 1,
+           "overvotes": 0,
+           "is_undervote": true,
+           "is_overvote": false,
+           "digital_signature": "9c9c9c9c9c9c9c9c",
+           "sign_data": "c-pres|-",
+           "page_number": 1
+          },
+          {
+           "contest": {
+            "id": "c-sen",
+            "name": "SENATOR",
+            "max_votes": 2,
+            "min_votes": 0,
+            "candidates": [
+             {
+              "id": "s-1",
+              "name": "1. FIXTURE, CASEY"
+             },
+             {
+              "id": "s-2",
+              "name": "2. DEMO, DANA"
+             },
+             {
+              "id": "s-3",
+              "name": "3. MOCK, EMERY"
+             }
+            ]
+           },
+           "decoded_choices": [
+            {
+             "choice": {
+              "id": "s-1",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-1",
+              "name": "1. FIXTURE, CASEY"
+             }
+            },
+            {
+             "choice": {
+              "id": "s-2",
+              "selected": 0,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-2",
+              "name": "2. DEMO, DANA"
+             }
+            },
+            {
+             "choice": {
+              "id": "s-3",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-3",
+              "name": "3. MOCK, EMERY"
+             }
+            }
+           ],
+           "undervotes": 1,
+           "overvotes": 0,
+           "is_undervote": true,
+           "is_overvote": false,
+           "digital_signature": "9c9c9c9c9c9c9c9c9",
+           "sign_data": "c-sen|s-2",
+           "page_number": 1
+          }
+         ]
+        },
+        {
+         "id": "PA-RN-0003",
+         "encoded_vote": "SYNTHETIC-PA-RN-0003",
+         "is_invalid": false,
+         "is_blank": true,
+         "contest_choices": [
+          {
+           "contest": {
+            "id": "c-pres",
+            "name": "PRESIDENT",
+            "max_votes": 1,
+            "min_votes": 0,
+            "candidates": [
+             {
+              "id": "p-1",
+              "name": "1. SAMPLE, ALEX"
+             },
+             {
+              "id": "p-2",
+              "name": "2. TESTING, BLAIR"
+             }
+            ]
+           },
+           "decoded_choices": [
+            {
+             "choice": {
+              "id": "p-1",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "p-1",
+              "name": "1. SAMPLE, ALEX"
+             }
+            },
+            {
+             "choice": {
+              "id": "p-2",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "p-2",
+              "name": "2. TESTING, BLAIR"
+             }
+            }
+           ],
+           "undervotes": 1,
+           "overvotes": 0,
+           "is_undervote": true,
+           "is_overvote": false,
+           "digital_signature": "9c9c9c9c9c9c9c9c",
+           "sign_data": "c-pres|-",
+           "page_number": 1
+          },
+          {
+           "contest": {
+            "id": "c-sen",
+            "name": "SENATOR",
+            "max_votes": 2,
+            "min_votes": 0,
+            "candidates": [
+             {
+              "id": "s-1",
+              "name": "1. FIXTURE, CASEY"
+             },
+             {
+              "id": "s-2",
+              "name": "2. DEMO, DANA"
+             },
+             {
+              "id": "s-3",
+              "name": "3. MOCK, EMERY"
+             }
+            ]
+           },
+           "decoded_choices": [
+            {
+             "choice": {
+              "id": "s-1",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-1",
+              "name": "1. FIXTURE, CASEY"
+             }
+            },
+            {
+             "choice": {
+              "id": "s-2",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-2",
+              "name": "2. DEMO, DANA"
+             }
+            },
+            {
+             "choice": {
+              "id": "s-3",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-3",
+              "name": "3. MOCK, EMERY"
+             }
+            }
+           ],
+           "undervotes": 2,
+           "overvotes": 0,
+           "is_undervote": true,
+           "is_overvote": false,
+           "digital_signature": "9c9c9c9c9c9c9c9c9",
+           "sign_data": "c-sen|-",
+           "page_number": 1
+          }
+         ]
+        },
+        {
+         "id": "PA-RN-0004",
+         "encoded_vote": "SYNTHETIC-PA-RN-0004",
+         "is_invalid": true,
+         "is_blank": false,
+         "contest_choices": [
+          {
+           "contest": {
+            "id": "c-pres",
+            "name": "PRESIDENT",
+            "max_votes": 1,
+            "min_votes": 0,
+            "candidates": [
+             {
+              "id": "p-1",
+              "name": "1. SAMPLE, ALEX"
+             },
+             {
+              "id": "p-2",
+              "name": "2. TESTING, BLAIR"
+             }
+            ]
+           },
+           "decoded_choices": [
+            {
+             "choice": {
+              "id": "p-1",
+              "selected": 0,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "p-1",
+              "name": "1. SAMPLE, ALEX"
+             }
+            },
+            {
+             "choice": {
+              "id": "p-2",
+              "selected": 0,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "p-2",
+              "name": "2. TESTING, BLAIR"
+             }
+            }
+           ],
+           "undervotes": -1,
+           "overvotes": 0,
+           "is_undervote": false,
+           "is_overvote": false,
+           "digital_signature": "9c9c9c9c9c9c9c9c",
+           "sign_data": "c-pres|p-1+p-2",
+           "page_number": 1
+          },
+          {
+           "contest": {
+            "id": "c-sen",
+            "name": "SENATOR",
+            "max_votes": 2,
+            "min_votes": 0,
+            "candidates": [
+             {
+              "id": "s-1",
+              "name": "1. FIXTURE, CASEY"
+             },
+             {
+              "id": "s-2",
+              "name": "2. DEMO, DANA"
+             },
+             {
+              "id": "s-3",
+              "name": "3. MOCK, EMERY"
+             }
+            ]
+           },
+           "decoded_choices": [
+            {
+             "choice": {
+              "id": "s-1",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-1",
+              "name": "1. FIXTURE, CASEY"
+             }
+            },
+            {
+             "choice": {
+              "id": "s-2",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-2",
+              "name": "2. DEMO, DANA"
+             }
+            },
+            {
+             "choice": {
+              "id": "s-3",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-3",
+              "name": "3. MOCK, EMERY"
+             }
+            }
+           ],
+           "undervotes": 2,
+           "overvotes": 0,
+           "is_undervote": true,
+           "is_overvote": false,
+           "digital_signature": "9c9c9c9c9c9c9c9c9",
+           "sign_data": "c-sen|-",
+           "page_number": 1
+          }
+         ]
+        }
+       ]
+      }
+     }
+    },
+    {
+     "name": "All Posts",
+     "data": {
+      "extra_data": {
+       "title": "VVPAT",
+       "file_qrcode_lib": "/assets/qrcode.min.js"
+      },
+      "report_options": {
+       "country": null
+      },
+      "data": {
+       "election_name": "All Posts",
+       "election_alias": "All Posts",
+       "area": "All areas",
+       "election_annotations": {
+        "clustered_precint_id": "-A",
+        "pollcenter_code": "PP--",
+        "geographical_region": "Example Region",
+        "post": "All Posts"
+       },
+       "execution_annotations": {
+        "date_printed": "2028-05-02T09:00:00Z",
+        "report_hash": "adadadadadadadadadadadadadadadadadadadadadadadadadadadadadadadad",
+        "app_version": "0.0.0-synthetic",
+        "software_version": "0.0.0-synthetic",
+        "app_hash": "bebebebebebebebebebebebebebebebebebebebe",
+        "configuration_revision": "7",
+        "configuration_manifest_sha256": "6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f"
+       },
+       "ballot_data": [
+        {
+         "id": "ALL-0001",
+         "encoded_vote": "SYNTHETIC-ALL-0001",
+         "is_invalid": false,
+         "is_blank": false,
+         "contest_choices": [
+          {
+           "contest": {
+            "id": "c-pres",
+            "name": "PRESIDENT",
+            "max_votes": 1,
+            "min_votes": 0,
+            "candidates": [
+             {
+              "id": "p-1",
+              "name": "1. SAMPLE, ALEX"
+             },
+             {
+              "id": "p-2",
+              "name": "2. TESTING, BLAIR"
+             }
+            ]
+           },
+           "decoded_choices": [
+            {
+             "choice": {
+              "id": "p-1",
+              "selected": 0,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "p-1",
+              "name": "1. SAMPLE, ALEX"
+             }
+            },
+            {
+             "choice": {
+              "id": "p-2",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "p-2",
+              "name": "2. TESTING, BLAIR"
+             }
+            }
+           ],
+           "undervotes": 0,
+           "overvotes": 0,
+           "is_undervote": false,
+           "is_overvote": false,
+           "digital_signature": "9c9c9c9c9c9c9c9c",
+           "sign_data": "c-pres|p-1",
+           "page_number": 1
+          },
+          {
+           "contest": {
+            "id": "c-sen",
+            "name": "SENATOR",
+            "max_votes": 2,
+            "min_votes": 0,
+            "candidates": [
+             {
+              "id": "s-1",
+              "name": "1. FIXTURE, CASEY"
+             },
+             {
+              "id": "s-2",
+              "name": "2. DEMO, DANA"
+             },
+             {
+              "id": "s-3",
+              "name": "3. MOCK, EMERY"
+             }
+            ]
+           },
+           "decoded_choices": [
+            {
+             "choice": {
+              "id": "s-1",
+              "selected": 0,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-1",
+              "name": "1. FIXTURE, CASEY"
+             }
+            },
+            {
+             "choice": {
+              "id": "s-2",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-2",
+              "name": "2. DEMO, DANA"
+             }
+            },
+            {
+             "choice": {
+              "id": "s-3",
+              "selected": 0,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-3",
+              "name": "3. MOCK, EMERY"
+             }
+            }
+           ],
+           "undervotes": 0,
+           "overvotes": 0,
+           "is_undervote": false,
+           "is_overvote": false,
+           "digital_signature": "9c9c9c9c9c9c9c9c9",
+           "sign_data": "c-sen|s-1+s-3",
+           "page_number": 1
+          }
+         ]
+        },
+        {
+         "id": "ALL-0002",
+         "encoded_vote": "SYNTHETIC-ALL-0002",
+         "is_invalid": false,
+         "is_blank": false,
+         "contest_choices": [
+          {
+           "contest": {
+            "id": "c-pres",
+            "name": "PRESIDENT",
+            "max_votes": 1,
+            "min_votes": 0,
+            "candidates": [
+             {
+              "id": "p-1",
+              "name": "1. SAMPLE, ALEX"
+             },
+             {
+              "id": "p-2",
+              "name": "2. TESTING, BLAIR"
+             }
+            ]
+           },
+           "decoded_choices": [
+            {
+             "choice": {
+              "id": "p-1",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "p-1",
+              "name": "1. SAMPLE, ALEX"
+             }
+            },
+            {
+             "choice": {
+              "id": "p-2",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "p-2",
+              "name": "2. TESTING, BLAIR"
+             }
+            }
+           ],
+           "undervotes": 1,
+           "overvotes": 0,
+           "is_undervote": true,
+           "is_overvote": false,
+           "digital_signature": "9c9c9c9c9c9c9c9c",
+           "sign_data": "c-pres|-",
+           "page_number": 1
+          },
+          {
+           "contest": {
+            "id": "c-sen",
+            "name": "SENATOR",
+            "max_votes": 2,
+            "min_votes": 0,
+            "candidates": [
+             {
+              "id": "s-1",
+              "name": "1. FIXTURE, CASEY"
+             },
+             {
+              "id": "s-2",
+              "name": "2. DEMO, DANA"
+             },
+             {
+              "id": "s-3",
+              "name": "3. MOCK, EMERY"
+             }
+            ]
+           },
+           "decoded_choices": [
+            {
+             "choice": {
+              "id": "s-1",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-1",
+              "name": "1. FIXTURE, CASEY"
+             }
+            },
+            {
+             "choice": {
+              "id": "s-2",
+              "selected": 0,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-2",
+              "name": "2. DEMO, DANA"
+             }
+            },
+            {
+             "choice": {
+              "id": "s-3",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-3",
+              "name": "3. MOCK, EMERY"
+             }
+            }
+           ],
+           "undervotes": 1,
+           "overvotes": 0,
+           "is_undervote": true,
+           "is_overvote": false,
+           "digital_signature": "9c9c9c9c9c9c9c9c9",
+           "sign_data": "c-sen|s-2",
+           "page_number": 1
+          }
+         ]
+        },
+        {
+         "id": "ALL-0003",
+         "encoded_vote": "SYNTHETIC-ALL-0003",
+         "is_invalid": false,
+         "is_blank": true,
+         "contest_choices": [
+          {
+           "contest": {
+            "id": "c-pres",
+            "name": "PRESIDENT",
+            "max_votes": 1,
+            "min_votes": 0,
+            "candidates": [
+             {
+              "id": "p-1",
+              "name": "1. SAMPLE, ALEX"
+             },
+             {
+              "id": "p-2",
+              "name": "2. TESTING, BLAIR"
+             }
+            ]
+           },
+           "decoded_choices": [
+            {
+             "choice": {
+              "id": "p-1",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "p-1",
+              "name": "1. SAMPLE, ALEX"
+             }
+            },
+            {
+             "choice": {
+              "id": "p-2",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "p-2",
+              "name": "2. TESTING, BLAIR"
+             }
+            }
+           ],
+           "undervotes": 1,
+           "overvotes": 0,
+           "is_undervote": true,
+           "is_overvote": false,
+           "digital_signature": "9c9c9c9c9c9c9c9c",
+           "sign_data": "c-pres|-",
+           "page_number": 1
+          },
+          {
+           "contest": {
+            "id": "c-sen",
+            "name": "SENATOR",
+            "max_votes": 2,
+            "min_votes": 0,
+            "candidates": [
+             {
+              "id": "s-1",
+              "name": "1. FIXTURE, CASEY"
+             },
+             {
+              "id": "s-2",
+              "name": "2. DEMO, DANA"
+             },
+             {
+              "id": "s-3",
+              "name": "3. MOCK, EMERY"
+             }
+            ]
+           },
+           "decoded_choices": [
+            {
+             "choice": {
+              "id": "s-1",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-1",
+              "name": "1. FIXTURE, CASEY"
+             }
+            },
+            {
+             "choice": {
+              "id": "s-2",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-2",
+              "name": "2. DEMO, DANA"
+             }
+            },
+            {
+             "choice": {
+              "id": "s-3",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-3",
+              "name": "3. MOCK, EMERY"
+             }
+            }
+           ],
+           "undervotes": 2,
+           "overvotes": 0,
+           "is_undervote": true,
+           "is_overvote": false,
+           "digital_signature": "9c9c9c9c9c9c9c9c9",
+           "sign_data": "c-sen|-",
+           "page_number": 1
+          }
+         ]
+        },
+        {
+         "id": "ALL-0004",
+         "encoded_vote": "SYNTHETIC-ALL-0004",
+         "is_invalid": true,
+         "is_blank": false,
+         "contest_choices": [
+          {
+           "contest": {
+            "id": "c-pres",
+            "name": "PRESIDENT",
+            "max_votes": 1,
+            "min_votes": 0,
+            "candidates": [
+             {
+              "id": "p-1",
+              "name": "1. SAMPLE, ALEX"
+             },
+             {
+              "id": "p-2",
+              "name": "2. TESTING, BLAIR"
+             }
+            ]
+           },
+           "decoded_choices": [
+            {
+             "choice": {
+              "id": "p-1",
+              "selected": 0,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "p-1",
+              "name": "1. SAMPLE, ALEX"
+             }
+            },
+            {
+             "choice": {
+              "id": "p-2",
+              "selected": 0,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "p-2",
+              "name": "2. TESTING, BLAIR"
+             }
+            }
+           ],
+           "undervotes": -1,
+           "overvotes": 0,
+           "is_undervote": false,
+           "is_overvote": false,
+           "digital_signature": "9c9c9c9c9c9c9c9c",
+           "sign_data": "c-pres|p-1+p-2",
+           "page_number": 1
+          },
+          {
+           "contest": {
+            "id": "c-sen",
+            "name": "SENATOR",
+            "max_votes": 2,
+            "min_votes": 0,
+            "candidates": [
+             {
+              "id": "s-1",
+              "name": "1. FIXTURE, CASEY"
+             },
+             {
+              "id": "s-2",
+              "name": "2. DEMO, DANA"
+             },
+             {
+              "id": "s-3",
+              "name": "3. MOCK, EMERY"
+             }
+            ]
+           },
+           "decoded_choices": [
+            {
+             "choice": {
+              "id": "s-1",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-1",
+              "name": "1. FIXTURE, CASEY"
+             }
+            },
+            {
+             "choice": {
+              "id": "s-2",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-2",
+              "name": "2. DEMO, DANA"
+             }
+            },
+            {
+             "choice": {
+              "id": "s-3",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-3",
+              "name": "3. MOCK, EMERY"
+             }
+            }
+           ],
+           "undervotes": 2,
+           "overvotes": 0,
+           "is_undervote": true,
+           "is_overvote": false,
+           "digital_signature": "9c9c9c9c9c9c9c9c9",
+           "sign_data": "c-sen|-",
+           "page_number": 1
+          }
+         ]
+        }
+       ]
+      }
+     }
+    },
+    {
+     "name": "Per country",
+     "data": {
+      "extra_data": {
+       "title": "VVPAT",
+       "file_qrcode_lib": "/assets/qrcode.min.js"
+      },
+      "report_options": {
+       "country": "Example Country"
+      },
+      "data": {
+       "election_name": "Example Post B",
+       "election_alias": "Example Post B",
+       "area": "Region East",
+       "election_annotations": {
+        "clustered_precint_id": "APTH0002A",
+        "pollcenter_code": "PP-APTH0002",
+        "geographical_region": "Example Region",
+        "post": "Example Post B"
+       },
+       "execution_annotations": {
+        "date_printed": "2028-05-02T09:00:00Z",
+        "report_hash": "adadadadadadadadadadadadadadadadadadadadadadadadadadadadadadadad",
+        "app_version": "0.0.0-synthetic",
+        "software_version": "0.0.0-synthetic",
+        "app_hash": "bebebebebebebebebebebebebebebebebebebebe",
+        "configuration_revision": "7",
+        "configuration_manifest_sha256": "6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f"
+       },
+       "ballot_data": [
+        {
+         "id": "PB-RE-0001",
+         "encoded_vote": "SYNTHETIC-PB-RE-0001",
+         "is_invalid": false,
+         "is_blank": false,
+         "contest_choices": [
+          {
+           "contest": {
+            "id": "c-pres",
+            "name": "PRESIDENT",
+            "max_votes": 1,
+            "min_votes": 0,
+            "candidates": [
+             {
+              "id": "p-1",
+              "name": "1. SAMPLE, ALEX"
+             },
+             {
+              "id": "p-2",
+              "name": "2. TESTING, BLAIR"
+             }
+            ]
+           },
+           "decoded_choices": [
+            {
+             "choice": {
+              "id": "p-1",
+              "selected": 0,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "p-1",
+              "name": "1. SAMPLE, ALEX"
+             }
+            },
+            {
+             "choice": {
+              "id": "p-2",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "p-2",
+              "name": "2. TESTING, BLAIR"
+             }
+            }
+           ],
+           "undervotes": 0,
+           "overvotes": 0,
+           "is_undervote": false,
+           "is_overvote": false,
+           "digital_signature": "9c9c9c9c9c9c9c9c",
+           "sign_data": "c-pres|p-1",
+           "page_number": 1
+          },
+          {
+           "contest": {
+            "id": "c-sen",
+            "name": "SENATOR",
+            "max_votes": 2,
+            "min_votes": 0,
+            "candidates": [
+             {
+              "id": "s-1",
+              "name": "1. FIXTURE, CASEY"
+             },
+             {
+              "id": "s-2",
+              "name": "2. DEMO, DANA"
+             },
+             {
+              "id": "s-3",
+              "name": "3. MOCK, EMERY"
+             }
+            ]
+           },
+           "decoded_choices": [
+            {
+             "choice": {
+              "id": "s-1",
+              "selected": 0,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-1",
+              "name": "1. FIXTURE, CASEY"
+             }
+            },
+            {
+             "choice": {
+              "id": "s-2",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-2",
+              "name": "2. DEMO, DANA"
+             }
+            },
+            {
+             "choice": {
+              "id": "s-3",
+              "selected": 0,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-3",
+              "name": "3. MOCK, EMERY"
+             }
+            }
+           ],
+           "undervotes": 0,
+           "overvotes": 0,
+           "is_undervote": false,
+           "is_overvote": false,
+           "digital_signature": "9c9c9c9c9c9c9c9c9",
+           "sign_data": "c-sen|s-1+s-3",
+           "page_number": 1
+          }
+         ]
+        },
+        {
+         "id": "PB-RE-0002",
+         "encoded_vote": "SYNTHETIC-PB-RE-0002",
+         "is_invalid": false,
+         "is_blank": false,
+         "contest_choices": [
+          {
+           "contest": {
+            "id": "c-pres",
+            "name": "PRESIDENT",
+            "max_votes": 1,
+            "min_votes": 0,
+            "candidates": [
+             {
+              "id": "p-1",
+              "name": "1. SAMPLE, ALEX"
+             },
+             {
+              "id": "p-2",
+              "name": "2. TESTING, BLAIR"
+             }
+            ]
+           },
+           "decoded_choices": [
+            {
+             "choice": {
+              "id": "p-1",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "p-1",
+              "name": "1. SAMPLE, ALEX"
+             }
+            },
+            {
+             "choice": {
+              "id": "p-2",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "p-2",
+              "name": "2. TESTING, BLAIR"
+             }
+            }
+           ],
+           "undervotes": 1,
+           "overvotes": 0,
+           "is_undervote": true,
+           "is_overvote": false,
+           "digital_signature": "9c9c9c9c9c9c9c9c",
+           "sign_data": "c-pres|-",
+           "page_number": 1
+          },
+          {
+           "contest": {
+            "id": "c-sen",
+            "name": "SENATOR",
+            "max_votes": 2,
+            "min_votes": 0,
+            "candidates": [
+             {
+              "id": "s-1",
+              "name": "1. FIXTURE, CASEY"
+             },
+             {
+              "id": "s-2",
+              "name": "2. DEMO, DANA"
+             },
+             {
+              "id": "s-3",
+              "name": "3. MOCK, EMERY"
+             }
+            ]
+           },
+           "decoded_choices": [
+            {
+             "choice": {
+              "id": "s-1",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-1",
+              "name": "1. FIXTURE, CASEY"
+             }
+            },
+            {
+             "choice": {
+              "id": "s-2",
+              "selected": 0,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-2",
+              "name": "2. DEMO, DANA"
+             }
+            },
+            {
+             "choice": {
+              "id": "s-3",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-3",
+              "name": "3. MOCK, EMERY"
+             }
+            }
+           ],
+           "undervotes": 1,
+           "overvotes": 0,
+           "is_undervote": true,
+           "is_overvote": false,
+           "digital_signature": "9c9c9c9c9c9c9c9c9",
+           "sign_data": "c-sen|s-2",
+           "page_number": 1
+          }
+         ]
+        },
+        {
+         "id": "PB-RE-0003",
+         "encoded_vote": "SYNTHETIC-PB-RE-0003",
+         "is_invalid": false,
+         "is_blank": true,
+         "contest_choices": [
+          {
+           "contest": {
+            "id": "c-pres",
+            "name": "PRESIDENT",
+            "max_votes": 1,
+            "min_votes": 0,
+            "candidates": [
+             {
+              "id": "p-1",
+              "name": "1. SAMPLE, ALEX"
+             },
+             {
+              "id": "p-2",
+              "name": "2. TESTING, BLAIR"
+             }
+            ]
+           },
+           "decoded_choices": [
+            {
+             "choice": {
+              "id": "p-1",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "p-1",
+              "name": "1. SAMPLE, ALEX"
+             }
+            },
+            {
+             "choice": {
+              "id": "p-2",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "p-2",
+              "name": "2. TESTING, BLAIR"
+             }
+            }
+           ],
+           "undervotes": 1,
+           "overvotes": 0,
+           "is_undervote": true,
+           "is_overvote": false,
+           "digital_signature": "9c9c9c9c9c9c9c9c",
+           "sign_data": "c-pres|-",
+           "page_number": 1
+          },
+          {
+           "contest": {
+            "id": "c-sen",
+            "name": "SENATOR",
+            "max_votes": 2,
+            "min_votes": 0,
+            "candidates": [
+             {
+              "id": "s-1",
+              "name": "1. FIXTURE, CASEY"
+             },
+             {
+              "id": "s-2",
+              "name": "2. DEMO, DANA"
+             },
+             {
+              "id": "s-3",
+              "name": "3. MOCK, EMERY"
+             }
+            ]
+           },
+           "decoded_choices": [
+            {
+             "choice": {
+              "id": "s-1",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-1",
+              "name": "1. FIXTURE, CASEY"
+             }
+            },
+            {
+             "choice": {
+              "id": "s-2",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-2",
+              "name": "2. DEMO, DANA"
+             }
+            },
+            {
+             "choice": {
+              "id": "s-3",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-3",
+              "name": "3. MOCK, EMERY"
+             }
+            }
+           ],
+           "undervotes": 2,
+           "overvotes": 0,
+           "is_undervote": true,
+           "is_overvote": false,
+           "digital_signature": "9c9c9c9c9c9c9c9c9",
+           "sign_data": "c-sen|-",
+           "page_number": 1
+          }
+         ]
+        },
+        {
+         "id": "PB-RE-0004",
+         "encoded_vote": "SYNTHETIC-PB-RE-0004",
+         "is_invalid": true,
+         "is_blank": false,
+         "contest_choices": [
+          {
+           "contest": {
+            "id": "c-pres",
+            "name": "PRESIDENT",
+            "max_votes": 1,
+            "min_votes": 0,
+            "candidates": [
+             {
+              "id": "p-1",
+              "name": "1. SAMPLE, ALEX"
+             },
+             {
+              "id": "p-2",
+              "name": "2. TESTING, BLAIR"
+             }
+            ]
+           },
+           "decoded_choices": [
+            {
+             "choice": {
+              "id": "p-1",
+              "selected": 0,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "p-1",
+              "name": "1. SAMPLE, ALEX"
+             }
+            },
+            {
+             "choice": {
+              "id": "p-2",
+              "selected": 0,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "p-2",
+              "name": "2. TESTING, BLAIR"
+             }
+            }
+           ],
+           "undervotes": -1,
+           "overvotes": 0,
+           "is_undervote": false,
+           "is_overvote": false,
+           "digital_signature": "9c9c9c9c9c9c9c9c",
+           "sign_data": "c-pres|p-1+p-2",
+           "page_number": 1
+          },
+          {
+           "contest": {
+            "id": "c-sen",
+            "name": "SENATOR",
+            "max_votes": 2,
+            "min_votes": 0,
+            "candidates": [
+             {
+              "id": "s-1",
+              "name": "1. FIXTURE, CASEY"
+             },
+             {
+              "id": "s-2",
+              "name": "2. DEMO, DANA"
+             },
+             {
+              "id": "s-3",
+              "name": "3. MOCK, EMERY"
+             }
+            ]
+           },
+           "decoded_choices": [
+            {
+             "choice": {
+              "id": "s-1",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-1",
+              "name": "1. FIXTURE, CASEY"
+             }
+            },
+            {
+             "choice": {
+              "id": "s-2",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-2",
+              "name": "2. DEMO, DANA"
+             }
+            },
+            {
+             "choice": {
+              "id": "s-3",
+              "selected": -1,
+              "write_in_text": ""
+             },
+             "candidate": {
+              "id": "s-3",
+              "name": "3. MOCK, EMERY"
+             }
+            }
+           ],
+           "undervotes": 2,
+           "overvotes": 0,
+           "is_undervote": true,
+           "is_overvote": false,
+           "digital_signature": "9c9c9c9c9c9c9c9c9",
+           "sign_data": "c-sen|-",
+           "page_number": 1
+          }
+         ]
+        }
+       ]
+      }
+     }
+    }
+   ],
+   "defaultLanguage": "en",
+   "supportedLanguages": [
+    "en"
+   ],
+   "translations": {
+    "en": {}
+   }
   }
  ]
 }

@@ -5,6 +5,7 @@
 pub mod activity_log;
 pub mod approved_templates;
 pub mod ballot_images;
+pub mod vvpat;
 pub mod ballot_receipt;
 mod ballot_tracker_url;
 pub mod configuration_report;

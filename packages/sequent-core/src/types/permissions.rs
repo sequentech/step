@@ -523,6 +523,8 @@ pub enum Permissions {
     SIGN_GENERATE_ELECTION_RETURNS,
     #[strum(serialize = "sign-generate-reports")]
     SIGN_GENERATE_REPORTS,
+    #[strum(serialize = "sign-generate-vvpat")]
+    SIGN_GENERATE_VVPAT,
     #[strum(serialize = "sign-transmit-results")]
     SIGN_TRANSMIT_RESULTS,
     #[strum(serialize = "sign-approve-voter")]
