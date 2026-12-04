@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 import {describe, expect, it} from "vitest"
-import {enrollmentStartUrl, isIPad} from "./device"
+import {enrollmentStartUrl, isIPad, showsIPadNotice} from "./device"
+import {CaptureStage} from "./types"
 
 const IPAD_UA =
     "Mozilla/5.0 (iPad; CPU OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
@@ -41,7 +42,9 @@ describe("enrollmentStartUrl", () => {
     it("is the public registration start of the same realm and client", () => {
         const start = new URL(enrollmentStartUrl(kcContext, "https://login.example.com/x"))
         expect(start.origin).toBe("https://login.example.com")
-        expect(start.pathname).toBe("/realms/tenant-1-event-2/protocol/openid-connect/registrations")
+        expect(start.pathname).toBe(
+            "/realms/tenant-1-event-2/protocol/openid-connect/registrations"
+        )
         expect(start.searchParams.get("client_id")).toBe("voting-portal")
         expect(start.searchParams.get("redirect_uri")).toBe(kcContext.clientBaseUrl)
     })
@@ -51,7 +54,14 @@ describe("enrollmentStartUrl", () => {
             {...kcContext, scanovate: {caseId: "case-123", token: "tok"}} as typeof kcContext,
             "https://login.example.com/x"
         )
-        for (const secret of ["execution", "tab_id", "session_code", "token", "client_data", "case"]) {
+        for (const secret of [
+            "execution",
+            "tab_id",
+            "session_code",
+            "token",
+            "client_data",
+            "case",
+        ]) {
             expect(start).not.toContain(secret)
         }
     })
@@ -68,5 +78,18 @@ describe("enrollmentStartUrl", () => {
         expect(start).toBe(
             "https://kc.example.com/auth/realms/tenant-1-event-2/protocol/openid-connect/registrations?client_id=voting-portal&response_type=code&scope=openid"
         )
+    })
+})
+
+describe("showsIPadNotice", () => {
+    it("shows only at the face check on an iPad, until the voter goes on", () => {
+        expect(showsIPadNotice(CaptureStage.Face, true, false)).toBe(true)
+        expect(showsIPadNotice(CaptureStage.Face, true, true)).toBe(false)
+    })
+    it("never shows on other devices or at other steps", () => {
+        for (const stage of Object.values(CaptureStage)) {
+            expect(showsIPadNotice(stage, false, false)).toBe(false)
+            if (stage !== CaptureStage.Face) expect(showsIPadNotice(stage, true, false)).toBe(false)
+        }
     })
 })

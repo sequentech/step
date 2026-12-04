@@ -52,7 +52,7 @@ import type {ScanovatePageProps} from "../scanovate/pageProps"
 import {HoldingCamera} from "../scanovate/HoldingCamera"
 import {keepLaidOut} from "../scanovate/layout"
 import {AttemptsLeft, CameraSwitch} from "../scanovate/parts"
-import {enrollmentStartUrl, isIPad} from "../scanovate/device"
+import {enrollmentStartUrl, isIPad, showsIPadNotice} from "../scanovate/device"
 import {IPadHint} from "../scanovate/IPadHint"
 import {EnrollmentStep, documentName, enrollmentFrame, textFor, type Text} from "../scanovate/text"
 import {CaptureProblem, CaptureStage, ScanovateMessageKind} from "../scanovate/types"
@@ -252,7 +252,7 @@ export default function ScanovateCapture(props: ScanovatePageProps<"scanovate-ca
     }
 
     // Before the face check opens the camera: on an iPad, the way to a phone.
-    if (state.stage === CaptureStage.Face && onIPad && !ipadAcknowledged) {
+    if (showsIPadNotice(state.stage, onIPad, ipadAcknowledged)) {
         const title = text("scanovateIPadTitle")
         const tryHere = text("scanovateIPadTryHere")
         return (

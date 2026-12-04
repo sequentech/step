@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import {CaptureStage} from "./types"
+
 // iPadOS Safari sends a desktop Mac user agent; a Mac has no touch points.
 export function isIPad(
     nav: Pick<Navigator, "userAgent" | "platform" | "maxTouchPoints"> = navigator
@@ -44,4 +46,13 @@ export function enrollmentStartUrl(
         start.searchParams.set("redirect_uri", new URL(redirect, action.origin).href)
     }
     return start.href
+}
+
+/** Whether the capture page shows the iPad notice: only at the face check, on an iPad, until the voter goes on. */
+export function showsIPadNotice(
+    stage: CaptureStage,
+    onIPad: boolean,
+    acknowledged: boolean
+): boolean {
+    return stage === CaptureStage.Face && onIPad && !acknowledged
 }
