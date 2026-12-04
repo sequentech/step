@@ -393,7 +393,8 @@ describe("chooseCamera", () => {
     it("caps the camera's name it tells", async () => {
         const track = {label: "x".repeat(300), getSettings: () => ({facingMode: "environment"})}
         const getUserMedia = vi.fn(
-            async () => ({getVideoTracks: () => [track]}) as unknown as MediaStream
+            async (_constraints?: MediaStreamConstraints) =>
+                ({getVideoTracks: () => [track]}) as unknown as MediaStream
         )
         const mediaDevices = {getUserMedia}
         const report = vi.fn()

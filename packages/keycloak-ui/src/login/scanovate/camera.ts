@@ -281,7 +281,8 @@ export type CameraUsed = {facing: "front" | "back" | "unknown"; label: string; z
 export function cameraUsed(track: TrackLike, zoomed: boolean): CameraUsed {
     const side = trackFacing(track)
     return {
-        facing: side === CameraFacing.Front ? "front" : side === CameraFacing.Rear ? "back" : "unknown",
+        facing:
+            side === CameraFacing.Front ? "front" : side === CameraFacing.Rear ? "back" : "unknown",
         label: (track.label ?? "").slice(0, CAMERA_LABEL_MAX),
         zoomed,
     }

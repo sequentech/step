@@ -23,7 +23,9 @@ final class ScanCamera {
 
   private ScanCamera() {}
 
-  /** The audit line's text, such as {@code requested=front, facing=front, zoom=true, label="..."}. */
+  /**
+   * The audit line's text, such as {@code requested=front, facing=front, zoom=true, label="..."}.
+   */
   static String describe(MultivaluedMap<String, String> form) {
     return describe(
         form.getFirst(REQUESTED_PARAM),
