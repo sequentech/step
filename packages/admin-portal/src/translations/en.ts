@@ -1598,6 +1598,7 @@ const englishTranslation = {
             },
             filter: {
                 createdFrom: "Created from",
+                reference: "Reference code",
                 createdTo: "to",
                 statementTimestampFrom: "Statement Timestamp from",
                 statementTimestampTo: "Statement Timestamp to",

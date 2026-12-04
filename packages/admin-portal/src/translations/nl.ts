@@ -1075,6 +1075,7 @@ const dutchTranslation: TranslationType = {
             },
             filter: {
                 createdFrom: "Aangemaakt van",
+                reference: "Referentiecode",
                 createdTo: "tot",
                 statementTimestampFrom: "Tijdstempel van de verklaring van",
                 statementTimestampTo: "Tijdstempel van de verklaring tot",

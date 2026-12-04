@@ -1073,6 +1073,7 @@ const frenchTranslation: TranslationType = {
             },
             filter: {
                 createdFrom: "Créé du",
+                reference: "Code de référence",
                 createdTo: "au",
                 statementTimestampFrom: "Horodatage de la déclaration du",
                 statementTimestampTo: "Horodatage de la déclaration au",

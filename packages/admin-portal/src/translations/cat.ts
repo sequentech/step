@@ -1147,6 +1147,7 @@ const catalanTranslation: TranslationType = {
             },
             filter: {
                 createdFrom: "Creat des de",
+                reference: "Codi de referència",
                 createdTo: "fins a",
                 statementTimestampFrom: "Marca de temps de la declaració des de",
                 statementTimestampTo: "Marca de temps de la declaració fins a",

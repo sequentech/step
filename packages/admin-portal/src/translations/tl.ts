@@ -1075,6 +1075,7 @@ const tagalogTranslation: TranslationType = {
             },
             filter: {
                 createdFrom: "Nilikha mula",
+                reference: "Reference code",
                 createdTo: "hanggang",
                 statementTimestampFrom: "Timestamp ng pahayag mula",
                 statementTimestampTo: "Timestamp ng pahayag hanggang",

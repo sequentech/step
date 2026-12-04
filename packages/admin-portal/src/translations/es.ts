@@ -1466,6 +1466,7 @@ const spanishTranslation: TranslationType = {
             },
             filter: {
                 createdFrom: "Creado desde",
+                reference: "Código de referencia",
                 createdTo: "hasta",
                 statementTimestampFrom: "Marca de tiempo de la declaración desde",
                 statementTimestampTo: "Marca de tiempo de la declaración hasta",

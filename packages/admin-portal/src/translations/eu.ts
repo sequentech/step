@@ -1067,6 +1067,7 @@ const basqueTranslation: TranslationType = {
             },
             filter: {
                 createdFrom: "Sortua noiztik",
+                reference: "Erreferentzia-kodea",
                 createdTo: "noiz arte",
                 statementTimestampFrom: "Adierazpenaren denbora-zigilua noiztik",
                 statementTimestampTo: "Adierazpenaren denbora-zigilua noiz arte",

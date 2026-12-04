@@ -1242,6 +1242,7 @@ input ElectoralLogFilter {
     outcome: String
     event_type: String
     log_type: String
+    reference: String
 }
 
 input ElectoralLogOrderBy {
