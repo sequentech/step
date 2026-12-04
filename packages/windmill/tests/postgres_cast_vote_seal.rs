@@ -43,6 +43,7 @@ use sequent_core::ballot_receipt::sign_cast_statement;
 use sequent_core::fixtures::ballot_codec::{
     get_test_contest, get_test_decoded_vote_contest, get_writein_ballot_style,
 };
+use sequent_core::types::ceremonies::{KeysCeremonyExecutionStatus, TallyExecutionStatus};
 use serde_json::json;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -700,43 +701,97 @@ async fn initialization_report_publishes_the_staged_key(
     )
     .await?;
 
-    // Persist a scoped, successful ceremony before its init-report session.
-    let keys_ceremony = Uuid::new_v4();
+    let ceremony = Uuid::new_v4();
     tx.execute(
         "INSERT INTO sequent_backend.keys_ceremony
              (id, tenant_id, election_event_id, trustee_ids, threshold, execution_status)
-         VALUES ($1, $2, $3, '{}', 1, 'SUCCESS')",
-        &[&keys_ceremony, &tenant, &event],
+         VALUES ($1, $2, $3, '{}', 1, $4)",
+        &[
+            &ceremony,
+            &tenant,
+            &event,
+            &KeysCeremonyExecutionStatus::SUCCESS.to_string(),
+        ],
     )
     .await?;
-    // Sessions for the init report, a results tally and a finished report.
-    let (report, results, finished) = (
-        Uuid::new_v4().to_string(),
-        Uuid::new_v4().to_string(),
-        Uuid::new_v4().to_string(),
+    let (in_progress, started, cancelled, succeeded) = (
+        TallyExecutionStatus::IN_PROGRESS.to_string(),
+        TallyExecutionStatus::STARTED.to_string(),
+        TallyExecutionStatus::CANCELLED.to_string(),
+        TallyExecutionStatus::SUCCESS.to_string(),
     );
-    for (session, tally_type, completed) in [
-        (&report, "INITIALIZATION_REPORT", false),
-        (&results, "ELECTORAL_RESULTS", false),
-        (&finished, "INITIALIZATION_REPORT", true),
-    ] {
-        tx.execute(
-            "INSERT INTO sequent_backend.tally_session
-                 (id, tenant_id, election_event_id, keys_ceremony_id, threshold, election_ids,
-                  tally_type, is_execution_completed)
-             VALUES ($1::text::uuid, $2, $3, $4, 1, $5, $6, $7)",
-            &[
-                session,
-                &tenant,
-                &event,
-                &keys_ceremony,
-                &vec![election],
-                &tally_type,
-                &completed,
-            ],
-        )
-        .await?;
-    }
+    let session_row = |session: Uuid, tally_type: &'static str, status: String, completed: bool| {
+        let tx = &tx;
+        async move {
+            tx.execute(
+                "INSERT INTO sequent_backend.tally_session
+                     (id, tenant_id, election_event_id, keys_ceremony_id, threshold, election_ids,
+                      area_ids, tally_type, execution_status, is_execution_completed)
+                 VALUES ($1, $2, $3, $4, 1, $5, $6, $7, $8, $9)",
+                &[
+                    &session,
+                    &tenant,
+                    &event,
+                    &ceremony,
+                    &vec![election],
+                    &vec![area],
+                    &tally_type,
+                    &status,
+                    &completed,
+                ],
+            )
+            .await
+        }
+    };
+    // As the server's creation transaction writes them: the session row and
+    // its immutable coverage receipt (this Post's country).
+    let coverage: std::collections::BTreeMap<String, Vec<String>> =
+        [(election_str.clone(), vec![area_str.clone()])].into();
+    let genuine = |session: Uuid, tally_type: &'static str, status: String, completed: bool| {
+        let (tx, coverage, session_row) = (&tx, &coverage, &session_row);
+        async move {
+            session_row(session, tally_type, status, completed).await?;
+            if tally_type == "INITIALIZATION_REPORT" {
+                windmill::postgres::election_initialization::insert_initialization_report_coverage(
+                    tx, tenant, event, session, coverage,
+                )
+                .await?;
+            }
+            anyhow::Ok(())
+        }
+    };
+    // The active report, a results tally, a finished report, a report still
+    // waiting for its trustees, and one an administrator will cancel.
+    let [report, results, finished, waiting, cancelled_report] =
+        std::array::from_fn(|_| Uuid::new_v4());
+    genuine(report, "INITIALIZATION_REPORT", in_progress.clone(), false).await?;
+    genuine(results, "ELECTORAL_RESULTS", in_progress.clone(), false).await?;
+    genuine(finished, "INITIALIZATION_REPORT", succeeded, true).await?;
+    genuine(waiting, "INITIALIZATION_REPORT", started, false).await?;
+    genuine(
+        cancelled_report,
+        "INITIALIZATION_REPORT",
+        in_progress.clone(),
+        false,
+    )
+    .await?;
+
+    // An active row without the independent creation receipt is not enough.
+    let forged = Uuid::new_v4();
+    session_row(forged, "INITIALIZATION_REPORT", in_progress, false).await?;
+    tx.execute(
+        "UPDATE sequent_backend.tally_session SET execution_status = $2 WHERE id = $1",
+        &[&cancelled_report, &cancelled],
+    )
+    .await?;
+    let (report, results, finished, waiting, cancelled_report, forged) = (
+        report.to_string(),
+        results.to_string(),
+        finished.to_string(),
+        waiting.to_string(),
+        cancelled_report.to_string(),
+        forged.to_string(),
+    );
 
     std::env::set_var("WINDMILL_VERIFIED_CAST_VOTE_TENANT", &tenant_str);
     std::env::set_var("SUPER_ADMIN_TENANT_ID", &tenant_str);
@@ -786,14 +841,30 @@ async fn initialization_report_publishes_the_staged_key(
         .get::<_, bool>(0));
     tx.batch_execute("RESET SESSION AUTHORIZATION").await?;
 
-    // A results tally and a finished report never publish the key.
-    for session in [&results, &finished] {
+    // Stale states and a forged active row cannot publish the staged key.
+    for session in [&results, &finished, &waiting, &cancelled_report, &forged] {
         prepare(&tx, &tenant_str, &event_str, session).await?;
         assert_eq!(
             cast_vote_seal::sealing(&tx, &tenant_str, &event_str).await?,
             unpublished
         );
     }
+    // A queued report for an archived event must not publish either.
+    tx.execute(
+        "UPDATE sequent_backend.election_event SET is_archived = true WHERE tenant_id = $1 AND id = $2",
+        &[&tenant, &event],
+    )
+    .await?;
+    prepare(&tx, &tenant_str, &event_str, &report).await?;
+    assert_eq!(
+        cast_vote_seal::sealing(&tx, &tenant_str, &event_str).await?,
+        unpublished
+    );
+    tx.execute(
+        "UPDATE sequent_backend.election_event SET is_archived = false WHERE tenant_id = $1 AND id = $2",
+        &[&tenant, &event],
+    )
+    .await?;
     // Another receiver tenant is not this event's: nothing is published.
     let other = Uuid::new_v4().to_string();
     std::env::set_var("WINDMILL_VERIFIED_CAST_VOTE_TENANT", &other);
