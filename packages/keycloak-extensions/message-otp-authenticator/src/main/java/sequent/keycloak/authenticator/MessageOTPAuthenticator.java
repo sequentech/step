@@ -305,10 +305,16 @@ public class MessageOTPAuthenticator
       boolean allowResend = false;
       if (ttl != null && configTtl != null && resendTimer != null) {
         long initDate = Long.parseLong(ttl) - Long.parseLong(configTtl) * 1000L;
-        long resendDate = initDate + Long.parseLong(resendTimer);
-        allowResend = resendDate < currentTime;
+        long resendIntervalMillis =
+            java.util.concurrent.TimeUnit.SECONDS.toMillis(Long.parseLong(resendTimer));
+        allowResend = resendIntervalMillis < currentTime - initDate;
         log.info(
-            "allowResend=" + allowResend + ", initDate=" + initDate + ", resendDate=" + resendDate);
+            "allowResend="
+                + allowResend
+                + ", initDate="
+                + initDate
+                + ", resendIntervalMillis="
+                + resendIntervalMillis);
       } else {
         log.info("allowResend IS FALSE");
       }
