@@ -64,8 +64,12 @@ area, the ballot, its content or its tracker.
 
 The body is built when the event is published, from committed data:
 
-- A vote that is not valid yet keeps its event waiting. If the vote has not
-  become valid after 24 hours, the event is dropped.
+- An event is published for the vote that stored it, with that vote's time,
+  once the vote is valid. Another vote of the voter, such as the one a revote
+  replaces, never stands in for it.
+- A vote that is still in progress keeps its event waiting. The event is
+  dropped if the vote is discarded, or if it is still in progress after 24
+  hours. Waiting events do not delay the events of valid votes.
 - Two votes of one voter that are committed at the same moment can both say
   `all_ballots_cast`, and so does a revote. Consumers must tolerate
   duplicates, by `event_id` or by a key of their own.
@@ -93,9 +97,17 @@ same notification ID.
 | failed | Final. Not sent again. |
 
 A network error, a timeout or a plugin error is retried with the backoff. A
+delay the plugin gives is kept between 1 second and 15 minutes. A
 notification that is not delivered within its binding's retry window (24
-hours by default, counted from when it was stored) becomes `expired`. Rows are
-never deleted: they are the record a reconciliation is built from.
+hours by default, counted from when it was stored) becomes `expired`; so does
+one whose last attempt never reported back, once the window has ended. A
+retry window can be at most 10 years. Rows are never deleted: they are the
+record a reconciliation is built from.
+
+When a plugin refuses a voter event, no notification is stored for it and the
+event is not asked about again. When a plugin call on an event does not
+finish, for example because it was interrupted on a busy host, the event is
+taken from the queue again, up to five times.
 
 ### Configuration
 
@@ -240,8 +252,22 @@ Copy the resulting `.wasm` to the notifier's plugins directory.
 
 ## Tests
 
+The Windmill tests need a disposable PostgreSQL database with the migrations
+of `hasura/migrations/backend-db` applied and the foreign keys of the
+`sequent_backend` schema dropped: their fixture inserts an election without
+its tenant and election event. To drop them:
+
+```sql
+DO $$ DECLARE r record; BEGIN
+  FOR r IN SELECT conrelid::regclass AS tbl, conname FROM pg_constraint
+           WHERE contype = 'f' AND connamespace = 'sequent_backend'::regnamespace LOOP
+    EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', r.tbl, r.conname);
+  END LOOP;
+END $$;
+```
+
 ```bash
-# Windmill: the vote's event and the relay (PostgreSQL with the migrations, RabbitMQ)
+# Windmill: the vote's event and the relay (the database above, RabbitMQ)
 CAST_VOTE_TEST_DATABASE_URL=… ELECTORAL_LOG_TEST_AMQP_URL=… cargo test -p windmill --lib \
   services::insert_cast_vote::voter_event_tests -- --include-ignored --test-threads=1
 

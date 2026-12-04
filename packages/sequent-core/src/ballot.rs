@@ -1198,6 +1198,9 @@ pub struct ElectionEventPresentation {
     pub voter_signing_policy: Option<VoterSigningPolicy>,
     pub voter_certificate_policy: Option<VoterCertificatePolicy>,
     pub weighted_voting_policy: Option<WeightedVotingPolicy>,
+    /// Left out of Borsh for the same reason as the number format below.
+    #[borsh(skip)]
+    #[serde(default)]
     pub voter_events_policy: Option<VoterEventsPolicy>,
     pub ceremonies_policy: Option<CeremoniesPolicy>,
     pub delegated_voting_policy: Option<DelegatedVotingPolicy>,

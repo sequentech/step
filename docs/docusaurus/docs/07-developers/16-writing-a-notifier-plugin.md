@@ -37,8 +37,8 @@ The interface is the `notifier-plugin` world in
   the HTTP request the plugin describes.
 - It keeps nothing between calls: every call runs in a new instance. What an
   attempt needs must come from its arguments.
-- A call that runs longer than five seconds is interrupted and counts as an
-  error.
+- A call that runs longer than five seconds is interrupted. That is not the
+  same as the plugin returning an error: the notifier asks again later.
 - It never sees a private key. It asks the notifier to sign.
 - It can read the clock and get random numbers.
 
@@ -239,7 +239,9 @@ key already used creates nothing. Choose it for the rule you want:
 | Every vote, revotes included | `event_id` |
 
 Returning nothing skips the event. Returning an error also stores nothing and
-is logged: the notifier does not ask again for that event.
+is logged: the notifier does not ask again for that event. A call that does
+not finish is different: the notifier takes the event again, up to five
+times.
 
 ## The exports
 
@@ -376,12 +378,13 @@ needs is the signing key, which the notifier holds.
 ## Build and test
 
 ```bash
-cargo test
 cargo component build --release
+cargo test
 ```
 
-`cargo test` runs the tests of `logic.rs` natively. The component is
-`target/wasm32-wasip1/release/vote_webhook.wasm`.
+Build first: it generates `src/bindings.rs`, which `cargo test` needs. The
+component is `target/wasm32-wasip1/release/vote_webhook.wasm`. `cargo test`
+runs the tests of `logic.rs` natively.
 
 To see it run in the notifier without a queue, bind it and ask for a
 reconciliation. It loads the plugin, calls `name` and

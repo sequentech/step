@@ -88,7 +88,9 @@ pub fn publishes_voter_events(election_event: &ElectionEvent) -> bool {
         == VoterEventsPolicy::PUBLISH
 }
 
-/// Stores the event of a vote in the outbox, in the vote's transaction.
+/// Stores the event of a vote in the outbox, in the vote's transaction. The
+/// ballot ID ties the row to that vote and no other of the voter; it is not
+/// part of the published event.
 pub async fn store_voter_event(
     transaction: &Transaction<'_>,
     tenant_id: &Uuid,
@@ -97,12 +99,13 @@ pub async fn store_voter_event(
     area_id: &Uuid,
     voter_id: &str,
     username: &Option<String>,
+    ballot_id: &str,
 ) -> Result<()> {
     transaction
         .execute(
             "INSERT INTO sequent_backend.voter_event_outbox \
-             (tenant_id, election_event_id, election_id, area_id, voter_id, username) \
-             VALUES ($1, $2, $3, $4, $5, $6)",
+             (tenant_id, election_event_id, election_id, area_id, voter_id, username, ballot_id) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
             &[
                 tenant_id,
                 election_event_id,
@@ -110,6 +113,7 @@ pub async fn store_voter_event(
                 area_id,
                 &voter_id,
                 username,
+                &ballot_id,
             ],
         )
         .await
@@ -117,13 +121,11 @@ pub async fn store_voter_event(
     Ok(())
 }
 
-/// What the relay does with an outbox row.
+/// What the relay does with an outbox row it takes.
 #[derive(Debug, PartialEq, Eq)]
 pub enum OutboxDecision {
     Publish(VoterEvent),
-    /// The vote is not valid yet; the row is read again by a later run.
-    Wait,
-    /// The vote never became valid; the row is removed without an event.
+    /// The row's vote did not become valid; it is removed without an event.
     Drop,
 }
 
@@ -135,36 +137,18 @@ struct OutboxRow {
     area_id: Uuid,
     voter_id: String,
     username: Option<String>,
-    expired: bool,
+    /// Status and time of the vote that stored the row, when it still exists.
+    vote: Option<(String, DateTime<Utc>)>,
 }
 
-/// Builds the event of an outbox row from the committed votes.
+/// Builds the event of an outbox row from its own vote. Another vote of the
+/// voter in the election, such as the one a revote replaces, never stands in
+/// for it.
 async fn decide(transaction: &Transaction<'_>, row: &OutboxRow) -> Result<OutboxDecision> {
     let valid = CastVoteStatus::Valid.to_string();
-    let cast_at: Option<DateTime<Utc>> = transaction
-        .query_opt(
-            "SELECT created_at FROM sequent_backend.cast_vote \
-             WHERE tenant_id = $1 AND election_event_id = $2 AND election_id = $3 \
-               AND voter_id_string = $4 AND status = $5 \
-             ORDER BY created_at DESC LIMIT 1",
-            &[
-                &row.tenant_id,
-                &row.election_event_id,
-                &row.election_id,
-                &row.voter_id,
-                &valid,
-            ],
-        )
-        .await
-        .context("Error reading the vote of a voter event")?
-        .map(|vote| vote.try_get(0))
-        .transpose()?;
-    let Some(cast_at) = cast_at else {
-        return Ok(if row.expired {
-            OutboxDecision::Drop
-        } else {
-            OutboxDecision::Wait
-        });
+    let cast_at = match &row.vote {
+        Some((status, cast_at)) if *status == valid => *cast_at,
+        _ => return Ok(OutboxDecision::Drop),
     };
     // The elections the voter can vote in are those with a published ballot
     // style for their area, as the voting portal lists them.
@@ -268,9 +252,11 @@ pub async fn publish_voter_event(
     }
 }
 
-/// Publishes the outbox events, oldest first, and removes them. Rows are
-/// locked while they are published, so concurrent relays take different
-/// events. Publishing stops at the first event that fails or that RabbitMQ
+/// Publishes the outbox events, oldest first, and removes them. A row is
+/// taken once its vote is no longer in progress, or once it has waited
+/// `max_wait`; rows that are still waiting are not selected, so they never
+/// fill a run and hold back the events of valid votes. Rows are locked while
+/// they are published, so concurrent relays take different events. Publishing stops at the first event that fails or that RabbitMQ
 /// has not confirmed within `budget`; the events confirmed before it are
 /// removed. Returns how many were published.
 pub async fn relay_voter_events(
@@ -285,11 +271,24 @@ pub async fn relay_voter_events(
         let transaction = client.transaction().await?;
         let rows = transaction
             .query(
-                "SELECT id, tenant_id, election_event_id, election_id, area_id, voter_id, \
-                        username, created_at < now() - make_interval(secs => $1) \
-                 FROM sequent_backend.voter_event_outbox \
-                 ORDER BY created_at LIMIT $2 FOR UPDATE SKIP LOCKED",
-                &[&max_wait.as_secs_f64(), &limit],
+                "SELECT outbox.id, outbox.tenant_id, outbox.election_event_id, \
+                        outbox.election_id, outbox.area_id, outbox.voter_id, outbox.username, \
+                        vote.status, vote.created_at \
+                 FROM sequent_backend.voter_event_outbox AS outbox \
+                 LEFT JOIN sequent_backend.cast_vote AS vote ON \
+                     vote.tenant_id = outbox.tenant_id AND \
+                     vote.election_event_id = outbox.election_event_id AND \
+                     vote.election_id = outbox.election_id AND \
+                     vote.voter_id_string = outbox.voter_id AND \
+                     vote.ballot_id = outbox.ballot_id \
+                 WHERE vote.status IS DISTINCT FROM $3 \
+                    OR outbox.created_at < now() - make_interval(secs => $1) \
+                 ORDER BY outbox.created_at LIMIT $2 FOR UPDATE OF outbox SKIP LOCKED",
+                &[
+                    &max_wait.as_secs_f64(),
+                    &limit,
+                    &CastVoteStatus::InProgress.to_string(),
+                ],
             )
             .await
             .context("Error reading the voter event outbox")?;
@@ -309,28 +308,28 @@ pub async fn relay_voter_events(
             area_id: row.try_get(4)?,
             voter_id: row.try_get(5)?,
             username: row.try_get(6)?,
-            expired: row.try_get(7)?,
+            vote: row
+                .try_get::<_, Option<String>>(7)?
+                .zip(row.try_get::<_, Option<DateTime<Utc>>>(8)?),
         };
         let step = async {
             match decide(&transaction, &row).await? {
                 OutboxDecision::Publish(event) => {
                     publish_voter_event(connection, queue, &event).await?;
-                    Ok(Some(true))
+                    Ok(true)
                 }
-                OutboxDecision::Drop => Ok(Some(false)),
-                OutboxDecision::Wait => Ok(None),
+                OutboxDecision::Drop => Ok(false),
             }
         };
         match tokio::time::timeout_at(deadline, step).await {
-            Ok(Ok(Some(was_published))) => {
+            Ok(Ok(was_published)) => {
                 if was_published {
                     published += 1;
                 } else {
-                    warn!(outbox_id = %row.id, "Voter event dropped: its vote never became valid");
+                    warn!(outbox_id = %row.id, "Voter event dropped: its vote did not become valid");
                 }
                 finished.push(row.id);
             }
-            Ok(Ok(None)) => {}
             Ok(Err(err)) => {
                 failure = Some(err);
                 break;

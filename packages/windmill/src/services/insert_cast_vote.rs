@@ -818,6 +818,7 @@ pub async fn insert_cast_vote_and_commit<'a>(
             &area_uuid,
             ids.voter_id,
             audit.username,
+            &input.ballot_id,
         )
         .await
         .map_err(|err| CastVoteError::InsertFailed(format!("{err:#}")))?;

@@ -13,6 +13,8 @@ CREATE TABLE sequent_backend.voter_event_outbox (
     area_id uuid NOT NULL,
     voter_id text NOT NULL,
     username text,
+    -- Ties the row to the vote that stored it. Never published.
+    ballot_id text NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now()
 );
 
