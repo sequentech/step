@@ -64,7 +64,6 @@ pub async fn start_server() {
         .and(warp::post())
         .and(warp::body::json())
         .and_then(|input: OpenWhiskInput| async {
-            info!("Input is {:?}", input);
             handle_render_impl(input.value).await
         });
 
