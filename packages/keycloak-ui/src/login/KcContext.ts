@@ -176,6 +176,29 @@ type EnrollmentFinish = {
     supportReference?: string
 }
 
+// What the messaging consent covers, as whoever approved its placement declares it.
+export enum MessagingConsentScope {
+    Transactional = "TRANSACTIONAL",
+}
+
+/**
+ * An explicit opt-in to show the Email channel's messaging consent, with its separate notice,
+ * just before the submit button instead of under the channel choice. Draft plumbing: nothing
+ * sends it yet, and without it (or with any part missing or wrong) the consent stays in place.
+ */
+export type MessagingConsentPlacement = {
+    // Only the literal true moves the consent.
+    beforeSubmit: true
+    scope: MessagingConsentScope.Transactional
+    // The consent version the notice was approved for; it must be messagingConsentVersion.
+    consentVersion: string
+    // The approved notice, by language tag, exactly as shown. A language without one keeps the
+    // consent in place.
+    notice: Record<string, string>
+    // Approved, enrollment-only transactional checkbox wording by language tag.
+    consentLabel: Record<string, string>
+}
+
 // The channel choice of the enrollment form, when the flow asks for one.
 export type MessagingChoice = {
     // The channels of the submitted Post (every restricted election's common channels before one
@@ -193,6 +216,7 @@ export type MessagingChoice = {
     // What the voter submitted in these fields, when the form comes back with errors
     // (context.ftl's bridge of register.formData).
     messagingFormData?: Record<string, string | undefined>
+    messagingConsentPlacement?: MessagingConsentPlacement
 }
 
 // context.ftl serializes the authenticator's Java enum as its wire value.

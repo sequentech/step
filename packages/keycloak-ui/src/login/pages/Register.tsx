@@ -6,6 +6,7 @@ import Button from "@mui/material/Button"
 import {ArrowIcon, UserIcon} from "../icons"
 import {CredentialFieldPosition, RegistrationFormMode, type SequentRegistration} from "../KcContext"
 import ChannelChoice, {asksForChannel} from "../enrollment/ChannelChoice"
+import {approvedConsentNotice} from "../enrollment/consentPlacement"
 import CredentialFields from "../enrollment/CredentialFields"
 import type {EnrollmentPageProps} from "../enrollment/pageProps"
 import ProfileFields, {useProfileForm} from "../enrollment/ProfileFields"
@@ -55,7 +56,17 @@ export default function Register(props: EnrollmentPageProps<"register.ftl">) {
               .find((attribute) =>
                   ["email", kcContext.messagingPostAttribute].includes(attribute.name)
               )?.name ?? null)
-    const channelChoice = channelAnchor !== undefined && <ChannelChoice form={form} />
+    // With an approved opt-in, Email's consent and its notice move to the end of the form, before
+    // the submit button. The slot stays mounted for the page's life, whatever the channel, so the
+    // consent only moves in and out of it and posts with this form either way.
+    const consentNotice =
+        channelAnchor === undefined
+            ? undefined
+            : approvedConsentNotice(kcContext, i18n.currentLanguage.languageTag)
+    const [consentSlot, setConsentSlot] = useState<HTMLDivElement | null>(null)
+    const channelChoice = channelAnchor !== undefined && (
+        <ChannelChoice form={form} consentSlot={consentNotice === undefined ? null : consentSlot} />
+    )
     // Keycloak's own registration form asks for the password once and is no step of an enrollment.
     const enrolling = registration.formMode === RegistrationFormMode.Registration
     const credentials = passwordRequired && (
@@ -107,6 +118,18 @@ export default function Register(props: EnrollmentPageProps<"register.ftl">) {
                     )}
                 />
                 {channelAnchor === null && channelChoice}
+                {consentNotice !== undefined && (
+                    <div>
+                        <p
+                            id="message-consent-notice"
+                            className="auth-helper"
+                            lang={consentNotice.lang}
+                        >
+                            {consentNotice.text}
+                        </p>
+                        <div id="messaging-consent-before-submit" ref={setConsentSlot} />
+                    </div>
+                )}
                 <div id="kc-form-buttons" className="auth-actions">
                     <Button
                         type="submit"
