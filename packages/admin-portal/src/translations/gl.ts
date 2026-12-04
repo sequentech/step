@@ -1049,6 +1049,17 @@ const galegoTranslation: TranslationType = {
                 username: "Nome de usuario",
                 election: "Elección",
                 area: "Área",
+                filters: {
+                    all: "All",
+                    countries: "Countries",
+                    accountKind: "Account type",
+                    tallyAuthorization: "Only tally and closure authorizations (SBEI signatures)",
+                    kind: {
+                        SBEI: "SBEI",
+                        OFOV: "OFOV",
+                        VOTER: "Voters",
+                    },
+                },
                 withElectionEvents: "Incluír as entradas desta conta en cada evento electoral",
                 rowsNameLog: "As filas dos eventos electorais indican o seu rexistro.",
                 recorded: "A propia exportación queda rexistrada neste rexistro.",

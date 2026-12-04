@@ -1131,6 +1131,17 @@ const catalanTranslation: TranslationType = {
                 username: "Nom d'usuari",
                 election: "Elecció",
                 area: "Àrea",
+                filters: {
+                    all: "All",
+                    countries: "Countries",
+                    accountKind: "Account type",
+                    tallyAuthorization: "Only tally and closure authorizations (SBEI signatures)",
+                    kind: {
+                        SBEI: "SBEI",
+                        OFOV: "OFOV",
+                        VOTER: "Voters",
+                    },
+                },
                 withElectionEvents:
                     "Inclou les entrades d'aquest compte a cada esdeveniment electoral",
                 rowsNameLog: "Les files dels esdeveniments electorals indiquen la seva bitàcola.",

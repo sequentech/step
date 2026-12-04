@@ -1451,6 +1451,17 @@ const spanishTranslation: TranslationType = {
                 username: "Nombre de usuario",
                 election: "Elección",
                 area: "Área",
+                filters: {
+                    all: "Todos",
+                    countries: "Países",
+                    accountKind: "Tipo de cuenta",
+                    tallyAuthorization: "Solo autorizaciones de escrutinio y cierre (firmas SBEI)",
+                    kind: {
+                        SBEI: "SBEI",
+                        OFOV: "OFOV",
+                        VOTER: "Votantes",
+                    },
+                },
                 withElectionEvents: "Incluir las entradas de esta cuenta en cada evento electoral",
                 rowsNameLog: "Las filas de los eventos electorales indican su bitácora.",
                 recorded: "La propia exportación queda registrada en esta bitácora.",

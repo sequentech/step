@@ -1059,6 +1059,17 @@ const dutchTranslation: TranslationType = {
                 username: "Gebruikersnaam",
                 election: "Verkiezing",
                 area: "Gebied",
+                filters: {
+                    all: "All",
+                    countries: "Countries",
+                    accountKind: "Account type",
+                    tallyAuthorization: "Only tally and closure authorizations (SBEI signatures)",
+                    kind: {
+                        SBEI: "SBEI",
+                        OFOV: "OFOV",
+                        VOTER: "Voters",
+                    },
+                },
                 withElectionEvents:
                     "De vermeldingen van dit account in elk verkiezingsevenement opnemen",
                 rowsNameLog: "Rijen uit verkiezingsevenementen vermelden hun log.",

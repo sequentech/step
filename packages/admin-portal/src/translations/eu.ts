@@ -1052,6 +1052,17 @@ const basqueTranslation: TranslationType = {
                 username: "Erabiltzaile izena",
                 election: "Hauteskundea",
                 area: "Eremua",
+                filters: {
+                    all: "All",
+                    countries: "Countries",
+                    accountKind: "Account type",
+                    tallyAuthorization: "Only tally and closure authorizations (SBEI signatures)",
+                    kind: {
+                        SBEI: "SBEI",
+                        OFOV: "OFOV",
+                        VOTER: "Voters",
+                    },
+                },
                 withElectionEvents: "Sartu kontu honen sarrerak hauteskunde gertaera guztietan",
                 rowsNameLog: "Hauteskunde gertaeretako errenkadek beren egunkaria adierazten dute.",
                 recorded: "Esportazioa bera egunkari honetan erregistratzen da.",
