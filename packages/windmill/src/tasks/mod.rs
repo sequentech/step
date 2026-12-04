@@ -59,6 +59,7 @@ pub mod send_template;
 pub mod set_public_key;
 pub mod update_election_event_ballot_styles;
 pub mod upsert_areas;
+pub mod voter_events;
 pub mod voter_information_letter;
 
 mod tenant_bootstrap_admin;
