@@ -39,7 +39,9 @@ import {
     ReferenceInput,
     BooleanInput,
     required,
+    type GetListResult,
 } from "react-admin"
+import {useQueryClient} from "@tanstack/react-query"
 import ArrowForwardIosIcon from "@mui/icons-material/ArrowForwardIos"
 import ArrowBackIosIcon from "@mui/icons-material/ArrowBackIos"
 import {FieldValues, SubmitHandler, useFormContext, useWatch} from "react-hook-form"
@@ -95,6 +97,7 @@ const TRUSTEE_CHECKBOXES_SX = {
 }
 
 const SELECTION_KEY = "keysGeneration.configureStep.trusteeSelection"
+const TRUSTEE_RESOURCE = "sequent_backend_trustee"
 
 /**
  * The record of this form, which creates a new ceremony and so has none.
@@ -277,18 +280,39 @@ const ConfigureStepForEvent: React.FC<ConfigureStepProps> = ({
     const [trusteeNames, setTrusteeNames] = useState<string[]>([])
     const refresh = useRefresh()
     const aliasRenderer = useAliasRenderer()
+    const queryClient = useQueryClient()
+    // The trustees query, shared with the click-time check below: ra-core's
+    // useGetList caches it under [resource, "getList", {pagination, sort, filter, meta}].
+    const trusteesParams = {
+        pagination: {page: 1, perPage: 200},
+        sort: {field: "last_updated_at", order: "DESC" as const},
+        filter: {
+            tenant_id: electionEvent.tenant_id,
+        },
+        meta: undefined,
+    }
     const {
         data: trusteeList,
         error: trusteesError,
         refetch: refetchTrustees,
         isPlaceholderData: isTrusteesPlaceholder,
-    } = useGetList<Sequent_Backend_Trustee>("sequent_backend_trustee", {
-        pagination: {page: 1, perPage: 200},
-        sort: {field: "last_updated_at", order: "DESC"},
-        filter: {
-            tenant_id: electionEvent.tenant_id,
-        },
-    })
+    } = useGetList<Sequent_Backend_Trustee>(TRUSTEE_RESOURCE, trusteesParams)
+    /**
+     * The trustee names as the query cache holds them right now, or null when
+     * that read does not stand (failed, pending or absent). Event handlers use
+     * it, since a refetch may have settled in the cache before this component
+     * re-rendered with it.
+     */
+    const cachedTrusteeNames = (): string[] | null => {
+        const state = queryClient.getQueryState<GetListResult<Sequent_Backend_Trustee>>([
+            TRUSTEE_RESOURCE,
+            "getList",
+            trusteesParams,
+        ])
+        return state?.status === "success" && state.data
+            ? defaultTrusteeNames(state.data.data)
+            : null
+    }
     const {data: electionById} = useGetOne<Sequent_Backend_Election>(
         "sequent_backend_election",
         {
@@ -340,22 +364,30 @@ const ConfigureStepForEvent: React.FC<ConfigureStepProps> = ({
     // trustees. Why is worked out again from the form on every render, so the
     // message goes away once the trustees are read again or the selection is fixed.
     const [refused, setRefused] = useState(false)
-    /** Why a ceremony cannot be created for these trustees now, if it can't. */
-    const trusteesBlockReason = (names: string[], requiredThreshold: unknown): string | null => {
-        if (!trusteesCurrent) {
+    /**
+     * Why a ceremony cannot be created for these trustees now, if it can't.
+     * `current` is the standing list of trustee names, or null when there is
+     * none; renders use the rendered list, event handlers the cached one.
+     */
+    const trusteesBlockReason = (
+        names: string[],
+        requiredThreshold: unknown,
+        current: string[] | null = trusteesCurrent ? allTrusteeNames : null
+    ): string | null => {
+        if (!current) {
             return t(`${SELECTION_KEY}.notCurrent`)
         }
-        const unavailable = unavailableTrustees(names, allTrusteeNames)
+        const unavailable = unavailableTrustees(names, current)
         if (unavailable.length > 0) {
             return t(`${SELECTION_KEY}.unavailable`, {names: unavailable.join(", ")})
         }
-        if (allTrusteeNames.length < MIN_THRESHOLD) {
+        if (current.length < MIN_THRESHOLD) {
             return t(`${SELECTION_KEY}.notEnoughTrustees`, {
                 min: MIN_THRESHOLD,
-                total: allTrusteeNames.length,
+                total: current.length,
             })
         }
-        const selected = availableSelectedTrustees(names, allTrusteeNames)
+        const selected = availableSelectedTrustees(names, current)
         if (needsMoreTrustees(selected, requiredThreshold)) {
             return t("keysGeneration.configureStep.errorMinTrustees", {
                 selected: selected.length,
@@ -529,8 +561,9 @@ const ConfigureStepForEvent: React.FC<ConfigureStepProps> = ({
             return
         }
         // The dialog may have been opened before the trustees were refetched:
-        // what is confirmed is checked against the list as it stands now.
-        if (trusteesBlockReason(trusteeNames, threshold)) {
+        // what is confirmed is checked against the list as it stands now in
+        // the query cache, which may be newer than the last render.
+        if (trusteesBlockReason(trusteeNames, threshold, cachedTrusteeNames())) {
             setRefused(true)
             return
         }
@@ -580,7 +613,7 @@ const ConfigureStepForEvent: React.FC<ConfigureStepProps> = ({
             setErrors(t("keysGeneration.configureStep.errorAllElectionsPermissionLabels"))
             return
         }
-        if (trusteesBlockReason(trusteeNames, threshold)) {
+        if (trusteesBlockReason(trusteeNames, threshold, cachedTrusteeNames())) {
             setRefused(true)
             return
         }
@@ -639,6 +672,15 @@ const ConfigureStepForEvent: React.FC<ConfigureStepProps> = ({
         ? trusteesBlockReason(trusteeNames, threshold)
         : null
 
+    // react-admin's SaveButton disables a pristine form, yet the defaults
+    // (threshold 2, every trustee, all elections) are a valid choice for an
+    // unrestricted admin, who may not even see the picker. `alwaysEnable`
+    // overrides `disabled`, so it is only set while creating is possible at
+    // all; restricted users must still choose an election (a change). The
+    // click-time checks in `onSubmit` still refuse a stale or failed list.
+    const canCreate = !isLoading && allTrusteeNames.length >= MIN_THRESHOLD
+    const createAlwaysEnabled = allElectionsAllowed && canCreate
+
     const isElectionEventAutomatedCeremonyPolicy =
         electionEvent.presentation?.ceremonies_policy ===
         EElectionEventCeremoniesPolicy.AUTOMATED_CEREMONIES
@@ -664,6 +706,8 @@ const ConfigureStepForEvent: React.FC<ConfigureStepProps> = ({
                                 className="keys-create-button"
                                 icon={<ArrowForwardIosIcon />}
                                 label={String(t("keysGeneration.configureStep.create"))}
+                                alwaysEnable={createAlwaysEnabled}
+                                disabled={!canCreate}
                             />
                         </WizardStyles.Toolbar>
                     }

@@ -765,6 +765,42 @@ export const HiddenPickerSelectsEveryTrustee: Story = {
 }
 
 /**
+ * An unrestricted admin whose tenant CSS hides the picker changes nothing:
+ * the defaults (threshold 2, every trustee, all elections) are valid, so
+ * Create is enabled at once and creates the event-wide ceremony.
+ */
+export const HiddenPickerUnrestrictedDefaults: Story = {
+    args: {hiddenTrustees: true},
+    play: async ({canvasElement, args}) => {
+        const canvas = within(canvasElement)
+        await expect(await canvas.findByText("Trustees selected: 3 of 3")).toBeVisible()
+        expect(canvasElement.querySelector(".keys-ceremony-trustees")).not.toBeVisible()
+        const create = canvas.getByRole("button", {name: "Create Key Ceremony"})
+        await expect(create).toBeEnabled()
+        const dialog = await openConfirmation(canvasElement)
+        await userEvent.click(dialog.getByRole("button", {name: "Yes, Create Key Ceremony"}))
+        await waitFor(() => expect(args.openCeremonyStep).toHaveBeenCalledTimes(1))
+        expect(boundary.calls).toEqual([
+            {
+                name: "CreateKeysCeremony",
+                variables: {
+                    electionEventId: EVENT_ID,
+                    threshold: 2,
+                    trusteeNames: ["Alice", "Bob", "Carol"],
+                    electionId: null,
+                    name: "All Elections",
+                    isAutomaticCeremony: false,
+                },
+                headers: {"x-hasura-role": "admin-ceremony"},
+            },
+        ])
+        expect(electionRead).not.toHaveBeenCalled()
+        expect(boundary.unexpected).toEqual([])
+        expect(unexpectedReads).toEqual([])
+    },
+}
+
+/**
  * A refetch of the trustees, or editing the form, never resets the selection
  * the user made nor refills a cleared one; too few trustees are refused with
  * an explanation.
