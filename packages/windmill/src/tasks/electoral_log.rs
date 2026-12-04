@@ -30,8 +30,13 @@ use strand::signature::StrandSignaturePk;
 use tracing::{error, event, info, instrument};
 
 use lapin::{
-    options::{BasicAckOptions, BasicGetOptions, BasicNackOptions, QueueDeclareOptions},
-    types::FieldTable,
+    options::{
+        BasicAckOptions, BasicGetOptions, BasicNackOptions, BasicPublishOptions,
+        ConfirmSelectOptions, QueueDeclareOptions,
+    },
+    publisher_confirm::Confirmation,
+    types::{AMQPValue, FieldTable},
+    BasicProperties,
 };
 
 /// Classifies the type of an incoming log event.
@@ -230,17 +235,129 @@ async fn read_system_pk(
         .with_context(|| "Error getting protocol manager public key")
 }
 
-/// Puts the event in `requeued_events`, or logs it as dropped once it was
+/// An event that is not stored, and why.
+type DeadLetter = (LogEventInput, String);
+
+/// Puts the event in `requeued_events`, or in `dead_letters` once it was
 /// requeued `MAX_REQUEUES` times.
-fn requeue_or_drop(input: &LogEventInput, requeued_events: &mut Vec<LogEventInput>) {
+fn requeue_or_dead_letter(
+    input: &LogEventInput,
+    err: &anyhow::Error,
+    requeued_events: &mut Vec<LogEventInput>,
+    dead_letters: &mut Vec<DeadLetter>,
+) {
     match requeued_input(input, chrono::Utc::now().timestamp()) {
         Some(requeued) => requeued_events.push(requeued),
-        None => error!(
-            tenant_id = %input.tenant_id,
-            election_event_id = %input.election_event_id,
-            "Dropping electoral log event after {MAX_REQUEUES} attempts"
-        ),
+        None => {
+            error!(
+                tenant_id = %input.tenant_id,
+                election_event_id = %input.election_event_id,
+                "Dead-lettering electoral log event after {MAX_REQUEUES} attempts"
+            );
+            dead_letters.push((
+                input.clone(),
+                format!("Not stored after {MAX_REQUEUES} requeues: {err:#}"),
+            ));
+        }
     }
+}
+
+/// AMQP delivery mode that makes RabbitMQ store a message on disk.
+const PERSISTENT_DELIVERY_MODE: u8 = 2;
+/// Header of a dead-lettered event that says why it was not stored, so an
+/// operator can tell, say, an entry whose signature does not verify (never to
+/// be queued again) from one refused for a fixable reason.
+const REJECTION_REASON_HEADER: &str = "x-electoral-log-rejection-reason";
+/// The longest reason a dead letter carries; the error log has it whole.
+const MAX_REJECTION_REASON_CHARS: usize = 4_000;
+
+/// The message that keeps `input` in the dead-letter queue: an
+/// `enqueue_electoral_log_event` body, as the dispatcher reads it, with its
+/// requeues reset, so moving it back to the event queue retries it, and the
+/// reason in a header.
+fn dead_letter_message(
+    input: &LogEventInput,
+    reason: &str,
+) -> anyhow::Result<(Vec<u8>, BasicProperties)> {
+    let input = LogEventInput {
+        attempts: 0,
+        retry_at: None,
+        ..input.clone()
+    };
+    let payload = serde_json::to_vec(&serde_json::json!([[], { "input": input }, {}]))
+        .context("Error serializing a dead-lettered electoral log event")?;
+    let mut headers = FieldTable::default();
+    headers.insert(
+        REJECTION_REASON_HEADER.into(),
+        AMQPValue::LongString(
+            reason
+                .chars()
+                .take(MAX_REJECTION_REASON_CHARS)
+                .collect::<String>()
+                .into(),
+        ),
+    );
+    let properties = BasicProperties::default()
+        .with_content_type("application/json".into())
+        .with_delivery_mode(PERSISTENT_DELIVERY_MODE)
+        .with_headers(headers);
+    Ok((payload, properties))
+}
+
+/// Keeps a copy of each event that is not stored, with why, in the durable
+/// electoral_log_dead_letter_queue, as release/10.x does, for an operator to
+/// inspect and, if right, move back to the electoral_log_event_queue. The
+/// dispatcher acknowledged these events before this task ran, so this queue is
+/// their only copy.
+async fn dead_letter_events(dead_letters: &[DeadLetter]) -> anyhow::Result<()> {
+    if dead_letters.is_empty() {
+        return Ok(());
+    }
+    let slug = std::env::var("ENV_SLUG").context("missing env var ENV_SLUG")?;
+    let queue_name = Queue::ElectoralLogDeadLetter.queue_name(&slug);
+    let channel = get_celery_connection()
+        .await?
+        .create_channel()
+        .await
+        .context("Error creating RabbitMQ channel")?;
+    channel
+        .queue_declare(
+            &queue_name,
+            QueueDeclareOptions {
+                durable: true,
+                ..Default::default()
+            },
+            FieldTable::default(),
+        )
+        .await
+        .with_context(|| format!("Error declaring queue {queue_name}"))?;
+    channel
+        .confirm_select(ConfirmSelectOptions::default())
+        .await
+        .context("Error enabling publisher confirms")?;
+    for (input, reason) in dead_letters {
+        let (payload, properties) = dead_letter_message(input, reason)?;
+        let confirmation = channel
+            .basic_publish(
+                "",
+                &queue_name,
+                BasicPublishOptions {
+                    mandatory: true,
+                    ..Default::default()
+                },
+                &payload,
+                properties,
+            )
+            .await
+            .context("Error publishing to the electoral log dead-letter queue")?
+            .await
+            .context("Error confirming the electoral log dead-letter publish")?;
+        anyhow::ensure!(
+            matches!(confirmation, Confirmation::Ack(None)),
+            "RabbitMQ did not store the event in {queue_name}: {confirmation:?}"
+        );
+    }
+    Ok(())
 }
 
 /// Enqueue the electoral log event.
@@ -288,6 +405,9 @@ pub async fn process_electoral_log_events_batch(events: Vec<LogEventInput>) -> R
     // (a bounded number of times) instead of failing the batch and losing
     // every event in it.
     let mut requeued_events: Vec<LogEventInput> = Vec::new();
+    // Events that will never be stored, kept in the dead-letter queue after
+    // the board writes.
+    let mut dead_letters: Vec<DeadLetter> = Vec::new();
 
     for input in events.iter() {
         let election_event =
@@ -323,7 +443,12 @@ pub async fn process_electoral_log_events_batch(events: Vec<LogEventInput>) -> R
                                     election_event_id = %input.election_event_id,
                                     "Requeueing electoral log event: {err:?}"
                                 );
-                                requeue_or_drop(input, &mut requeued_events);
+                                requeue_or_dead_letter(
+                                    input,
+                                    &err,
+                                    &mut requeued_events,
+                                    &mut dead_letters,
+                                );
                                 continue;
                             }
                         };
@@ -337,8 +462,9 @@ pub async fn process_electoral_log_events_batch(events: Vec<LogEventInput>) -> R
                         error!(
                             tenant_id = %input.tenant_id,
                             election_event_id = %input.election_event_id,
-                            "Dropping internal electoral log message: {err:?}"
+                            "Dead-lettering internal electoral log message: {err:?}"
                         );
+                        dead_letters.push((input.clone(), format!("{err:#}")));
                         continue;
                     }
                 };
@@ -352,7 +478,12 @@ pub async fn process_electoral_log_events_batch(events: Vec<LogEventInput>) -> R
                                 election_event_id = %input.election_event_id,
                                 "Requeueing electoral log event: {err:?}"
                             );
-                            requeue_or_drop(input, &mut requeued_events);
+                            requeue_or_dead_letter(
+                                input,
+                                &err,
+                                &mut requeued_events,
+                                &mut dead_letters,
+                            );
                             continue;
                         }
                     };
@@ -363,8 +494,9 @@ pub async fn process_electoral_log_events_batch(events: Vec<LogEventInput>) -> R
                         error!(
                             tenant_id = %input.tenant_id,
                             election_event_id = %input.election_event_id,
-                            "Dropping internal electoral log message: {err:?}"
+                            "Dead-lettering internal electoral log message: {err:?}"
                         );
+                        dead_letters.push((input.clone(), format!("{err:#}")));
                         continue;
                     }
                 }
@@ -394,7 +526,12 @@ pub async fn process_electoral_log_events_batch(events: Vec<LogEventInput>) -> R
                             election_event_id = %input.election_event_id,
                             "Requeueing electoral log event: {err:?}"
                         );
-                        requeue_or_drop(input, &mut requeued_events);
+                        requeue_or_dead_letter(
+                            input,
+                            &err,
+                            &mut requeued_events,
+                            &mut dead_letters,
+                        );
                         continue;
                     }
                 };
@@ -461,21 +598,29 @@ pub async fn process_electoral_log_events_batch(events: Vec<LogEventInput>) -> R
     }
 
     // After the verified rows are written, so a failed send can't drop them.
-    let mut requeue_error = None;
+    // An event that can't be requeued is kept with the dead letters.
     if !requeued_events.is_empty() {
         let celery_app = get_celery_app().await;
         for input in requeued_events {
             if let Err(err) = celery_app
-                .send_task(enqueue_electoral_log_event::new(input))
+                .send_task(enqueue_electoral_log_event::new(input.clone()))
                 .await
             {
                 error!("Error requeueing electoral log event: {err:?}");
-                requeue_error = Some(err);
+                dead_letters.push((input, format!("Requeue failed: {err:?}")));
             }
         }
     }
-    if let Some(err) = requeue_error {
-        return Err(anyhow!("Error requeueing electoral log event: {err:?}").into());
+    if let Err(err) = dead_letter_events(&dead_letters).await {
+        error!(
+            count = dead_letters.len(),
+            "Error dead-lettering electoral log events: {err:?}"
+        );
+        return Err(anyhow!(
+            "Error dead-lettering {} electoral log events: {err:#}",
+            dead_letters.len()
+        )
+        .into());
     }
 
     Ok(())
@@ -808,6 +953,61 @@ mod tests {
         assert_eq!(requeued.retry_at, Some(1_000 + REQUEUE_DELAY_SECONDS));
         assert!(is_waiting(&requeued, 1_000));
         assert!(!is_waiting(&requeued, 1_000 + REQUEUE_DELAY_SECONDS));
+    }
+
+    #[test]
+    fn an_event_out_of_requeues_is_dead_lettered_with_its_reason() {
+        let (mut requeued, mut dead_letters) = (Vec::new(), Vec::new());
+
+        requeue_or_dead_letter(
+            &queued_event(MAX_REQUEUES - 1),
+            &anyhow!("vault unavailable"),
+            &mut requeued,
+            &mut dead_letters,
+        );
+        assert_eq!(requeued.len(), 1);
+        assert!(dead_letters.is_empty());
+
+        requeue_or_dead_letter(
+            &queued_event(MAX_REQUEUES),
+            &anyhow!("vault unavailable"),
+            &mut requeued,
+            &mut dead_letters,
+        );
+        assert_eq!(requeued.len(), 1);
+        assert_eq!(dead_letters.len(), 1);
+        assert_eq!(
+            dead_letters[0].1,
+            format!("Not stored after {MAX_REQUEUES} requeues: vault unavailable")
+        );
+    }
+
+    #[test]
+    fn a_dead_letter_is_an_event_the_dispatcher_reads_again() -> anyhow::Result<()> {
+        let event = LogEventInput {
+            retry_at: Some(1_000),
+            ..queued_event(MAX_REQUEUES)
+        };
+
+        let (payload, properties) = dead_letter_message(&event, &"x".repeat(5_000))?;
+
+        let value: serde_json::Value = serde_json::from_slice(&payload)?;
+        let read: LogEventInput = serde_json::from_value(value[1]["input"].clone())?;
+        assert_eq!(read.attempts, 0);
+        assert_eq!(read.retry_at, None);
+        assert_eq!(read.election_event_id, event.election_event_id);
+        assert_eq!(read.body, event.body);
+        assert_eq!(properties.delivery_mode(), &Some(PERSISTENT_DELIVERY_MODE));
+        let headers = properties.headers().clone().expect("headers");
+        assert_eq!(
+            headers
+                .inner()
+                .get(&lapin::types::ShortString::from(REJECTION_REASON_HEADER)),
+            Some(&AMQPValue::LongString(
+                "x".repeat(MAX_REJECTION_REASON_CHARS).into()
+            ))
+        );
+        Ok(())
     }
 
     #[test]
