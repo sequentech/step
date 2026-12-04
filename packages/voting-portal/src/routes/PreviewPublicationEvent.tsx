@@ -32,6 +32,7 @@ import {
     BallotStyleConfigurationError,
     getBallotStyleConfigurationError,
 } from "../services/BallotStyles"
+import {buildPreviewPublicationUrl} from "./previewPublicationUrl"
 
 interface PreviewDocument {
     ballot_styles: Array<IElectionDTO>
@@ -119,13 +120,28 @@ export const PreviewPublicationEvent: React.FC = () => {
     const ballotStyle = useAppSelector(selectFirstBallotStyle)
     const location = useLocation()
 
-    const previewUrl = useMemo(() => {
-        return `${globalSettings.PUBLIC_BUCKET_URL}tenant-${tenantId}/document-${documentId}/${publicationId}.json`
-    }, [tenantId, documentId, globalSettings.PUBLIC_BUCKET_URL])
+    const previewUrl = useMemo(
+        () =>
+            buildPreviewPublicationUrl(globalSettings.PUBLIC_BUCKET_URL, {
+                tenantId,
+                documentId,
+                areaId,
+                publicationId,
+            }),
+        [tenantId, documentId, areaId, publicationId, globalSettings.PUBLIC_BUCKET_URL]
+    )
 
     useEffect(() => {
         const fetchPreviewData = async () => {
-            if (!tenantId || !areaId || !documentId || !publicationId || ballotStyle) {
+            // previewUrl is null unless all four route IDs are canonical UUIDs.
+            if (
+                !previewUrl ||
+                !tenantId ||
+                !areaId ||
+                !documentId ||
+                !publicationId ||
+                ballotStyle
+            ) {
                 return
             }
             try {
@@ -143,15 +159,27 @@ export const PreviewPublicationEvent: React.FC = () => {
         }
 
         fetchPreviewData()
-    }, [previewUrl, tenantId, documentId, documentId, ballotStyle])
+    }, [previewUrl, tenantId, documentId, areaId, publicationId, ballotStyle])
 
+    const isPreviewRouteValid = previewUrl !== null
     useEffect(() => {
-        if (ballotStyle?.election_event_id && tenantId && globalSettings.DISABLE_AUTH) {
+        if (
+            isPreviewRouteValid &&
+            ballotStyle?.election_event_id &&
+            tenantId &&
+            globalSettings.DISABLE_AUTH
+        ) {
             navigate(
                 `/tenant/${tenantId}/event/${ballotStyle.election_event_id}/election-chooser${location.search}`
             )
         }
-    }, [ballotStyle?.election_event_id, tenantId, location.search, globalSettings.DISABLE_AUTH])
+    }, [
+        isPreviewRouteValid,
+        ballotStyle?.election_event_id,
+        tenantId,
+        location.search,
+        globalSettings.DISABLE_AUTH,
+    ])
 
     const setSessionStorage = () => {
         if (!areaId || !documentId || !publicationId) {
