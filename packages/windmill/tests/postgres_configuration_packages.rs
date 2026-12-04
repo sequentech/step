@@ -1080,7 +1080,7 @@ async fn an_init_report_drawn_with_a_design_signed_as_a_json_cell_is_stamped() {
         ])
         .unwrap();
     let templates = package_templates::read(&writer.into_inner().unwrap()).unwrap();
-    apply(&tx, &Uuid::parse_str(&tenant).unwrap(), &templates)
+    apply(&tx, &Uuid::parse_str(&tenant).unwrap(), &templates, &[], None)
         .await
         .unwrap();
     let document: String = tx
@@ -1234,7 +1234,7 @@ async fn a_template_edited_after_the_package_passes_under_a_signed_approval() {
     let templates = package_templates::read(&writer.into_inner().unwrap()).unwrap();
     let tenant_uuid = Uuid::parse_str(&tenant).unwrap();
     let event_uuid = Uuid::parse_str(&event).unwrap();
-    apply(&tx, &tenant_uuid, &templates).await.unwrap();
+    apply(&tx, &tenant_uuid, &templates, &[], None).await.unwrap();
 
     let edit = |document: &'static str| {
         let tx = &tx;
