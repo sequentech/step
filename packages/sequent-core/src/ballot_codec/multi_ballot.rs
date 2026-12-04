@@ -613,6 +613,10 @@ impl BallotChoices {
             HashSet::from_iter(next_choices.iter().cloned());
         decoded_contest.choices = unique.clone().into_iter().collect();
 
+        // `decoded_contest.choices` holds selections only: unset vote slots
+        // (0) are skipped above, so a disabled candidate that was not
+        // selected is never checked. `DecodedContestChoice` has no selection
+        // state to filter on, unlike the single-contest `DecodedVoteChoice`.
         let disabled_selection_check = check_disabled_candidate_selections(
             decoded_contest.choices.iter().filter_map(|choice| {
                 sorted_candidates
