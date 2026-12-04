@@ -373,6 +373,9 @@ impl RawBallotCodec for Contest {
                 .push(InvalidPlaintextError::ballot_too_large());
         }
 
+        // The explicit invalid marker is not among the decoded choices, so
+        // it is checked through the invalid flag, as the multi-contest
+        // decoder does.
         let disabled_selection_check = check_disabled_candidate_selections(
             decoded_contest
                 .choices
@@ -380,7 +383,12 @@ impl RawBallotCodec for Contest {
                 .filter(|choice| choice.selected > -1)
                 .filter_map(|choice| {
                     context.candidates_by_id.get(choice.id.as_str()).copied()
-                }),
+                })
+                .chain(
+                    context
+                        .explicit_invalid_candidate
+                        .filter(|_| is_explicit_invalid),
+                ),
         );
         decoded_contest.update(disabled_selection_check);
 
@@ -1095,6 +1103,26 @@ mod tests {
                 error.error_type == InvalidPlaintextErrorType::Implicit
             }));
         }
+    }
+
+    #[test]
+    fn test_decode_reports_selected_disabled_explicit_invalid_marker() {
+        let (mut contest, enabled_id, _disabled_id) =
+            disabled_candidate_fixture(CountingAlgType::PluralityAtLarge);
+        let marker = contest.candidates[0]
+            .presentation
+            .get_or_insert_with(ballot::CandidatePresentation::default);
+        marker.is_explicit_invalid = Some(true);
+        marker.is_disabled = Some(true);
+        let marker_id = enabled_id;
+
+        let decoded = decode_selection(&contest, &[&marker_id]);
+        assert!(decoded.is_explicit_invalid);
+        assert_eq!(disabled_selection_errors(&decoded), vec![Some(marker_id)]);
+
+        let decoded = decode_selection(&contest, &[]);
+        assert!(!decoded.is_explicit_invalid);
+        assert!(disabled_selection_errors(&decoded).is_empty());
     }
 
     #[test]
