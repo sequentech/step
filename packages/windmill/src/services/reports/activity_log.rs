@@ -8,9 +8,11 @@ use super::generation::{
 use super::report_variables::configuration_stamp_without_template;
 use super::template_renderer::*;
 use super::template_time::load_i18n_defaults;
+use crate::postgres::area::get_event_areas;
 use crate::postgres::election::get_elections;
 use crate::postgres::election_event::get_election_event_by_id;
 use crate::postgres::reports::{Report, ReportFormat as OutputFormat, ReportType};
+use crate::services::consolidation::eml_generator::{MiruAreaAnnotations, ValidateAnnotations};
 use crate::services::documents::upload_and_return_document_with_annotations;
 use crate::services::electoral_log::{
     count_electoral_log, ElectoralLogRow, GetElectoralLogBody, MinuteRange, OrderField,
@@ -19,6 +21,7 @@ use crate::services::electoral_log::{
 use crate::services::electoral_log_audit::{run_electoral_log_audit, AuditResult};
 use crate::services::electoral_log_board::{get_board_client, get_event_board};
 use crate::services::providers::email_sender::{Attachment, EmailSender};
+use crate::services::reports::transmission_report::area_is_country;
 use crate::services::time_zones::parse_zone;
 use anyhow::{anyhow, Context, Result};
 use async_trait::async_trait;
@@ -40,13 +43,14 @@ use sequent_core::services::reports::{template_time_variables, DateTimeZoneStyle
 use sequent_core::services::s3::get_minio_url;
 use sequent_core::time_zones::log_time_zone;
 use sequent_core::types::hasura::core::{DocumentAnnotations, TasksExecution};
-use sequent_core::types::templates::{ReportExtraConfig, SendTemplateBody};
+use sequent_core::types::templates::{ReportExtraConfig, ReportOptions, SendTemplateBody};
 use sequent_core::util::temp_path::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::Write;
 use std::mem;
 use std::path::Path;
+use std::str::FromStr;
 use strum_macros::EnumString;
 use tempfile::NamedTempFile;
 use tokio::sync::OnceCell;
@@ -111,6 +115,41 @@ impl LogAccountKind {
             LogAccountKind::VOTER => None,
         }
     }
+}
+
+/// A Reports-tab row's own filters, from its template's `report_options`:
+/// the ids of the `areas` (id, name, annotations) of its `country`, and its
+/// `account_kind`. Both unset: no area and no kind, as before they existed.
+/// A country no area is of, or an unknown kind, is refused rather than
+/// widened to every entry.
+pub fn report_options_filters(
+    report_options: &ReportOptions,
+    areas: &[(String, Option<String>, MiruAreaAnnotations)],
+) -> Result<(Vec<String>, Option<LogAccountKind>)> {
+    let account_kind = given(&report_options.account_kind)
+        .map(|kind| {
+            LogAccountKind::from_str(kind).map_err(|_| {
+                anyhow!("Unknown account kind {kind} in report_options: use SBEI, OFOV or VOTER")
+            })
+        })
+        .transpose()?;
+    let area_ids = match given(&report_options.country) {
+        None => vec![],
+        Some(country) => {
+            let ids: Vec<String> = areas
+                .iter()
+                .filter(|(id, name, annotations)| {
+                    area_is_country(Some(country), id, name.as_deref(), annotations)
+                })
+                .map(|(id, _, _)| id.clone())
+                .collect();
+            if ids.is_empty() {
+                return Err(anyhow!("No area of country {country} in the election event"));
+            }
+            ids
+        }
+    };
+    Ok((area_ids, account_kind))
 }
 
 /// The statement kinds a voter's actions write.
@@ -768,6 +807,37 @@ impl ActivityLogsTemplate {
             ..Self::new(ids, ReportFormat::PDF)
         }
         .with_options(options)
+    }
+
+    /// A Reports-tab row also keeps the country and the kind of account its
+    /// template's `report_options` name; unset, the export is unchanged.
+    #[instrument(err, skip_all)]
+    pub async fn with_report_options(mut self, hasura_transaction: &Transaction<'_>) -> Result<Self> {
+        let report_options = self
+            .user_tpl_and_extra_cfg_provider(hasura_transaction)
+            .await?
+            .1
+            .report_options;
+        let areas = match given(&report_options.country) {
+            None => vec![],
+            Some(_) => get_event_areas(
+                hasura_transaction,
+                &self.ids.tenant_id,
+                &self.ids.election_event_id,
+            )
+            .await
+            .with_context(|| "Error reading the election event's areas")?
+            .into_iter()
+            .map(|area| {
+                let annotations = area.get_annotations_or_empty_values()?;
+                Ok((area.id, area.name, annotations))
+            })
+            .collect::<Result<Vec<_>>>()?,
+        };
+        let (area_ids, account_kind) = report_options_filters(&report_options, &areas)?;
+        self.options.area_ids = area_ids;
+        self.options.account_kind = account_kind;
+        Ok(self)
     }
 
     /// The ids of the accounts of the kind the export keeps (SBEI or OFOV),
@@ -1592,6 +1662,70 @@ pub async fn generate_export_data(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn area(id: &str, name: &str, country: &str) -> (String, Option<String>, MiruAreaAnnotations) {
+        (
+            id.to_string(),
+            Some(name.to_string()),
+            MiruAreaAnnotations {
+                ccs_servers: vec![],
+                station_id: String::new(),
+                station_name: String::new(),
+                threshold: 0,
+                sbei_ids: vec![],
+                country: country.to_string(),
+                registered_voters: 0,
+            },
+        )
+    }
+
+    #[test]
+    fn report_options_unset_leave_the_export_unscoped() {
+        let areas = vec![area("jp-tokyo", "Tokyo", "Japan")];
+        let (area_ids, kind) = report_options_filters(&ReportOptions::default(), &areas).unwrap();
+        assert!(area_ids.is_empty());
+        assert_eq!(kind, None);
+        let blank = ReportOptions {
+            country: Some("  ".into()),
+            account_kind: Some("".into()),
+            ..Default::default()
+        };
+        assert_eq!(report_options_filters(&blank, &areas).unwrap(), (vec![], None));
+    }
+
+    #[test]
+    fn report_options_keep_a_country_s_areas_and_an_account_kind() {
+        let areas = vec![
+            area("jp-tokyo", "Tokyo", "Japan"),
+            area("jp-osaka", "Osaka", "japan"),
+            area("ae", "Dubai", "UAE"),
+        ];
+        let options = ReportOptions {
+            country: Some(" Japan ".into()),
+            account_kind: Some("sbei".into()),
+            ..Default::default()
+        };
+        let (area_ids, kind) = report_options_filters(&options, &areas).unwrap();
+        assert_eq!(area_ids, vec!["jp-tokyo".to_string(), "jp-osaka".to_string()]);
+        assert_eq!(kind, Some(LogAccountKind::SBEI));
+        let scoped = ActivityLogExportOptions {
+            area_ids,
+            account_kind: Some(LogAccountKind::VOTER),
+            ..Default::default()
+        };
+        assert!(scoped.is_scoped());
+
+        let nowhere = ReportOptions {
+            country: Some("Peru".into()),
+            ..Default::default()
+        };
+        assert!(report_options_filters(&nowhere, &areas).is_err());
+        let unknown = ReportOptions {
+            account_kind: Some("admin".into()),
+            ..Default::default()
+        };
+        assert!(report_options_filters(&unknown, &areas).is_err());
+    }
     use crate::services::electoral_log::exported_log_reader;
     use crate::services::electoral_log_board::get_event_board;
     use crate::services::reports::template_renderer::ReportOriginatedFrom;

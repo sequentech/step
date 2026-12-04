@@ -283,9 +283,14 @@ pub struct ReportOptions {
     pub max_items_per_report: Option<usize>,
     pub max_threads: Option<usize>,
     /// The Transmission Report: keep only this country's page of each Post,
-    /// matched against the area's country annotation, name or id.
+    /// matched against the area's country annotation, name or id. The
+    /// Activity Logs report: keep only the entries of that country's areas.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub country: Option<String>,
+    /// The Activity Logs report: keep only the entries of this kind of
+    /// account, `SBEI`, `OFOV` or `VOTER` (any case); every kind when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_kind: Option<String>,
     /// The Statistical Report: add each Post's per-country breakdown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by_country: Option<bool>,

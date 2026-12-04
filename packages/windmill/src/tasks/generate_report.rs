@@ -181,7 +181,9 @@ pub async fn generate_report(
             execute_report!(report)
         }
         Ok(ReportType::ACTIVITY_LOGS) => {
-            let report = configured_activity_logs(ids, &report_clone)?;
+            let report = configured_activity_logs(ids, &report_clone)?
+                .with_report_options(&hasura_transaction)
+                .await?;
             execute_report!(report)
         }
         Ok(ReportType::MANUAL_VERIFICATION) => {
