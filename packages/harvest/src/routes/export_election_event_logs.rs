@@ -79,7 +79,10 @@ impl ExportElectionEventInput {
             .filter(|kind| !kind.is_empty())
             .map(|kind| {
                 LogAccountKind::from_str(kind).map_err(|_| {
-                    (Status::BadRequest, format!("Unknown account kind {kind:?}"))
+                    (
+                        Status::BadRequest,
+                        format!("Unknown account kind {kind:?}"),
+                    )
                 })
             })
             .transpose()?;
@@ -96,7 +99,9 @@ impl ExportElectionEventInput {
 
     /// Whether the request filters the whole log beyond its range.
     fn has_activity_filters(&self) -> bool {
-        self.area_ids.as_ref().is_some_and(|areas| !areas.is_empty())
+        self.area_ids
+            .as_ref()
+            .is_some_and(|areas| !areas.is_empty())
             || self
                 .account_kind
                 .as_deref()

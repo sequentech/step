@@ -21,6 +21,21 @@ SPDX-License-Identifier: AGPL-3.0-only
   <p>Copy {{sanitize_html execution_annotations.copy_number}} of {{sanitize_html execution_annotations.copy_total}}</p>
   {{/if}}
 </div>
+<div style="margin: 16px 0;">
+  {{#if generated_at}}<p>Generated {{sanitize_html generated_at}}{{#if generated_by}} by {{sanitize_html generated_by}}{{/if}}</p>{{/if}}
+  {{#if report_hash}}<p>Entries SHA-256: {{sanitize_html report_hash}}</p>{{/if}}
+  {{#with export_filters}}
+  <p>
+    Range: {{#if created_from}}{{sanitize_html created_from}}{{else}}start of the log{{/if}}
+    to {{#if created_to}}{{sanitize_html created_to}}{{else}}end of the log{{/if}};
+    time zone: {{#if time_zone}}{{sanitize_html time_zone}}{{else}}each entry's log zone{{/if}}
+    {{#if election_id}}; Post: {{sanitize_html election_id}}{{/if}}
+    {{#if area_ids}}; countries: {{#each area_ids}}{{#unless @first}}, {{/unless}}{{sanitize_html this}}{{/each}}{{/if}}
+    {{#if account_kind}}; accounts: {{sanitize_html account_kind}}{{/if}}
+    {{#if tally_authorization}}; tally authorization view{{/if}}
+  </p>
+  {{/with}}
+</div>
 {{#if log_integrity}}
 <div style="margin: 16px 0; padding: 8px; border: 1px solid black;">
   <h3 style="margin: 0 0 8px 0;">Log integrity check (hash chain)</h3>
@@ -130,6 +145,15 @@ SPDX-License-Identifier: AGPL-3.0-only
               >
                 <strong>Message</strong>
               </td>
+              <td
+                style="
+                  text-align: center;
+                  vertical-align: top;
+                  border: 1px solid black;
+                "
+              >
+                <strong>Changes (old → new) / Authorized by</strong>
+              </td>
             </tr>
           </thead>
           <tbody>
@@ -218,6 +242,19 @@ SPDX-License-Identifier: AGPL-3.0-only
                 "
               >
                 <span>{{message}}</span>
+              </td>
+              <td
+                style="
+                  text-align: left;
+                  vertical-align: top;
+                  border: 1px solid black;
+                "
+              >
+                {{#if object}}{{object}}<br />{{/if}}
+                {{#each changes}}{{field}}: {{old}} → {{new}}<br />{{/each}}
+                {{#if authorized_by}}Authorized by {{authorized_by}}<br />{{/if}}
+                {{#if authorization}}{{authorization.action}} {{authorization.code}}
+                {{#if authorization.certificate_serial}}<br /><small>Certificate {{authorization.certificate_subject}}, serial {{authorization.certificate_serial}}<br />{{authorization.certificate_fingerprint}}</small>{{/if}}{{/if}}
               </td>
             </tr>
             {{/each}}
