@@ -88,9 +88,9 @@ pub fn publishes_voter_events(election_event: &ElectionEvent) -> bool {
         == VoterEventsPolicy::PUBLISH
 }
 
-/// Stores the event of a vote in the outbox, in the vote's transaction. The
-/// ballot ID ties the row to that vote and no other of the voter; it is not
-/// part of the published event.
+/// Stores the event of a vote in the outbox, in the vote's transaction.
+/// `cast_vote_id` is the ID the vote is inserted with: it ties the row to
+/// that vote and no other, and is not part of the published event.
 pub async fn store_voter_event(
     transaction: &Transaction<'_>,
     tenant_id: &Uuid,
@@ -99,12 +99,13 @@ pub async fn store_voter_event(
     area_id: &Uuid,
     voter_id: &str,
     username: &Option<String>,
-    ballot_id: &str,
+    cast_vote_id: &Uuid,
 ) -> Result<()> {
     transaction
         .execute(
             "INSERT INTO sequent_backend.voter_event_outbox \
-             (tenant_id, election_event_id, election_id, area_id, voter_id, username, ballot_id) \
+             (tenant_id, election_event_id, election_id, area_id, voter_id, username, \
+              cast_vote_id) \
              VALUES ($1, $2, $3, $4, $5, $6, $7)",
             &[
                 tenant_id,
@@ -113,7 +114,7 @@ pub async fn store_voter_event(
                 area_id,
                 &voter_id,
                 username,
-                &ballot_id,
+                cast_vote_id,
             ],
         )
         .await
@@ -276,11 +277,9 @@ pub async fn relay_voter_events(
                         vote.status, vote.created_at \
                  FROM sequent_backend.voter_event_outbox AS outbox \
                  LEFT JOIN sequent_backend.cast_vote AS vote ON \
+                     vote.id = outbox.cast_vote_id AND \
                      vote.tenant_id = outbox.tenant_id AND \
-                     vote.election_event_id = outbox.election_event_id AND \
-                     vote.election_id = outbox.election_id AND \
-                     vote.voter_id_string = outbox.voter_id AND \
-                     vote.ballot_id = outbox.ballot_id \
+                     vote.election_event_id = outbox.election_event_id \
                  WHERE vote.status IS DISTINCT FROM $3 \
                     OR outbox.created_at < now() - make_interval(secs => $1) \
                  ORDER BY outbox.created_at LIMIT $2 FOR UPDATE OF outbox SKIP LOCKED",

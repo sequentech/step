@@ -240,8 +240,7 @@ key already used creates nothing. Choose it for the rule you want:
 
 Returning nothing skips the event. Returning an error also stores nothing and
 is logged: the notifier does not ask again for that event. A call that does
-not finish is different: the notifier takes the event again, up to five
-times.
+not finish is different: the notifier asks again, up to five times.
 
 ## The exports
 

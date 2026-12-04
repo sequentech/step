@@ -50,11 +50,13 @@ async fn cast(
         voter,
         election_event,
         CastVoteStatus::Valid,
+        None,
     )
     .await;
 }
 
-/// Casts a vote that starts with `status` and returns its ballot ID.
+/// Casts a vote that starts with `status`, with `ballot_id` or a new one,
+/// and returns its ID.
 async fn cast_as(
     client: &mut DbClient,
     fixture: &ElectionFixture,
@@ -62,7 +64,8 @@ async fn cast_as(
     voter: &str,
     election_event: ElectionEvent,
     status: CastVoteStatus,
-) -> String {
+    ballot_id: Option<&str>,
+) -> Uuid {
     let tenant = fixture.tenant.to_string();
     let event = fixture.event.to_string();
     let election_id = election.to_string();
@@ -85,11 +88,13 @@ async fn cast_as(
         username: &username,
         area_id: &area,
     };
-    let ballot_id = format!("synthetic-ballot-{}", Uuid::new_v4());
+    let ballot_id = ballot_id
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("synthetic-ballot-{}", Uuid::new_v4()));
     let transaction = client.transaction().await.unwrap();
     insert_cast_vote_and_commit(
         InsertCastVoteInput {
-            ballot_id: ballot_id.clone(),
+            ballot_id,
             election_id: election,
             content: "synthetic-encrypted-ballot".to_string(),
         },
@@ -112,21 +117,24 @@ async fn cast_as(
         &audit,
     )
     .await
-    .unwrap();
-    ballot_id
+    .unwrap()
+    .0
+    .id
+    .parse()
+    .unwrap()
 }
 
 /// Sets the status of a vote and returns when it was cast.
 async fn resolve(
     client: &DbClient,
-    ballot_id: &str,
+    cast_vote_id: &Uuid,
     status: CastVoteStatus,
 ) -> chrono::DateTime<chrono::Utc> {
     client
         .query_one(
-            "UPDATE sequent_backend.cast_vote SET status = $2 WHERE ballot_id = $1 \
+            "UPDATE sequent_backend.cast_vote SET status = $2 WHERE id = $1 \
              RETURNING created_at",
-            &[&ballot_id, &status.to_string()],
+            &[cast_vote_id, &status.to_string()],
         )
         .await
         .unwrap()
@@ -431,6 +439,7 @@ async fn a_revote_in_progress_is_published_once_valid_with_its_own_time() {
         "voter-1",
         publish(),
         CastVoteStatus::InProgress,
+        None,
     )
     .await;
     assert_eq!(broker.relay(&mut client, DAY).await, 0);
@@ -443,6 +452,60 @@ async fn a_revote_in_progress_is_published_once_valid_with_its_own_time() {
     assert_eq!(published, revote_cast_at);
     assert_ne!(published, first_cast_at);
     assert_eq!(outbox_rows(&client, &fixture).await, 0);
+
+    broker.delete().await;
+    clean(&client, &fixture).await;
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable database fixture and RabbitMQ"]
+async fn the_same_ballot_cast_again_waits_for_its_own_vote() {
+    let mut client = test_client().await;
+    let fixture = open_election(&mut client).await;
+    let broker = Broker::new().await;
+    let publish = || election_event(Some("publish"));
+    client
+        .execute(
+            "UPDATE sequent_backend.election SET num_allowed_revotes = 2 WHERE id = $1",
+            &[&fixture.election],
+        )
+        .await
+        .unwrap();
+    let ballot = "synthetic-ballot-cast-twice";
+
+    cast_as(
+        &mut client,
+        &fixture,
+        fixture.election,
+        "voter-1",
+        publish(),
+        CastVoteStatus::Valid,
+        Some(ballot),
+    )
+    .await;
+    assert_eq!(broker.relay(&mut client, DAY).await, 1);
+    broker.next().await.unwrap();
+
+    // The same ballot again, in progress: the valid vote with that ballot ID
+    // does not publish the second vote's event.
+    let again = cast_as(
+        &mut client,
+        &fixture,
+        fixture.election,
+        "voter-1",
+        publish(),
+        CastVoteStatus::InProgress,
+        Some(ballot),
+    )
+    .await;
+    assert_eq!(broker.relay(&mut client, DAY).await, 0);
+    assert_eq!(outbox_rows(&client, &fixture).await, 1);
+    assert!(broker.next().await.is_none());
+
+    resolve(&client, &again, CastVoteStatus::Discarded).await;
+    assert_eq!(broker.relay(&mut client, DAY).await, 0);
+    assert_eq!(outbox_rows(&client, &fixture).await, 0);
+    assert!(broker.next().await.is_none());
 
     broker.delete().await;
     clean(&client, &fixture).await;
@@ -465,6 +528,7 @@ async fn a_vote_that_does_not_become_valid_publishes_nothing() {
         "voter-1",
         publish(),
         in_progress,
+        None,
     )
     .await;
     assert_eq!(broker.relay(&mut client, DAY).await, 0);
@@ -481,6 +545,7 @@ async fn a_vote_that_does_not_become_valid_publishes_nothing() {
         "voter-2",
         publish(),
         in_progress,
+        None,
     )
     .await;
     assert_eq!(broker.relay(&mut client, DAY).await, 0);
@@ -508,6 +573,7 @@ async fn waiting_events_do_not_hold_back_those_of_valid_votes() {
         "voter-1",
         publish(),
         CastVoteStatus::InProgress,
+        None,
     )
     .await;
     cast(

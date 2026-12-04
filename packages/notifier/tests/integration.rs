@@ -33,6 +33,8 @@ use tokio::sync::Notify;
 use uuid::Uuid;
 
 const PLUGIN: &str = "test-plugin";
+/// Calls of the test plugin on events that ask it to stall.
+static STALLED_CALLS: Mutex<u64> = Mutex::new(0);
 const IGNORED: &str = "requires PostgreSQL and RabbitMQ";
 const UP: &str =
     include_str!("../../../hasura/migrations/backend-db/1796200000001_notification_outbox/up.sql");
@@ -56,8 +58,13 @@ impl NotifierPlugin for TestPlugin {
             }
             .into());
         }
-        if event["stall"] == json!(true) {
-            return Err(anyhow!("the call was interrupted"));
+        // The first `stall` calls on the event do not finish.
+        if let Some(stall) = event["stall"].as_u64() {
+            let mut calls = STALLED_CALLS.lock().unwrap();
+            *calls += 1;
+            if *calls <= stall {
+                return Err(anyhow!("the call was interrupted"));
+            }
         }
         Ok(event["all_ballots_cast"]
             .as_bool()
@@ -267,18 +274,14 @@ impl Fixture {
     }
 
     async fn handle(&self, event: &Value) -> consumer::Handled {
-        self.try_handle(event, false).await.unwrap()
-    }
-
-    async fn try_handle(&self, event: &Value, last_attempt: bool) -> Result<consumer::Handled> {
         consumer::handle_event(
             event.to_string().as_bytes(),
             &self.registry,
             &self.store,
             &self.metrics,
-            last_attempt,
         )
         .await
+        .unwrap()
     }
 
     fn deliverer(&self) -> Deliverer {
@@ -644,27 +647,87 @@ async fn a_late_report_of_a_settled_notification_is_not_recorded() {
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL and RabbitMQ"]
-async fn an_event_is_kept_while_a_plugin_call_does_not_finish() {
+async fn a_plugin_call_that_does_not_finish_is_made_again_a_limited_number_of_times() {
     let endpoint = MockEndpoint::start(&[]).await;
     let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
-    let mut stalled = fixture.voter_event("voter-1", true);
-    stalled["stall"] = json!(true);
+    let calls = || *STALLED_CALLS.lock().unwrap();
+    let stalled = |voter: &str, stall: u64| {
+        let mut event = fixture.voter_event(voter, true);
+        event["stall"] = json!(stall);
+        event
+    };
 
-    // Not the last attempt: an error, so the message is delivered again.
-    assert!(fixture.try_handle(&stalled, false).await.is_err());
-    // The last attempt gives the event up instead of holding the queue.
+    // Two calls do not finish; the third does, and the notification is stored.
+    *STALLED_CALLS.lock().unwrap() = 0;
     assert_eq!(
-        fixture.try_handle(&stalled, true).await.unwrap(),
+        fixture.handle(&stalled("voter-1", 2)).await,
+        consumer::Handled::Stored(1)
+    );
+    assert_eq!(calls(), 3);
+
+    // A call that never finishes is given up after its attempts, in one
+    // handling of the message: nothing is counted between deliveries.
+    *STALLED_CALLS.lock().unwrap() = 0;
+    assert_eq!(
+        fixture.handle(&stalled("voter-2", u64::MAX)).await,
         consumer::Handled::Stored(0)
     );
-    // A plugin that refuses the event is never asked again.
-    let mut refused = fixture.voter_event("voter-2", true);
+    assert_eq!(calls(), u64::from(consumer::MAX_PLUGIN_ATTEMPTS));
+
+    // A plugin that refuses the event is asked once.
+    let mut refused = fixture.voter_event("voter-3", true);
     refused["poison"] = json!(true);
-    assert_eq!(
-        fixture.try_handle(&refused, false).await.unwrap(),
-        consumer::Handled::Stored(0)
-    );
-    assert_eq!(fixture.count().await, 0);
+    assert_eq!(fixture.handle(&refused).await, consumer::Handled::Stored(0));
+    assert_eq!(fixture.count().await, 1);
+    assert!(fixture
+        .metrics
+        .render(None)
+        .contains(r#"outcome="plugin_error"} 2"#));
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL and RabbitMQ"]
+async fn a_database_error_returns_the_event_without_asking_less_of_the_plugin() {
+    let endpoint = MockEndpoint::start(&[]).await;
+    let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
+    let mut event = fixture.voter_event("voter-1", true);
+    event["stall"] = json!(u64::from(consumer::MAX_PLUGIN_ATTEMPTS) - 1);
+    let handle = |event: Value| {
+        let (registry, store, metrics) = (
+            fixture.registry.clone(),
+            fixture.store.clone(),
+            fixture.metrics.clone(),
+        );
+        async move {
+            consumer::handle_event(event.to_string().as_bytes(), &registry, &store, &metrics).await
+        }
+    };
+
+    // The table is away: storing fails, and the message must come back.
+    fixture
+        .client
+        .batch_execute(
+            "ALTER TABLE sequent_backend.notification_outbox RENAME TO notification_outbox_away",
+        )
+        .await
+        .unwrap();
+    let mut failures = 0;
+    for _ in 0..4 {
+        failures += usize::from(handle(fixture.voter_event("voter-1", true)).await.is_err());
+    }
+    fixture
+        .client
+        .batch_execute(
+            "ALTER TABLE sequent_backend.notification_outbox_away RENAME TO notification_outbox",
+        )
+        .await
+        .unwrap();
+    assert_eq!(failures, 4);
+
+    // Earlier failures took nothing from the plugin's attempts: its calls
+    // stall up to the last one allowed, and the notification is stored.
+    *STALLED_CALLS.lock().unwrap() = 0;
+    assert_eq!(handle(event).await.unwrap(), consumer::Handled::Stored(1));
 }
 
 #[tokio::test]

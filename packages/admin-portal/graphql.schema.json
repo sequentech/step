@@ -176942,7 +176942,7 @@
             "deprecationReason": null
           },
           {
-            "name": "ballot_id",
+            "name": "cast_vote_id",
             "description": null,
             "args": [],
             "type": {
@@ -176950,7 +176950,7 @@
               "name": null,
               "ofType": {
                 "kind": "SCALAR",
-                "name": "String",
+                "name": "uuid",
                 "ofType": null
               }
             },
@@ -177276,11 +177276,11 @@
             "deprecationReason": null
           },
           {
-            "name": "ballot_id",
+            "name": "cast_vote_id",
             "description": null,
             "type": {
               "kind": "INPUT_OBJECT",
-              "name": "String_comparison_exp",
+              "name": "uuid_comparison_exp",
               "ofType": null
             },
             "defaultValue": null,
@@ -177414,11 +177414,11 @@
             "deprecationReason": null
           },
           {
-            "name": "ballot_id",
+            "name": "cast_vote_id",
             "description": null,
             "type": {
               "kind": "SCALAR",
-              "name": "String",
+              "name": "uuid",
               "ofType": null
             },
             "defaultValue": null,
@@ -177533,12 +177533,12 @@
             "deprecationReason": null
           },
           {
-            "name": "ballot_id",
+            "name": "cast_vote_id",
             "description": null,
             "args": [],
             "type": {
               "kind": "SCALAR",
-              "name": "String",
+              "name": "uuid",
               "ofType": null
             },
             "isDeprecated": false,
@@ -177653,12 +177653,12 @@
             "deprecationReason": null
           },
           {
-            "name": "ballot_id",
+            "name": "cast_vote_id",
             "description": null,
             "args": [],
             "type": {
               "kind": "SCALAR",
-              "name": "String",
+              "name": "uuid",
               "ofType": null
             },
             "isDeprecated": false,
@@ -177890,7 +177890,7 @@
             "deprecationReason": null
           },
           {
-            "name": "ballot_id",
+            "name": "cast_vote_id",
             "description": null,
             "type": {
               "kind": "ENUM",
@@ -178034,7 +178034,7 @@
             "deprecationReason": null
           },
           {
-            "name": "ballot_id",
+            "name": "cast_vote_id",
             "description": "column name",
             "isDeprecated": false,
             "deprecationReason": null
@@ -178104,11 +178104,11 @@
             "deprecationReason": null
           },
           {
-            "name": "ballot_id",
+            "name": "cast_vote_id",
             "description": null,
             "type": {
               "kind": "SCALAR",
-              "name": "String",
+              "name": "uuid",
               "ofType": null
             },
             "defaultValue": null,
@@ -178264,11 +178264,11 @@
             "deprecationReason": null
           },
           {
-            "name": "ballot_id",
+            "name": "cast_vote_id",
             "description": null,
             "type": {
               "kind": "SCALAR",
-              "name": "String",
+              "name": "uuid",
               "ofType": null
             },
             "defaultValue": null,
@@ -178380,7 +178380,7 @@
             "deprecationReason": null
           },
           {
-            "name": "ballot_id",
+            "name": "cast_vote_id",
             "description": "column name",
             "isDeprecated": false,
             "deprecationReason": null

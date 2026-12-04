@@ -106,8 +106,8 @@ record a reconciliation is built from.
 
 When a plugin refuses a voter event, no notification is stored for it and the
 event is not asked about again. When a plugin call on an event does not
-finish, for example because it was interrupted on a busy host, the event is
-taken from the queue again, up to five times.
+finish, for example because it was interrupted on a busy host, the plugin is
+asked again, up to five times, before the event is given up for that plugin.
 
 ### Configuration
 

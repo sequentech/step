@@ -809,7 +809,10 @@ pub async fn insert_cast_vote_and_commit<'a>(
     )
     .await
     .map_err(|err| CastVoteError::InsertFailed(format!("{err:#}")))?;
-    if publishes_voter_events(&election_event) {
+    // The voter event names its vote by ID, so the ID is chosen here, before
+    // the INSERT that stays last.
+    let voter_event_vote_id = publishes_voter_events(&election_event).then(Uuid::new_v4);
+    if let Some(cast_vote_id) = &voter_event_vote_id {
         store_voter_event(
             &hasura_transaction,
             &tenant_uuid,
@@ -818,7 +821,7 @@ pub async fn insert_cast_vote_and_commit<'a>(
             &area_uuid,
             ids.voter_id,
             audit.username,
-            &input.ballot_id,
+            cast_vote_id,
         )
         .await
         .map_err(|err| CastVoteError::InsertFailed(format!("{err:#}")))?;
@@ -839,6 +842,7 @@ pub async fn insert_cast_vote_and_commit<'a>(
         voter_country,
         effective_voting_channel,
         initial_status,
+        voter_event_vote_id.as_ref(),
     );
 
     let cast_vote = insert.await.map_err(map_insert_error)?;

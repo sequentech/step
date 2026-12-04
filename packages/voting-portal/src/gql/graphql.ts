@@ -24783,7 +24783,7 @@ export type Sequent_Backend_Trustee_Updates = {
 export type Sequent_Backend_Voter_Event_Outbox = {
   __typename?: 'sequent_backend_voter_event_outbox';
   area_id: Scalars['uuid']['output'];
-  ballot_id: Scalars['String']['output'];
+  cast_vote_id: Scalars['uuid']['output'];
   created_at: Scalars['timestamptz']['output'];
   election_event_id: Scalars['uuid']['output'];
   election_id: Scalars['uuid']['output'];
@@ -24821,7 +24821,7 @@ export type Sequent_Backend_Voter_Event_Outbox_Bool_Exp = {
   _not?: InputMaybe<Sequent_Backend_Voter_Event_Outbox_Bool_Exp>;
   _or?: InputMaybe<Array<Sequent_Backend_Voter_Event_Outbox_Bool_Exp>>;
   area_id?: InputMaybe<Uuid_Comparison_Exp>;
-  ballot_id?: InputMaybe<String_Comparison_Exp>;
+  cast_vote_id?: InputMaybe<Uuid_Comparison_Exp>;
   created_at?: InputMaybe<Timestamptz_Comparison_Exp>;
   election_event_id?: InputMaybe<Uuid_Comparison_Exp>;
   election_id?: InputMaybe<Uuid_Comparison_Exp>;
@@ -24840,7 +24840,7 @@ export enum Sequent_Backend_Voter_Event_Outbox_Constraint {
 /** input type for inserting data into table "sequent_backend.voter_event_outbox" */
 export type Sequent_Backend_Voter_Event_Outbox_Insert_Input = {
   area_id?: InputMaybe<Scalars['uuid']['input']>;
-  ballot_id?: InputMaybe<Scalars['String']['input']>;
+  cast_vote_id?: InputMaybe<Scalars['uuid']['input']>;
   created_at?: InputMaybe<Scalars['timestamptz']['input']>;
   election_event_id?: InputMaybe<Scalars['uuid']['input']>;
   election_id?: InputMaybe<Scalars['uuid']['input']>;
@@ -24854,7 +24854,7 @@ export type Sequent_Backend_Voter_Event_Outbox_Insert_Input = {
 export type Sequent_Backend_Voter_Event_Outbox_Max_Fields = {
   __typename?: 'sequent_backend_voter_event_outbox_max_fields';
   area_id?: Maybe<Scalars['uuid']['output']>;
-  ballot_id?: Maybe<Scalars['String']['output']>;
+  cast_vote_id?: Maybe<Scalars['uuid']['output']>;
   created_at?: Maybe<Scalars['timestamptz']['output']>;
   election_event_id?: Maybe<Scalars['uuid']['output']>;
   election_id?: Maybe<Scalars['uuid']['output']>;
@@ -24868,7 +24868,7 @@ export type Sequent_Backend_Voter_Event_Outbox_Max_Fields = {
 export type Sequent_Backend_Voter_Event_Outbox_Min_Fields = {
   __typename?: 'sequent_backend_voter_event_outbox_min_fields';
   area_id?: Maybe<Scalars['uuid']['output']>;
-  ballot_id?: Maybe<Scalars['String']['output']>;
+  cast_vote_id?: Maybe<Scalars['uuid']['output']>;
   created_at?: Maybe<Scalars['timestamptz']['output']>;
   election_event_id?: Maybe<Scalars['uuid']['output']>;
   election_id?: Maybe<Scalars['uuid']['output']>;
@@ -24897,7 +24897,7 @@ export type Sequent_Backend_Voter_Event_Outbox_On_Conflict = {
 /** Ordering options when selecting data from "sequent_backend.voter_event_outbox". */
 export type Sequent_Backend_Voter_Event_Outbox_Order_By = {
   area_id?: InputMaybe<Order_By>;
-  ballot_id?: InputMaybe<Order_By>;
+  cast_vote_id?: InputMaybe<Order_By>;
   created_at?: InputMaybe<Order_By>;
   election_event_id?: InputMaybe<Order_By>;
   election_id?: InputMaybe<Order_By>;
@@ -24917,7 +24917,7 @@ export enum Sequent_Backend_Voter_Event_Outbox_Select_Column {
   /** column name */
   AreaId = 'area_id',
   /** column name */
-  BallotId = 'ballot_id',
+  CastVoteId = 'cast_vote_id',
   /** column name */
   CreatedAt = 'created_at',
   /** column name */
@@ -24937,7 +24937,7 @@ export enum Sequent_Backend_Voter_Event_Outbox_Select_Column {
 /** input type for updating data in table "sequent_backend.voter_event_outbox" */
 export type Sequent_Backend_Voter_Event_Outbox_Set_Input = {
   area_id?: InputMaybe<Scalars['uuid']['input']>;
-  ballot_id?: InputMaybe<Scalars['String']['input']>;
+  cast_vote_id?: InputMaybe<Scalars['uuid']['input']>;
   created_at?: InputMaybe<Scalars['timestamptz']['input']>;
   election_event_id?: InputMaybe<Scalars['uuid']['input']>;
   election_id?: InputMaybe<Scalars['uuid']['input']>;
@@ -24958,7 +24958,7 @@ export type Sequent_Backend_Voter_Event_Outbox_Stream_Cursor_Input = {
 /** Initial value of the column from where the streaming should start */
 export type Sequent_Backend_Voter_Event_Outbox_Stream_Cursor_Value_Input = {
   area_id?: InputMaybe<Scalars['uuid']['input']>;
-  ballot_id?: InputMaybe<Scalars['String']['input']>;
+  cast_vote_id?: InputMaybe<Scalars['uuid']['input']>;
   created_at?: InputMaybe<Scalars['timestamptz']['input']>;
   election_event_id?: InputMaybe<Scalars['uuid']['input']>;
   election_id?: InputMaybe<Scalars['uuid']['input']>;
@@ -24973,7 +24973,7 @@ export enum Sequent_Backend_Voter_Event_Outbox_Update_Column {
   /** column name */
   AreaId = 'area_id',
   /** column name */
-  BallotId = 'ballot_id',
+  CastVoteId = 'cast_vote_id',
   /** column name */
   CreatedAt = 'created_at',
   /** column name */
