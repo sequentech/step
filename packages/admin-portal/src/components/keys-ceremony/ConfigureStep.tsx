@@ -213,16 +213,13 @@ const ConfigureStepForEvent: React.FC<ConfigureStepProps> = ({
         error: trusteesError,
         refetch: refetchTrustees,
         isPlaceholderData: isTrusteesPlaceholder,
-    } = useGetList<Sequent_Backend_Trustee>(
-        "sequent_backend_trustee",
-        {
-            pagination: {page: 1, perPage: 200},
-            sort: {field: "last_updated_at", order: "DESC"},
-            filter: {
-                tenant_id: electionEvent.tenant_id,
-            },
-        }
-    )
+    } = useGetList<Sequent_Backend_Trustee>("sequent_backend_trustee", {
+        pagination: {page: 1, perPage: 200},
+        sort: {field: "last_updated_at", order: "DESC"},
+        filter: {
+            tenant_id: electionEvent.tenant_id,
+        },
+    })
     const {data: electionById} = useGetOne<Sequent_Backend_Election>(
         "sequent_backend_election",
         {

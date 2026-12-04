@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-import React from "react"
+import React, {useEffect, useState} from "react"
 import type {Meta, StoryObj} from "@storybook/react-vite"
 import {expect, fn, userEvent, waitFor, within} from "storybook/test"
-import {testDataProvider, type RaRecord} from "react-admin"
+import {RecordContextProvider, testDataProvider, type RaRecord} from "react-admin"
+import {useQueryClient} from "@tanstack/react-query"
 import {ConfigureStep} from "./ConfigureStep"
 import {
     AdminStoryProvider,
@@ -35,15 +36,165 @@ const electionEvent: Sequent_Backend_Election_Event = {
     elections_aggregate: {nodes: []},
     presentation: {ceremonies_policy: "manual-ceremonies"},
 }
+const OTHER_EVENT_ID = "77777777-7777-4777-8777-777777777777"
+const OTHER_TENANT_ID = "88888888-8888-4888-8888-888888888888"
+const asElection = (
+    id: string,
+    name: string,
+    scope: {tenant_id?: string; election_event_id?: string; keys_ceremony_id?: string | null} = {}
+) =>
+    ({
+        id,
+        tenant_id: TENANT_ID,
+        election_event_id: EVENT_ID,
+        name,
+        alias: name,
+        external_id: name,
+        keys_ceremony_id: null,
+        ...scope,
+    }) as unknown as Sequent_Backend_Election
 // An election of the story's own election event, without a key ceremony yet.
-const election = {
-    id: ELECTION_ID,
-    tenant_id: TENANT_ID,
-    election_event_id: EVENT_ID,
-    name: "General Election",
-    alias: "General Election",
-    keys_ceremony_id: null,
-} as unknown as Sequent_Backend_Election
+const election = asElection(ELECTION_ID, "General Election")
+/**
+ * The elections the backend holds. Only `election` is in the ceremony's scope
+ * and matches "General": the others are of another event or tenant, already
+ * have a key ceremony, or do not match.
+ */
+const ELECTIONS = [
+    election,
+    asElection("66666666-6666-4666-8666-666666666601", "General Election of another event", {
+        election_event_id: OTHER_EVENT_ID,
+    }),
+    asElection("66666666-6666-4666-8666-666666666602", "General Election of another tenant", {
+        tenant_id: OTHER_TENANT_ID,
+    }),
+    asElection("66666666-6666-4666-8666-666666666603", "General Election with a ceremony", {
+        keys_ceremony_id: CEREMONY_ID,
+    }),
+    asElection("66666666-6666-4666-8666-666666666604", "Regional Election"),
+]
+
+interface ElectionSearchParams {
+    filter?: {
+        tenant_id?: string
+        election_event_id?: string
+        keys_ceremony_id?: {format?: string; value?: {_is_null?: boolean}}
+        _or?: {format?: string; text?: string; value?: unknown[]}
+    }
+}
+/**
+ * Answers an election search as Hasura would, from the filter alone: the
+ * scope must be the story's tenant and event, without a ceremony, and the
+ * typed text must come as `electionSearchFilter`'s `_or` raw query. Anything
+ * else is an unexpected read, and matches nothing.
+ */
+function searchElections({filter}: ElectionSearchParams): Sequent_Backend_Election[] {
+    const search = filter?._or
+    const scoped =
+        filter?.tenant_id === TENANT_ID &&
+        filter?.election_event_id === EVENT_ID &&
+        filter?.keys_ceremony_id?.format === "hasura-raw-query" &&
+        filter?.keys_ceremony_id?.value?._is_null === true
+    const typed =
+        search?.format === "hasura-raw-query" &&
+        Array.isArray(search.value) &&
+        (search.text ?? "").trim().length >= 3
+    if (!scoped || !typed) {
+        unexpectedReads.push(`sequent_backend_election search ${JSON.stringify(filter)}`)
+        return []
+    }
+    const text = (search.text ?? "").trim().toLowerCase()
+    return ELECTIONS.filter(
+        (candidate) =>
+            candidate.tenant_id === filter.tenant_id &&
+            candidate.election_event_id === filter.election_event_id &&
+            candidate.keys_ceremony_id == null &&
+            [candidate.alias, candidate.external_id].some((value) =>
+                String(value ?? "")
+                    .toLowerCase()
+                    .includes(text)
+            )
+    )
+}
+
+/** Drives the ambient election event page from a story's play function. */
+const ambientEvent = new EventTarget()
+/** Refetches the event: the same event, in a new revision. */
+const refreshAmbientEvent = () => ambientEvent.dispatchEvent(new Event("refresh"))
+/** Opens another election event of the tenant. */
+const switchAmbientEvent = () => ambientEvent.dispatchEvent(new Event("switch"))
+/**
+ * The election event page the step is rendered in: the event's record is in
+ * the record context, and the page passes the same event to the step.
+ */
+const AmbientEventRecord: React.FC<{
+    event: Sequent_Backend_Election_Event
+    children: (event: Sequent_Backend_Election_Event) => React.ReactNode
+}> = ({event: firstEvent, children}) => {
+    const [event, setEvent] = useState(firstEvent)
+    const [revision, setRevision] = useState(1)
+    // Shown one commit after the revision, together with any state the step
+    // sets from its effects in reaction to the new record: once the story
+    // reads a revision here, a reset of the step would already be rendered.
+    const [shown, setShown] = useState(`${event.id}@${revision}`)
+    useEffect(() => setShown(`${event.id}@${revision}`), [event.id, revision])
+    useEffect(() => {
+        const refresh = () => setRevision((current) => current + 1)
+        const open = () => {
+            setEvent((current) => ({...current, id: OTHER_EVENT_ID}))
+            setRevision(1)
+        }
+        ambientEvent.addEventListener("refresh", refresh)
+        ambientEvent.addEventListener("switch", open)
+        return () => {
+            ambientEvent.removeEventListener("refresh", refresh)
+            ambientEvent.removeEventListener("switch", open)
+        }
+    }, [])
+    // Each revision is a new record object, as a refetch answers.
+    const record = {...event, revision}
+    return (
+        <RecordContextProvider value={record}>
+            <span data-testid="ambient-event">{shown}</span>
+            {children(event)}
+        </RecordContextProvider>
+    )
+}
+/**
+ * Story-only probe of the provided QueryClient: shows `settled:N` once no
+ * `resource`/`method` query is fetching, N counting their completed answers.
+ * Like the ambient revision, it is shown one commit late, so any state the
+ * step sets from its effects in reaction to an answer is rendered by then.
+ */
+const QuerySettled: React.FC<{resource: string; method: string}> = ({resource, method}) => {
+    const queryClient = useQueryClient()
+    const read = () => {
+        const queries = queryClient.getQueryCache().findAll({queryKey: [resource, method]})
+        const fetching = queries.some(({state}) => state.fetchStatus !== "idle")
+        const answers = queries.reduce(
+            (sum, {state}) => sum + state.dataUpdateCount + state.errorUpdateCount,
+            0
+        )
+        return fetching ? "fetching" : `settled:${answers}`
+    }
+    const [snapshot, setSnapshot] = useState(read)
+    const [shown, setShown] = useState(snapshot)
+    useEffect(() => queryClient.getQueryCache().subscribe(() => setSnapshot(read())), [queryClient])
+    useEffect(() => setShown(snapshot), [snapshot])
+    return <span data-testid={`query-${resource}-${method}`}>{shown}</span>
+}
+/** Story-only control: refetches the trustees list through the provided QueryClient. */
+const RefetchTrusteesButton: React.FC = () => {
+    const queryClient = useQueryClient()
+    return (
+        <button
+            type="button"
+            onClick={() => queryClient.refetchQueries({queryKey: ["sequent_backend_trustee"]})}
+        >
+            Story: refetch trustees
+        </button>
+    )
+}
 const ceremony: Sequent_Backend_Keys_Ceremony = {
     id: CEREMONY_ID,
     tenant_id: TENANT_ID,
@@ -77,6 +228,8 @@ type Props = React.ComponentProps<typeof ConfigureStep> & {
     hiddenTrustees?: boolean
     /** Signs in a user restricted by these permission labels. */
     permissionLabels?: string[]
+    /** Renders the step inside its election event's record context, as the event page does. */
+    ambientEventRecord?: boolean
 }
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -125,7 +278,8 @@ const meta = {
                 }
                 if (resource === "sequent_backend_election") {
                     electionRead(params)
-                    return {data: [election] as unknown as RecordType[], total: 1}
+                    const found = searchElections(params as ElectionSearchParams)
+                    return {data: found as unknown as RecordType[], total: found.length}
                 }
                 unexpectedReads.push(resource)
                 throw new Error(`Unexpected list: ${resource}`)
@@ -148,7 +302,10 @@ const meta = {
                 resource: string,
                 {ids}: {ids: Array<string | number>}
             ) => {
-                if (resource === "sequent_backend_election" && ids.every((id) => id === ELECTION_ID)) {
+                if (
+                    resource === "sequent_backend_election" &&
+                    ids.every((id) => id === ELECTION_ID)
+                ) {
                     return {data: ids.map(() => election) as unknown as RecordType[]}
                 }
                 unexpectedReads.push(`${resource}/${ids.join(",")}`)
@@ -169,6 +326,7 @@ const meta = {
         trusteeFixture: _trusteeFixture,
         hiddenTrustees,
         permissionLabels,
+        ambientEventRecord,
         ...args
     }) => (
         <AdminStoryProvider
@@ -177,7 +335,16 @@ const meta = {
             auth={permissionLabels ? {permissionLabels} : undefined}
         >
             {hiddenTrustees ? <style>{HIDE_TRUSTEES_CSS}</style> : null}
-            <ConfigureStep {...args} />
+            <QuerySettled resource="sequent_backend_trustee" method="getList" />
+            <QuerySettled resource="sequent_backend_election" method="getOne" />
+            <RefetchTrusteesButton />
+            {ambientEventRecord ? (
+                <AmbientEventRecord event={args.electionEvent}>
+                    {(event) => <ConfigureStep {...args} electionEvent={event} />}
+                </AmbientEventRecord>
+            ) : (
+                <ConfigureStep {...args} />
+            )}
         </AdminStoryProvider>
     ),
 } satisfies Meta<Props>
@@ -201,19 +368,96 @@ async function selectTrustees(canvasElement: HTMLElement, names = ["Alice", "Bob
         else await expect(checkbox).not.toBeChecked()
     }
 }
+/**
+ * Checks, without clicking anything, that exactly `names` are checked and
+ * counted: a selection that was reset would fail here, where
+ * `selectTrustees` would quietly redo it.
+ */
+async function expectTrustees(canvasElement: HTMLElement, names: string[]) {
+    const canvas = within(canvasElement)
+    for (const name of TRUSTEE_NAMES) {
+        const checkbox = canvas.getByRole("checkbox", {name})
+        if (names.includes(name)) await expect(checkbox).toBeChecked()
+        else await expect(checkbox).not.toBeChecked()
+    }
+    await expect(
+        canvas.getByText(`Trustees selected: ${names.length} of ${TRUSTEE_NAMES.length}`)
+    ).toBeVisible()
+}
+/**
+ * Types into the election autocomplete as a user does and picks the search
+ * result: nothing is searched under three characters, and the results are
+ * the scoped matches only.
+ */
+async function chooseElection(canvasElement: HTMLElement) {
+    const canvas = within(canvasElement)
+    const combobox = canvas.getByRole("combobox")
+    const listReads = () =>
+        electionRead.mock.calls.filter(([params]) => params && "filter" in params)
+    await userEvent.type(combobox, "Ge")
+    await delay(300)
+    expect(listReads()).toEqual([])
+
+    await userEvent.type(combobox, "neral")
+    const option = await within(document.body).findByRole("option", {name: "General Election"})
+    await waitFor(() =>
+        expect(listReads().map(([params]) => params.filter._or?.text)).toContain("General")
+    )
+    for (const [params] of listReads()) {
+        expect(params.filter).toEqual(
+            expect.objectContaining({
+                tenant_id: TENANT_ID,
+                election_event_id: EVENT_ID,
+                keys_ceremony_id: {format: "hasura-raw-query", value: {_is_null: true}},
+                _or: expect.objectContaining({format: "hasura-raw-query"}),
+            })
+        )
+        expect(params.filter._or.text.trim().length).toBeGreaterThanOrEqual(3)
+    }
+    const body = within(document.body)
+    for (const name of [
+        "General Election of another event",
+        "General Election of another tenant",
+        "General Election with a ceremony",
+        "Regional Election",
+    ]) {
+        expect(body.queryByRole("option", {name})).not.toBeInTheDocument()
+    }
+    await userEvent.click(option)
+    await waitFor(() => expect(combobox).toHaveValue("General Election"))
+}
 async function openConfirmation(canvasElement: HTMLElement) {
     await userEvent.click(within(canvasElement).getByRole("button", {name: "Create Key Ceremony"}))
     const dialog = await within(document.body).findByRole("dialog")
     await waitFor(() => expect(dialog).toBeVisible())
     return within(dialog)
 }
-/** Refetches the trustees as a return to the window does, and lets the answer land. */
-async function refetchTrustees() {
+/** Answers of `resource`'s `method` query, once it is settled. */
+async function settledAnswers(canvasElement: HTMLElement, resource: string, method: string) {
+    const probe = within(canvasElement).getByTestId(`query-${resource}-${method}`)
+    await waitFor(() => expect(probe).toHaveTextContent(/^settled:\d+$/))
+    return Number(probe.textContent!.split(":")[1])
+}
+/** Waits until the chosen election's read has answered and is rendered. */
+async function electionAnswered(canvasElement: HTMLElement) {
+    const probe = within(canvasElement).getByTestId("query-sequent_backend_election-getOne")
+    await waitFor(() => expect(probe).toHaveTextContent(/^settled:[1-9]\d*$/))
+}
+/**
+ * Refetches the trustees through the QueryClient and waits until the new
+ * answer is in and rendered, without touching the selection.
+ */
+async function refetchTrustees(canvasElement: HTMLElement) {
+    const canvas = within(canvasElement)
+    const answers = await settledAnswers(canvasElement, "sequent_backend_trustee", "getList")
     const reads = trusteeRead.mock.calls.length
-    window.dispatchEvent(new Event("visibilitychange"))
-    window.dispatchEvent(new Event("focus"))
-    await waitFor(() => expect(trusteeRead.mock.calls.length).toBeGreaterThan(reads))
-    await delay(100)
+    await userEvent.click(canvas.getByRole("button", {name: "Story: refetch trustees"}))
+    await waitFor(() =>
+        expect(canvas.getByTestId("query-sequent_backend_trustee-getList")).toHaveTextContent(
+            `settled:${answers + 1}`
+        )
+    )
+    expect(trusteeRead.mock.calls.length).toBe(reads + 1)
 }
 function assertNoRequests() {
     expect(boundary.calls).toEqual([])
@@ -429,23 +673,12 @@ export const HiddenPickerSelectsEveryTrustee: Story = {
             )
         ).not.toBeInTheDocument()
 
-        await userEvent.type(canvas.getByRole("combobox"), "General")
-        await userEvent.click(
-            await within(document.body).findByRole("option", {name: "General Election"})
-        )
-        expect(electionRead).toHaveBeenCalledWith(
-            expect.objectContaining({
-                filter: expect.objectContaining({
-                    tenant_id: TENANT_ID,
-                    election_event_id: EVENT_ID,
-                }),
-            })
-        )
+        await chooseElection(canvasElement)
 
         const dialog = await openConfirmation(canvasElement)
-        // The chosen election is read to name the ceremony.
+        // The chosen election is read, and its answer settled, to name the ceremony.
         await waitFor(() => expect(electionRead).toHaveBeenCalledWith({id: ELECTION_ID}))
-        await delay(100)
+        await electionAnswered(canvasElement)
         await userEvent.click(dialog.getByRole("button", {name: "Yes, Create Key Ceremony"}))
         await waitFor(() => expect(args.openCeremonyStep).toHaveBeenCalledTimes(1))
         expect(boundary.calls).toEqual([
@@ -480,13 +713,16 @@ export const RefetchKeepsDeliberateSelection: Story = {
     args: {trusteeDelayMs: 150},
     play: async ({canvasElement, args}) => {
         const canvas = within(canvasElement)
+        const click = (name: string) => userEvent.click(canvas.getByRole("checkbox", {name}))
         await expect(await canvas.findByText("Trustees selected: 3 of 3")).toBeVisible()
-        await selectTrustees(canvasElement, ["Alice", "Bob", "Carol"])
+        await expectTrustees(canvasElement, TRUSTEE_NAMES)
 
-        await selectTrustees(canvasElement, ["Alice"])
-        await refetchTrustees()
-        await selectTrustees(canvasElement, ["Alice"])
-        await expect(canvas.getByText("Trustees selected: 1 of 3")).toBeVisible()
+        // Only Alice is kept; a refetch must not refill Bob and Carol.
+        await click("Bob")
+        await click("Carol")
+        await expectTrustees(canvasElement, ["Alice"])
+        await refetchTrustees(canvasElement)
+        await expectTrustees(canvasElement, ["Alice"])
         await expect(
             canvas.getByText(
                 "Select at least 2 trustees, or lower the threshold, to create the Key Ceremony."
@@ -499,17 +735,21 @@ export const RefetchKeepsDeliberateSelection: Story = {
         expect(within(document.body).queryByRole("dialog")).not.toBeInTheDocument()
         assertNoRequests()
 
-        await selectTrustees(canvasElement, [])
-        await refetchTrustees()
-        await selectTrustees(canvasElement, [])
-        await expect(canvas.getByText("Trustees selected: 0 of 3")).toBeVisible()
+        // A cleared selection stays cleared.
+        await click("Alice")
+        await expectTrustees(canvasElement, [])
+        await refetchTrustees(canvasElement)
+        await expectTrustees(canvasElement, [])
 
-        await selectTrustees(canvasElement, ["Bob", "Carol"])
+        // A new choice, then a form edit, survive a refetch.
+        await click("Bob")
+        await click("Carol")
+        await expectTrustees(canvasElement, ["Bob", "Carol"])
         const threshold = canvas.getByRole("spinbutton", {name: "Threshold"})
         await userEvent.clear(threshold)
         await userEvent.type(threshold, "2")
-        await refetchTrustees()
-        await selectTrustees(canvasElement, ["Bob", "Carol"])
+        await refetchTrustees(canvasElement)
+        await expectTrustees(canvasElement, ["Bob", "Carol"])
         const dialog = await openConfirmation(canvasElement)
         await userEvent.click(dialog.getByRole("button", {name: "Yes, Create Key Ceremony"}))
         await waitFor(() => expect(args.openCeremonyStep).toHaveBeenCalledTimes(1))
@@ -522,6 +762,94 @@ export const RefetchKeepsDeliberateSelection: Story = {
             isAutomaticCeremony: false,
         })
         expect(unexpectedReads).toEqual([])
+    },
+}
+
+/**
+ * The step sits inside its election event's page, whose record a refetch
+ * renews (same id, new revision). The form creates a ceremony and has no
+ * record of its own: a refresh after the user edited or cleared the
+ * selection, or chose an election, keeps their choices and the form's dirty
+ * state. Another event still starts afresh, with every trustee selected.
+ */
+export const AmbientEventRefreshKeepsChoices: Story = {
+    args: {ambientEventRecord: true, permissionLabels: ["label-a"]},
+    play: async ({canvasElement, args}) => {
+        const canvas = within(canvasElement)
+        const ambient = canvas.getByTestId("ambient-event")
+        const create = () => canvas.getByRole("button", {name: "Create Key Ceremony"})
+        const click = (name: string) => userEvent.click(canvas.getByRole("checkbox", {name}))
+        // The marker shows the revision one commit after it lands, so any
+        // reset the step makes in reaction to the new record is rendered too.
+        const refresh = async (revision: number) => {
+            refreshAmbientEvent()
+            await waitFor(() => expect(ambient).toHaveTextContent(`${EVENT_ID}@${revision}`))
+        }
+        await expect(await canvas.findByText("Trustees selected: 3 of 3")).toBeVisible()
+        await expectTrustees(canvasElement, TRUSTEE_NAMES)
+
+        // An edit: Alice is unchecked, and stays so.
+        await click("Alice")
+        await expectTrustees(canvasElement, ["Bob", "Carol"])
+        await refresh(2)
+        await expectTrustees(canvasElement, ["Bob", "Carol"])
+        await expect(create()).toBeEnabled()
+
+        // A cleared selection stays cleared.
+        await click("Bob")
+        await click("Carol")
+        await expectTrustees(canvasElement, [])
+        await refresh(3)
+        await expectTrustees(canvasElement, [])
+        await expect(create()).toBeEnabled()
+
+        // The chosen election stays chosen.
+        await click("Bob")
+        await click("Carol")
+        await expectTrustees(canvasElement, ["Bob", "Carol"])
+        await chooseElection(canvasElement)
+        await refresh(4)
+        await expectTrustees(canvasElement, ["Bob", "Carol"])
+        await expect(canvas.getByRole("combobox")).toHaveValue("General Election")
+        await expect(create()).toBeEnabled()
+
+        const dialog = await openConfirmation(canvasElement)
+        await waitFor(() => expect(electionRead).toHaveBeenCalledWith({id: ELECTION_ID}))
+        await electionAnswered(canvasElement)
+        await userEvent.click(dialog.getByRole("button", {name: "Yes, Create Key Ceremony"}))
+        await waitFor(() => expect(args.openCeremonyStep).toHaveBeenCalledTimes(1))
+        expect(boundary.calls).toEqual([
+            {
+                name: "CreateKeysCeremony",
+                variables: {
+                    electionEventId: EVENT_ID,
+                    threshold: 2,
+                    trusteeNames: ["Bob", "Carol"],
+                    electionId: ELECTION_ID,
+                    name: "General Election",
+                    isAutomaticCeremony: false,
+                },
+                headers: {"x-hasura-role": "admin-ceremony"},
+            },
+        ])
+        expect(unexpectedReads).toEqual([])
+    },
+}
+
+/** Opening another event of the tenant mounts a fresh form, every trustee selected. */
+export const AnotherEventStartsAfresh: Story = {
+    args: {ambientEventRecord: true},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await expect(await canvas.findByText("Trustees selected: 3 of 3")).toBeVisible()
+        await selectTrustees(canvasElement, ["Bob"])
+        switchAmbientEvent()
+        await waitFor(() =>
+            expect(canvas.getByTestId("ambient-event")).toHaveTextContent(`${OTHER_EVENT_ID}@1`)
+        )
+        await expect(await canvas.findByText("Trustees selected: 3 of 3")).toBeVisible()
+        await expectTrustees(canvasElement, TRUSTEE_NAMES)
+        assertNoRequests()
     },
 }
 

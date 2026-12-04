@@ -21,9 +21,7 @@ export const defaultTrusteeNames = (
 ): string[] =>
     Array.from(
         new Set(
-            (trustees ?? [])
-                .map((trustee) => trustee.name)
-                .filter((name): name is string => !!name)
+            (trustees ?? []).map((trustee) => trustee.name).filter((name): name is string => !!name)
         )
     ).sort((a, b) => a.localeCompare(b))
 
