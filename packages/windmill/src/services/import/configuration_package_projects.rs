@@ -150,10 +150,10 @@ pub struct ProjectsApplied {
     pub enabled_plugin: bool,
     pub source: Value,
     pub counts: Value,
-    /// Confirmed from the tenant's Projects by a later run, after a run was
-    /// stopped between its Projects commit and its receipt: the import is
-    /// this application's, but whether it turned the plugin on is not known
-    /// (`enabled_plugin` is then false).
+    /// Only in records written by earlier releases, which took a project
+    /// found after a stopped write as that run's import. A stopped write is
+    /// now settled as `Unchanged` (already present, writer not known): an
+    /// in-flight marker is not proof of who committed it.
     #[serde(default)]
     pub reconciled: bool,
 }
@@ -185,7 +185,8 @@ pub enum ProjectsStatus {
     /// written.
     Unchanged { preview: ProjectsPreview },
     /// This run's import committed. (An earlier run's import that committed
-    /// without being recorded is found again as `Unchanged`.)
+    /// without being recorded is found again as `Unchanged`: present, with
+    /// its writer not attributed.)
     Applied { result: ProjectsApplied },
     /// The import failed and was rolled back: Projects is as it was.
     Failed { error: String },
@@ -406,23 +407,52 @@ pub fn classify(
     }
 }
 
-/// The tenant's Projects lifecycle row, locked for the rest of `tx` when
-/// `lock` (an Apply), so no enable or disable can commit between this check
-/// and the import. A tenant that never had it is disabled at version 0.
-pub async fn plugin_snapshot(
-    tx: &Transaction<'_>,
-    tenant: uuid::Uuid,
-    lock: bool,
-) -> Result<PluginSnapshot> {
-    let sql = if lock {
-        "SELECT state, version FROM sequent_backend.plugin_tenant \
-         WHERE tenant_id=$1 AND plugin_id=$2 FOR UPDATE"
-    } else {
-        "SELECT state, version FROM sequent_backend.plugin_tenant \
-         WHERE tenant_id=$1 AND plugin_id=$2"
-    };
-    let row = tx.query_opt(sql, &[&tenant, &PROJECTS.id]).await?;
-    Ok(match row {
+/// The tenant's Projects lifecycle row as it is now, without a lock (a
+/// Preview). A tenant that never had it is disabled at version 0.
+pub async fn plugin_snapshot(tx: &Transaction<'_>, tenant: uuid::Uuid) -> Result<PluginSnapshot> {
+    let row = tx
+        .query_opt(
+            "SELECT state, version FROM sequent_backend.plugin_tenant \
+             WHERE tenant_id=$1 AND plugin_id=$2",
+            &[&tenant, &PROJECTS.id],
+        )
+        .await?;
+    Ok(snapshot_of(row))
+}
+
+/// Locks the tenant's Projects lifecycle for the rest of `tx` and returns it
+/// as locked. `SELECT ... FOR UPDATE` alone locks nothing while the row does
+/// not exist, so a tenant that never had it gets the same never-used row
+/// (disabled, version 0) that the host's `set_state` and
+/// `enable_for_host_operation` insert first: both then wait on this row (its
+/// key) until `tx` ends, and an explicit enable or disable can never commit
+/// between this check and the import. The inserted row reads exactly as an
+/// absent one, and goes with `tx` unless the import commits.
+pub async fn lock_plugin(tx: &Transaction<'_>, identity: &Identity) -> Result<PluginSnapshot> {
+    tx.execute(
+        "INSERT INTO sequent_backend.plugin_tenant \
+         (tenant_id, plugin_id, data_version, updated_by) \
+         VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
+        &[
+            &identity.tenant_id,
+            &PROJECTS.id,
+            &PROJECTS.data_version,
+            &identity.user_id,
+        ],
+    )
+    .await?;
+    let row = tx
+        .query_opt(
+            "SELECT state, version FROM sequent_backend.plugin_tenant \
+             WHERE tenant_id=$1 AND plugin_id=$2 FOR UPDATE",
+            &[&identity.tenant_id, &PROJECTS.id],
+        )
+        .await?;
+    Ok(snapshot_of(row))
+}
+
+fn snapshot_of(row: Option<tokio_postgres::Row>) -> PluginSnapshot {
+    match row {
         None => PluginSnapshot {
             enabled: false,
             version: 0,
@@ -431,7 +461,7 @@ pub async fn plugin_snapshot(
             enabled: row.get::<_, String>(0) == "enabled",
             version: row.get(1),
         },
-    })
+    }
 }
 
 /// Whether an Apply may go on with the plugin as it is now, given what its
@@ -508,7 +538,7 @@ pub async fn preview_in(
         return refusal(PluginError::Incompatible).map(|status| (status, false));
     }
     // Read before this transaction (rolled back for a Preview) turns it on.
-    let snapshot = plugin_snapshot(tx, identity.tenant_id, false).await?;
+    let snapshot = plugin_snapshot(tx, identity.tenant_id).await?;
     let enabled_now = match registry
         .enable_for_host_operation(tx, identity, PROJECTS.id, IMPORT_SCHEDULE, ENABLE_REASON)
         .await
@@ -589,28 +619,34 @@ pub async fn apply_in(
     input: Value,
     confirmed: &ConfirmedProjects,
 ) -> Result<ProjectsStatus> {
-    // Locked first, for the rest of the transaction: the lifecycle the
-    // operator confirmed is the one the import runs under.
-    let now = plugin_snapshot(tx, identity.tenant_id, true).await?;
-    match confirmed {
-        ConfirmedProjects::Planned(seen) => {
-            if let Some(drift) = plugin_drift(*seen, now) {
-                return Ok(blocked(drift));
-            }
-        }
+    // Locked first, for the rest of the transaction, even when the tenant
+    // never had the row: the lifecycle the operator confirmed is the one the
+    // import runs under. The caller may already hold it (same transaction).
+    let now = lock_plugin(tx, identity).await?;
+    let seen = match confirmed {
+        ConfirmedProjects::Planned(seen) => *seen,
         // The Preview said there was nothing to plan; the package has a plan
         // now only if something changed since, so preview again.
         ConfirmedProjects::NoSchedule => return Ok(blocked(
             "Your Preview found no schedule to import. Preview the package again before applying",
         )),
-    }
+    };
     let (status, enabled_now) = preview_in(tx, registry, identity, input.clone()).await?;
     let preview = match status {
         ProjectsStatus::Previewed { preview } => preview,
         other => return Ok(other),
     };
+    // Exactly this package is planned already: nothing is written and the
+    // caller rolls back, so the plugin stays in whatever state the tenant
+    // chose (a run stopped after its own commit finds its import here, with
+    // the plugin state that commit left).
     if preview.identical {
         return Ok(ProjectsStatus::Unchanged { preview });
+    }
+    // Anything else writes: only under the exact lifecycle the Preview saw,
+    // so a later explicit disable (or enable) is never overridden.
+    if let Some(drift) = plugin_drift(seen, now) {
+        return Ok(blocked(drift));
     }
     let imported = match registry
         .execute_host(tx, identity, PROJECTS.id, IMPORT_SCHEDULE, input)

@@ -87,6 +87,10 @@ struct Fake {
     /// The next apply's recheck refuses (rights, plugin state or source
     /// changed since the Preview): nothing is written.
     refuse_apply: Mutex<bool>,
+    /// The worker is killed right after this section's import commits,
+    /// before its reply: its task row stays open.
+    crash_after: Mutex<Option<Section>>,
+    open_tasks: Mutex<BTreeSet<String>>,
 }
 
 /// Where a hard kill lands in the Projects write.
@@ -113,7 +117,19 @@ impl Fake {
             lost: Mutex::new(false),
             crash: Mutex::new(None),
             refuse_apply: Mutex::new(false),
+            crash_after: Mutex::new(None),
+            open_tasks: Mutex::default(),
         }
+    }
+
+    fn submitted(&self, section: Section) -> usize {
+        let name = format!("{section:?}");
+        self.submissions
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|s| **s == name)
+            .count()
     }
 
     fn sections_submitted(&self) -> usize {
@@ -181,14 +197,32 @@ impl PackageTarget for Fake {
             .unwrap()
             .push(format!("{section:?}"));
         self.applied.lock().unwrap().insert(section);
+        // Taken (and the guard dropped) before the kill: nothing is poisoned.
+        let crashed = self.crash_after.lock().unwrap().take_if(|s| *s == section);
+        if crashed.is_some() {
+            if let Some(task_id) = task_id {
+                self.open_tasks.lock().unwrap().insert(task_id.to_owned());
+            }
+            panic!("worker killed after the {section:?} import committed");
+        }
         Ok(SectionSubmission {
             task_id: task_id.map(str::to_owned),
             detail: json!({}),
         })
     }
 
-    async fn submission_state(&self, _: &str) -> Result<TaskState> {
-        Ok(TaskState::Succeeded)
+    async fn submission_state(&self, task_id: &str) -> Result<TaskState> {
+        // Under the claim, a row its killed run left open is interrupted.
+        Ok(if self.open_tasks.lock().unwrap().contains(task_id) {
+            TaskState::Interrupted
+        } else {
+            TaskState::Succeeded
+        })
+    }
+
+    async fn settle(&self, task_id: &str, _succeeded: bool) -> Result<()> {
+        self.open_tasks.lock().unwrap().remove(task_id);
+        Ok(())
     }
 
     fn projects_choice(&self) -> ProjectsChoice {
@@ -260,9 +294,15 @@ impl PackageTarget for Fake {
 }
 
 #[derive(Default)]
-struct Saved(Mutex<Vec<ApplicationRecord>>, Mutex<bool>);
+struct Saved(Mutex<Vec<ApplicationRecord>>, Mutex<bool>, Mutex<bool>);
 
 impl Saved {
+    /// Kill the worker right after the save that records the event section
+    /// applied, before the Projects step begins.
+    fn kill_after_event_saved(&self) {
+        *self.2.lock().unwrap() = true;
+    }
+
     /// The receipt a redelivery finds: the last record that reached storage.
     fn last(&self) -> ApplicationRecord {
         self.0.lock().unwrap().last().cloned().expect("saved")
@@ -287,6 +327,15 @@ impl ProgressStore for Saved {
             && std::mem::take(&mut *self.1.lock().unwrap());
         if kill {
             panic!("worker killed after the Projects receipt was saved");
+        }
+        let event_applied = record.outcome == Outcome::Running
+            && matches!(
+                record.status(Section::ElectionEvent),
+                Some(SectionStatus::Applied { .. })
+            )
+            && std::mem::take(&mut *self.2.lock().unwrap());
+        if event_applied {
+            panic!("worker killed after the event section was recorded, before Projects");
         }
         Ok(())
     }
@@ -617,20 +666,104 @@ async fn a_kill_after_the_projects_commit_is_recovered_by_redelivery_without_rep
     assert_eq!(*target.imports.lock().unwrap(), 1);
     let sections = target.sections_submitted();
 
-    // The same task redelivered: nothing is submitted again, and the
-    // committed import is recognised as this application's.
+    // The same task redelivered: nothing is submitted or imported again, and
+    // the plan found is reported as it is, already present. The in-flight
+    // marker is not proof this application wrote it (a standalone import of
+    // the same package could have committed in between), so it is not
+    // claimed as this application's import.
     assert!(!killed(&target, &store, Some(interrupted)).await);
     let recovered = store.last();
     assert_eq!(recovered.outcome, Outcome::Applied);
     assert_eq!(target.sections_submitted(), sections);
     assert_eq!(*target.imports.lock().unwrap(), 1);
+    let ProjectsStatus::Unchanged { preview } = &projects(&recovered).status else {
+        panic!("{:?}", projects(&recovered).status);
+    };
+    assert!(preview.identical);
+    assert!(!projects(&recovered).history.applied);
+    assert!(!projects(&recovered).history.in_flight);
+    assert!(!recovered.projects_incomplete());
+    assert!(recovered.projects_settled_for(ProjectsChoice::Import));
+}
+
+#[tokio::test]
+async fn a_whole_apply_killed_after_its_election_committed_converges_on_redelivery() {
+    let target = std::sync::Arc::new(Fake::new(ProjectsChoice::Import));
+    let store = std::sync::Arc::new(Saved::default());
+    *target.crash_after.lock().unwrap() = Some(Section::ElectionEvent);
+    assert!(killed(&target, &store, None).await, "the worker was killed");
+    // The event import committed; the record still says it was submitting.
+    let interrupted = store.last();
+    assert_eq!(interrupted.outcome, Outcome::Running);
+    assert!(matches!(
+        interrupted.status(Section::ElectionEvent),
+        Some(SectionStatus::Submitting { .. })
+    ));
+    assert!(interrupted
+        .history_of(Section::ElectionEvent)
+        .in_flight
+        .is_some());
+    // In progress is not success, nor a receipt to resume at Projects.
+    assert!(!interrupted.sections_converged());
+    assert!(!interrupted.stopped_at_projects());
+    assert_eq!(target.submitted(Section::ElectionEvent), 1);
+    assert_eq!(*target.imports.lock().unwrap(), 0);
+    let sections = target.sections_submitted();
+
+    // Redelivered: the open import task is settled from the target, the
+    // election is never imported again, and Projects are imported once.
+    assert!(!killed(&target, &store, Some(interrupted)).await);
+    let recovered = store.last();
+    assert_eq!(recovered.outcome, Outcome::Applied);
+    assert_eq!(target.submitted(Section::ElectionEvent), 1);
+    assert_eq!(target.sections_submitted(), sections);
+    assert!(target.open_tasks.lock().unwrap().is_empty());
+    assert!(matches!(
+        recovered.status(Section::ElectionEvent),
+        Some(SectionStatus::Applied {
+            reconciled: true,
+            ..
+        })
+    ));
+    assert!(recovered
+        .history_of(Section::ElectionEvent)
+        .in_flight
+        .is_none());
+    assert!(recovered.sections_converged());
     let ProjectsStatus::Applied { result } = &projects(&recovered).status else {
         panic!("{:?}", projects(&recovered).status);
     };
-    assert!(result.reconciled);
-    assert!(projects(&recovered).history.applied);
-    assert!(!projects(&recovered).history.in_flight);
-    assert!(!recovered.projects_incomplete());
+    assert!(!result.reconciled);
+    assert_eq!(*target.imports.lock().unwrap(), 1);
+}
+
+#[tokio::test]
+async fn a_whole_apply_killed_before_its_projects_step_imports_them_once_on_redelivery() {
+    let target = std::sync::Arc::new(Fake::new(ProjectsChoice::Import));
+    let store = std::sync::Arc::new(Saved::default());
+    store.kill_after_event_saved();
+    assert!(killed(&target, &store, None).await);
+    let interrupted = store.last();
+    assert_eq!(interrupted.outcome, Outcome::Running);
+    assert!(matches!(
+        interrupted.status(Section::ElectionEvent),
+        Some(SectionStatus::Applied { .. })
+    ));
+    // The Projects step never began.
+    assert!(!projects(&interrupted).history.in_flight);
+    assert_eq!(*target.imports.lock().unwrap(), 0);
+    let sections = target.sections_submitted();
+
+    assert!(!killed(&target, &store, Some(interrupted)).await);
+    let recovered = store.last();
+    assert_eq!(recovered.outcome, Outcome::Applied);
+    assert_eq!(target.sections_submitted(), sections);
+    assert_eq!(target.submitted(Section::ElectionEvent), 1);
+    assert!(matches!(
+        projects(&recovered).status,
+        ProjectsStatus::Applied { .. }
+    ));
+    assert_eq!(*target.imports.lock().unwrap(), 1);
 }
 
 #[tokio::test]

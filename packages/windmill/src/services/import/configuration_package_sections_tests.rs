@@ -1338,6 +1338,101 @@ fn sbei_members_act_only_for_a_registered_trustee_and_keep_their_assignment() {
     );
 }
 
+/// Trustees deselected (the Settings default): the live registry is the only
+/// authority for an administrator's trustee link, and the deselected
+/// member's names never satisfy one. Every other roster check is unchanged.
+#[test]
+fn skipped_trustees_check_admin_links_against_live_registered_trustees_only() {
+    use super::super::import_users::{
+        GroupAssignmentPolicy, ImportUsersPrivileges, PermissionLabelPolicy,
+    };
+    let allowed = ImportUsersPrivileges {
+        group_assignment: GroupAssignmentPolicy::AnyGroup,
+        permission_labels: PermissionLabelPolicy::Allowed,
+    };
+    let restricted = ImportUsersPrivileges::default();
+    // The deselected member proposes the genuine trustee and a new one.
+    let proposed = set(&["trustee3", "trustee9"]);
+    let live = || vec![Some("trustee3".to_owned()), None];
+    let skipped = admin_trustee_authority(live(), &proposed, false);
+    assert_eq!(skipped, set(&["trustee3"]));
+    // Control: imported in the same run, the package's names are planned.
+    assert_eq!(
+        admin_trustee_authority(live(), &proposed, true),
+        set(&["trustee3", "trustee9"])
+    );
+
+    // An existing SBEI member with the same genuine link: an unrelated,
+    // permitted profile update previews without a blocker.
+    let rows = read_admin_rows(
+        b"username,group_name,trustee,email\nsbei-tokyo-3,sbei,trustee3,new@example.invalid\n",
+    )
+    .unwrap();
+    let current = BTreeMap::from([(
+        "sbei-tokyo-3".to_owned(),
+        ExistingAdmin {
+            fields: BTreeMap::from([
+                ("trustee".into(), set(&["trustee3"])),
+                ("email".into(), set(&["old@example.invalid"])),
+            ]),
+            ..Default::default()
+        },
+    )]);
+    assert!(admin_detail_problems(&rows, &current, &skipped, &allowed, true).is_empty());
+    let updates = admin_profile_updates(&rows, &current, true);
+    assert_eq!(
+        updates["sbei-tokyo-3"].email.as_deref(),
+        Some("new@example.invalid")
+    );
+    // The link itself is still immutable: a different live link blocks.
+    let mut relinked = current.clone();
+    relinked
+        .get_mut("sbei-tokyo-3")
+        .unwrap()
+        .fields
+        .insert("trustee".into(), set(&["trustee1"]));
+    let problems = admin_detail_problems(&rows, &relinked, &skipped, &allowed, true);
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].contains("will not replace it"));
+    // And the unrelated update still needs its own authorization.
+    assert!(!admin_detail_problems(&rows, &current, &skipped, &allowed, false).is_empty());
+
+    // A new administrator bound to the live trustee goes through the
+    // original safeguards: allowed with the scoped grant, refused without.
+    let new = read_admin_rows(b"username,group_name,trustee\nsbei-lima-3,sbei,trustee3\n").unwrap();
+    assert!(admin_detail_problems(&new, &BTreeMap::new(), &skipped, &allowed, true).is_empty());
+    let problems = admin_detail_problems(&new, &BTreeMap::new(), &skipped, &restricted, true);
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].contains("requires user-write and role-write"));
+
+    // A trustee only the deselected member proposes is not registered: the
+    // genuine-key blocker, for a new and for an existing administrator.
+    let ghost =
+        read_admin_rows(b"username,group_name,trustee\nsbei-oslo-9,sbei,trustee9\n").unwrap();
+    let problems = admin_detail_problems(&ghost, &BTreeMap::new(), &skipped, &allowed, true);
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].contains("unregistered trustee; register its genuine public keys first"));
+    let linked = BTreeMap::from([(
+        "sbei-oslo-9".to_owned(),
+        ExistingAdmin {
+            fields: BTreeMap::from([("trustee".into(), set(&["trustee9"]))]),
+            ..Default::default()
+        },
+    )]);
+    let problems = admin_detail_problems(&ghost, &linked, &skipped, &allowed, true);
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].contains("unregistered trustee"));
+    // Control: the same row is fine only when Trustees is imported too.
+    assert!(admin_detail_problems(
+        &ghost,
+        &BTreeMap::new(),
+        &admin_trustee_authority(live(), &proposed, true),
+        &allowed,
+        true
+    )
+    .is_empty());
+}
+
 #[test]
 fn a_package_declaring_companions_is_never_imported_as_one_event() {
     use sequent_core::election_config::companion::{companion_events, CompanionEventsPolicy};

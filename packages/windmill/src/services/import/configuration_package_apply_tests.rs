@@ -580,8 +580,7 @@ async fn skipping_a_required_section_does_not_waive_the_requirement() {
     );
 }
 
-#[tokio::test]
-async fn administrators_cannot_be_assigned_trustees_while_trustees_are_skipped() {
+fn roster_linking_a_trustee() -> Vec<u8> {
     let event = zip(&[("export_election_event-e1.json", b"{}")]);
     let portal = zip(&[
         (
@@ -590,38 +589,25 @@ async fn administrators_cannot_be_assigned_trustees_while_trustees_are_skipped()
         ),
         ("trustees_public.json", b"[]"),
     ]);
-    let bytes = zip(&[
+    zip(&[
         ("official_election_setup.zip", &event),
         ("admin_portal_settings.zip", &portal),
-    ]);
+    ])
+}
+
+/// Skipping Trustees does not by itself refuse a selected roster whose rows
+/// link to a trustee: the target's own check against the tenant's live
+/// trustees decides, and the trustee member is never previewed or applied.
+#[tokio::test]
+async fn skipping_trustees_leaves_a_linked_roster_to_the_targets_registered_trustee_check() {
+    let bytes = roster_linking_a_trustee();
     let selection = all_but_trustees();
     let plan = select(
         plan_package(&bytes, &Requirements::default()).unwrap(),
         Some(&selection),
     );
-    // Control: with Trustees selected the roster is not held back.
-    let selected = Fake {
-        selection: Some(Selection::all()),
-        ..Fake::default()
-    };
-    let full = select(
-        plan_package(&bytes, &Requirements::default()).unwrap(),
-        Some(&Selection::all()),
-    );
-    let record = run(
-        &full,
-        "t1",
-        ApplyMode::Preview,
-        None,
-        &selected,
-        &Saved::default(),
-    )
-    .await
-    .unwrap();
-    assert_eq!(record.outcome, Outcome::Previewed);
-
     let target = Fake {
-        selection: Some(selection),
+        selection: Some(selection.clone()),
         ..Fake::default()
     };
     let record = run(
@@ -634,14 +620,42 @@ async fn administrators_cannot_be_assigned_trustees_while_trustees_are_skipped()
     )
     .await
     .unwrap();
-    assert_eq!(record.outcome, Outcome::Refused);
-    assert!(target.submissions.lock().unwrap().is_empty());
-    let SectionStatus::Blocked { preview } = status(&record, Section::AdminAccounts) else {
-        panic!("the roster is blocked");
+    assert_eq!(record.outcome, Outcome::Applied);
+    assert_eq!(*status(&record, Section::Trustees), SectionStatus::Skipped);
+    assert!(target
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|(section, _, _)| *section != Section::Trustees));
+    assert_eq!(
+        *target.submissions.lock().unwrap(),
+        [Section::AdminAccounts, Section::ElectionEvent]
+    );
+
+    // The target's blocker (an unregistered trustee, say) still refuses the
+    // whole run before anything changes, and is the only blocker reported.
+    let refusing = Fake {
+        selection: Some(selection),
+        blocked: Some(Section::AdminAccounts),
+        ..Fake::default()
     };
-    assert_eq!(preview.blockers.len(), 1);
-    assert!(preview.blockers[0].contains("'keyholder'"));
-    assert!(preview.blockers[0].contains("Trustees is not selected"));
+    let record = run(
+        &plan,
+        "t1",
+        ApplyMode::Apply,
+        None,
+        &refusing,
+        &Saved::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(record.outcome, Outcome::Refused);
+    assert!(refusing.submissions.lock().unwrap().is_empty());
+    let SectionStatus::Blocked { preview } = status(&record, Section::AdminAccounts) else {
+        panic!("the roster is blocked by the target");
+    };
+    assert_eq!(preview.blockers, ["unknown role"]);
 }
 
 #[tokio::test]

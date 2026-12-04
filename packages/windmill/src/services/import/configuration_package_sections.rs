@@ -801,6 +801,25 @@ pub fn admin_detail_problems(
     blockers
 }
 
+/// The trustee names an administrator row may link to, for
+/// [`admin_detail_problems`]: the tenant's live registered trustees and,
+/// only when the Trustees section is imported in the same run, the names the
+/// package registers. A deselected trustee member is never an authority for a
+/// link: its names are ignored, so a link only it would satisfy still blocks
+/// as unregistered, while a link to a trustee the tenant already has is
+/// checked exactly as it would be without a selection.
+pub fn admin_trustee_authority(
+    live: impl IntoIterator<Item = Option<String>>,
+    package: &BTreeSet<String>,
+    trustees_imported: bool,
+) -> BTreeSet<String> {
+    let mut names: BTreeSet<String> = live.into_iter().flatten().collect();
+    if trustees_imported {
+        names.extend(package.iter().cloned());
+    }
+    names
+}
+
 /// The rows of `admin_users.csv` whose accounts do not exist yet, with its
 /// header, so the account-creation importer never rewrites an existing account.
 pub fn absent_admin_rows(
