@@ -56,6 +56,7 @@ import {
     ELogScope,
     LOG_EVENT_TYPES,
     LOG_FILTER_EVENT_TYPE,
+    LOG_FILTER_REFERENCE,
     LOG_FILTER_LOG_TYPE,
     LOG_SCOPE_META,
     LOG_TYPES,
@@ -429,6 +430,11 @@ export const ElectoralLogList: React.FC<ElectoralLogListProps> = ({
             key={"username"}
             source={"username"}
             label={String(t("logsScreen.column.username"))}
+        />,
+        <TextInput
+            key={LOG_FILTER_REFERENCE}
+            source={LOG_FILTER_REFERENCE}
+            label={String(t("logsScreen.filter.reference"))}
         />,
         <LogRangeDateTimeInput
             defaultZone={zones.primary}

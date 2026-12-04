@@ -1609,6 +1609,7 @@ const englishTranslation = {
             },
             filter: {
                 createdFrom: "Created from",
+                reference: "Reference code",
                 createdTo: "to",
                 statementTimestampFrom: "Statement Timestamp from",
                 statementTimestampTo: "Statement Timestamp to",
@@ -3465,6 +3466,7 @@ const englishTranslation = {
                 OV_WHO_VOTED: "List of Voters who Actually Voted",
                 ENROLLMENT_STATUS: "Enrollment Status List",
                 CONFIGURATION_REPORT: "EMS-OV Configuration Report",
+                TRANSMISSION_REPORT: "Transmission Report",
                 STATISTICAL_REPORT: "Statistical Report",
                 OVCS_EVENTS: "Overseas Voting Monitoring - OVCS Events",
                 AUDIT_LOGS: "Audit Logs",
@@ -4856,6 +4858,7 @@ const englishTranslation = {
                 OV_WHO_VOTED: "List of Voters who Actually Voted",
                 ENROLLMENT_STATUS: "Enrollment Status List",
                 CONFIGURATION_REPORT: "EMS-OV Configuration Report",
+                TRANSMISSION_REPORT: "Transmission Report",
             },
             method: {
                 email: "Email",

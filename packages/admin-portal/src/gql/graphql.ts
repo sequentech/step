@@ -413,6 +413,7 @@ export type ElectoralLogFilter = {
   id?: InputMaybe<Scalars['String']['input']>;
   log_type?: InputMaybe<Scalars['String']['input']>;
   outcome?: InputMaybe<Scalars['String']['input']>;
+  reference?: InputMaybe<Scalars['String']['input']>;
   statement_kind?: InputMaybe<Scalars['String']['input']>;
   statement_timestamp?: InputMaybe<Scalars['String']['input']>;
   statement_timestamp_from?: InputMaybe<Scalars['String']['input']>;

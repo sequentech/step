@@ -1086,6 +1086,7 @@ const tagalogTranslation: TranslationType = {
             },
             filter: {
                 createdFrom: "Nilikha mula",
+                reference: "Reference code",
                 createdTo: "hanggang",
                 statementTimestampFrom: "Timestamp ng pahayag mula",
                 statementTimestampTo: "Timestamp ng pahayag hanggang",
@@ -2987,6 +2988,7 @@ const tagalogTranslation: TranslationType = {
                 OV_WHO_VOTED: "Listahan ng mga botanteng bumoto",
                 ENROLLMENT_STATUS: "Listahan ng katayuan ng pagpapatala",
                 CONFIGURATION_REPORT: "Ulat ng configuration ng EMS-OV",
+                TRANSMISSION_REPORT: "Ulat ng Transmisyon",
                 STATISTICAL_REPORT: "Ulat ng Istatistika",
                 OVCS_EVENTS: "Pagsubaybay ng Botohan sa Ibang Bansa - Mga Kaganapan ng OVCS",
                 AUDIT_LOGS: "Mga Talaan ng Awdit",
@@ -4382,6 +4384,7 @@ const tagalogTranslation: TranslationType = {
                 OV_WHO_VOTED: "Listahan ng mga botanteng bumoto",
                 ENROLLMENT_STATUS: "Listahan ng katayuan ng pagpapatala",
                 CONFIGURATION_REPORT: "Ulat ng configuration ng EMS-OV",
+                TRANSMISSION_REPORT: "Ulat ng Transmisyon",
             },
             method: {
                 email: "Email",

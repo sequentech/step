@@ -1078,6 +1078,7 @@ const basqueTranslation: TranslationType = {
             },
             filter: {
                 createdFrom: "Sortua noiztik",
+                reference: "Erreferentzia-kodea",
                 createdTo: "noiz arte",
                 statementTimestampFrom: "Adierazpenaren denbora-zigilua noiztik",
                 statementTimestampTo: "Adierazpenaren denbora-zigilua noiz arte",
@@ -2953,6 +2954,7 @@ const basqueTranslation: TranslationType = {
                 OV_WHO_VOTED: "Bozkatu duten hautesleen zerrenda",
                 ENROLLMENT_STATUS: "Izen-ematearen egoeraren zerrenda",
                 CONFIGURATION_REPORT: "EMS-OV konfigurazio-txostena",
+                TRANSMISSION_REPORT: "Transmisio-txostena",
                 STATISTICAL_REPORT: "Txosten Estatistikoa",
                 OVCS_EVENTS: "Atzerriko Bozketa Monitorizazioa - OVCS Gertaerak",
                 AUDIT_LOGS: "Auditoria Egunkariak",
@@ -4337,6 +4339,7 @@ const basqueTranslation: TranslationType = {
                 OV_WHO_VOTED: "Bozkatu duten hautesleen zerrenda",
                 ENROLLMENT_STATUS: "Izen-ematearen egoeraren zerrenda",
                 CONFIGURATION_REPORT: "EMS-OV konfigurazio-txostena",
+                TRANSMISSION_REPORT: "Transmisio-txostena",
             },
             method: {
                 email: "Emaila",

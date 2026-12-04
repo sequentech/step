@@ -64,6 +64,34 @@
     </table>
   </section>
 
+  {{#each participation.posts}}
+  {{#if this.countries}}
+  <section class="countries">
+    <h2>Turnout per country: {{sanitize_html this.post}}</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Country</th>
+          <th>Registered voters</th>
+          <th>Voted</th>
+          <th>Turnout</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{#each this.countries}}
+        <tr>
+          <td>{{sanitize_html this.country}}</td>
+          <td>{{format_u64 this.registered_voters}}</td>
+          <td>{{format_u64 this.voted_voters}}</td>
+          <td>{{format_percentage this.turnout_percentage}}%</td>
+        </tr>
+        {{/each}}
+      </tbody>
+    </table>
+  </section>
+  {{/if}}
+  {{/each}}
+
   <section class="contests">
     <h2>Contest totals per Post</h2>
     {{#each participation.posts}}

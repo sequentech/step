@@ -972,6 +972,10 @@ fn predicate(scope: LogScope<'_>, query: &LogQuery) -> (String, Parameters) {
                 "(election_id IS NULL OR election_id = '' OR election_id = ANY({}))",
                 params.push(elections.clone())
             ),
+            Filter::MessageContains(text) => format!(
+                "position(convert_to({}, 'UTF8') in message) > 0",
+                params.push(text.clone())
+            ),
         });
     }
     if let Some(visibility) = &query.visibility {

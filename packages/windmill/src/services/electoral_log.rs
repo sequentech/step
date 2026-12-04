@@ -2183,6 +2183,9 @@ pub enum OrderField {
     Channel,
     /// Filter only: messages sent to voters with this attempt outcome.
     Outcome,
+    /// Filter only: entries whose message holds this reference code, such
+    /// as the Scanovate attempt id a voter's error page shows.
+    Reference,
 }
 
 impl OrderField {
@@ -2196,8 +2199,29 @@ impl OrderField {
                 | OrderField::StatementTimestampTo
                 | OrderField::Channel
                 | OrderField::Outcome
+                | OrderField::Reference
         )
     }
+}
+
+/// The longest reference code the Logs tab searches for.
+pub const MAX_REFERENCE_LENGTH: usize = 64;
+
+/// A reference code to search the messages for, trimmed: letters, digits
+/// and `-`, at most `MAX_REFERENCE_LENGTH` long. `None` when empty.
+pub fn normalize_reference_filter(value: &str) -> Result<Option<String>> {
+    let reference = value.trim();
+    if reference.is_empty() {
+        return Ok(None);
+    }
+    ensure!(
+        reference.len() <= MAX_REFERENCE_LENGTH
+            && reference
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-'),
+        "Incorrect reference code: it must be letters, digits and '-', at most {MAX_REFERENCE_LENGTH}"
+    );
+    Ok(Some(reference.to_string()))
 }
 
 /// The start of the minute of a Unix time in seconds. Every zone's offset is
@@ -2428,6 +2452,11 @@ impl GetElectoralLogBody {
                                 SqlCompOperators::Equal,
                                 wanted,
                             ));
+                        }
+                    }
+                    OrderField::Reference => {
+                        if let Some(reference) = normalize_reference_filter(value)? {
+                            query.filters.push(Filter::MessageContains(reference));
                         }
                     }
                     OrderField::Description | OrderField::Message => {}
@@ -3452,7 +3481,10 @@ mod range_filter_tests {
                 Filter::Number(column, comparison, value) => {
                     Some((column.to_string(), comparison.to_string(), value))
                 }
-                Filter::Text(..) | Filter::TextIn(..) | Filter::ElectionScope(..) => None,
+                Filter::Text(..)
+                | Filter::TextIn(..)
+                | Filter::ElectionScope(..)
+                | Filter::MessageContains(..) => None,
             })
             .collect();
         filters.sort();
@@ -3809,7 +3841,10 @@ mod permitted_election_tests {
             .into_iter()
             .filter_map(|filter| match filter {
                 Filter::ElectionScope(elections) => Some(elections),
-                Filter::Text(..) | Filter::TextIn(..) | Filter::Number(..) => None,
+                Filter::Text(..)
+                | Filter::TextIn(..)
+                | Filter::Number(..)
+                | Filter::MessageContains(..) => None,
             })
             .collect()
     }
@@ -4045,5 +4080,94 @@ mod ordering_gate_tests {
             Some("tenant-1/event-1"),
             "an existing scope is kept"
         );
+    }
+}
+
+#[cfg(test)]
+mod reference_filter_tests {
+    use super::*;
+
+    const REFERENCE: &str = "f49664d6-28b0-47ef-a9b4-88f9899bb469";
+
+    fn body(reference: &str) -> GetElectoralLogBody {
+        GetElectoralLogBody {
+            tenant_id: "tenant".to_string(),
+            election_event_id: "event".to_string(),
+            filter: Some(HashMap::from([(
+                OrderField::Reference,
+                reference.to_string(),
+            )])),
+            ..Default::default()
+        }
+    }
+
+    fn message_filters(body: &GetElectoralLogBody) -> Vec<String> {
+        body.as_query_within(&PgConfig::default())
+            .unwrap()
+            .filters
+            .into_iter()
+            .filter_map(|filter| match filter {
+                Filter::MessageContains(text) => Some(text),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_reference_becomes_a_message_filter() {
+        let parsed: GetElectoralLogBody = serde_json::from_value(serde_json::json!({
+            "tenant_id": "tenant",
+            "election_event_id": "event",
+            "filter": {"reference": format!("  {REFERENCE} ")},
+        }))
+        .unwrap();
+        assert_eq!(message_filters(&parsed), [REFERENCE]);
+        assert!(!OrderField::Reference.is_column());
+    }
+
+    #[test]
+    fn an_empty_reference_filters_nothing() {
+        assert!(message_filters(&body("  ")).is_empty());
+    }
+
+    #[test]
+    fn a_reference_with_other_characters_or_too_long_is_refused() {
+        for bad in ["a%b", "a_b", "x' OR 1=1 --", "ref code", &"a".repeat(65)] {
+            assert!(
+                body(bad).as_query_within(&PgConfig::default()).is_err(),
+                "{bad}"
+            );
+        }
+        assert!(body(&"a".repeat(64))
+            .as_query_within(&PgConfig::default())
+            .is_ok());
+    }
+
+    /// The Scanovate failure is logged as a KeycloakUserEvent whose stored
+    /// message holds the attempt id, which the filter searches for.
+    #[test]
+    fn a_keycloak_user_event_stores_the_reference_in_its_message() {
+        let key = SigningKey::generate().unwrap();
+        let log = ElectoralLog::for_system_with_signing_key("board", &key);
+        let error = serde_json::json!({
+            "error": "scanovate_verification_failed",
+            "scanovate_attempt_id": REFERENCE,
+        })
+        .to_string();
+        let stored = log
+            .build_keycloak_event_message(
+                "event".into(),
+                "REGISTER_ERROR".into(),
+                error,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        let needle = REFERENCE.as_bytes();
+        assert!(stored
+            .message
+            .windows(needle.len())
+            .any(|window| window == needle));
     }
 }

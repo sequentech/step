@@ -129,6 +129,8 @@ export const LOG_TYPES = ["INFO", "ERROR"] as const
 
 export const LOG_FILTER_EVENT_TYPE = "event_type"
 export const LOG_FILTER_LOG_TYPE = "log_type"
+/** Entries whose message holds this reference code (such as a Scanovate attempt id). */
+export const LOG_FILTER_REFERENCE = "reference"
 
 /** Below this width of the list, Created starts hidden under Columns. */
 export const LOG_LIST_WIDE = 1500
