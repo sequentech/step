@@ -348,4 +348,36 @@ mod tests {
             vec![("first", 1), ("second", 2)]
         );
     }
+
+    #[test]
+    fn winners_leave_seat_empty_rather_than_fill_it_with_disabled_candidate() {
+        let with_votes = |mut result: CandidateResult, total_count: u64| {
+            result.total_count = total_count;
+            result
+        };
+        let contest_result = ContestResult {
+            contest: Contest {
+                winning_candidates_num: 2,
+                ..Contest::default()
+            },
+            candidate_result: vec![
+                with_votes(candidate_result("enabled", "Enabled", |_| {}), 5),
+                with_votes(
+                    candidate_result("disabled", "Disabled", |p| p.is_disabled = Some(true)),
+                    0,
+                ),
+            ],
+            ..ContestResult::default()
+        };
+
+        let winners = MarkWinners::get_winners(&contest_result);
+
+        assert_eq!(
+            winners
+                .iter()
+                .map(|winner| (winner.candidate.id.as_str(), winner.winning_position))
+                .collect::<Vec<_>>(),
+            vec![("enabled", 1)]
+        );
+    }
 }
