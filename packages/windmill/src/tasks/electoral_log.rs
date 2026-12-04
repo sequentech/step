@@ -15,7 +15,7 @@ use crate::services::electoral_log_queue::{
     EventOutcome, LogEventPreparation, LogEventStore,
 };
 use crate::services::protocol_manager::{get_board_client, get_protocol_manager};
-use crate::services::users::get_user_area_id;
+use crate::services::users::{get_user_area_id, get_username_by_id};
 use crate::types::error::{Error, Result};
 use anyhow::{anyhow, Context};
 use async_trait::async_trait;
@@ -24,6 +24,8 @@ use celery::error::TaskError;
 use dashmap::DashMap;
 use deadpool_postgres::{Client as DbClient, Transaction};
 use electoral_log::client::board_client::{BoardClient, DeliveryReceipt, ElectoralLogMessage};
+use electoral_log::messages::message::Message;
+use electoral_log::messages::statement::StatementBody;
 use immudb_rs::TxMode;
 use once_cell::sync::Lazy;
 use sequent_core::serialization::deserialize_with_path::deserialize_str;
@@ -162,15 +164,65 @@ pub async fn process_electoral_log_events_batch(
     Ok(())
 }
 
-/// Parses the row an internal producer queued and returns it rebuilt from its
-/// signed message, checked with the election event's system key.
+/// Parses the row an internal producer queued and returns its signed message,
+/// checked with the election event's system key and with its unsigned metadata
+/// bound to the statement (`ElectoralLogMessage::verified_message`).
 fn verified_internal_message(
     input: &LogEventInput,
     system_pk: &StrandSignaturePk,
-) -> anyhow::Result<ElectoralLogMessage> {
+) -> anyhow::Result<Message> {
     let row: ElectoralLogMessage = deserialize_str(&input.body.as_raw())
         .with_context(|| "Error parsing input.body into a ElectoralLogMessage")?;
-    row.rebuild_verified(system_pk, &input.election_event_id)
+    row.verified_message(system_pk, &input.election_event_id)
+}
+
+/// The columns of a voter's log entries that the signed statement does not
+/// carry, as the voter's Keycloak account holds them.
+#[derive(Debug, Default, PartialEq)]
+struct VoterAccount {
+    username: Option<String>,
+    area_id: Option<String>,
+}
+
+async fn read_voter_account(
+    keycloak_transaction: &Transaction<'_>,
+    realm: &str,
+    user_id: &str,
+) -> anyhow::Result<VoterAccount> {
+    Ok(VoterAccount {
+        username: get_username_by_id(keycloak_transaction, realm, user_id)
+            .await
+            .with_context(|| "Error getting the voter's username")?,
+        area_id: get_user_area_id(keycloak_transaction, realm, user_id)
+            .await
+            .with_context(|| "Error getting the voter's area")?,
+    })
+}
+
+/// Sets the `area_id` of a verified internal message, and the `username` of a
+/// cast vote or cast vote error, from the account of its user, whose
+/// `user_id` the statement binds. The queued values are unsigned and were
+/// cleared when the message was verified; the producers read them from the
+/// same account (the voter's token). The username of an external API request
+/// is its statement's subject and is kept.
+async fn add_voter_columns(
+    message: &mut Message,
+    read_account: impl AsyncFnOnce(&str) -> anyhow::Result<VoterAccount>,
+) -> anyhow::Result<()> {
+    let Some(user_id) = message.user_id.clone() else {
+        return Ok(());
+    };
+    let account = read_account(&user_id).await?;
+    message.area_id = account.area_id;
+    if matches!(
+        message.statement.body,
+        StatementBody::CastVote(..)
+            | StatementBody::CastVoteWithChannel(..)
+            | StatementBody::CastVoteError(..)
+    ) {
+        message.username = account.username;
+    }
+    Ok(())
 }
 
 /// The public key of each board's protocol manager (by tenant, election event
@@ -268,13 +320,23 @@ async fn prepare_log_event(
             let cached_pk = BOARD_SYSTEM_PKS
                 .get(&board_key(&input.tenant_id, &election_event.id, &board))
                 .map(|system_pk| system_pk.value().clone());
-            verify_with_cached_or_current_key(
+            match verify_with_cached_or_current_key(
                 cached_pk,
                 || board_system_pk(hasura_tx, &input.tenant_id, &election_event.id, &board),
                 |system_pk: &StrandSignaturePk| verified_internal_message(input, system_pk),
             )
             .await?
-            .map(|message| vec![message])
+            {
+                Ok(mut message) => {
+                    let realm = get_event_realm(&input.tenant_id, &input.election_event_id);
+                    add_voter_columns(&mut message, async |user_id: &str| {
+                        read_voter_account(keycloak_transaction, &realm, user_id).await
+                    })
+                    .await?;
+                    ElectoralLogMessage::try_from(&message).map(|message| vec![message])
+                }
+                Err(err) => Err(err),
+            }
         }
         LogMessageType::KeycloakEvent(event_type) => {
             let user_id = input
@@ -666,10 +728,10 @@ mod tests {
 mod internal_message_tests {
     use super::*;
     use crate::services::insert_cast_vote::hash_voter_id;
-    use electoral_log::messages::message::{Message, SigningData};
+    use electoral_log::messages::message::SigningData;
     use electoral_log::messages::newtypes::{
-        CastVoteHash, ElectionIdString, EventIdString, PseudonymHash, VoterCountryString,
-        VoterIpString, VotingChannelString,
+        CastVoteHash, ElectionIdString, EventIdString, ExtApiName, ExtApiRequestDirection,
+        PseudonymHash, VoterCountryString, VoterIpString, VotingChannelString,
     };
     use strand::hash::HashWrapper;
     use strand::serialization::{StrandDeserialize, StrandSerialize};
@@ -711,8 +773,125 @@ mod internal_message_tests {
 
         let message = verified_internal_message(&input, &system_pk)?;
 
-        assert_eq!(message.statement_kind, "CastVote");
+        assert_eq!(message.statement.head.kind.to_string(), "CastVote");
         assert_eq!(message.user_id.as_deref(), Some("voter-id"));
+        Ok(())
+    }
+
+    /// A queued row whose embedded message was edited after signing.
+    fn with_edited_message(
+        mut input: LogEventInput,
+        edit: impl FnOnce(&mut Message),
+    ) -> anyhow::Result<LogEventInput> {
+        let mut row: ElectoralLogMessage = deserialize_str(&input.body.as_raw())?;
+        let mut message = Message::strand_deserialize(&row.message)?;
+        edit(&mut message);
+        row.message = message.strand_serialize()?;
+        input.body = LogEventBody::Plain(serde_json::to_string(&row)?);
+        Ok(input)
+    }
+
+    #[tokio::test]
+    async fn a_queued_cast_vote_takes_the_username_and_area_of_the_voter_account(
+    ) -> anyhow::Result<()> {
+        let system_sk = StrandSignatureSk::r#gen()?;
+        let system_pk = StrandSignaturePk::from_sk(&system_sk)?;
+        let input = with_edited_message(queued_cast_vote(&system_sk)?, |m| {
+            m.username = Some("other-voter".to_string());
+            m.area_id = Some("other-area-id".to_string());
+        })?;
+        let mut message = verified_internal_message(&input, &system_pk)?;
+        let mut read_for = None;
+
+        add_voter_columns(&mut message, async |user_id: &str| {
+            read_for = Some(user_id.to_string());
+            Ok(VoterAccount {
+                username: Some("voter".to_string()),
+                area_id: Some("area-id".to_string()),
+            })
+        })
+        .await?;
+        let row = ElectoralLogMessage::try_from(&message)?;
+
+        assert_eq!(read_for.as_deref(), Some("voter-id"));
+        assert_eq!(row.username.as_deref(), Some("voter"));
+        assert_eq!(row.area_id.as_deref(), Some("area-id"));
+        let stored = Message::strand_deserialize(&row.message)?;
+        assert_eq!(stored.username.as_deref(), Some("voter"));
+        assert_eq!(stored.area_id.as_deref(), Some("area-id"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_external_api_request_keeps_the_username_of_its_signed_subject() -> anyhow::Result<()>
+    {
+        let system_sk = StrandSignatureSk::r#gen()?;
+        let signing_data = SigningData::new(system_sk.clone(), "", system_sk.clone());
+        let mut message = Message::external_api_request_message(
+            EventIdString(EVENT_ID.to_string()),
+            ElectionIdString(None),
+            &signing_data,
+            Some("voter-id".to_string()),
+            Some("voter".to_string()),
+            ExtApiRequestDirection::Outbound,
+            ExtApiName::Datafix,
+            "operation".to_string(),
+            None,
+        )?;
+
+        add_voter_columns(&mut message, async |_: &str| {
+            Ok(VoterAccount {
+                username: Some("renamed-voter".to_string()),
+                area_id: Some("area-id".to_string()),
+            })
+        })
+        .await?;
+
+        assert_eq!(message.username.as_deref(), Some("voter"));
+        assert_eq!(message.area_id.as_deref(), Some("area-id"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_message_without_a_user_reads_no_account() -> anyhow::Result<()> {
+        let system_sk = StrandSignatureSk::r#gen()?;
+        let signing_data = SigningData::new(system_sk.clone(), "", system_sk.clone());
+        let mut message = Message::external_api_request_message(
+            EventIdString(EVENT_ID.to_string()),
+            ElectionIdString(None),
+            &signing_data,
+            None,
+            None,
+            ExtApiRequestDirection::Outbound,
+            ExtApiName::Datafix,
+            "operation".to_string(),
+            None,
+        )?;
+        let mut read = false;
+
+        add_voter_columns(&mut message, async |_: &str| {
+            read = true;
+            Ok(VoterAccount::default())
+        })
+        .await?;
+
+        assert!(!read);
+        assert_eq!(message.area_id, None);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_error_reading_the_voter_account_is_returned() -> anyhow::Result<()> {
+        let system_sk = StrandSignatureSk::r#gen()?;
+        let system_pk = StrandSignaturePk::from_sk(&system_sk)?;
+        let mut message = verified_internal_message(&queued_cast_vote(&system_sk)?, &system_pk)?;
+
+        let added = add_voter_columns(&mut message, async |_: &str| {
+            Err(anyhow!("keycloak unavailable"))
+        })
+        .await;
+
+        assert!(added.is_err());
         Ok(())
     }
 
@@ -790,7 +969,7 @@ mod internal_message_tests {
         .await??;
 
         assert!(read);
-        assert_eq!(message.statement_kind, "CastVote");
+        assert_eq!(message.statement.head.kind.to_string(), "CastVote");
         Ok(())
     }
 
@@ -836,7 +1015,7 @@ mod internal_message_tests {
         .await??;
 
         assert!(!read);
-        assert_eq!(message.statement_kind, "CastVote");
+        assert_eq!(message.statement.head.kind.to_string(), "CastVote");
         Ok(())
     }
 

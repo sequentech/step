@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::ElectoralLogMessage;
-use anyhow::{ensure, Result};
+use anyhow::{bail, ensure, Result};
 use borsh::{BorshDeserialize, BorshSerialize};
 use serde::{Deserialize, Serialize};
 
@@ -710,14 +710,19 @@ pub fn hash_voter_id(voter_id: &str) -> Result<Hash, StrandError> {
 }
 
 impl Message {
-    /// Makes the unsigned metadata of a verified message agree with its
+    /// Makes the unsigned metadata of a verified queued message agree with its
     /// signed statement. `Message::verify` only covers the statement, so the
-    /// columns taken from the statement are overwritten with it, and the ones
-    /// that can be checked against it are rejected when they disagree.
-    /// Columns with no source in the statement (`username` and `area_id` of
-    /// cast votes, `election_id` of external API requests) are kept as sent.
+    /// columns taken from the statement are overwritten with it, the ones that
+    /// can be checked against it are rejected when they disagree, and the ones
+    /// with no source in it (`username` and `area_id`, except the username of
+    /// an external API request's subject) are cleared: the consumer reads them
+    /// from the voter's account. Only the statements internal producers queue
+    /// are accepted; any other statement is rejected, since its unsigned
+    /// `user_id` and `username` could not be checked.
     fn bind_metadata_to_statement(&mut self) -> Result<()> {
         self.ballot_id = None;
+        self.username = None;
+        self.area_id = None;
         match &self.statement.body {
             StatementBody::CastVote(election, pseudonym, vote_h, _, _)
             | StatementBody::CastVoteWithChannel(election, pseudonym, vote_h, _, _, _) => {
@@ -740,21 +745,19 @@ impl Message {
             }
             StatementBody::VoterPublicKey(_, _, pseudonym, _) => {
                 self.election_id = None;
-                self.username = None;
                 self.ensure_user_has_pseudonym(pseudonym)?;
             }
             StatementBody::ExternalApiRequest(_, subject, _, _, _) => {
+                self.election_id = None;
                 self.user_id = subject.user_id.clone();
                 self.username = subject.username.clone();
             }
-            _ => {}
+            _ => bail!(
+                "{} statements are not queued by internal producers",
+                self.statement.head.kind
+            ),
         }
-        if !matches!(
-            self.statement.body,
-            StatementBody::ExternalReconciliation(..)
-        ) {
-            self.artifact = None;
-        }
+        self.artifact = None;
         Ok(())
     }
 
@@ -780,6 +783,18 @@ impl ElectoralLogMessage {
         system_pk: &StrandSignaturePk,
         election_event_id: &str,
     ) -> Result<ElectoralLogMessage> {
+        ElectoralLogMessage::try_from(&self.verified_message(system_pk, election_event_id)?)
+    }
+
+    /// The signed message this row carries, checked as `rebuild_verified`
+    /// checks it and with its unsigned metadata bound to the statement, for a
+    /// consumer that adds the voter's `username` and `area_id` before storing
+    /// it.
+    pub fn verified_message(
+        &self,
+        system_pk: &StrandSignaturePk,
+        election_event_id: &str,
+    ) -> Result<Message> {
         let mut message = Message::strand_deserialize(&self.message)?;
         message.verify(system_pk)?;
         ensure!(
@@ -793,7 +808,7 @@ impl ElectoralLogMessage {
             election_event_id
         );
         message.bind_metadata_to_statement()?;
-        ElectoralLogMessage::try_from(&message)
+        Ok(message)
     }
 }
 
@@ -1077,6 +1092,16 @@ mod tests {
         Ok(row)
     }
 
+    /// The row `rebuild_verified` returns for a queued `message`: its own
+    /// columns, without the unsigned username and area, which the consumer
+    /// reads from the voter's account.
+    fn bound_row(message: &Message) -> Result<ElectoralLogMessage> {
+        let mut bound = Message::strand_deserialize(&message.strand_serialize()?)?;
+        bound.username = None;
+        bound.area_id = None;
+        (&bound).try_into()
+    }
+
     fn same_columns_except_created(left: &ElectoralLogMessage, right: &ElectoralLogMessage) {
         assert_eq!(
             &ElectoralLogMessage {
@@ -1091,11 +1116,12 @@ mod tests {
     fn rebuild_verified_keeps_a_row_signed_with_the_event_key() -> Result<()> {
         let system_sk = StrandSignatureSk::r#gen()?;
         let system_pk = StrandSignaturePk::from_sk(&system_sk)?;
-        let row = signed_cast_vote_row(EVENT_ID, &system_sk)?;
+        let message = signed_cast_vote(EVENT_ID, &system_sk)?;
+        let row: ElectoralLogMessage = (&message).try_into()?;
 
         let rebuilt = row.rebuild_verified(&system_pk, EVENT_ID)?;
 
-        same_columns_except_created(&rebuilt, &row);
+        same_columns_except_created(&rebuilt, &bound_row(&message)?);
         Ok(())
     }
 
@@ -1135,7 +1161,8 @@ mod tests {
     fn rebuild_verified_ignores_the_outer_columns() -> Result<()> {
         let system_sk = StrandSignatureSk::r#gen()?;
         let system_pk = StrandSignaturePk::from_sk(&system_sk)?;
-        let row = signed_cast_vote_row(EVENT_ID, &system_sk)?;
+        let message = signed_cast_vote(EVENT_ID, &system_sk)?;
+        let row: ElectoralLogMessage = (&message).try_into()?;
         let edited = ElectoralLogMessage {
             sender_pk: "sender-pk".to_string(),
             statement_timestamp: 0,
@@ -1151,7 +1178,44 @@ mod tests {
 
         let rebuilt = edited.rebuild_verified(&system_pk, EVENT_ID)?;
 
-        same_columns_except_created(&rebuilt, &row);
+        same_columns_except_created(&rebuilt, &bound_row(&message)?);
+        Ok(())
+    }
+
+    #[test]
+    fn rebuild_verified_clears_the_unsigned_username_and_area_of_a_cast_vote() -> Result<()> {
+        let system_sk = StrandSignatureSk::r#gen()?;
+        let system_pk = StrandSignaturePk::from_sk(&system_sk)?;
+        let edited = row_with_edited_message(signed_cast_vote(EVENT_ID, &system_sk)?, |m| {
+            m.username = Some("other-voter".to_string());
+            m.area_id = Some("other-area-id".to_string());
+        })?;
+
+        let rebuilt = edited.rebuild_verified(&system_pk, EVENT_ID)?;
+
+        assert_eq!(rebuilt.username, None);
+        assert_eq!(rebuilt.area_id, None);
+        let message = Message::strand_deserialize(&rebuilt.message)?;
+        assert_eq!(message.username, None);
+        assert_eq!(message.area_id, None);
+        Ok(())
+    }
+
+    #[test]
+    fn rebuild_verified_rejects_a_statement_internal_producers_do_not_queue() -> Result<()> {
+        let system_sk = StrandSignatureSk::r#gen()?;
+        let system_pk = StrandSignaturePk::from_sk(&system_sk)?;
+        let signing_data = SigningData::new(system_sk.clone(), "", system_sk.clone());
+        let message = Message::keygen_message(
+            EventIdString(EVENT_ID.to_string()),
+            &signing_data,
+            Some("admin-id".to_string()),
+            Some("admin".to_string()),
+            None,
+        )?;
+        let row: ElectoralLogMessage = (&message).try_into()?;
+
+        assert!(row.rebuild_verified(&system_pk, EVENT_ID).is_err());
         Ok(())
     }
 
@@ -1226,12 +1290,16 @@ mod tests {
         let edited = row_with_edited_message(message, |m| {
             m.user_id = Some("other-voter-id".to_string());
             m.username = Some("other-voter".to_string());
+            m.election_id = Some("other-election-id".to_string());
+            m.area_id = Some("other-area-id".to_string());
         })?;
 
         let rebuilt = edited.rebuild_verified(&system_pk, EVENT_ID)?;
 
         assert_eq!(rebuilt.user_id.as_deref(), Some("voter-id"));
         assert_eq!(rebuilt.username.as_deref(), Some("voter"));
+        assert_eq!(rebuilt.election_id, None);
+        assert_eq!(rebuilt.area_id, None);
         Ok(())
     }
 
