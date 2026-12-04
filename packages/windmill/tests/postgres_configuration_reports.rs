@@ -256,6 +256,7 @@ fn setting(
         copies,
         template: Some("design".to_string()),
         template_sha256: Some(sha256_hex(template.as_bytes())),
+        election: None,
     }
 }
 

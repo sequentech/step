@@ -951,6 +951,7 @@ async fn a_report_is_stamped_only_with_the_template_its_configuration_approved()
             copies: 1,
             template: Some("results".to_string()),
             template_sha256: Some(sha256_hex(APPROVED_TEMPLATE.as_bytes())),
+            election: None,
         },
         ReportSetting {
             report_type: ReportType::ACTIVITY_LOGS.to_string(),
@@ -958,6 +959,7 @@ async fn a_report_is_stamped_only_with_the_template_its_configuration_approved()
             copies: 1,
             template: None,
             template_sha256: None,
+            election: None,
         },
     ];
     let (_, package) = admit_document(
@@ -1052,6 +1054,7 @@ async fn an_init_report_drawn_with_a_design_signed_as_a_json_cell_is_stamped() {
         copies: 1,
         template: Some("studio-init".to_string()),
         template_sha256: Some(template_sha256(STUDIO_CELL)),
+        election: None,
     }];
     let (_, package) = admit_document(
         &tx,
@@ -1204,6 +1207,7 @@ async fn a_template_edited_after_the_package_passes_under_a_signed_approval() {
         copies: 1,
         template: Some("studio-init".to_string()),
         template_sha256: Some(template_sha256(STUDIO_CELL)),
+        election: None,
     }];
     let (_, package) = admit_document(
         &tx,

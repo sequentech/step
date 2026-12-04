@@ -6601,6 +6601,7 @@ fn a_compiled_plan_becomes_a_revisions_content() {
             copies: 7,
             template: None,
             template_sha256: None,
+            election: Some("officers".to_string()),
         }],
         "no formats means the type's default"
     );
@@ -6735,6 +6736,7 @@ fn a_carried_reports_row_is_in_the_revisions_content() {
                 copies: 1,
                 template: None,
                 template_sha256: None,
+                election: None,
             },
             ReportSetting {
                 report_type: "ELECTORAL_RESULTS".to_string(),
@@ -6742,6 +6744,7 @@ fn a_carried_reports_row_is_in_the_revisions_content() {
                 copies: 7,
                 template: None,
                 template_sha256: None,
+                election: Some("officers".to_string()),
             },
         ],
         "every row of the reports file is approved, not only the plan's own"
@@ -6887,6 +6890,8 @@ fn a_reports_file_written_before_copies_and_formats_reads_with_the_defaults() {
         copies: 1,
         template: None,
         template_sha256: None,
+        // The election the row is set for, by its external id.
+        election: Some("officers".to_string()),
     };
     assert_eq!(
         revision.content.reports,
