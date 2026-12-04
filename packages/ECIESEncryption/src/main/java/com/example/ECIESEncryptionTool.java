@@ -110,6 +110,9 @@ public class ECIESEncryptionTool {
                 }
                 boolean isValid = verifyText(args[1], args[2], args[3], true);
                 System.out.println("Signature valid: " + isValid);
+                if (!isValid) {
+                    System.exit(1);
+                }
                 break;
 
             case "sign-ec":
@@ -131,9 +134,15 @@ public class ECIESEncryptionTool {
                 if (args.length == 4) {
                     boolean isValidEC = fullVerifyText(args[1], args[2], args[3], null, true);
                     System.out.println("Signature valid: " + isValidEC);
+                    if (!isValidEC) {
+                        System.exit(1);
+                    }
                 } else {
                     boolean isValidEC = fullVerifyText(args[1], args[2], args[3], args[4], true);
                     System.out.println("Signature valid: " + isValidEC);
+                    if (!isValidEC) {
+                        System.exit(1);
+                    }
                 }
                 break;
 
@@ -155,6 +164,9 @@ public class ECIESEncryptionTool {
                 }
                 boolean isValidRsa = verifyText(args[1], args[2], args[3], false);
                 System.out.println("Signature valid: " + isValidRsa);
+                if (!isValidRsa) {
+                    System.exit(1);
+                }
                 break;
 
             case "public-key":
