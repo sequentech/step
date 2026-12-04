@@ -28,6 +28,7 @@ export enum ETemplateType {
     OV_WHO_VOTED = "OV_WHO_VOTED",
     ENROLLMENT_STATUS = "ENROLLMENT_STATUS",
     CONFIGURATION_REPORT = "CONFIGURATION_REPORT",
+    TRANSMISSION_REPORT = "TRANSMISSION_REPORT",
 }
 
 export enum ITemplateMethod {
@@ -89,6 +90,12 @@ export interface ICommTemplates {
 export interface IReportOptions {
     max_items_per_report: number
     max_threads: number
+    /** Transmission Report: keep only this country's page of each Post. */
+    country?: string
+    /** Statistical Report: add each Post's per-country turnout. */
+    by_country?: boolean
+    /** Results report title, e.g. "Election Return". */
+    report_title?: string
 }
 
 export interface IExtraConfig {

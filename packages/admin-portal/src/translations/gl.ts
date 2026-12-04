@@ -2953,6 +2953,7 @@ const galegoTranslation: TranslationType = {
                 OV_WHO_VOTED: "Lista de votantes que votaron",
                 ENROLLMENT_STATUS: "Lista de estado da inscrición",
                 CONFIGURATION_REPORT: "Informe de configuración EMS-OV",
+                TRANSMISSION_REPORT: "Informe de transmisión",
                 STATISTICAL_REPORT: "Informe Estatístico",
                 OVCS_EVENTS: "Monitorización de Votación no Estranxeiro - Eventos OVCS",
                 AUDIT_LOGS: "Rexistros de Auditoría",
@@ -4338,6 +4339,7 @@ const galegoTranslation: TranslationType = {
                 OV_WHO_VOTED: "Lista de votantes que votaron",
                 ENROLLMENT_STATUS: "Lista de estado da inscrición",
                 CONFIGURATION_REPORT: "Informe de configuración EMS-OV",
+                TRANSMISSION_REPORT: "Informe de transmisión",
             },
             method: {
                 email: "Correo",
