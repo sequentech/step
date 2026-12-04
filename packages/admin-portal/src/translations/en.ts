@@ -3452,6 +3452,8 @@ const englishTranslation = {
                 MANUAL_VERIFICATION: "Manual Verification",
                 PARTICIPATION_REPORT: "Statistical Report (Participation)",
                 OV_WHO_VOTED: "List of Voters who Actually Voted",
+                ENROLLMENT_STATUS: "Enrollment Status List",
+                CONFIGURATION_REPORT: "EMS-OV Configuration Report",
                 STATISTICAL_REPORT: "Statistical Report",
                 OVCS_EVENTS: "Overseas Voting Monitoring - OVCS Events",
                 AUDIT_LOGS: "Audit Logs",
@@ -4841,6 +4843,8 @@ const englishTranslation = {
                 MANUAL_VERIFICATION: "Manual Verification",
                 PARTICIPATION_REPORT: "Statistical Report (Participation)",
                 OV_WHO_VOTED: "List of Voters who Actually Voted",
+                ENROLLMENT_STATUS: "Enrollment Status List",
+                CONFIGURATION_REPORT: "EMS-OV Configuration Report",
             },
             method: {
                 email: "Email",
