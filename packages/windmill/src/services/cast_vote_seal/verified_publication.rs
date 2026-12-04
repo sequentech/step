@@ -185,6 +185,21 @@ pub(crate) async fn complete_for_status_change(
     Ok(())
 }
 
+/// Finish an authorized event's staged publication before its
+/// initialization report reads its (still empty) ballot boxes: the report
+/// may be what opening voting waits for, and the tally refuses a sealed
+/// event without a published key. Exactly the opening path's checks, HSM
+/// self-test, signed pin and completion, without changing any voting
+/// status; a pending, invalid or conflicting key still refuses. Events
+/// without a verified job, and other tenants, are unchanged. The caller
+/// commits before the tally reads ballots in its own transactions.
+pub(crate) async fn complete_before_initialization_report(
+    tx: &Transaction<'_>,
+    event: &ElectionEvent,
+) -> Result<()> {
+    complete_for_status_change(tx, event, true).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

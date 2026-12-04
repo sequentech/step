@@ -647,13 +647,7 @@ fn automatic_verification(
     annotations: &ApplicationAnnotations,
     applicant_data: &HashMap<String, String>,
 ) -> Result<(ApplicationVerificationResult, DecisionRecord)> {
-    decide_enrollment(
-        users,
-        &HashSet::new(),
-        matrix,
-        annotations,
-        applicant_data,
-    )
+    decide_enrollment(users, &HashSet::new(), matrix, annotations, applicant_data)
 }
 
 /// Decides the enrollment with the approval matrix from the registry voters

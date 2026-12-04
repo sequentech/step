@@ -315,6 +315,24 @@ pub async fn get_tally_session_by_id_for_update(
     election_event_id: &str,
     tally_session_id: &str,
 ) -> Result<TallySession> {
+    get_tally_session_by_id_for_update_if_exist(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        tally_session_id,
+    )
+    .await?
+    .ok_or_else(|| anyhow!("Tally Session {tally_session_id} not found"))
+}
+
+/// Lock an existing scoped session without failing for a stale task.
+#[instrument(err, skip(hasura_transaction))]
+pub async fn get_tally_session_by_id_for_update_if_exist(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    tally_session_id: &str,
+) -> Result<Option<TallySession>> {
     let statement = hasura_transaction
         .prepare(
             r#"
@@ -340,10 +358,10 @@ pub async fn get_tally_session_by_id_for_update(
                 &parse_uuid_v4(tally_session_id)?,
             ],
         )
-        .await?
-        .ok_or_else(|| anyhow!("Tally Session {tally_session_id} not found"))?;
+        .await?;
 
-    row.try_into().map(|res: TallySessionWrapper| res.0)
+    row.map(|row| row.try_into().map(|res: TallySessionWrapper| res.0))
+        .transpose()
 }
 
 /// Locks the tally-session row until the surrounding transaction completes.

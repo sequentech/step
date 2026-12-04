@@ -2149,11 +2149,11 @@ async fn projects_fixture_snapshot(
 
 #[tokio::test]
 async fn a_signed_schedule_previews_then_applies_once_and_preserves_the_plan() {
-    use windmill::services::import::configuration_package_schedule::plan_input;
     use windmill::services::import::configuration_package_projects::{
-        apply_in, availability, classify_plan, preview_in, registry, Availability, ConfirmedProjects,
-        ProjectsOperator, ProjectsStatus,
+        apply_in, availability, classify_plan, preview_in, registry, Availability,
+        ConfirmedProjects, ProjectsOperator, ProjectsStatus,
     };
+    use windmill::services::import::configuration_package_schedule::plan_input;
 
     // Private migrated database. Commit actual plugin writes; a rolled-back
     // preview must leave nothing visible to another database transaction.
@@ -2330,7 +2330,13 @@ async fn a_signed_schedule_previews_then_applies_once_and_preserves_the_plan() {
     let source_plan = verified_schedule(&tx, &owner, &delivery).await.unwrap();
     let input = plan_input(&source_plan, true, "Overseas voting", None);
     let preview = registry
-        .execute_host(&tx, &identity, "projects", "preview-schedule-import", input.clone())
+        .execute_host(
+            &tx,
+            &identity,
+            "projects",
+            "preview-schedule-import",
+            input.clone(),
+        )
         .await
         .unwrap();
     assert_eq!(preview["counts"]["update"], 0);
@@ -2347,7 +2353,9 @@ async fn a_signed_schedule_previews_then_applies_once_and_preserves_the_plan() {
     for (revision, standalone_first) in [(2, false), (3, true)] {
         let title = format!("Training pack revision {revision}");
         let delivery = scheduled_package_with_tasks(
-            revision, header, Some(json!([{
+            revision,
+            header,
+            Some(json!([{
                 "id": "print-pack",
                 "kind": "task",
                 "title": title,
@@ -2357,8 +2365,7 @@ async fn a_signed_schedule_previews_then_applies_once_and_preserves_the_plan() {
         );
         let tx = client.transaction().await.unwrap();
         let signed = verified_schedule(&tx, &owner, &delivery).await.unwrap();
-        let Availability::Ready(input) = classify_plan(Ok(signed), "Overseas voting", None)
-        else {
+        let Availability::Ready(input) = classify_plan(Ok(signed), "Overseas voting", None) else {
             panic!("verified mixed package must offer workbook tasks")
         };
         // The same classifier is used by the standalone mixed-package path.
@@ -2385,16 +2392,25 @@ async fn a_signed_schedule_previews_then_applies_once_and_preserves_the_plan() {
                     .await
                     .unwrap();
                 if first_snapshot.is_none() {
-                    assert!(matches!(status, ProjectsStatus::Applied { .. }), "{status:?}");
+                    assert!(
+                        matches!(status, ProjectsStatus::Applied { .. }),
+                        "{status:?}"
+                    );
                     tx.commit().await.unwrap();
                 } else {
-                    assert!(matches!(status, ProjectsStatus::Unchanged { .. }), "{status:?}");
+                    assert!(
+                        matches!(status, ProjectsStatus::Unchanged { .. }),
+                        "{status:?}"
+                    );
                     tx.rollback().await.unwrap();
                 }
             }
             let snapshot = projects_fixture_snapshot(&client, owner_id).await;
             if let Some(first) = &first_snapshot {
-                assert_eq!(&snapshot, first, "replay must not touch records, versions or history");
+                assert_eq!(
+                    &snapshot, first,
+                    "replay must not touch records, versions or history"
+                );
             } else {
                 let tasks = snapshot[1].as_array().unwrap();
                 assert_eq!(tasks.iter().filter(|row| row["kind"] == "task").count(), 2);
@@ -2407,7 +2423,6 @@ async fn a_signed_schedule_previews_then_applies_once_and_preserves_the_plan() {
             }
         }
     }
-
 }
 
 /// The Projects lifecycle is locked even before its row exists, and shared

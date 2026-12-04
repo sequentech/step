@@ -293,7 +293,10 @@ fn each_contest_carries_its_own_signature_in_ballot_order() {
     assert_eq!(lines[0], "Receipt:Zeta Council:ZOE:Alpha Board:ANN");
     // Pages follow the ballot, and every contest's signature is over its
     // own sign data, which names its own page.
-    let rows: Vec<Vec<&str>> = lines[1..3].iter().map(|line| line.split('|').collect()).collect();
+    let rows: Vec<Vec<&str>> = lines[1..3]
+        .iter()
+        .map(|line| line.split('|').collect())
+        .collect();
     assert_eq!(rows[0][0], "Zeta Council");
     assert_eq!(rows[1][0], "Alpha Board");
     for (row, page) in rows.iter().zip(["1", "2"]) {
@@ -334,7 +337,10 @@ fn contests_without_a_position_follow_the_positioned_ones_by_name() {
         .iter()
         .map(|choice| map[&choice.contest_id].name.clone().unwrap())
         .collect();
-    assert_eq!(names, ["Zeta Council", "Alpha Board", "Aster Panel", "Beta Panel"]);
+    assert_eq!(
+        names,
+        ["Zeta Council", "Alpha Board", "Aster Panel", "Beta Panel"]
+    );
 }
 
 #[test]
