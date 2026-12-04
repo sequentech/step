@@ -2057,7 +2057,10 @@ mod tests {
             };
             assert_eq!(
                 kept(sbei, Some(vec!["sbei-1".into(), "sbei-2".into()])).await?,
-                ["SigningRequestSigned post-tokyo jp close-voting:sbei-tokyo-1:0A1B2C"]
+                [
+                    "SigningRequestSigned post-tokyo jp close-voting:sbei-tokyo-1:0A1B2C",
+                    "TallyOpen post-tokyo",
+                ]
             );
             let ofov = ActivityLogExportOptions {
                 account_kind: Some(LogAccountKind::OFOV),
@@ -2373,7 +2376,7 @@ mod tests {
 
         let plain = sql_header(None);
         assert!(plain.starts_with("BEGIN;\nCREATE TABLE electoral_log (\n  id BIGINT PRIMARY KEY,"));
-        assert!(plain.ends_with("time_zone TEXT NOT NULL\n);\n"));
+        assert!(plain.ends_with("certificate_fingerprint TEXT NOT NULL\n);\n"));
         assert_eq!(
             stamped.lines().skip(1).collect::<Vec<_>>(),
             plain.lines().collect::<Vec<_>>()
@@ -2392,7 +2395,7 @@ mod tests {
                 "INSERT INTO electoral_log VALUES ({}, {}, {}, '{}', \
                  'the voter''s ballot; DROP TABLE electoral_log; --', 'line one line two', \
                  NULL, 'o''brien', '{}', '{}', '2028-04-08T22:00:03Z', \
-                 '2028-04-08T22:00:03+00:00', 'UTC');\n",
+                 '2028-04-08T22:00:03+00:00', 'UTC', '', '', '', '', '', '', '', '', '', '', '', '');\n",
                 row.id,
                 row.created,
                 row.statement_timestamp,
@@ -2472,7 +2475,9 @@ mod tests {
         assert_eq!(
             header,
             "id,created,statement_timestamp,statement_kind,message,data,user_id,username,\
-             event_type,log_type,created_utc,created_local,time_zone"
+             event_type,log_type,created_utc,created_local,time_zone,election_id,area_id,\
+             object,changed_fields,old_values,new_values,signing_action,signing_code,signer,\
+             certificate_subject,certificate_serial,certificate_fingerprint"
         );
         assert_eq!(row.time_zone, "UTC");
 
