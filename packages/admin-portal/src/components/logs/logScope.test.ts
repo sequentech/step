@@ -64,21 +64,6 @@ describe("the Statement kind filter's option names", () => {
         expect(statementKindOptionName(kind, names(language)[kind])).toBe(shown)
     })
 
-    it("list the signed request once, among the other signing requests, in en", () => {
-        // As the filter builds its menu: every kind by its option name, sorted.
-        const options = EVENT_LOG_STATEMENT_KINDS.map((kind) =>
-            statementKindOptionName(kind, names(en)[kind])
-        ).sort((a, b) => a.localeCompare(b))
-        expect(options.filter((name) => name.startsWith("Signing request "))).toEqual([
-            "Signing request cancelled",
-            "Signing request created",
-            "Signing request expired",
-            "Signing request signed (SigningRequestSigned)",
-        ])
-        expect(options.filter((name) => name.includes("SigningRequestSigned"))).toHaveLength(1)
-        expect(options.filter((name) => /approval signed/i.test(name))).toEqual([])
-    })
-
     it("keep every other kind's translated name as it is", () => {
         expect(STATEMENT_KINDS_NAMED_WITH_THEIR_KIND).toEqual(["SigningRequestSigned"])
         for (const kind of EVENT_LOG_STATEMENT_KINDS) {

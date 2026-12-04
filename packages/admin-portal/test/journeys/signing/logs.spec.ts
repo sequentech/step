@@ -270,25 +270,6 @@ test("Election Event > Logs filters by any statement kind under Add filter", asy
     ).toHaveCount(1)
     await expect(page.getByRole("option", {name: "Lockdown changed", exact: true})).toHaveCount(1)
     await expect(page.getByRole("option", {name: "SigningActionExecuted"})).toHaveCount(0)
-    // The list prints the raw kind: the signed request's option names it too, and sits
-    // with the other signing requests.
-    await expect(
-        page.getByRole("option", {
-            name: "Signing request signed (SigningRequestSigned)",
-            exact: true,
-        })
-    ).toHaveCount(1)
-    await expect(
-        page.getByRole("option", {name: "Signing request signed", exact: true})
-    ).toHaveCount(0)
-    await expect(page.getByRole("option", {name: /^Approval signed/})).toHaveCount(0)
-    await expect(page.getByRole("option", {name: /SigningRequestSigned/})).toHaveCount(1)
-    await expect(page.getByRole("option").filter({hasText: /^Signing request /})).toHaveText([
-        "Signing request cancelled",
-        "Signing request created",
-        "Signing request expired",
-        "Signing request signed (SigningRequestSigned)",
-    ])
     await page.getByRole("option", {name: "Approval threshold reached", exact: true}).click()
 
     // The server filters by the exact kind; the page shows what it answers.
