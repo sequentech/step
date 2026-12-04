@@ -95,6 +95,19 @@ static GLOBAL_RT: Lazy<Runtime> = Lazy::new(|| {
         .expect("Failed to build global Tokio runtime")
 });
 
+/// Runs `op` on the rayon `pool` from a task on the multi-thread runtime
+/// (meta#15652).
+fn install_off_runtime<OP, R>(pool: &rayon::ThreadPool, op: OP) -> R
+where
+    OP: FnOnce() -> R + Send,
+    R: Send,
+{
+    // `install` blocks this thread until every batch is done, and the batches use
+    // connections driven by this runtime: hand this worker's queue to another
+    // thread first, or the runtime stalls.
+    tokio::task::block_in_place(|| pool.install(op))
+}
+
 /// Return the encrypted voter attributes explicitly declared by the template
 /// currently assigned to a report type. Callers use this before enqueueing a
 /// report so permission checks happen in the authenticated request, while the
@@ -987,7 +1000,7 @@ pub trait TemplateRenderer: Debug {
                 .with_context(|| "Failed to build thread pool")?;
 
             // Process batches concurrently.
-            let batch_file_paths: Vec<PathBuf> = batch_pool.install(|| {
+            let batch_file_paths: Vec<PathBuf> = install_off_runtime(&batch_pool, || {
                 (0..num_batches)
                     .into_par_iter()
                     .map(|batch_index| -> Result<PathBuf, anyhow::Error> {
@@ -1865,5 +1878,76 @@ mod copies_and_formats_tests {
             refused.to_string(),
             "the PARTICIPATION_REPORT report cannot be generated in csv: it supports pdf"
         );
+    }
+}
+
+#[cfg(test)]
+mod batch_pool_runtime_tests {
+    use super::install_off_runtime;
+    use rayon::prelude::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+    use tokio::sync::{mpsc, oneshot};
+
+    /// meta#15652: the batched-PDF branch runs its batches on a rayon pool,
+    /// each on its own runtime, while they use connections driven by the
+    /// worker's runtime. With one runtime worker, the batches can finish only
+    /// if that worker is free to run the tasks they talk to.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn batches_finish_while_they_need_the_outer_runtime() {
+        // `tokio::time::timeout` would stall along with the runtime: watch
+        // from an OS thread instead.
+        let done = Arc::new(AtomicBool::new(false));
+        let watchdog_done = done.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(10));
+            if !watchdog_done.load(Ordering::SeqCst) {
+                eprintln!("batches_finish_while_they_need_the_outer_runtime: runtime stalled");
+                std::process::exit(101);
+            }
+        });
+
+        // Stands in for a connection driven by the outer runtime.
+        let (requests, mut incoming) = mpsc::unbounded_channel::<(usize, oneshot::Sender<usize>)>();
+        tokio::spawn(async move {
+            while let Some((batch, answer)) = incoming.recv().await {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                let _ = answer.send(batch * 10);
+            }
+        });
+
+        // Like GLOBAL_RT: a separate runtime each rayon thread blocks on.
+        let batch_rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(4)
+            .build()
+            .unwrap();
+
+        let results: Vec<usize> = install_off_runtime(&pool, || {
+            (0..8usize)
+                .into_par_iter()
+                .map(|batch| {
+                    batch_rt.block_on(async {
+                        let (answer, answered) = oneshot::channel();
+                        requests.send((batch, answer)).unwrap();
+                        answered.await.unwrap()
+                    })
+                })
+                .collect()
+        });
+
+        // The outer runtime keeps running after the batches.
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        done.store(true, Ordering::SeqCst);
+        assert_eq!(results, (0..8).map(|batch| batch * 10).collect::<Vec<_>>());
+        drop(requests);
+        tokio::task::spawn_blocking(move || drop(batch_rt))
+            .await
+            .unwrap();
     }
 }
