@@ -126,6 +126,29 @@ fn times_need_rfc3339_with_an_offset() {
 }
 
 #[test]
+fn workbook_task_years_match_projects_inclusive_bounds() {
+    for valid in ["1900-01-01T00:00:00+08:00", "2200-12-31T23:59:59-08:00"] {
+        assert!(
+            validate(&[milestone("m", valid)], "p").is_empty(),
+            "{valid}"
+        );
+    }
+    for invalid in ["1899-12-31T23:59:59-08:00", "2201-01-01T00:00:00+08:00"] {
+        assert_eq!(
+            ids(&validate(&[milestone("m", invalid)], "p")),
+            ["project-tasks.bad-start"]
+        );
+    }
+    assert_eq!(
+        ids(&validate(
+            &[task("t", "2199-01-01T00:00:00Z", "2201-01-01T00:00:00Z")],
+            "p"
+        )),
+        ["project-tasks.bad-end"]
+    );
+}
+
+#[test]
 fn a_task_ends_strictly_after_it_starts_and_a_milestone_has_no_end() {
     let same = task("t", "2027-03-01T09:00:00Z", "2027-03-01T10:00:00+01:00");
     assert_eq!(
