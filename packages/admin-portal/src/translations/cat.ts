@@ -3525,6 +3525,8 @@ const catalanTranslation: TranslationType = {
                 errorAllElectionsPermissionLabels:
                     "Tria una elecció: els usuaris amb etiquetes de permís no poden crear una cerimònia de claus per a totes les eleccions.",
                 automaticCeremonyToggle: "Cerimònia automàtica",
+                trusteeSelection:
+                    englishTranslation.translations.keysGeneration.configureStep.trusteeSelection,
             },
             // Native custody instructions use the English fallback until translated.
             ceremonyStep: {

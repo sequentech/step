@@ -3536,6 +3536,24 @@ const tagalogTranslation: TranslationType = {
                 errorAllElectionsPermissionLabels:
                     "Pumili ng halalan: hindi makakagawa ng Key Ceremony para sa lahat ng halalan ang mga user na may permission label.",
                 automaticCeremonyToggle: "Awtomatikong Seremonya",
+                trusteeSelection: {
+                    selectedCount: "Mga trustee na napili: {{selected}} sa {{total}}",
+                    needMore:
+                        "Pumili ng hindi bababa sa {{threshold}} trustee, o babaan ang threshold, upang malikha ang Seremonya ng Mga Susi.",
+                    loading: "Nilo-load ang mga trustee…",
+                    loadError: "Hindi ma-load ang mga trustee: {{error}}",
+                    empty: "Walang trustee ang tenant na ito. Magdagdag ng mga trustee, pagkatapos ay subukang muli.",
+                    retry: "Subukang muli",
+                    needMoreMinimum:
+                        "Pumili ng hindi bababa sa {{threshold}} trustee upang malikha ang Seremonya ng Mga Susi.",
+                    notEnoughTrustees:
+                        "Kailangan ng Seremonya ng Mga Susi ng hindi bababa sa {{min}} magkakaibang trustee, at {{total}} lang ang mayroon ang tenant na ito. Magdagdag ng mga trustee o bigyan ang bawat trustee ng natatanging pangalan, pagkatapos ay subukang muli.",
+                    unavailable:
+                        "Hindi na available ang mga napiling trustee na ito: {{names}}. Alisin ang mga ito at pumiling muli ng mga trustee.",
+                    removeUnavailable: "Alisin ang mga hindi available na trustee",
+                    notCurrent:
+                        "Hindi ma-refresh ang mga trustee, kaya hindi masuri ang pinili. Subukang i-load muli ang mga trustee bago likhain ang Seremonya ng Mga Susi.",
+                },
             },
             // Native custody instructions use the English fallback until translated.
             ceremonyStep: {

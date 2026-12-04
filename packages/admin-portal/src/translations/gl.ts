@@ -3504,6 +3504,8 @@ const galegoTranslation: TranslationType = {
                 errorAllElectionsPermissionLabels:
                     "Escolle unha elección: os usuarios con etiquetas de permisos non poden crear unha cerimonia de chaves para todas as eleccións.",
                 automaticCeremonyToggle: "Ceremonia automática",
+                trusteeSelection:
+                    englishTranslation.translations.keysGeneration.configureStep.trusteeSelection,
             },
             // Native custody instructions use the English fallback until translated.
             ceremonyStep: {

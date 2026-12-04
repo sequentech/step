@@ -3928,6 +3928,24 @@ const spanishTranslation: TranslationType = {
                 errorAllElectionsPermissionLabels:
                     "Elige una elección: los usuarios con etiquetas de permisos no pueden crear una ceremonia de claves para todas las elecciones.",
                 automaticCeremonyToggle: "Ceremonia automática",
+                trusteeSelection: {
+                    selectedCount: "Autoridades seleccionadas: {{selected}} de {{total}}",
+                    needMore:
+                        "Selecciona al menos {{threshold}} autoridades, o reduce el umbral, para crear la Ceremonia de Claves.",
+                    loading: "Cargando autoridades…",
+                    loadError: "No se pudieron cargar las autoridades: {{error}}",
+                    empty: "Este tenant no tiene autoridades. Añade autoridades y vuelve a intentarlo.",
+                    retry: "Reintentar",
+                    needMoreMinimum:
+                        "Selecciona al menos {{threshold}} autoridades para crear la Ceremonia de Claves.",
+                    notEnoughTrustees:
+                        "Una Ceremonia de Claves necesita al menos {{min}} autoridades distintas, y este tenant tiene {{total}}. Añade autoridades o da a cada una un nombre único y vuelve a intentarlo.",
+                    unavailable:
+                        "Estas autoridades seleccionadas ya no están disponibles: {{names}}. Quítalas y vuelve a elegir las autoridades.",
+                    removeUnavailable: "Quitar autoridades no disponibles",
+                    notCurrent:
+                        "No se pudieron actualizar las autoridades, así que no se puede comprobar la selección. Vuelve a cargarlas antes de crear la Ceremonia de Claves.",
+                },
             },
             // Native custody instructions use the English fallback until translated.
             ceremonyStep: {
