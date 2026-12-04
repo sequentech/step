@@ -31,6 +31,7 @@ import ArrowBackIosIcon from "@mui/icons-material/ArrowBackIos"
 import CellTowerIcon from "@mui/icons-material/CellTower"
 import {ListActions} from "@/components/ListActions"
 import {TallyElectionsList} from "./TallyElectionsList"
+import {InProgressTallyAlert} from "./InProgressTallyAlert"
 import {TallyTrusteesList} from "./TallyTrusteesList"
 import {TallyStyles} from "@/components/styles/TallyStyles"
 import {TallyStartDate} from "./TallyStartDate"
@@ -168,23 +169,26 @@ export const TallyCeremony: React.FC = () => {
         "tally-results-results": true,
     })
 
-    const {data: tallySession, refetch: refetchTallySession} =
-        useGetOne<Sequent_Backend_Tally_Session>(
-            "sequent_backend_tally_session",
-            {
-                id: localTallyId || tallyId,
-            },
-            {
-                refetchInterval: isTallyCompleted
-                    ? undefined
-                    : globalSettings.QUERY_FAST_POLL_INTERVAL_MS,
-                refetchIntervalInBackground: true,
-                refetchOnWindowFocus: false,
-                refetchOnReconnect: false,
-                refetchOnMount: false,
-                enabled: !!localTallyId || !!tallyId,
-            }
-        )
+    const {
+        data: tallySession,
+        error: tallySessionError,
+        refetch: refetchTallySession,
+    } = useGetOne<Sequent_Backend_Tally_Session>(
+        "sequent_backend_tally_session",
+        {
+            id: localTallyId || tallyId,
+        },
+        {
+            refetchInterval: isTallyCompleted
+                ? undefined
+                : globalSettings.QUERY_FAST_POLL_INTERVAL_MS,
+            refetchIntervalInBackground: true,
+            refetchOnWindowFocus: false,
+            refetchOnReconnect: false,
+            refetchOnMount: false,
+            enabled: !!localTallyId || !!tallyId,
+        }
+    )
 
     const {data: keysCeremonies} = useQuery<ListKeysCeremonyQuery>(LIST_KEYS_CEREMONY, {
         variables: {
@@ -728,6 +732,16 @@ export const TallyCeremony: React.FC = () => {
         // Dependency array: re-run only when the original items array changes
     }, [keysCeremonies?.list_keys_ceremony?.items])
 
+    // The wizard starts on its first page. Until an existing session loads, that page
+    // would offer to create another tally.
+    if (tallyId && !tallySession && !tallySessionError) {
+        return (
+            <TallyStyles.WizardContainer>
+                <CircularProgress data-testid="tally-session-loading" />
+            </TallyStyles.WizardContainer>
+        )
+    }
+
     return (
         <TallyStyles.WizardContainer>
             <TallyStyles.ContentWrapper>
@@ -761,6 +775,16 @@ export const TallyCeremony: React.FC = () => {
                     ) : null}
                     {page === WizardSteps.Start && (
                         <>
+                            {!tallyId && (
+                                <InProgressTallyAlert
+                                    tenantId={tenantId}
+                                    electionEventId={record?.id}
+                                    onOpen={(tallySessionId) => {
+                                        setCreatingFlag(null)
+                                        setTallyId(tallySessionId)
+                                    }}
+                                />
+                            )}
                             {/* 
                             This code snippet determines whether the "Next" button should be
                             disabled on the Start page of the wizard. The button is disabled if:
